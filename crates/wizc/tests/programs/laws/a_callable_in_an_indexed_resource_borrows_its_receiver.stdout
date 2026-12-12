@@ -1,0 +1,6 @@
+read 9
+returned
+closed 2
+closed 1
+closed 3
+failed: index 1 is out of bounds (length 1)

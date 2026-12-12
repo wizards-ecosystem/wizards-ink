@@ -324,20 +324,18 @@ fn callable(found: World, forest: Forest, def: Declaration) -> Callable {
     )
 }
 
-fn callable_json(facts: Callable) -> List<json.Member> {
-    let origins = facts
-        .origins
-        .map(
-            fn((module, name, origin)) {
-                tool_json.object(
-                    [
-                        tool_json.member("module", json.Value.Text(module)),
-                        tool_json.member("effect", json.Value.Text(name)),
-                        tool_json.member("provenance", json.Value.Text(origin)),
-                    ],
-                )
-            },
-        )
+pub fn origin_json((module, name, origin): (String, String, String)) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("module", json.Value.Text(module)),
+            tool_json.member("effect", json.Value.Text(name)),
+            tool_json.member("provenance", json.Value.Text(origin)),
+        ],
+    )
+}
+
+pub fn callable_json(facts: Callable) -> List<json.Member> {
+    let origins = facts.origins.map(origin_json)
     let evidence = facts
         .evidence
         .map(
@@ -440,18 +438,18 @@ fn requires_full(found: World, forest: Forest, id: Int) -> Bool {
     false
 }
 
+pub fn leaves_inference_complete(code: String) -> Bool {
+    ["missing-effect", "dead-effect", "wrong-effects", "uncanonical-effects"].contains(
+        code,
+    )
+}
+
 fn unsoundness(snapshot: Snapshot, roots: List<Declaration>) -> String? {
-    let complete = [
-        "missing-effect",
-        "dead-effect",
-        "wrong-effects",
-        "uncanonical-effects",
-    ]
     var first: String? = None
     var count = 0
     for index in 0..snapshot.count {
         for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
-            if !issue.warning && !complete.contains(issue.code) {
+            if !issue.warning && !leaves_inference_complete(issue.code) {
                 first = Some(first ?? issue.code)
                 count += 1
             }

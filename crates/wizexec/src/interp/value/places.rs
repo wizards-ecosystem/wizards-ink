@@ -16,6 +16,7 @@ pub enum PlaceStep {
 #[derive(Debug)]
 pub enum PlaceError {
     Invalid,
+    InvalidProjection(&'static str),
     Vacancy,
     Index { at: i64, len: usize },
     Slice(String),
@@ -26,6 +27,7 @@ impl fmt::Display for PlaceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid => formatter.write_str("invalid WIR place projection"),
+            Self::InvalidProjection(message) => formatter.write_str(message),
             Self::Vacancy => formatter.write_str("invalid list vacancy"),
             Self::Index { at, len } => {
                 write!(formatter, "index {at} is out of bounds (length {len})")
@@ -44,6 +46,43 @@ fn checked_index(at: i64, len: usize) -> Result<usize, PlaceError> {
 }
 
 impl Value {
+    pub fn extend_projection(
+        &self,
+        path: &mut Vec<ValueProjection>,
+        step: PlaceStep,
+    ) -> Result<(), PlaceError> {
+        let field = matches!(step, PlaceStep::Field(_));
+        let projection = match step {
+            PlaceStep::Field(field) => ValueProjection::Field(field as usize),
+            PlaceStep::Index(at) => {
+                let len = self
+                    .selected_len(path)
+                    .ok_or(PlaceError::InvalidProjection("invalid WIR index base"))?;
+                ValueProjection::Index(checked_index(at, len)?)
+            }
+            PlaceStep::Key(key) => ValueProjection::Key(key),
+            PlaceStep::Slice(request) => {
+                let len = self
+                    .selected_len(path)
+                    .ok_or(PlaceError::InvalidProjection("invalid WIR slice base"))?;
+                let (start, end) = request.bounds(len).map_err(PlaceError::Slice)?;
+                ValueProjection::Slice(start, end)
+            }
+        };
+        path.push(projection);
+        if self.has_selected(path) {
+            return Ok(());
+        }
+        path.pop();
+        if field {
+            Err(PlaceError::InvalidProjection(
+                "invalid WIR field projection",
+            ))
+        } else {
+            Err(PlaceError::MissingKey)
+        }
+    }
+
     pub fn retire_vacancy(&mut self, steps: &[PlaceStep]) -> Result<(), PlaceError> {
         let mut resolved = Vec::with_capacity(steps.len());
         for step in steps {

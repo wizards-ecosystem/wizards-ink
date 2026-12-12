@@ -1,0 +1,180 @@
+import effect_rows
+import interface_model
+import interface_model.Bound
+import loader.Outlined
+import outline.ItemKind
+import query_inputs.Snapshot
+import view
+import world
+import world.World
+
+struct FunctionHeader {
+    module: String
+    name: String
+    public: Bool
+    generics: List<String>
+    bounds: List<Bound>
+    signature: String
+    defaults: List<String?>
+    conformance: Int?
+}
+
+struct TypeHeader {
+    module: String
+    name: String
+    kind: world.DefKind
+    public: Bool
+    sealed: Bool
+    generics: List<String>
+    bounds: List<Bound>
+    shape: String
+    closer: (String, String, String)?
+}
+
+struct InterfaceHeader {
+    module: String
+    name: String
+    public: Bool
+    generics: List<String>
+    bounds: List<Bound>
+    shape: String
+}
+
+pub fn changed(before: Snapshot, after: Snapshot, index: Int) -> String? {
+    let old_source = before.modules[index].outlined
+    let new_source = after.modules[index].outlined
+    if imports(old_source) != imports(new_source) {
+        return Some("changed import bindings or graph")
+    }
+
+    let old = before.analysis.program.world
+    let new = after.analysis.program.world
+    let protected_before = protected(old_source)
+    let protected_after = protected(new_source)
+    let old_count = old.fns.len() + old.defs.len() + old.interfaces.len()
+    let new_count = new.fns.len() + new.defs.len() + new.interfaces.len()
+    if old_count != new_count || protected_before.len() != protected_after.len() {
+        return Some("changed non-authority declaration membership")
+    }
+    if function_headers(before, old) != function_headers(after, new)
+        || type_headers(old) != type_headers(new)
+        || interface_headers(old) != interface_headers(new) {
+        return Some("changed non-authority declaration header or visibility")
+    }
+    if protected_before != protected_after {
+        return Some("changed constant, test or conformance declaration")
+    }
+    None
+}
+
+fn imports(source: Outlined) -> List<String> {
+    source
+        .outline
+        .imports
+        .map(fn(entry) { source.text.byte_slice(entry.start..entry.end) })
+}
+
+fn protected(source: Outlined) -> List<String> {
+    let items = source.outline.items
+    var found = List<String>()
+    for row in 0..items.nodes.len() {
+        match items.kinds[row] {
+            ItemKind.ValueDecl | ItemKind.TestDecl | ItemKind.ConformDecl =>
+                found.push(source.text.byte_slice(items.starts[row]..items.ends[row]))
+            _ => {}
+        }
+    }
+    found
+}
+
+fn owner(found: World, module: Int) -> String {
+    found.modules.get(module).map(fn(home) { home.name }) ?? "std"
+}
+
+fn function_headers(snapshot: Snapshot, found: World) -> List<FunctionHeader> {
+    found
+        .fns
+        .map(
+            fn(def) {
+                let unit = snapshot.modules.get(def.module - found.hosts)
+                let defaults = match unit {
+                    Some(module) =>
+                        def
+                            .defaults
+                            .map(
+                                fn(default) {
+                                    default.map(
+                                        fn(node) {
+                                            view.text(module.outlined.syntax, node)
+                                        },
+                                    )
+                                },
+                            )
+                    None => []
+                }
+                FunctionHeader(
+                    module: owner(found, def.module),
+                    name: def.name,
+                    public: def.public,
+                    generics: def.generics.names,
+                    bounds: interface_model.bounds(found, def.generics),
+                    signature: interface_model.function(found, def.signature).key,
+                    defaults,
+                    conformance: def.conformance,
+                )
+            },
+        )
+}
+
+fn type_headers(found: World) -> List<TypeHeader> {
+    found
+        .defs
+        .map(
+            fn(def) {
+                let closer = match def.close {
+                    Some(world.Closer.ClosedBy(id)) => {
+                        let function = found.fns[id]
+                        Some(
+                            (
+                                owner(found, function.module),
+                                function.name,
+                                interface_model.dispatch(found, function.signature),
+                            ),
+                        )
+                    }
+                    Some(world.Closer.ClosedByBuiltin(id)) =>
+                        Some(("std", found.builtins[id].identity, ""))
+                    None => None
+                }
+                TypeHeader(
+                    module: owner(found, def.module),
+                    name: def.name,
+                    kind: def.kind,
+                    public: def.public,
+                    sealed: def.sealed,
+                    generics: def.generics.names,
+                    bounds: interface_model.bounds(found, def.generics),
+                    shape: interface_model.definition_shape(found, def).key,
+                    closer,
+                )
+            },
+        )
+}
+
+fn interface_headers(found: World) -> List<InterfaceHeader> {
+    let forest = effect_rows.forest(found)
+    found
+        .interfaces
+        .map(
+            fn(def) {
+                InterfaceHeader(
+                    module: owner(found, def.module),
+                    name: def.name,
+                    public: def.public,
+                    generics: def.generics.names,
+                    bounds: interface_model.bounds(found, def.generics),
+                    shape: interface_model.contract_form(found, forest, def).key,
+                )
+            },
+        )
+}

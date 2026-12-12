@@ -970,11 +970,11 @@ fn slot_value(
             NativeSlot::Owned(object) => return Some(object.clone().into_value()),
             NativeSlot::Scalar(scalar) => return Some(scalar.into_guest()),
             NativeSlot::Borrowed { frame: owner, reg } => (frame, register) = (*owner, *reg),
-            NativeSlot::BorrowedPlace { frame, reg, fields } => {
+            NativeSlot::BorrowedPlace { frame, reg, path } => {
                 let NativeSlot::Owned(owner) = frames.get(*frame)?.slots.get(*reg as usize)? else {
                     return None;
                 };
-                return owner.clone().into_value().copy_fields(fields);
+                return owner.clone().into_value().copy_selected(path);
             }
             NativeSlot::Uninit | NativeSlot::Opaque => return None,
         }

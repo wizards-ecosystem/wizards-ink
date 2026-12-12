@@ -620,17 +620,8 @@ fn cell_place(
     };
     match op {
         Op::Load(dst, local_operand!(src, path, Mode::Borrow)) => {
-            let fields = program.paths[path as usize]
-                .iter()
-                .map(|part| match *part {
-                    Proj::Field(field) => Some(field),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or(PlaceError::Invalid)?;
-            if !state.lend_place(dst, src, fields) {
-                return Err(PlaceError::Invalid);
-            }
+            let steps = place_steps(state, program, path).ok_or(PlaceError::Invalid)?;
+            state.lend_place(dst, src, steps)?;
         }
         Op::Assign(dst, local_operand!(src, mode @ (Mode::Copy | Mode::Move)))
         | Op::Store(local_place!(dst), local_operand!(src, mode @ (Mode::Copy | Mode::Move))) => {

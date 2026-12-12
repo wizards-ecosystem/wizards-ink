@@ -60,6 +60,16 @@ pub fn add_standard(
 ) -> Result<List<Module>, fs.Error>
     uses fs.read
 {
+    add_retained_standard(standard, &program, Map<String, Module>())
+}
+
+pub fn add_retained_standard(
+    standard: fs.Dir,
+    program: inout Program,
+    retained: Map<String, Module>,
+) -> Result<List<Module>, fs.Error>
+    uses fs.read
+{
     var wanted = List<String>()
     for (_, found) in program.outlines {
         for entry in found.imports {
@@ -75,7 +85,12 @@ pub fn add_standard(
     }
     var added = List<Module>()
     for name in wanted {
-        added.push(try standard_module(standard, name, &program))
+        if let Some(module) = retained[name] {
+            program.outlines[module.key] = module.outlined.outline
+            added.push(module)
+        } else {
+            added.push(try standard_module(standard, name, &program))
+        }
     }
     Ok(added)
 }

@@ -1,0 +1,256 @@
+import std.fs
+import std.io
+import std.json
+import query_inputs
+import query_inputs.Input
+import query_inputs.OpenError
+import query_inputs.Target
+import query_service
+import query_transition
+import query_transition.Comparison
+import query_transition.Delta
+import query_transition.Nominal
+import query_transition.Version
+import tool_authority
+import tool_json
+import tool_locations
+import tool_locations.Position
+import tool_locations.Units
+
+pub let usage =
+    "Usage: wzi authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json] [--offline]"
+
+struct Options {
+    file: String
+    replacement: String
+    before: Position
+    after: Position
+    machine: Bool
+}
+
+fn position(at: Map<String, Int>, name: String) -> Result<Position, String> {
+    let line = at["--{name}-line"] ?? return Err("--{name}-line is required")
+    let column = at["--{name}-column"] ?? return Err("--{name}-column is required")
+    Ok(Position(line, column))
+}
+
+fn options(args: List<String>) -> Result<Options, String> {
+    var paths = List<String>()
+    var machine = false
+    var index = 0
+    var coordinates = Map<String, Int>()
+    while index < args.len() {
+        let word = args[index]
+        index += 1
+        match word {
+            "--offline" => {}
+            "--json" => {
+                machine = true
+            }
+            "--before-line" | "--before-column" | "--after-line" | "--after-column" => {
+                if coordinates.contains_key(word) {
+                    return Err("duplicate authority transition option `{word}`")
+                }
+                let number = args.get(index) ?? return Err("`{word}` needs a value")
+                let value =
+                    tool_json.decimal(number)
+                        ?? return Err("`{word}` needs a positive integer")
+                if value == 0 || value > 4294967295 {
+                    return Err("`{word}` is outside the one-based coordinate range")
+                }
+                coordinates[word] = value - 1
+                index += 1
+            }
+            _ if word.starts_with("-") =>
+                return Err("unknown authority transition option `{word}`")
+            _ => paths.push(word)
+        }
+    }
+    if paths.len() != 2 {
+        return Err("authority-transition needs a source file and a replacement file")
+    }
+    Ok(
+        Options(
+            file: paths[0],
+            replacement: paths[1],
+            before: try position(coordinates, "before"),
+            after: try position(coordinates, "after"),
+            machine,
+        ),
+    )
+}
+
+fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenError>
+    uses env, fs.read
+{
+    if let Ok(_) = fs.read_only(caps, wanted.file) {
+        return Err(
+            OpenError.Refused("not-a-source-file", "{wanted.file} is not a source file"),
+        )
+    }
+    let buffers = Map<String, String>()
+    let snapshot = try query_inputs.open_checked(
+        caps,
+        input,
+        Target.File(wanted.file),
+        buffers,
+    )
+    let index =
+        query_service.module_index(snapshot, wanted.file)
+            ?? return Err(OpenError.Refused("not-open", "`{wanted.file}` is not open"))
+    let source = try query_inputs.read(caps, input, buffers, wanted.replacement)
+    match query_transition.compare(
+        caps,
+        input,
+        snapshot,
+        index,
+        source,
+        Uint64(snapshot.revisions[index]),
+        wanted.before,
+        wanted.after,
+    ) {
+        Ok(found) => Ok(found)
+        Err(why) => Err(OpenError.Refused("analysis-failed", why))
+    }
+}
+
+pub fn run(caps: Caps, input: Input, args: List<String>) -> Result<Bool, String>
+    uses env, fs.read, io
+{
+    let wanted = try options(args)
+    let found = match assess(caps, input, wanted) {
+        Ok(transition) => transition
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            tool_authority.failure(wanted.machine, code, message)
+            return Ok(false)
+        }
+    }
+    let answer = if wanted.machine {
+        "{tool_json.pretty(query_transition.structured(found))}\n"
+    } else {
+        render(found)
+    }
+    io.write(answer)
+    io.flush()
+    Ok(true)
+}
+
+fn render(found: Comparison) -> String {
+    let sources = found.sources
+    let exercise = query_transition.change_class(found.exercise, false)
+    let ceiling = query_transition.change_class(found.ceiling, true)
+    var lines = [
+        "Authority transition for {sources.file} at base revision {sources.revision} (candidate not published)",
+        "Assessment: {found.overall}; public authority-bound compatibility: {found.public_compatibility}",
+        "Inferred authority exercise: {exercise}; effective authority bound: {ceiling}",
+        "Entry: {sources.entry}; declaration byte offsets: {sources.before_offset} -> {sources.after_offset}; replacement: {sources.replacement.byte_count()} bytes",
+        "Profile: unavailable",
+    ]
+    for row in sources.context {
+        lines.push(
+            "  Context {row.module}: {row.file}; revision {row.revision}; {row.text.byte_count()} bytes",
+        )
+    }
+    if let Some(reason) = found.reason {
+        lines.push("Unassessed: {reason}")
+    }
+    lines.extend(snapshot("Before", found.before))
+    lines.extend(snapshot("Candidate", found.after))
+    for (label, delta) in [
+        ("Authority exercise", found.exercise),
+        ("Effective bound", found.ceiling),
+    ] {
+        lines.push("{label} comparison complete: {delta.complete}")
+        lines.push(row("Added", delta.added.map(nominal_text)))
+        lines.push(row("Removed", delta.removed.map(nominal_text)))
+    }
+    for (label, delta) in [
+        ("Callback forwarding", found.forwarding),
+        ("Generic cleanup", found.cleanup),
+        ("Nonescaping fn parameters", found.nonescaping),
+    ] {
+        lines.push(position_delta(label, delta))
+    }
+    lines.push("Behavior comparison complete: {found.behavior.complete}")
+    lines.push(row("Added behavior", found.behavior.added))
+    lines.push(row("Removed behavior", found.behavior.removed))
+    lines.push("Provenance comparison complete: {found.provenance.complete}")
+    for (label, origins) in [
+        ("Added", found.provenance.added),
+        ("Removed", found.provenance.removed),
+    ] {
+        for (module, authority, provenance) in origins {
+            lines.push("  {label} origin: {module}.{authority}; {provenance}")
+        }
+    }
+    lines.push("")
+    lines.push("The suspend fact describes possible suspension, not a measured wait.")
+    lines.push("This comparison covers admitted authority and capture facts.")
+    lines.push("")
+    lines.join("\n")
+}
+
+fn snapshot(label: String, version: Version) -> List<String> {
+    let state = if version.valid { "Checked" } else { "Invalid" }
+    var lines = ["{label}: {state}; inference complete: {version.complete}"]
+    if let Some(def) = version.declaration {
+        let source = def.location.source
+        let at = tool_locations.position(source, def.location.start, Units.Scalar)
+        let facts = def.callable
+        lines.push(
+            "  {def.module}.{def.name} at {source.name}:{at.line + 1}:{at.column + 1}",
+        )
+        lines.push(row("Inferred authority", facts.inferred))
+        if let Some(declared) = facts.declared {
+            lines.push(row("Declared authority", declared))
+        } else {
+            lines.push("  Declared authority: absent (effective bound is inferred)")
+        }
+        lines.push(row("Reserved headroom", facts.reserved))
+        lines.push(row("Ground nominal authority", def.ground.map(nominal_text)))
+        lines.push(row("Effective nominal bound", def.effective_bound.map(nominal_text)))
+        lines.push(
+            "  Unknown callable facts: {facts.unknown}; nonescaping fn parameter positions (zero-based): {positions(def.nonescaping)}",
+        )
+        lines.push(row("Forwards", facts.forwards))
+        lines.push(row("Cleanup forwards", facts.cleanup))
+        lines.push(row("Behavior", facts.behavior))
+        lines.push(
+            row("Evidence", facts.evidence.map(fn((kind, via)) { "{kind} ({via})" })),
+        )
+        for (module, authority, provenance) in facts.origins {
+            lines.push("  Origin: {module}.{authority}; {provenance}")
+        }
+    }
+    for diagnostic in version.issues {
+        let at = tool_locations.position(
+            diagnostic.source,
+            diagnostic.issue.start,
+            Units.Scalar,
+        )
+        let severity = if diagnostic.issue.warning { "Warning" } else { "Error" }
+        lines.push(
+            "  {diagnostic.source.name}:{at.line + 1}:{at.column + 1} {severity} [{diagnostic.issue.code}]: {diagnostic.issue.message}",
+        )
+    }
+    lines
+}
+
+fn nominal_text(found: Nominal) -> String {
+    let name = "{found.module}.{found.name}"
+    found.file.map(fn(file) { "{name} ({file})" }) ?? name
+}
+
+fn positions(values: List<Int>) -> String {
+    "[{values.map(fn(value) { "{value}" }).join(", ")}]"
+}
+
+fn position_delta(label: String, delta: Delta<Int>) -> String {
+    "{label}: comparison complete {delta.complete}; added {positions(delta.added)}; removed {positions(delta.removed)} (zero-based positions)"
+}
+
+fn row(label: String, values: List<String>) -> String {
+    let text = if values.len() == 0 { "none" } else { values.join(", ") }
+    "  {label}: {text}"
+}

@@ -4,6 +4,7 @@ use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::heap::FrameContext;
 use crate::interp::value::{
     BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
+    ValueProjection,
 };
 use wizir::code::{BodyId, Reg, ScalarType};
 use wizir::ids::EnumId;
@@ -254,7 +255,7 @@ pub enum NativeSlot {
     BorrowedPlace {
         frame: usize,
         reg: Reg,
-        fields: Vec<u32>,
+        path: Vec<ValueProjection>,
     },
 }
 

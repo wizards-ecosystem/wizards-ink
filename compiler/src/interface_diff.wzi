@@ -8,7 +8,7 @@ import query_interface
 import query_interface.Item
 import tool_json
 
-enum Verdict {
+pub enum Verdict {
     Compatible
     Additive
     EffectBreaking
@@ -213,7 +213,11 @@ fn rank(verdict: Verdict) -> Int {
     }
 }
 
-fn verdict_name(verdict: Verdict) -> String {
+pub fn ceiling_verdict(widened: Bool) -> Verdict {
+    if widened { EffectBreaking } else { Compatible }
+}
+
+pub fn verdict_name(verdict: Verdict) -> String {
     match verdict {
         Compatible => "compatible"
         Additive => "additive"
@@ -306,7 +310,7 @@ fn moved(found: inout Diff, was: Item, now: Item) {
         let widened = !new.all(fn(authority) { known.contains(authority) })
         if widened || !old.all(fn(authority) { proposed.contains(authority) }) {
             let direction = if widened { Widened } else { Narrowed }
-            let verdict = if widened { EffectBreaking } else { Compatible }
+            let verdict = ceiling_verdict(widened)
             let from = Some(ceiling_text(was.ceiling ?? []))
             let into = Some(ceiling_text(now.ceiling ?? []))
             record(&found, now, Uses, direction, from, into, Some(verdict))

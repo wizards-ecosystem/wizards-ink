@@ -72,6 +72,70 @@ def authority_commands(command, launched, bootstrap, authority, effect_rows, man
         assert package_report([bootstrap, "effects"]) == (effect_status, checked)
         assert package_report([bootstrap, "capabilities"]) == (capability_status, report)
 
+    source = authority.parent / "transition.wzi"
+    replacement = authority.parent / "transition.txt"
+    published = "pub fn chosen() uses io {}\n"
+    proposed = 'pub fn chosen() uses io { print("new") }\n'
+    source.write_text(published, encoding="utf-8")
+    replacement.write_text(proposed, encoding="utf-8")
+    selection = {"beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}
+    params = {"file": str(source), "source": proposed, "expectedRevision": 0, **selection}
+    transition = "authorityTransition"
+    requests = [
+        request("open", {"file": str(source)}, "open"),
+        request(transition, params, "audit"),
+        request(transition, {**params, "source": proposed.replace("chosen()", "chosen(_n: Int)")}, "header"),
+        request(transition, {**params, "source": proposed.replace(" uses io", "")}, "invalid"),
+        request(transition, {**params, "expectedRevision": 2**64 - 1}, "stale"),
+        request(transition, {**params, "source": published}, "unpublished"),
+    ]
+    data = b"".join(encoded(row) + b"\n" for row in requests)
+    rows = launched("serve", stdin=data).splitlines()
+    results = {row["id"]: row for row in map(json.loads, rows[1:])}
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "serve"], input=data, stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        expected = {row["id"]: row for row in map(json.loads, seed.stdout.splitlines()[1:])}
+        assert results.keys() == expected.keys()
+        for key, response in results.items():
+            if key in ("open", "stale"):
+                assert response == expected[key]
+                continue
+            reference = expected[key]["result"]
+            assert reference["profile"]["limits"] and reference["profile"]["accounting_version"]
+            # The guest has no request meter. Compare every other transition fact.
+            profile = response["result"]["profile"]
+            assert profile is None or profile == reference["profile"]
+            assert response == {**expected[key], "result": {**reference, "profile": profile}}
+    audit = results["audit"]["result"]
+    assert audit["assessed"] and audit["overall"] == "audit"
+    assert audit["public_compatibility"] == "compatible"
+    assert audit["exercise"] == {
+        "complete": True, "change": "increased", "added": [{"module": "std", "file": None, "effect": "io"}],
+        "removed": [],
+    }
+    assert audit["ceiling"] == {"complete": True, "change": "unchanged", "added": [], "removed": []}
+    assert audit["source_pair"]["base_revision"] == 0
+    header = results["header"]["result"]
+    assert not header["assessed"] and header["reason"] == "changed non-authority declaration header or visibility"
+    invalid = results["invalid"]["result"]
+    assert invalid["after"]["outcome"] == "invalid" and invalid["after"]["inference_complete"]
+    assert invalid["exercise"]["complete"] and not invalid["ceiling"]["complete"]
+    assert results["stale"]["error"]["code"] == "compiler-invalidated"
+    assert results["unpublished"]["result"]["overall"] == "noChange"
+    assert source.read_text(encoding="utf-8") == published
+
+    coordinates = ["--before-line", "1", "--before-column", "8", "--after-line", "1", "--after-column", "8"]
+    cli = launched("authority-transition", source, replacement, *coordinates, "--json")
+    assert json.loads(cli) == audit
+    missing = subprocess.run(
+        command("authority-transition", source, authority.parent / "missing.txt", *coordinates, "--json"),
+        cwd=COMPILER, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+    )
+    assert missing.returncode == 1 and not missing.stderr
+    assert json.loads(missing.stdout)["error"]["code"] == "cannot-read"
+
 
 def public_interface(launched, bootstrap, workspace):
     source = workspace / "surface.wzi"

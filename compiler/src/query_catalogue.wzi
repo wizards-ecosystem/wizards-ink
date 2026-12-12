@@ -13,6 +13,7 @@ pub enum Question {
     Fits
     ContextFor
     PrefixTypability
+    AuthorityTransition
     AllowedEffects
     Definition
     Hover
@@ -32,6 +33,7 @@ pub enum Question {
 pub enum Kind {
     Text
     Nonnegative
+    Revision
 }
 
 pub enum Rule {
@@ -55,6 +57,10 @@ pub struct Entry {
 
 fn text(name: String, about: String) -> Param {
     Param(name, kind: Kind.Text, rule: Rule.Required, about)
+}
+
+fn integer(name: String, about: String) -> Param {
+    Param(name, kind: Kind.Nonnegative, rule: Rule.Required, about)
 }
 
 fn position() -> List<Param> {
@@ -222,6 +228,28 @@ pub fn catalogue() -> List<Entry> {
             params: [text("file", "path of a file in the program")],
         ),
         Entry(
+            question: Question.AuthorityTransition,
+            name: "authorityTransition",
+            summary: "Compare a source declaration with a noncommitting candidate; authority, capture facts and uncertainty remain distinct.",
+            params: [
+                text("file", "path of exactly one retained ordinary source"),
+                text("source", "complete replacement source; never published"),
+                Param(
+                    name: "expectedRevision",
+                    kind: Kind.Revision,
+                    rule: Rule.Required,
+                    about: "actual published source revision",
+                ),
+                integer("beforeLine", "zero-based declaration-name line"),
+                integer("beforeColumn", "zero-based UTF-16 declaration-name column"),
+                integer("afterLine", "zero-based candidate declaration-name line"),
+                integer(
+                    "afterColumn",
+                    "zero-based UTF-16 candidate declaration-name column",
+                ),
+            ],
+        ),
+        Entry(
             question: Question.PublicInterface,
             name: "publicInterface",
             summary: "Every `pub` item of the program containing a file: its signature, declared `uses` ceiling, conformances, inferred `fip` clause and definition hash.",
@@ -319,6 +347,10 @@ pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
             match param.kind {
                 Kind.Text if tool_json.text(value, param.name).is_none() =>
                     return Err("`{entry.name}` parameter `{param.name}` must be a string")
+                Kind.Revision if tool_json.revision(provided).is_none() =>
+                    return Err(
+                        "expectedRevision must be an unsigned 64-bit source revision",
+                    )
                 Kind.Nonnegative if tool_json.nonnegative(provided).is_none() =>
                     return Err(
                         "`{entry.name}` parameter `{param.name}` must be a non-negative integer",
@@ -355,7 +387,7 @@ fn description(entry: Entry) -> json.Value {
 fn param_description(param: Param) -> json.Value {
     let kind = match param.kind {
         Text => "string"
-        Nonnegative => "non-negative integer"
+        Nonnegative | Revision => "non-negative integer"
     }
     let group = match param.rule {
         Required => json.Value.Null

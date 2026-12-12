@@ -6,7 +6,10 @@ use std::rc::Rc;
 use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::Panic;
 use crate::interp::heap::{FrameContext, deactivate_frame};
-use crate::interp::value::{BLOCK_ENUM, Block, Capture, Heap, MapKey, Scalar, Value as GuestValue};
+use crate::interp::value::{
+    BLOCK_ENUM, Block, Capture, Heap, MapKey, PlaceError, PlaceStep, Scalar, Value as GuestValue,
+    ValueProjection,
+};
 use crate::native::SlotTag;
 use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::EnumId;
@@ -120,7 +123,7 @@ impl Drop for NativeViews {
 struct PlaceLoan {
     frame: usize,
     root: Reg,
-    fields: Vec<u32>,
+    path: Vec<ValueProjection>,
 }
 
 #[repr(C)]
@@ -754,65 +757,66 @@ impl NativeState {
         NativeSlot::BorrowedPlace {
             frame: loan.frame,
             reg: loan.root,
-            fields: loan.fields.clone(),
+            path: loan.path.clone(),
         }
     }
 
-    pub(super) fn lend_place(&mut self, dst: Reg, src: Reg, fields: Vec<u32>) -> bool {
+    pub(super) fn lend_place(
+        &mut self,
+        dst: Reg,
+        src: Reg,
+        steps: Vec<PlaceStep>,
+    ) -> Result<(), PlaceError> {
         let [value, tag] = self.registers.as_chunks::<2>().0[src as usize];
-        let Some(scalar) = self
-            .with_value(src, |value| {
-                let selected = fields
-                    .iter()
-                    .try_fold(value, |at, &field| at.field(field))?;
-                Some(NativeValue::of_guest(selected))
-            })
-            .flatten()
-        else {
-            return false;
-        };
-        if let Some(value) = scalar {
-            self.write(dst, value);
-            return true;
-        }
-        let loan = if tag == SLOT_PLACE_BORROWED {
-            let Some(origin) = self
-                .place_loans
-                .get(value as usize)
-                .and_then(Option::as_ref)
-            else {
-                return false;
-            };
+        let origin = if tag == SLOT_PLACE_BORROWED {
+            let origin = self.place_loan(value).ok_or(PlaceError::Invalid)?;
             if origin.frame == self.call_frames.len() && origin.root == dst {
-                return false;
+                return Err(PlaceError::Invalid);
             }
-            if fields.is_empty() {
+            if steps.is_empty() {
                 self.write_slot(dst, [value, tag]);
-                return true;
+                return Ok(());
             }
-            PlaceLoan {
-                frame: origin.frame,
-                root: origin.root,
-                fields: origin.fields.iter().copied().chain(fields).collect(),
-            }
+            Some(origin)
         } else {
-            let (frame, root) = if is_owned_tag(tag) {
-                (self.call_frames.len(), src)
-            } else {
-                let Some(owner) = self.unambiguous_owner(value, tag) else {
-                    return false;
-                };
-                owner
-            };
-            if frame == self.call_frames.len() && root == dst {
-                return false;
-            }
-            PlaceLoan {
-                frame,
-                root,
-                fields,
-            }
+            None
         };
+        let mut path = origin
+            .as_ref()
+            .map_or_else(Vec::new, |loan| loan.path.clone());
+        let [root_value, root_tag] = match &origin {
+            Some(loan) => self.place_owner(loan).ok_or(PlaceError::Invalid)?,
+            None => [value, tag],
+        };
+        let scalar = self
+            .with_slot_value(root_value, root_tag, |root| {
+                for step in steps {
+                    root.extend_projection(&mut path, step)?;
+                }
+                if matches!(path.last(), Some(ValueProjection::Slice(..))) {
+                    return Ok(None);
+                }
+                root.select_value(&path)
+                    .map(|value| NativeValue::of_guest(&value))
+                    .ok_or(PlaceError::Invalid)
+            })
+            .ok_or(PlaceError::Invalid)??;
+        if let Some(scalar) = scalar {
+            self.write(dst, scalar);
+            return Ok(());
+        }
+
+        let (frame, root) = match origin {
+            Some(loan) => (loan.frame, loan.root),
+            None if is_owned_tag(tag) => (self.call_frames.len(), src),
+            None => self
+                .unambiguous_owner(value, tag)
+                .ok_or(PlaceError::Invalid)?,
+        };
+        if frame == self.call_frames.len() && root == dst {
+            return Err(PlaceError::Invalid);
+        }
+
         if self.free_place_loans.is_empty() && self.place_loans.len() >= self.collect_place_loans_at
         {
             self.collect_place_loans();
@@ -824,9 +828,23 @@ impl NativeState {
         if index == self.place_loans.len() {
             self.place_loans.push(None);
         }
-        self.place_loans[index] = Some(Rc::new(loan));
+        self.place_loans[index] = Some(Rc::new(PlaceLoan { frame, root, path }));
         self.write_slot(dst, [index as i64, SLOT_PLACE_BORROWED]);
-        true
+        Ok(())
+    }
+
+    fn place_loan(&self, value: i64) -> Option<Rc<PlaceLoan>> {
+        self.place_loans.get(value as usize)?.clone()
+    }
+
+    fn place_owner(&self, loan: &PlaceLoan) -> Option<[i64; 2]> {
+        let window = if loan.frame == self.call_frames.len() {
+            &self.registers
+        } else {
+            &self.call_frames.get(loan.frame)?.registers
+        };
+        let &slot = window.as_chunks::<2>().0.get(loan.root as usize)?;
+        is_owned_tag(slot[1]).then_some(slot)
     }
 
     fn unambiguous_owner(&self, value: i64, tag: i64) -> Option<(usize, Reg)> {
@@ -887,22 +905,10 @@ impl NativeState {
         if tag != SLOT_PLACE_BORROWED {
             return self.with_slot_value(value, tag, read);
         }
-        let loan = Rc::clone(self.place_loans.get(value as usize)?.as_ref()?);
-        let window = if loan.frame == self.call_frames.len() {
-            &self.registers
-        } else {
-            &self.call_frames.get(loan.frame)?.registers
-        };
-        let &[value, tag] = window.as_chunks::<2>().0.get(loan.root as usize)?;
-        if !is_owned_tag(tag) {
-            return None;
-        }
-        self.with_slot_value(value, tag, |value| {
-            let field = loan
-                .fields
-                .iter()
-                .try_fold(value, |at, &field| at.field(field))?;
-            Some(read(field))
+        let loan = self.place_loan(value)?;
+        let [value, tag] = self.place_owner(&loan)?;
+        self.with_slot_value(value, tag, |root| {
+            root.select_value(&loan.path).map(|field| read(&field))
         })?
     }
 

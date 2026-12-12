@@ -1269,6 +1269,12 @@ the batch check under the original file name and revision. The Wizzy service ret
 a null profile until it accounts for compiler requests, so the verdict alone cannot
 establish parity with the budgeted stage 0 query.
 
+`authority-transition` checks the proposed source without publishing it. The service
+requires the expected revision and uses zero-based UTF-16 positions. The standalone
+command accepts one-based line and column numbers. A change in a non-authority part of
+the declaration header makes the comparison unassessed. The result distinguishes what
+the function exercises from the authority its public signature permits.
+
 Interface comparison, version checks and diff certificates use the same resolved
 declarations. The SARIF adapter reads the same diagnostic spans, edits and rule
 explanations as the editor. The executable still relies on the host for package

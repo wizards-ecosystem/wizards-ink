@@ -498,16 +498,24 @@ impl Value {
     }
 
     pub fn copy_selected(&self, path: &[ValueProjection]) -> Option<Self> {
+        self.select_value(path).map(Cow::into_owned)
+    }
+
+    pub(crate) fn select_value(&self, path: &[ValueProjection]) -> Option<Cow<'_, Self>> {
         let (value, window) = self.selected_window(path)?;
         match (&*value, window) {
-            (Self::List(items), Some((start, end))) => Some(Self::List(items.slice(start, end))),
+            (Self::List(items), Some((start, end))) => {
+                Some(Cow::Owned(Self::List(items.slice(start, end))))
+            }
             (Self::Bytes(bytes), Some((start, _)))
                 if matches!(path.last(), Some(ValueProjection::Index(_))) =>
             {
-                Some(Self::byte(bytes.as_slice()[start]))
+                Some(Cow::Owned(Self::byte(bytes.as_slice()[start])))
             }
-            (Self::Bytes(bytes), Some((start, end))) => Some(Self::Bytes(bytes.slice(start, end))),
-            (_, None) => Some(value.into_owned()),
+            (Self::Bytes(bytes), Some((start, end))) => {
+                Some(Cow::Owned(Self::Bytes(bytes.slice(start, end))))
+            }
+            (_, None) => Some(value),
             _ => None,
         }
     }

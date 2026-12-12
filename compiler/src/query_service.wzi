@@ -18,6 +18,7 @@ import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
 import query_symbols
+import query_transition
 import query_prefix
 import query_members
 import tool_json
@@ -114,6 +115,37 @@ pub fn call(
                     ),
                 ),
             )
+        }
+        Question.AuthorityTransition => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let source =
+                tool_json.text(params, "source")
+                    ?? return Err("missing replacement source")
+            let revision =
+                tool_json.revision(
+                    tool_json.get(params, "expectedRevision") ?? json.Value.Null,
+                )
+                    ?? return Err(
+                        "expectedRevision must be an unsigned 64-bit source revision",
+                    )
+            let before = Position(
+                line: try transition_coordinate(params, "beforeLine"),
+                column: try transition_coordinate(params, "beforeColumn"),
+            )
+            let after = Position(
+                line: try transition_coordinate(params, "afterLine"),
+                column: try transition_coordinate(params, "afterColumn"),
+            )
+            let found = try transition(
+                caps,
+                service,
+                file,
+                source,
+                revision,
+                before,
+                after,
+            )
+            Ok(query_transition.structured(found))
         }
         Question.PublicInterface => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
@@ -365,7 +397,51 @@ pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String
     Err("`{file}` is not open")
 }
 
-fn module_index(snapshot: Snapshot, file: String) -> Int? uses env {
+fn transition_coordinate(params: json.Value, name: String) -> Result<Int, String> {
+    let value =
+        tool_json.integer(params, name)
+            ?? return Err("`{name}` must be a non-negative integer")
+    if value > 4294967295 {
+        return Err("`{name}` is outside the unsigned 32-bit range")
+    }
+    Ok(value)
+}
+
+pub fn transition(
+    caps: Caps,
+    service: Service,
+    file: String,
+    source: String,
+    revision: Uint64,
+    before: Position,
+    after: Position,
+) -> Result<query_transition.Comparison, String>
+    uses env, fs.read
+{
+    let path = query_inputs.path_of(service.input, file)
+    var selected: (Snapshot, Int)? = None
+    for program in service.programs {
+        if let Some(index) = module_index(program.snapshot, path) {
+            if selected.is_some() {
+                return Err("`{file}` belongs to more than one published program")
+            }
+            selected = Some((program.snapshot, index))
+        }
+    }
+    let (snapshot, index) = selected ?? return Err("`{file}` is not open")
+    query_transition.compare(
+        caps,
+        service.input,
+        snapshot,
+        index,
+        source,
+        revision,
+        before,
+        after,
+    )
+}
+
+pub fn module_index(snapshot: Snapshot, file: String) -> Int? uses env {
     for index in 0..snapshot.count {
         if tool_paths.same(snapshot.modules[index].path, file) {
             return Some(index)

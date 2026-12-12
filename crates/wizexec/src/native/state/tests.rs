@@ -32,7 +32,7 @@ fn a_view_reached_through_its_address_sees_the_owners_writes_and_the_owner_sees_
 fn a_native_field_loan_follows_its_owner_without_holding_the_field() {
     use std::rc::Rc;
 
-    use crate::interp::value::Value;
+    use crate::interp::value::{PlaceStep, Value};
     use wizir::code::BodyId;
 
     let mut state = super::NativeState::new(BodyId(0), 4, Rc::default());
@@ -47,8 +47,8 @@ fn a_native_field_loan_follows_its_owner_without_holding_the_field() {
     let Value::Tuple(field) = &before[0] else {
         panic!("expected a tuple field");
     };
-    assert!(state.lend_place(1, 0, vec![0]));
-    assert!(state.lend_place(2, 1, vec![]));
+    state.lend_place(1, 0, vec![PlaceStep::Field(0)]).unwrap();
+    state.lend_place(2, 1, vec![]).unwrap();
     assert_eq!(field.strong_count(), 1);
     state.clear_register(1);
     drop(state.replace_field_path(0, [1], Value::Int(1)));

@@ -17,6 +17,7 @@ import tool_explain
 import tool_mcp
 import tool_lsp
 import tool_paths
+import tool_transition
 import tool_json
 
 pub fn launch(caps: Caps, command: String, words: List<String>)
@@ -57,6 +58,11 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
     }
     if command == "query" && ["-h", "--help"].contains(args.get(0) ?? "") {
         query_help()
+        return Ok(true)
+    }
+    if command == "authority-transition" && ["-h", "--help"].contains(args.get(0) ?? "") {
+        io.write("{tool_transition.usage}\n")
+        io.flush()
         return Ok(true)
     }
     let authority = if command == "effects" || command == "capabilities" {
@@ -102,6 +108,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
         "serve" if args.len() == 0 => query_stdio.serve(caps, input, release)
         "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, release)
         "query" => try ask(caps, input, args)
+        "authority-transition" => return tool_transition.run(caps, input, args)
         "doc" => try doc(caps, input, args)
         "def-hash" => try hashes(caps, input, args)
         "mcp" => try mcp(caps, input, args, release)
@@ -115,7 +122,8 @@ fn query_help() uses io {
         "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--base PATH] [--previous VERSION --proposed VERSION] [--code CODE] [--brief]\n\n",
     )
     for entry in query_catalogue.catalogue() {
-        if entry.question != Question.Open && entry.question != Question.Edit {
+        if entry.question != Question.Open && entry.question != Question.Edit
+            && entry.question != Question.AuthorityTransition {
             io.write("  {entry.name}  {entry.summary}\n")
         }
     }
@@ -130,6 +138,9 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         query_catalogue.lookup(question) ?? return Err("unknown query `{question}`")
     if entry.question == Question.Open || entry.question == Question.Edit {
         return Err("`{question}` is a session operation")
+    }
+    if entry.question == Question.AuthorityTransition {
+        return Err("use `wzi authority-transition` for a file comparison")
     }
     var options = Map<String, String>()
     var brief = false

@@ -1,5 +1,20 @@
 import std.json
 
+pub let invalidated = "compiler operation invalidated"
+
+pub fn query_failure(message: String) -> json.Value {
+    if message == invalidated {
+        object(
+            [
+                member("code", json.Value.Text("compiler-invalidated")),
+                member("message", json.Value.Text(message)),
+            ],
+        )
+    } else {
+        json.Value.Text(message)
+    }
+}
+
 pub fn member(key: String, value: json.Value) -> json.Member {
     json.Member(key, value)
 }
@@ -56,6 +71,26 @@ pub fn decimal(text: String) -> Int? {
         value = value * 10 + digit
     }
     Some(value)
+}
+
+pub fn revision(value: json.Value) -> Uint64? {
+    let token = match value {
+        json.Value.Number(token) => token
+        _ => return None
+    }
+    let maximum: Uint64 = 18446744073709551615
+    var parsed: Uint64 = 0
+    for byte in token.encode_utf8() {
+        if !(48 <= byte <= 57) {
+            return None
+        }
+        let digit = Uint64(byte) - 48
+        if parsed > (maximum - digit) / 10 {
+            return None
+        }
+        parsed = parsed * 10 + digit
+    }
+    Some(parsed)
 }
 
 pub fn integer(value: json.Value, name: String) -> Int? {

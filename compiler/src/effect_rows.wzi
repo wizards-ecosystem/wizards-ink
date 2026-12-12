@@ -38,6 +38,25 @@ pub fn forest(found: World) -> Forest {
     Forest(parents, children)
 }
 
+/// Expands undeclared namespaces to their declared members.
+pub fn concrete(found: World, forest: Forest, ids: List<Int>) -> List<Int> {
+    var pending = ids.sorted()
+    var seen = Set<Int>()
+    var declared = List<Int>()
+    while let Some(id) = pending.pop() {
+        if seen.contains(id) {
+            continue
+        }
+        seen.add(id)
+        if found.effects[id].declared {
+            declared.push(id)
+        } else {
+            pending.extend(forest.children[id])
+        }
+    }
+    declared
+}
+
 /// A set as a clause names it: a namespace stands for its children once every one is present, and
 /// an effect under one present is left out.
 pub fn canonical(found: World, forest: Forest, set: List<Int>) -> List<Int> {

@@ -155,7 +155,7 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
     found.unsound.is_none()
 }
 
-fn failure(machine: Bool, code: String, message: String) uses io {
+pub fn failure(machine: Bool, code: String, message: String) uses io {
     if machine {
         let detail = tool_json.object(
             [

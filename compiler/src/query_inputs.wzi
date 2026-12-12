@@ -311,7 +311,7 @@ fn local_source(folder: fs.Dir, name: String) -> Bool uses fs.read {
     }
 }
 
-fn read(
+pub fn read(
     caps: Caps,
     input: Input,
     buffers: Map<String, String>,
@@ -457,12 +457,79 @@ fn checked(
 }
 
 pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot, String> {
+    let (modules, program) = replacement(snapshot, index, text)
+    checked_replacement(snapshot, modules, program)
+}
+
+pub fn recheck_standard(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+    index: Int,
+    text: String,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
+    let (sources, graph) = replacement(snapshot, index, text)
+    var modules = sources
+    var program = graph
+    let before = standard_imports(snapshot.modules[index], program.written)
+    let after = standard_imports(modules[index], program.written)
+    if before == after {
+        return checked_replacement(snapshot, modules, program)
+    }
+    let standard = match fs.read_only(caps, input.standard) {
+        Ok(opened) => opened
+        Err(error) => return Err("cannot read the standard sources: {error}")
+    }
+    let first = snapshot.count + 1
+    var retained = Map<String, Module>()
+    for module in modules[first..modules.len()] {
+        retained[module.key.name] = module
+        let _ = program.outlines.remove(module.key)
+    }
+    modules = modules[0..first]
+    loop {
+        let loaded = match loader.add_retained_standard(standard, &program, retained) {
+            Ok(loaded) => loaded
+            Err(error) => return Err("cannot read the standard sources: {error}")
+        }
+        if loaded.len() == 0 {
+            break
+        }
+        modules.extend(loaded)
+    }
+    checked_replacement(snapshot, modules, program)
+}
+
+fn standard_imports(module: Module, written: List<String>) -> List<String> {
+    var names = List<String>()
+    for entry in module.outlined.outline.imports {
+        if entry.path.len() >= 2 && entry.path[0].text == "std" {
+            let name = entry.path[1].text
+            if written.contains(name) {
+                names.push(name)
+            }
+        }
+    }
+    names
+}
+
+fn replacement(snapshot: Snapshot, index: Int, text: String) -> (List<Module>, Program) {
     let previous = snapshot.modules[index]
     let outlined = loader.outlined(text, snapshot.language.names)
     var modules = snapshot.modules
     modules[index] = Module(..previous, outlined)
     var program = snapshot.program
     program.outlines[previous.key] = outlined.outline
+    (modules, program)
+}
+
+fn checked_replacement(
+    snapshot: Snapshot,
+    modules: List<Module>,
+    program: Program,
+) -> Result<Snapshot, String> {
     let candidate = try checked(
         modules,
         snapshot.count,

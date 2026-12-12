@@ -16,8 +16,6 @@ import tree.NodeKind
 import view
 import view.Syntax
 
-pub let invalidated = "compiler operation invalidated"
-
 let outside_body = "the position is not inside a function or test body"
 
 let incomplete_header = "the item header before the position does not parse"
@@ -51,7 +49,7 @@ pub fn at(
 ) -> Result<json.Value, String> {
     let current = snapshot.revisions[cursor.index]
     if revision != current {
-        return Err(invalidated)
+        return Err(tool_json.invalidated)
     }
     let decision = try decide(snapshot, cursor)
     let source = snapshot.units[cursor.index]
@@ -315,17 +313,4 @@ fn search(
         }
     }
     Ok(Decision.Unknown(prefix_plan.witness_failed))
-}
-
-pub fn failure(message: String) -> json.Value {
-    if message == invalidated {
-        tool_json.object(
-            [
-                tool_json.member("code", json.Value.Text("compiler-invalidated")),
-                tool_json.member("message", json.Value.Text(message)),
-            ],
-        )
-    } else {
-        json.Value.Text(message)
-    }
 }

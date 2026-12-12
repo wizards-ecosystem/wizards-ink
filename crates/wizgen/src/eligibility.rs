@@ -245,15 +245,10 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
                 && (body.result_ownership[pc] != OwnershipClass::Resource
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
         }
-        Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
-            if field_path(program, path).is_some() =>
-        {
-            true
-        }
         Op::Assign(_, local_operand!(_, OperandMode::Move))
         | Op::Load(
             _,
-            local_operand!(_, OperandMode::Borrow)
+            local_operand!(_, _, OperandMode::Borrow)
             | operand!(Root::Capture(_), 0, OperandMode::Move),
         )
         | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
@@ -410,7 +405,7 @@ pub(super) fn op_is_native(
         Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             local(dst) && local(src)
         }
-        Op::Load(..) => load_is_native(op, body, kinds, program),
+        Op::Load(..) => load_is_native(op, body, kinds, program, admission),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
         | Op::CallDefault(dst, _)
         | Op::ConstRef(dst, _)
@@ -975,10 +970,24 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
     }
 }
 
-fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &Program) -> bool {
+fn load_is_native(
+    op: Op,
+    body: &Body,
+    kinds: &[Option<ScalarType>],
+    program: &Program,
+    admission: Admission,
+) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
+        Op::Load(dst, local_operand!(src, path, OperandMode::Borrow))
+            if admission.standalone && admission.linear =>
+        {
+            local(dst)
+                && local(src)
+                && dst != src
+                && selectors_are_local(&program.paths[path as usize], local)
+        }
         Op::Load(dst, local_operand!(src, path, OperandMode::Copy))
             if indexed_path(program, path).is_some() =>
         {

@@ -57,6 +57,7 @@ pub struct Typed {
 pub struct Program {
     world: World
     modules: List<Checked>
+    nonescaping: Map<Int, List<Bool>>
 }
 
 /// A module's typed nodes as the dump writes them and its bodies' diagnostics, or the first
@@ -289,7 +290,7 @@ pub fn check_program(
             nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
         }
     }
-    let first = units.get(0) ?? return Program(world: found, modules: [])
+    let first = units.get(0) ?? return Program(world: found, modules: [], nonescaping)
     var c = checker(
         found,
         owned,
@@ -324,7 +325,7 @@ pub fn check_program(
         resume(&c, units[index], hosts + index, written[index])
         checked.push(check_module(&c, units[index], declared))
     }
-    Program(world: c.world, modules: checked)
+    Program(world: c.world, modules: checked, nonescaping: c.nonescaping)
 }
 
 fn checker(

@@ -1,0 +1,30 @@
+// run
+// rules: R-CALL, R-CLEAN, R-UNWIND
+resource Ticket {
+    n: Int
+    observe: fn() -> Int
+}
+
+fn close(Ticket(n: n, observe: _): Ticket) uses io {
+    print("closed {n}")
+}
+
+fn number() -> Int {
+    9
+}
+
+fn main() uses io {
+    {
+        let tickets = [Ticket(n: 1, observe: number), Ticket(n: 2, observe: number)]
+        print("read {tickets[1].observe()}")
+        print("returned")
+    }
+    let result = supervise {
+        let tickets = [Ticket(n: 3, observe: number)]
+        let _ = tickets[1].observe()
+    }
+    match result {
+        Ok(_) => panic("expected the indexed loan to fail")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+}

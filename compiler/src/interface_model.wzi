@@ -42,21 +42,12 @@ fn effect_name(found: World, id: Int) -> (String, String) {
 
 /// Namespace ceilings hold their own program's declared effects.
 pub fn authority(found: World, forest: Forest, ids: List<Int>) -> List<(String, String)> {
-    var pending = ids
-    var seen = Set<Int>()
-    var concrete = Set<(String, String)>()
-    while let Some(id) = pending.pop() {
-        if seen.contains(id) {
-            continue
-        }
-        seen.add(id)
-        if found.effects[id].declared {
-            concrete.add(effect_name(found, id))
-        } else {
-            pending.extend(forest.children[id])
-        }
-    }
-    concrete.to_list().sorted()
+    effect_rows
+        .concrete(found, forest, ids)
+        .map(fn(id) { effect_name(found, id) })
+        .to_set()
+        .to_list()
+        .sorted()
 }
 
 fn authority_form(effects: List<(String, String)>) -> Form {
@@ -183,9 +174,10 @@ pub fn function(found: World, signature: world.Signature) -> Form {
 }
 
 pub fn definition(found: World, def: world.Def) -> Form {
-    if def.sealed {
-        return empty()
-    }
+    if def.sealed { empty() } else { definition_shape(found, def) }
+}
+
+pub fn definition_shape(found: World, def: world.Def) -> Form {
     if def.kind == world.DefKind.EnumDef {
         let variants = def
             .variants

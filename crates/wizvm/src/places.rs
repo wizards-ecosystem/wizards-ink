@@ -235,15 +235,19 @@ impl Vm<'_> {
     fn place_steps(&self, projs: &[Proj], base: usize, site: Site) -> Trap<Vec<PlaceStep>> {
         projs
             .iter()
-            .map(|projection| match *projection {
-                Proj::Field(field) => Ok(PlaceStep::Field(field)),
-                Proj::Index(reg) => self.read_checked_int(base, reg, site).map(PlaceStep::Index),
-                Proj::Key(reg) => self.projection_key(base, reg, site).map(PlaceStep::Key),
-                Proj::Slice(reg) => self
-                    .projection_range(base, reg, site)
-                    .map(|(_, range)| PlaceStep::Slice(range)),
-            })
+            .map(|&projection| self.place_step(projection, base, site))
             .collect()
+    }
+
+    fn place_step(&self, projection: Proj, base: usize, site: Site) -> Trap<PlaceStep> {
+        match projection {
+            Proj::Field(field) => Ok(PlaceStep::Field(field)),
+            Proj::Index(reg) => self.read_checked_int(base, reg, site).map(PlaceStep::Index),
+            Proj::Key(reg) => self.projection_key(base, reg, site).map(PlaceStep::Key),
+            Proj::Slice(reg) => self
+                .projection_range(base, reg, site)
+                .map(|(_, range)| PlaceStep::Slice(range)),
+        }
     }
 
     fn projection_key(&self, base: usize, reg: Reg, site: Site) -> Trap<MapKey> {
@@ -302,40 +306,11 @@ impl Vm<'_> {
         site: Site,
     ) -> Trap<Vec<ValueProjection>> {
         let mut resolved = prefix.to_vec();
-        for proj in projs {
-            let selected = match proj {
-                Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(reg) => {
-                    let len = value.selected_len(&resolved).ok_or_else(|| {
-                        self.raise_boxed(site.module, site.span, "invalid WIR index base".into())
-                    })?;
-                    let at = self.read_checked_int(base, *reg, site)?;
-                    let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
-                        return Err(self.raise_boxed(
-                            site.module,
-                            site.span,
-                            format!("index {at} is out of bounds (length {len})"),
-                        ));
-                    };
-                    ValueProjection::Index(index)
-                }
-                Proj::Key(reg) => ValueProjection::Key(self.projection_key(base, *reg, site)?),
-                Proj::Slice(reg) => {
-                    let len = value.selected_len(&resolved).ok_or_else(|| {
-                        self.raise_boxed(site.module, site.span, "invalid WIR slice base".into())
-                    })?;
-                    let (start, end) = self.slice_bounds(base, *reg, len, site)?;
-                    ValueProjection::Slice(start, end)
-                }
-            };
-            resolved.push(selected);
-            if !value.has_selected(&resolved) {
-                let message = match proj {
-                    Proj::Field(_) => "invalid WIR field projection",
-                    _ => "no value for this key",
-                };
-                return Err(self.raise_boxed(site.module, site.span, message.to_string()));
-            }
+        for &projection in projs {
+            let step = self.place_step(projection, base, site)?;
+            value
+                .extend_projection(&mut resolved, step)
+                .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))?;
         }
         Ok(resolved)
     }

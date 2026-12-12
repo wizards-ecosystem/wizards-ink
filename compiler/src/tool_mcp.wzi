@@ -5,7 +5,6 @@ import query_catalogue.Kind
 import query_catalogue.Param
 import query_catalogue.Rule
 import query_inputs.Input
-import query_prefix
 import query_service
 import query_service.Service
 import tool_json
@@ -431,7 +430,7 @@ fn tool(name: String, description: String, params: List<Param>) -> json.Value {
                         let schema = match param.kind {
                             Kind.Text =>
                                 [tool_json.member("type", json.Value.Text("string"))]
-                            Kind.Nonnegative =>
+                            Kind.Nonnegative | Kind.Revision =>
                                 [
                                     tool_json.member("type", json.Value.Text("integer")),
                                     tool_json.member("minimum", tool_json.number(0)),
@@ -551,7 +550,7 @@ fn call(
         Err(error) =>
             (
                 tool_json.object(
-                    [tool_json.member("error", query_prefix.failure(error))],
+                    [tool_json.member("error", tool_json.query_failure(error))],
                 ),
                 error,
                 true,

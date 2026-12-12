@@ -1,0 +1,537 @@
+import std.json
+import diagnostics
+import diagnostics.Located
+import effect_rows
+import interface_diff
+import loader.Module
+import outline.ItemKind
+import query_authority
+import query_authority.Callable
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import resolve
+import tool_json
+import tool_locations
+import tool_locations.Location
+import tool_locations.Position
+import tool_locations.Units
+import transition_headers
+import types
+import view
+
+pub struct SourceRow {
+    module: String
+    file: String
+    text: String
+    revision: Int
+}
+
+pub struct Sources {
+    entry: String
+    file: String
+    revision: Int
+    before_offset: Int
+    after_offset: Int
+    replacement: String
+    context: List<SourceRow>
+}
+
+pub struct Nominal {
+    module: String
+    file: String?
+    name: String
+}
+
+pub struct Declaration {
+    module: String
+    name: String
+    public: Bool
+    location: Location
+    callable: Callable
+    ground: List<Nominal>
+    effective_bound: List<Nominal>
+    forwarded: List<Int>
+    cleanup: List<Int>
+    nonescaping: List<Int>
+}
+
+pub struct Version {
+    valid: Bool
+    complete: Bool
+    issues: List<Located>
+    declaration: Declaration?
+}
+
+pub struct Delta<T> {
+    complete: Bool
+    added: List<T>
+    removed: List<T>
+}
+
+pub struct Comparison {
+    sources: Sources
+    before: Version
+    after: Version
+    reason: String?
+    exercise: Delta<Nominal>
+    ceiling: Delta<Nominal>
+    forwarding: Delta<Int>
+    cleanup: Delta<Int>
+    nonescaping: Delta<Int>
+    behavior: Delta<String>
+    provenance: Delta<(String, String, String)>
+    public_compatibility: String
+    overall: String
+}
+
+let unknown_offset = 4294967295
+
+pub fn compare(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+    index: Int,
+    source: String,
+    revision: Uint64,
+    before_at: Position,
+    after_at: Position,
+) -> Result<Comparison, String>
+    uses fs.read
+{
+    let current = snapshot.revisions[index]
+    if revision != Uint64(current) {
+        return Err(tool_json.invalidated)
+    }
+    let before_source = snapshot.units[index]
+    let after_source = diagnostics.source(before_source.name, source.encode_utf8())
+    let before_offset =
+        tool_locations.offset(before_source, before_at, Units.Utf16) ?? unknown_offset
+    let after_offset =
+        tool_locations.offset(after_source, after_at, Units.Utf16) ?? unknown_offset
+    let unchanged = snapshot.modules[index].outlined.text == source
+    let candidate = if unchanged {
+        snapshot
+    } else {
+        try query_inputs.recheck_standard(caps, input, snapshot, index, source)
+    }
+    let before_id = selected(snapshot, index, before_offset)
+    let after_id = selected(candidate, index, after_offset)
+    let before = version(snapshot, index, before_id)
+    let after = version(candidate, index, after_id)
+    let changed = if unchanged {
+        None
+    } else {
+        transition_headers.changed(snapshot, candidate, index)
+    }
+    let corresponding = changed.is_none() && before_id.is_some() && before_id == after_id
+    let reason = if changed.is_some() {
+        changed
+    } else if before_id.is_none() || after_id.is_none() {
+        Some("selector is not one ordinary source function declaration name")
+    } else if before_id != after_id {
+        Some("selected declarations do not correspond")
+    } else if !before.valid || !after.valid {
+        Some("source diagnostics prevent a compatibility assessment")
+    } else if !before.complete || !after.complete {
+        Some("incomplete inference prevents a compatibility assessment")
+    } else {
+        None
+    }
+    let sources = source_pair(snapshot, index, source, before_offset, after_offset)
+    Ok(assess(sources, before, after, reason, corresponding))
+}
+
+fn source_pair(
+    snapshot: Snapshot,
+    index: Int,
+    replacement: String,
+    before_offset: Int,
+    after_offset: Int,
+) -> Sources {
+    let context = (0..snapshot.modules.len()).map(
+        fn(at) {
+            let module = snapshot.modules[at]
+            let (name, file) = source_label(module)
+            SourceRow(
+                module: name,
+                file,
+                text: module.outlined.text,
+                revision: snapshot.revisions.get(at) ?? 0,
+            )
+        },
+    )
+    Sources(
+        entry: snapshot.units[snapshot.analysis.entry_unit].name,
+        file: snapshot.units[index].name,
+        revision: snapshot.revisions[index],
+        before_offset,
+        after_offset,
+        replacement,
+        context,
+    )
+}
+
+fn source_label(module: Module) -> (String, String) {
+    let name = resolve.qualified(module.key)
+    if module.key.package != "std" {
+        (name, module.path)
+    } else if module.key.name == "prelude" {
+        ("<prelude>", "<prelude>")
+    } else {
+        (name, "<{name}>")
+    }
+}
+
+fn selected(snapshot: Snapshot, index: Int, offset: Int) -> Int? {
+    let found = snapshot.analysis.program.world
+    let source = snapshot.modules[index].outlined
+    var answer: Int? = None
+    for id in 0..found.fns.len() {
+        let def = found.fns[id]
+        if def.module != found.hosts + index || def.conformance.is_some()
+            || source.outline.items.kinds.get(def.item) != Some(ItemKind.FnDecl)
+            || def.name_start > offset
+            || offset >= def.name_end {
+            continue
+        }
+        let body = def.body ?? continue
+        if view.generated(source.syntax, body) {
+            continue
+        }
+        if answer.is_some() {
+            return None
+        }
+        answer = Some(id)
+    }
+    answer
+}
+
+fn version(snapshot: Snapshot, index: Int, id: Int?) -> Version {
+    let issues = diagnostics.located(
+        snapshot.units,
+        snapshot.analysis.issues,
+        snapshot.count,
+    )
+    let valid = issues.all(fn(row) { row.issue.warning })
+    let declaration = id.map(fn(function) { describe(snapshot, index, function) })
+    let complete =
+        snapshot.analysis.pending.is_none()
+            && declaration.map(fn(function) { !function.callable.unknown }) == Some(true)
+            && issues.all(
+                fn(row) {
+                    row.issue.warning
+                        || query_authority.leaves_inference_complete(row.issue.code)
+                },
+            )
+    Version(valid, complete, issues, declaration)
+}
+
+fn describe(snapshot: Snapshot, index: Int, id: Int) -> Declaration {
+    let checked = snapshot.analysis.program
+    let found = checked.world
+    let forest = effect_rows.forest(found)
+    let def = found.fns[id]
+    let summary = snapshot.analysis.effects.functions[id]
+    let callable = query_authority.function_facts(snapshot, forest, id)
+    let actual = effect_rows.concrete(found, forest, summary.ground)
+    let bound = if callable.declared.is_some() {
+        effect_rows.concrete(found, forest, def.signature.effects)
+    } else {
+        actual
+    }
+    let marked = checked.nonescaping[id] ?? []
+    var nonescaping = List<Int>()
+    for at in 0..def.signature.params.len() {
+        if !(marked.get(at) ?? false) {
+            continue
+        }
+        if let types.Type.Callable(_, _, _) = found
+            .types
+            .kind(def.signature.params[at].ty) {
+            nonescaping.push(at)
+        }
+    }
+    Declaration(
+        module: found.modules[def.module].name,
+        name: def.name,
+        public: def.public,
+        location: Location(
+            source: snapshot.units[index],
+            start: def.name_start,
+            end: def.name_end,
+        ),
+        callable,
+        ground: actual.map(fn(effect_id) { nominal(snapshot, effect_id) }),
+        effective_bound: bound.map(fn(effect_id) { nominal(snapshot, effect_id) }),
+        forwarded: summary.forwarded.sorted(),
+        cleanup: summary.cleanup.sorted(),
+        nonescaping,
+    )
+}
+
+fn nominal(snapshot: Snapshot, id: Int) -> Nominal {
+    let found = snapshot.analysis.program.world
+    let authority = found.effects[id]
+    if authority.owner < 0 {
+        return Nominal(module: "std", file: None, name: authority.path)
+    }
+    let row = snapshot.modules.get(authority.owner - found.hosts)
+    let (module, file) = match row {
+        Some(row) => {
+            let (module, file) = source_label(row)
+            (module, Some(file))
+        }
+        None => (found.modules[authority.owner].name, None)
+    }
+    Nominal(module, file, name: authority.path)
+}
+
+fn delta<T: Hash>(
+    selected: (Declaration, Declaration)?,
+    rows: fn(Declaration) -> List<T>,
+    complete: Bool,
+) -> Delta<T> {
+    let (was, now) = selected ?? return Delta(complete, added: [], removed: [])
+    let old = rows(was)
+    let new = rows(now)
+    let previous = old.to_set()
+    let next = new.to_set()
+    Delta(
+        complete,
+        added: new.filter(fn(value) { !previous.contains(value) }),
+        removed: old.filter(fn(value) { !next.contains(value) }),
+    )
+}
+
+fn moved<T>(delta: Delta<T>) -> Bool {
+    delta.added.len() > 0 || delta.removed.len() > 0
+}
+
+fn assess(
+    sources: Sources,
+    before: Version,
+    after: Version,
+    reason: String?,
+    corresponding: Bool,
+) -> Comparison {
+    let selected = match (before.declaration, after.declaration) {
+        (Some(old), Some(new)) => Some((old, new))
+        _ => None
+    }
+    let complete = reason.is_none()
+    let inference = corresponding && before.complete && after.complete
+    let exercise = delta(selected, fn(def) { def.ground }, inference)
+    let ceiling = delta(selected, fn(def) { def.effective_bound }, complete)
+    let forwarding = delta(selected, fn(def) { def.forwarded }, inference)
+    let cleanup = delta(selected, fn(def) { def.cleanup }, inference)
+    let nonescaping = delta(selected, fn(def) { def.nonescaping }, inference)
+    let behavior = delta(selected, fn(def) { def.callable.behavior }, inference)
+    let provenance = delta(selected, fn(def) { def.callable.origins }, inference)
+    let private_pair =
+        selected.map(fn((old, new)) { !old.public && !new.public }) == Some(true)
+    let compatibility = if private_pair {
+        "not-applicable"
+    } else if !complete {
+        "unassessed"
+    } else {
+        interface_diff.verdict_name(
+            interface_diff.ceiling_verdict(ceiling.added.len() > 0),
+        )
+    }
+    let written =
+        selected.map(fn((old, new)) { old.callable.declared != new.callable.declared })
+            == Some(true)
+    let other_changed =
+        written || moved(forwarding) || moved(cleanup) || moved(nonescaping)
+            || moved(behavior)
+            || moved(provenance)
+    let overall = if !complete {
+        "unassessed"
+    } else if !moved(ceiling) && !moved(exercise) && !other_changed {
+        "noChange"
+    } else if !moved(ceiling) && exercise.added.len() > 0 && exercise.removed.len() == 0 {
+        "audit"
+    } else {
+        "changed"
+    }
+    Comparison(
+        sources,
+        before,
+        after,
+        reason,
+        exercise,
+        ceiling,
+        forwarding,
+        cleanup,
+        nonescaping,
+        behavior,
+        provenance,
+        public_compatibility: compatibility,
+        overall,
+    )
+}
+
+pub fn change_class(change: Delta<Nominal>, ceiling: Bool) -> String {
+    if !change.complete {
+        return "incomplete"
+    }
+    match (change.added.len() > 0, change.removed.len() > 0) {
+        (false, false) => "unchanged"
+        (true, true) => "mixed"
+        (true, false) => if ceiling { "widened" } else { "increased" }
+        (false, true) => if ceiling { "narrowed" } else { "decreased" }
+    }
+}
+
+pub fn structured(found: Comparison) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("source_pair", source_json(found.sources)),
+            // This service has no declared request-accounting profile.
+            tool_json.member("profile", json.Value.Null),
+            tool_json.member("before", version_json(found.before)),
+            tool_json.member("after", version_json(found.after)),
+            tool_json.member("assessed", json.Value.Bool(found.reason.is_none())),
+            tool_json.member(
+                "reason",
+                found.reason.map(json.Value.Text) ?? json.Value.Null,
+            ),
+            tool_json.member("exercise", authority_json(found.exercise, false)),
+            tool_json.member("ceiling", authority_json(found.ceiling, true)),
+            tool_json.member(
+                "forwarding",
+                tool_json.object(delta_json(found.forwarding, tool_json.number)),
+            ),
+            tool_json.member(
+                "cleanup",
+                tool_json.object(delta_json(found.cleanup, tool_json.number)),
+            ),
+            tool_json.member(
+                "nonescaping",
+                tool_json.object(delta_json(found.nonescaping, tool_json.number)),
+            ),
+            tool_json.member(
+                "behavior",
+                tool_json.object(delta_json(found.behavior, json.Value.Text)),
+            ),
+            tool_json.member(
+                "provenance",
+                tool_json.object(
+                    delta_json(found.provenance, query_authority.origin_json),
+                ),
+            ),
+            tool_json.member(
+                "public_compatibility",
+                json.Value.Text(found.public_compatibility),
+            ),
+            tool_json.member("overall", json.Value.Text(found.overall)),
+        ],
+    )
+}
+
+fn source_json(found: Sources) -> json.Value {
+    let context = found
+        .context
+        .map(
+            fn(row) {
+                tool_json.object(
+                    [
+                        tool_json.member("module", json.Value.Text(row.module)),
+                        tool_json.member("file", json.Value.Text(row.file)),
+                        tool_json.member("source", json.Value.Text(row.text)),
+                        tool_json.member("revision", tool_json.number(row.revision)),
+                    ],
+                )
+            },
+        )
+    tool_json.object(
+        [
+            tool_json.member("entry", json.Value.Text(found.entry)),
+            tool_json.member("file", json.Value.Text(found.file)),
+            tool_json.member("base_revision", tool_json.number(found.revision)),
+            tool_json.member("before_offset", tool_json.number(found.before_offset)),
+            tool_json.member("after_offset", tool_json.number(found.after_offset)),
+            tool_json.member("replacement", json.Value.Text(found.replacement)),
+            tool_json.member("context", json.Value.Array(context)),
+        ],
+    )
+}
+
+fn version_json(found: Version) -> json.Value {
+    let issues = found
+        .issues
+        .map(fn(row) { diagnostics.structured(row.source, row.issue) })
+    tool_json.object(
+        [
+            tool_json.member(
+                "outcome",
+                json.Value.Text(if found.valid { "checked" } else { "invalid" }),
+            ),
+            tool_json.member("inference_complete", json.Value.Bool(found.complete)),
+            tool_json.member("diagnostics", json.Value.Array(issues)),
+            tool_json.member(
+                "declaration",
+                found.declaration.map(declaration_json) ?? json.Value.Null,
+            ),
+        ],
+    )
+}
+
+fn declaration_json(found: Declaration) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("module", json.Value.Text(found.module)),
+            tool_json.member("name", json.Value.Text(found.name)),
+            tool_json.member("is_pub", json.Value.Bool(found.public)),
+            tool_json.member("declared_at", tool_locations.structured(found.location)),
+            tool_json.member(
+                "callable",
+                tool_json.object(query_authority.callable_json(found.callable)),
+            ),
+            tool_json.member("ground", json.Value.Array(found.ground.map(nominal_json))),
+            tool_json.member(
+                "effective_bound",
+                json.Value.Array(found.effective_bound.map(nominal_json)),
+            ),
+            tool_json.member(
+                "forwarding_positions",
+                json.Value.Array(found.forwarded.map(tool_json.number)),
+            ),
+            tool_json.member(
+                "cleanup_positions",
+                json.Value.Array(found.cleanup.map(tool_json.number)),
+            ),
+            tool_json.member(
+                "nonescaping_positions",
+                json.Value.Array(found.nonescaping.map(tool_json.number)),
+            ),
+        ],
+    )
+}
+
+fn nominal_json(found: Nominal) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("module", json.Value.Text(found.module)),
+            tool_json.member("file", found.file.map(json.Value.Text) ?? json.Value.Null),
+            tool_json.member("effect", json.Value.Text(found.name)),
+        ],
+    )
+}
+
+fn delta_json<T>(found: Delta<T>, show: fn(T) -> json.Value) -> List<json.Member> {
+    [
+        tool_json.member("complete", json.Value.Bool(found.complete)),
+        tool_json.member("added", json.Value.Array(found.added.map(show))),
+        tool_json.member("removed", json.Value.Array(found.removed.map(show))),
+    ]
+}
+
+fn authority_json(change: Delta<Nominal>, ceiling: Bool) -> json.Value {
+    var fields = delta_json(change, nominal_json)
+    fields.push(
+        tool_json.member("change", json.Value.Text(change_class(change, ceiling))),
+    )
+    tool_json.object(fields)
+}
