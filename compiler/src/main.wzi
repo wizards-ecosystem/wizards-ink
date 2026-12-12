@@ -233,46 +233,15 @@ fn check_project(caps: Caps, wanted: Project, deny: Bool) uses fs.read, io, proc
         }
     }
     let d = declared_units(opened.modules, opened.program, opened.language)
-    let analysis = match analyze(d, opened.count, opened.language, 0) {
+    let analysis = match analyze_partial(d, opened.count, opened.language, 0) {
         Ok(analysis) => analysis
         Err(Broken(why)) => {
             fail(why)
             return
         }
         Err(NotYet(what)) => {
-            for index in 0..opened.count {
-                let module = opened.modules[index]
-                let source = diagnostics.source(
-                    module.path,
-                    module.outlined.text.encode_utf8(),
-                )
-                for issue in diagnostics.ordered(module.outlined.shown) {
-                    io.write("{diagnostics.render(source, issue)}\n\n")
-                }
-            }
-            io.flush()
             fail("not-yet {what}")
             return
-        }
-    }
-    for index in opened.count..opened.modules.len() {
-        let checked = analysis.program.modules[index]
-        if let Some(what) = checked.not_yet {
-            fail("not-yet {what}")
-        }
-        let module = analysis.program.world.hosts + index
-        if let Some(what) = effects.pending_in(
-            analysis.program.world,
-            analysis.effects,
-            module,
-        ) {
-            fail("not-yet {what}")
-        }
-        for issue in analysis.issues[index] {
-            if !issue.warning {
-                let path = opened.modules[index].path
-                fail("{path}: error[{issue.code}]: {issue.message}")
-            }
         }
     }
     var clean = true
@@ -285,6 +254,20 @@ fn check_project(caps: Caps, wanted: Project, deny: Bool) uses fs.read, io, proc
                 clean = false
             }
         }
+    }
+    io.flush()
+    for index in opened.count..opened.modules.len() {
+        let path = opened.modules[index].path
+        for issue in diagnostics.ordered(analysis.issues[index]) {
+            if !issue.warning {
+                io.eprint("{path}: error[{issue.code}]: {issue.message}\n")
+                clean = false
+            }
+        }
+    }
+    if let Some(what) = analysis.pending {
+        fail("not-yet {what}")
+        return
     }
     if clean {
         io.write("{wanted.root}: ok\n")
@@ -683,10 +666,25 @@ struct Analysis {
     held: holds.Holds
     effects: effects.Analysis
     issues: List<List<report.Diagnostic>>
+    pending: String?
 }
 
 /// Dumps and images accept the same program. Only a dump needs the rendered types.
 fn analyze(
+    d: Declaration,
+    shown: Int,
+    source: language.Language,
+    dump_count: Int,
+) -> Result<Analysis, Unlowered> {
+    let result = try analyze_partial(d, shown, source, dump_count)
+    if let Some(what) = result.pending {
+        return Err(NotYet(what))
+    }
+    Ok(result)
+}
+
+/// Collects every established diagnostic even when a pass cannot finish a module.
+fn analyze_partial(
     d: Declaration,
     shown: Int,
     source: language.Language,
@@ -722,6 +720,7 @@ fn analyze(
     // refused.
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
+    var pending: String? = None
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -739,7 +738,12 @@ fn analyze(
             module.bodies,
         )
         if let Some(what) = walked.not_yet {
-            return Err(NotYet("{d.units[index].name}: {what}"))
+            if pending.is_none() {
+                pending = Some("{d.units[index].name}: {what}")
+            }
+            cleanup.push(Map<Int, List<linear.Frame>>())
+            escaped.push(walked.diagnostics)
+            continue
         }
         cleanup.push(walked.cleanup)
         var refusals = walked.diagnostics
@@ -754,7 +758,10 @@ fn analyze(
         )
         escaped.push(refusals)
     }
-    let reporting = checking && escaped.all(fn(found_in) { found_in.len() == 0 })
+    let reporting =
+        checking && pending.is_none()
+            && program.modules.all(fn(module) { module.not_yet.is_none() })
+            && escaped.all(fn(found_in) { found_in.len() == 0 })
     let held = holds.solve(program.world)
     let effected = effects.check(
         program.world,
@@ -768,12 +775,16 @@ fn analyze(
     for index in 0..d.units.len() {
         let checked = program.modules[index]
         if let Some(what) = checked.not_yet {
-            return Err(NotYet("{d.units[index].name}: {what}"))
+            if pending.is_none() {
+                pending = Some("{d.units[index].name}: {what}")
+            }
         }
         let unit = d.units[index]
         let module = hosts + index
         if let Some(what) = effects.pending_in(program.world, effected.analysis, module) {
-            return Err(NotYet("{d.units[index].name}: {what}"))
+            if pending.is_none() {
+                pending = Some("{d.units[index].name}: {what}")
+            }
         }
         var diagnostics = declaration_diagnostics(d, index)
         diagnostics.extend(ordered.diagnostics[index])
@@ -796,6 +807,7 @@ fn analyze(
             held,
             effects: effected.analysis,
             issues,
+            pending,
         ),
     )
 }
@@ -964,17 +976,15 @@ fn image_of(
     Encoded(image.encode(lowered))
 }
 
-/// Whether no module has an error a check shows past its syntax, so effects are reported: a module
-/// whose bodies the body pass leaves untyped counts by its declarations alone.
+/// Whether no module has a known error, so later passes may report their diagnostics.
 fn sound(d: Declaration, program: bodies.Program) -> Bool {
     for index in 0..d.units.len() {
         let checked = program.modules[index]
-        var found = d.modules[index].outlined.outline.diagnostics
+        var found = d.modules[index].outlined.shown
+        found.extend(d.modules[index].outlined.outline.diagnostics)
         found.extend(d.resolutions[index].diagnostics)
         found.extend(d.declared.diagnostics[index])
-        if checked.not_yet.is_none() {
-            found.extend(checked.diagnostics)
-        }
+        found.extend(checked.diagnostics)
         if found.any(fn(diagnostic) { !diagnostic.warning }) {
             return false
         }

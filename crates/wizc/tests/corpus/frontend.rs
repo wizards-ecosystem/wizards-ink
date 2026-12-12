@@ -365,7 +365,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("project/src/helper.wzi:1:"), "{stdout}");
 
     host.files
-        .insert(helper, b"pub fn number() -> Int { ??? }\n".to_vec());
+        .insert(helper.clone(), b"pub fn number() -> Int { ??? }\n".to_vec());
     let (code, stdout, stderr) = run(&host, &args);
     assert_eq!(code, 0, "{stdout} {stderr}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
@@ -375,6 +375,44 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     let (code, stdout, stderr) = run(&host, &denied);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
+    assert!(!stdout.contains("project: ok"), "{stdout}");
+
+    let mut unsupported = host.clone();
+    unsupported.files.insert(
+        helper.clone(),
+        b"pub fn number() -> Int { let _: Int = \"wrong\"\n let _ = 1.never_existing_method()\n 1 }\n".to_vec(),
+    );
+    let (code, stdout, stderr) = run(&unsupported, &args);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
+    assert!(stdout.contains("project/src/helper.wzi"), "{stdout}");
+    assert!(stderr.contains("not-yet"), "{stderr}");
+    assert!(!stdout.contains("project: ok"), "{stdout}");
+
+    let mut malformed = host.clone();
+    malformed
+        .files
+        .insert("/project/src/main.wzi".into(), b"fn main( {\n".to_vec());
+    let (code, stdout, stderr) = run(&malformed, &args);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[expected-pattern]"), "{stdout}");
+    assert!(stdout.contains("warning[hole]"), "{stdout}");
+    assert!(stderr.contains("not-yet"), "{stderr}");
+    assert!(!stdout.contains("project: ok"), "{stdout}");
+
+    let mut standard_pending = host.clone();
+    standard_pending.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import std.io\nfn main() { let _: Int = \"wrong\" }\n".to_vec(),
+    );
+    let io = standard_pending.files.get_mut("/std/io.wzi").unwrap();
+    io.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
+    let (code, stdout, stderr) = run(&standard_pending, &args);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
+    assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
+    assert!(stdout.contains("warning[hole]"), "{stdout}");
+    assert!(stderr.contains("not-yet std.io:"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut missing = args;
