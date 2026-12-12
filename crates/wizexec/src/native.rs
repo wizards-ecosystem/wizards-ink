@@ -33,12 +33,10 @@ use crate::interp::{ConstantCache, Panic};
 
 use tasks::ScalarClosurePlan;
 
-pub const EXIT_VALUE: i32 = std::mem::offset_of!(NativeExit, value) as i32;
 pub const EXIT_PC: i32 = std::mem::offset_of!(NativeExit, pc) as i32;
 pub const EXIT_TRAP: i32 = std::mem::offset_of!(NativeExit, trap) as i32;
 pub const EXIT_FUEL: i32 = std::mem::offset_of!(NativeExit, fuel) as i32;
 pub const EXIT_STATUS: i32 = std::mem::offset_of!(NativeExit, status) as i32;
-pub const EXIT_TAG: i32 = std::mem::offset_of!(NativeExit, tag) as i32;
 pub const EXIT_TRAP_BODY: i32 = std::mem::offset_of!(NativeExit, trap_body) as i32;
 
 pub const EXIT_TARGET: i32 = std::mem::offset_of!(NativeExit, target) as i32;
@@ -340,12 +338,10 @@ impl NativeValue {
 #[repr(C)]
 #[derive(Default, Debug)]
 pub struct NativeExit {
-    value: i64,
     pc: u32,
     trap: u32,
     fuel: u32,
     status: u32,
-    tag: u32,
     trap_body: u32,
     target: u32,
     dst: u32,

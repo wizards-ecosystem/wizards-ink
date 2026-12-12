@@ -5,10 +5,6 @@ mod compile;
 pub mod fault_matrix;
 mod seeds;
 mod testing;
-#[cfg(test)]
-mod verify {
-    mod tests;
-}
 
 pub use checked_image::{CheckedImageError, decode_for};
 pub use compile::{compile, compile_mono, compile_unpropagated};
@@ -249,4 +245,9 @@ fn launch_main(
             (finished(driver, outcome), false)
         }
     }
+}
+
+#[cfg(test)]
+mod verify {
+    mod tests;
 }

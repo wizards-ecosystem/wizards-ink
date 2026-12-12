@@ -1055,7 +1055,7 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     drop(units);
     match &mono {
         Ok(mono) => {
-            let observed = observe(built, case, Engine::Compiled(&mono));
+            let observed = observe(built, case, Engine::Compiled(mono));
             failures.extend(looked_inside("mono image", resources));
             // The erased run builds dictionaries that instances do without, so the mono run never
             // allocates more; it shows what the VM run shows and its counters balance.

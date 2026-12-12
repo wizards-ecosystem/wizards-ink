@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{BlockArg, MemFlagsData};
+use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::SlotTag;
@@ -10,8 +10,8 @@ use super::emit::{EmitContext, direct_scalar_kind_at, fallback_if, store_exit};
 use super::registers::NativeRegisters;
 use super::state::{STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR};
 use super::{
-    EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_VALUE,
-    OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT, STATUS_CALL,
+    EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET, OWNED_TAGS,
+    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT, STATUS_CALL,
     STATUS_VALUE_CALL,
 };
 
