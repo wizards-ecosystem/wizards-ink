@@ -4,6 +4,7 @@ import generated.NativeArgument
 import generated.NativeResult
 import generated.Param
 import generated.Wrapper
+import synthetic
 import synthetic.Builder
 import synthetic.Mark
 import token.TokenKind
@@ -20,11 +21,7 @@ pub fn function(
     params: List<Param>,
     wrapper: Wrapper,
 ) -> NodeId {
-    var b = Builder(
-        syntax: s,
-        origin: Word(text: item.name, start: item.start, end: item.end),
-        ordinal: 0,
-    )
+    var b = synthetic.take(&s, Word(text: item.name, start: item.start, end: item.end))
     let function = b.mark()
     b.token(Fn, "fn")
     b.token(Ident, item.name)
@@ -60,7 +57,7 @@ pub fn function(
     }
     b.end_block(body)
     let node = b.node(function, FnItem)
-    s = b.syntax
+    b.give(&s)
     node
 }
 

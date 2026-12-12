@@ -10,7 +10,7 @@ import outline.ItemKind
 import outline.Items
 import report
 import report.Diagnostic
-import synthetic.Builder
+import synthetic
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
@@ -134,11 +134,7 @@ pub fn build(
 
 /// The declaration value is the generated tag constructor, placed at its declaration.
 pub fn value_tree(s: inout Syntax, built: Item, kind: String) -> NodeId {
-    var b = Builder(
-        syntax: s,
-        origin: Word(text: built.name, start: built.start, end: built.end),
-        ordinal: 0,
-    )
+    var b = synthetic.take(&s, Word(text: built.name, start: built.start, end: built.end))
     let constant = b.mark()
     b.token(Let, "let")
     b.token(Ident, built.name)
@@ -156,7 +152,7 @@ pub fn value_tree(s: inout Syntax, built: Item, kind: String) -> NodeId {
     let _ = b.node(args, ArgList)
     let _ = b.node(call, CallExpr)
     let result = b.node(constant, ConstItem)
-    s = b.syntax
+    b.give(&s)
     result
 }
 
