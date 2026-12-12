@@ -48,6 +48,7 @@ impl Sources {
 
     /// Open a lock entry through the granted directory. A path containing a
     /// symlink must remain beneath that directory at the time of the read.
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn open_artifact(&self, relative: &Path) -> std::io::Result<std::fs::File> {
         if self.confined(relative).is_none() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -57,6 +58,7 @@ impl Sources {
             .map(cap_std::fs::File::into_std)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub fn read_component(&self, relative: &Path) -> std::io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut self.open_artifact(relative)?, &mut bytes)?;

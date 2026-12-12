@@ -633,6 +633,24 @@ fn project_checks_use_the_declared_language_level() {
     assert_eq!(query("format", &[])["text"], formatted);
     let answer = query("prefixTypability", &["--line", "3", "--column", "1"]);
     assert_eq!(answer["verdict"], "possible", "{answer}");
+
+    let projects = cases();
+    for label in [
+        "crates/wizc/tests/programs/levels/rehearsal/older_root",
+        "crates/wizc/tests/programs/levels/rehearsal/newer_root",
+    ] {
+        let case = projects
+            .iter()
+            .find(|case| case.label == label)
+            .unwrap_or_else(|| panic!("missing cross-level project: {label}"));
+        assert!(case.project.is_some(), "{label}");
+        match runs_alike_from_its_image(case) {
+            ImageRun::Compared(failures) => {
+                assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
+            }
+            ImageRun::Outside(reason) => panic!("{label}: {reason}"),
+        }
+    }
 }
 
 #[test]
@@ -899,6 +917,8 @@ fn main() {}
 import helper as cells
 
 fn transfers(moving: cells.Moving) {
+    let tag = cells.cells
+    scope { let _ = spawn { let _ = tag } }
     let ch: Channel<cells.Moving> = channel(1)
     scope { let _ = spawn { ch.send(moving) } }
 }
@@ -1697,8 +1717,6 @@ const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/a_while_let_binding_in_a_spawned_argument_ends_with_its_round.wzi",
-    "crates/wizc/tests/programs/levels/rehearsal/older_root",
-    "crates/wizc/tests/programs/levels/rehearsal/newer_root",
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
@@ -1714,6 +1732,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
+    "crates/wizc/tests/programs/laws/a_constant_callee_frees_its_arguments_in_the_callee_order.wzi",
     "crates/wizc/tests/programs/laws/a_temporary_goes_with_what_consumes_it.wzi",
     "crates/wizc/tests/programs/laws/a_guard_and_index_unwind_their_temporary_owners.wzi",
     "crates/wizc/tests/programs/laws/a_callable_in_an_indexed_resource_borrows_its_receiver.wzi",

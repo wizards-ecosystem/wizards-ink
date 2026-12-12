@@ -275,7 +275,7 @@ fn register(d: inout Declarer) {
                         sealed: items.hidden[index],
                         outside: if transfers { world.transfer } else { 0 },
                         affine: false,
-                        task_bound: wrapped.is_some() && !transfers,
+                        task_bound: kind == ResourceDef && wrapped.is_some() && !transfers,
                         generics,
                         fields: [],
                         variants: [],
