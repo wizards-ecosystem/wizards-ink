@@ -203,6 +203,9 @@ struct Checker {
     deferred: List<Deferred>
     /// How many writes the node-keyed tables have logged, which numbers each write.
     writes: Int
+    /// Whether a rejected local function is being typed, which reads every local outside the
+    /// current frame as its type alone.
+    recovering: Bool
 }
 
 /// A choice left open by a hole still needs an answer if its selector later settles.
@@ -262,6 +265,8 @@ struct Held {
     slot: Int
     use_index: Int?
     assignable: Bool
+    /// A rejected function's name, which reads as the error type alone.
+    marked: Bool
 }
 
 struct LocalUse {
@@ -430,6 +435,7 @@ fn checker(
         interpolations: [],
         deferred: [],
         writes: 0,
+        recovering: false,
     )
 }
 
@@ -622,6 +628,7 @@ fn begin(
     c.interpolations = []
     c.deferred = []
     c.parameter = false
+    c.recovering = false
     c.typed = []
     c.generics = generics
     c.returns = returns
@@ -884,18 +891,30 @@ fn finish(c: inout Checker) {
         )
         c.diagnostics.push(report.with_fix(issue, fix))
     }
-    let incomplete = c
+    var incomplete = c
         .typed
         .any(
             fn(entry) {
                 let node = entry.node ?? return false
                 match view.kind(c.s, node) {
                     ErrorTree => entry.end > entry.start
-                    RejectedFunction | RejectedStringHole | RejectedStringExpr => true
+                    RejectedStringHole | RejectedStringExpr => true
                     _ => false
                 }
             },
         )
+    var rejected = List<(Int, Int)>()
+    for at in first..root.index {
+        if view.kind(c.s, NodeId(index: at)) == RejectedFunction {
+            rejected.push((at - c.s.tree.size[at], at))
+            incomplete = true
+        }
+    }
+    // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
+    let recovered =
+        fn(index: Int) {
+            rejected.any(fn((before, last)) { before < index && index <= last })
+        }
     for binding in c.local_uses {
         if incomplete || binding.used {
             continue
@@ -968,11 +987,17 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, found) in c.resolutions.entries {
+        if recovered(index) {
+            continue
+        }
         if let Some(at) = typed.row(body, NodeId(index)) {
             body.names[at] = Some(found)
         }
     }
     for (index, pending) in c.calls.entries {
+        if recovered(index) {
+            continue
+        }
         let site = NodeId(index)
         if let Some(at) = typed.row(body, site) {
             body.calls[at] = Some(settled_call(&c, &memo, pending, site))
@@ -989,6 +1014,9 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, made) in c.closures.entries {
+        if recovered(index) {
+            continue
+        }
         if let Some(at) = typed.row(body, NodeId(index)) {
             var slots = List<TypeId>()
             for ty in made.slots {
@@ -1036,6 +1064,9 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, (slot, held)) in c.iterations.entries {
+        if recovered(index) {
+            continue
+        }
         let node = NodeId(index)
         let iterable = view.children(c.s, node).get(1) ?? continue
         if let Some(at) = typed.row(body, node) {
@@ -1056,7 +1087,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
-    let lending = lending_closures(c)
+    let lending = lending_closures(c, recovered)
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
         // A parenthesised expression carries the facts of the one inside, which typing writes once.
@@ -1154,11 +1185,11 @@ fn index_text(kind: typed.IndexKind) -> String {
     }
 }
 
-/// The closures with a non-escaping closure directly inside them, by node.
-fn lending_closures(c: Checker) -> Set<Int> {
+/// The closures with a non-escaping closure directly inside them, by node, among those written down.
+fn lending_closures(c: Checker, recovered: fn(Int) -> Bool) -> Set<Int> {
     var found = Set<Int>()
     for (inner, made) in c.closures.entries {
-        if made.escaping {
+        if made.escaping || recovered(inner) {
             continue
         }
         var parent: Int? = None
@@ -1582,20 +1613,34 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
     c.witnesses = declared.generics.witnesses
     c.bounds = declared.generics.bounds
     let body = view.child(c.s, node, Block) ?? return
+    let params = declared.signature.params.map(fn(param) { (param.ty, param.passing) })
+    definition(&c, node, body, params, declared.signature.result)
+    finish(&c)
+}
+
+/// A definition's written parameters bound to their types, their defaults typed as constants,
+/// and its body met against its result.
+fn definition(
+    c: inout Checker,
+    node: NodeId,
+    body: NodeId,
+    params: List<(TypeId, Passing)>,
+    result: TypeId,
+) {
     if let Some(list) = view.child(c.s, node, ParamList) {
-        let params = view.children_of(c.s, list, Param)
-        for param in declared.signature.params {
-            let _ = new_slot(&c, param.ty)
+        let written = view.children_of(c.s, list, Param)
+        for (ty, _) in params {
+            let _ = new_slot(&c, ty)
         }
-        for at in 0..params.len() {
-            if let Some(param) = declared.signature.params.get(at) {
-                let sides = view.children(c.s, params[at])
+        for at in 0..written.len() {
+            if let Some((ty, passing)) = params.get(at) {
+                let sides = view.children(c.s, written[at])
                 if let Some(pattern) = sides.get(0) {
                     let plain =
                         view.kind(c.s, pattern) == PathPat
                             && view.child(c.s, pattern, PatArgList).is_none()
                             && view.words(c.s, pattern).len() == 1
-                    match param.passing {
+                    match passing {
                         Passing.Inout if !plain =>
                             error_at(
                                 &c,
@@ -1612,18 +1657,28 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
                             )
                         _ => {}
                     }
-                    bind_param(&c, pattern, param.ty, at, param.passing == Passing.Inout)
+                    let parts = view.children(c.s, pattern)
+                    if view.kind(c.s, pattern) == LiteralPat
+                        && parts.any(fn(part) { holes(c, part).len() > 0 }) {
+                        // Stage 0 reads a string pattern with holes as a missing pattern that
+                        // keeps them: it takes the parameter's type and only its holes are typed.
+                        record(&c, pattern, true, ty)
+                        for part in parts {
+                            type_holes(&c, part)
+                        }
+                    } else {
+                        bind_param(&c, pattern, ty, at, passing == Passing.Inout)
+                    }
                 }
                 for side in 1..sides.len() {
                     if view.is_expression(view.kind(c.s, sides[side])) {
-                        let _ = const_expression(&c, sides[side], Some(param.ty))
+                        let _ = const_expression(&c, sides[side], Some(ty))
                         break
                     }
                 }
             }
         }
     }
-    let result = declared.signature.result
     // As stage 0 does: only a result naming a numeric domain is the body's context, else it is met after.
     if names_numeric_domain(&c, result) {
         let _ = infer_expr(&c, body, Some(result))
@@ -1636,7 +1691,6 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
             mismatch(&c, body, flowed, result, "this function's body")
         }
     }
-    finish(&c)
 }
 
 /// A test's body, and for a test that takes the root capability, the binding stage 0 writes
@@ -2542,20 +2596,73 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
     }
 }
 
-/// Checks a rejected local function for its diagnostics alone: everything else its typing found is
-/// taken back. Its name shadows outer names but has no callable signature in the enclosing block.
+/// A rejected local function typed as stage 0 types it, in a frame of its own from what its
+/// signature writes, reading the locals around it as their types alone. Its name shadows outer
+/// names but has no callable signature in the enclosing block.
 fn rejected_function(c: inout Checker, node: NodeId) {
     let failed = c.world.types.failed()
     if let Some(word) = view.words(c.s, node).get(1) {
         let slot = new_slot(&c, failed)
         name_slot(&c, word.text, Some(word), failed, slot, None, false)
+        var held = c.locals.held[word.text] ?? []
+        if let Some(last) = held.pop() {
+            held.push(Held(..last, marked: true))
+            c.locals.held[word.text] = held
+        }
     }
-    record(&c, node, false, failed)
-    let before = mark(c)
-    let _ = closure(&c, node, None)
-    let found = c.diagnostics[before.diagnostics..c.diagnostics.len()]
-    undo(&c, before)
-    c.diagnostics.extend(found)
+    let body = view.child(c.s, node, Block) ?? return
+    let outer_generics = c.generics
+    if let Some(list) = view.child(c.s, node, GenericParamList) {
+        for param in view.children_of(c.s, list, GenericParam) {
+            if let Some(word) = view.words(c.s, param).get(0) {
+                c.generics.push(word.text)
+            }
+        }
+    }
+    var params = List<(TypeId, Passing)>()
+    if let Some(list) = view.child(c.s, node, ParamList) {
+        for param in view.children_of(c.s, list, Param) {
+            let written = view
+                .children(c.s, param)
+                .filter(fn(part) { format.is_type(view.kind(c.s, part)) })
+            let ty = match written.get(0) {
+                Some(at) => lower(&c, at)
+                None => failed
+            }
+            let passing = if view.has_token(c.s, param, TokenKind.Inout) {
+                Passing.Inout
+            } else if view.reads(c.s, param) {
+                Passing.Read
+            } else {
+                Passing.ByValue
+            }
+            params.push((ty, passing))
+        }
+    }
+    var result = c.world.types.unit()
+    for part in view.children(c.s, node) {
+        if format.is_type(view.kind(c.s, part)) {
+            result = lower(&c, part)
+        }
+    }
+    let outer_returns = c.returns
+    let outer_scopes = c.scope_depth
+    let outer_loops = c.loop_depth
+    let outer_recovering = c.recovering
+    let entered = open_scope(&c)
+    c.frames.push(frame(false))
+    c.recovering = true
+    c.returns = result
+    c.scope_depth = 0
+    c.loop_depth = 0
+    definition(&c, node, body, params, result)
+    c.returns = outer_returns
+    c.scope_depth = outer_scopes
+    c.loop_depth = outer_loops
+    c.recovering = outer_recovering
+    close_scope(&c, entered)
+    let _ = c.frames.pop()
+    c.generics = outer_generics
 }
 
 fn let_statement(
@@ -2661,6 +2768,9 @@ fn require_writable(c: inout Checker, node: NodeId) {
     let word = view.words(c.s, root).get(0) ?? return
     let written = word.text
     if let Some(held) = local_held(c, written) {
+        if marked(c, held) {
+            return
+        }
         if !held.assignable {
             error_at(
                 &c,
@@ -3111,6 +3221,9 @@ fn local_held(c: Checker, name: String) -> Held? {
 /// What a name read at `node` means when it is a local: a slot of the current frame, or a
 /// capture of it, made as each closure between reaches out.
 fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
+    if marked(c, held) {
+        return
+    }
     if let Some(index) = held.use_index {
         if !c.local_uses[index].used {
             c.local_uses[index].used = true
@@ -3124,6 +3237,12 @@ fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
         typed.Resolution.CaptureIndex(captured(&c, current, held.depth, held.slot))
     }
     put(&c.resolutions, &c.writes, node.index, found)
+}
+
+/// Whether a local read here, inside a rejected function, lies outside the current frame, which
+/// stage 0 reads as its type alone: no capture, no use and no check of where it may be written.
+fn marked(c: Checker, held: Held) -> Bool {
+    held.marked || c.recovering && held.depth < c.frames.len() - 1
 }
 
 /// The index of frame `at`'s capture of slot `slot` of frame `depth`, made where it is not yet.
@@ -3207,7 +3326,7 @@ fn name_slot(
     let at = c.locals.names.len()
     c.locals.names.push(name)
     var held = c.locals.held[name] ?? []
-    held.push(Held(ty, at, depth, slot, use_index, assignable))
+    held.push(Held(ty, at, depth, slot, use_index, assignable, marked: false))
     c.locals.held[name] = held
 }
 
@@ -6674,13 +6793,6 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     }
     for at in 0..params.len() {
         let pattern = view.children(c.s, params[at]).get(0) ?? continue
-        if view.kind(c.s, node) == RejectedFunction
-            && view.kind(c.s, pattern) == LiteralPat {
-            for part in view.children(c.s, pattern) {
-                type_holes(&c, part)
-            }
-            continue
-        }
         bind_param(
             &c,
             pattern,
