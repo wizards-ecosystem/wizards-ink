@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+use crate::compiled::abi::{CONTEXT_FLOOR, Context};
 use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::Panic;
 use crate::interp::heap::{FrameContext, deactivate_frame};
@@ -40,7 +41,8 @@ pub const STATE_RELEASES: i32 = std::mem::offset_of!(NativeState, releases) as i
 
 pub const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_allowance) as i32;
 
-pub const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
+pub const STATE_STACK_FLOOR: i32 =
+    std::mem::offset_of!(NativeState, context) as i32 + CONTEXT_FLOOR;
 
 pub const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
 pub const STATE_FRAME_DEPTH: i32 = std::mem::offset_of!(NativeState, frame_depth) as i32;
@@ -153,8 +155,8 @@ pub struct NativeState {
     /// Direct calls compiled code may still admit in this entry.
     pub(super) call_allowance: u32,
     pub(super) frame_depth: u32,
-    /// The lowest stack pointer at which compiled code makes a direct call.
-    pub(super) stack_floor: usize,
+    /// Its floor is the lowest stack pointer at which compiled code makes a direct call.
+    pub(super) context: Context,
     /// The register windows of direct calls in this entry, `machine_stride` slots each.
     pub(super) machine_base: *mut i64,
     pub(super) machine_end: *mut i64,
@@ -213,7 +215,7 @@ impl NativeState {
             return_unwind: None,
             call_allowance: 0,
             frame_depth: 0,
-            stack_floor: usize::MAX,
+            context: Context::new(),
             machine_base: std::ptr::null_mut(),
             machine_end: std::ptr::null_mut(),
             machine_stride: 0,

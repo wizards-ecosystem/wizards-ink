@@ -295,7 +295,7 @@ impl CompiledProgram {
         );
         let here = 0_u8;
         let here = std::hint::black_box(&raw const here) as usize;
-        state.stack_floor = direct_stack_floor(here, stack::low_bound(here), self.stack_reserve);
+        state.context.floor = direct_stack_floor(here, stack::low_bound(here), self.stack_reserve);
         let window_range = windows.as_mut_ptr_range();
         state.machine_base = window_range.start;
         state.machine_end = window_range.end;

@@ -1,0 +1,142 @@
+//! The contract between compiled code and the runtime it calls ([ADR-0236]): the object header, the
+//! value forms compiled code holds, the task context it reads, the status every call returns, and the
+//! signatures of the runtime entries every unit shares.
+
+use std::cell::Cell;
+use std::mem::{offset_of, size_of};
+
+/// An object's entry in the executable's layout table.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LayoutId(pub u32);
+
+/// A failure site's entry in the executable's site table: its body and source position.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SiteId(pub u32);
+
+/// The first 16 bytes of every object a register, field or element points to.
+#[repr(C, align(8))]
+#[derive(Debug)]
+pub struct Header {
+    /// Compiled code increments and decrements it in place; the decrement that reaches zero calls [`Free`].
+    pub count: Cell<u64>,
+    pub layout: LayoutId,
+    /// An enum value's variant; zero for every other object.
+    pub tag: u32,
+}
+
+/// The count a static object starts at, which no run can release to zero.
+pub const STATIC_COUNT: u64 = 1 << 62;
+
+/// A `List` or `Bytes` value: a window over a counted buffer, which slicing shares.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Sequence {
+    pub buffer: *mut Buffer,
+    pub start: u64,
+    pub len: u64,
+}
+
+/// A sequence's storage; its elements follow at their width from [`BUFFER_ELEMENTS`].
+#[repr(C)]
+#[derive(Debug)]
+pub struct Buffer {
+    pub header: Header,
+    pub len: u64,
+    pub capacity: u64,
+}
+
+/// Immutable UTF-8 text; its bytes follow from [`TEXT_BYTES`].
+#[repr(C)]
+#[derive(Debug)]
+pub struct Text {
+    pub header: Header,
+    pub len: u64,
+}
+
+/// What a task's compiled code reads and writes of its task; one per task, at a fixed address while it lives.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Context {
+    /// Calls this task has entered and not left, which each body's entry checks against `depth_limit`.
+    pub depth: u32,
+    pub depth_limit: u32,
+    /// Nonzero when a checkpoint has something to deliver: a cancellation, a scope's failure or a signal.
+    pub interrupt: u32,
+    /// Back edges and calls left before the task yields its turn.
+    pub fuel: u32,
+    /// The lowest stack address code on this task's stack may grow to before it must refuse to go deeper.
+    pub floor: usize,
+    /// The runtime's task, opaque to compiled code.
+    pub task: *mut (),
+}
+
+impl Context {
+    pub const fn new() -> Self {
+        Self {
+            depth: 0,
+            depth_limit: 0,
+            interrupt: 0,
+            fuel: 0,
+            floor: usize::MAX,
+            task: std::ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What every body and every runtime entry that can fail returns: [`RETURNED`], or [`UNWINDING`] with
+/// the failure held by the context's task.
+pub type Status = u32;
+pub const RETURNED: Status = 0;
+pub const UNWINDING: Status = 1;
+
+pub const HEADER_COUNT: i32 = offset_of!(Header, count) as i32;
+pub const HEADER_LAYOUT: i32 = offset_of!(Header, layout) as i32;
+pub const HEADER_TAG: i32 = offset_of!(Header, tag) as i32;
+pub const SEQUENCE_BUFFER: i32 = offset_of!(Sequence, buffer) as i32;
+pub const SEQUENCE_START: i32 = offset_of!(Sequence, start) as i32;
+pub const SEQUENCE_LEN: i32 = offset_of!(Sequence, len) as i32;
+pub const BUFFER_LEN: i32 = offset_of!(Buffer, len) as i32;
+pub const BUFFER_CAPACITY: i32 = offset_of!(Buffer, capacity) as i32;
+pub const BUFFER_ELEMENTS: i32 = size_of::<Buffer>() as i32;
+pub const TEXT_LEN: i32 = offset_of!(Text, len) as i32;
+pub const TEXT_BYTES: i32 = size_of::<Text>() as i32;
+pub const CONTEXT_DEPTH: i32 = offset_of!(Context, depth) as i32;
+pub const CONTEXT_DEPTH_LIMIT: i32 = offset_of!(Context, depth_limit) as i32;
+pub const CONTEXT_INTERRUPT: i32 = offset_of!(Context, interrupt) as i32;
+pub const CONTEXT_FUEL: i32 = offset_of!(Context, fuel) as i32;
+pub const CONTEXT_FLOOR: i32 = offset_of!(Context, floor) as i32;
+
+const _: () = assert!(size_of::<Header>() == 16);
+const _: () = assert!(size_of::<Sequence>() == 24);
+const _: () = assert!(BUFFER_ELEMENTS % 16 == 0 && TEXT_BYTES % 8 == 0);
+
+/// A new object of `bytes` bytes, header included, with count one; null when the memory budget refuses it,
+/// with the failure set.
+pub type Alloc = unsafe extern "C" fn(*mut Context, LayoutId, u64) -> *mut Header;
+/// The object whose count reached zero: its children released by its layout and its memory reused.
+pub type Free = unsafe extern "C" fn(*mut Context, *mut Header);
+/// A copy of a shared object for writing, its children retained, replacing one count of the original.
+pub type Separate = unsafe extern "C" fn(*mut Context, *mut Header) -> *mut Header;
+/// Room for `additional` elements after the window of a sequence its caller owns, the buffer made unique.
+pub type Reserve = unsafe extern "C" fn(*mut Context, *mut Sequence, LayoutId, u64) -> Status;
+pub type Panic = unsafe extern "C" fn(*mut Context, *mut Text, SiteId) -> Status;
+/// A failure the runtime words: overflow, division by zero, an index out of range, a failed narrowing.
+pub type Trap = unsafe extern "C" fn(*mut Context, u32, SiteId) -> Status;
+/// The call depth budget refused the body entered at the site.
+pub type DepthExceeded = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
+/// A frame the unwinding failure passes through, in the order the frames return.
+pub type Trace = unsafe extern "C" fn(*mut Context, SiteId);
+/// A cleanup's own failure, set aside into the unwinding failure's suppressed list.
+pub type Suppress = unsafe extern "C" fn(*mut Context);
+/// The delivery the context's `interrupt` announced, or a yield when its fuel ran out.
+pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
+/// A host operation through the generic bridge: arguments and result laid out by the builtin's signature.
+pub type HostCall = unsafe extern "C" fn(*mut Context, u32, *const u8, *mut u8, SiteId) -> Status;

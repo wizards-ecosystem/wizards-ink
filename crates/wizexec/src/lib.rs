@@ -1,4 +1,6 @@
 pub mod authority;
+#[cfg(not(target_family = "wasm"))]
+pub mod compiled;
 pub mod execution;
 pub mod foreign;
 pub mod interp;
