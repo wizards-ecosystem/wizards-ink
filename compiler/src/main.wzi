@@ -91,25 +91,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
             var project_args = ["project-check"]
             project_args.extend(options.operands)
             let wanted = project(project_args)
-            if options.format == CheckFormat.Sarif {
-                let input = Input(
-                    standard: wanted.standard,
-                    root: None,
-                    toolchain: wanted.toolchain,
-                )
-                let clean = tool_sarif.check(
-                    caps,
-                    input,
-                    Target.Project(wanted.root),
-                    Map<String, String>(),
-                    options.deny,
-                )
-                if !clean {
-                    exit(1)
-                }
-            } else {
-                check_project(caps, wanted, options)
-            }
+            check_project(caps, wanted, options)
         }
         ("lex", 1) => {
             for line in dump.lexed(lexer.lex(read_source())) {
@@ -179,7 +161,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json|sarif] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json|sarif] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json|sarif] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json|sarif] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nA relative project root uses the working directory as its workspace. An absolute project root is its own workspace. Levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -372,14 +354,23 @@ fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
 fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     uses fs.read, io, proc
 {
-    let opened = match driver.open_project(caps, wanted, true) {
+    let release = manifest.shown(wanted.toolchain.release)
+    let opened = match driver.read_project(caps, wanted, true) {
         Ok(Ok(opened)) => opened
-        Ok(Err(why)) => {
-            fail(why)
+        Ok(Err(failure)) => {
+            fail_project(failure, release, options.format)
             return
         }
         Err(error) => {
-            fail("cannot read the workspace: {error}")
+            fail_project(
+                driver.ProjectFailure(
+                    code: "cannot-read",
+                    message: "cannot read the workspace: {error}",
+                    path: None,
+                ),
+                release,
+                options.format,
+            )
             return
         }
     }
@@ -387,13 +378,55 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     let analysis = match driver.analyze_partial(d, opened.count, opened.language, 0) {
         Ok(analysis) => analysis
         Err(Broken(why)) => {
-            fail(why)
+            fail_project(
+                driver.ProjectFailure(code: "analysis-failed", message: why, path: None),
+                release,
+                options.format,
+            )
             return
         }
         Err(NotYet(what)) => {
-            fail("not-yet {what}")
+            fail_project(
+                driver.ProjectFailure(
+                    code: "not-yet",
+                    message: "not-yet {what}",
+                    path: None,
+                ),
+                release,
+                options.format,
+            )
             return
         }
+    }
+    if options.format == CheckFormat.Sarif {
+        if let Some(what) = analysis.pending {
+            fail_project(
+                driver.ProjectFailure(
+                    code: "not-yet",
+                    message: "not-yet {what}",
+                    path: None,
+                ),
+                release,
+                options.format,
+            )
+            return
+        }
+        let sources = opened
+            .modules
+            .map(
+                fn(module) {
+                    diagnostics.source(module.path, module.outlined.syntax.source)
+                },
+            )
+        var issues = analysis.issues
+        for index in opened.count..issues.len() {
+            issues[index] = issues[index].filter(fn(issue) { !issue.warning })
+        }
+        let rows = diagnostics.located(sources, issues, sources.len())
+        if !tool_sarif.check_rows(caps, wanted.standard, release, rows, options.deny) {
+            exit(1)
+        }
+        return
     }
     var clean = true
     var entries = List<json.Value>()
@@ -434,6 +467,17 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     io.flush()
     if !clean {
         exit(1)
+    }
+}
+
+fn fail_project(failure: driver.ProjectFailure, release: String, format: CheckFormat)
+    uses io, proc
+{
+    if format == CheckFormat.Sarif {
+        tool_sarif.write(tool_sarif.failure(failure.code, failure.message, release))
+        exit(1)
+    } else {
+        fail(driver.project_failure_text(failure))
     }
 }
 

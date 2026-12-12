@@ -104,7 +104,7 @@ def authority_commands(command, launched, bootstrap, authority, effect_rows, man
                 continue
             reference = expected[key]["result"]
             assert reference["profile"]["limits"] and reference["profile"]["accounting_version"]
-            # The guest has no request meter. Compare every other transition fact.
+            # A full profile also requires work, storage and transport accounting.
             profile = response["result"]["profile"]
             assert profile is None or profile == reference["profile"]
             assert response == {**expected[key], "result": {**reference, "profile": profile}}
@@ -560,11 +560,52 @@ pub effect cache.write
     assert not (source / "items.wzi").exists()
 
 
+def source_admission(bootstrap, directory):
+    if bootstrap is None:
+        return
+    fixture = directory / "source-admission"
+    fixture.mkdir()
+    shutil.copy(COMPILER / "src" / "query_accounting.wzi", fixture)
+    probe = fixture / "probe.wzi"
+    probe.write_text(
+        '''import query_accounting
+
+test "a query admits each UTF-8 source version once and latches the first refusal" {
+    let limits = query_accounting.Limits(source_bytes: 4, operation_source_bytes: 6, diagnostics: 2)
+    var first = query_accounting.new(limits)
+    assert query_accounting.admit(&first, "source.wzi", "é") == Ok(())
+    assert query_accounting.admit(&first, "source.wzi", "é") == Ok(())
+    assert query_accounting.admit(&first, "source.wzi", "🦊") == Ok(())
+    assert first.operation_source_bytes == 6
+    let refused = query_accounting.admit(&first, "another.wzi", "é")
+    assert refused == Err("compiler-budget-exceeded: compiler operation exceeded its declared resource limits: the `operation_source_bytes` limit is 6")
+    assert first.operation_source_bytes == 6
+    assert query_accounting.admit(&first, "source.wzi", "é") == refused
+
+    var retry = query_accounting.new(limits)
+    assert query_accounting.admit(&retry, "another.wzi", "é") == Ok(())
+    assert retry.operation_source_bytes == 2
+    assert query_accounting.admit(&retry, "another.wzi", "ééé") == Err("compiler-program-limit: the program exceeds the declared `source_bytes` limit of 4: change the program")
+
+    var answer = query_accounting.new(limits)
+    assert query_accounting.diagnostics(&answer, 2) == Ok(())
+    assert query_accounting.diagnostics(&answer, 2) == Ok(())
+    let overflow = query_accounting.diagnostics(&answer, 3)
+    assert overflow == Err("compiler-answer-limit: the answer exceeds the declared `diagnostics` limit of 2: ask for less or declare a higher limit")
+    assert query_accounting.diagnostics(&answer, 0) == overflow
+}
+''',
+        encoding="utf-8",
+    )
+    subprocess.run([bootstrap, "test", probe], check=True, timeout=30)
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
     for relative in ["wizc/src/prelude.wzi", "wizir/src/language.toml"]:
         shutil.copy(REPOSITORY / "crates" / relative, standard)
+    source_admission(bootstrap, directory)
 
     launcher = [compiler] if compiler is not None else [bootstrap, "run", "--"]
 

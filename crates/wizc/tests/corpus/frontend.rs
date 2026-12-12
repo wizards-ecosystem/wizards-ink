@@ -548,6 +548,110 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
 }
 
 #[test]
+fn a_locked_sibling_dependency_stays_within_project_read_authority() {
+    let mut host = standard_files();
+    let app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"../helper\" }\n";
+    let lock = r#"lock = "wizzy.lock-v1"
+toolchain = { version = "0.3.0" }
+root = { name = "app" }
+
+[[package]]
+name = "helper"
+version = "0.1.0"
+source = "path:../helper"
+tree = "b411e91e237005070010521b3b293976a316ed13da3d70bd1c67a74265b31031"
+dependencies = []
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []
+"#;
+    for (path, source) in [
+        ("/app/wzi.toml", app),
+        ("/app/wzi.lock", lock),
+        (
+            "/app/src/main.wzi",
+            "import helper.tools\nfn main() { assert tools.answer() == 42 }\n",
+        ),
+        (
+            "/helper/wzi.toml",
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+        ),
+        ("/helper/src/tools.wzi", "pub fn answer() -> Int { 42 }\n"),
+    ] {
+        host.files.insert(path.into(), source.as_bytes().to_vec());
+    }
+
+    let levels = supported_levels();
+    let args = [
+        "project-check",
+        "app",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+    ];
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
+    assert_eq!(driver.stdout, b"app: ok\n");
+
+    let mut formatted = args.to_vec();
+    formatted.push("--format=sarif");
+    let mut driver = frontend_driver(&formatted, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
+    let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
+    assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
+
+    let mut confined = args;
+    confined[1] = "/app";
+    let mut driver = frontend_driver(&confined, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(
+        driver.stderr.contains("permission denied"),
+        "{}",
+        driver.stderr
+    );
+    formatted[1] = "/app";
+    let mut driver = frontend_driver(&formatted, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
+    let failure = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
+    assert_eq!(failure["descriptor"]["id"], "cannot-read");
+    let message = failure["message"]["text"].as_str().unwrap();
+    assert!(
+        message.contains("../helper") && message.contains("permission denied"),
+        "{message}"
+    );
+
+    let mut absolute = host.clone();
+    absolute.files.insert(
+        "/app/wzi.toml".into(),
+        app.replace("../helper", "/helper").into_bytes(),
+    );
+    absolute.files.insert(
+        "/app/wzi.lock".into(),
+        lock.replace("../helper", "/helper").into_bytes(),
+    );
+    let mut driver = frontend_driver(&args, &absolute, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(
+        driver.stderr.contains("permission denied"),
+        "{}",
+        driver.stderr
+    );
+
+    host.files.insert(
+        "/app/wzi.lock".into(),
+        lock.replace("path:../helper", "path:../other").into_bytes(),
+    );
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(
+        driver.stderr.contains("lockfile-stale"),
+        "{}",
+        driver.stderr
+    );
+}
+
+#[test]
 fn stdin_check_refuses_implicit_copies_discards_and_unacknowledged_cleanup() {
     let host = standard_files();
     let source = r#"struct Pair { x: Int }

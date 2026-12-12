@@ -180,6 +180,18 @@ index 57dbcca..3b70722 100644
  }
 
  fn fill(w: inout Writer) {
+diff --git a/src/query_accounting.wzi b/src/query_accounting.wzi
+--- a/src/query_accounting.wzi
++++ b/src/query_accounting.wzi
+@@ -29,7 +29,7 @@
+     if let Some(failure) = request.stopped {
+         return Err(failure)
+     }
+-    let bytes = source.byte_count()
++    let bytes = source.encode_utf8().len()
+     let source_limit = request.limits.source_bytes
+     if bytes > source_limit {
+         return stop(
 diff --git a/src/query_explanations.wzi b/src/query_explanations.wzi
 index 19c55e9..4ecfd9e 100644
 --- a/src/query_explanations.wzi

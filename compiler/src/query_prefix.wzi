@@ -5,6 +5,8 @@ import lexer.Lexed
 import prefix_plan
 import prefix_shape
 import prefix_shape.Shape
+import query_accounting
+import query_accounting.Request
 import query_facts.Cursor
 import query_inputs
 import query_inputs.Snapshot
@@ -51,12 +53,14 @@ pub fn at(
     if revision != current {
         return Err(tool_json.invalidated)
     }
-    let decision = try decide(snapshot, cursor)
+    var request = query_accounting.new(query_accounting.v1)
+    let decision = try decide(snapshot, cursor, &request)
     let source = snapshot.units[cursor.index]
     let (verdict, witness, argument, reason) = match decision {
         Possible(suffix) =>
             ("possible", json.Value.Text(suffix), json.Value.Null, json.Value.Null)
-        Impossible(issue) =>
+        Impossible(issue) => {
+            try query_accounting.diagnostics(&request, 1)
             (
                 "impossible",
                 json.Value.Null,
@@ -71,6 +75,7 @@ pub fn at(
                 ),
                 json.Value.Null,
             )
+        }
         Unknown(reason) =>
             ("unknown", json.Value.Null, json.Value.Null, json.Value.Text(reason))
     }
@@ -117,7 +122,11 @@ fn query_scope(snapshot: Snapshot, cursor: Cursor, revision: Int) -> json.Value 
     )
 }
 
-fn decide(snapshot: Snapshot, cursor: Cursor) -> Result<Decision, String> {
+fn decide(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    request: inout Request,
+) -> Result<Decision, String> {
     let site = body_at(snapshot, cursor) ?? return Ok(Decision.Unknown(outside_body))
     if let Some(reason) = outside(snapshot, cursor, site) {
         return Ok(Decision.Unknown(reason))
@@ -129,6 +138,7 @@ fn decide(snapshot: Snapshot, cursor: Cursor) -> Result<Decision, String> {
         Ok(text) => text
         Err(_) => return Err("cursor splits a UTF-8 character")
     }
+    try query_accounting.admit(&request, "<source>", prefix)
     let lexed = lexer.lex(prefix)
     if let Some(argument) = lexical_argument(lexed) {
         return Ok(Decision.Impossible(argument))
@@ -137,7 +147,7 @@ fn decide(snapshot: Snapshot, cursor: Cursor) -> Result<Decision, String> {
         return Ok(Decision.Unknown(hole_in_prefix))
     }
     let shape = prefix_shape.read(lexed.tokens) ?? return Ok(Decision.Unknown(unbalanced))
-    search(snapshot, cursor, site, prefix, shape)
+    search(snapshot, cursor, site, prefix, shape, &request)
 }
 
 fn body_at(snapshot: Snapshot, cursor: Cursor) -> Site? {
@@ -273,7 +283,9 @@ fn search(
     site: Site,
     prefix: String,
     shape: Shape,
+    request: inout Request,
 ) -> Result<Decision, String> {
+    var context_admitted = false
     var rejected: String? = None
     if let Some(plan) = prefix_plan.predict(
         snapshot,
@@ -283,17 +295,25 @@ fn search(
         shape,
     ) {
         let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
-        let checked = try query_inputs.recheck(snapshot, cursor.index, "{prefix}{suffix}")
+        let checked = try check_candidate(
+            snapshot,
+            cursor.index,
+            "{prefix}{suffix}",
+            &request,
+            &context_admitted,
+        )
         if prefix_plan.clean(checked) {
             return Ok(Decision.Possible(suffix))
         }
         rejected = Some(suffix)
     }
     let skeleton = prefix_shape.render(shape, cursor.offset, None)
-    let checked = try query_inputs.recheck(
+    let checked = try check_candidate(
         snapshot,
         cursor.index,
         "{prefix}{skeleton.text}",
+        &request,
+        &context_admitted,
     )
     let plan = match prefix_plan.skeleton(
         checked,
@@ -307,10 +327,32 @@ fn search(
     }
     let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
     if rejected != Some(suffix) {
-        let checked = try query_inputs.recheck(snapshot, cursor.index, "{prefix}{suffix}")
+        let checked = try check_candidate(
+            snapshot,
+            cursor.index,
+            "{prefix}{suffix}",
+            &request,
+            &context_admitted,
+        )
         if prefix_plan.clean(checked) {
             return Ok(Decision.Possible(suffix))
         }
     }
     Ok(Decision.Unknown(prefix_plan.witness_failed))
+}
+
+fn check_candidate(
+    snapshot: Snapshot,
+    index: Int,
+    text: String,
+    request: inout Request,
+    context_admitted: inout Bool,
+) -> Result<Snapshot, String> {
+    if context_admitted {
+        try query_accounting.admit(&request, snapshot.modules[index].path, text)
+    } else {
+        try query_inputs.admit_candidate(snapshot.modules, index, text, &request)
+        context_admitted = true
+    }
+    query_inputs.recheck(snapshot, index, text)
 }

@@ -20,6 +20,7 @@ import resolve
 import resolve.ModuleKey
 import resolve.Program
 import syntax
+import tool_paths
 import toml
 import view
 import world
@@ -576,7 +577,8 @@ fn locked_member(
     if path_of(package, row.name) != Some(relative) {
         return Err(Unloaded.Refused(stale(changed)))
     }
-    let files = try package_tree(workspace, "{root}/{relative}", relative)
+    let directory = try dependency_directory(workspace, root, relative)
+    let files = try package_tree(workspace, directory, relative)
     let file = try member_file(files, relative, row.name, toolchain)
     if tree_digest(files) != row.tree || file.version != row.version {
         return Err(Unloaded.Refused(stale(changed)))
@@ -633,6 +635,57 @@ fn locked_member(
             components: components.sorted(),
         ),
     )
+}
+
+/// Resolves parents of real directories within the workspace before reading a locked dependency.
+fn dependency_directory(
+    workspace: fs.Dir,
+    root: String,
+    relative: String,
+) -> Result<String, LoadError>
+    uses fs.read
+{
+    let path = "{root}/{relative}"
+    if absolute_path(relative) {
+        return Err(cannot_read(relative, "permission denied"))
+    }
+    let components = path.split("/")
+    if !components.contains("..") {
+        return Ok(path)
+    }
+    if path.contains("\\") {
+        return Err(cannot_read(relative, "permission denied"))
+    }
+    var directories = List<String>()
+    for part in components {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if directories.len() == 0 {
+                    return Err(cannot_read(relative, "permission denied"))
+                }
+                match fs.lstat(workspace, directories.join("/")) {
+                    Ok(found) if found.kind == fs.Kind.Dir => {
+                        let _ = directories.pop()
+                    }
+                    Ok(found) if found.kind == fs.Kind.Link =>
+                        return Err(cannot_read(relative, "permission denied"))
+                    Ok(_) => return Err(cannot_read(relative, "I/O error"))
+                    Err(error) =>
+                        return Err(cannot_read(relative, manifest.reason(error)))
+                }
+            }
+            _ => directories.push(part)
+        }
+    }
+    Ok(if directories.len() == 0 { "." } else { directories.join("/") })
+}
+
+pub fn absolute_path(path: String) -> Bool {
+    let bytes = path.encode_utf8()
+    let first = bytes.get(0) ?? 0
+    first == 0x2f || first == 0x5c
+        || (tool_paths.alpha(first) && bytes.get(1) == Some(0x3a))
 }
 
 fn exists(workspace: fs.Dir, path: String) -> Result<Bool, LoadError> uses fs.read {

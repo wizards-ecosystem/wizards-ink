@@ -5,6 +5,8 @@ import effect_rows
 import interface_diff
 import loader.Module
 import outline.ItemKind
+import query_accounting
+import query_accounting.Request
 import query_authority
 import query_authority.Callable
 import query_inputs
@@ -103,22 +105,24 @@ pub fn compare(
     if revision != Uint64(current) {
         return Err(tool_json.invalidated)
     }
+    var request = query_accounting.new(query_accounting.v1)
     let before_source = snapshot.units[index]
+    try query_accounting.admit(&request, snapshot.modules[index].path, source)
     let after_source = diagnostics.source(before_source.name, source.encode_utf8())
     let before_offset =
         tool_locations.offset(before_source, before_at, Units.Utf16) ?? unknown_offset
     let after_offset =
         tool_locations.offset(after_source, after_at, Units.Utf16) ?? unknown_offset
+    let before_id = selected(snapshot, index, before_offset)
+    let before = try version(snapshot, index, before_id, &request)
     let unchanged = snapshot.modules[index].outlined.text == source
     let candidate = if unchanged {
         snapshot
     } else {
-        try query_inputs.recheck_standard(caps, input, snapshot, index, source)
+        try query_inputs.recheck_standard(caps, input, snapshot, index, source, &request)
     }
-    let before_id = selected(snapshot, index, before_offset)
     let after_id = selected(candidate, index, after_offset)
-    let before = version(snapshot, index, before_id)
-    let after = version(candidate, index, after_id)
+    let after = try version(candidate, index, after_id, &request)
     let changed = if unchanged {
         None
     } else {
@@ -207,12 +211,18 @@ fn selected(snapshot: Snapshot, index: Int, offset: Int) -> Int? {
     answer
 }
 
-fn version(snapshot: Snapshot, index: Int, id: Int?) -> Version {
+fn version(
+    snapshot: Snapshot,
+    index: Int,
+    id: Int?,
+    request: inout Request,
+) -> Result<Version, String> {
     let issues = diagnostics.located(
         snapshot.units,
         snapshot.analysis.issues,
         snapshot.count,
     )
+    try query_accounting.diagnostics(&request, issues.len())
     let valid = issues.all(fn(row) { row.issue.warning })
     let declaration = id.map(fn(function) { describe(snapshot, index, function) })
     let complete =
@@ -224,7 +234,7 @@ fn version(snapshot: Snapshot, index: Int, id: Int?) -> Version {
                         || query_authority.leaves_inference_complete(row.issue.code)
                 },
             )
-    Version(valid, complete, issues, declaration)
+    Ok(Version(valid, complete, issues, declaration))
 }
 
 fn describe(snapshot: Snapshot, index: Int, id: Int) -> Declaration {

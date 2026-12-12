@@ -51,9 +51,21 @@ pub fn check(
             return false
         }
     }
+    check_rows(caps, input.standard, release, rows, deny)
+}
+
+pub fn check_rows(
+    caps: Caps,
+    standard: String,
+    release: String,
+    rows: List<Located>,
+    deny: Bool,
+) -> Bool
+    uses fs.read, io
+{
     var explanations = Map<String, String>()
     if rows.len() > 0 {
-        match query_explanations.load(caps, input.standard) {
+        match query_explanations.load(caps, standard) {
             Ok(found) => {
                 explanations = found
             }

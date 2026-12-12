@@ -10,6 +10,8 @@ import manifest
 import names
 import names.NameClass
 import outline.Outline
+import query_accounting
+import query_accounting.Request
 import resolve
 import resolve.ModuleKey
 import resolve.Program
@@ -468,6 +470,7 @@ pub fn recheck_standard(
     snapshot: Snapshot,
     index: Int,
     text: String,
+    request: inout Request,
 ) -> Result<Snapshot, String>
     uses fs.read
 {
@@ -477,6 +480,7 @@ pub fn recheck_standard(
     let before = standard_imports(snapshot.modules[index], program.written)
     let after = standard_imports(modules[index], program.written)
     if before == after {
+        try admit_candidate(modules, index, text, &request)
         return checked_replacement(snapshot, modules, program)
     }
     let standard = match fs.read_only(caps, input.standard) {
@@ -490,6 +494,7 @@ pub fn recheck_standard(
         let _ = program.outlines.remove(module.key)
     }
     modules = modules[0..first]
+    try admit_candidate(modules, index, text, &request)
     loop {
         let loaded = match loader.add_retained_standard(standard, &program, retained) {
             Ok(loaded) => loaded
@@ -498,9 +503,26 @@ pub fn recheck_standard(
         if loaded.len() == 0 {
             break
         }
+        for module in loaded {
+            try query_accounting.admit(&request, module.path, module.outlined.text)
+        }
         modules.extend(loaded)
     }
     checked_replacement(snapshot, modules, program)
+}
+
+pub fn admit_candidate(
+    modules: List<Module>,
+    edited: Int,
+    text: String,
+    request: inout Request,
+) -> Result<(), String> {
+    for index in 0..modules.len() {
+        let module = modules[index]
+        let source = if index == edited { text } else { module.outlined.text }
+        try query_accounting.admit(&request, module.path, source)
+    }
+    Ok(())
 }
 
 fn standard_imports(module: Module, written: List<String>) -> List<String> {

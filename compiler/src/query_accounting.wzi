@@ -1,0 +1,74 @@
+// The source and diagnostic limits enforced by the speculative query paths.
+
+pub struct Limits {
+    source_bytes: Int
+    operation_source_bytes: Int
+    diagnostics: Int
+}
+
+pub let v1 =
+    Limits(source_bytes: 134217728, operation_source_bytes: 268435456, diagnostics: 1024)
+
+pub struct Request {
+    limits: Limits
+    admitted: Set<(String, String)>
+    operation_source_bytes: Int
+    stopped: String?
+}
+
+pub fn new(limits: Limits) -> Request {
+    Request(
+        limits,
+        admitted: Set<(String, String)>(),
+        operation_source_bytes: 0,
+        stopped: None,
+    )
+}
+
+pub fn admit(request: inout Request, file: String, source: String) -> Result<(), String> {
+    if let Some(failure) = request.stopped {
+        return Err(failure)
+    }
+    let bytes = source.byte_count()
+    let source_limit = request.limits.source_bytes
+    if bytes > source_limit {
+        return stop(
+            &request,
+            "compiler-program-limit: the program exceeds the declared `source_bytes` limit of {source_limit}: change the program",
+        )
+    }
+    let version = (file, source)
+    if request.admitted.contains(version) {
+        return Ok(())
+    }
+    let operation_limit = request.limits.operation_source_bytes
+    if bytes > operation_limit - request.operation_source_bytes {
+        return stop(
+            &request,
+            "compiler-budget-exceeded: compiler operation exceeded its declared resource limits: the `operation_source_bytes` limit is {operation_limit}",
+        )
+    }
+    request.admitted.add(version)
+    request.operation_source_bytes += bytes
+    Ok(())
+}
+
+/// Counts a single published version's diagnostics. Speculations do not call this.
+pub fn diagnostics(request: inout Request, count: Int) -> Result<(), String> {
+    if let Some(failure) = request.stopped {
+        return Err(failure)
+    }
+    let limit = request.limits.diagnostics
+    if count > limit {
+        return stop(
+            &request,
+            "compiler-answer-limit: the answer exceeds the declared `diagnostics` limit of {limit}: ask for less or declare a higher limit",
+        )
+    }
+    Ok(())
+}
+
+fn stop(request: inout Request, failure: String) -> Result<(), String> {
+    request.stopped = Some(failure)
+    Err(failure)
+}

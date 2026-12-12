@@ -1284,9 +1284,13 @@ its revision only when the text changes. The CLI, LSP and MCP adapters use the s
 query service. The effects report and the capability manifest both read the checked
 summary. The public interface and documentation use the same signatures. Both compilers
 read the explanation catalogue from the standard sources. A completion witness must pass
-the batch check under the original file name and revision. The Wizzy service returns
-a null profile until it accounts for compiler requests, so the verdict alone cannot
-establish parity with the budgeted stage 0 query.
+the batch check under the original file name and revision.
+
+For prefix and authority-transition requests, the Wizzy service charges each distinct
+file and text pair once per request. Candidates share the source allowance. Each version
+of a transition has its own diagnostics ceiling. The first refusal stops the request.
+Work, storage, cancellation and total answer bytes still require accounting. These
+queries return a null profile until the full contract holds.
 
 `authority-transition` checks the proposed source without publishing it. The service
 requires the expected revision and uses zero-based UTF-16 positions. The standalone
