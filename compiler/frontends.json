@@ -240,7 +240,6 @@
 },
 {
   "name": "new project",
-  "compiled": true,
   "tree": true,
   "cwd": "{dir}",
   "args": ["new", "project_one"]
@@ -408,5 +407,7 @@
 {"name": "fmt check", "files": {"ugly.wzi": "fn main(){print(1)}\n"}, "tree": true, "args": ["fmt", "--check", "{dir}/ugly.wzi"]},
 {"name": "fmt check json", "files": {"ugly.wzi": "fn main(){print(1)}\n", "broken.wzi": "fn main() { let x = ; }\n"}, "tree": true, "args": ["fmt", "--check", "--json", "{dir}/ugly.wzi", "{dir}/broken.wzi"]},
 {"name": "levels", "args": ["levels"]},
-{"name": "levels json", "args": ["levels", "--json"]}
+{"name": "levels json", "args": ["levels", "--json"]},
+{"name": "new over a taken path", "files": {"taken/keep.txt": "mine\n"}, "cwd": "{dir}", "tree": true, "args": ["new", "taken"]},
+{"name": "new bad name", "cwd": "{dir}", "tree": true, "args": ["new", "9lives"]}
 ]

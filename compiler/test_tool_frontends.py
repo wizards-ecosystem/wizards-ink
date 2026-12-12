@@ -176,8 +176,6 @@ def main():
             shutil.copy(REPOSITORY / "crates" / relative, library / "std")
         (library / "toolchain.toml").write_text(toolchain_file(Path(shutil.which(reference) or reference)))
         for case in cases:
-            if case.get("compiled") and compiled is None:
-                continue
             directory = scratch / "case"
             names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain)}
             args = case.get("args")
