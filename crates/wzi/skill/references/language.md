@@ -15,13 +15,13 @@ Sections, by the line of this file each starts on:
 - 755: Interfaces and generics
 - 813: Effects and `uses`
 - 852: Capabilities and `main(caps: Caps)`
-- 947: Resources and cleanup
-- 1022: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1186: Tests
-- 1227: Modules and packages
-- 1288: The standard library
-- 1355: The command line
-- 1371: Habits from other languages
+- 949: Resources and cleanup
+- 1024: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1188: Tests
+- 1229: Modules and packages
+- 1290: The standard library
+- 1357: The command line
+- 1373: Habits from other languages
 
 # Writing Wizzy
 
@@ -861,7 +861,9 @@ carry less, and a function handed one holds exactly that. `fs.read_only(caps, pa
 `fs.Error.Denied` outside it or beyond its grant. `stat` follows a link and describes what it leads
 to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside its `size`. `lstat`
 describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
-(a symbolic link, or a Windows junction). `env.vars(caps)`, `time.clock(caps)`,
+(a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
+refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an
+open `File`, so what a program checks is what it reads. `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
 and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as
 `delegate(value)`, which the task opens with `receive`.
@@ -1338,7 +1340,7 @@ sat 1
 | --- | --- | --- |
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `console(caps)` | `io` |
-| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
+| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read`, `open_entry` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |
