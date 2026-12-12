@@ -19,6 +19,7 @@ import lower_patterns
 import lower_places
 import lower_tasks
 import lower_world
+import lower_world.Unlowered
 import releases
 import seating
 import traits
@@ -114,13 +115,13 @@ pub struct Lowering {
     enclosed: Map<Int, Enclosed>
     /// How many instances of each closure are lowered, which numbers the next one's site.
     instances: Map<wirm.Definition, Int>
-    /// The first construct no piece lowers yet.
-    missing: String?
+    /// Why the lowering stopped: the first construct no piece lowers yet, or the first fact an
+    /// earlier pass owed it and did not give.
+    missing: Unlowered?
 }
 
 /// The bodies of `program`, whose world tables and roots `lower_world` has filled, lowered from
-/// those roots, or the first construct the lowering does not handle yet. `found` is the world the
-/// bodies were typed in.
+/// those roots, or why they could not be. `found` is the world the bodies were typed in.
 pub fn lower(
     program: wirm.Program,
     found: World,
@@ -128,7 +129,7 @@ pub fn lower(
     solved: traits.Solved,
     units: List<Unit>,
     checked: List<typed.Body>,
-) -> Result<wirm.Program, String> {
+) -> Result<wirm.Program, Unlowered> {
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
     var typed_tests = Map<Int, typed.Body>()
@@ -183,7 +184,7 @@ pub fn lower(
         lower_body(&l, id)
     }
     match l.missing {
-        Some(what) => Err(what)
+        Some(why) => Err(why)
         None => {
             l.program.builtin_results = builtin_results(l.program, l.world)
             Ok(l.program)
@@ -228,10 +229,9 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
     let f = l.world.fns[index]
     let types = wanted ?? []
     let t =
-        l.typed_functions[index]
-            ?? return not_yet(&l, "`{f.name}`, a body no check typed")
+        l.typed_functions[index] ?? return broken(&l, "`{f.name}`, a body no check typed")
     if wanted.is_some() && types.len() != f.generics.names.len() {
-        return not_yet(&l, "`{f.name}` without its type arguments")
+        return broken(&l, "`{f.name}` without its type arguments")
     }
     begin(&l, t, f.module, types, f.generics.bounds)
     l.erased = wanted.is_none()
@@ -289,10 +289,9 @@ fn default_body(
     let f = l.world.fns[index]
     let types = wanted ?? []
     let t =
-        l.typed_functions[index]
-            ?? return not_yet(&l, "`{f.name}`, a body no check typed")
+        l.typed_functions[index] ?? return broken(&l, "`{f.name}`, a body no check typed")
     let written = f.defaults.get(param) ?? None
-    let node = written ?? return not_yet(&l, "a default `{f.name}` does not have")
+    let node = written ?? return broken(&l, "a default `{f.name}` does not have")
     begin(&l, t, f.module, types, f.generics.bounds)
     let at = span(l, node)
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
@@ -308,14 +307,13 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     let declared = l.world.consts[index]
     let t =
         l.typed_constants[index]
-            ?? return not_yet(&l, "`{declared.name}`, a constant no check typed")
+            ?? return broken(&l, "`{declared.name}`, a constant no check typed")
     begin(&l, t, declared.module, [], [])
     let node =
         view.constant_value(l.s, t.root)
-            ?? return not_yet(&l, "`{declared.name}` without its value")
+            ?? return broken(&l, "`{declared.name}` without its value")
     let ty =
-        type_of(l, node)
-            ?? return not_yet(&l, "`{declared.name}`, a value no check typed")
+        type_of(l, node) ?? return broken(&l, "`{declared.name}`, a value no check typed")
     let span = wirm.Span(start: declared.start, end: declared.end)
     l.b = wirm.body(
         l.program.table,
@@ -335,7 +333,7 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
 fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     let declared = l.world.tests[index]
     let name = "test \"{declared.name}\""
-    let t = l.typed_tests[index] ?? return not_yet(&l, "{name}, a body no check typed")
+    let t = l.typed_tests[index] ?? return broken(&l, "{name}, a body no check typed")
     begin(&l, t, declared.module, [], [])
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
@@ -387,13 +385,13 @@ fn closure_body(
                 l.world.fns[index].generics.bounds,
             )
         OfTest(index) => (l.typed_tests[index], l.world.tests[index].item, [])
-        OfConstant(_) => return not_yet(&l, "a closure in a constant's value")
+        OfConstant(_) => return broken(&l, "a closure in a constant's value")
     }
-    let typed_body = t ?? return not_yet(&l, "a closure in a body no check typed")
+    let typed_body = t ?? return broken(&l, "a closure in a body no check typed")
     let at =
-        typed.row(typed_body, node) ?? return not_yet(&l, "a closure outside its body")
+        typed.row(typed_body, node) ?? return broken(&l, "a closure outside its body")
     let found =
-        typed_body.closures[at] ?? return not_yet(&l, "a closure the check left unread")
+        typed_body.closures[at] ?? return broken(&l, "a closure the check left unread")
     begin(&l, typed_body, module, types, bounds)
     l.erased = wanted.is_none()
     l.typed.slots = found.slots
@@ -441,10 +439,9 @@ fn closure_body(
     l.b.entry = entry
     if view.kind(l.s, node) == ClosureExpr {
         let block =
-            view.child(l.s, node, Block)
-                ?? return not_yet(&l, "a closure without a block")
+            view.child(l.s, node, Block) ?? return broken(&l, "a closure without a block")
         let result =
-            type_of(l, block) ?? return not_yet(&l, "a closure's body no check typed")
+            type_of(l, block) ?? return broken(&l, "a closure's body no check typed")
         l.b.result = rep(&l, result)
     }
     frame(&l, node, entry.map(fn(_) { Passing.ByValue }))
@@ -559,7 +556,7 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                     if (passing.get(index) ?? ByValue) == ByValue {
                         let ty =
                             type_of(l, pattern)
-                                ?? return not_yet(&l, "an untyped parameter pattern")
+                                ?? return broken(&l, "an untyped parameter pattern")
                         lower_cleanup.discard(&l, Register(index), ty, pattern)
                     }
                 }
@@ -572,9 +569,9 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
         move_in_captures(&l, at)
     }
     let body = if spawned { first_child(l, root) } else { view.child(l.s, root, Block) }
-    let block = body ?? return not_yet(&l, "a body without a block")
+    let block = body ?? return broken(&l, "a body without a block")
     if task {
-        let ty = type_of(l, block) ?? return not_yet(&l, "an untyped task body")
+        let ty = type_of(l, block) ?? return broken(&l, "an untyped task body")
         l.b.result = rep(&l, ty)
     }
     let result = l.b.temp()
@@ -608,7 +605,7 @@ fn move_in_captures(l: inout Lowering, at: wirm.Span) {
 }
 
 /// Lowers `node` for `want` by the piece that owns its kind and gives its value, or None once
-/// it named a construct no piece lowers yet.
+/// the lowering stopped.
 pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     if l.missing.is_some() {
         return None
@@ -627,17 +624,25 @@ pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     if l.missing.is_none() { found } else { None }
 }
 
-/// Stops the body at a construct no piece lowers yet, which names it; the first one named is the
-/// lowering's answer.
-pub fn not_yet(l: inout Lowering, what: String) {
+/// Stops the body where a fact an earlier pass owes a valid program is missing, which says the
+/// compiler is broken, not the program; the first stop is the lowering's answer.
+pub fn broken(l: inout Lowering, what: String) {
     if l.missing.is_none() {
-        l.missing = Some(what)
+        l.missing = Some(Broken(what))
     }
 }
 
-/// Stops the body at a construct no piece lowers yet, as `not_yet`, where a result is expected.
+/// Stops the body as `broken` does, where a result is expected.
 pub fn stop<T>(l: inout Lowering, what: String) -> T? {
-    not_yet(&l, what)
+    broken(&l, what)
+    None
+}
+
+/// Stops the body at a construct of a valid program no piece lowers yet, which names it.
+pub fn not_yet<T>(l: inout Lowering, what: String) -> T? {
+    if l.missing.is_none() {
+        l.missing = Some(NotYet(what))
+    }
     None
 }
 
@@ -842,7 +847,7 @@ pub fn closed(l: inout Lowering, ty: TypeId) -> TypeId {
 pub fn rep(l: inout Lowering, ty: TypeId) -> Rep {
     let at = closed(&l, ty)
     if let Failed | Unsolved(_) = types.kind(l.world.types, at) {
-        not_yet(&l, "a type the check left unsolved")
+        broken(&l, "a type the check left unsolved")
     }
     representation(l.program, l.world, at)
 }

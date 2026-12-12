@@ -169,8 +169,8 @@ pub fn optional_join(
     l.b.bind(end)
 }
 
-/// Evaluates the receiver of `?.` into `value`, lending a borrowed place; false once it named a
-/// construct not yet lowered.
+/// Evaluates the receiver of `?.` into `value`, lending a borrowed place; false once the lowering
+/// stopped.
 pub fn optional_receiver(
     l: inout Lowering,
     base: NodeId,
@@ -482,12 +482,6 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
         return tuple_assign(&l, node, target, value)
     }
     let ty = lower.type_of(l, target) ?? return lower.stop(&l, "an untyped place")
-    if !copyable(&l, ty) {
-        return lower.stop(
-            &l,
-            "an assignment over a linear value, whose residue the linear pass disposes",
-        )
-    }
     let mark = l.b.mark()
     let at = lower.span(l, node)
     if let Some(op) = op {
@@ -514,8 +508,17 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
         return Some(Unwanted)
     }
     let (root, steps) = steps_of(l, target)
-    if let InSlot(slot) = base_of(l, root) {
-        if steps.len() == 0 && !reaches(l, value, slot) {
+    let whole = match base_of(l, root) {
+        InSlot(slot) if steps.len() == 0 => Some(slot)
+        _ => None
+    }
+    // A linear binding replaced whole first releases what its moves left of it.
+    let residue = if copyable(&l, ty) { None } else { whole }
+    if let Some(slot) = whole {
+        if !reaches(l, value, slot) {
+            if let Some(slot) = residue {
+                lower_cleanup.release(&l, [slot], at)
+            }
             let _ = lower.expr(&l, value, Into(Register(index: slot))) ?? return None
             l.b.free_to(mark)
             return Some(Unwanted)
@@ -524,6 +527,9 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
     let location = destination(&l, target) ?? return None
     let found = lower.expr(&l, value, Anywhere) ?? return None
     let into = lower_domains.checked(&l, location, at)
+    if let Some(slot) = residue {
+        lower_cleanup.release(&l, [slot], at)
+    }
     write(&l, into, found, at)
     l.b.free_to(mark)
     Some(Unwanted)
@@ -598,7 +604,7 @@ fn arithmetic(
         Slash => NumOp.Div
         Percent => NumOp.Rem
         _ => {
-            lower.not_yet(&l, "the operator {op}")
+            lower.broken(&l, "the operator {op}")
             return None
         }
     }
@@ -624,13 +630,10 @@ fn tuple_assign(
         let leaf_mark = l.b.mark()
         let into = located(&l, leaf) ?? return None
         let ty = lower.type_of(l, leaf) ?? return lower.stop(&l, "an untyped place")
-        if !copyable(&l, ty) {
-            return lower.stop(
-                &l,
-                "an assignment over a linear value, whose residue the linear pass disposes",
-            )
-        }
         let class = lower.class(&l, ty)
+        if class == Ownership.Linear || class == Ownership.Resource {
+            return lower.not_yet(&l, "a linear value written by a tuple assignment")
+        }
         let source = wirm.path(&l.program, parts.map(fn(part) { ToField(part) }))
         let at = lower.span(l, leaf)
         let _ = l

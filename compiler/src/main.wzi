@@ -884,7 +884,8 @@ fn image_of(
         typed_bodies,
     ) {
         Ok(lowered) => lowered
-        Err(what) => return Pending(what)
+        Err(Broken(why)) => return Refused("defect {why}")
+        Err(NotYet(what)) => return Pending(what)
     }
     lowered.entry_effects = match lower_world.entry_effects(
         program.world,

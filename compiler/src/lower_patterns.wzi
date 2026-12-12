@@ -136,9 +136,9 @@ pub fn scrutinee(l: Lowering, condition: NodeId) -> NodeId? {
 pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Label) {
     let pattern =
         view.children(l.s, condition).get(0)
-            ?? return lower.not_yet(&l, "a `let` condition")
-    let value = scrutinee(l, condition) ?? return lower.not_yet(&l, "a `let` condition")
-    let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped scrutinee")
+            ?? return lower.broken(&l, "a `let` condition")
+    let value = scrutinee(l, condition) ?? return lower.broken(&l, "a `let` condition")
+    let ty = lower.type_of(l, value) ?? return lower.broken(&l, "an untyped scrutinee")
     if from.index < l.b.slots || !lower_cleanup.needs_release(&l, ty) {
         let mark = tests(&l, pattern, from, fail)
         let _ = bind(&l, pattern, from)
@@ -167,12 +167,12 @@ fn abandon(l: inout Lowering, from: Register, value: NodeId) {
     if from.index < l.b.slots {
         return
     }
-    let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped value")
+    let ty = lower.type_of(l, value) ?? return lower.broken(&l, "an untyped value")
     lower_cleanup.discard(&l, from, ty, value)
 }
 
 /// Takes a value already in `from` apart into the slots an irrefutable or already tested pattern
-/// binds, each settled and owned in the innermost scope; false once a part is not yet lowered.
+/// binds, each settled and owned in the innermost scope; false once the lowering stopped.
 pub fn bind(l: inout Lowering, pattern: NodeId, from: Register) -> Bool {
     let slots = match take_apart(&l, pattern, from, Kept) {
         Some(slots) => slots
@@ -324,7 +324,7 @@ fn tests(l: inout Lowering, pattern: NodeId, from: Register, fail: Label) -> Int
 }
 
 /// The tests of `node`, a part of `pattern` at `path` of the value in `from`, failing to `fail`; its
-/// own temporaries are freed before its parts are tested. False once a part is not yet lowered.
+/// own temporaries are freed before its parts are tested. False once the lowering stopped.
 fn check(
     l: inout Lowering,
     pattern: NodeId,
@@ -460,14 +460,14 @@ fn part(l: inout Lowering, from: Register, path: List<Proj>, node: NodeId) -> Re
 fn range(l: inout Lowering, node: NodeId, value: Register, fail: Label) {
     let at = lower.span(l, node)
     let tokens = view.tokens_of(l.s, node)
-    let (low, after) = signed(l, tokens, 0) ?? return lower.not_yet(&l, "a range pattern")
+    let (low, after) = signed(l, tokens, 0) ?? return lower.broken(&l, "a range pattern")
     let inclusive = match tokens.get(after).map(fn(token) { l.s.tokens.kinds[token] }) {
         Some(DotDotEq) => true
         _ => false
     }
     let (high, _) =
-        signed(l, tokens, after + 1) ?? return lower.not_yet(&l, "a range pattern")
-    let ty = lower.type_of(l, node) ?? return lower.not_yet(&l, "an untyped pattern")
+        signed(l, tokens, after + 1) ?? return lower.broken(&l, "a range pattern")
+    let ty = lower.type_of(l, node) ?? return lower.broken(&l, "an untyped pattern")
     let rep = lower.rep(&l, ty)
     let bound = l.b.temp()
     let inside = l.b.temp()
@@ -499,7 +499,7 @@ fn signed(l: Lowering, tokens: List<Int>, from: Int) -> ((Bool, Uint128), Int)? 
     }
 }
 
-/// Writes a literal pattern's value into `dst`; false when it says not yet.
+/// Writes a literal pattern's value into `dst`; false once the lowering stopped.
 fn literal(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     let at = lower.span(l, node)
     let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
@@ -531,7 +531,7 @@ fn literal(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     }
 }
 
-/// Writes an integer into `dst` in the domain `rep` names; false when it says not yet.
+/// Writes an integer into `dst` in the domain `rep` names; false once the lowering stopped.
 fn integer(
     l: inout Lowering,
     rep: Rep,
@@ -573,7 +573,7 @@ fn complement(kind: IntKind, magnitude: Uint128) -> Uint128 {
 }
 
 fn refuse(l: inout Lowering, what: String) -> Bool {
-    lower.not_yet(&l, what)
+    lower.broken(&l, what)
     false
 }
 
@@ -607,7 +607,7 @@ pub fn take_apart(
 }
 
 /// Takes `node`, a part of the pattern at `path` of the value in `from`, apart into `bound`; false
-/// once a part is not yet lowered.
+/// once the lowering stopped.
 fn take(
     l: inout Lowering,
     apart: Apart,
@@ -622,6 +622,9 @@ fn take(
     match view.kind(l.s, node) {
         PathPat | TuplePat => {
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
+            var root = from
+            var base = path
+            var behind = List<(Int, TypeId)>()
             let parts = match l.typed.matched[row] {
                 Some(BindsSlot(slot)) if wildcard(l, node) => {
                     if let Some(pos) = apart.discards.starts[node.index] {
@@ -650,21 +653,24 @@ fn take(
                     []
                 }
                 Some(MatchesVariant(def, variant, parts)) => {
-                    let payload = l.world.defs[def].variants[variant].payload
-                    if left_behind(&l, node, payload, parts, apart.taking).is_none() {
-                        return false
+                    if apart.taking == Kept {
+                        let payload = l.world.defs[def].variants[variant].payload
+                        let args = arguments(&l, node) ?? return false
+                        behind = left_behind(&l, payload, args, parts)
                     }
                     parts
                 }
                 Some(MatchesStruct(def, parts)) => {
-                    let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
-                    let args = match left_behind(&l, node, fields, parts, apart.taking) {
-                        Some(args) => args
-                        None => return false
-                    }
-                    if apart.taking == Kept && l.world.defs[def].kind == ResourceDef
-                        && !decompose(&l, node, from, path, fields, args) {
-                        return false
+                    if apart.taking == Kept {
+                        let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
+                        let args = arguments(&l, node) ?? return false
+                        behind = left_behind(&l, fields, args, parts)
+                        if l.world.defs[def].kind == ResourceDef {
+                            root =
+                                decompose(&l, node, from, path, fields, args)
+                                    ?? return false
+                            base = []
+                        }
                     }
                     parts
                 }
@@ -673,9 +679,14 @@ fn take(
                 None => return refuse(&l, "a pattern the check left unresolved")
             }
             for (field, inner) in parts {
-                if !take(&l, apart, inner, from, extended(path, field), &bound) {
+                if !take(&l, apart, inner, root, extended(base, field), &bound) {
                     return false
                 }
+            }
+            release_behind(&l, node, root, base, behind)
+            if root != from {
+                let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
+                lower_cleanup.discard(&l, root, ty, node)
             }
             true
         }
@@ -926,37 +937,66 @@ fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards {
     layout
 }
 
-/// The type arguments a nominal pattern reads its value by, once no resource is left behind in a
-/// field or payload the pattern does not name; None once that is not yet lowered.
+/// The type arguments of the value a nominal pattern matches.
+fn arguments(l: inout Lowering, node: NodeId) -> List<TypeId>? {
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped pattern")
+    match types.kind(l.world.types, lower.closed(&l, ty)) {
+        Nominal(_, run) => Some(types.items(l.world.types, run))
+        _ => lower.stop(&l, "a nominal pattern over another type")
+    }
+}
+
+/// The resources a pattern's `..` leaves behind: each field or payload of `declared` the pattern
+/// does not name whose value holds one, with its type.
 fn left_behind(
     l: inout Lowering,
-    node: NodeId,
     declared: List<TypeId>,
+    args: List<TypeId>,
     parts: List<(Int, NodeId)>,
-    taking: Taking,
-) -> List<TypeId>? {
-    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped pattern")
-    let args = match types.kind(l.world.types, lower.closed(&l, ty)) {
-        Nominal(_, run) => types.items(l.world.types, run)
-        _ => return lower.stop(&l, "a nominal pattern over another type")
-    }
-    if taking == Lent {
-        return Some(args)
-    }
+) -> List<(Int, TypeId)> {
+    var found = List<(Int, TypeId)>()
     for at in 0..declared.len() {
         if parts.any(fn((field, _)) { field == at }) {
             continue
         }
         let part = types.instantiate(&l.world.types, declared[at], args)
         if lower.class(&l, part) == Ownership.Resource {
-            return lower.stop(&l, "a resource a pattern's `..` leaves behind")
+            found.push((at, part))
         }
     }
-    Some(args)
+    found
 }
 
-/// Takes a resource matched whole apart in place, so its fields can be moved out ([ADR-0209]);
-/// false once that is not yet lowered.
+/// Moves each resource a pattern's `..` leaves behind out of the value at `path` of `from` and
+/// releases them together, newest first, once the pattern's own parts are taken, so their `close`
+/// runs where the pattern does, as stage 0 disposes of what a pattern leaves.
+fn release_behind(
+    l: inout Lowering,
+    node: NodeId,
+    from: Register,
+    path: List<Proj>,
+    behind: List<(Int, TypeId)>,
+) {
+    if behind.len() == 0 {
+        return
+    }
+    let at = lower.span(l, node)
+    var taken = List<Int>()
+    for (field, ty) in behind {
+        let reg = l.b.temp()
+        let place = wirm.Place(
+            root: Local(from),
+            path: wirm.path(&l.program, extended(path, field)),
+        )
+        let pc = l.b.load(reg, wirm.Operand(place, mode: Moved), at)
+        lower.writes(&l, pc, ty)
+        taken.push(reg.index)
+    }
+    lower_cleanup.release(&l, taken, at)
+}
+
+/// Takes a resource matched whole apart so its fields can be moved out ([ADR-0209]): in place at
+/// the root, or moved out of `path` into a register of its own; the register that holds it.
 fn decompose(
     l: inout Lowering,
     node: NodeId,
@@ -964,14 +1004,11 @@ fn decompose(
     path: List<Proj>,
     fields: List<TypeId>,
     args: List<TypeId>,
-) -> Bool {
-    if path.len() > 0 {
-        return refuse(&l, "a resource taken apart inside another pattern")
-    }
-    let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
+) -> Register? {
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped pattern")
     let id = match lower.rep(&l, ty) {
         StructRep(id) => id
-        _ => return refuse(&l, "a resource pattern over no struct")
+        _ => return lower.stop(&l, "a resource pattern over no struct")
     }
     var classes = List<Ownership>()
     var product = Counted
@@ -986,13 +1023,20 @@ fn decompose(
         &l.program,
         wirm.Decomposition(nominal: id, fields: classes),
     )
+    let at = lower.span(l, node)
+    let into = if path.len() == 0 { from } else { l.b.temp() }
+    if path.len() > 0 {
+        let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
+        let pc = l.b.load(into, wirm.Operand(place, mode: Moved), at)
+        lower.writes(&l, pc, ty)
+    }
     let source = wirm.Operand(
-        place: wirm.Place(root: Local(from), path: wirm.PathId(index: 0)),
+        place: wirm.Place(root: Local(into), path: wirm.PathId(index: 0)),
         mode: Moved,
     )
-    let pc = l.b.decompose(from, source, declaration, lower.span(l, node))
+    let pc = l.b.decompose(into, source, declaration, at)
     l.b.set_class(pc, product)
-    true
+    Some(into)
 }
 
 /// Whether a pattern binds a name anywhere inside it.

@@ -17,6 +17,8 @@ import typed
 import typed.Capture
 import typed.Callee
 import typed.Resolution
+import types
+import types.Type
 import types.TypeId
 import view
 import wirm
@@ -333,10 +335,7 @@ pub fn name(l: inout Lowering, node: NodeId, want: Want) -> Value? {
             l.b.builtin_ref(dst, id, span)
         }
         FunctionRef(index) => {
-            if l.world.fns[index].generics.names.len() > 0 {
-                return lower.stop(&l, "a generic function as a value")
-            }
-            let id = lower.function_id(&l, index, [])
+            let id = referred(&l, node, index) ?? return None
             l.b.fn_ref(dst, id, span)
         }
         ConstantRef(index) => {
@@ -356,6 +355,83 @@ pub fn name(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     }
     typed_result(&l, node, pc)
     lower.delivered(want, dst)
+}
+
+/// The instance of function `index` that `node` names as a value: a generic one at the type
+/// arguments its signature takes on to have the value's type.
+fn referred(l: inout Lowering, node: NodeId, index: Int) -> wirm.FunctionId? {
+    let f = l.world.fns[index]
+    if f.generics.names.len() == 0 {
+        return Some(lower.function_id(&l, index, []))
+    }
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped function value")
+    let (params, result) = match types.kind(l.world.types, lower.closed(&l, ty)) {
+        Callable(parts, result, _) => (types.items(l.world.types, parts), result)
+        _ => return lower.stop(&l, "a function value of no function type")
+    }
+    var found = f.generics.names.map(fn(_) { None })
+    for at in 0..params.len() {
+        deduce(l.world.types, f.signature.params[at].ty, params[at], &found)
+    }
+    deduce(l.world.types, f.signature.result, result, &found)
+    var args = List<TypeId>()
+    for arg in found {
+        args.push(
+            arg
+                ?? return lower.stop(
+                    &l,
+                    "a function value its type does not instantiate",
+                ),
+        )
+    }
+    let id = lower.function_id(&l, index, args)
+    let body = l.program.functions[id.index].body
+    if l.program.requests[body.index].types.is_none() && f.generics.witnesses.len() > 0 {
+        return lower.not_yet(
+            &l,
+            "a bounded generic function as a value of an erased body",
+        )
+    }
+    Some(id)
+}
+
+/// Each type parameter of `declared`, a signature's type, that `actual` fixes, as `actual` has it.
+fn deduce(
+    table: types.Types,
+    declared: TypeId,
+    actual: TypeId,
+    found: inout List<TypeId?>,
+) {
+    match (types.kind(table, declared), types.kind(table, actual)) {
+        (Generic(index), _) if index < found.len() => {
+            found[index] = Some(actual)
+        }
+        (Tuple(wanted), Tuple(given)) |
+            (Container(_, wanted), Container(_, given)) |
+            (Nominal(_, wanted), Nominal(_, given)) => {
+            deduce_all(table, wanted, given, &found)
+        }
+        (Callable(wanted, returned, _), Callable(given, gives, _)) => {
+            deduce_all(table, wanted, given, &found)
+            deduce(table, returned, gives, &found)
+        }
+        _ => {}
+    }
+}
+
+fn deduce_all(
+    table: types.Types,
+    wanted: types.Run,
+    given: types.Run,
+    found: inout List<TypeId?>,
+) {
+    let declared = types.items(table, wanted)
+    let actual = types.items(table, given)
+    for at in 0..declared.len() {
+        if let Some(given) = actual.get(at) {
+            deduce(table, declared[at], given, &found)
+        }
+    }
 }
 
 /// A binding read: named in place when nothing can change it before its consumer reads it, else
@@ -419,7 +495,7 @@ fn copied(l: inout Lowering, ty: TypeId) -> Bool {
 fn typed_result(l: inout Lowering, node: NodeId, pc: Int) {
     match lower.type_of(l, node) {
         Some(ty) => lower.writes(&l, pc, ty)
-        None => lower.not_yet(&l, "an untyped expression")
+        None => lower.broken(&l, "an untyped expression")
     }
 }
 
@@ -657,7 +733,7 @@ pub fn operate(
     match domain(rep) {
         Some(kind) => Some(l.b.numeric(dst, left, right, wirm.Numeric(op, kind), at))
         None => {
-            lower.not_yet(&l, "arithmetic on a value that is no number")
+            lower.broken(&l, "arithmetic on a value that is no number")
             None
         }
     }
@@ -717,7 +793,8 @@ fn logical(l: inout Lowering, node: NodeId, want: Want, op: TokenKind) -> Value?
     lower.delivered(want, dst)
 }
 
-/// `a ?? b`: the payload of `a` when it is `Some`, else `b`, each into the destination.
+/// `a ?? b`: the payload of `a` when it is `Some`, copied or moved out, else `b`, each into the
+/// destination; what is left of a computed `a` is released on both paths.
 fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let children = view.children(l.s, node)
     if children.len() != 2 {
@@ -725,9 +802,7 @@ fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     }
     let at = lower.span(l, node)
     let ty = lower.type_of(l, children[0]) ?? return lower.stop(&l, "an untyped operand")
-    if !copied(&l, ty) {
-        return lower.stop(&l, "`??` on a value that is not copied")
-    }
+    let mode = if copied(&l, ty) { Copied } else { Moved }
     let option =
         l.program.prelude.map(fn(found) { found.option })
             ?? return lower.stop(&l, "`??` before the image's prelude types")
@@ -745,7 +820,7 @@ fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let _ = l.b.branch("JumpIfFalse", is_some, otherwise, at)
     let payload = wirm.Operand(
         place: wirm.Place(root: Local(left), path: wirm.path(&l.program, [ToField(0)])),
-        mode: Copied,
+        mode,
     )
     let pc = l.b.load(dst, payload, at)
     let result = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `??`")
@@ -873,7 +948,7 @@ fn closure(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 
 /// The value of the closure at `node`, `spawn`'s and `supervise`'s thunks included, into `dst`:
 /// its body requested as its own under this instance's substitution, and its captures taken as the
-/// check found them; false once it named a construct it does not lower. A non-escaping closure
+/// check found them; false once the lowering stopped. A non-escaping closure
 /// shares the frame's cell; an escaping one boxes a capture it writes and snapshots the rest,
 /// moving a value it cannot copy. The value is linear when a capture is, as stage 0 classes it.
 pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
@@ -884,7 +959,7 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     let found = match read {
         Some(found) => found
         None => {
-            lower.not_yet(&l, "a closure the check left unread")
+            lower.broken(&l, "a closure the check left unread")
             return false
         }
     }

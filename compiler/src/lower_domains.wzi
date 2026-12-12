@@ -36,7 +36,7 @@ pub fn project(
     kind: IndexKind,
     handle: Register,
 ) {
-    let fields = l.domains ?? return lower.not_yet(&l, "a domain without the prelude")
+    let fields = l.domains ?? return lower.broken(&l, "a domain without the prelude")
     if kind == GraphNode {
         path.push(ToField(fields.nodes))
     } else if kind == GraphLink {
@@ -57,16 +57,16 @@ pub fn checked(l: inout Lowering, location: Location, at: wirm.Span) -> wirm.Pla
 }
 
 fn resolve(l: inout Lowering, root: Root, guard: Guard, at: wirm.Span) {
-    let fields = l.domains ?? return lower.not_yet(&l, "a domain without the prelude")
+    let fields = l.domains ?? return lower.broken(&l, "a domain without the prelude")
     let parts = view.children(l.s, guard.node)
     let base = parts[0]
-    let domain = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped domain")
+    let domain = lower.type_of(l, base) ?? return lower.broken(&l, "an untyped domain")
     let handle =
-        lower.type_of(l, parts[1]) ?? return lower.not_yet(&l, "an untyped handle")
+        lower.type_of(l, parts[1]) ?? return lower.broken(&l, "an untyped handle")
     let ty = lower.closed(&l, handle)
     let args = match types.kind(l.world.types, ty) {
         Nominal(_, run) => types.items(l.world.types, run)
-        _ => return lower.not_yet(&l, "a handle without type arguments")
+        _ => return lower.broken(&l, "a handle without type arguments")
     }
     let helper = if guard.link { fields.link_slot_of } else { fields.slot_of }
     let callee = wirm.Callee.ToFunction(lower.function_id(&l, helper, args))
