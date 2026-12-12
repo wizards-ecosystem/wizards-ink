@@ -7,6 +7,7 @@ import format_check
 import loader
 import manifest
 import query_inputs
+import tool_cli
 import tool_files
 import tool_json
 import tool_paths
@@ -48,17 +49,14 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let found = match discover(caps, paths) {
         Ok(found) => found
         Err(failure) => {
-            fail(machine, failure)
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {
-            fail(
-                machine,
-                manifest.LoadError(code: "invalid-toolchain", path: "", message: why),
-            )
+            tool_cli.fail(machine, "invalid-toolchain", why)
             exit(1)
         }
     }
@@ -102,7 +100,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                     level
                 }
                 Err(failure) => {
-                    fail(machine, failure)
+                    tool_cli.fail(machine, failure.code, failure.message)
                     exit(1)
                 }
             }
@@ -164,10 +162,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             ],
         )
         if let Err(why) = tool_files.transact(caps, tree, request) {
-            fail(
-                machine,
-                manifest.LoadError(code: "commit-failed", path: "", message: why),
-            )
+            tool_cli.fail(machine, "commit-failed", why)
             exit(1)
         }
     }
@@ -231,23 +226,6 @@ fn problem(structured: json.Value) -> json.Value {
 
 fn plural(count: Int) -> String {
     if count == 1 { "" } else { "s" }
-}
-
-fn fail(machine: Bool, error: manifest.LoadError) uses io {
-    if machine {
-        let detail = tool_json.object(
-            [
-                tool_json.member("code", json.Value.Text(error.code)),
-                tool_json.member("message", json.Value.Text(error.message)),
-            ],
-        )
-        io.write(
-            "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
-        )
-        io.flush()
-    } else {
-        io.eprint("error: {error.message}\n")
-    }
 }
 
 /// The `.wzi` files the paths name, each once, by the path that names it: a directory's files

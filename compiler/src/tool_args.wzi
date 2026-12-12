@@ -1,0 +1,78 @@
+import std.io
+import diagnostics
+
+/// A subcommand's command line as stage 0's parser reads it: flags, each at most once, then
+/// the required positionals and up to `optional` more.
+pub struct Spec {
+    command: String
+    help: String
+    flags: List<String>
+    required: List<String>
+    optional: Int
+    usage: String
+}
+
+pub struct Parsed {
+    flags: Set<String>
+    positionals: List<String>
+}
+
+/// The words read against `accepted`, or None once help is printed. A command line it does
+/// not take is refused in stage 0's words, and the process exits with status 2.
+pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
+    var flags = Set<String>()
+    var positionals = List<String>()
+    var literal = false
+    for word in words {
+        if literal || word == "-" || !word.starts_with("-") {
+            if positionals.len() == accepted.required.len() + accepted.optional {
+                refuse(
+                    accepted,
+                    "unexpected argument '{diagnostics.visible(word)}' found\n",
+                    true,
+                )
+            }
+            positionals.push(word)
+        } else if word == "--" {
+            literal = true
+        } else if word == "-h" || word == "--help" {
+            io.write(accepted.help)
+            io.flush()
+            return None
+        } else if accepted.flags.contains(word) {
+            if flags.contains(word) {
+                refuse(
+                    accepted,
+                    "the argument '{word}' cannot be used multiple times\n",
+                    true,
+                )
+            }
+            flags.add(word)
+        } else {
+            let shown = diagnostics.visible(word)
+            refuse(
+                accepted,
+                "unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n",
+                true,
+            )
+        }
+    }
+    if positionals.len() < accepted.required.len() {
+        let missing = accepted.required[positionals.len()..accepted.required.len()]
+        let listed = missing.map(fn(name) { "  {name}\n" }).join("")
+        refuse(
+            accepted,
+            "the following required arguments were not provided:\n{listed}",
+            false,
+        )
+    }
+    Some(Parsed(flags, positionals))
+}
+
+fn refuse(accepted: Spec, why: String, options: Bool) uses io, proc {
+    let usage = if options { accepted.usage } else { accepted.required.join(" ") }
+    io.eprint(
+        "error: {why}\nUsage: wzi {accepted.command} {usage}\n\nFor more information, try '--help'.\n",
+    )
+    exit(2)
+}

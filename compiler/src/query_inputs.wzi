@@ -55,6 +55,18 @@ pub enum OpenError {
     Pending(String)
 }
 
+/// What a command line's path names: a directory is a project, anything else a file, and no
+/// path the project in the working directory.
+pub fn target_of(caps: Caps, path: String?) -> Target uses fs.read {
+    match path {
+        None => Target.Project(".")
+        Some(named) => match fs.read_only(caps, named) {
+            Ok(_) => Target.Project(named)
+            Err(_) => Target.File(named)
+        }
+    }
+}
+
 pub fn error_detail(error: OpenError) -> (String, String) {
     match error {
         Load(found) => (found.code, found.message)

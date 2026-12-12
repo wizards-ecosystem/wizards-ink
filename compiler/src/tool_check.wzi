@@ -1,10 +1,9 @@
-import std.fs
 import std.io
 import std.json
 import diagnostics
 import query_inputs
 import query_inputs.Input
-import query_inputs.Target
+import tool_cli
 import tool_json
 import tool_sarif
 import toolchain
@@ -77,13 +76,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
         root: None,
         toolchain: tree.running,
     )
-    let target = match path {
-        None => Target.Project(".")
-        Some(named_path) => match fs.read_only(caps, named_path) {
-            Ok(_) => Target.Project(named_path)
-            Err(_) => Target.File(named_path)
-        }
-    }
+    let target = query_inputs.target_of(caps, path)
     if format == Format.Sarif {
         if !tool_sarif.check(caps, input, target, Map<String, String>(), deny) {
             exit(1)
@@ -130,21 +123,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
 }
 
 fn fail(format: Format, code: String, message: String, release: String) uses io {
-    match format {
-        Human => io.eprint("error: {message}\n")
-        Json => {
-            let detail = tool_json.object(
-                [
-                    tool_json.member("code", json.Value.Text(code)),
-                    tool_json.member("message", json.Value.Text(message)),
-                ],
-            )
-            io.write(
-                "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
-            )
-            io.flush()
-        }
-        Sarif => tool_sarif.write(tool_sarif.failure(code, message, release))
+    if format == Format.Sarif {
+        tool_sarif.write(tool_sarif.failure(code, message, release))
+    } else {
+        tool_cli.fail(format == Format.Json, code, message)
     }
 }
 
