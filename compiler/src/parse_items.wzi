@@ -449,7 +449,11 @@ pub fn parameters(p: inout Parser) {
         p.close(parameter, Param)
         p.skip_newlines()
         if !p.eat(Comma) {
-            break
+            let another = p.current == Ident && (p.nth(1) == Colon || p.colons_at(1))
+            if !another {
+                break
+            }
+            p.expect(Comma)
         }
     }
     p.end_delimited(start, saved, Rparen, ParamList)
