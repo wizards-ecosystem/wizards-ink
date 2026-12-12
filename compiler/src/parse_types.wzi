@@ -37,6 +37,7 @@ pub fn type_ref(p: inout Parser) {
             "`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`",
         )
         p.advance()
+        p.close(start, ErrorTree)
     }
     p.depth = depth
 }
