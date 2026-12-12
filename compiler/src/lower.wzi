@@ -193,8 +193,32 @@ pub fn lower(
     }
     match l.missing {
         Some(what) => Err(what)
-        None => Ok(l.program)
+        None => {
+            l.program.builtin_results = builtin_results(l.program, l.world)
+            Ok(l.program)
+        }
     }
+}
+
+fn builtin_results(program: wirm.Program, found: World) -> List<Rep> {
+    var results = Map<String, Rep>()
+    for builtin in found.builtins {
+        if program.builtins.index[builtin.identity].is_some() {
+            results[builtin.identity] = representation(
+                program,
+                found,
+                builtin.signature.result,
+            )
+        }
+    }
+    program
+        .builtins
+        .items
+        .map(
+            fn(signature) {
+                results[signature] ?? panic("missing builtin signature `{signature}`")
+            },
+        )
 }
 
 fn lower_body(l: inout Lowering, id: wirm.BodyId) {
@@ -796,17 +820,21 @@ pub fn closed(l: inout Lowering, ty: TypeId) -> TypeId {
 /// The representation a value of a type of the body has in this instance (ADR-0228).
 pub fn rep(l: inout Lowering, ty: TypeId) -> Rep {
     let at = closed(&l, ty)
-    match types.kind(l.world.types, at) {
+    if let Failed | Unsolved(_) = types.kind(l.world.types, at) {
+        not_yet(&l, "a type the check left unsolved")
+    }
+    representation(l.program, l.world, at)
+}
+
+fn representation(program: wirm.Program, found: World, ty: TypeId) -> Rep {
+    match types.kind(found.types, ty) {
         Scalar(name) => scalar_rep(name)
         Never | Generic(_) => AnyRep
         Tuple(parts) => if parts.count == 0 { UnitRep } else { TupleRep(parts.count) }
         Container(name, _) => container_rep(name)
         Callable(_, _, _) => CallableRep
-        Nominal(def, _) => lower_world.nominal(l.program, l.world, def)
-        Failed | Unsolved(_) => {
-            not_yet(&l, "a type the check left unsolved")
-            AnyRep
-        }
+        Nominal(def, _) => lower_world.nominal(program, found, def)
+        Failed | Unsolved(_) => AnyRep
     }
 }
 

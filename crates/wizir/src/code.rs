@@ -481,9 +481,11 @@ impl Effects {
     }
 
     fn projections(&mut self, path: &[Proj]) {
-        for proj in path {
-            if let Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) = *proj {
-                self.add(reg, Access::Read(Need::Any));
+        for &proj in path {
+            match proj {
+                Proj::Field(_) => {}
+                Proj::Index(reg) => self.add(reg, Access::Read(Need::Int)),
+                Proj::Key(reg) | Proj::Slice(reg) => self.add(reg, Access::Read(Need::Any)),
             }
         }
     }

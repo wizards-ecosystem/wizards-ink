@@ -40,7 +40,7 @@ import wirm.Type
 import wirm.Wit
 import world.MainAbi
 
-let format_version = 9
+let format_version = 10
 
 let no_shadow = 4294967295
 

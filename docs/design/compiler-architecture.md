@@ -433,7 +433,7 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 9 |
+| Format version | `u32`, exactly 10 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
@@ -590,10 +590,19 @@ its module's source. A failed check is `ImageError::Malformed` with the byte whe
 stopped.
 
 The verifier checks structure, initialization, places and ownership. Its type pass scans reachable
-instructions from the entry and checks each arriving state against the destination frame. It checks
+instructions from the entry and checks each arriving state against the destination frame. Frames
+appear exactly at branch targets and after instructions that cannot fall through. It checks
 each operand against its instruction, each return against its declared result, and arguments to a
-known callee against its entry. `Any` is accepted only where the instruction does not require a
-specific representation. A narrowing is accepted where the instruction leaves the result `Any`,
+known function against its entry. It reads direct builtin argument and result representations from
+the catalogue. This checks whole-place `inout` arguments and the resource type of a builtin close.
+It checks index and slice selector representations and whether the known base type permits a
+projection. A field of an enum must be within the largest payload of its declaration. The VM
+checks that the active variant has that field. An erased field or element may leave later
+projection steps unchecked by the verifier.
+Iteration requires a collection of a kind the instruction handles. Moving an element requires an
+owned collection.
+`Any` is accepted only where the instruction does not require a specific representation. A
+narrowing is accepted where the instruction leaves the result `Any`,
 and its declared representation still depends on the compiler. An image is therefore as trusted as the
 compiler that produced it, and `wzi` never runs an image from a source it would not run a native
 executable from. Today every image the VM or the native tier runs is one the toolchain's own

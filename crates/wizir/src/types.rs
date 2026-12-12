@@ -2,6 +2,8 @@
 //! computes frames by joining where paths meet ([ADR-0228] item 9), and the verifier checks them in one
 //! pass (item 3).
 
+pub(crate) mod builtins;
+
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
@@ -20,6 +22,7 @@ pub struct Context<'program> {
     pub enum_variant_arities: &'program [Vec<u32>],
     pub fns: &'program [BodyId],
     pub consts: &'program [BodyId],
+    pub(crate) builtin_results: Vec<Rep>,
     /// Each body's `result`.
     pub results: Vec<Rep>,
     pub option: EnumId,
@@ -35,6 +38,7 @@ impl Program {
             enum_variant_arities: &self.enum_variant_arities,
             fns: &self.fns,
             consts: &self.consts,
+            builtin_results: builtins::results(&self.world.builtins),
             results: self.bodies.iter().map(|body| body.result).collect(),
             option: self.world.option,
             result: self.world.result,
@@ -480,7 +484,12 @@ impl Walker<'_, '_> {
                 }),
             Callee::Struct(id) => Rep::Struct(id),
             Callee::Variant(id, _) => Rep::Enum(id),
-            Callee::Builtin(_) | Callee::Value(_) | Callee::Bound(..) => Rep::Any,
+            Callee::Builtin(id) => context
+                .builtin_results
+                .get(id.0 as usize)
+                .copied()
+                .unwrap_or(Rep::Any),
+            Callee::Value(_) | Callee::Bound(..) => Rep::Any,
         }
     }
 

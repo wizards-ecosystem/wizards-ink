@@ -6,8 +6,16 @@ use crate::ids::{EnumId, StructId};
 use crate::language::{self, Function, Nominal};
 use crate::numeric::{FloatKind, IntKind, NumKind};
 use crate::prelude::OPTION;
+use crate::run_world::BuiltinDeclaration;
 
-pub(super) fn parameter(row: &Function, written: &str) -> Rep {
+pub(crate) fn results(builtins: &[BuiltinDeclaration]) -> Vec<Rep> {
+    builtins
+        .iter()
+        .map(|builtin| representation(builtin.row, &builtin.row.result))
+        .collect()
+}
+
+pub(crate) fn representation(row: &Function, written: &str) -> Rep {
     let ty = written
         .strip_prefix("inout ")
         .or_else(|| written.strip_prefix("read "))
@@ -24,6 +32,9 @@ pub(super) fn parameter(row: &Function, written: &str) -> Rep {
 
     let head = ty.split_once('<').map_or(ty, |(head, _)| head);
     match head {
+        "()" => Rep::Unit,
+        // The call cannot return, and the register lattice has no uninhabited value kind.
+        "Never" => Rep::Any,
         "Float" => Rep::Float,
         "Bool" => Rep::Bool,
         "String" => Rep::Str,
@@ -35,15 +46,31 @@ pub(super) fn parameter(row: &Function, written: &str) -> Rep {
         "Heap" => Rep::Heap,
         "Task" => Rep::Task,
         "Channel" => Rep::Chan,
-        _ => scalar(head)
+        _ => tuple(ty)
+            .or_else(|| scalar(head))
             .or_else(|| nominal(head, row.module))
             .unwrap_or_else(|| {
                 language::defect(
                     row.line,
-                    format_args!("`{}`: unrecognized parameter type `{ty}`", row.name),
+                    format_args!("`{}`: unrecognized signature type `{ty}`", row.name),
                 )
             }),
     }
+}
+
+fn tuple(ty: &str) -> Option<Rep> {
+    let parts = ty.strip_prefix('(')?.strip_suffix(')')?;
+    let (mut depth, mut commas) = (0, 0);
+    for character in parts.chars() {
+        match character {
+            '(' | '<' => depth += 1,
+            ')' | '>' => depth -= 1,
+            ',' if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    let arity = commas + u32::from(!parts.trim_end().ends_with(','));
+    Some(Rep::Tuple(arity))
 }
 
 fn scalar(name: &str) -> Option<Rep> {

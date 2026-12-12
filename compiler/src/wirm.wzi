@@ -667,6 +667,8 @@ pub struct Program {
     entry_effects: List<String>
     /// Builtin signatures, as the language table writes them.
     builtins: Pool<String>
+    /// The result representation of each builtin, in signature pool order.
+    builtin_results: List<Rep>
     strings: Pool<String>
     numbers: Pool<Number>
     specs: Pool<Spec>
@@ -757,6 +759,7 @@ pub fn new(table: Instructions) -> Program {
         main: None,
         entry_effects: [],
         builtins: pool<String>(),
+        builtin_results: [],
         strings: pool<String>(),
         numbers: pool<Number>(),
         specs: pool<Spec>(),

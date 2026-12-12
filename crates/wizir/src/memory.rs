@@ -22,7 +22,7 @@ use crate::code::{
     Access, Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg,
     Root, Tables, shadow_in,
 };
-use crate::types::Context;
+use crate::types::{Context, builtins};
 use crate::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, plan_flows, root_local, solve_liveness};
@@ -600,6 +600,7 @@ pub fn propagate(program: &mut Program) {
         fns,
         consts,
         results,
+        builtin_results: builtins::results(&world.builtins),
         option: world.option,
         result: world.result,
     };

@@ -1,23 +1,35 @@
-mod builtins;
-
 use crate::code::{
-    Access, BodyId, Callee, Frame, Mode, Need, Op, OwnershipClass, ParamMode, Rep, Root, Type,
-    Typing,
+    Access, BodyId, Callee, Frame, Mode, Need, Op, OwnershipClass, ParamMode, Place, Proj, Rep,
+    Root, Type, Typing,
 };
 use crate::ids::{Close, MainAbi, StructId};
-use crate::types::{Context, Event, falls_through, walk};
+use crate::numeric::IntKind;
+use crate::types::{Context, Event, builtins, falls_through, frame_points, walk};
 
 use super::{Body, CodeLocation, InvalidBytecode, Program};
+
+struct Shapes<'program> {
+    program: &'program Program,
+    enum_fields: Vec<u32>,
+}
 
 /// Each body's frames checked in one pass, every operand against its types ([ADR-0228] item 3).
 pub(super) fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
     entries(program)?;
     let context = program.context();
+    let shapes = Shapes {
+        program,
+        enum_fields: program
+            .enum_variant_arities
+            .iter()
+            .map(|arities| arities.iter().copied().max().unwrap_or(0))
+            .collect(),
+    };
     program
         .bodies
         .iter()
         .enumerate()
-        .map(|(id, body)| body_types(program, &context, body, CodeLocation::in_body(id)))
+        .map(|(id, body)| body_types(&shapes, &context, body, CodeLocation::in_body(id)))
         .collect()
 }
 
@@ -68,9 +80,9 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
                     !row.first_read
                         && !row.first_inout
                         && row.name == "close"
-                        && row.result == "()"
+                        && builtins::representation(row, &row.result) == Rep::Unit
                         && matches!(row.params.as_slice(), [param]
-                            if builtins::parameter(row, param) == Rep::of_struct(id)),
+                            if builtins::representation(row, param) == Rep::of_struct(id)),
                     "a builtin close takes its resource by value and returns Unit",
                 )?;
             }
@@ -100,13 +112,22 @@ fn takes(
 }
 
 fn body_types(
-    program: &Program,
+    shapes: &Shapes<'_>,
     context: &Context<'_>,
     body: &Body,
     site: CodeLocation,
 ) -> Result<Typing, InvalidBytecode> {
+    let points = frame_points(&body.code);
+    let required = points
+        .into_iter()
+        .enumerate()
+        .filter_map(|(pc, point)| point.then_some(pc as u32));
+    site.require(
+        body.frames.iter().map(|frame| frame.pc).eq(required),
+        "frames name every branch target and instruction after an end",
+    )?;
     let walked = walk(context, body, &body.frames, |event| match event {
-        Event::Before(pc, state) => operands(program, body, state, site.at(pc), pc),
+        Event::Before(pc, state) => operands(shapes, body, state, site.at(pc), pc),
         Event::Arrives(state, frame) => site.at(frame.pc as usize).require(
             within(state, frame),
             "the types that fall into a frame are within it",
@@ -143,12 +164,13 @@ fn within(state: &[Type], frame: &Frame) -> bool {
 }
 
 fn operands(
-    program: &Program,
+    shapes: &Shapes<'_>,
     body: &Body,
     state: &[Type],
     site: CodeLocation,
     pc: usize,
 ) -> Result<(), InvalidBytecode> {
+    let program = shapes.program;
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
     let op = body.code[pc];
     site.require(
@@ -178,6 +200,47 @@ fn operands(
         }
     }
     match op {
+        Op::Load(_, source) | Op::ReadPath(_, source) => {
+            place_rep(shapes, body, state, source.place, site).map(drop)
+        }
+        Op::WritePath(place, _) => place_rep(shapes, body, state, place, site).map(drop),
+        Op::CheckPlace(root, path) => {
+            place_rep(shapes, body, state, Place { root, path }, site).map(drop)
+        }
+        Op::IterLen(_, collection) => site.require(
+            held(collection).rep().is_some_and(iterable),
+            "an iteration length reads a collection",
+        ),
+        Op::IterAdvance(_, collection) => site.require(
+            matches!(held(collection).rep(), Some(Rep::Map | Rep::Set)),
+            "an iteration cursor skips tombstones in a map or set",
+        ),
+        Op::IterElem(_, source, _) => {
+            let Root::Local(collection) = source.place.root else {
+                unreachable!("a verified iterator has a local collection")
+            };
+            site.require(
+                match held(collection) {
+                    Type::Owned(rep) => iterable(rep),
+                    Type::Lent(rep) => source.mode == Mode::Copy && iterable(rep),
+                    Type::Void => false,
+                },
+                "an iteration element reads a collection and moves only from an owned one",
+            )
+        }
+        Op::TupleWrite(root, path, tuple, source_path, _) => {
+            place_rep(
+                shapes,
+                body,
+                state,
+                Place {
+                    root: Root::Local(tuple),
+                    path: source_path,
+                },
+                site,
+            )?;
+            place_rep(shapes, body, state, Place { root, path }, site).map(drop)
+        }
         Op::Return(src) => site.require(
             held(src).rep().is_some_and(|rep| rep.le(body.result)),
             "a return delivers its body's result representation",
@@ -187,7 +250,7 @@ fn operands(
             "a task runs an owned closure",
         ),
         Op::Call(_, callee, start, count, writebacks) => call(
-            program,
+            shapes,
             body,
             state,
             site,
@@ -197,6 +260,67 @@ fn operands(
         ),
         _ => Ok(()),
     }
+}
+
+fn iterable(rep: Rep) -> bool {
+    matches!(
+        rep,
+        Rep::List | Rep::Map | Rep::Set | Rep::Deque | Rep::Bytes
+    )
+}
+
+/// Checks the shape a known representation gives to each step of the path.
+fn place_rep(
+    shapes: &Shapes<'_>,
+    body: &Body,
+    state: &[Type],
+    place: Place,
+    site: CodeLocation,
+) -> Result<Rep, InvalidBytecode> {
+    let program = shapes.program;
+    let mut rep = match place.root {
+        Root::Local(reg) => state[reg as usize].rep().unwrap_or(Rep::Any),
+        Root::Capture(index) => body.captures[index as usize].rep,
+    };
+    for &projection in &program.paths[place.path as usize] {
+        if let Proj::Slice(selector) = projection {
+            site.require(
+                state[selector as usize].rep() == Some(Rep::Struct(program.world.range)),
+                "a slice selector is a Range",
+            )?;
+        }
+        let selected = match (rep, projection) {
+            (Rep::Any, _) | (Rep::List, Proj::Index(_)) | (Rep::Map, Proj::Key(_)) => {
+                Some(Rep::Any)
+            }
+            (Rep::Enum(id), Proj::Field(field))
+                if shapes
+                    .enum_fields
+                    .get(id.0 as usize)
+                    .is_some_and(|&arity| field < arity) =>
+            {
+                Some(Rep::Any)
+            }
+            (Rep::Tuple(arity), Proj::Field(field)) if field < arity => Some(Rep::Any),
+            (Rep::Struct(id), Proj::Field(field))
+                if program
+                    .world
+                    .structs
+                    .get(id.0 as usize)
+                    .is_some_and(|info| (field as usize) < info.fields.len()) =>
+            {
+                Some(Rep::Any)
+            }
+            (Rep::Bytes, Proj::Index(_)) => Some(Rep::Fixed(IntKind::U8)),
+            (Rep::Bytes | Rep::List, Proj::Slice(_)) => Some(rep),
+            _ => None,
+        };
+        rep = site.present(
+            selected,
+            "a projection matches its input representation and fields",
+        )?;
+    }
+    Ok(rep)
 }
 
 /// A whole local moved into a register keeps its type, a lent one included.
@@ -213,7 +337,7 @@ fn transfers(op: Op) -> bool {
 
 /// A known callee supplies the expected representation of each argument.
 fn call(
-    program: &Program,
+    shapes: &Shapes<'_>,
     body: &Body,
     state: &[Type],
     site: CodeLocation,
@@ -221,6 +345,7 @@ fn call(
     (start, count): (u32, u32),
     writebacks: u32,
 ) -> Result<(), InvalidBytecode> {
+    let program = shapes.program;
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
     let seated = &program.writebacks[writebacks as usize];
     if let Callee::Builtin(id) = callee {
@@ -231,24 +356,32 @@ fn call(
                 .filter(|writeback| writeback.param as usize == slot);
             let argument = if let Some(writeback) = writeback {
                 let place = writeback.source.place;
-                if !program.paths[place.path as usize].is_empty() {
-                    // The representation of a projected value is erased.
-                    continue;
-                }
-                match place.root {
-                    Root::Local(reg) => held(reg).rep(),
-                    Root::Capture(index) => Some(body.captures[index as usize].rep),
+                if program.paths[place.path as usize].is_empty() {
+                    match place.root {
+                        Root::Local(reg) => held(reg).rep(),
+                        Root::Capture(index) => Some(body.captures[index as usize].rep),
+                    }
+                } else {
+                    let rep = place_rep(shapes, body, state, place, site)?;
+                    if rep == Rep::Any {
+                        // Field and element representations can be erased.
+                        continue;
+                    }
+                    Some(rep)
                 }
             } else {
                 held(start + slot as u32).rep()
             };
-            let expected = builtins::parameter(row, param);
+            let expected = builtins::representation(row, param);
             site.require(
                 argument.is_some_and(|actual| actual.le(expected)),
                 "a builtin argument has its declared representation",
             )?;
         }
         return Ok(());
+    }
+    for writeback in seated {
+        place_rep(shapes, body, state, writeback.source.place, site)?;
     }
     let target = program
         .function(callee)

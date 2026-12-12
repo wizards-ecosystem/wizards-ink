@@ -52,7 +52,9 @@ impl Vm<'_> {
         match self.resolved_slot(slot) {
             Slot::Direct(value) => self.resolve_projection(value, prefix, projs, base, site),
             Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
-            _ => unreachable!("checked projection base"),
+            _ => {
+                Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
+            }
         }
     }
 
@@ -74,7 +76,7 @@ impl Vm<'_> {
             Slot::Direct(value) => self.project_ref(value, projs, base, site, as_place),
             Slot::Cell(cell) => self.project_ref(&cell.borrow(), projs, base, site, as_place),
             Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
-                unreachable!("a projected value survived checking as a scalar")
+                Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
             }
             Slot::BorrowedPlace { owner, path } => self.project_ref(
                 &self.read_borrowed_place(*owner, path),
@@ -103,8 +105,10 @@ impl Vm<'_> {
         };
         let Site { module, span } = site;
         match (proj, value) {
-            (Proj::Field(index), Value::Struct(_) | Value::Tuple(_) | Value::Enum(_)) => {
-                let field = value.field(*index).expect("a checked field");
+            (Proj::Field(index), value) => {
+                let field = value.field(*index).ok_or_else(|| {
+                    self.raise_boxed(module, span, "invalid WIR field projection".into())
+                })?;
                 self.project_ref(field, rest, base, site, as_place)
             }
             (Proj::Index(reg), Value::List(_) | Value::Bytes(_)) => {
@@ -171,10 +175,9 @@ impl Vm<'_> {
         let projs = self.program.paths[path as usize].clone();
         for proj in &projs {
             value = match (proj, &value) {
-                (
-                    Proj::Field(index),
-                    Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
-                ) => fields[*index as usize].clone(),
+                (Proj::Field(index), value) => value.field(*index).cloned().ok_or_else(|| {
+                    self.raise_boxed(module, span, "invalid WIR field projection".into())
+                })?,
                 (Proj::Index(reg), Value::List(items)) => {
                     let at = self.read_int(base, *reg);
                     let Some(index) = usize::try_from(at)
@@ -339,11 +342,11 @@ impl Vm<'_> {
             };
             resolved.push(selected);
             if !value.has_selected(&resolved) {
-                return Err(self.raise_boxed(
-                    site.module,
-                    site.span,
-                    "no value for this key".to_string(),
-                ));
+                let message = match proj {
+                    Proj::Field(_) => "invalid WIR field projection",
+                    _ => "no value for this key",
+                };
+                return Err(self.raise_boxed(site.module, site.span, message.to_string()));
             }
         }
         Ok(resolved)

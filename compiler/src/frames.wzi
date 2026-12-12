@@ -542,7 +542,8 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
                     function_result(p, p.dictionary_calls.items[id.index].function)
                 ToStruct(id) => StructRep(id)
                 ToVariant(id, _) => EnumRep(id)
-                ToBuiltin(_) | ToValue(_) | ToBound(_, _) => AnyRep
+                ToBuiltin(id) => p.builtin_results[id.index]
+                ToValue(_) | ToBound(_, _) => AnyRep
             }
             owned(&w, rep)
         }

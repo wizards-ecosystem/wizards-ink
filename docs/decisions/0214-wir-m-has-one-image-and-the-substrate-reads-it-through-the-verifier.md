@@ -30,6 +30,9 @@
 - Amended 2026-12-07 (format version 9): register types replace the scalar annotations; a body
   carries its entry types, its result's representation, narrowings and frames, and a capture its
   representation ([ADR-0228](0228-every-register-has-a-type-at-every-instruction.md))
+- Amended 2026-12-12 (format version 10): direct builtin call results come from the catalogue.
+  A direct builtin call carries a narrowing only when the catalogue leaves the representation erased.
+  The verifier refuses version 9, whose writers could emit narrowings for known builtin results.
 
 ## Problem
 
