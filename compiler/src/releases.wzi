@@ -11,27 +11,50 @@ import wirm.Register
 import wirm.Root
 import wirm.Span
 
+/// A copy can move only when the old value is dead on every successor. The
+/// instruction still reads it, so that change cannot alter any live-in set.
+/// A split that needs the value on only one edge releases it on the other.
 pub fn last_uses(program: wirm.Program, b: inout Body) {
+    let kept = strengthen.retained(program, b)
+    let copies = strengthen.sites(b, kept)
     let next = ownership_flow.control_edges(b)
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
     let projections = projected_bases(b)
-    if splits.len() == 0 && projections.len() == 0 {
+    let edges = splits.len() != 0 || projections.len() != 0
+    if !edges && copies.len() == 0 {
         return
     }
     let flows = ownership_flow.flows_with_plans(program, b)
-    let registers = candidates(program, b, flows)
+    let drops = if edges { candidates(program, b, flows, kept) } else { Set<Int>() }
+    var registers = drops
+    for reg in copies.keys() {
+        registers.add(reg)
+    }
     if registers.len() == 0 {
         return
     }
     let indexed = ownership_flow.liveness(next, flows, b.registers)
-    var fallthrough = b.ops.map(fn(_) { List<Int>() })
-    var taken = b.ops.map(fn(_) { List<Int>() })
-    for reg in registers {
+    var fallthrough = List<List<Int>>()
+    var taken = List<List<Int>>()
+    if drops.len() > 0 {
+        fallthrough = b.ops.map(fn(_) { List<Int>() })
+        taken = b.ops.map(fn(_) { List<Int>() })
+    }
+    for reg in registers.to_list().sorted() {
         let reads = projections[reg] ?? []
-        if splits.len() == 0 && reads.len() == 0 {
+        let sites = copies[reg] ?? []
+        if splits.len() == 0 && reads.len() == 0 && sites.len() == 0 {
             continue
         }
         let live = ownership_flow.live_in(indexed, reg)
+        for (pc, word) in sites {
+            if !next[pc].any(fn(successor) { live.contains(successor) }) {
+                wirm.set_operand_mode(&b, word, Moved)
+            }
+        }
+        if !drops.contains(reg) {
+            continue
+        }
         for pc in reads {
             if !live.contains(pc + 1) {
                 fallthrough[pc].push(reg)
@@ -64,7 +87,7 @@ fn projected_bases(b: Body) -> Map<Int, List<Int>> {
         if let Local(reg) = source.place.root {
             if source.mode != Borrowed && source.place.path.index != 0
                 && reg.index != b.words[b.starts[pc]] {
-                var reads = found[reg.index] ?? []
+                var reads = found.remove(reg.index) ?? []
                 reads.push(pc)
                 found[reg.index] = reads
             }
@@ -73,8 +96,13 @@ fn projected_bases(b: Body) -> Map<Int, List<Int>> {
     found
 }
 
-fn candidates(program: wirm.Program, b: Body, flows: List<Flow>) -> List<Int> {
-    var pinned = strengthen.retained(program, b)
+fn candidates(
+    program: wirm.Program,
+    b: Body,
+    flows: List<Flow>,
+    kept: Set<Int>,
+) -> Set<Int> {
+    var pinned = kept
     var counted = Set<Int>()
     for pc in 0..b.ops.len() {
         let plan = program.plans.items[b.unwind[pc]]
@@ -98,7 +126,7 @@ fn candidates(program: wirm.Program, b: Body, flows: List<Flow>) -> List<Int> {
             }
         }
     }
-    counted.to_list().filter(fn(reg) { !pinned.contains(reg) }).sorted()
+    counted.to_list().filter(fn(reg) { !pinned.contains(reg) }).to_set()
 }
 
 fn rewrite(b: inout Body, fallthrough: List<List<Int>>, taken: List<List<Int>>) {

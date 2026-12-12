@@ -5,8 +5,8 @@ import wirm.Body
 import wirm.Mode
 import wirm.Root
 
-pub fn copies(program: wirm.Program, b: inout Body) {
-    let kept = retained(program, b)
+/// Copied operands that may consume their source at its last use, by register.
+pub fn sites(b: Body, kept: Set<Int>) -> Map<Int, List<(Int, Int)>> {
     var candidates = Map<Int, List<(Int, Int)>>()
     for pc in 0..b.ops.len() {
         let name = b.table.rows[b.ops[pc]].name
@@ -30,24 +30,11 @@ pub fn copies(program: wirm.Program, b: inout Body) {
                 continue
             }
         }
-        var sites = candidates[reg.index] ?? []
-        sites.push((pc, word))
-        candidates[reg.index] = sites
+        var found = candidates.remove(reg.index) ?? []
+        found.push((pc, word))
+        candidates[reg.index] = found
     }
-    if candidates.len() == 0 {
-        return
-    }
-    let next = ownership_flow.control_edges(b)
-    let flows = ownership_flow.flows_with_plans(program, b)
-    let indexed = ownership_flow.liveness(next, flows, b.registers)
-    for (reg, sites) in candidates {
-        let live = ownership_flow.live_in(indexed, reg)
-        for (pc, word) in sites {
-            if !next[pc].any(fn(successor) { live.contains(successor) }) {
-                wirm.set_operand_mode(&b, word, Moved)
-            }
-        }
-    }
+    candidates
 }
 
 pub fn retained(program: wirm.Program, b: Body) -> Set<Int> {

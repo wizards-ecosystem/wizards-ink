@@ -22,7 +22,6 @@ import lower_tasks
 import lower_world
 import releases
 import seating
-import strengthen
 import traits
 import tree.NodeId
 import tree.NodeKind
@@ -537,7 +536,6 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
     }
     seating.seat(&l.program, &l.b, l.pinned)
     disposition.annotate(&l.program, &l.b)
-    strengthen.copies(l.program, &l.b)
     releases.last_uses(l.program, &l.b)
     wirm.complete(&l.program, id, l.b)
 }
