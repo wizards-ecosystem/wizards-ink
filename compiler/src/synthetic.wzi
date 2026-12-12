@@ -1,0 +1,120 @@
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view.Reference
+import view.Syntax
+import view.Word
+
+pub struct Builder {
+    syntax: Syntax
+    origin: Word
+    ordinal: Int
+}
+
+pub struct Mark {
+    node: Int
+    token: Int
+}
+
+pub fn mark(b: Builder) -> Mark {
+    Mark(node: b.syntax.tree.kinds.len(), token: b.syntax.tokens.kinds.len())
+}
+
+pub fn token(b: inout Builder, kind: TokenKind, text: String) {
+    let at = b.syntax.tokens.kinds.len()
+    b.syntax.tokens.kinds.push(kind)
+    // The spelling and origin live beside the written tokens without extending the source.
+    b.syntax.tokens.starts.push(b.syntax.source.len())
+    b.syntax.generated_tokens[at] = Word(..b.origin, text)
+}
+
+pub fn node(b: inout Builder, start: Mark, kind: NodeKind) -> NodeId {
+    let index = b.syntax.tree.kinds.len()
+    var child = index - 1
+    var first = -1
+    while child >= start.node {
+        b.syntax.tree.next_sibling[child] = first
+        first = child
+        child -= b.syntax.tree.size[child]
+    }
+    b.syntax.tree.kinds.push(kind)
+    b.syntax.tree.first_token.push(start.token)
+    b.syntax.tree.token_end.push(b.syntax.tokens.kinds.len())
+    b.syntax.tree.size.push(index + 1 - start.node)
+    b.syntax.tree.first_child.push(first)
+    b.syntax.tree.next_sibling.push(-1)
+    b.syntax.spans.starts.push(b.origin.start)
+    b.syntax.spans.ends.push(b.origin.end)
+    NodeId(index)
+}
+
+pub fn bind(b: inout Builder, role: String) -> String {
+    b.ordinal += 1
+    "#{role}{b.ordinal}"
+}
+
+pub fn name(b: inout Builder, text: String, reference: Reference?) {
+    let start = b.mark()
+    b.token(Ident, text)
+    let node = b.node(start, NameExpr)
+    if let Some(reference) = reference {
+        b.syntax.protected[node] = reference
+    }
+}
+
+pub fn pattern(b: inout Builder, text: String) {
+    let start = b.mark()
+    b.token(Ident, text)
+    let _ = b.node(start, PathPat)
+}
+
+pub fn text(b: inout Builder, value: String) {
+    let start = b.mark()
+    b.token(StringOpen, "\"")
+    b.token(StringText, value)
+    b.token(StringClose, "\"")
+    let _ = b.node(start, StringExpr)
+}
+
+pub fn literal(b: inout Builder, kind: TokenKind, value: String) {
+    let start = b.mark()
+    b.token(kind, value)
+    let _ = b.node(start, LiteralExpr)
+}
+
+pub fn member(b: inout Builder, start: Mark, field: String) {
+    b.token(Dot, ".")
+    b.token(Ident, field)
+    let _ = b.node(start, FieldExpr)
+}
+
+pub fn block(b: inout Builder) -> Mark {
+    let start = b.mark()
+    b.token(Lbrace, "{{")
+    start
+}
+
+pub fn end_block(b: inout Builder, start: Mark) {
+    b.token(Rbrace, "}}")
+    let _ = b.node(start, Block)
+}
+
+pub fn statement(b: inout Builder, start: Mark) {
+    let _ = b.node(start, ExprStmt)
+}
+
+pub fn spelling(b: inout Builder, path: List<String>) -> Mark {
+    let start = b.mark()
+    for at in 0..path.len() {
+        if at > 0 {
+            b.token(Dot, ".")
+        }
+        b.token(Ident, path[at])
+    }
+    start
+}
+
+pub fn type_path(b: inout Builder, path: List<String>) {
+    let start = b.spelling(path)
+    let _ = b.node(start, PathType)
+}

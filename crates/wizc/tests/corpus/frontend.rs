@@ -1017,6 +1017,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "examples/v0.1/errors.wzi",
     "examples/v0.1/hello.wzi",
     "examples/v0.1/structs.wzi",
+    "examples/v0.3/config_loader.wzi",
     "examples/v0.3/root_capability.wzi",
 ];
 

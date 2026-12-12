@@ -32,6 +32,7 @@ import types.Row
 import types.Type
 import types.TypeId
 import view
+import view.Reference
 import view.Syntax
 import world
 import world.DefKind
@@ -424,6 +425,7 @@ struct Definitions {
 
 fn dumping(c: Checker) -> Bool {
     c.module - c.world.hosts < c.dump_count
+        && !(c.current.map(fn(body) { view.generated(c.s, body.root) }) ?? false)
 }
 
 /// Every body of the module `c` has entered.
@@ -451,6 +453,12 @@ fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked 
                 }
             }
             _ => {}
+        }
+    }
+    for node in unit.codec_items {
+        let body = view.child(c.s, node, Block) ?? continue
+        if let Some(id) = declared.functions[(c.module, body.index)] {
+            function(&c, node, id)
         }
     }
     c.lines.sort()
@@ -2879,6 +2887,17 @@ fn qualifier(c: Checker, base: NodeId) -> Qualifier {
         return NoQualifier
     }
     let word = view.words(c.s, base).get(0) ?? return NoQualifier
+    match c.s.protected[base] {
+        Some(StandardJson) => {
+            let contract = c.world.lang.json ?? return NoQualifier
+            return ModuleNamed(c.world.interfaces[contract].module)
+        }
+        Some(OwnType) => {
+            let def = c.world.modules[c.module].types[word.text] ?? return NoQualifier
+            return EnumNamed(def)
+        }
+        None => {}
+    }
     if local(c, word.text).is_some()
         || c.catalog.consts.contains_key((c.module, word.text)) {
         return NoQualifier
@@ -3173,6 +3192,12 @@ fn call_at(
         FieldExpr => method(&c, node, callee, args, expected)
         NameExpr => {
             let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
+            if c.s.protected[callee] == Some(OwnType) {
+                let def =
+                    c.world.modules[c.module].types[word.text]
+                        ?? return c.world.types.failed()
+                return finish_call(&c, Construct(def), args, None, expected)
+            }
             if local(c, word.text).is_some() {
                 let ty = infer_expr(&c, callee, None)
                 return call_value(&c, ty, args, expected)

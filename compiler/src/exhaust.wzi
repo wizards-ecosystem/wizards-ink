@@ -6,7 +6,7 @@
 // An integer is a sortable pair: `v >= 0` is `(true, v)`, a negative `v` is `(false, 2^128 + v)`.
 
 import lowering
-import outline
+import string_text
 import report
 import report.Diagnostic
 import token.TokenKind
@@ -245,7 +245,7 @@ fn literal(s: Syntax, node: NodeId) -> Ctor? {
         if view.kind(s, string) != StringExpr {
             return None
         }
-        return Some(Str(outline.plain_text(s.source, s.tokens, s.tree, string)))
+        return Some(Str(string_text.plain(s, string)))
     }
     let first = view.tokens_of(s, node).get(0) ?? return None
     match s.tokens.kinds[first] {

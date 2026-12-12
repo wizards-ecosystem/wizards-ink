@@ -573,11 +573,12 @@ fn declared_units(
                 outline: module.outlined.outline,
                 bound: resolution.bound,
                 syntax: module.outlined.syntax,
+                codec_items: [],
             ),
         )
     }
-    let declared = declare.declare(units, source.world, source.prelude)
-    Declaration(modules, units, resolutions, declared)
+    let (declared, checked_units) = declare.declare(units, source.world, source.prelude)
+    Declaration(modules, units: checked_units, resolutions, declared)
 }
 
 /// The signature dump of the first `shown` modules.

@@ -117,10 +117,12 @@ pub fn lines(
     module: Int,
 ) -> List<String> {
     let forest = forest_of(found)
+    let s = units[module - found.hosts].syntax
     var spanned = List<(Int, Int, String)>()
     for at in 0..found.fns.len() {
         let function = found.fns[at]
-        if function.module == module && function.body.is_some() {
+        if function.module == module
+            && (function.body.map(fn(body) { !view.generated(s, body) }) ?? false) {
             spanned.push(
                 (
                     function.name_start,
@@ -130,7 +132,6 @@ pub fn lines(
             )
         }
     }
-    let s = units[module - found.hosts].syntax
     for at in 0..found.tests.len() {
         let block = found.tests[at]
         if block.module == module {

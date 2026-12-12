@@ -1,6 +1,7 @@
 // Declaration: every module's items registered into the world's tables, its imports bound into its
 // scope, and every signature resolved to interned types, with the diagnostics of each step.
 
+import codecs
 import entail
 import entail.Entailment
 import generated
@@ -50,6 +51,7 @@ pub struct Unit {
     outline: Outline
     bound: Map<String, Bound>
     syntax: Syntax
+    codec_items: List<NodeId>
 }
 
 /// Which row of the world each item became, by item index.
@@ -103,7 +105,11 @@ pub struct Declared {
     solved: traits.Solved
 }
 
-pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declared {
+pub fn declare(
+    units: List<Unit>,
+    base: World,
+    builtins: Set<String>,
+) -> (Declared, List<Unit>) {
     var d = Declarer(
         world: base,
         units,
@@ -182,7 +188,7 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
     for (module, diagnostic) in inhabited.check(d.world) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
-    Declared(world: d.world, diagnostics: d.diagnostics, solved)
+    (Declared(world: d.world, diagnostics: d.diagnostics, solved), d.units)
 }
 
 /// Each conformance's place among its interface's, in declaration order.
@@ -2053,6 +2059,7 @@ fn validate(d: inout Declarer, solved: traits.Solved, check: Check) {
 struct Candidate {
     module: Int
     def: Int
+    node: NodeId
 }
 
 /// The JSON codecs derived for the types of each module that imports `std.json`, registered for
@@ -2070,16 +2077,15 @@ fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
         if d.units[index].key.package == "std" || module == json {
             continue
         }
-        for name in d.units[index].outline.generated.codecs {
-            let def = match d.world.modules[module].types[name] {
-                Some(def) if d.world.defs[def].module == module => def
-                _ => continue
-            }
+        for item in d.units[index].outline.generated.codecs {
+            let def = d.rows[index].defs[item] ?? continue
             if listed.contains(def) {
                 continue
             }
             listed.add(def)
-            candidates.push(Candidate(module, def))
+            candidates.push(
+                Candidate(module, def, node: d.units[index].outline.items.nodes[item]),
+            )
         }
     }
     let first = d.world.conformances.len()
@@ -2204,6 +2210,10 @@ fn codec_functions(
         None => []
     }
     let requirements = d.world.interfaces[contract].requirements
+    let unit = candidate.module - d.world.hosts
+    let def = d.world.defs[candidate.def]
+    let bodies = codecs.build(&d.units[unit].syntax, def, candidate.node)
+    d.units[unit].codec_items.extend(bodies)
     for index in 0..requirements.len() {
         let name = requirements[index].name
         let wanted = requirements[index].signature
@@ -2211,11 +2221,21 @@ fn codec_functions(
         for param in wanted.params {
             let ty = d.world.types.instantiate(param.ty, substitution)
             params.push(
-                Param(..param, ty, default: false, start: info.start, end: info.end),
+                Param(
+                    ..param,
+                    ty,
+                    default: false,
+                    start: def.name_start,
+                    end: def.name_end,
+                ),
             )
         }
         let result = d.world.types.instantiate(wanted.result, substitution)
-        let rows = d.units[candidate.module - d.world.hosts].outline.items.kinds.len()
+        let body = match bodies.get(index) {
+            Some(node) => view.child(d.units[unit].syntax, node, Block)
+            None => None
+        }
+        let rows = d.units[unit].outline.items.kinds.len()
         let item = next[candidate.module] ?? rows
         next[candidate.module] = item + 1
         d.world.conformances[id].implementations[index] = Some(d.world.fns.len())
@@ -2226,15 +2246,15 @@ fn codec_functions(
                 Function(
                     name,
                     module: candidate.module,
-                    name_start: info.start,
-                    name_end: info.end,
-                    start: info.start,
-                    end: info.end,
+                    name_start: def.name_start,
+                    name_end: def.name_end,
+                    start: def.name_start,
+                    end: def.name_end,
                     conformance: Some(id),
                     generics: info.generics,
                     signature: Signature(params, result, effects: []),
                     public: false,
-                    body: None,
+                    body,
                     defaults: [],
                     item,
                 ),

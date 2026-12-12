@@ -1,0 +1,527 @@
+import string_text
+import synthetic.Builder
+import synthetic.Mark
+import token.TokenKind
+import view
+import view.Syntax
+import view.Word
+import world.Def
+import world.DefKind
+import tree.NodeId
+import tree.NodeKind
+import view.Reference
+
+struct Field {
+    name: String
+    key: String
+}
+
+struct Case {
+    name: String
+    fields: List<Field>
+    count: Int
+}
+
+struct Codec {
+    name: String
+    generics: List<String>
+    fields: List<Field>
+    cases: List<Case>
+    enumeration: Bool
+}
+
+pub fn build(s: inout Syntax, def: Def, written: NodeId) -> List<NodeId> {
+    let cases = view.children_of(s, written, VariantDef)
+    var variants = List<Case>()
+    for at in 0..cases.len() {
+        let declared = def.variants[at]
+        variants.push(
+            Case(
+                name: declared.name,
+                fields: fields(s, cases[at]),
+                count: declared.payload.len(),
+            ),
+        )
+    }
+    let codec = Codec(
+        name: def.name,
+        generics: def.generics.names,
+        fields: fields(s, written),
+        cases: variants,
+        enumeration: def.kind == EnumDef,
+    )
+    var b = Builder(
+        syntax: s,
+        origin: Word(text: def.name, start: def.name_start, end: def.name_end),
+        ordinal: 0,
+    )
+    let nodes = [encode(&b, codec), decode(&b, codec), absent(&b, codec), emits_null(&b)]
+    s = b.syntax
+    nodes
+}
+
+fn fields(s: Syntax, written: NodeId) -> List<Field> {
+    var found = List<Field>()
+    for cell in view.children_of(s, written, FieldDef) {
+        let name = view.first_word(s, cell).map(fn(word) { word.text }) ?? ""
+        let key = match view.child(s, cell, StringExpr) {
+            Some(external) => string_text.plain(s, external)
+            None => name
+        }
+        found.push(Field(name, key))
+    }
+    found
+}
+
+fn function(b: inout Builder, name: String) -> Mark {
+    b.ordinal = 0
+    let start = b.mark()
+    b.token(Fn, "fn")
+    b.token(Ident, name)
+    start
+}
+
+fn params(b: inout Builder) -> Mark {
+    let start = b.mark()
+    b.token(Lparen, "(")
+    start
+}
+
+fn end_params(b: inout Builder, start: Mark) {
+    b.token(Rparen, ")")
+    let _ = b.node(start, ParamList)
+}
+
+fn parameter(b: inout Builder, name: String) -> Mark {
+    let start = b.mark()
+    b.pattern(name)
+    b.token(Colon, ":")
+    start
+}
+
+fn json_param(b: inout Builder, name: String, ty: String, by_ref: Bool) {
+    let start = parameter(&b, name)
+    if by_ref {
+        b.token(Inout, "inout")
+    }
+    b.type_path(["json", ty])
+    let _ = b.node(start, Param)
+}
+
+fn applied(b: inout Builder, codec: Codec) {
+    let start = b.spelling([codec.name])
+    if codec.generics.len() > 0 {
+        let args = b.mark()
+        b.token(Lt, "<")
+        for at in 0..codec.generics.len() {
+            if at > 0 {
+                b.token(Comma, ",")
+            }
+            b.type_path([codec.generics[at]])
+        }
+        b.token(Gt, ">")
+        let _ = b.node(args, TypeArgList)
+    }
+    let _ = b.node(start, PathType)
+}
+
+fn result(b: inout Builder, codec: Codec) {
+    b.token(Arrow, "->")
+    let ty = b.spelling(["Result"])
+    let args = b.mark()
+    b.token(Lt, "<")
+    applied(&b, codec)
+    b.token(Comma, ",")
+    b.type_path(["json", "Error"])
+    b.token(Gt, ">")
+    let _ = b.node(args, TypeArgList)
+    let _ = b.node(ty, PathType)
+}
+
+fn encode(b: inout Builder, codec: Codec) -> NodeId {
+    let start = function(&b, "encode")
+    let list = params(&b)
+    let value = parameter(&b, "value")
+    applied(&b, codec)
+    let _ = b.node(value, Param)
+    b.token(Comma, ",")
+    json_param(&b, "out", "Writer", true)
+    end_params(&b, list)
+    let body = b.block()
+    if codec.enumeration {
+        encode_enum(&b, codec)
+    } else {
+        write_object(&b, codec.fields, [])
+    }
+    b.end_block(body)
+    b.node(start, FnItem)
+}
+
+fn decode(b: inout Builder, codec: Codec) -> NodeId {
+    let start = function(&b, "decode")
+    let list = params(&b)
+    json_param(&b, "document", "Value", false)
+    b.token(Comma, ",")
+    json_param(&b, "at", "Path", false)
+    end_params(&b, list)
+    result(&b, codec)
+    let body = b.block()
+    if codec.enumeration {
+        decode_enum(&b, codec)
+    } else {
+        decode_struct(&b, codec)
+    }
+    b.end_block(body)
+    b.node(start, FnItem)
+}
+
+fn absent(b: inout Builder, codec: Codec) -> NodeId {
+    let start = function(&b, "absent")
+    let list = params(&b)
+    json_param(&b, "at", "Path", false)
+    end_params(&b, list)
+    result(&b, codec)
+    let body = b.block()
+    let call = json_call(&b, "missing")
+    name_arg(&b, "at", false)
+    end_call(&b, call)
+    b.statement(call.callee)
+    b.end_block(body)
+    b.node(start, FnItem)
+}
+
+fn emits_null(b: inout Builder) -> NodeId {
+    let start = function(&b, "emits_null")
+    let list = params(&b)
+    end_params(&b, list)
+    b.token(Arrow, "->")
+    b.type_path(["Bool"])
+    let body = b.block()
+    let tail = b.mark()
+    b.literal(False, "false")
+    b.statement(tail)
+    b.end_block(body)
+    b.node(start, FnItem)
+}
+
+struct Call {
+    callee: Mark
+    args: Mark
+}
+
+fn arguments(b: inout Builder, callee: Mark) -> Call {
+    let args = b.mark()
+    b.token(Lparen, "(")
+    Call(callee, args)
+}
+
+fn end_call(b: inout Builder, call: Call) {
+    b.token(Rparen, ")")
+    let _ = b.node(call.args, ArgList)
+    let _ = b.node(call.callee, CallExpr)
+}
+
+fn json_call(b: inout Builder, function: String) -> Call {
+    let callee = b.mark()
+    b.name("json", Some(StandardJson))
+    b.member(callee, function)
+    arguments(&b, callee)
+}
+
+fn name_arg(b: inout Builder, name: String, by_ref: Bool) {
+    let start = b.mark()
+    if by_ref {
+        b.token(Amp, "&")
+    }
+    b.name(name, None)
+    if by_ref {
+        let _ = b.node(start, RefExpr)
+    }
+    let _ = b.node(start, Arg)
+}
+
+fn text_arg(b: inout Builder, text: String) {
+    let start = b.mark()
+    b.text(text)
+    let _ = b.node(start, Arg)
+}
+
+fn int_arg(b: inout Builder, number: Int) {
+    let start = b.mark()
+    b.literal(IntLiteral, "{number}")
+    let _ = b.node(start, Arg)
+}
+
+fn out(b: inout Builder, operation: String) -> Call {
+    let call = json_call(&b, operation)
+    name_arg(&b, "out", true)
+    call
+}
+
+fn write(b: inout Builder, operation: String) {
+    let call = out(&b, operation)
+    end_call(&b, call)
+    b.statement(call.callee)
+}
+
+fn write_object(b: inout Builder, fields: List<Field>, binders: List<String>) {
+    write(&b, "open_object")
+    for at in 0..fields.len() {
+        let field = fields[at]
+        let call = out(&b, "member")
+        b.token(Comma, ",")
+        text_arg(&b, field.key)
+        b.token(Comma, ",")
+        let arg = b.mark()
+        if let Some(name) = binders.get(at) {
+            b.name(name, None)
+        } else {
+            b.name("value", None)
+            b.member(arg, field.name)
+        }
+        let _ = b.node(arg, Arg)
+        end_call(&b, call)
+        b.statement(call.callee)
+    }
+    write(&b, "close_object")
+}
+
+fn write_value(b: inout Builder, op: String, value: String) {
+    let call = out(&b, op)
+    b.token(Comma, ",")
+    name_arg(&b, value, false)
+    end_call(&b, call)
+    b.statement(call.callee)
+}
+
+fn encode_enum(b: inout Builder, codec: Codec) {
+    if codec.cases.len() == 0 {
+        return
+    }
+    let start = b.mark()
+    b.token(Match, "match")
+    b.name("value", None)
+    b.token(Lbrace, "{{")
+    for case in codec.cases {
+        let arm = b.mark()
+        let pattern = b.spelling([codec.name, case.name])
+        var values = List<String>()
+        if case.count > 0 {
+            let args = b.mark()
+            b.token(Lparen, "(")
+            for index in 0..case.count {
+                if index > 0 {
+                    b.token(Comma, ",")
+                }
+                let slot = b.mark()
+                if let Some(field) = case.fields.get(index) {
+                    b.token(Ident, field.name)
+                    b.token(Colon, ":")
+                }
+                let binder = b.bind("payload")
+                b.pattern(binder)
+                values.push(binder)
+                let _ = b.node(slot, PatArg)
+            }
+            b.token(Rparen, ")")
+            let _ = b.node(args, PatArgList)
+        }
+        let _ = b.node(pattern, PathPat)
+        b.token(FatArrow, "=>")
+        let body = b.block()
+        let tag = out(&b, "open_variant")
+        b.token(Comma, ",")
+        text_arg(&b, case.name)
+        end_call(&b, tag)
+        b.statement(tag.callee)
+        if case.fields.len() > 0 {
+            write_object(&b, case.fields, values)
+        } else if case.count == 0 {
+            write(&b, "null")
+        } else if case.count == 1 {
+            write_value(&b, "value", values[0])
+        } else {
+            write(&b, "open_array")
+            for binder in values {
+                write_value(&b, "element", binder)
+            }
+            write(&b, "close_array")
+        }
+        write(&b, "close_object")
+        b.end_block(body)
+        let _ = b.node(arm, MatchArm)
+    }
+    b.token(Rbrace, "}}")
+    let _ = b.node(start, MatchExpr)
+    b.statement(start)
+}
+
+fn attempt(b: inout Builder) -> Mark {
+    let start = b.mark()
+    b.token(Try, "try")
+    start
+}
+
+fn bind_value(b: inout Builder, name: String) -> Mark {
+    let start = b.mark()
+    b.token(Let, "let")
+    b.pattern(name)
+    b.token(Eq, "=")
+    start
+}
+
+fn opened(b: inout Builder, binder: String, operation: String, name: String) {
+    let start = bind_value(&b, binder)
+    let read = attempt(&b)
+    let call = json_call(&b, operation)
+    name_arg(&b, "document", false)
+    b.token(Comma, ",")
+    name_arg(&b, "at", false)
+    b.token(Comma, ",")
+    text_arg(&b, name)
+    end_call(&b, call)
+    let _ = b.node(read, TryExpr)
+    let _ = b.node(start, LetStmt)
+}
+
+fn constructor(b: inout Builder, name: String, variant: String?) -> Mark {
+    let start = b.mark()
+    b.name(name, Some(OwnType))
+    if let Some(variant) = variant {
+        b.member(start, variant)
+    }
+    start
+}
+
+fn read_fields(b: inout Builder, base: String, fields: List<Field>) {
+    for at in 0..fields.len() {
+        if at > 0 {
+            b.token(Comma, ",")
+        }
+        let field = fields[at]
+        let arg = b.mark()
+        b.token(Ident, field.name)
+        b.token(Colon, ":")
+        let read = attempt(&b)
+        let call = json_call(&b, "field")
+        name_arg(&b, base, false)
+        b.token(Comma, ",")
+        text_arg(&b, field.key)
+        end_call(&b, call)
+        let _ = b.node(read, TryExpr)
+        let _ = b.node(arg, Arg)
+    }
+}
+
+fn decode_struct(b: inout Builder, codec: Codec) {
+    let fields = b.bind("fields")
+    opened(&b, fields, "fields", codec.name)
+    let done = json_call(&b, "done")
+    name_arg(&b, fields, false)
+    b.token(Comma, ",")
+    let built = constructor(&b, codec.name, None)
+    let call = arguments(&b, built)
+    read_fields(&b, fields, codec.fields)
+    end_call(&b, call)
+    let _ = b.node(built, Arg)
+    end_call(&b, done)
+    b.statement(done.callee)
+}
+
+fn read_payload(b: inout Builder, tagged: String, case: Case) -> String? {
+    if case.fields.len() > 0 || case.count > 1 {
+        let labeled = case.fields.len() > 0
+        let binder = b.bind(if labeled { "fields" } else { "items" })
+        let statement = bind_value(&b, binder)
+        let read = attempt(&b)
+        let call = json_call(&b, if labeled { "labels" } else { "items" })
+        name_arg(&b, tagged, false)
+        if !labeled {
+            b.token(Comma, ",")
+            int_arg(&b, case.count)
+        }
+        end_call(&b, call)
+        let _ = b.node(read, TryExpr)
+        let _ = b.node(statement, LetStmt)
+        return Some(binder)
+    }
+    if case.count == 0 {
+        let read = attempt(&b)
+        let call = json_call(&b, "unit")
+        name_arg(&b, tagged, false)
+        end_call(&b, call)
+        let _ = b.node(read, TryExpr)
+        b.statement(read)
+    }
+    None
+}
+
+fn payload_args(b: inout Builder, tagged: String, case: Case, binder: String?) {
+    if case.fields.len() > 0 {
+        read_fields(&b, binder ?? panic("a labeled payload's fields"), case.fields)
+        return
+    }
+    for index in 0..case.count {
+        if index > 0 {
+            b.token(Comma, ",")
+        }
+        let arg = b.mark()
+        let read = attempt(&b)
+        if let Some(items) = binder {
+            let item = json_call(&b, "item")
+            name_arg(&b, items, false)
+            b.token(Comma, ",")
+            int_arg(&b, index)
+            end_call(&b, item)
+        } else {
+            let payload = json_call(&b, "payload")
+            name_arg(&b, tagged, false)
+            end_call(&b, payload)
+        }
+        let _ = b.node(read, TryExpr)
+        let _ = b.node(arg, Arg)
+    }
+}
+
+fn decode_enum(b: inout Builder, codec: Codec) {
+    let tagged = b.bind("tagged")
+    opened(&b, tagged, "tagged", codec.name)
+    let start = b.mark()
+    b.token(Match, "match")
+    let tag = json_call(&b, "name")
+    name_arg(&b, tagged, false)
+    end_call(&b, tag)
+    b.token(Lbrace, "{{")
+    for case in codec.cases {
+        let arm = b.mark()
+        b.text(case.name)
+        let _ = b.node(arm, LiteralPat)
+        b.token(FatArrow, "=>")
+        let body = b.block()
+        let binder = read_payload(&b, tagged, case)
+        let done = json_call(&b, "done")
+        name_arg(&b, tagged, false)
+        b.token(Comma, ",")
+        let built = constructor(&b, codec.name, Some(case.name))
+        if case.count > 0 {
+            let call = arguments(&b, built)
+            payload_args(&b, tagged, case, binder)
+            end_call(&b, call)
+        }
+        let _ = b.node(built, Arg)
+        end_call(&b, done)
+        b.statement(done.callee)
+        b.end_block(body)
+        let _ = b.node(arm, MatchArm)
+    }
+    let other = b.mark()
+    b.pattern("_")
+    b.token(FatArrow, "=>")
+    let refuse = json_call(&b, "refuse")
+    name_arg(&b, tagged, false)
+    end_call(&b, refuse)
+    let _ = b.node(other, MatchArm)
+    b.token(Rbrace, "}}")
+    let _ = b.node(start, MatchExpr)
+    b.statement(start)
+}

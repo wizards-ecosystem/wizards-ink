@@ -15,6 +15,16 @@ pub struct Syntax {
     tokens: Tokens
     tree: Tree
     spans: Spans
+    /// The written module ends at its root. Generated items extend the node arena separately.
+    written_nodes: Int
+    written_tokens: Int
+    generated_tokens: Map<Int, Word>
+    protected: Map<NodeId, Reference>
+}
+
+pub enum Reference {
+    OwnType
+    StandardJson
 }
 
 /// A word of the source and where it is.
@@ -25,7 +35,20 @@ pub struct Word {
 }
 
 pub fn of(source: Bytes, tokens: Tokens, syntax: Tree) -> Syntax {
-    Syntax(source, tokens, tree: syntax, spans: syntax.spans(tokens))
+    Syntax(
+        source,
+        tokens,
+        tree: syntax,
+        spans: syntax.spans(tokens),
+        written_nodes: syntax.kinds.len(),
+        written_tokens: tokens.kinds.len(),
+        generated_tokens: Map<Int, Word>(),
+        protected: Map<NodeId, Reference>(),
+    )
+}
+
+pub fn generated(s: Syntax, node: NodeId) -> Bool {
+    node.index >= s.written_nodes
 }
 
 pub fn kind(s: Syntax, node: NodeId) -> NodeKind {
@@ -72,6 +95,9 @@ pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
 }
 
 pub fn word_at(s: Syntax, at: Int) -> Word {
+    if at >= s.written_tokens {
+        return s.generated_tokens[at] ?? panic("a generated token has no spelling")
+    }
     let start = s.tokens.starts[at]
     let end = s.tokens.starts[at + 1]
     let text = match s.source[start..end].decode_utf8() {
@@ -79,6 +105,13 @@ pub fn word_at(s: Syntax, at: Int) -> Word {
         Err(_) => panic("source text split inside a UTF-8 character")
     }
     Word(text, start, end)
+}
+
+pub fn bytes_at(s: Syntax, at: Int) -> Bytes {
+    if at >= s.written_tokens {
+        return word_at(s, at).text.encode_utf8()
+    }
+    s.source[s.tokens.starts[at]..s.tokens.starts[at + 1]]
 }
 
 /// The words a node holds itself, in order.
@@ -94,6 +127,11 @@ pub fn words(s: Syntax, node: NodeId) -> List<Word> {
 
 /// The source text of a node's span.
 pub fn text(s: Syntax, node: NodeId) -> String {
+    if generated(s, node) {
+        let from = s.tree.first_token[node.index]
+        let to = s.tree.token_end[node.index]
+        return (from..to).map(fn(at) { word_at(s, at).text }).join("")
+    }
     match s.source[start(s, node)..end(s, node)].decode_utf8() {
         Ok(text) => text
         Err(_) => panic("source text split inside a UTF-8 character")

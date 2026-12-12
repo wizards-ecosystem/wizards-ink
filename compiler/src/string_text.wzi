@@ -1,0 +1,111 @@
+import outline
+import token.TokenKind
+import tree.NodeId
+import view
+import view.Syntax
+
+pub struct Form {
+    raw: Bool
+    indent: Bytes?
+    first: Bool
+    line_start: Bool
+}
+
+pub fn form(s: Syntax, node: NodeId) -> Form? {
+    let open = view.token_of(s, node, StringOpen) ?? return None
+    let opener = view.word_at(s, open).text
+    let indent = if opener.ends_with("\"\"\"") {
+        let closer = view.token_of(s, node, StringClose) ?? return None
+        let end = s.tokens.starts[closer]
+        var start = end
+        while start > 0 && !line_end(s.source[start - 1]) {
+            start -= 1
+        }
+        Some(s.source[start..end])
+    } else {
+        None
+    }
+    Some(
+        Form(
+            raw: opener.starts_with("raw") || view.generated(s, node),
+            indent,
+            first: true,
+            line_start: true,
+        ),
+    )
+}
+
+pub fn plain(s: Syntax, node: NodeId) -> String {
+    var form = form(s, node) ?? return ""
+    var out = Bytes()
+    for token in view.tokens_of(s, node) {
+        append(s, token, token + 1, &form, &out)
+    }
+    match out.decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+pub fn append(s: Syntax, from: Int, to: Int, form: inout Form, out: inout Bytes) {
+    let tokens = s.tokens
+    for token in from..to {
+        if tokens.kinds[token] == StringText {
+            var written = view.bytes_at(s, token)
+            if let Some(indent) = form.indent {
+                written = strip_indent(written, indent, &form)
+            }
+            if form.raw {
+                out.extend(written)
+            } else {
+                outline.unescape(written, &out)
+            }
+        }
+    }
+}
+
+fn line_end(byte: Uint8) -> Bool {
+    byte == 0x0a || byte == 0x0d
+}
+
+fn line_ending(bytes: Bytes, at: Int) -> Int {
+    if bytes[at] == 0x0d && bytes.get(at + 1) == Some(Uint8(0x0a)) { 2 } else { 1 }
+}
+
+fn strip_indent(written: Bytes, indent: Bytes, form: inout Form) -> Bytes {
+    var out = Bytes()
+    var at = if form.first && written.len() > 0 && line_end(written[0]) {
+        line_ending(written, 0)
+    } else {
+        0
+    }
+    form.first = false
+    while at < written.len() {
+        if form.line_start {
+            var next = at
+            while next < written.len()
+                && (written[next] == 0x20 || written[next] == 0x09) {
+                next += 1
+            }
+            if next < written.len() && line_end(written[next]) {
+                at = next
+            } else if at + indent.len() <= written.len()
+                && written[at..at + indent.len()] == indent {
+                at += indent.len()
+            }
+            form.line_start = false
+            if at == written.len() {
+                break
+            }
+        }
+        if line_end(written[at]) {
+            out.push(0x0a)
+            at += line_ending(written, at)
+            form.line_start = true
+        } else {
+            out.push(written[at])
+            at += 1
+        }
+    }
+    out
+}

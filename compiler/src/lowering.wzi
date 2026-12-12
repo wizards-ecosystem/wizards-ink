@@ -2,6 +2,7 @@
 // but mean nothing, and literals no type can hold.
 
 import outline
+import string_text
 import report
 import report.Diagnostic
 import token.TokenKind
@@ -515,7 +516,7 @@ fn external_name(l: inout Lowering, field: NodeId) -> (String, Int, Int)? {
         )
         return None
     }
-    let text = outline.plain_text(l.s.source, l.s.tokens, l.s.tree, string)
+    let text = string_text.plain(l.s, string)
     if text == "" {
         complain(&l, "external-name", string, "an external name is not empty")
         return None

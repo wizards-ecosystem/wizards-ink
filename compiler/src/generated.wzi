@@ -54,8 +54,8 @@ pub struct Item {
 pub struct Generated {
     /// Every component's wrappers, then every binding's, each declaration in item order.
     items: List<Item>
-    /// The types whose JSON codec is derived, by name in item order.
-    codecs: List<String>
+    /// The types whose JSON codec is derived, by outline row.
+    codecs: List<Int>
     diagnostics: List<Diagnostic>
 }
 
@@ -510,8 +510,8 @@ fn effect_paths(s: Syntax, clause: NodeId) -> List<String> {
 
 /// The structs and enums that derive a codec: not a resource or an opaque type, and not one the
 /// checker refuses for an empty or a repeated name.
-fn codecs(s: Syntax, items: Items) -> List<String> {
-    var found = List<String>()
+fn codecs(s: Syntax, items: Items) -> List<Int> {
+    var found = List<Int>()
     for index in 0..items.nodes.len() {
         let node = items.nodes[index]
         let derives = match items.kinds[index] {
@@ -520,7 +520,7 @@ fn codecs(s: Syntax, items: Items) -> List<String> {
             _ => false
         }
         if derives && items.names[index] != "" && distinct(generic_names(s, node)) {
-            found.push(items.names[index])
+            found.push(index)
         }
     }
     found

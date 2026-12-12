@@ -9,7 +9,7 @@ import lower.Want
 import lower_cleanup
 import lower_patterns
 import lowering
-import outline
+import string_text
 import std.num
 import token.TokenKind
 import tree.NodeId
@@ -217,7 +217,7 @@ enum Part {
     HolePart(NodeId)
 }
 
-/// A one-line string: one `Str` when it has no holes, else its parts in a run, each hole
+/// A string: one `Str` when it has no holes, else its parts in a run, each hole
 /// evaluated in written order straight into its register, then one `Concat`.
 fn string(l: inout Lowering, step: Step) {
     if step.phase == 1 {
@@ -232,13 +232,7 @@ fn string(l: inout Lowering, step: Step) {
         l.b.free_to(mark)
         return lower.deliver(&l, step.want, dst)
     }
-    let open_token =
-        view.tokens_of(l.s, step.node).get(0) ?? return lower.not_yet(&l, "a string")
-    let opener = view.word_at(l.s, open_token).text
-    if opener != "\"" && opener != "raw\"" {
-        return lower.not_yet(&l, "a multi-line string")
-    }
-    let parts = match parts_of(l, step.node, opener != "\"") {
+    let parts = match parts_of(l, step.node) {
         Some(found) => found
         None => return lower.not_yet(&l, "a string whose text is not UTF-8")
     }
@@ -278,22 +272,23 @@ fn string(l: inout Lowering, step: Step) {
     }
 }
 
-/// A string's parts in source order: the text between its holes, escapes read unless it is raw,
-/// and each hole.
-fn parts_of(l: Lowering, node: NodeId, raw: Bool) -> List<Part>? {
+/// A string's text and interpolation holes in source order.
+fn parts_of(l: Lowering, node: NodeId) -> List<Part>? {
     let tree = l.s.tree
+    var form = string_text.form(l.s, node) ?? return None
     var found = List<Part>()
     var text = Bytes()
     var next = tree.first_token[node.index]
     for child in view.children(l.s, node) {
-        text_of(l, next, tree.first_token[child.index], raw, &text)
+        string_text.append(l.s, next, tree.first_token[child.index], &form, &text)
         if !flush(&text, &found) {
             return None
         }
         found.push(HolePart(child))
+        form.line_start = false
         next = tree.token_end[child.index]
     }
-    text_of(l, next, tree.token_end[node.index], raw, &text)
+    string_text.append(l.s, next, tree.token_end[node.index], &form, &text)
     if !flush(&text, &found) {
         return None
     }
@@ -311,20 +306,6 @@ fn flush(text: inout Bytes, found: inout List<Part>) -> Bool {
     }
     text = Bytes()
     true
-}
-
-fn text_of(l: Lowering, from: Int, to: Int, raw: Bool, out: inout Bytes) {
-    let tokens = l.s.tokens
-    for token in from..to {
-        if tokens.kinds[token] == StringText {
-            let written = l.s.source[tokens.starts[token]..tokens.starts[token + 1]]
-            if raw {
-                out.extend(written)
-            } else {
-                outline.unescape(written, &out)
-            }
-        }
-    }
 }
 
 /// A hole: its expression into the part's register, rendered there by its format spec if it has one.
