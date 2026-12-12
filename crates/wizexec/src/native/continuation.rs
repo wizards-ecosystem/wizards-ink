@@ -27,12 +27,12 @@ use super::{
     LocalWriteback, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule,
     NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
-    STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC,
-    STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL,
-    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition,
-    direct_stack_floor, stack,
+    SLOT_KIND_MASK, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
+    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED,
+    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN,
+    STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
+    ScheduleOp, TRAP_RAISED, block_loan_origin, count_transition, direct_stack_floor, stack,
 };
 
 enum ReturnedWriteback {
@@ -273,6 +273,11 @@ impl CompiledProgram {
         };
         let depth = host.depth();
         state.task_profile = depth.profile();
+        state.frame_depth = state
+            .call_frames
+            .len()
+            .try_into()
+            .map_err(|_| "native frame depth exceeds the borrowed block tag".to_string())?;
         let mut windows = self.machine_windows.borrow_mut();
         if windows.is_empty() {
             windows.resize(self.machine_stride * NATIVE_MACHINE_DEPTH as usize, 0);
@@ -1112,10 +1117,18 @@ impl NativeState {
                     .0
                     .iter()
                     .map(|slot| {
+                        if let Some((frame, reg)) = block_loan_origin(slot[1]) {
+                            return Some(NativeSlot::BorrowedPlace {
+                                frame,
+                                reg,
+                                path: Vec::new(),
+                            });
+                        }
                         owner_tag(slot[1]).map(|tag| {
-                            *owners
+                            let &(frame, reg) = owners
                                 .get(&(tag, slot[0]))
-                                .expect("every native borrowed register retains its exact owner")
+                                .expect("every native borrowed register retains its exact owner");
+                            NativeSlot::Borrowed { frame, reg }
                         })
                     })
                     .collect::<Vec<_>>()
@@ -1130,8 +1143,8 @@ impl NativeState {
                 let reg = reg as Reg;
                 slots.push(if self.borrows_place(reg) {
                     self.export_place_loan(reg)
-                } else if let Some((frame, reg)) = origin {
-                    NativeSlot::Borrowed { frame, reg }
+                } else if let Some(origin) = origin {
+                    origin
                 } else if let Some(value) = self.read(reg) {
                     NativeSlot::Scalar(value)
                 } else if self.owned(reg) {
@@ -1307,7 +1320,7 @@ pub unsafe extern "C" fn wizzy_native_stage_call(
 }
 
 pub(super) fn owner_tag(tag: i64) -> Option<i64> {
-    Some(match tag {
+    Some(match tag & SLOT_KIND_MASK {
         SLOT_BORROWED => SLOT_OBJECT,
         SLOT_INT_LIST_BORROWED => SLOT_INT_LIST_OBJECT,
         SLOT_SHARED_INT_LIST_BORROWED => SLOT_SHARED_INT_LIST_OBJECT,

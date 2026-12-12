@@ -98,7 +98,7 @@ pub(super) fn emit_call(
         let source = start + offset as Reg;
         arguments.push(regs.value(builder, source));
         if !matches!(kind, DirectParameterKind::Scalar(_)) {
-            arguments.push(regs.tag(builder, source));
+            arguments.push(regs.raw_tag(builder, source));
         }
     }
     arguments.extend([window, exit]);

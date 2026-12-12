@@ -215,7 +215,7 @@ pub fn catalogue() -> List<Entry> {
         Entry(
             question: Question.Rename,
             name: "rename",
-            summary: "Propose a checked, revision-stamped workspace rename without editing the files.",
+            summary: "A revision-stamped semantic workspace rename, including file renames.",
             params: rename,
         ),
         Entry(
@@ -267,19 +267,19 @@ pub fn catalogue() -> List<Entry> {
         Entry(
             question: Question.InterfaceDiff,
             name: "interfaceDiff",
-            summary: "How the public interface of one open program differs from another's, with a verdict and the direction of each changed public clause.",
+            summary: "How the public interface of one open program differs from another's: one verdict (additive, compatible, clause-breaking or breaking) and, per changed item, which clause moved and in which direction.",
             params: interface_sides(),
         ),
         Entry(
             question: Question.DiffCertificate,
             name: "diffCertificate",
-            summary: "The effects changed functions can perform and how many public signatures changed between two open programs.",
+            summary: "A bound, never a proof, on what the change from one open program to another can do: the effects its changed functions can perform and how many public signatures changed.",
             params: interface_sides(),
         ),
         Entry(
             question: Question.VersionCheck,
             name: "versionCheck",
-            summary: "The interface diff when the proposed version bump is sufficient, or a mislabelled-version refusal with the required bump and diff certificate.",
+            summary: "Whether a proposed version over the previous release is large enough for the interface diff from one open program to another: the diff when it is, a `mislabelled-version` refusal naming the changed items, the version required and the diff certificate when it is not.",
             params: versions(),
         ),
         Entry(

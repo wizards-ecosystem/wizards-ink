@@ -5,14 +5,16 @@ use wizc::project::{self, ModuleData};
 use wizc::vm;
 
 #[test]
-fn an_executable_refuses_a_spawn_that_requires_the_vm_scheduler() {
-    let program = mono("a_join_after_its_scope_exits_panics");
-    let error = wizgen::object(&program, b"", wizgen::Target::LinuxMusl)
-        .expect_err("an executable cannot schedule a task");
-    assert!(
-        error.lines().any(|line| line.ends_with(": Spawn")),
-        "{error}"
-    );
+fn a_scheduled_program_must_fit_the_embedded_image() {
+    let mut program = mono("a_join_after_its_scope_exits_panics");
+    let target = wizgen::Target::LinuxMusl;
+    wizgen::object(&program, b"launch", target).expect("spawn and join compile to native code");
+    program.bodies[0].registers = wizir::image::MAX_BODY_REGISTERS + 1;
+    assert!(matches!(
+        wizir::image::encode(&program),
+        Err(wizir::image::ImageError::Unrepresentable(_))
+    ));
+    assert!(wizgen::object(&program, b"launch", target).is_err());
 }
 
 fn mono(name: &str) -> wizir::code::Program {

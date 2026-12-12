@@ -172,7 +172,6 @@ pub fn source(written: String) -> Result<Language, String> {
         modules: found.modules[1..found.hosts].map(fn(module) { module.name }),
         owned: found.owned.keys().to_set(),
         hosts,
-        effects: standard,
         built_in_types: found.built_in_types,
         foreign,
     )

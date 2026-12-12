@@ -741,6 +741,7 @@ fn entry_registers(
             count: body.registers,
             published,
             unwind,
+            standalone: plan.standalone,
             direct_entry: direct_entry.then(|| DirectEntry {
                 fuel: params[1],
                 arguments: &params[3..params.len() - 2],

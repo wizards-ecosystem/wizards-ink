@@ -7,7 +7,7 @@ use crate::dataflow::unique_reaching_assignment;
 use crate::guards::ListGuard;
 use crate::registers::NativeRegisters;
 use crate::sign::SignFacts;
-use crate::state::{VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
+use crate::state::{STATE_FRAME_DEPTH, VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
 use crate::{
     BORROWED_TAGS, CLEARED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
@@ -15,6 +15,7 @@ use crate::{
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_GUARD_FAILED,
     ScalarType,
 };
+use wizexec::native::{BLOCK_LOAN_FRAME_SHIFT, block_loan_tag};
 use wizir::code::Reg;
 
 use super::blocks::{direct_scalar_kind_at, emit_block_release, emit_release_held};
@@ -86,7 +87,27 @@ pub(super) fn emit_borrow_reg(
         .brif(classes.object_like, objects, &[], scalars, &[]);
 
     builder.switch_to_block(objects);
-    let borrowed = emit_borrowed_tag(builder, classes);
+    let block_tag = if context.standalone {
+        let depth = builder.ins().load(
+            types::I32,
+            MemFlagsData::trusted(),
+            context.state,
+            STATE_FRAME_DEPTH,
+        );
+        let depth = builder.ins().uextend(types::I64, depth);
+        let frame = builder
+            .ins()
+            .ishl_imm_u(depth, i64::from(BLOCK_LOAN_FRAME_SHIFT));
+        let local_loan = builder.ins().bor_imm_u(frame, block_loan_tag(0, src));
+        let existing = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
+        let inherited = regs.raw_tag(builder, src);
+        builder.ins().select(existing, inherited, local_loan)
+    } else {
+        builder.ins().iconst(types::I64, SLOT_BLOCK_BORROWED)
+    };
+    let borrowed = emit_borrowed_tag(builder, classes, block_tag);
     regs.set(builder, dst, value, borrowed);
     builder.ins().jump(joined, &[]);
 
@@ -683,7 +704,11 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
     }
 }
 
-fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) -> Value {
+fn emit_borrowed_tag(
+    builder: &mut FunctionBuilder<'_>,
+    classes: BorrowClasses,
+    block_borrowed_tag: Value,
+) -> Value {
     let BorrowClasses {
         int_list,
         shared_int_list,
@@ -701,7 +726,6 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
     let shared_map_borrowed_tag = builder
         .ins()
         .iconst(types::I64, SLOT_SHARED_INT_MAP_BORROWED);
-    let block_borrowed_tag = builder.ins().iconst(types::I64, SLOT_BLOCK_BORROWED);
     let int_borrowed = builder
         .ins()
         .select(shared_int_list, shared_int_borrowed, int_borrowed);

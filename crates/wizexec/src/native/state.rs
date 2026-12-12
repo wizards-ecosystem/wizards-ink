@@ -20,9 +20,9 @@ use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
     NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_OBJECT, SLOT_OPAQUE, SLOT_PLACE_BORROWED, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_KIND_MASK, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PLACE_BORROWED, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, ScalarType,
+    SLOT_UNINIT, ScalarType, block_loan_origin,
 };
 
 pub const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
@@ -42,6 +42,7 @@ pub const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_all
 pub const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
 
 pub const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
+pub const STATE_FRAME_DEPTH: i32 = std::mem::offset_of!(NativeState, frame_depth) as i32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -150,6 +151,7 @@ pub struct NativeState {
     pub(super) return_unwind: Option<u32>,
     /// Direct calls compiled code may still admit in this entry.
     pub(super) call_allowance: u32,
+    pub(super) frame_depth: u32,
     /// The lowest stack pointer at which compiled code makes a direct call.
     pub(super) stack_floor: usize,
     /// The register windows of direct calls in this entry, `machine_stride` slots each.
@@ -208,6 +210,7 @@ impl NativeState {
             pc: 0,
             return_unwind: None,
             call_allowance: 0,
+            frame_depth: 0,
             stack_floor: usize::MAX,
             machine_base: std::ptr::null_mut(),
             machine_end: std::ptr::null_mut(),
@@ -810,7 +813,7 @@ impl NativeState {
             Some(loan) => (loan.frame, loan.root),
             None if is_owned_tag(tag) => (self.call_frames.len(), src),
             None => self
-                .unambiguous_owner(value, tag)
+                .raw_borrow_owner(value, tag)
                 .ok_or(PlaceError::Invalid)?,
         };
         if frame == self.call_frames.len() && root == dst {
@@ -838,16 +841,24 @@ impl NativeState {
     }
 
     fn place_owner(&self, loan: &PlaceLoan) -> Option<[i64; 2]> {
-        let window = if loan.frame == self.call_frames.len() {
-            &self.registers
-        } else {
-            &self.call_frames.get(loan.frame)?.registers
-        };
-        let &slot = window.as_chunks::<2>().0.get(loan.root as usize)?;
+        let slot = self.frame_slot(loan.frame, loan.root)?;
         is_owned_tag(slot[1]).then_some(slot)
     }
 
-    fn unambiguous_owner(&self, value: i64, tag: i64) -> Option<(usize, Reg)> {
+    fn frame_slot(&self, frame: usize, reg: Reg) -> Option<[i64; 2]> {
+        let window = if frame == self.call_frames.len() {
+            &self.registers
+        } else {
+            &self.call_frames.get(frame)?.registers
+        };
+        window.as_chunks::<2>().0.get(reg as usize).copied()
+    }
+
+    fn raw_borrow_owner(&self, value: i64, tag: i64) -> Option<(usize, Reg)> {
+        if let Some((frame, reg)) = block_loan_origin(tag) {
+            return (self.frame_slot(frame, reg)? == [value, SLOT_BLOCK_OBJECT])
+                .then_some((frame, reg));
+        }
         let tag = super::continuation::owner_tag(tag)?;
         let mut owners = self
             .call_frames
@@ -1053,11 +1064,14 @@ pub(super) fn is_owned_tag(tag: i64) -> bool {
 }
 
 pub(super) fn is_borrowed_tag(tag: i64) -> bool {
-    super::BORROWED_TAGS.contains(&tag)
+    super::BORROWED_TAGS.contains(&(tag & SLOT_KIND_MASK))
 }
 
 pub(super) fn is_block_tag(tag: i64) -> bool {
-    matches!(tag, SLOT_BLOCK_OBJECT | SLOT_BLOCK_BORROWED)
+    matches!(
+        tag & SLOT_KIND_MASK,
+        SLOT_BLOCK_OBJECT | SLOT_BLOCK_BORROWED
+    )
 }
 
 pub(super) fn is_view_tag(tag: i64) -> bool {

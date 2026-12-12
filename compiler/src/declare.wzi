@@ -451,8 +451,10 @@ fn head(found: Unit, index: Int, leading: Generics, copyable: Bool) -> (Generics
 }
 
 fn is_declared_effect(found: World, path: String, module: Int) -> Bool {
-    world.effect_named(found, path, -1).is_some()
-        || world.effect_named(found, path, module).is_some()
+    match world.effect_named(found, path, module) {
+        Some(id) => found.effects[id].declared
+        None => false
+    }
 }
 
 /// A declaration's type parameters after `leading`, with their written derived traits, closed;

@@ -25,6 +25,33 @@ pub const MAX_BODY_INSTRUCTIONS: u32 = 1 << 20;
 pub const MAX_VERIFIER_CELLS: u64 = 1 << 30;
 pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
 
+/// Charge the same verifier dimensions before writing an object and before decoding its tables.
+#[derive(Default)]
+struct VerifierSize(u64);
+
+impl VerifierSize {
+    fn instructions(&mut self, registers: u32, count: usize) -> bool {
+        if registers > MAX_BODY_REGISTERS || count > MAX_BODY_INSTRUCTIONS as usize {
+            return false;
+        }
+        let count = count as u64;
+        self.0 = self
+            .0
+            .saturating_add((count + 1) * u64::from(registers) + count);
+        self.0 <= MAX_VERIFIER_CELLS
+    }
+
+    fn frames(&mut self, frames: &[crate::code::Frame]) -> bool {
+        for frame in frames {
+            self.0 = self.0.saturating_add(frame.registers.len() as u64);
+            if self.0 > MAX_VERIFIER_CELLS {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ImageError {
     /// The bytes are not an image: why, and the byte where reading stopped.

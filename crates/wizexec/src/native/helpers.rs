@@ -16,7 +16,7 @@ use super::state::{NativeState, is_block_tag};
 use super::tasks::{NativeScalarClosure, NativeTaskList, NativeTaskStatus};
 use super::{
     HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
-    SLOT_OPAQUE, SLOT_UNINIT, ScalarType,
+    SLOT_KIND_MASK, SLOT_OPAQUE, SLOT_UNINIT, ScalarType, block_loan_origin,
 };
 
 /// A block built from `count` registers at `start` of a register window, into `dst` ([ADR-0216]).
@@ -137,7 +137,7 @@ unsafe fn direct_field(value: i64, tag: i64) -> Option<GuestValue> {
     if let Some(scalar) = ScalarType::from_tag(tag) {
         return Some(scalar.decode(value).into_guest());
     }
-    match tag {
+    match tag & SLOT_KIND_MASK {
         // SAFETY: an owned block register holds the count of a live block, moved into the field.
         SLOT_BLOCK_OBJECT => Some(GuestValue::of_block(unsafe { Block::from_raw(value) })),
         // SAFETY: a borrowed block register points at a block its owner register keeps alive.
@@ -297,9 +297,14 @@ pub unsafe extern "C" fn wizzy_native_field(
     let source_handle = state.object_handle(src);
     if state.borrowed(src) && state.owned(dst) {
         let same_object = source_handle.is_some() && source_handle == state.object_handle(dst);
-        let same_block = state.registers[src as usize * 2 + 1] == SLOT_BLOCK_BORROWED
-            && state.registers[dst as usize * 2 + 1] == SLOT_BLOCK_OBJECT
-            && state.registers[src as usize * 2] == state.registers[dst as usize * 2];
+        let source_tag = state.registers[src as usize * 2 + 1];
+        let same_block = if let Some((frame, reg)) = block_loan_origin(source_tag) {
+            frame == state.call_frames.len() && reg == dst
+        } else {
+            source_tag == SLOT_BLOCK_BORROWED
+                && state.registers[dst as usize * 2 + 1] == SLOT_BLOCK_OBJECT
+                && state.registers[src as usize * 2] == state.registers[dst as usize * 2]
+        };
         if same_object || same_block {
             return HELPER_FALLBACK;
         }

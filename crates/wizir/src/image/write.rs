@@ -100,6 +100,14 @@ fn image_with(
     catalogue: &Catalogue,
     fields: Option<Vec<Field>>,
 ) -> Result<(Vec<u8>, Option<Vec<Field>>), ImageError> {
+    let mut size = super::VerifierSize::default();
+    for body in &program.bodies {
+        if !size.instructions(body.registers, body.code.len()) || !size.frames(&body.frames) {
+            return Err(ImageError::Unrepresentable(
+                "the program exceeds the verifier's register, instruction or frame limits",
+            ));
+        }
+    }
     let mut writer = Writer {
         bytes: Vec::new(),
         builtins: BTreeMap::new(),

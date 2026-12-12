@@ -240,15 +240,23 @@ fn copy_reg(
             SLOT_SHARED_INT_LIST_BORROWED,
             SLOT_INT_MAP_BORROWED,
             SLOT_SHARED_INT_MAP_BORROWED,
-            SLOT_BLOCK_BORROWED,
         ],
     )
     .into_iter()
     .fold(unsupported, |unsupported, borrowed| {
         builder.ins().bor(unsupported, borrowed)
     });
+    let unsupported = if context.standalone {
+        unsupported
+    } else {
+        let borrowed = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
+        builder.ins().bor(unsupported, borrowed)
+    };
     fallback_if(builder, regs, unsupported, exit, pc);
     let value = regs.value(builder, src);
+    let tag = regs.raw_tag(builder, src);
     regs.clear(builder, src);
     if releases_dst {
         emit_release_held(builder, context, pc, dst);

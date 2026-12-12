@@ -82,6 +82,36 @@ pub const SLOT_SHARED_INT_MAP_BORROWED: i64 = 14;
 /// A pointer to a block whose count the register holds, or one its owner keeps ([ADR-0216]).
 pub const SLOT_BLOCK_OBJECT: i64 = 19;
 pub const SLOT_BLOCK_BORROWED: i64 = 20;
+pub const SLOT_KIND_MASK: i64 = 0xff;
+
+const SLOT_KIND_BITS: u32 = 8;
+const LOAN_REG_BITS: u32 = wizir::image::MAX_BODY_REGISTERS.trailing_zeros();
+pub const BLOCK_LOAN_FRAME_SHIFT: u32 = SLOT_KIND_BITS + LOAN_REG_BITS;
+const BLOCK_LOAN_ORIGIN: i64 = 1 << (BLOCK_LOAN_FRAME_SHIFT + u32::BITS);
+
+const _: () = {
+    assert!(wizir::image::MAX_BODY_REGISTERS.is_power_of_two());
+    assert!(BLOCK_LOAN_FRAME_SHIFT + u32::BITS < i64::BITS - 1);
+};
+
+/// Standalone borrowed blocks carry their exact frame and register above the tag kind.
+pub const fn block_loan_tag(frame: u32, reg: wizir::code::Reg) -> i64 {
+    assert!(reg < wizir::image::MAX_BODY_REGISTERS);
+    BLOCK_LOAN_ORIGIN
+        | ((frame as i64) << BLOCK_LOAN_FRAME_SHIFT)
+        | ((reg as i64) << SLOT_KIND_BITS)
+        | SLOT_BLOCK_BORROWED
+}
+
+fn block_loan_origin(tag: i64) -> Option<(usize, wizir::code::Reg)> {
+    if tag & SLOT_KIND_MASK != SLOT_BLOCK_BORROWED || tag & BLOCK_LOAN_ORIGIN == 0 {
+        return None;
+    }
+    let frame = (tag >> BLOCK_LOAN_FRAME_SHIFT) as u32;
+    let reg = ((tag >> SLOT_KIND_BITS) as u32) & (wizir::image::MAX_BODY_REGISTERS - 1);
+    Some((frame as usize, reg))
+}
+
 /// Index into the native task’s table of frame-relative place loans.
 pub const SLOT_PLACE_BORROWED: i64 = 33;
 /// `SLOT_FIXED + IntKind as i64` for a narrow integer domain, `SLOT_RAW + FloatKind as i64` for a raw float.

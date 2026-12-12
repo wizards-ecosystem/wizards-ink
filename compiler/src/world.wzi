@@ -267,7 +267,6 @@ pub struct Names {
     modules: List<String>
     owned: Set<String>
     hosts: Map<String, Set<String>>
-    effects: List<String>
     built_in_types: BuiltinTypes
     foreign: ForeignWords
 }
@@ -429,11 +428,6 @@ pub fn new() -> World {
     world
 }
 
-/// Whether the standard library declares `path`, as an effect or a namespace above one.
-pub fn is_standard_effect(names: Names, path: String) -> Bool {
-    names.effects.any(fn(known) { known == path || known.starts_with("{path}.") })
-}
-
 /// The scalar a program's type name means, by the name it is shown by: `Int64` is `Int`, `Byte`
 /// is `Uint8`. A program names no `Never`, which only an expression that never completes has.
 pub fn scalar(found: BuiltinTypes, name: String) -> String? {
@@ -565,6 +559,7 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
         }
     }
     world.effects[found].declared = true
+    world.effects[found].public = public
     found
 }
 

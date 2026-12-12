@@ -27,8 +27,8 @@ use crate::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorl
 use crate::span::Span;
 
 use super::{
-    Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_BODY_INSTRUCTIONS,
-    MAX_BODY_REGISTERS, MAX_FOREIGN_TYPE_DEPTH, MAX_IMAGE_BYTES, MAX_VERIFIER_CELLS,
+    Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_BODY_REGISTERS,
+    MAX_FOREIGN_TYPE_DEPTH, MAX_IMAGE_BYTES, VerifierSize,
 };
 
 type Read<T> = Result<T, ImageError>;
@@ -86,7 +86,7 @@ struct Reader<'bytes> {
     at: usize,
     /// The image's builtin table, and whether anything named each entry.
     builtins: Vec<(BuiltinDeclaration, bool)>,
-    cells: u64,
+    size: VerifierSize,
 }
 
 #[expect(
@@ -98,7 +98,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         bytes,
         at: 0,
         builtins: Vec::new(),
-        cells: 0,
+        size: VerifierSize::default(),
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return reader.fail("the image is larger than the format allows");
@@ -667,10 +667,7 @@ impl Reader<'_> {
         let cells = self.seq(4, Reader::u32)?;
         let instructions = self.u32()?;
         self.at -= 4;
-        self.cells = self.cells.saturating_add(
-            (u64::from(instructions) + 1) * u64::from(registers) + u64::from(instructions),
-        );
-        if instructions > MAX_BODY_INSTRUCTIONS || self.cells > MAX_VERIFIER_CELLS {
+        if !self.size.instructions(registers, instructions as usize) {
             return self.fail("a body's instructions are within the format's limits");
         }
         let code = self.seq(1, Reader::op)?;
@@ -702,13 +699,7 @@ impl Reader<'_> {
             return self
                 .fail("frames name ascending instructions and the registers that are not void");
         }
-        self.cells = self.cells.saturating_add(
-            frames
-                .iter()
-                .map(|frame| frame.registers.len() as u64)
-                .sum(),
-        );
-        if self.cells > MAX_VERIFIER_CELLS {
+        if !self.size.frames(&frames) {
             return self.fail("a body's frames are within the format's limits");
         }
         let retires_argument = self.bool()?;

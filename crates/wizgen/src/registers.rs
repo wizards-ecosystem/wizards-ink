@@ -5,6 +5,7 @@ use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
 use crate::SlotTag;
+use wizexec::native::SLOT_KIND_MASK;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{BodyId, Mode as OperandMode, Op, Reg, Root};
@@ -27,6 +28,7 @@ pub(super) struct NativeRegisters {
     pub(super) unwind: Vec<Vec<bool>>,
     /// A direct entry returns its result in machine registers and marks every other exit with an opaque tag.
     pub(super) direct_entry: bool,
+    standalone: bool,
     pub(super) handoffs: RefCell<Vec<usize>>,
 }
 
@@ -40,6 +42,7 @@ impl NativeRegisters {
             published,
             unwind,
             direct_entry,
+            standalone,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
         let mut tags = Vec::with_capacity(count as usize);
@@ -87,6 +90,7 @@ impl NativeRegisters {
             published,
             unwind,
             direct_entry: direct_entry.is_some(),
+            standalone,
             handoffs: RefCell::new(Vec::new()),
         }
     }
@@ -123,6 +127,15 @@ impl NativeRegisters {
     }
 
     pub(super) fn tag(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) -> Value {
+        let tag = self.raw_tag(builder, reg);
+        if self.standalone {
+            builder.ins().band_imm_u(tag, SLOT_KIND_MASK)
+        } else {
+            tag
+        }
+    }
+
+    pub(super) fn raw_tag(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) -> Value {
         builder.use_var(self.tags[reg as usize])
     }
 
@@ -158,7 +171,7 @@ impl NativeRegisters {
 
     fn spill_one(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) {
         let value = self.value(builder, reg);
-        let tag = self.tag(builder, reg);
+        let tag = self.raw_tag(builder, reg);
         builder
             .ins()
             .store(MemFlagsData::trusted(), value, self.base, value_offset(reg));
@@ -273,6 +286,7 @@ pub(super) struct NativeRegisterInit<'direct_entry> {
     pub(super) published: Vec<Vec<bool>>,
     pub(super) unwind: Vec<Vec<bool>>,
     pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
+    pub(super) standalone: bool,
 }
 
 pub(super) struct DirectEntry<'arguments> {
