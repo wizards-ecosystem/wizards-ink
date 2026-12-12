@@ -121,11 +121,11 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
     probe(&invalid, &["check", "std"], 1);
-    benchmark_pins(cases, &b.executable, &right);
+    benchmark_pins(cases, &b.executable, &right, &toolchain);
 }
 
 /// B must satisfy the recorded answers even if the two frontends agree on a wrong result.
-fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path) {
+fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolchain) {
     const LEETCODE: &str = "evals/leetcode/comparisons/";
     const AWFY: &str = "benchmarks/are-we-fast-yet/";
     cases.retain(|case| case.label.starts_with(LEETCODE) || case.label.starts_with(AWFY));
@@ -140,6 +140,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path) {
         }
         assert_eq!(labels.len(), required, "{prefix} pins");
     }
+    let verified = Mutex::new(BTreeMap::new());
     let failures = on_workers(&cases, 1, |case| {
         let output = Command::new(b)
             .current_dir(dir)
@@ -163,10 +164,32 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path) {
         };
         let (run, mut failures) = compare_image(case, &built, &program);
         failures.extend(super::compare(case, &run, false));
+        verified
+            .lock()
+            .unwrap()
+            .insert(case.label.clone(), output.stdout);
         failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    eprintln!("B matched the 130 LeetCode and 14 Are We Fast Yet answers on both engines");
+
+    // Keep executable creation and launch away from concurrent forks. Retain image bytes,
+    // not an entire checked program per worker or a second invocation of B.
+    let mut images = verified.into_inner().unwrap();
+    for case in &cases {
+        let label = &case.label;
+        let bytes = images.remove(label).expect("the verified benchmark image");
+        let built = built_of(case, None).expect("stage 0 checks the benchmark");
+        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+        let program =
+            vm::decode_for(&bytes, &built.checked, &units).expect("verify against source");
+        let executable = link_program(toolchain, &built, &program)
+            .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
+        compare_executable(case, toolchain, &built, &executable)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    }
+    eprintln!(
+        "B matched the 130 LeetCode and 14 Are We Fast Yet answers on the VM, native tier and standalone executables"
+    );
 }
 
 fn directory(name: &str) -> PathBuf {

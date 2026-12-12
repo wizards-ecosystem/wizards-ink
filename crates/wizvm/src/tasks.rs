@@ -320,8 +320,8 @@ impl Vm<'_> {
             pending_op: None,
             observation_wait: 0,
             handle: handle.clone(),
-            cancelling: false,
-            global_cancel: false,
+            cancelling: self.terminating,
+            global_cancel: self.terminating,
             deadlocked: false,
             stalled: false,
         });
@@ -622,7 +622,11 @@ impl Vm<'_> {
         true
     }
 
-    pub(super) fn cancel_machine(&mut self, initiator: usize) {
+    pub(super) fn request_termination(&mut self, primary: Box<Panic>, initiator: Option<usize>) {
+        debug_assert!(!self.terminating);
+        self.terminating = true;
+        self.termination_owner = initiator;
+        self.global_exit = Some(primary);
         let tasks: Vec<TaskKey> = self
             .tasks
             .iter()
@@ -632,7 +636,7 @@ impl Vm<'_> {
             self.task_by_key_mut(key)
                 .expect("the task stays live")
                 .global_cancel = true;
-            if key.slot as usize != initiator {
+            if Some(key.slot as usize) != initiator {
                 self.cancel_task(key);
             }
         }

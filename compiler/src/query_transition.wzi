@@ -230,13 +230,12 @@ fn version(snapshot: Snapshot, index: Int, id: Int?) -> Version {
 fn describe(snapshot: Snapshot, index: Int, id: Int) -> Declaration {
     let checked = snapshot.analysis.program
     let found = checked.world
-    let forest = effect_rows.forest(found)
     let def = found.fns[id]
     let summary = snapshot.analysis.effects.functions[id]
-    let callable = query_authority.function_facts(snapshot, forest, id)
-    let actual = effect_rows.concrete(found, forest, summary.ground)
+    let callable = query_authority.function_facts(snapshot, id)
+    let actual = effect_rows.concrete(found, summary.ground)
     let bound = if callable.declared.is_some() {
-        effect_rows.concrete(found, forest, def.signature.effects)
+        effect_rows.concrete(found, def.signature.effects)
     } else {
         actual
     }

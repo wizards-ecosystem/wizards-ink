@@ -429,6 +429,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     for declarations in [
         "pub effect cache.read\neffect cache.secret\n",
         "effect cache.secret\npub effect cache.read\n",
+        "pub effect cache.layer.read\neffect cache.layer.secret\n",
     ] {
         host.files
             .insert(helper.clone(), declarations.as_bytes().to_vec());
@@ -439,6 +440,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     for declarations in [
         "pub effect cache.read\npub effect cache.write\n",
         "effect cache.secret\npub effect cache\n",
+        "effect cache.layer.secret\npub effect cache.layer\n",
     ] {
         host.files
             .insert(helper.clone(), declarations.as_bytes().to_vec());

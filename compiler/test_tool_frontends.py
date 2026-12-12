@@ -852,10 +852,27 @@ fn main() {
         "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}},
         "context": {"diagnostics": []},
     }
+    saved_text = "fn main() {\n    let x = true\n    let _ = x\n}\n"
+    saved_point = {"textDocument": text_document, "position": {"line": 2, "character": 12}}
+    loose = directory / "loose"
+    loose.mkdir()
+    importer = loose / "importer.wzi"
+    imported = loose / "imported.wzi"
+    importer_text = "import imported\nfn entry() -> Int { imported.answer() }\n"
+    imported_text = "pub fn answer() -> Int {\n    let value = 7\n    value\n}\n"
+    broken = imported_text + "pub fn broken() -> Bool { 7 }\n"
+    importer.write_text(importer_text, encoding="utf-8")
+    imported.write_text(imported_text, encoding="utf-8")
+    importer_doc = {"uri": importer.as_uri()}
+    imported_doc = {"uri": imported.as_uri()}
+    import_point = {"textDocument": imported_doc, "position": {"line": 2, "character": 5}}
     lsp_requests = [
         request("initialize", {"capabilities": capabilities}, 1, True),
         request("initialized", {}, rpc=True),
         request("textDocument/didOpen", {"textDocument": {**version_one, "text": text}}, rpc=True),
+        request("textDocument/didOpen", {
+            "textDocument": {**version_one, "languageId": "wizzy", "text": text},
+        }, rpc=True),
         request("textDocument/definition", point, 2, True),
         request(
             "textDocument/didChange",
@@ -880,7 +897,22 @@ fn main() {
         request("textDocument/codeAction", {**actions, "context": {"diagnostics": [], "only": ["refactor"]}}, "filtered", True),
         request("textDocument/codeAction", {**actions, "context": {"diagnostics": "invalid"}}, "invalid", True),
         request("textDocument/formatting", {"textDocument": text_document, "options": {"tabSize": 4, "insertSpaces": True}}, "formatted", True),
+        request("textDocument/didSave", {"textDocument": text_document, "text": saved_text}, rpc=True),
+        request("textDocument/hover", saved_point, "saved", True),
+        request("textDocument/didSave", {"textDocument": text_document, "text": None}, rpc=True),
+        request("textDocument/didSave", {"textDocument": text_document}, rpc=True),
+        request("textDocument/hover", saved_point, "retained", True),
         request("textDocument/didClose", {"textDocument": {"uri": uri}}, rpc=True),
+        request("textDocument/didOpen", {
+            "textDocument": {**importer_doc, "languageId": "wizzy", "version": 1, "text": importer_text},
+        }, rpc=True),
+        request("textDocument/didOpen", {
+            "textDocument": {**imported_doc, "languageId": "wizzy", "version": 9, "text": broken},
+        }, rpc=True),
+        request("textDocument/hover", import_point, "before-close", True),
+        request("textDocument/didClose", {"textDocument": importer_doc}, rpc=True),
+        request("textDocument/hover", import_point, "after-close", True),
+        request("textDocument/didClose", {"textDocument": imported_doc}, rpc=True),
         request("shutdown", identity=4, rpc=True),
         request("exit", rpc=True),
     ]
@@ -905,13 +937,25 @@ fn main() {
     assert lsp_replies["filtered"]["result"] == []
     assert lsp_replies["invalid"]["error"]["code"] == -32602
     assert lsp_replies["formatted"]["result"][0]["newText"] == 'fn main() {\n    print("hi")\n}\n'
+    assert "Bool" in lsp_replies["saved"]["result"]["contents"]["value"]
+    assert lsp_replies["retained"]["result"] == lsp_replies["saved"]["result"]
+    assert "Int" in lsp_replies["before-close"]["result"]["contents"]["value"]
+    assert lsp_replies["after-close"]["result"] == lsp_replies["before-close"]["result"]
     assert lsp_replies[4]["result"] is None
     assert any(
         message.get("method") == "window/showMessage" and "stale" in message["params"]["message"]
         for message in messages
     )
-    publications = [message for message in messages if message.get("method") == "textDocument/publishDiagnostics"]
-    assert publications[-1]["params"] == {"uri": uri, "diagnostics": []}
+    warnings = [message["params"]["message"] for message in messages if message.get("method") == "window/showMessage"]
+    assert any("languageId" in warning for warning in warnings)
+    assert any("text must be a string" in warning for warning in warnings)
+    publications = [message["params"] for message in messages if message.get("method") == "textDocument/publishDiagnostics"]
+    original = [publication for publication in publications if publication["uri"] == uri]
+    assert original[-1] == {"uri": uri, "diagnostics": []}
+    assert {"uri": uri, "version": 3, "diagnostics": []} in original
+    held_import = [publication for publication in publications if publication["uri"] == imported_doc["uri"] and publication.get("version") == 9]
+    assert len(held_import) == 2
+    assert all(len(publication["diagnostics"]) == 1 for publication in held_import)
 
     with subprocess.Popen(
         command("mcp", "--root", work), cwd=COMPILER,

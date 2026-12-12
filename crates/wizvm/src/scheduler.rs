@@ -1,5 +1,6 @@
 use crate::coverage::{Outcome, Phase};
-use wizexec::execution::CallAdmission;
+use wizexec::execution::{CallAdmission, FailureCause};
+use wizexec::interp::Panic;
 use wizexec::interp::heap;
 use wizexec::interp::value::{TaskKey, Value, drain_deferred};
 use wizexec::runtime::RuntimeDriver;
@@ -9,7 +10,7 @@ use wizir::builtin::Builtin;
 use wizir::code::{BodyId, Callee, Op};
 
 use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
-use super::{DEFERRED_DROP_BUDGET, FUEL, Ret, Site, Trap, Vm};
+use super::{DEFERRED_DROP_BUDGET, FUEL, Frame, Ret, Site, Trap, Vm};
 
 const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
 
@@ -316,8 +317,8 @@ impl Vm<'_> {
         reported
     }
 
-    /// An interrupt ends the program as `exit(130)` would, and a terminate cancels the root; both unwind the root's cleanup.
-    fn deliver_signal(&mut self, signal: HostSignal) {
+    /// An interrupt requests a process exit. A terminate signal cancels the root.
+    fn deliver_signal(&mut self, signal: HostSignal, site: Site) {
         let Some(root) = self
             .tasks
             .first()
@@ -330,18 +331,36 @@ impl Vm<'_> {
         for task in self.tasks.iter_mut().flatten() {
             task.stalled = false;
         }
-        if signal == HostSignal::Interrupt && self.interrupted.is_none() {
-            self.driver.request_exit(signals::INTERRUPT_EXIT);
-            self.interrupted = Some(signals::INTERRUPT_EXIT);
+        if signal == HostSignal::Interrupt {
+            if !self.terminating {
+                let code = signals::INTERRUPT_EXIT;
+                let (frames, stack) = match &self.task(0).state {
+                    TaskState::Ready(saved)
+                    | TaskState::Blocked(saved, _)
+                    | TaskState::Waiting(saved, _) => (&saved.frames, &saved.stack),
+                    _ => (&self.frames, &self.stack),
+                };
+                let site = frames.last().map_or(site, |frame| self.frame_site(frame));
+                let primary = Panic::new(
+                    "interrupted".into(),
+                    FailureCause::Termination(code),
+                    site.module,
+                    site.span,
+                    stack.as_ref().clone(),
+                );
+                self.driver.request_exit(code);
+                self.request_termination(Box::new(primary), None);
+            }
+        } else {
+            self.cancel_task(root);
         }
-        self.cancel_task(root);
     }
 
-    pub(super) fn take_signal(&mut self) -> bool {
+    pub(super) fn take_signal(&mut self, site: Site) -> bool {
         let Some(signal) = self.driver.signal() else {
             return false;
         };
-        self.deliver_signal(signal);
+        self.deliver_signal(signal, site);
         true
     }
 
@@ -351,14 +370,14 @@ impl Vm<'_> {
     )]
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
         loop {
-            self.take_signal();
+            self.take_signal(site);
             let idle = self.ready.is_empty();
             if self.host_ops.is_empty() {
                 if idle {
                     break;
                 }
             } else if !self.deliver_completions(idle) && idle {
-                if self.take_signal() {
+                if self.take_signal(site) {
                     continue;
                 }
                 break;
@@ -594,9 +613,12 @@ impl Vm<'_> {
     /// The current program point: the top frame's, or, when that frame holds
     /// a resident native continuation, its innermost frame's.
     pub(super) fn current_site(&self, fallback: Site) -> Site {
-        let Some(frame) = self.frames.last() else {
-            return fallback;
-        };
+        self.frames
+            .last()
+            .map_or(fallback, |frame| self.frame_site(frame))
+    }
+
+    fn frame_site(&self, frame: &Frame) -> Site {
         #[cfg(not(target_family = "wasm"))]
         let (body, pc) = match &frame.native {
             Some(state) if frame.native_resident => {

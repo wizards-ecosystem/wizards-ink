@@ -9,7 +9,6 @@ import crossing
 import declare
 import declare.Unit
 import effect_rows
-import effect_rows.Forest
 import foreign
 import holds
 import generated
@@ -95,10 +94,9 @@ pub fn check(
     let analysis = Analysis(functions, tests, main)
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
-        let forest = effect_rows.forest(found)
-        clauses(p, forest, analysis, &diagnostics)
-        ceilings(p, forest, analysis, &diagnostics)
-        stored_values(p, forest, analysis, &diagnostics)
+        clauses(p, analysis, &diagnostics)
+        ceilings(p, analysis, &diagnostics)
+        stored_values(p, analysis, &diagnostics)
         polymorphic_values(p, analysis, &diagnostics)
     }
     Checked(analysis, held: p.held, diagnostics)
@@ -132,7 +130,6 @@ pub fn lines(
     analysis: Analysis,
     module: Int,
 ) -> List<String> {
-    let forest = effect_rows.forest(found)
     let s = units[module - found.hosts].syntax
     var spanned = List<(Int, Int, String)>()
     for at in 0..found.fns.len() {
@@ -143,7 +140,7 @@ pub fn lines(
                 (
                     function.name_start,
                     function.name_end,
-                    shown_clause(found, forest, analysis.functions[at].ground),
+                    shown_clause(found, analysis.functions[at].ground),
                 ),
             )
         }
@@ -155,7 +152,7 @@ pub fn lines(
                 (
                     view.start(s, block.node),
                     view.end(s, block.node),
-                    shown_clause(found, forest, analysis.tests[at].ground),
+                    shown_clause(found, analysis.tests[at].ground),
                 ),
             )
         }
@@ -168,8 +165,8 @@ pub fn lines(
     shown
 }
 
-fn shown_clause(found: World, forest: Forest, ground: List<Int>) -> String {
-    if ground.len() == 0 { "-" } else { effect_rows.clause(found, forest, ground) }
+fn shown_clause(found: World, ground: List<Int>) -> String {
+    if ground.len() == 0 { "-" } else { effect_rows.clause(found, ground) }
 }
 
 /// The world, each unit, every typed body, the body of each function and test by index into
@@ -1489,12 +1486,7 @@ fn has_hole(p: Program, function: Int) -> Bool {
 
 /// Each written function's clause against its ground set: a private one names exactly the
 /// canonical set, a public one is a canonical ceiling that may reserve more.
-fn clauses(
-    p: Program,
-    forest: Forest,
-    analysis: Analysis,
-    diagnostics: inout List<List<Diagnostic>>,
-) {
+fn clauses(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnostic>>) {
     var carried = List<Int>()
     for builtin in p.found.builtins {
         carried = union(carried, set_of(builtin.signature.effects))
@@ -1507,9 +1499,9 @@ fn clauses(
         let at = written(p, function) ?? continue
         let declared = p.found.fns[function]
         let checked = if declared.public {
-            public_clause(p.found, forest, declared, found.ground, at)
+            public_clause(p.found, declared, found.ground, at)
         } else {
-            private_clause(p.found, forest, declared, found.ground, carried, at)
+            private_clause(p.found, declared, found.ground, carried, at)
         }
         if let Some(diagnostic) = checked {
             emit(&diagnostics, p.found, declared.module, diagnostic)
@@ -1519,14 +1511,13 @@ fn clauses(
 
 fn public_clause(
     found: World,
-    forest: Forest,
     declared: world.Function,
     ground: List<Int>,
     at: Written,
 ) -> Diagnostic? {
     let ceiling = declared.signature.effects
-    if ceiling != effect_rows.canonical(found, forest, ceiling) {
-        let wanted = effect_rows.clause(found, forest, ceiling)
+    if ceiling != effect_rows.canonical(found, ceiling) {
+        let wanted = effect_rows.clause(found, ceiling)
         let message =
             "`{declared.name}` spells its public authority ceiling the long way: write `{wanted}`"
         let help = "write the one canonical ceiling, `{wanted}`"
@@ -1536,13 +1527,13 @@ fn public_clause(
                 .with_fix(fix(at, help, wanted, true)),
         )
     }
-    let missing = effect_rows.outside(forest, ceiling, ground)
+    let missing = effect_rows.outside(found.effect_forest, ceiling, ground)
     if missing.len() == 0 {
         return None
     }
-    let wanted = effect_rows.clause(found, forest, union(ceiling, ground))
+    let wanted = effect_rows.clause(found, union(ceiling, ground))
     let message =
-        "`{declared.name}` uses {effect_rows.render(found, forest, missing)} outside its declared public authority ceiling"
+        "`{declared.name}` uses {effect_rows.render(found, missing)} outside its declared public authority ceiling"
     let help = "widen the ceiling without discarding its reserved headroom: `{wanted}`"
     Some(
         report
@@ -1553,28 +1544,27 @@ fn public_clause(
 
 fn private_clause(
     found: World,
-    forest: Forest,
     declared: world.Function,
     ground: List<Int>,
     carried: List<Int>,
     at: Written,
 ) -> Diagnostic? {
-    let actual = effect_rows.canonical(found, forest, ground)
+    let actual = effect_rows.canonical(found, ground)
     if actual == declared.signature.effects {
         return None
     }
-    let claimed = effect_rows.canonical(found, forest, declared.signature.effects)
+    let claimed = effect_rows.canonical(found, declared.signature.effects)
     let missing = actual.filter(fn(id) { !claimed.contains(id) })
     let dead = claimed.filter(fn(id) { !actual.contains(id) })
     let named =
         fn(ids: List<Int>) { ids.map(fn(id) { found.effects[id].path }).join(", ") }
     let name = declared.name
-    let wanted = effect_rows.clause(found, forest, actual)
+    let wanted = effect_rows.clause(found, actual)
     let pronoun = if dead.len() == 1 { "it" } else { "them" }
     let (code, message) = if missing.len() == 0 && dead.len() == 0 {
         (
             "uncanonical-effects",
-            "`{name}` spells its effects the long way: every effect under `{effect_rows.render(found, forest, actual)}` applies",
+            "`{name}` spells its effects the long way: every effect under `{effect_rows.render(found, actual)}` applies",
         )
     } else if missing.len() == 0 && dead.all(fn(id) { !carried.contains(id) }) {
         (
@@ -1613,12 +1603,7 @@ fn private_clause(
 
 /// Each implementation's ground set under its requirement's ceiling, reported at the
 /// implementation's name.
-fn ceilings(
-    p: Program,
-    forest: Forest,
-    analysis: Analysis,
-    diagnostics: inout List<List<Diagnostic>>,
-) {
+fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnostic>>) {
     for conformance in p.found.conformances {
         let contract = conformance.conformed ?? continue
         let contract_info = p.found.interfaces[contract]
@@ -1634,12 +1619,16 @@ fn ceilings(
             }
             let requirement = contract_info.requirements[index]
             let ceiling = requirement.signature.effects
-            let missing = effect_rows.outside(forest, ceiling, found.ground)
+            let missing = effect_rows.outside(
+                p.found.effect_forest,
+                ceiling,
+                found.ground,
+            )
             if missing.len() == 0 {
                 continue
             }
             let declared = p.found.fns[implementation]
-            let names = effect_rows.render(p.found, forest, missing)
+            let names = effect_rows.render(p.found, missing)
             let message = if ceiling.len() == 0 {
                 "`{declared.name}` uses {names}, and `{contract_info.name}.{requirement.name}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling"
             } else {
@@ -1659,7 +1648,6 @@ fn ceilings(
 /// Check settled callable values against the rows of the places they flow into.
 fn stored_values(
     p: Program,
-    forest: Forest,
     analysis: Analysis,
     diagnostics: inout List<List<Diagnostic>>,
 ) {
@@ -1694,7 +1682,7 @@ fn stored_values(
                 if reported.contains(value.index) {
                     continue
                 }
-                let issue = beyond_row(reading, found, forest, value, ceiling) ?? continue
+                let issue = beyond_row(reading, found, value, ceiling) ?? continue
                 emit(&diagnostics, p.found, body.module, issue)
                 reported.add(value.index)
             }
@@ -1705,7 +1693,6 @@ fn stored_values(
 fn beyond_row(
     r: Reading,
     w: Walk,
-    forest: Forest,
     value: NodeId,
     destination: List<Int>?,
 ) -> Diagnostic? {
@@ -1727,7 +1714,7 @@ fn beyond_row(
         let required = if ceiling.len() == 0 {
             "an authority-free function"
         } else {
-            "a function that uses at most {effect_rows.render(found, forest, ceiling)}"
+            "a function that uses at most {effect_rows.render(found, ceiling)}"
         }
         let message =
             "this function value's authority is not known, because it comes from {source}, so it cannot flow where {required} is required"
@@ -1735,7 +1722,7 @@ fn beyond_row(
     }
     if summary.forwarded.len() > 0 || summary.cleanup.len() > 0
         || (destination.is_none() && summary.ground.len() > 0) {
-        let used = effect_rows.render(found, forest, summary.ground)
+        let used = effect_rows.render(found, summary.ground)
         let message = if used == "" {
             "this function value forwards a parameter's effects, so it cannot be stored or returned: a bare `fn` parameter is capture-polymorphic, so write the authority it may have into the parameter's type, as `fn() uses io`"
         } else {
@@ -1748,7 +1735,7 @@ fn beyond_row(
             union(summary.ground, set_of(found.fns[index].signature.effects))
         _ => summary.ground
     }
-    let beyond = effect_rows.outside(forest, ceiling, ground)
+    let beyond = effect_rows.outside(found.effect_forest, ceiling, ground)
     if beyond.len() == 0 {
         if ceiling.len() == 0 {
             if let Some(refused) = summary.capture {
@@ -1757,11 +1744,11 @@ fn beyond_row(
         }
         return None
     }
-    let extra = effect_rows.render(found, forest, beyond)
+    let extra = effect_rows.render(found, beyond)
     let message = if ceiling.len() == 0 {
         "this function value uses {extra}, but the function type it flows into is authority-free: write `uses {extra}` into that type"
     } else {
-        let kept = effect_rows.render(found, forest, ceiling)
+        let kept = effect_rows.render(found, ceiling)
         "this function value uses {extra}, but the function type it flows into allows only {kept}: widen that type's row to include {extra}"
     }
     Some(report.error("escaping-effectful-fn", start, end, message))

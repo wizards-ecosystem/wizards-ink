@@ -1,0 +1,10 @@
+// run
+// rules: R-JOIN
+fn main() uses io {
+    scope {
+        var tasks: List<Task<Int>> = []
+        tasks.push(spawn 7)
+        print("count {tasks.len()}")
+        print("result {tasks[0].join()}")
+    }
+}

@@ -1,5 +1,4 @@
 import effect_rows
-import effect_rows.Forest
 import types
 import types.TypeId
 import world
@@ -41,9 +40,9 @@ fn effect_name(found: World, id: Int) -> (String, String) {
 }
 
 /// Namespace ceilings hold their own program's declared effects.
-pub fn authority(found: World, forest: Forest, ids: List<Int>) -> List<(String, String)> {
+pub fn authority(found: World, ids: List<Int>) -> List<(String, String)> {
     effect_rows
-        .concrete(found, forest, ids)
+        .concrete(found, ids)
         .map(fn(id) { effect_name(found, id) })
         .to_set()
         .to_list()
@@ -219,17 +218,13 @@ pub fn definition_shape(found: World, def: world.Def) -> Form {
     form("fields", fields.map(fn(part) { part.text }).join(""), keys(fields))
 }
 
-pub fn contract_form(found: World, forest: Forest, def: world.Interface) -> Form {
+pub fn contract_form(found: World, def: world.Interface) -> Form {
     let requirements = def
         .requirements
         .map(
             fn(requirement) {
                 let signature = function(found, requirement.signature)
-                let ceiling = effect_rows.canonical(
-                    found,
-                    forest,
-                    requirement.signature.effects,
-                )
+                let ceiling = effect_rows.canonical(found, requirement.signature.effects)
                 let effects = authority_form(
                     ceiling.map(fn(id) { effect_name(found, id) }).sorted(),
                 )

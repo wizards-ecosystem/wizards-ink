@@ -1168,21 +1168,38 @@ non-run cases and alternate schedules to other checks.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
-directory. The runner copies the executable alone into another empty directory and
-compares its output, failures and exit status with the FIFO VM. An object refusal
-fails this check. Cases that need a simulated host are reported separately and
-supply no standalone execution evidence.
+directory. Each executable starts with an empty environment in a fresh directory
+containing only the case's input files and directories. The VM receives the same
+argument vector, including the executable path exactly once. Output, failures and
+exit status must agree. An object refusal fails the check. Scripted processes and
+network peers still require simulation and are reported separately.
+
+The bootstrap also links each image B emits for the 130 LeetCode and 14 Are We
+Fast Yet programs. Every image must pass source-bound verification and agree with
+the stage 0 result, the native tier and the recorded answer. The standalone run
+uses the same input as the VM, including each LeetCode program's input file.
 
 #### Replaying from verified archives
 
+Collect the candidate on a connected Linux host with Git, Cargo and Python 3.12 or later.
+The collector archives the committed tree at `HEAD` and vendors the lockfile from that
+archive. Uncommitted changes stay out of the seed. It checks all four installers against
+the SHA-256 pins from the 2026-07-16 Rust distribution manifest. Review those pins
+independently of the archive server. Retain the source tree ID and the hash of
+`seed.json` separately from the files.
+
+```sh
+python3 scripts/seed_inputs.py --out ../inputs
+```
+
 `scripts/seed.py` prepares an isolated source, vendor directory and Rust installation,
-then runs the same bootstrap comparison with Cargo offline. It consumes a trusted JSON
-manifest; paths are relative to that manifest and each SHA-256 covers the complete archive:
+then runs the same bootstrap comparison with Cargo offline. The input manifest uses paths
+relative to itself. Each SHA-256 covers the complete archive.
 
 ```json
 {
   "kind": "wizzy-seed-inputs-v1",
-  "source": {"path": "source.tar.gz", "sha256": "<sha256>"},
+  "source": {"path": "source.tar", "sha256": "<sha256>"},
   "vendor": {"path": "vendor.tar.gz", "sha256": "<sha256>"},
   "rust": [
     {"path": "rustc.tar.xz", "sha256": "<sha256>"},
@@ -1196,10 +1213,10 @@ manifest; paths are relative to that manifest and each SHA-256 covers the comple
 The source archive has the checkout contents at its root, including `Cargo.lock`,
 `rust-toolchain.toml` and `scripts/`; the vendor archive has the `cargo vendor --locked --versioned-dirs`
 output at its root, including each crate's checksum file. Rust archives are the official
-component installers for the pinned host and musl target. Obtain and retain them and their
-SHA-256 values independently before disconnecting; the hashes in the manifest are trust
-inputs, not signatures checked by this script. From a checkout, with an independently
-retained successful bootstrap manifest:
+component installers for the pinned host and musl target. On a clean, disconnected
+host, check the manifest digest against the independently retained value before
+executing any installer. Use the manifest from a separate successful bootstrap as
+the reference for the comparison.
 
 ```sh
 python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json --out ../seed-replay
@@ -1211,9 +1228,11 @@ and invokes `verify.py bootstrap --against` using the installed Rust tools. The 
 runtime maps registry and versioned vendor source directories to the same virtual path;
 a reference made before that normalization needs to be rebuilt before comparison. A successful
 comparison prints `offline bootstrap replay` and the output directory. Cargo offline mode
-does not stop a build script from using the network: run in a network-isolated environment
-to demonstrate an offline build. The output is scratch replay material, not a frozen seed,
-and this procedure neither covers later bootstrap hops nor holds G-113 or G-114.
+alone leaves build scripts able to use the network. The opt-in pull request workflow
+runs replay in a new network namespace on another hosted runner. It retains the
+archives and both manifests for seven days. This exercises the first hop. Holding
+G-113 and G-114 also requires the reference host, permanent retention and the other
+checks in ADR-0225.
 
 For a size comparison, start with the instruction counts the runner prints for the
 two lowerings of the same compiler. A and B share the native backend. Differences in

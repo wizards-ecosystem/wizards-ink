@@ -109,11 +109,11 @@ fn callables(
                     )
             let receiver = interface_model.dispatch(found, found.fns[id].signature)
             let summary = snapshot.analysis.effects.functions[id]
-            let canonical = effect_rows.canonical(found, surface.forest, summary.ground)
+            let canonical = effect_rows.canonical(found, summary.ground)
             rows[(hash.module, hash.name, receiver)] = Callable(
                 sha256: hash.sha256,
                 resolved: targets[id] ?? [],
-                ground: interface_model.authority(found, surface.forest, summary.ground),
+                ground: interface_model.authority(found, summary.ground),
                 inferred: canonical.map(fn(authority) { found.effects[authority].path }),
                 unknown: summary.incomplete || summary.pending.is_some(),
                 forwards: summary.forwarded.len() > 0,

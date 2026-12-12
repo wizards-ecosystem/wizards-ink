@@ -1,7 +1,6 @@
 import std.json
 import diagnostics
 import effect_rows
-import effect_rows.Forest
 import effects.Summary
 import manifest
 import outline
@@ -74,13 +73,12 @@ pub struct Manifest {
 
 pub fn effects(snapshot: Snapshot) -> List<EffectRow> {
     let found = snapshot.analysis.program.world
-    let forest = effect_rows.forest(found)
     var keyed = List<((String, String, Int), Int)>()
     for index in 0..found.fns.len() {
         if program_function(snapshot, index) {
             let def = found.fns[index]
             let summary = snapshot.analysis.effects.functions[index]
-            let inferred = effect_rows.canonical(found, forest, summary.ground)
+            let inferred = effect_rows.canonical(found, summary.ground)
             keyed.push(
                 ((found.modules[def.module].name, def.name, inferred.len()), index),
             )
@@ -94,7 +92,7 @@ pub fn effects(snapshot: Snapshot) -> List<EffectRow> {
                 module: def.module,
                 name: def.name,
                 public: def.public,
-                callable: callable(found, forest, def),
+                callable: callable(found, def),
             )
         },
     )
@@ -117,7 +115,6 @@ fn effect_json(row: EffectRow) -> json.Value {
 
 pub fn capabilities(snapshot: Snapshot) -> Manifest {
     let found = snapshot.analysis.program.world
-    let forest = effect_rows.forest(found)
     let entry = snapshot.analysis.entry_unit + found.hosts
     var main = List<Declaration>()
     var public_api = List<Declaration>()
@@ -139,9 +136,9 @@ pub fn capabilities(snapshot: Snapshot) -> Manifest {
     let tests = (0..found.tests.len()).map(
         fn(index) { test_declaration(snapshot, index) },
     )
-    let (program, program_full) = category(found, forest, main, public_api, false)
-    let (package, package_full) = category(found, forest, public_api, public_api, false)
-    let (testing, tests_full) = category(found, forest, tests, tests, true)
+    let (program, program_full) = category(found, main, public_api, false)
+    let (package, package_full) = category(found, public_api, public_api, false)
+    let (testing, tests_full) = category(found, tests, tests, true)
     var roots = main
     roots.extend(public_api)
     roots.extend(tests)
@@ -217,8 +214,8 @@ fn program_function(snapshot: Snapshot, index: Int) -> Bool {
         || outline.generated_at(outlined, def.item).is_some()
 }
 
-pub fn function_facts(snapshot: Snapshot, forest: Forest, index: Int) -> Callable {
-    callable(snapshot.analysis.program.world, forest, function(snapshot, index))
+pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
+    callable(snapshot.analysis.program.world, function(snapshot, index))
 }
 
 fn function(snapshot: Snapshot, index: Int) -> Declaration {
@@ -285,9 +282,9 @@ pub fn is_fip(summary: Summary) -> Bool {
     !incomplete(summary) && summary.behavior & effect_rows.allocates == 0
 }
 
-fn callable(found: World, forest: Forest, def: Declaration) -> Callable {
+fn callable(found: World, def: Declaration) -> Callable {
     let summary = def.summary
-    let inferred = names(found, effect_rows.canonical(found, forest, summary.ground))
+    let inferred = names(found, effect_rows.canonical(found, summary.ground))
     let reserved = (def.declared ?? []).filter(fn(name) { !inferred.contains(name) })
     var behavior = List<String>()
     for bit in 0..effect_rows.behavior.len() {
@@ -366,7 +363,6 @@ pub fn callable_json(facts: Callable) -> List<json.Member> {
 
 fn category(
     found: World,
-    forest: Forest,
     declarations: List<Declaration>,
     candidates: List<Declaration>,
     testing: Bool,
@@ -393,19 +389,22 @@ fn category(
                 module: def.module,
                 name: def.name,
                 location: def.location,
-                callable: callable(found, forest, def),
+                callable: callable(found, def),
             )
         },
     )
-    let canonical = effect_rows.canonical(found, forest, ground.to_list())
+    let canonical = effect_rows.canonical(found, ground.to_list())
     let ordered = canonical.map(fn(id) { (found.effects[id].path, id) }).sorted()
     var inferred = List<Requirement>()
     for (name, id) in ordered {
-        let authority = requires_full(found, forest, id)
+        let authority = requires_full(found, id)
         full = full || authority
         var reached = Set<String>()
         for def in candidates {
-            if def.summary.ground.any(fn(used) { effect_rows.covers(forest, id, used) }) {
+            if def
+                .summary
+                .ground
+                .any(fn(used) { effect_rows.covers(found.effect_forest, id, used) }) {
                 reached.add(
                     if testing {
                         "test \"{def.name}\""
@@ -427,13 +426,13 @@ fn category(
     (Category(inferred, declarations: declared), full)
 }
 
-fn requires_full(found: World, forest: Forest, id: Int) -> Bool {
+fn requires_full(found: World, id: Int) -> Bool {
     var at = id
     while at >= 0 {
         if found.effects[at].full_authority {
             return true
         }
-        at = forest.parents[at]
+        at = found.effect_forest.parents[at]
     }
     false
 }

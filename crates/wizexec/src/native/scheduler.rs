@@ -260,8 +260,8 @@ impl Scheduler<'_> {
                     task.completion = Some(completion);
                     self.ready.enqueue(key.slot as usize);
                 }
-                if idle && !completed {
-                    self.signal();
+                if idle && !completed && self.signal() {
+                    continue;
                 }
             }
             if let Some(next) = self.ready.next(self.host.driver()) {
@@ -318,9 +318,9 @@ impl Scheduler<'_> {
             .expect("the stalled owner can run")
     }
 
-    fn signal(&mut self) {
+    fn signal(&mut self) -> bool {
         let Some(signal) = self.host.driver().signal() else {
-            return;
+            return false;
         };
         for task in self.tasks.iter_mut().flatten() {
             task.stalled = false;
@@ -349,6 +349,7 @@ impl Scheduler<'_> {
             self.global_exit = Some((TaskKey::ROOT, failure));
         }
         self.cancel(TaskKey::ROOT);
+        true
     }
 
     fn turn(&mut self, task: &mut Task) -> Result<Option<Outcome>, String> {
@@ -680,7 +681,7 @@ impl Scheduler<'_> {
             reply: None,
             host_wait: None,
             completion: None,
-            cancelling: false,
+            cancelling: self.global_exit.is_some(),
             stalled: false,
         });
         self.ready.enqueue(key.slot as usize);
@@ -1194,11 +1195,9 @@ impl Scheduler<'_> {
             if owner == TaskKey::ROOT {
                 primary.complete_termination(*failure);
             } else if failure.cause.is_cancellation() {
-                for cleanup in failure.suppressed {
-                    primary.suppress(cleanup);
-                }
+                self.global_suppressed.extend(failure.suppressed);
             } else {
-                primary.suppress(*failure);
+                self.global_suppressed.push(*failure);
             }
         }
         for cleanup in self.global_suppressed.drain(..) {

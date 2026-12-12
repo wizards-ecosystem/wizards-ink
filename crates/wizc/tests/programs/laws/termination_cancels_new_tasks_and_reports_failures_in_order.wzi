@@ -1,0 +1,64 @@
+// run
+// rules: R-TERMINATE, R-CANCEL
+resource Sibling {
+    name: String
+}
+
+fn close(sibling: Sibling) uses io {
+    match sibling {
+        Sibling(name: name) => print("closing {name}")
+    }
+    panic("sibling close failed")
+}
+
+resource Captured {
+    name: String
+}
+
+fn close(captured: Captured) uses io, proc {
+    match captured {
+        Captured(name: name) => print("closing {name}")
+    }
+    exit(9)
+}
+
+fn child(captured: Captured) uses io, proc {
+    print("child body runs with {captured.name}")
+}
+
+resource Root {
+    name: String
+}
+
+fn close(root: Root) uses io, proc {
+    match root {
+        Root(name: name) => print("closing {name}")
+    }
+    scope {
+        let captured = Captured(name: "capture")
+        let _ = spawn child(captured)
+    }
+    print("root close resumes")
+    panic("root close failed")
+}
+
+fn quit(ready: Channel<Int>) -> Int uses proc {
+    let _: Int? = ready.receive()
+    exit(2)
+}
+
+fn main() uses io, proc {
+    let ready: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    let root = Root(name: "root")
+    scope {
+        let _ = spawn {
+            let sibling = Sibling(name: "sibling")
+            ready.send(1)
+            let _: Int? = never.receive()
+            let _ = sibling
+        }
+        let _ = spawn quit(ready)
+    }
+    let _ = root
+}

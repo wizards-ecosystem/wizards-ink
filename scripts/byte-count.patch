@@ -1,0 +1,292 @@
+diff --git a/src/foreign.wzi b/src/foreign.wzi
+index eaa4dc7..d6a7edf 100644
+--- a/src/foreign.wzi
++++ b/src/foreign.wzi
+@@ -1388,7 +1388,7 @@ fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
+ pub fn integer(text: String, signed: Bool) -> Int? {
+     let negative = signed && text.starts_with("-")
+     let digits = if negative || text.starts_with("+") {
+-        text.byte_slice(1..text.byte_count())
++        text.slice(1..text.len())
+     } else {
+         text
+     }
+diff --git a/src/interface_model.wzi b/src/interface_model.wzi
+index 241d3d0..122a000 100644
+--- a/src/interface_model.wzi
++++ b/src/interface_model.wzi
+@@ -22,7 +22,7 @@ pub fn empty() -> Form {
+ }
+
+ fn encode(tag: String, fields: List<String>) -> String {
+-    let payload = fields.map(fn(part) { "{part.byte_count()}:{part}" }).join("")
++    let payload = fields.map(fn(part) { "{part.encode_utf8().len()}:{part}" }).join("")
+     "{tag}({payload})"
+ }
+
+diff --git a/src/layout.wzi b/src/layout.wzi
+index 4e73f3b..5454117 100644
+--- a/src/layout.wzi
++++ b/src/layout.wzi
+@@ -381,7 +381,7 @@ fn end_line(out: inout Output, indent: Int) {
+
+ /// The columns `text` takes: for ASCII with no carriage return, one a byte.
+ fn columns(text: String) -> Int {
+-    let bytes = text.byte_count()
++    let bytes = text.encode_utf8().len()
+     if bytes == text.len() && !text.contains("\r") { bytes } else { unicode.width(text) }
+ }
+
+diff --git a/src/loader.wzi b/src/loader.wzi
+index 4f845ac..7deac8f 100644
+--- a/src/loader.wzi
++++ b/src/loader.wzi
+@@ -415,7 +415,7 @@ fn unreadable_source(path: String, reason: String) -> LoadError {
+ }
+
+ fn stem(name: String) -> String {
+-    name.byte_slice(0..name.byte_count() - 4)
++    name.slice(0..name.len() - 4)
+ }
+
+ /// The packages a root's lock pins, checked as stage 0 checks a lock against the package file and
+@@ -1096,7 +1096,7 @@ fn sources(
+         if !file.path.starts_with("src/") {
+             continue
+         }
+-        let name = file.path.byte_slice(4..file.path.byte_count())
++        let name = file.path.slice(4..file.path.len())
+         if !name.ends_with(".wzi") || name.contains("/") {
+             continue
+         }
+diff --git a/src/lock.wzi b/src/lock.wzi
+index 9b1ddb1..38eeadc 100644
+--- a/src/lock.wzi
++++ b/src/lock.wzi
+@@ -211,9 +211,9 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
+     let version = try version_of(row)
+     let (written, source_at) = try manifest.required(row, "source")
+     let source = if written.starts_with("registry:") {
+-        Registry(written.byte_slice(9..written.byte_count()))
++        Registry(written.slice(9..written.len()))
+     } else if written.starts_with("path:") {
+-        Path(written.byte_slice(5..written.byte_count()))
++        Path(written.slice(5..written.len()))
+     } else {
+         return Err(manifest.invalid(row, source_at, "`{written}` is not a source"))
+     }
+diff --git a/src/lower_world.wzi b/src/lower_world.wzi
+index e7b3813..571334e 100644
+--- a/src/lower_world.wzi
++++ b/src/lower_world.wzi
+@@ -131,7 +131,7 @@ fn shown(module: Module, root: String?) -> String {
+     }
+     module
+         .path
+-        .byte_slice(prefix.byte_count()..module.path.byte_count())
++        .slice(prefix.len()..module.path.len())
+         .split("/")
+         .filter(fn(part) { part != "" && part != "." })
+         .join("/")
+diff --git a/src/lsp_wire.wzi b/src/lsp_wire.wzi
+index 31a5833..5d1582d 100644
+--- a/src/lsp_wire.wzi
++++ b/src/lsp_wire.wzi
+@@ -170,6 +170,6 @@ fn content_type(value: String) -> Result<(), String> {
+
+ pub fn write(value: json.Value) uses io {
+     let text = json.write(value)
+-    io.write("Content-Length: {text.byte_count()}\r\n\r\n{text}")
++    io.write("Content-Length: {text.encode_utf8().len()}\r\n\r\n{text}")
+     io.flush()
+ }
+diff --git a/src/manifest.wzi b/src/manifest.wzi
+index aec1910..b222cdd 100644
+--- a/src/manifest.wzi
++++ b/src/manifest.wzi
+@@ -239,7 +239,7 @@ pub fn read(
+     }
+     var built = List<Step>()
+     for section in steps {
+-        let step = section.name.byte_slice(6..section.name.byte_count())
++        let step = section.name.slice(6..section.name.len())
+         try check_identifier(path, step, section.at, "build step name")
+         built.push(try read_step(path, step, section, dependencies))
+     }
+@@ -705,7 +705,7 @@ fn is_encoded(text: String, count: Int) -> Bool {
+         return false
+     }
+     let bytes = text.encode_utf8()
+-    let from = prefix.byte_count()
++    let from = prefix.len()
+     let symbols = (count * 8 + 5) / 6
+     let padding = (3 - count % 3) % 3
+     if bytes.len() != from + symbols + padding {
+@@ -1029,7 +1029,7 @@ pub fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadEr
+
+ /// Why `path` is not a step's relative path of portable names.
+ pub fn path_problem(path: String, glob: Bool) -> String? {
+-    if path == "" || path.byte_count() > 512 {
++    if path == "" || path.encode_utf8().len() > 512 {
+         return Some("it is empty or longer than 512 bytes")
+     }
+     let parts = path.split("/")
+@@ -1151,7 +1151,7 @@ fn name_matches(pattern: String, name: String) -> Bool {
+     if !name.starts_with(first) {
+         return false
+     }
+-    var rest = name.byte_slice(first.byte_count()..name.byte_count())
++    var rest = name.slice(first.len()..name.len())
+     let last = parts.len() - 1
+     if last == 0 {
+         return rest == ""
+diff --git a/src/parser.wzi b/src/parser.wzi
+index e3dc208..1c65051 100644
+--- a/src/parser.wzi
++++ b/src/parser.wzi
+@@ -193,7 +193,8 @@ pub fn text_at(p: Parser, ahead: Int) -> String {
+ /// Whether the token `ahead` is spelled `word`, decided by length before any byte is compared.
+ pub fn spelled(p: Parser, ahead: Int, word: String) -> Bool {
+     let (start, end) = span_at(p, ahead)
+-    end - start == word.byte_count() && p.bytes[start..end] == word.encode_utf8()
++    let bytes = word.encode_utf8()
++    end - start == bytes.len() && p.bytes[start..end] == bytes
+ }
+
+ fn is_gap(kind: TokenKind) -> Bool {
+diff --git a/src/prefix_plan.wzi b/src/prefix_plan.wzi
+index 34da182..53c3be9 100644
+--- a/src/prefix_plan.wzi
++++ b/src/prefix_plan.wzi
+@@ -263,7 +263,7 @@ pub fn skeleton(
+                     found.fills[at] = Some("")
+                     removed = true
+                 }
+-                Arm(_) if issue.start + prefix_shape.catch_all.byte_count()
++                Arm(_) if issue.start + prefix_shape.catch_all.encode_utf8().len()
+                     == starts[at] => {
+                     found.fills[at] = None
+                     removed = true
+diff --git a/src/prefix_shape.wzi b/src/prefix_shape.wzi
+index 57dbcca..3b70722 100644
+--- a/src/prefix_shape.wzi
++++ b/src/prefix_shape.wzi
+@@ -156,7 +156,7 @@ struct Writer {
+
+ fn write(w: inout Writer, part: String) {
+     w.parts.push(part)
+-    w.offset += part.byte_count()
++    w.offset += part.encode_utf8().len()
+ }
+
+ fn fill(w: inout Writer) {
+diff --git a/src/query_explanations.wzi b/src/query_explanations.wzi
+index 19c55e9..4ecfd9e 100644
+--- a/src/query_explanations.wzi
++++ b/src/query_explanations.wzi
+@@ -22,7 +22,7 @@ fn read(text: String) -> Result<Map<String, String>, String> {
+     if !text.starts_with("# ") || !text.ends_with("\n") {
+         return Err("{filename}: expected a heading and a final newline")
+     }
+-    let sections = text.byte_slice(2..text.byte_count() - 1).split("\n\n# ")
++    let sections = text.slice(2..text.len() - 1).split("\n\n# ")
+     var found = Map<String, String>()
+     for section in sections {
+         let parts = section.split("\n\n")
+diff --git a/src/query_service.wzi b/src/query_service.wzi
+index 8df45d3..647a074 100644
+--- a/src/query_service.wzi
++++ b/src/query_service.wzi
+@@ -690,7 +690,8 @@ fn admit(programs: List<Program>, buffers: Map<String, String>) -> Result<(), St
+ fn source_bytes(snapshot: Snapshot) -> Int {
+     var bytes = 0
+     for module in snapshot.modules {
+-        bytes += module.path.byte_count() + module.outlined.text.byte_count()
++        bytes +=
++            module.path.encode_utf8().len() + module.outlined.text.encode_utf8().len()
+     }
+     bytes
+ }
+@@ -698,7 +699,7 @@ fn source_bytes(snapshot: Snapshot) -> Int {
+ fn buffer_bytes(buffers: Map<String, String>) -> Int {
+     var bytes = 0
+     for (path, text) in buffers {
+-        bytes += path.byte_count() + text.byte_count()
++        bytes += path.encode_utf8().len() + text.encode_utf8().len()
+     }
+     bytes
+ }
+diff --git a/src/toml.wzi b/src/toml.wzi
+index c6b5daa..e49f2b0 100644
+--- a/src/toml.wzi
++++ b/src/toml.wzi
+@@ -346,9 +346,10 @@ fn literal(c: inout Cursor) -> Result<String, Failure> {
+         }
+         c.at += width(c.bytes[c.at])
+     }
++    let size = c.at - from
+     let found = c.text.byte_slice(from..c.at)
+     c.at += 1
+-    if found.byte_count() > max_string_bytes {
++    if size > max_string_bytes {
+         return Err(Failure(at: at, why: "a string is at most {max_string_bytes} bytes"))
+     }
+     Ok(found)
+@@ -375,7 +376,7 @@ fn string(c: inout Cursor) -> Result<String, Failure> {
+             parts.push(c.text.byte_slice(run..c.at))
+             c.at += 1
+             let decoded = try escape(&c)
+-            size += decoded.byte_count()
++            size += decoded.encode_utf8().len()
+             parts.push(decoded)
+             run = c.at
+         } else if control_at(c) {
+diff --git a/src/tool_sarif.wzi b/src/tool_sarif.wzi
+index 8f65877..6f094d2 100644
+--- a/src/tool_sarif.wzi
++++ b/src/tool_sarif.wzi
+@@ -293,10 +293,10 @@ fn file_uri(path: String) -> String {
+     let extended = "\\\\?\\"
+     let unc = "{extended}UNC\\"
+     let (source, prefix) = if path.starts_with(unc) {
+-        (path.byte_slice(unc.byte_count()..path.byte_count()), "file:////")
++        (path.slice(unc.len()..path.len()), "file:////")
+     } else {
+         let source = if path.starts_with(extended) {
+-            path.byte_slice(extended.byte_count()..path.byte_count())
++            path.slice(extended.len()..path.len())
+         } else {
+             path
+         }
+diff --git a/src/tool_transition.wzi b/src/tool_transition.wzi
+index 94d5aa8..12a170d 100644
+--- a/src/tool_transition.wzi
++++ b/src/tool_transition.wzi
+@@ -144,12 +144,12 @@ fn render(found: Comparison) -> String {
+         "Authority transition for {sources.file} at base revision {sources.revision} (candidate not published)",
+         "Assessment: {found.overall}; public authority-bound compatibility: {found.public_compatibility}",
+         "Inferred authority exercise: {exercise}; effective authority bound: {ceiling}",
+-        "Entry: {sources.entry}; declaration byte offsets: {sources.before_offset} -> {sources.after_offset}; replacement: {sources.replacement.byte_count()} bytes",
++        "Entry: {sources.entry}; declaration byte offsets: {sources.before_offset} -> {sources.after_offset}; replacement: {sources.replacement.encode_utf8().len()} bytes",
+         "Profile: unavailable",
+     ]
+     for row in sources.context {
+         lines.push(
+-            "  Context {row.module}: {row.file}; revision {row.revision}; {row.text.byte_count()} bytes",
++            "  Context {row.module}: {row.file}; revision {row.revision}; {row.text.encode_utf8().len()} bytes",
+         )
+     }
+     if let Some(reason) = found.reason {
+diff --git a/src/wirm.wzi b/src/wirm.wzi
+index 8ba4f74..70cde31 100644
+--- a/src/wirm.wzi
++++ b/src/wirm.wzi
+@@ -1932,7 +1932,7 @@ pub fn dump(program: Program) -> List<String> {
+     lines.push("domains {program.domains}")
+     lines.push("conformance slots {program.conformance_slots}")
+     for location in program.locations {
+-        lines.push("location {location.path} {location.source.byte_count()} bytes")
++        lines.push("location {location.path} {location.source.encode_utf8().len()} bytes")
+     }
+     for site in program.components {
+         lines.push("component {site.module} {site.item} {site.declaration}")

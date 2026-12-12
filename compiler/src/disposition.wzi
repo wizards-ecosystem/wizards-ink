@@ -65,7 +65,7 @@ pub fn annotate(program: inout wirm.Program, b: inout Body) {
             }
         }
         if binding.at >= 0 {
-            var acquisitions = bound_at[binding.at] ?? []
+            var acquisitions = bound_at.remove(binding.at) ?? []
             acquisitions.push(binding)
             bound_at[binding.at] = acquisitions
         }

@@ -129,14 +129,16 @@ polls a night.
 ### Compiler migration rehearsal
 
 The `rehearsal-level` CI job checks the compatibility fixtures. To exercise the synthetic
-transition on the compiler package, review each `byte_count()` call at level `2026` and
-save the decisions as a Git patch with paths relative to `compiler/`. Run from the checkout
-with that patch and a fresh evidence directory outside the checkout.
+transition on the compiler package, use the reviewed [byte-count decisions](scripts/byte-count.patch).
+When a call changes, check whether it measures a byte length or indexes a string.
+Wire lengths, byte spans and storage limits use UTF-8 bytes. Slices that remove
+known text can use character positions at both ends. Keep patch paths relative to
+`compiler/` and use a fresh evidence directory outside the checkout.
 
 ```sh
 cargo build --locked --release -p wzi --features rehearsal-level
 python3 scripts/rehearse_migration.py --wzi target/release/wzi \
-  --resolutions ../byte-count.diff --out ../compiler-migration
+  --resolutions scripts/byte-count.patch --out ../compiler-migration
 ```
 
 The runner checks a disposable copy, verifies that the original migration refusal preserves

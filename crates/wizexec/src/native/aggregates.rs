@@ -117,8 +117,7 @@ impl NativeObject {
             | Self::Block(_)
             | Self::Cell(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => {}
+            | Self::ScalarTask(_) => {}
         }
     }
 }

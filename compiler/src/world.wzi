@@ -174,6 +174,12 @@ pub struct Effect {
     full_authority: Bool
 }
 
+/// The nominal effect tree, indexed by effect id. A root has no parent (-1).
+pub struct EffectForest {
+    parents: List<Int>
+    children: List<List<Int>>
+}
+
 /// What one module's names mean in signatures: its types and interfaces, its own and imported,
 /// the modules its imports bind, and the aliases of imports that failed, which stay quiet.
 pub struct Scope {
@@ -221,6 +227,7 @@ pub struct World {
     interfaces: List<Interface>
     conformances: List<Conformance>
     effects: List<Effect>
+    effect_forest: EffectForest
     /// Each effect by its path and its owner.
     effect_ids: Map<(String, Int), Int>
     modules: List<Scope>
@@ -400,6 +407,7 @@ pub fn new() -> World {
         interfaces: [],
         conformances: [],
         effects: [],
+        effect_forest: EffectForest(parents: [], children: []),
         effect_ids: Map<(String, Int), Int>(),
         modules: [scope_named("std")],
         labels: types.Names(defs: [], params: [], effects: []),
@@ -554,6 +562,11 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
                     )
                 world.effect_ids[(partial, owner)] = id
                 world.labels.effects.push(partial)
+                world.effect_forest.parents.push(found)
+                world.effect_forest.children.push([])
+                if found >= 0 {
+                    world.effect_forest.children[found].push(id)
+                }
                 id
             }
         }

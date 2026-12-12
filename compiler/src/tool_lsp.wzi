@@ -1,5 +1,5 @@
 import std.json
-import diagnostics
+import diagnostics.Located
 import lsp_actions
 import lsp_paths
 import lsp_wire
@@ -343,10 +343,13 @@ fn update(
             if current.is_some() {
                 return Err("document `{uri}` is already open")
             }
-            let version = try version(document)
             let text =
                 tool_json.text(document, "text")
                     ?? return Err("textDocument.text is required")
+            if tool_json.text(document, "languageId").is_none() {
+                return Err("didOpen needs textDocument.languageId")
+            }
+            let version = try version(document)
             try query_service.change(caps, &server.service, path, Some(text), true)
             server.documents[key] = Document(uri, version)
         }
@@ -389,6 +392,18 @@ fn update(
         "textDocument/didSave" => {
             if current.is_none() {
                 return Err("document `{uri}` is not open")
+            }
+            match tool_json.get(params, "text") {
+                None => {}
+                Some(json.Value.Text(text)) =>
+                    try query_service.change(
+                        caps,
+                        &server.service,
+                        path,
+                        Some(text),
+                        false,
+                    )
+                _ => return Err("didSave text must be a string")
             }
         }
         _ => return Err("unsupported document notification")
@@ -783,6 +798,13 @@ fn definition_source(service: Service, file: String, start: Int, end: Int) -> Lo
 }
 
 fn publish(server: inout Server) uses env, io {
+    var reported = Map<String, List<json.Value>>()
+    for entry in query_service.workspace_diagnostics(server.service) {
+        let key = tool_paths.absolute(entry.source.name)
+        var issues = reported.remove(key) ?? []
+        issues.push(lsp_diagnostic(entry))
+        reported[key] = issues
+    }
     var current = Map<String, String>()
     for program in server.service.programs {
         let snapshot = program.snapshot
@@ -798,36 +820,11 @@ fn publish(server: inout Server) uses env, io {
                 None => lsp_paths.uri(source.name)
             }
             current[key] = uri
-            let issues = diagnostics
-                .ordered(snapshot.analysis.issues[index])
-                .map(
-                    fn(issue) {
-                        let location = Location(
-                            source,
-                            start: issue.start,
-                            end: issue.end,
-                        )
-                        tool_json.object(
-                            [
-                                tool_json.member(
-                                    "range",
-                                    tool_locations.range(location, Units.Utf16),
-                                ),
-                                tool_json.member(
-                                    "severity",
-                                    tool_json.number(if issue.warning { 2 } else { 1 }),
-                                ),
-                                tool_json.member("code", json.Value.Text(issue.code)),
-                                tool_json.member("source", json.Value.Text("wizzy")),
-                                tool_json.member(
-                                    "message",
-                                    json.Value.Text(issue.message),
-                                ),
-                            ],
-                        )
-                    },
-                )
-            publish_one(uri, document.map(fn(document) { document.version }), issues)
+            publish_one(
+                uri,
+                document.map(fn(document) { document.version }),
+                reported[key] ?? [],
+            )
         }
     }
     for (key, previous) in server.published {
@@ -836,6 +833,23 @@ fn publish(server: inout Server) uses env, io {
         }
     }
     server.published = current
+}
+
+fn lsp_diagnostic(entry: Located) -> json.Value {
+    let issue = entry.issue
+    let location = Location(source: entry.source, start: issue.start, end: issue.end)
+    tool_json.object(
+        [
+            tool_json.member("range", tool_locations.range(location, Units.Utf16)),
+            tool_json.member(
+                "severity",
+                tool_json.number(if issue.warning { 2 } else { 1 }),
+            ),
+            tool_json.member("code", json.Value.Text(issue.code)),
+            tool_json.member("source", json.Value.Text("wizzy")),
+            tool_json.member("message", json.Value.Text(issue.message)),
+        ],
+    )
 }
 
 fn publish_one(uri: String, version: Int?, issues: List<json.Value>) uses io {

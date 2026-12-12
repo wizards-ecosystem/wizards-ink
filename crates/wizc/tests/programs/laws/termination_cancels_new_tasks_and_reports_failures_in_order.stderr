@@ -1,0 +1,7 @@
+suppressed panic: sibling close failed
+  --> termination_cancels_new_tasks_and_reports_failures_in_order.wzi:11:5
+suppressed exit(9)
+  --> termination_cancels_new_tasks_and_reports_failures_in_order.wzi:22:5
+suppressed panic: root close failed
+  --> termination_cancels_new_tasks_and_reports_failures_in_order.wzi:42:5
+

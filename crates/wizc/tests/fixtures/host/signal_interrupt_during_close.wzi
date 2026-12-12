@@ -1,0 +1,27 @@
+// linux: defined
+// windows: defined
+// macos: defined
+// world: {"signals":[[100,"interrupt"]]}
+// signal: interrupt
+// exit: 130
+// fails: suppressed exit(9)
+
+import std.time
+
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io, proc, time {
+    match ledger {
+        Ledger(name: name) => print(name)
+    }
+    time.sleep_ms(1000)
+    print("close resumes")
+    exit(9)
+}
+
+fn main() uses io, proc, time {
+    let _ = Ledger(name: "waiting")
+    print("after close")
+}

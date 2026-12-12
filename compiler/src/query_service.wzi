@@ -21,6 +21,7 @@ import query_symbols
 import query_transition
 import query_prefix
 import query_members
+import report.Diagnostic
 import query_rename
 import tool_json
 import tool_sarif
@@ -80,11 +81,15 @@ pub fn call(
             if service.programs.len() == 0 {
                 return Err("no program is open: call `open` first")
             }
-            var found = List<json.Value>()
-            for program in service.programs {
-                found.extend(query_facts.issues(program.snapshot))
-            }
-            Ok(json.Value.Array(found))
+            Ok(
+                json
+                    .Value
+                    .Array(
+                        workspace_diagnostics(service).map(
+                            fn(row) { diagnostics.structured(row.source, row.issue) },
+                        ),
+                    ),
+            )
         }
         Question.Holes => {
             if service.programs.len() == 0 {
@@ -579,7 +584,8 @@ pub fn change(
         let _ = next.buffers.remove(key)
     }
     var programs = List<Program>()
-    var covered = false
+    var anchored = false
+    var covering: Snapshot? = None
     for program in next.programs {
         let touches =
             module_index(program.snapshot, file).is_some()
@@ -599,21 +605,58 @@ pub fn change(
         )
         let advanced = revisions(program.snapshot, snapshot)
         let next_snapshot = Snapshot(..snapshot, revisions: advanced)
-        covered = covered || module_index(snapshot, file).is_some()
+        if module_index(snapshot, file).is_some() {
+            if covering.is_none() {
+                covering = Some(next_snapshot)
+            }
+            let project = match program.target {
+                Target.Project(_) => true
+                _ => false
+            }
+            anchored = anchored || project || anchoring(program.target, file)
+        }
         programs.push(Program(target: program.target, snapshot: next_snapshot))
     }
-    next.programs = programs
-    if add && !covered && source.is_some() {
+    if add && !anchored && source.is_some() {
         let target = if tool_paths.virtual(file) {
             Target.Virtual(file)
         } else {
             Target.File(file)
         }
-        let _ = try open(caps, &next, target)
+        // An importing loose program does not own the lifetime of this editor tab.
+        let snapshot = try query_inputs.opened(caps, next.input, target, next.buffers)
+        let stamps =
+            covering.map(fn(previous) { revisions(previous, snapshot) })
+                ?? snapshot.revisions
+        programs.push(Program(target, snapshot: Snapshot(..snapshot, revisions: stamps)))
     }
+    next.programs = programs
     try admit(next.programs, next.buffers)
     service = next
     Ok(())
+}
+
+pub fn workspace_diagnostics(service: Service) -> List<diagnostics.Located> uses env {
+    var seen = Set<(String, (Int, Int), (Int, Int), Diagnostic)>()
+    var found = List<diagnostics.Located>()
+    for program in service.programs {
+        let snapshot = program.snapshot
+        for row in diagnostics.located(
+            snapshot.units,
+            snapshot.analysis.issues,
+            snapshot.count,
+        ) {
+            let key = tool_paths.absolute(row.source.name)
+            let start = diagnostics.scalar_position(row.source, row.issue.start)
+            let end = diagnostics.scalar_position(row.source, row.issue.end)
+            let identity = (key, start, end, row.issue)
+            if !seen.contains(identity) {
+                seen.add(identity)
+                found.push(row)
+            }
+        }
+    }
+    found
 }
 
 fn revisions(previous: Snapshot, candidate: Snapshot) -> List<Int> uses env {

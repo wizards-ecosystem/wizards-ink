@@ -11,7 +11,7 @@ use wizir::ids::EnumId;
 
 use super::aggregates::NativeIntMap;
 use super::state::NativeView;
-use super::tasks::{NativeScalarClosure, NativeScalarTask, NativeTaskList};
+use super::tasks::{NativeScalarClosure, NativeScalarTask};
 use super::{
     NativeValue, SLOT_BLOCK_OBJECT, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_OBJECT, SLOT_OBJECT,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_OBJECT,
@@ -33,7 +33,6 @@ pub enum NativeObject {
     Block(Block),
     ScalarClosure(NativeScalarClosure),
     ScalarTask(NativeScalarTask),
-    TaskList(NativeTaskList),
 }
 
 impl NativeObject {
@@ -85,8 +84,7 @@ impl NativeObject {
             | Self::Cell(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => NativeView::default(),
+            | Self::ScalarTask(_) => NativeView::default(),
         }
     }
 
@@ -100,7 +98,6 @@ impl NativeObject {
             Self::Block(block) => GuestValue::of_block(block),
             Self::ScalarClosure(value) => value.into_value(),
             Self::ScalarTask(value) => value.into_value(),
-            Self::TaskList(value) => GuestValue::List(value.into_list()),
         }
     }
 
@@ -132,8 +129,7 @@ impl NativeObject {
             | Self::IntList(_)
             | Self::IntMap(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => None,
+            | Self::ScalarTask(_) => None,
         }
     }
 
@@ -154,8 +150,7 @@ impl NativeObject {
             | Self::IntMap(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => None,
+            | Self::ScalarTask(_) => None,
         }
     }
 
@@ -167,8 +162,7 @@ impl NativeObject {
             | Self::IntList(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => None,
+            | Self::ScalarTask(_) => None,
         }
     }
 
@@ -180,18 +174,15 @@ impl NativeObject {
             | Self::IntList(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => None,
+            | Self::ScalarTask(_) => None,
         }
     }
 
     pub(super) fn slot_tag(&self) -> i64 {
         match self {
-            Self::Guest(_)
-            | Self::Cell(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => SLOT_OBJECT,
+            Self::Guest(_) | Self::Cell(_) | Self::ScalarClosure(_) | Self::ScalarTask(_) => {
+                SLOT_OBJECT
+            }
             Self::Block(_) => SLOT_BLOCK_OBJECT,
             Self::IntMap(map) if map.is_unique() => SLOT_INT_MAP_OBJECT,
             Self::IntMap(_) => SLOT_SHARED_INT_MAP_OBJECT,

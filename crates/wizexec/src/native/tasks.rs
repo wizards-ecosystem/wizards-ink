@@ -1,9 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::interp::value::{
-    Capture, ClosureValue, Heap, NativeIntList, TaskKey, TaskResult, Value as GuestValue, WzList,
-};
+use crate::interp::value::{Capture, ClosureValue, Heap, TaskKey, TaskResult, Value as GuestValue};
 use wizir::code::{BodyId, Reg, ScalarType};
 use wizir::ids::ClosureId;
 use wizir::ids::ModuleId;
@@ -218,48 +216,4 @@ pub enum NativeTaskStatus {
     Done(NativeValue),
     Cancelled,
     Exited,
-}
-
-#[derive(Clone, Debug)]
-pub struct NativeTaskList {
-    storage: WzList,
-    tasks: Rc<Vec<NativeScalarTask>>,
-}
-
-impl NativeTaskList {
-    pub(super) fn from_empty(list: NativeIntList) -> Option<Self> {
-        (list.values().is_empty() && list.is_unique()).then(|| Self {
-            storage: list.into_list(),
-            tasks: Rc::new(Vec::new()),
-        })
-    }
-
-    pub(super) fn push(&mut self, task: NativeScalarTask) {
-        if Rc::get_mut(&mut self.tasks).is_none() {
-            self.storage = WzList::new(Vec::new());
-            crate::interp::heap::record_cow_clone(self.tasks.len());
-        }
-        Rc::make_mut(&mut self.tasks).push(task);
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.tasks.len()
-    }
-
-    pub(super) fn get(&self, index: usize) -> Option<NativeScalarTask> {
-        self.tasks.get(index).cloned()
-    }
-
-    pub(super) fn into_list(mut self) -> WzList {
-        if !self.storage.is_unique() {
-            crate::interp::heap::record_cow_clone(self.tasks.len());
-            return WzList::from_values(
-                self.tasks.iter().cloned().map(NativeScalarTask::into_value),
-            );
-        }
-        for task in self.tasks.iter().cloned() {
-            self.storage.push(task.into_value());
-        }
-        self.storage
-    }
 }

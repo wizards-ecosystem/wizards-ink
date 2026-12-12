@@ -1,6 +1,5 @@
 import crossing
 import diagnostics
-import effect_rows
 import effects.Summary
 import query_inputs.Snapshot
 import tree.NodeId
@@ -109,7 +108,7 @@ fn same_world(left: World, right: World) -> Bool {
         && left.modules.map(scope_shape) == right.modules.map(scope_shape)
         && left.effects.map(fn(held) { world.Effect(..held, path: "") })
             == right.effects.map(fn(held) { world.Effect(..held, path: "") })
-        && effect_rows.forest(left) == effect_rows.forest(right)
+        && left.effect_forest == right.effect_forest
 }
 
 fn definition(def: world.Def) -> world.Def {

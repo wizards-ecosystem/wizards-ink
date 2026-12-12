@@ -122,7 +122,6 @@ pub fn owned(found: World) -> Result<Owned, String> {
 /// is in.
 struct Checker {
     world: World
-    effect_forest: effect_rows.Forest
     owned: Owned
     catalog: Catalog
     module: Int
@@ -342,7 +341,6 @@ fn checker(
     let returns = world.types.unit()
     Checker(
         world,
-        effect_forest: effect_rows.forest(found),
         owned,
         catalog,
         module,
@@ -601,11 +599,11 @@ fn check_nested_rows(c: inout Checker) {
             } else {
                 (expected, written)
             }
-            let extra = effect_rows.outside(c.effect_forest, larger, smaller)
+            let extra = effect_rows.outside(c.world.effect_forest, larger, smaller)
             if extra.len() == 0 {
                 continue
             }
-            let names = effect_rows.render(c.world, c.effect_forest, extra)
+            let names = effect_rows.render(c.world, extra)
             let message = if nested.widens {
                 "a function this value returns may exercise {names}, which the expected type's result does not allow: a result's row may only be smaller than the one expected"
             } else {
@@ -2387,9 +2385,7 @@ fn meet(
             if here != earlier {
                 var effects = here
                 effects.extend(earlier)
-                let row = Row.Uses(
-                    effect_rows.canonical(c.world, c.effect_forest, effects),
-                )
+                let row = Row.Uses(effect_rows.canonical(c.world, effects))
                 let branch = c.world.types.intern(Callable(params, result, row))
                 let common = c.world.types.intern(Callable(parts, returned, row))
                 expect(&c, node, branch, common, what)

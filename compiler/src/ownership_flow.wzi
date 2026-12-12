@@ -44,7 +44,7 @@ pub fn borrowed_values(b: Body) -> Map<Int, List<Root>> {
             source.place.path.index == 0 && (name == "Assign" || source.mode == Moved)
         if let Local(src) = source.place.root {
             if whole {
-                var into = transfers[src.index] ?? []
+                var into = transfers.remove(src.index) ?? []
                 into.push(dst)
                 transfers[src.index] = into
             }

@@ -1,8 +1,6 @@
 import std.json
 import def_hash
 import def_hash.DefinitionHash
-import effect_rows
-import effect_rows.Forest
 import interface_model
 import interface_model.Bound
 import interface_model.Form
@@ -36,7 +34,6 @@ pub struct Surface {
     items: List<Item>
     hashes: List<DefinitionHash>
     functions: Map<(Int, Int), Int>
-    forest: Forest
 }
 
 pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
@@ -55,7 +52,6 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
         return Err("not-yet {what}")
     }
     let found = snapshot.analysis.program.world
-    let forest = effect_rows.forest(found)
     var functions = Map<(Int, Int), Int>()
     for id in 0..found.fns.len() {
         let def = found.fns[id]
@@ -67,7 +63,7 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
         constants[(def.module, def.name)] = id
     }
     let hashes = try def_hash.collect(snapshot)
-    let surface = Surface(items: [], hashes, functions, forest)
+    let surface = Surface(items: [], hashes, functions)
     var rows = List<Item>()
     for hash in hashes {
         if let Some(item) = try exported(snapshot, surface, constants, hash) {
@@ -145,7 +141,6 @@ fn exported(
                     )
                     let ceiling = interface_signatures.ceiling_names(
                         found,
-                        surface.forest,
                         def.signature.effects,
                     )
                     let summary = snapshot.analysis.effects.functions[id]
@@ -178,7 +173,6 @@ fn exported(
                                 authority: Some(
                                     interface_model.authority(
                                         found,
-                                        surface.forest,
                                         def.signature.effects,
                                     ),
                                 ),
@@ -207,7 +201,6 @@ fn exported(
                     let def = found.interfaces[id]
                     let signature = interface_signatures.interface_signature(
                         found,
-                        surface.forest,
                         source.syntax,
                         def,
                     )
@@ -216,11 +209,7 @@ fn exported(
                             Item(
                                 ..item,
                                 signature,
-                                body: interface_model.contract_form(
-                                    found,
-                                    surface.forest,
-                                    def,
-                                ),
+                                body: interface_model.contract_form(found, def),
                                 bounds: interface_model.bounds(found, def.generics),
                             ),
                         ),

@@ -13,7 +13,7 @@ use wizir::ids::EnumId;
 use super::aggregates::NativeIntMap;
 use super::objects::{NativeObject, NativeOwned};
 use super::state::{NativeState, is_block_tag};
-use super::tasks::{NativeScalarClosure, NativeTaskList, NativeTaskStatus};
+use super::tasks::{NativeScalarClosure, NativeTaskStatus};
 use super::{
     HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
     SLOT_KIND_MASK, SLOT_OPAQUE, SLOT_UNINIT, ScalarType, block_loan_origin,
@@ -822,7 +822,6 @@ pub unsafe extern "C" fn wizzy_native_iter_len(state: *mut NativeState, dst: u32
             Some(NativeObject::Guest(value)) if iterable_guest(value) => Some(iter_len(value)),
             Some(NativeObject::IntMap(map)) => Some(map.entries().len()),
             Some(NativeObject::IntList(list)) => Some(list.values().len()),
-            Some(NativeObject::TaskList(list)) => Some(list.len()),
             _ => None,
         }
     };
@@ -861,9 +860,7 @@ pub unsafe extern "C" fn wizzy_native_iter_advance(
         };
         match state.objects[handle].as_ref() {
             Some(NativeObject::Guest(value)) if iterable_guest(value) => iter_advance(value, index),
-            Some(
-                NativeObject::IntMap(_) | NativeObject::IntList(_) | NativeObject::TaskList(_),
-            ) => index,
+            Some(NativeObject::IntMap(_) | NativeObject::IntList(_)) => index,
             _ => return HELPER_FALLBACK,
         }
     };
@@ -932,7 +929,6 @@ pub unsafe extern "C" fn wizzy_native_iter_element(
             .get(index)
             .copied()
             .map(|value| NativeObject::Guest(GuestValue::Int(value))),
-        Some(NativeObject::TaskList(list)) => list.get(index).map(NativeObject::ScalarTask),
         _ => None,
     };
     let Some(value) = value else {
@@ -993,31 +989,29 @@ fn push_list_element(
     if !state.sync_object(handle) {
         return HELPER_FALLBACK;
     }
-    let compact_task = state.owned(value)
-        && state.object_handle(value).is_some_and(|handle| {
-            matches!(
-                state.objects[handle].as_ref(),
-                Some(NativeObject::ScalarTask(_))
-            )
-        });
-    let list_object = state.objects[handle].as_ref();
-    let takes_compact_task = match list_object {
-        Some(NativeObject::IntList(items)) => items.values().is_empty() && items.is_unique(),
-        Some(NativeObject::TaskList(_)) => true,
-        _ => false,
-    };
-    if compact_task && takes_compact_task {
-        return push_compact_task(state, dst, list, value, writeback);
-    }
-    let takes_guest_value = match list_object {
+    let takes_guest_value = match state.objects[handle].as_ref() {
         Some(NativeObject::IntList(items)) => items.values().is_empty(),
-        Some(NativeObject::TaskList(_) | NativeObject::Guest(GuestValue::List(_))) => true,
+        Some(NativeObject::Guest(GuestValue::List(_))) => true,
         _ => false,
     };
     if !takes_guest_value {
         return HELPER_FALLBACK;
     }
-    push_guest_value(state, dst, list, value, writeback)
+    let Some(value) = state.take_value(value) else {
+        return HELPER_FALLBACK;
+    };
+    let list = state
+        .take_native_object(list)
+        .expect("validated native list");
+    let mut list = match list {
+        NativeObject::IntList(list) => list.into_list(),
+        NativeObject::Guest(GuestValue::List(list)) => list,
+        _ => unreachable!("validated native list"),
+    };
+    list.push(value);
+    state.write_guest(writeback, GuestValue::List(list));
+    state.write(dst, NativeValue::Unit);
+    HELPER_SUCCESS
 }
 
 /// The synced handle of `src` and the index in `index`, when all three registers are in range.
@@ -1056,55 +1050,4 @@ fn elided_source_handle(state: &NativeState, dst: u32, src: u32) -> Option<usize
         return None;
     }
     state.object_handle(src)
-}
-
-fn push_compact_task(
-    state: &mut NativeState,
-    dst: u32,
-    list: u32,
-    value: u32,
-    writeback: u32,
-) -> i32 {
-    let Some(NativeObject::ScalarTask(task)) = state.take_native_object(value) else {
-        unreachable!("validated compact task")
-    };
-    let Some(list) = state.take_native_object(list) else {
-        return HELPER_FALLBACK;
-    };
-    let mut list = match list {
-        NativeObject::IntList(list) => {
-            NativeTaskList::from_empty(list).expect("validated empty list")
-        }
-        NativeObject::TaskList(list) => list,
-        _ => unreachable!("validated compact task list"),
-    };
-    list.push(task);
-    state.write_object(writeback, NativeObject::TaskList(list));
-    state.write(dst, NativeValue::Unit);
-    HELPER_SUCCESS
-}
-
-fn push_guest_value(
-    state: &mut NativeState,
-    dst: u32,
-    list: u32,
-    value: u32,
-    writeback: u32,
-) -> i32 {
-    let Some(value) = state.take_value(value) else {
-        return HELPER_FALLBACK;
-    };
-    let list = state
-        .take_native_object(list)
-        .expect("validated native list");
-    let mut list = match list {
-        NativeObject::IntList(list) => list.into_list(),
-        NativeObject::Guest(GuestValue::List(list)) => list,
-        NativeObject::TaskList(list) => list.into_list(),
-        _ => unreachable!("validated native list"),
-    };
-    list.push(value);
-    state.write_guest(writeback, GuestValue::List(list));
-    state.write(dst, NativeValue::Unit);
-    HELPER_SUCCESS
 }

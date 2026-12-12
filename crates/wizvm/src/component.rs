@@ -405,7 +405,7 @@ impl Vm<'_> {
                 panic
             }
             Driven::Interrupted => {
-                self.take_signal();
+                self.take_signal(site);
                 self.cancellation(site)
             }
             Driven::Trapped { code, message } => self.component_failure(

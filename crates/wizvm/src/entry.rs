@@ -361,7 +361,6 @@ impl<'program> Vm<'program> {
             root_failure: None,
             terminating: false,
             termination_owner: None,
-            interrupted: None,
             global_exit: None,
             global_suppressed: Vec::new(),
             #[cfg(not(target_family = "wasm"))]

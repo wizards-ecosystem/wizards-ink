@@ -1,5 +1,4 @@
 import effect_rows
-import effect_rows.Forest
 import types
 import types.TypeId
 import view
@@ -108,12 +107,7 @@ pub fn function_signature(
     "{prefix}({params.join(", ")}){result}"
 }
 
-pub fn interface_signature(
-    found: World,
-    forest: Forest,
-    s: Syntax,
-    def: Interface,
-) -> String {
+pub fn interface_signature(found: World, s: Syntax, def: Interface) -> String {
     var names = def.generics.names
     names.push("Self")
     var lines = List<String>()
@@ -123,15 +117,15 @@ pub fn interface_signature(
             .params
             .map(fn(param) { param_text(found, names, written_pattern(s, param), param) })
         let result = returned(found, names, signature)
-        let ceiling = ceiling_names(found, forest, signature.effects)
+        let ceiling = ceiling_names(found, signature.effects)
         let clause = if ceiling.len() == 0 { "" } else { " uses {ceiling.join(", ")}" }
         lines.push("    fn {requirement.name}({params.join(", ")}){result}{clause}")
     }
     braced(generics_prefix(found, def.generics, false), lines)
 }
 
-pub fn ceiling_names(found: World, forest: Forest, ids: List<Int>) -> List<String> {
-    effect_rows.canonical(found, forest, ids).map(fn(id) { found.effects[id].path })
+pub fn ceiling_names(found: World, ids: List<Int>) -> List<String> {
+    effect_rows.canonical(found, ids).map(fn(id) { found.effects[id].path })
 }
 
 pub fn function_notes(

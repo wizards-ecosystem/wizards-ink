@@ -30,7 +30,7 @@
 //! under FIFO and PCT schedules: no internal error, no deadlock its recorded run lacks, nothing left open or live, and
 //! an exact replay.
 //! The ignored executable mode, given a toolchain in `WIZZY_TOOLCHAIN`, links every run program the object backend
-//! accepts as `wzi build` does, runs it alone in an empty directory with no environment, and requires what `wzi run`
+//! accepts as `wzi build` does, runs it with only its recorded inputs and no environment, and requires what `wzi run`
 //! reports of it on the VM; it lists each refused program with its instruction classes.
 //!
 //! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
@@ -1708,10 +1708,7 @@ fn every_executable_behaves_as_the_vm() {
     // A concurrent fork can inherit another worker's writable executable until exec.
     // Keep the link, copy and launch sequence in one process lane.
     for case in cases.iter().filter(|case| runs(case)) {
-        if !case.files.is_empty()
-            || !case.directories.is_empty()
-            || case.world != SimulationWorld::default()
-        {
+        if case.world != SimulationWorld::default() {
             seeded += 1;
             continue;
         }
@@ -1733,7 +1730,7 @@ fn every_executable_behaves_as_the_vm() {
     require_selection(ran + refused.len() + seeded + failures.len());
     refused.sort();
     println!(
-        "{ran} built twice and run as executables; {} refused by the object backend; {seeded} left to the VM for a seeded host",
+        "{ran} built twice and run as executables; {} refused by the object backend; {seeded} left to the VM for scripted processes or network",
         refused.len(),
     );
     for refusal in &refused {
@@ -1843,8 +1840,38 @@ struct Reported {
     exit: i32,
 }
 
-/// The executable copied alone into a new empty directory and run there with the case's arguments and input, no
-/// environment and no `PATH`; with the path it ran as, which is its first argument.
+/// Materialize only the case's relative inputs, never a path outside its fresh working directory.
+fn seed_working_directory(directory: &Path, case: &Case) {
+    let input = |name: &str| {
+        let path = Path::new(name);
+        assert!(
+            !name.is_empty()
+                && path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "expected a relative fixture path, got {name:?}"
+        );
+        directory.join(path)
+    };
+    std::fs::create_dir(directory).expect("create the working directory");
+    for name in &case.directories {
+        std::fs::create_dir_all(input(name)).expect("seed a fixture directory");
+    }
+    for (name, contents) in &case.files {
+        let path = input(name);
+        std::fs::create_dir_all(path.parent().expect("an input under the working directory"))
+            .expect("create the fixture's parents");
+        std::fs::write(path, contents).expect("seed a fixture file");
+    }
+}
+
+/// The case stores the complete simulated argv. A real launch supplies its own argv[0].
+fn user_arguments(case: &Case) -> &[String] {
+    case.args.get(1..).unwrap_or_default()
+}
+
+/// Run a standalone executable with its recorded inputs, no environment and no `PATH`.
+/// Return its path so the VM sees the same argv[0].
 fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String, Reported) {
     use std::io::Write;
     static RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -1862,10 +1889,12 @@ fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String,
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("make the executable runnable");
     }
+    let inputs = directory.join("inputs");
+    seed_working_directory(&inputs, case);
     let mut child = std::process::Command::new(&program)
-        .args(&case.args)
+        .args(user_arguments(case))
         .env_clear()
-        .current_dir(&directory)
+        .current_dir(inputs)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1910,7 +1939,7 @@ fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported 
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
     driver.args = std::iter::once(program)
-        .chain(case.args.iter().cloned())
+        .chain(user_arguments(case).iter().cloned())
         .collect();
     let outcome = vm::run_main_on(
         &built.checked,

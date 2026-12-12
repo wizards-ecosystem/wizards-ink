@@ -16,6 +16,8 @@ jobs:
     if: github.event.label.name == 'bootstrap'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      reference: ${{ steps.build.outputs.reference }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,7 +31,14 @@ jobs:
           python-version: "3.13.7"
       - name: Build A twice and compare B with C
         id: build
-        run: python scripts/verify.py bootstrap --out "$RUNNER_TEMP/bootstrap"
+        run: |
+          python scripts/verify.py bootstrap --out "$RUNNER_TEMP/bootstrap"
+          python - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          manifest = Path(os.environ["RUNNER_TEMP"]) / "bootstrap/manifest.json"
+          print("reference=" + json.dumps(json.loads(manifest.read_text()), separators=(",", ":")))
+          PYTHON
       - name: Compare the compilers and the VM
         run: python scripts/verify.py generations "$RUNNER_TEMP/bootstrap"
       - name: Compare A and B in ABBA order
@@ -55,4 +64,61 @@ jobs:
           name: bootstrap-${{ github.sha }}
           path: ${{ runner.temp }}/bootstrap.tar
           if-no-files-found: warn
+          retention-days: 7
+
+  migration:
+    if: github.event.label.name == 'bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: "1.97.1"
+      - name: Rehearse rollback, preview and migration on the compiler package
+        run: |
+          cargo build --locked --release -p wzi --features rehearsal-level
+          python3 scripts/rehearse_migration.py --wzi target/release/wzi \
+            --resolutions scripts/byte-count.patch --out "$RUNNER_TEMP/migration"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: "!cancelled()"
+        with:
+          name: migration-${{ github.sha }}
+          path: ${{ runner.temp }}/migration
+          retention-days: 7
+
+  replay:
+    needs: reproduce
+    if: "!cancelled() && needs.reproduce.outputs.reference != ''"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: "1.97.1"
+      - name: Archive the committed tree, locked crates and verified installers
+        env:
+          REFERENCE: ${{ needs.reproduce.outputs.reference }}
+        run: |
+          printf '%s\n' "$REFERENCE" > "$RUNNER_TEMP/reference.json"
+          python3 scripts/seed_inputs.py --out "$RUNNER_TEMP/inputs"
+      - name: Rebuild in a fresh network namespace as the runner user
+        run: |
+          sudo /usr/bin/unshare --net --setgid "$(id -g)" --setuid "$(id -u)" \
+            /usr/bin/env -i HOME="$RUNNER_TEMP" PATH=/usr/bin:/bin \
+            /usr/bin/python3 scripts/seed.py --manifest "$RUNNER_TEMP/inputs/seed.json" \
+            --against "$RUNNER_TEMP/reference.json" --out "$RUNNER_TEMP/replay"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: "!cancelled()"
+        with:
+          name: replay-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/inputs
+            ${{ runner.temp }}/reference.json
+            ${{ runner.temp }}/replay/bootstrap/manifest.json
           retention-days: 7
