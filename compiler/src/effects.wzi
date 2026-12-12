@@ -42,6 +42,8 @@ import world.World
 /// abandon. The first unsupported construct leaves the rest of the summary unknown.
 pub struct Summary {
     ground: List<Int>
+    /// Host effects reached without a capability, including inside values we hand on.
+    ambient: List<Int>
     forwarded: List<Int>
     cleanup: List<Int>
     pending: String?
@@ -178,11 +180,37 @@ struct Program {
     captured: List<Map<Int, crossing.Refused>>
     functions: List<Int?>
     tests: List<Int?>
-    constants: List<List<Int>>
-    defaults: Map<(Int, Int), List<Int>>
+    constants: List<Held>
+    defaults: Map<(Int, Int), Held>
     untyped: Map<Int, String>
     cleanup: List<Map<Int, List<linear.Frame>>>
     held: holds.Holds
+}
+
+struct Held {
+    functions: List<Int>
+    ambient: List<Int>
+}
+
+fn empty_held() -> Held {
+    Held(functions: [], ambient: [])
+}
+
+fn extend_held(held: inout Held, other: Held) {
+    held.functions = union(held.functions, other.functions)
+    held.ambient = union(held.ambient, other.ambient)
+}
+
+fn retain(held: inout Held, found: World, name: Resolution?) {
+    match name {
+        Some(FunctionRef(id)) => {
+            held.functions = union(held.functions, [id])
+        }
+        Some(BuiltinRef(id)) => {
+            held.ambient = union(held.ambient, builtin_summary(found, id).ambient)
+        }
+        _ => {}
+    }
 }
 
 fn program(
@@ -201,8 +229,8 @@ fn program(
         captured: [],
         functions: found.fns.map(fn(_) { None }),
         tests: found.tests.map(fn(_) { None }),
-        constants: found.consts.map(fn(_) { List<Int>() }),
-        defaults: Map<(Int, Int), List<Int>>(),
+        constants: found.consts.map(fn(_) { empty_held() }),
+        defaults: Map<(Int, Int), Held>(),
         untyped: Map<Int, String>(),
         cleanup,
         held,
@@ -224,9 +252,8 @@ fn program(
                 OfConstant(id) => {
                     for name in body.names {
                         match name {
-                            Some(FunctionRef(callee)) => p.constants[id].push(callee)
                             Some(ConstantRef(other)) => references[id].push(other)
-                            _ => {}
+                            _ => retain(&p.constants[id], found, name)
                         }
                     }
                 }
@@ -243,14 +270,13 @@ fn program(
     // The dependency graph and the summary walk must see the same held functions.
     // Resolve aliases once, without following the source's nesting on the machine stack.
     for group in components(references) {
-        var held_functions = List<Int>()
+        var reached = empty_held()
         for id in group {
-            held_functions.extend(p.constants[id])
+            extend_held(&reached, p.constants[id])
             for other in references[id] {
-                held_functions.extend(p.constants[other])
+                extend_held(&reached, p.constants[other])
             }
         }
-        let reached = set_of(held_functions)
         for id in group {
             p.constants[id] = reached
         }
@@ -262,16 +288,16 @@ fn program(
             let node = declared.defaults[param] ?? continue
             let s = units[body.module - found.hosts].syntax
             let start = node.index - s.tree.size[node.index] + 1
-            var reached = List<Int>()
+            var reached = empty_held()
             for index in start..node.index + 1 {
-                match body.names.get(index - body.first) ?? None {
-                    Some(FunctionRef(id)) => reached.push(id)
-                    Some(ConstantRef(id)) => reached.extend(p.constants[id])
-                    _ => {}
+                let name = body.names.get(index - body.first) ?? None
+                match name {
+                    Some(ConstantRef(id)) => extend_held(&reached, p.constants[id])
+                    _ => retain(&reached, found, name)
                 }
             }
-            if reached.len() > 0 {
-                p.defaults[(function, param)] = set_of(reached)
+            if reached.functions.len() > 0 || reached.ambient.len() > 0 {
+                p.defaults[(function, param)] = reached
             }
         }
     }
@@ -280,9 +306,10 @@ fn program(
 
 /// Storing a function is distinct from exercising its authority. Its declared type
 /// supplies the row at the call, while its implementation identifies foreign code.
-fn held_evidence(r: Reading, functions: List<Int>) -> Summary {
-    var found = nothing()
-    for id in functions {
+fn held_evidence(r: Reading, held: Held) -> Summary {
+    var found = Summary(..nothing(), ambient: held.ambient)
+    for id in held.functions {
+        found.ambient = union(found.ambient, r.summaries[id].ambient)
         found.evidence = merged(found.evidence, r.summaries[id].evidence)
     }
     found
@@ -291,6 +318,7 @@ fn held_evidence(r: Reading, functions: List<Int>) -> Summary {
 fn nothing() -> Summary {
     Summary(
         ground: [],
+        ambient: [],
         forwarded: [],
         cleanup: [],
         pending: None,
@@ -314,6 +342,7 @@ fn unknown(what: String) -> Summary {
 fn join(left: Summary, right: Summary) -> Summary {
     Summary(
         ground: union(left.ground, right.ground),
+        ambient: union(left.ambient, right.ambient),
         forwarded: union(left.forwarded, right.forwarded),
         cleanup: union(left.cleanup, right.cleanup),
         pending: if left.pending.is_some() { left.pending } else { right.pending },
@@ -355,6 +384,12 @@ fn merged<T: Hash + Ord>(left: List<T>, right: List<T>) -> List<T> {
 
 /// Two sorted lists merged, each element once.
 fn union(left: List<Int>, right: List<Int>) -> List<Int> {
+    if left.len() == 0 || left == right {
+        return right
+    }
+    if right.len() == 0 {
+        return left
+    }
     var found = List<Int>()
     var at = 0
     var other = 0
@@ -376,15 +411,44 @@ fn union(left: List<Int>, right: List<Int>) -> List<Int> {
 
 /// A written list of effect ids as a set: sorted, each once.
 fn set_of(ids: List<Int>) -> List<Int> {
-    union(ids.sorted(), [])
+    if ids.len() < 2 { ids } else { ids.to_set().to_list().sorted() }
 }
 
 fn builtin_summary(found: World, builtin: Int) -> Summary {
     let primitive = found.builtins[builtin]
+    let summary = with_origins(primitive.signature.effects, "ambient")
     Summary(
-        ..with_origins(primitive.signature.effects, "ambient"),
+        ..summary,
+        ambient: if primitive.capability { [] } else { summary.ground },
         behavior: primitive.behavior,
     )
+}
+
+fn builtin_value_summary(found: World, builtin: Int) -> Summary {
+    let primitive = found.builtins[builtin]
+    var cleanup = primitive.cleanup
+    if let Some(first) = primitive.signature.params.get(0) {
+        if first.passing == world.Passing.Read {
+            var pending = [first.ty]
+            while let Some(ty) = pending.pop() {
+                match found.types.kind(ty) {
+                    Generic(index) => {
+                        if (primitive.generics.bounds[index] & world.copy) == 0 {
+                            cleanup.push(index)
+                        }
+                    }
+                    Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+                        pending.extend(found.types.items(parts))
+                    Callable(parts, result, _) => {
+                        pending.extend(found.types.items(parts))
+                        pending.push(result)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Summary(..builtin_summary(found, builtin), cleanup: set_of(cleanup))
 }
 
 fn with_origins(ids: List<Int>, provenance: String) -> Summary {
@@ -584,6 +648,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     }
     w.values[row] = found
     if let Some(value) = found {
+        if value.ambient.len() > 0 {
+            absorb(&w, frame, Summary(..nothing(), ambient: value.ambient))
+        }
         for destination in body.row_flows[node.index] ?? [] {
             match destination {
                 Some(Open(into)) => {
@@ -700,7 +767,7 @@ fn named(
 ) -> Summary {
     match found {
         FunctionRef(callee) => direct(r.summaries[callee])
-        BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
+        BuiltinRef(builtin) => builtin_value_summary(r.p.found, builtin)
         ConstantRef(id) =>
             join(
                 structural(r.p.found, ty, w.rows) ?? nothing(),
@@ -909,7 +976,8 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
-            absorb(&w, frame, row_summary(Uses(signature.effects)))
+            let row = row_summary(Uses(signature.effects))
+            absorb(&w, frame, Summary(..row, ambient: row.ground))
             for param in forwarded_params(r.p.found, signature) {
                 let found =
                     argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
@@ -959,7 +1027,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
     let row = node.index - body.first
     match body.names.get(row) ?? None {
         Some(FunctionRef(function)) => direct(r.summaries[function])
-        Some(BuiltinRef(builtin)) => builtin_summary(r.p.found, builtin)
+        Some(BuiltinRef(builtin)) => builtin_value_summary(r.p.found, builtin)
         _ =>
             structural(r.p.found, body.types.get(row) ?? None, Map<Int, Summary>())
                 ?? nothing()
@@ -1148,7 +1216,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         match body.names[row] {
             Some(FunctionRef(callee)) => reached.add(callee)
             Some(ConstantRef(id)) => {
-                for named in p.constants[id] {
+                for named in p.constants[id].functions {
                     reached.add(named)
                 }
             }
@@ -1171,7 +1239,8 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
             reached.add(callee)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
-                    for named in p.defaults[(callee, param)] ?? [] {
+                    let held = p.defaults[(callee, param)] ?? continue
+                    for named in held.functions {
                         reached.add(named)
                     }
                 }
@@ -1515,8 +1584,67 @@ fn clauses(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnost
         }
         if let Some(diagnostic) = checked {
             emit(&diagnostics, p.found, declared.module, diagnostic)
+        } else if declared.public && found.ambient.len() > 0 {
+            if let Some(crossing) = ambient_crossing(p, declared, found.ambient, at) {
+                emit(&diagnostics, p.found, declared.module, crossing)
+            }
         }
     }
+}
+
+fn ambient_crossing(
+    p: Program,
+    declared: world.Function,
+    reached: List<Int>,
+    at: Written,
+) -> Diagnostic? {
+    let package = p.units[declared.module - p.found.hosts].key.package
+    let marker = world.effect_named(p.found, "ambient", -1) ?? return None
+    let ceiling = declared.signature.effects
+    if package == "" || package == "std" || ceiling.contains(marker) {
+        return None
+    }
+    var types = List<String>()
+    for id in effect_rows.canonical(p.found, reached) {
+        let namespace = p.found.effects[id].path.split(".")[0]
+        let held = match namespace {
+            "fs" => "fs.Dir"
+            "env" => "env.Vars"
+            "time" => "time.Clock"
+            "random" => "random.Source"
+            "io" => "io.Console"
+            "process" => "process.Runner"
+            "secrets" => "secrets.Source"
+            "net" => "net.Host"
+            _ => continue
+        }
+        if !types.contains(held) {
+            types.push(held)
+        }
+    }
+    let names = effect_rows.render(p.found, reached)
+    let message =
+        "`{declared.name}` reaches ambient authority ({names}) across a package boundary: its importers cannot see that from its signature"
+    let help = if types.len() == 0 {
+        "take a capability that grants it as a parameter, and have the caller pass one"
+    } else {
+        let held = types.join(" or ")
+        "take the capability: add a `{held}` parameter and use it in place of the ambient call"
+    }
+    let wanted = effect_rows.clause(p.found, union(set_of(ceiling), [marker]))
+    let widen =
+        "or declare it, so the manifest and every importer see `ambient`: `{wanted}`"
+    Some(
+        report
+            .error(
+                "ambient-across-boundary",
+                declared.name_start,
+                declared.name_end,
+                message,
+            )
+            .with_fix(report.suggest(help, []))
+            .with_fix(fix(at, widen, wanted, true)),
+    )
 }
 
 fn public_clause(
@@ -1889,23 +2017,31 @@ fn polymorphic_values(
     for body in p.bodies {
         let s = p.units[body.module - p.found.hosts].syntax
         for row in 0..body.names.len() {
-            if let Some(FunctionRef(function)) = body.names[row] {
-                let found = analysis.functions[function]
-                if (found.forwarded.len() == 0 && found.cleanup.len() == 0)
-                    || found.pending.is_some() {
-                    continue
-                }
-                let node = NodeId(index: body.first + row)
-                let message =
+            let message = match body.names[row] {
+                Some(FunctionRef(function)) => {
+                    let found = analysis.functions[function]
+                    if (found.forwarded.len() == 0 && found.cleanup.len() == 0)
+                        || found.pending.is_some() {
+                        continue
+                    }
                     "`{p.found.fns[function].name}` forwards parameter-dependent effects, so it cannot be used as a value: call it directly, or wrap it in a closure"
-                let diagnostic = report.error(
-                    "effect-polymorphic-value",
-                    view.start(s, node),
-                    view.end(s, node),
-                    message,
-                )
-                emit(&diagnostics, p.found, body.module, diagnostic)
+                }
+                Some(BuiltinRef(builtin)) => {
+                    if builtin_value_summary(p.found, builtin).cleanup.len() == 0 {
+                        continue
+                    }
+                    "`{p.found.builtins[builtin].name}` forwards parameter-dependent cleanup effects, so it cannot be used as a value: call it here, or wrap it in a closure"
+                }
+                _ => continue
             }
+            let node = NodeId(index: body.first + row)
+            let diagnostic = report.error(
+                "effect-polymorphic-value",
+                view.start(s, node),
+                view.end(s, node),
+                message,
+            )
+            emit(&diagnostics, p.found, body.module, diagnostic)
         }
     }
 }

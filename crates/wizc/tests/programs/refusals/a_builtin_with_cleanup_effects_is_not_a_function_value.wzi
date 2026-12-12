@@ -1,0 +1,8 @@
+// check-fail
+fn direct(ch: Channel<Int>) {
+    ch.send(1)
+}
+
+fn main() {
+    let _: fn(Channel<Int>, Int) = send //~ ERROR effect-polymorphic-value
+}

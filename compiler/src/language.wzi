@@ -584,7 +584,10 @@ fn function(
         Builtin(
             name,
             operation,
-            capability: implementation.starts_with("cap "),
+            capability: implementation.starts_with("cap ")
+                && !["cap secret-token", "cap secret-bytes", "cap secret-int"].contains(
+                    implementation,
+                ),
             module,
             generics,
             signature: Signature(params, result, effects),
