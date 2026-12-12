@@ -294,16 +294,16 @@ impl CompiledProgram {
         let here = 0_u8;
         let here = std::hint::black_box(&raw const here) as usize;
         state.stack_floor = direct_stack_floor(here, stack::low_bound(here), self.stack_reserve);
-        state.machine_base = windows.as_mut_ptr();
-        // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
-        state.machine_end = unsafe { state.machine_base.add(windows.len()) };
+        let window_range = windows.as_mut_ptr_range();
+        state.machine_base = window_range.start;
+        state.machine_end = window_range.end;
         state.machine_stride = self.machine_stride;
         let mut entered: &mut dyn NativeHost = &mut *host;
         state.host = Some(NonNull::from(&mut entered).cast());
         let registers = state.registers.as_mut_ptr();
         let state_ptr = std::ptr::from_mut(&mut *state);
-        // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable
-        // through `self._code`, as `CompiledProgram::new` requires; all three pointers name live,
+        // SAFETY: `entry` has the `NativeFn` ABI and stays executable while `self` lives, as
+        // `CompiledProgram::new` requires; all three pointers name live,
         // exclusively accessed storage for this call, and the window
         // buffer stays borrowed until it returns.
         unsafe { (compiled.entry)(state_ptr, registers, &raw mut exit) };
