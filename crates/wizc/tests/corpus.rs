@@ -795,6 +795,16 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         .map(|module| module.unit())
         .collect();
     let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+    if let Some(path) = std::env::var_os("WIZZY_LAUNCH_DIFF") {
+        let line = launch_difference(case, &checked, &analysis.modules, &units, &program);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("the differential's file opens");
+        std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes())
+            .expect("the differential's line is written");
+    }
     drop(units);
     let allowance = Allowance::parse(checked.world(), &case.allow, false)
         .map_err(|error| format!("`// allow:` {error}"))?;
@@ -810,6 +820,121 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         program,
         launch,
     })
+}
+
+fn launch_difference(
+    case: &Case,
+    checked: &Checked,
+    modules: &[ModuleData],
+    units: &[wizc::interp::ModuleUnit<'_>],
+    program: &Program,
+) -> String {
+    use wizexec::authority::Allowance as Grants;
+    type Shown = Result<String, (Vec<String>, Vec<String>, Vec<String>, Vec<String>)>;
+    fn source(result: Result<Launch, wizc::authority::LaunchRefusal>) -> Shown {
+        result.map(|launch| format!("{launch:?}")).map_err(|refusal| {
+            let withheld = refusal.withheld;
+            assert!(!withheld.unknown);
+            (
+                withheld.effects,
+                withheld
+                    .ambient
+                    .iter()
+                    .map(|used| format!("{}={}", used.effect, used.grant))
+                    .collect(),
+                withheld
+                    .native
+                    .iter()
+                    .map(|reach| format!("{reach:?}"))
+                    .collect(),
+                withheld.unmatched,
+            )
+        })
+    }
+    fn derived(result: Result<Launch, wizexec::authority::LaunchRefusal>) -> Shown {
+        result.map(|launch| format!("{launch:?}")).map_err(|refusal| {
+            let withheld = refusal.withheld;
+            (
+                withheld.effects,
+                withheld
+                    .ambient
+                    .iter()
+                    .map(|used| format!("{}={}", used.effect, used.grant))
+                    .collect(),
+                withheld
+                    .native
+                    .iter()
+                    .map(|reach| format!("{reach:?}"))
+                    .collect(),
+                withheld.unmatched,
+            )
+        })
+    }
+    let mut differences = Vec::new();
+    let mut compare = |what: String, flags: &[String], deny_all: bool| {
+        let old = Allowance::parse(checked.world(), flags, deny_all).map_err(|e| e.to_string());
+        let new = Grants::parse(flags, deny_all).map_err(|e| e.to_string());
+        let (old, new) = match (old, new) {
+            (Ok(old), Ok(new)) => (old, new),
+            (Err(_), Err(_)) => return,
+            (old, new) => {
+                differences.push(format!("{what} parse {:?} vs {:?}", old.err(), new.err()));
+                return;
+            }
+        };
+        let old_launch = source(Launch::authorize(checked, modules, &old));
+        let new_launch = derived(Launch::derive(program, &new));
+        if old_launch != new_launch {
+            differences.push(format!("{what}: {old_launch:?} vs {new_launch:?}"));
+        }
+        for index in 0..program.tests.len() {
+            let old_test = Launch::for_test(checked, units, index, &old);
+            let new_test = Launch::derive_test(program, index, &new);
+            if old_test != new_test {
+                differences.push(format!("{what} test {index}: {old_test:?} vs {new_test:?}"));
+            }
+        }
+    };
+    compare("open".to_string(), &[], false);
+    compare("deny-all".to_string(), &[], true);
+    if let Err(refusal) = Launch::authorize(
+        checked,
+        modules,
+        &Allowance::parse(checked.world(), &[], true).expect("deny-all parses"),
+    ) {
+        let mut needed: Vec<String> = refusal.withheld.effects.clone();
+        compare("required effects".to_string(), &needed, true);
+        needed.extend(
+            refusal
+                .withheld
+                .native
+                .iter()
+                .map(|reach| format!("native:{}", reach.binding)),
+        );
+        compare("required".to_string(), &needed, true);
+        needed.push("native:main.nothing".to_string());
+        compare("required and an unmatched binding".to_string(), &needed, true);
+        for effect in &refusal.withheld.effects {
+            let fewer: Vec<String> = needed.iter().filter(|grant| *grant != effect).cloned().collect();
+            compare(format!("without {effect}"), &fewer, true);
+            compare(format!("{effect} scoped"), &[vec![format!("{effect}:./data")], fewer].concat(), true);
+        }
+    }
+    if !case.allow.is_empty() {
+        compare("the case's grants".to_string(), &case.allow, false);
+    }
+    if Launch::unflagged(checked) != Launch::unflagged_for(program) {
+        differences.push(format!(
+            "unflagged: {:?} vs {:?}",
+            Launch::unflagged(checked),
+            Launch::unflagged_for(program)
+        ));
+    }
+    if differences.is_empty() {
+        format!("same {}", case.label)
+    } else {
+        format!("differ {}: {}", case.label, differences.join(" | "))
+    }
 }
 
 #[derive(Clone, Copy)]
