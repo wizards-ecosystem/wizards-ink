@@ -1161,9 +1161,9 @@ fn radix_number(lx: inout Lexer, start: Int, prefix: Int) {
 /// A loop label, taken as trivia; a bare name after `break` is one only once that label was refused.
 fn loop_label(lx: inout Lexer, start: Int, name_end: Int, quoted: Bool) -> Bool {
     let jump = last_jump(lx.kinds)
-    let name = lx.bytes[if quoted { start + 1 } else { start }..name_end]
+    let name_start = if quoted { start + 1 } else { start }
     let refers = match jump {
-        Some(Break) => quoted || lx.labels.contains(name)
+        Some(Break) => quoted || lx.labels.contains(lx.bytes[name_start..name_end])
         Some(_) => true
         None => false
     }
@@ -1188,7 +1188,7 @@ fn loop_label(lx: inout Lexer, start: Int, name_end: Int, quoted: Bool) -> Bool 
             "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
     }
     error(&lx, "no-loop-labels", start, lx.at, message)
-    lx.labels.add(name)
+    lx.labels.add(lx.bytes[name_start..name_end])
     emit(&lx, Comment, start)
     true
 }
