@@ -32,7 +32,7 @@ use super::{
     STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC,
     STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL,
     STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition,
-    direct_stack_floor, native_host_wait, stack,
+    direct_stack_floor, stack,
 };
 
 enum ReturnedWriteback {
@@ -204,46 +204,28 @@ impl CompiledProgram {
                 }
                 STATUS_RETIRE => return Ok((NativeChunk::Retire, remaining)),
                 STATUS_SCHEDULE => {
-                    use crate::scheduler::channels::Operation;
-                    let channel = |op| NativeSchedule::Channel {
-                        op,
-                        dst: exit.dst,
-                        start: exit.start,
-                    };
                     let request = match exit.target {
                         op if op == ScheduleOp::ScopeEnter as u32 => NativeSchedule::ScopeEnter,
                         op if op == ScheduleOp::ScopeExit as u32 => NativeSchedule::ScopeExit,
-                        op if op == ScheduleOp::Join as u32 => NativeSchedule::Join {
-                            dst: exit.dst,
-                            handle: exit.start,
-                        },
                         op if op == ScheduleOp::Supervise as u32 => NativeSchedule::Supervise {
                             dst: exit.dst,
                             closure: exit.start,
                             policy: (exit.count != Reg::MAX).then_some(exit.count),
                         },
-                        op if op == ScheduleOp::ChannelOpen as u32 => channel(Operation::Open),
-                        op if op == ScheduleOp::ChannelSend as u32 => channel(Operation::Send),
-                        op if op == ScheduleOp::ChannelReceive as u32 => {
-                            channel(Operation::Receive)
-                        }
-                        op if op == ScheduleOp::ChannelClose as u32 => channel(Operation::Close),
-                        op if op == ScheduleOp::HostWait as u32 => {
+                        op if op == ScheduleOp::Builtin as u32 => {
                             let program = host.program();
-                            let Op::Call(_, Callee::Builtin(id), _, _, 0) =
+                            let Op::Call(dst, Callee::Builtin(id), start, count, 0) =
                                 program.body(active).code[exit.pc as usize]
                             else {
-                                return Err("a host wait requires a checked builtin call".into());
+                                return Err("a builtin schedule requires a checked call".into());
                             };
-                            let kind =
-                                native_host_wait(program.world.builtins[id.0 as usize].row.kind)
-                                    .ok_or("a native host wait requires a parking operation")?;
-                            NativeSchedule::HostWait {
-                                kind,
-                                dst: exit.dst,
-                                start: exit.start,
-                                count: exit.count,
-                            }
+                            NativeSchedule::builtin(
+                                program.world.builtins[id.0 as usize].row.kind,
+                                dst,
+                                start,
+                                count,
+                            )
+                            .ok_or("a builtin schedule requires a supported operation")?
                         }
                         op => return Err(format!("unknown native scheduling request {op}")),
                     };
@@ -457,15 +439,14 @@ impl CompiledProgram {
         let (target, captures) = match value {
             GuestValue::Builtin(id) => {
                 if host.schedules_native_tasks()
-                    && let Some(kind) =
-                        native_host_wait(program.world.builtins[id.0 as usize].row.kind)
-                {
-                    return Some(NativeChunk::Schedule(NativeSchedule::HostWait {
-                        kind,
+                    && let Some(request) = NativeSchedule::builtin(
+                        program.world.builtins[id.0 as usize].row.kind,
                         dst,
                         start,
                         count,
-                    }));
+                    )
+                {
+                    return Some(NativeChunk::Schedule(request));
                 }
                 return match call_builtin(state, host, op, id, exit.pc) {
                     HELPER_SUCCESS => {

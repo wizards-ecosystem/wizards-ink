@@ -1,6 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
-use std::rc::Rc;
 
 use crate::RootDatabase;
 use crate::ast;
@@ -24,7 +23,7 @@ use super::{
     DefHash, InterfaceError, NominalAuthority, ProgramView, RetireWithRequest, SCHEME, Session,
 };
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub(super) struct Nominal {
     module: String,
     name: String,
@@ -111,7 +110,7 @@ pub(super) struct Declared {
     pub ground: Vec<NominalAuthority>,
     pub unknown: bool,
     pub forwards: bool,
-    pub resolved: Targets,
+    pub resolved: Vec<usize>,
     pub hash: DefHash,
 }
 
@@ -307,7 +306,26 @@ struct Shaped {
     defaults: Vec<Option<String>>,
 }
 
-type Targets = Vec<Rc<Nominal>>;
+/// Interned across both revisions of one comparison. The ids never leave it.
+#[derive(Default)]
+pub(super) struct Targets(HashMap<Nominal, usize>);
+
+impl Targets {
+    fn intern(&mut self, meter: &dyn Budget, name: Nominal) -> Result<usize, CompilerError> {
+        let bytes = name.module.len() as u64 + name.name.len() as u64;
+        meter.lookup(bytes)?;
+        let next = self.0.len();
+        match self.0.entry(name) {
+            std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                meter.nodes(1)?;
+                meter.storage(bytes)?;
+                entry.insert(next);
+                Ok(next)
+            }
+        }
+    }
+}
 
 struct Reader<'session> {
     session: &'session Session,
@@ -315,13 +333,14 @@ struct Reader<'session> {
     world: &'session World,
     view: ProgramView<'session>,
     database: RootDatabase,
-    function_targets: HashMap<u32, Rc<Nominal>>,
+    function_targets: HashMap<u32, usize>,
 }
 
 pub(super) fn read(
     session: &Session,
     request: &CompilerRequest,
     side: &'static str,
+    mut targets: Option<&mut Targets>,
 ) -> Result<Vec<Declared>, InterfaceError> {
     let found = session.diagnostics_with_request(request)?;
     let errors = found
@@ -369,11 +388,13 @@ pub(super) fn read(
             .push(ConformanceId(position as u32));
     }
     let mut functions: HashMap<ModuleId, Vec<u32>> = HashMap::new();
-    for (position, info) in world.fns.iter().enumerate() {
-        functions
-            .entry(info.module)
-            .or_default()
-            .push(position as u32);
+    if targets.is_some() {
+        for (position, info) in world.fns.iter().enumerate() {
+            functions
+                .entry(info.module)
+                .or_default()
+                .push(position as u32);
+        }
     }
     let mut declared = Vec::new();
     for (index, data) in session.modules.iter().enumerate() {
@@ -383,7 +404,10 @@ pub(super) fn read(
             continue;
         }
         let module_functions = functions.get(&id).map_or(&[][..], Vec::as_slice);
-        let mut resolved = reader.resolved_by_function(id, module_functions)?;
+        let mut resolved = match targets.as_deref_mut() {
+            Some(names) => reader.resolved_by_function(id, module_functions, names)?,
+            None => HashMap::new(),
+        };
         for entry in documented.remove(&data.name).unwrap_or_default() {
             let resolved = match entry.origin {
                 Origin::Fn(function) => resolved.remove(&function.0).unwrap_or_default(),
@@ -656,7 +680,7 @@ impl Reader<'_> {
         &self,
         data: &ModuleData,
         entry: Entry,
-        resolved: Targets,
+        resolved: Vec<usize>,
     ) -> Result<Declared, InterfaceError> {
         let Shaped {
             public,
@@ -809,7 +833,8 @@ impl Reader<'_> {
         &mut self,
         module: ModuleId,
         functions: &[u32],
-    ) -> Result<HashMap<u32, Targets>, CompilerError> {
+        names: &mut Targets,
+    ) -> Result<HashMap<u32, Vec<usize>>, CompilerError> {
         let ast = self.session.modules[module.0 as usize - std_modules()].ast();
         let tables = self.session.checked.tables(module);
         let meter = self.request.control();
@@ -828,19 +853,21 @@ impl Reader<'_> {
                 pending.extend(ast.expression_children_in(meter, expr)?);
             }
         }
-        meter.work((tables.call_resolutions.len() + tables.name_resolutions.len()) as u64 + 1)?;
+        meter.nodes((tables.call_resolutions.len() + tables.name_resolutions.len()) as u64)?;
         let owner = |expr: wizir::ids::ExprId| owners.get(&expr).copied();
-        let mut found: HashMap<u32, BTreeSet<Rc<Nominal>>> = HashMap::new();
-        let mut note = |expr: wizir::ids::ExprId, target: Option<Rc<Nominal>>| {
+        let mut found: HashMap<u32, BTreeSet<usize>> = HashMap::new();
+        let mut note = |expr: wizir::ids::ExprId, target: Option<usize>| {
             if let (Some(position), Some(target)) = (owner(expr), target) {
                 found.entry(position).or_default().insert(target);
             }
         };
         for (&expr, resolution) in &tables.call_resolutions {
-            note(expr, self.call_target(resolution.target)?);
+            meter.work(1)?;
+            note(expr, self.call_target(names, resolution.target)?);
         }
         for (&expr, resolution) in &tables.name_resolutions {
-            note(expr, self.name_target(*resolution)?);
+            meter.work(1)?;
+            note(expr, self.name_target(names, *resolution)?);
         }
         Ok(found
             .into_iter()
@@ -850,8 +877,9 @@ impl Reader<'_> {
 
     fn call_target(
         &mut self,
+        names: &mut Targets,
         target: crate::check::CallTarget,
-    ) -> Result<Option<Rc<Nominal>>, CompilerError> {
+    ) -> Result<Option<usize>, CompilerError> {
         use crate::check::CallTarget as T;
         let world = self.world;
         let identity = match target {
@@ -859,7 +887,7 @@ impl Reader<'_> {
                 // A receiver can be much larger than the call. Build and charge its
                 // stable identity once per function, shared by all callers in this snapshot.
                 if let Some(identity) = self.function_targets.get(&id.0) {
-                    return Ok(Some(Rc::clone(identity)));
+                    return Ok(Some(*identity));
                 }
                 let meter = self.request.control();
                 meter.nodes(1)?;
@@ -871,9 +899,8 @@ impl Reader<'_> {
                     self.shape(&receiver.ty).encode(&[], &mut target.name);
                 }
                 target.name.push(')');
-                meter.storage(target.name.len() as u64 + target.module.len() as u64)?;
-                let identity = Rc::new(target);
-                self.function_targets.insert(id.0, Rc::clone(&identity));
+                let identity = names.intern(meter, target)?;
+                self.function_targets.insert(id.0, identity);
                 return Ok(Some(identity));
             }
             T::StructCtor(id) | T::StructUpdate(id) => {
@@ -903,24 +930,30 @@ impl Reader<'_> {
             }
             T::Builtin(_) | T::Value => return Ok(None),
         };
-        Ok(Some(Rc::new(identity)))
+        names.intern(self.request.control(), identity).map(Some)
     }
 
     fn name_target(
         &mut self,
+        names: &mut Targets,
         resolution: crate::check::NameRes,
-    ) -> Result<Option<Rc<Nominal>>, CompilerError> {
+    ) -> Result<Option<usize>, CompilerError> {
         use crate::check::NameRes as N;
         let world = self.world;
         match resolution {
-            N::Fn(id) => self.call_target(crate::check::CallTarget::Fn(id)),
+            N::Fn(id) => self.call_target(names, crate::check::CallTarget::Fn(id)),
             N::Const(id) => {
                 let info = world.const_info(id);
-                Ok(Some(Rc::new(self.nominal(info.module, &info.name))))
+                names
+                    .intern(
+                        self.request.control(),
+                        self.nominal(info.module, &info.name),
+                    )
+                    .map(Some)
             }
-            N::StructCtor(id) => self.call_target(crate::check::CallTarget::StructCtor(id)),
+            N::StructCtor(id) => self.call_target(names, crate::check::CallTarget::StructCtor(id)),
             N::Variant(id, variant) => {
-                self.call_target(crate::check::CallTarget::Variant(id, variant))
+                self.call_target(names, crate::check::CallTarget::Variant(id, variant))
             }
             N::Local(_) | N::Capture(_) | N::Builtin(_) => Ok(None),
         }

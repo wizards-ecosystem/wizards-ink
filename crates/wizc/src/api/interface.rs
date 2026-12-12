@@ -313,7 +313,7 @@ impl Session {
         &self,
         request: &CompilerRequest,
     ) -> Result<PublicInterface, InterfaceError> {
-        let declared = declared::read(self, request, "program")?;
+        let declared = declared::read(self, request, "program", None)?;
         let meter = request.control();
         let mut items = Vec::new();
         let mut capacity = 0;
@@ -344,7 +344,7 @@ impl Session {
         &self,
         request: &CompilerRequest,
     ) -> Result<Vec<DefinitionHash>, InterfaceError> {
-        let declared = declared::read(self, request, "program")?;
+        let declared = declared::read(self, request, "program", None)?;
         let meter = request.control();
         let mut rows = Vec::new();
         let mut capacity = 0;
@@ -375,8 +375,9 @@ impl Sides {
         base: &Session,
         patch: &Session,
     ) -> Result<Self, InterfaceError> {
-        let before = declared::read(base, request, "base")?;
-        match declared::read(patch, request, "patch") {
+        let mut names = declared::Targets::default();
+        let before = declared::read(base, request, "base", Some(&mut names))?;
+        match declared::read(patch, request, "patch", Some(&mut names)) {
             Ok(after) => Ok(Self { before, after }),
             Err(error) => {
                 declared::retire_all(request, before)?;

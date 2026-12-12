@@ -163,9 +163,10 @@ CPU baseline. The Linux executable links statically and its entry table holds ab
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
 instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision, channel
-operations hand scheduling requests to `wizexec`. Timer, socket connect and listener setup
-calls park until the driver reports completion or cancellation abandons the wait. The VM and executable
-use the same task slots, ready queue, scope results and channel transitions. Bodies are
+operations hand scheduling requests to `wizexec`. A channel constructor passed as a function
+value uses the same request as a direct call. Timer, socket connect and listener setup calls
+park until the driver reports completion or cancellation abandons the wait. The VM and
+executable use the same task slots, ready queue, scope results and channel transitions. Bodies are
 local symbols (`wizzy_body_N`, `wizzy_direct_N`).
 They call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
 the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
@@ -1109,6 +1110,13 @@ run from the checkout with a new output directory.
 ```sh
 python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap
 ```
+
+For a clean hosted comparison, add the `bootstrap` label to a pull request. The
+[workflow](../../.github/workflows/bootstrap.yml) tests that merge revision once. It
+runs `bootstrap` and `generations`, compares A and B in ABBA order on one logical CPU,
+and keeps the output directory in a tar archive for seven days. A failed run can leave a partial archive.
+Check both steps and the manifest before using the results. The hosted run does not
+establish the reference machine's performance or hold the gate.
 
 The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and runtime,
 copies the compiler, standard sources, and diagnostic explanation catalogue into

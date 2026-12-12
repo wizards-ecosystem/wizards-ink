@@ -1,0 +1,38 @@
+// run
+// rules: R-SEND
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(open: fn(Int) -> Channel<Ledger>) -> Channel<Ledger> uses io {
+    let ch = open(1)
+    ch.send(Ledger(name: "buffered"))
+    ch
+}
+
+fn hold(_: Channel<Ledger>) {}
+
+fn main() uses io {
+    let make: fn(Int) -> Channel<Ledger> = channel
+    {
+        let buffered = filled(make)
+        hold(buffered)
+        print("before releasing the channel")
+    }
+    print("after releasing the channel")
+
+    let failed = supervise {
+        let open: fn(Int) -> Channel<Ledger> = channel
+        hold(open(-1))
+    }
+    match failed {
+        Ok(_) => print("unexpected channel")
+        Err(fault) => print("{fault.message()}")
+    }
+}

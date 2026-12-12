@@ -157,13 +157,8 @@ pub const STATUS_RETIRE: u32 = 13;
 pub enum ScheduleOp {
     ScopeEnter,
     ScopeExit,
-    Join,
     Supervise,
-    ChannelOpen,
-    ChannelSend,
-    ChannelReceive,
-    ChannelClose,
-    HostWait,
+    Builtin,
 }
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
@@ -182,9 +177,7 @@ pub trait NativeHost: Host {
     }
 }
 
-pub fn native_host_wait(
-    kind: wizir::builtin::Builtin,
-) -> Option<crate::interp::builtins::WaitKind> {
+fn native_host_wait(kind: wizir::builtin::Builtin) -> Option<crate::interp::builtins::WaitKind> {
     use crate::interp::builtins::{WaitKind, wait_kind};
     use wizir::builtin::CapOp;
     // The parked call keeps its arguments in the register window and delivers one result.
@@ -405,6 +398,34 @@ pub enum NativeSchedule {
         start: Reg,
         count: u32,
     },
+}
+
+impl NativeSchedule {
+    pub fn builtin(
+        kind: wizir::builtin::Builtin,
+        dst: Reg,
+        start: Reg,
+        count: u32,
+    ) -> Option<Self> {
+        use crate::scheduler::channels::Operation;
+        use wizir::builtin::Builtin;
+        let op = match (kind, count) {
+            (Builtin::TaskJoin, 1) => return Some(Self::Join { dst, handle: start }),
+            (Builtin::ChanNew, 1) => Operation::Open,
+            (Builtin::ChanSend, 2) => Operation::Send,
+            (Builtin::ChanReceive, 1) => Operation::Receive,
+            (Builtin::ChanClose, 1) => Operation::Close,
+            _ => {
+                return Some(Self::HostWait {
+                    kind: native_host_wait(kind)?,
+                    dst,
+                    start,
+                    count,
+                });
+            }
+        };
+        Some(Self::Channel { op, dst, start })
+    }
 }
 
 /// What the lowering decided about one body, beside its code.

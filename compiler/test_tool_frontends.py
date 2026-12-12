@@ -76,6 +76,7 @@ def authority_commands(command, launched, bootstrap, authority, effect_rows, man
 def public_interface(launched, bootstrap, workspace):
     source = workspace / "surface.wzi"
     source.write_text(
+        "import std.time\n\n"
         "pub opaque struct Token<T: Ord> { secret: T }\n\n"
         "pub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\n"
         "pub interface Readable {\n    fn read(value: Self) -> Int\n}\n\n"
@@ -85,6 +86,8 @@ def public_interface(launched, bootstrap, workspace):
         "pub fn answer(number: Int = 5) -> Int uses io { number }\n\n"
         "pub fn choose(value: Int) -> Int { value }\n\n"
         "pub fn choose(value: Bool) -> Bool { value }\n\n"
+        "fn argument() -> Int { 1 }\n\n"
+        "fn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\n"
         "fn helper() {}\n",
         encoding="utf-8",
     )
@@ -108,6 +111,8 @@ def public_interface(launched, bootstrap, workspace):
     patch.write_text(
         source.read_text(encoding="utf-8")
         .replace("uses io", "uses fs.read, io")
+        .replace("choose(value: Int) -> Int", "choose(value: Int) -> Int uses io")
+        .replace("fn argument() -> Int { 1 }", "fn argument() -> Bool { true }")
         .replace("fn helper() {}", 'fn helper() uses io { print("changed") }'),
         encoding="utf-8",
     )
@@ -136,10 +141,12 @@ def public_interface(launched, bootstrap, workspace):
     assert compared["verdict"] == "clause-breaking{effect}"
     assert [(change["name"], change["clause"], change["direction"]) for change in compared["changes"]] == [
         ("answer", "uses", "widened"),
+        ("choose", "uses", "widened"),
     ]
     certificate = replies["certificate"]["result"]
-    assert certificate["bounded"] and certificate["effects"] == ["io"]
-    assert certificate["signatures_changed"] == 1
+    # Only the unchanged caller of the rebound overload can contribute time.
+    assert certificate["bounded"] and certificate["effects"] == ["io", "time"]
+    assert certificate["signatures_changed"] == 2
     assert replies["accepted"]["result"] == compared
     assert not replies["refused"]["ok"] and replies["refused"]["error"].startswith("error[mislabelled-version]")
     assert "a new major version (2.0.0)" in replies["refused"]["error"]

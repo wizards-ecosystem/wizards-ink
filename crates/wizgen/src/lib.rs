@@ -228,20 +228,20 @@ fn lower(
     // Only a program that can create a channel needs retirement exits.
     let channel_retirements = standalone
         && program.bodies.iter().any(|body| {
-            body.code.iter().any(|op| {
-                use wizexec::native::ScheduleOp;
-                matches!(
-                    eligibility::schedule_op(*op, program),
-                    Some((ScheduleOp::ChannelOpen, ..))
-                )
+            body.code.iter().any(|op| match *op {
+                Op::Call(_, Callee::Builtin(id), ..) | Op::BuiltinRef(_, id) => {
+                    registers::is_builtin(program, id, wizir::builtin::Builtin::ChanNew)
+                }
+                _ => false,
             })
         });
     let facts = analyze_program(program, excluded, standalone, channel_retirements);
     let scheduling = standalone
         && program.bodies.iter().any(|body| {
-            body.code
-                .iter()
-                .any(|op| eligibility::schedule_op(*op, program).is_some())
+            body.code.iter().any(|op| {
+                eligibility::schedule_op(*op, program).is_some()
+                    || eligibility::schedules_builtin_ref(*op, program)
+            })
         });
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());

@@ -1,5 +1,5 @@
 use wizexec::interp::builtins::runs_on_host;
-use wizexec::native::{builtin_writeback, local_call_writebacks, native_host_wait};
+use wizexec::native::{NativeSchedule, builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -306,27 +306,21 @@ pub(super) fn schedule_op(
             closure,
             policy.unwrap_or(Reg::MAX),
         )),
-        Op::Call(dst, Callee::Builtin(id), handle, 1, 0)
-            if is_builtin(program, id, Builtin::TaskJoin) =>
-        {
-            Some((ScheduleOp::Join, dst, handle, 0))
-        }
         Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
             let kind = program.world.builtins.get(id.0 as usize)?.row.kind;
-            let operation = match (kind, count) {
-                (Builtin::ChanNew, 1) => ScheduleOp::ChannelOpen,
-                (Builtin::ChanSend, 2) => ScheduleOp::ChannelSend,
-                (Builtin::ChanReceive, 1) => ScheduleOp::ChannelReceive,
-                (Builtin::ChanClose, 1) => ScheduleOp::ChannelClose,
-                _ if native_host_wait(kind).is_some() => {
-                    return Some((ScheduleOp::HostWait, dst, start, count));
-                }
-                _ => return None,
-            };
-            Some((operation, dst, start, 0))
+            NativeSchedule::builtin(kind, dst, start, count)
+                .map(|_| (ScheduleOp::Builtin, dst, start, count))
         }
         _ => None,
     }
+}
+
+pub(super) fn schedules_builtin_ref(op: Op, program: &Program) -> bool {
+    let Op::BuiltinRef(dst, id) = op else {
+        return false;
+    };
+    let row = program.world.builtins[id.0 as usize].row;
+    NativeSchedule::builtin(row.kind, dst, 0, row.params.len() as u32).is_some()
 }
 
 fn task_owners_are_native(op: Op) -> bool {
@@ -361,7 +355,7 @@ pub(super) fn op_is_native(
     if let Op::BuiltinRef(dst, id) = op {
         let kind = program.world.builtins[id.0 as usize].row.kind;
         return local(dst)
-            && (runs_on_host(kind) || admission.standalone && native_host_wait(kind).is_some());
+            && (runs_on_host(kind) || admission.standalone && schedules_builtin_ref(op, program));
     }
     if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
         return admission.scheduling && native_regs(op, program).into_iter().all(local);
