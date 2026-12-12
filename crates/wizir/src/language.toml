@@ -3462,7 +3462,7 @@ implementation = "set-remove"
 [[function]]
 name = "len"
 generics = ["T: Hash"]
-params = ["Set<T>"]
+params = ["read Set<T>"]
 result = "Int"
 implementation = "set-len"
 
@@ -3586,10 +3586,8 @@ implementation = "heap-peek"
 [[function]]
 name = "len"
 generics = ["resource T"]
-params = ["Heap<T>"]
+params = ["read Heap<T>"]
 result = "Int"
-cleanup = ["T"]
-normal-cleanup = ["T"]
 implementation = "heap-len"
 
 [[function]]

@@ -474,10 +474,10 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<T: Hash, resource U>(read Map<T, U>) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<T: Hash>(Set<T>) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<resource T>(Heap<T>) -> Int` | primitive | none | forwards cleanup T |
+| `prelude` | `len` | `fn len<T: Hash>(read Set<T>) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<resource T>(read Arena<T>) -> Int` | Wizzy | none | none |
 | `prelude` | `len` | `fn len<resource T>(read Deque<T>) -> Int` | primitive | none | none |
+| `prelude` | `len` | `fn len<resource T>(read Heap<T>) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<resource T>(read List<T>) -> Int` | primitive | none | none |
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none |
 | `prelude` | `link` | `fn link<resource N, E>(read Graph<N, E>, Link<N, E>) -> Option<E>` | Wizzy | none | none |
