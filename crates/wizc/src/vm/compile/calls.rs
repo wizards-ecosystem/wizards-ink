@@ -310,7 +310,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn move_error_into_window(
+    pub(super) fn move_error_into_window(
         &mut self,
         operand: ExprId,
         value: Reg,
@@ -372,7 +372,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn wrap_converted_error(
+    pub(super) fn wrap_converted_error(
         &mut self,
         converted: Reg,
         target_ownership: OwnershipClass,

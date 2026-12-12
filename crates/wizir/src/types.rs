@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use crate::code::{
-    Access, Base, Body, BodyId, Callee, Decomposition, Frame, Mode, Number, Op, Operand, Program,
-    Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
+    Access, Base, Body, BodyId, Callee, Decomposition, Frame, Mode, Number, Op, Operand,
+    OwnershipClass, Program, Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types,
+    Typing,
 };
 use crate::ids::{EnumId, StructId};
 use crate::numeric::IntKind;
@@ -84,6 +85,12 @@ pub fn settle(program: &mut Program) {
         for (narrowing, narrows) in body.narrowings.iter_mut().zip(inferred.narrows) {
             if !narrows {
                 *narrowing = None;
+            }
+        }
+        // A scalar owns nothing, whether a narrowing or its operands gave the result that type.
+        for (pc, class) in body.result_ownership.iter_mut().enumerate() {
+            if inferred.typing.result_kind(pc).is_some() {
+                *class = OwnershipClass::None;
             }
         }
         body.frames = inferred.frames;

@@ -520,6 +520,7 @@ impl Compiler<'_> {
                 .unwrap_or_default(),
             slot_ownership,
             slot_types,
+            result_type: plan.result,
 
             module,
             body: info_key,

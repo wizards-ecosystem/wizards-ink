@@ -548,11 +548,30 @@ impl Compiler<'_> {
                     failure_when_taken: false,
                 },
             );
+            // An error passed on as it is returns the operand's own value only when that value is
+            // already of the body's result type; otherwise its payload is wrapped again.
+            let result_type = this.frame().result_type;
+            let operand_ty = this.expr_ty(inner).cloned().unwrap_or(Ty::Error);
+            let operand_type = this.type_of(&operand_ty);
             let returned = if this.tables(module).call_resolutions.contains_key(&expr) {
                 this.convert_error(expr, inner, value, at)
-            } else {
+            } else if operand_type == result_type {
                 value
+            } else {
+                let closed = this.close(&operand_ty).into_owned();
+                let Ty::Enum(_, parts) = &closed else {
+                    unreachable!("a checked try operand is a Result")
+                };
+                let error_ty = parts[1].clone();
+                let ownership = this.ownership_class(module, &error_ty, &this.frame().param_bounds);
+                let window = this.temp();
+                this.move_error_into_window(inner, value, window, &error_ty, at);
+                this.wrap_converted_error(window, ownership, at)
             };
+            if returned != value {
+                let pc = this.frame().code.len() - 1;
+                this.narrow(pc, result_type);
+            }
             this.leave_scopes(Site::Expr(expr), 0);
             let signal = this.emit(Op::Return(returned), at);
             this.failure_probe(signal, site, FailureProbePhase::Signal);
