@@ -786,7 +786,7 @@ fn locked_member(
     for artifact in declared.to_list().sorted() {
         for held in files {
             if held.path == "src/{artifact}" {
-                components.push("{artifact}:{hex(crypto.sha256(held.content))}")
+                components.push("{artifact}:{held.sha256}")
             }
         }
     }
@@ -1304,7 +1304,7 @@ fn check_trust(
             let file =
                 placed.filter(fn(file) { file.path == path }).get(0)
                     ?? return Err(missing_trust(step.name, "the libraries in the tree"))
-            actual.push((name, hex(crypto.sha256(file.content)), path))
+            actual.push((name, file.sha256, path))
         }
         if locked != actual {
             return Err(missing_trust(step.name, "the libraries in the tree"))
@@ -1319,10 +1319,15 @@ fn missing_trust(step: String, what: String) -> Unloaded {
     Unloaded.Refused(manifest.refusal("missing-trust", "wzi.lock", None, why))
 }
 
-/// One file of a package tree, by its path in the package.
+/// One file of a package tree, by its path in the package, with its SHA-256 in hex.
 struct TreeFile {
     path: String
     content: Bytes
+    sha256: String
+}
+
+fn tree_file(path: String, content: Bytes) -> TreeFile {
+    TreeFile(path, content, sha256: hex(crypto.sha256(content)))
 }
 
 fn step_inputs(project: fs.Dir, step: manifest.Step) -> Result<List<TreeFile>, LoadError>
@@ -1360,7 +1365,7 @@ fn step_inputs(project: fs.Dir, step: manifest.Step) -> Result<List<TreeFile>, L
                 }
                 let content = try read_step_file(opened, name, files.len(), bytes, path)
                 bytes += content.len()
-                files.push(TreeFile(path, content))
+                files.push(tree_file(path, content))
                 seen.add(path)
             }
         }
@@ -1395,7 +1400,7 @@ fn step_outputs(
         }
         let content = try read_step_file(opened, name, files.len(), bytes, path)
         bytes += content.len()
-        files.push(TreeFile(path, content))
+        files.push(tree_file(path, content))
     }
     Ok(Some(files))
 }
@@ -1475,7 +1480,7 @@ fn package_tree(
                 }
                 let content = try read_bounded(listed, name, room, label)
                 held += content.len()
-                files.push(TreeFile(path, content))
+                files.push(tree_file(path, content))
             } else {
                 let why = "`{path}` is neither a file nor a directory"
                 return Err(manifest.refusal("symlink-in-package", label, None, why))
@@ -1603,19 +1608,15 @@ fn sources(
 }
 
 fn release_message(row: lock.Row, files: List<TreeFile>) -> Bytes {
-    var content = Bytes()
-    for file in files {
-        if file.path == "wzi.toml" {
-            content = file.content
-            break
-        }
-    }
+    let package_file =
+        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
+            ?? tree_file("", Bytes())
     var message = Bytes()
     for field in [row.name, manifest.shown(row.version), row.tree] {
         message.extend(field.encode_utf8())
         message.push(0)
     }
-    message.extend(hex(crypto.sha256(content)).encode_utf8())
+    message.extend(package_file.sha256.encode_utf8())
     message
 }
 
@@ -1626,18 +1627,16 @@ fn tree_digest(files: List<TreeFile>) -> String {
     for file in files {
         listing.extend(file.path.encode_utf8())
         listing.push(0)
-        listing.extend(hex(crypto.sha256(file.content)).encode_utf8())
+        listing.extend(file.sha256.encode_utf8())
         listing.push(0x0a)
     }
     hex(crypto.sha256(listing))
 }
 
 fn hex(bytes: Bytes) -> String {
-    let digits = "0123456789abcdef".chars()
-    var out = List<String>()
+    var digits = List<String>()
     for byte in bytes {
-        out.push(digits[Int(byte) / 16])
-        out.push(digits[Int(byte) % 16])
+        digits.push("{Int(byte):02x}")
     }
-    out.join("")
+    digits.join("")
 }
