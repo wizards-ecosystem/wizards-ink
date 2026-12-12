@@ -52,14 +52,12 @@ impl UfcsCandidates {
     }
 
     pub(in crate::check) fn selection(&self) -> UfcsSelection {
-        match self.functions.as_slice() {
-            [id] => UfcsSelection::Function(*id),
-            [_, _, ..] => UfcsSelection::MultipleFunctions,
-            [] => match self.builtins.as_slice() {
-                [] => UfcsSelection::None,
-                [id] => UfcsSelection::Builtin(*id),
-                [_, _, ..] => UfcsSelection::MultipleBuiltins,
-            },
+        match (self.functions.as_slice(), self.builtins.as_slice()) {
+            ([], []) => UfcsSelection::None,
+            ([id], []) => UfcsSelection::Function(*id),
+            ([], [id]) => UfcsSelection::Builtin(*id),
+            ([], [_, _, ..]) => UfcsSelection::MultipleBuiltins,
+            _ => UfcsSelection::MultipleFunctions,
         }
     }
 
@@ -174,36 +172,16 @@ impl UfcsCandidates {
 
     fn append(&mut self, budget: &dyn Budget, other: &Self) -> Result<(), CompilerError> {
         for id in &other.functions {
-            push_scalar(
-                budget,
-                &mut self.functions,
-                &mut self.function_capacity,
-                || *id,
-            )?;
+            self.function(budget, *id, false)?;
         }
         for id in &other.rejected_functions {
-            push_scalar(
-                budget,
-                &mut self.rejected_functions,
-                &mut self.rejected_function_capacity,
-                || *id,
-            )?;
+            self.function(budget, *id, true)?;
         }
         for id in &other.builtins {
-            push_scalar(
-                budget,
-                &mut self.builtins,
-                &mut self.builtin_capacity,
-                || *id,
-            )?;
+            self.builtin(budget, *id, false)?;
         }
         for id in &other.rejected_builtins {
-            push_scalar(
-                budget,
-                &mut self.rejected_builtins,
-                &mut self.rejected_builtin_capacity,
-                || *id,
-            )?;
+            self.builtin(budget, *id, true)?;
         }
         Ok(())
     }
@@ -661,6 +639,9 @@ impl World {
             return Ok(tiers);
         }
         let result = (|| {
+            if matches!(query.receiver, Ty::Var(_)) {
+                return tiers.push(budget, self.united_receiver_tier(budget, query)?);
+            }
             tiers.push(budget, self.local_receiver_tier(budget, query)?)?;
             tiers.push(budget, self.outer_receiver_tier(budget, query)?)?;
             tiers.push(budget, self.builtin_receiver_tier(budget, query)?)?;
@@ -711,6 +692,24 @@ impl World {
             }
         }
         Ok(true)
+    }
+
+    /// A receiver whose type is not known yet fits every group, so no group may shadow another.
+    fn united_receiver_tier(
+        &self,
+        budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
+    ) -> Result<UfcsCandidates, CompilerError> {
+        let mut united = self.local_receiver_tier(budget, query)?;
+        let result = (|| {
+            let outer = self.outer_receiver_tier(budget, query)?;
+            let appended = united.append(budget, &outer);
+            outer.finish_in(budget, appended)?;
+            let builtins = self.builtin_receiver_tier(budget, query)?;
+            let appended = united.append(budget, &builtins);
+            builtins.finish_in(budget, appended)
+        })();
+        united.finish_build_in(budget, result)
     }
 
     fn local_receiver_tier(

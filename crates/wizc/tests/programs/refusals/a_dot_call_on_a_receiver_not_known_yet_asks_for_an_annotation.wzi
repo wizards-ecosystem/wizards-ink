@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let length = fn(text) { text.len() } //~ ERROR cannot-infer
+    print("{length("abc")}")
+}
