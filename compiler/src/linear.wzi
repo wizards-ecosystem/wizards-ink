@@ -37,6 +37,14 @@ import world.World
 pub struct Linear {
     diagnostics: List<Diagnostic>
     not_yet: String?
+    cleanup: Map<Int, List<Frame>>
+}
+
+/// Types abandoned on at least one exit, including unwinding. A closure's obligations
+/// belong to its invocation, never to its construction.
+pub struct Frame {
+    row: Int
+    types: List<Int>
 }
 
 /// How a place takes part: a linear value it owns, or one a `read` or an `inout` parameter lends.
@@ -87,6 +95,7 @@ struct Walk {
     places: Places
     /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
     live: List<Int>
+    abandoned: Set<Int>
     scopes: List<Int>
     loops: List<Loop>
     /// The places a `read` argument lends until its call returns.
@@ -116,7 +125,7 @@ pub fn check(
             closers[id] = at
         }
     }
-    var out = Linear(diagnostics: [], not_yet: None)
+    var out = Linear(diagnostics: [], not_yet: None, cleanup: Map<Int, List<Frame>>())
     for body in bodies {
         let (bounds, closing) = match body.owner {
             OfFunction(id) => (found.fns[id].generics.bounds, closers[id])
@@ -137,6 +146,7 @@ pub fn check(
             places: storage.places(),
             moves: linear_moves.new(0),
             live: [],
+            abandoned: Set<Int>(),
             scopes: [],
             loops: [],
             loans: [],
@@ -147,7 +157,10 @@ pub fn check(
             not_yet: None,
             linear: Map<Int, Bool>(),
         )
-        walk_body(&w)
+        let frames = walk_body(&w)
+        if frames.len() > 0 {
+            out.cleanup[body.root.index] = frames
+        }
         if let Some(what) = w.not_yet {
             out.not_yet = Some(what)
             return out
@@ -163,23 +176,33 @@ fn not_yet(w: inout Walk, what: String) {
     }
 }
 
-fn walk_body(w: inout Walk) {
-    let block = view.child(w.s, w.body.root, Block) ?? return
+fn walk_body(w: inout Walk) -> List<Frame> {
+    let block = view.child(w.s, w.body.root, Block) ?? return []
     w.scopes.push(0)
     if let OfFunction(id) = w.body.owner {
         parameters(&w, id)
     }
     expr(&w, block, Value)
     close_scope(&w, block)
+    var frames = List<Frame>()
+    record_frame(&frames, -1, w.abandoned)
     var pending = w.pending.reversed()
     w.pending = []
     while w.not_yet.is_none() {
         let next = pending.pop() ?? break
         var child = closure_walk(w, next)
         walk_closure(&child, next)
+        record_frame(&frames, row(w, next.node), child.abandoned)
         pending.extend(child.pending.reversed())
         w.diagnostics.extend(child.diagnostics)
         w.not_yet = child.not_yet
+    }
+    frames
+}
+
+fn record_frame(frames: inout List<Frame>, at: Int, abandoned: Set<Int>) {
+    if abandoned.len() > 0 {
+        frames.push(Frame(row: at, types: abandoned.to_list().sorted()))
     }
 }
 
@@ -193,6 +216,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         moves: linear_moves.new(0),
         places: storage.places(),
         live: [],
+        abandoned: Set<Int>(),
         scopes: [],
         loops: [],
         loans: [],
@@ -322,6 +346,7 @@ fn bind(w: inout Walk, pattern: NodeId, site: NodeId) {
     let site_start = view.start(w.s, site)
     let site_end = view.end(w.s, site)
     for place in wildcards {
+        abandon(&w, place)
         w.moves.set(place, Moved(site_start, site_end))
     }
 }
@@ -413,6 +438,7 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         }
         _ => {}
     }
+    unwind(&w)
     if !w.diverged && exits(w, node) {
         w.diverged = true
     }
@@ -635,15 +661,40 @@ fn refuse_maybe(w: inout Walk, places: List<Int>) {
     }
 }
 
+fn abandon(w: inout Walk, place: Int) {
+    let slot = match w.places.steps[place] {
+        Root(_, slot) => slot
+        _ => panic("a binding is a root place")
+    }
+    let ty = if slot < w.slots.len() {
+        w.slots[slot]
+    } else {
+        w.captures[slot - w.slots.len()]
+    }
+    w.abandoned.add(ty.index)
+}
+
+/// On failure an inout argument cannot be written back. A read loan stays with its caller.
+fn unwind(w: inout Walk) {
+    for place in w.live {
+        if w.holds[place] != Some(Lent) && w.moves.get(place) == Live {
+            abandon(&w, place)
+        }
+    }
+}
+
 /// An exit at `node` leaving every binding from `from` on: a resource's own `close` may not leave
 /// its argument live there, as cleanup would hand it back to this `close`.
 fn leaving(w: inout Walk, node: NodeId, from: Int) {
-    let closed = argument(w) ?? return
-    if w.holds[closed] != Some(Owned) || w.moves.get(closed) != Live {
-        return
-    }
-    for at in from..w.live.len() {
-        if w.live[at] == closed {
+    let closed = argument(w)
+    var at = w.live.len()
+    while at > from {
+        at -= 1
+        let place = w.live[at]
+        if w.holds[place] != Some(Owned) || w.moves.get(place) != Live {
+            continue
+        }
+        if Some(place) == closed {
             return refuse_at(
                 &w,
                 "resource-close-escape",
@@ -652,6 +703,7 @@ fn leaving(w: inout Walk, node: NodeId, from: Int) {
                 "take it apart with the resource's own constructor pattern on every path",
             )
         }
+        abandon(&w, place)
     }
 }
 
@@ -726,27 +778,33 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             let value = parts.get(parts.len() - 1) ?? return
             expr(&w, value, destructuring(w, value, [pattern]))
             bind(&w, pattern, node)
+            unwind(&w)
         }
         AssignStmt => {
             let target = parts.get(0) ?? return
             let value = parts.get(1) ?? return
-            if touches_linear(&w, target) {
+            if is_linear_node(&w, target) {
                 return not_yet(&w, "assigning a linear place")
             }
             expr(&w, value, Value)
+            mutation(&w, target)
             expr(&w, target, Place)
+            access(&w, target, w.loans.len())
         }
         ForStmt => {
             let iterable = parts.get(1) ?? return
             let body = parts.get(2) ?? return
-            if let Some(ty) = w.body.types[row(w, iterable)] {
-                if is_linear(&w, ty) {
-                    return not_yet(&w, "iterating a linear value (iterations)")
-                }
-            }
             expr(&w, iterable, Value)
             let entered = !w.diverged
+            w.scopes.push(w.live.len())
+            if is_linear_node(&w, iterable) {
+                let slot =
+                    w.body.iterations[row(w, node)]
+                        ?? return not_yet(&w, "a linear iterator without its slot")
+                declare(&w, slot, Owned)
+            }
             run_loop(&w, body, None, parts.get(0), entered)
+            close_scope(&w, node)
         }
         WhileStmt => {
             let condition = parts.get(0) ?? return
@@ -757,9 +815,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             let sides = view.children(w.s, condition)
             let pattern = sides.get(0) ?? return
             let value = sides.get(1) ?? return
-            if is_linear_node(&w, value) {
-                return not_yet(&w, "a `while let` over a linear value")
-            }
+            release_value(&w, value)
             run_loop(&w, body, Some(value), Some(pattern), false)
         }
         LoopStmt => {
@@ -768,22 +824,6 @@ fn walk_statement(w: inout Walk, node: NodeId) {
         }
         _ => not_yet(&w, "an unread statement")
     }
-}
-
-/// Whether an assignment's target names a linear place or one this walk tracks.
-fn touches_linear(w: inout Walk, target: NodeId) -> Bool {
-    for index in target.index - w.s.tree.size[target.index] + 1..=target.index {
-        let at = index - w.body.first
-        if let Some(ty) = w.body.types[at] {
-            if is_linear(&w, ty) {
-                return true
-            }
-        }
-        if tracks(w, name_place(w, w.body.names[at]) ?? -1) {
-            return true
-        }
-    }
-    false
 }
 
 /// A loop walked once: each place live at its head and moved on a path back to it is refused,
@@ -881,15 +921,21 @@ fn loop_exit(w: inout Walk, node: NodeId, breaks: Bool) {
     w.diverged = true
 }
 
+/// A temporary released on an exit, including the failed edge of a let condition.
+fn release_value(w: inout Walk, value: NodeId) {
+    let ty = w.body.types[row(w, value)] ?? return
+    if is_linear(&w, ty) {
+        w.abandoned.add(ty.index)
+    }
+}
+
 fn if_expr(w: inout Walk, parts: List<NodeId>) {
     let condition = parts.get(0) ?? return
     var binder: NodeId? = None
     if view.kind(w.s, condition) == LetCondition {
         let sides = view.children(w.s, condition)
         let value = sides.get(1) ?? return
-        if is_linear_node(&w, value) {
-            return not_yet(&w, "an `if let` over a linear value")
-        }
+        release_value(&w, value)
         expr(&w, value, Value)
         binder = sides.get(0)
     } else {
@@ -1190,7 +1236,13 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 lend(&w, taken)
             }
         }
-        (Some(taken), None) => expr(&w, taken, optional_read(w, taken))
+        (Some(taken), None) => {
+            let how = optional_read(w, taken)
+            expr(&w, taken, how)
+            if how == Value {
+                release_value(&w, taken)
+            }
+        }
         _ if !field => expr(&w, callee, Borrow)
         _ => {}
     }

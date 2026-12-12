@@ -191,6 +191,8 @@ pub struct Builtin {
     module: Int
     generics: Generics
     signature: Signature
+    /// Type parameters whose arguments the builtin may clean up.
+    cleanup: List<Int>
     /// Its identity across toolchains: module, name, parameters and result as the row writes
     /// them, with rows that write alike numbered ` #2`, ` #3` and so on in row order.
     identity: String

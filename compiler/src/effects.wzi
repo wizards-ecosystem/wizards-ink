@@ -6,8 +6,11 @@
 
 import bodies
 import declare.Unit
+import holds
+import linear
 import report
 import report.Diagnostic
+import storage
 import tree.NodeId
 import typed
 import tree.NodeKind
@@ -29,12 +32,12 @@ import world.DefKind
 import world.Signature
 import world.World
 
-/// What calling a definition exercises: its authority as sorted effect ids, the parameters whose
-/// argument's authority a call adds, by index, and the first construct it cannot account for yet,
-/// which leaves the rest unknown.
+/// The ground row, the callable parameters it forwards and the type parameters it can
+/// abandon. The first unsupported construct leaves the rest of the summary unknown.
 pub struct Summary {
     ground: List<Int>
     forwarded: List<Int>
+    cleanup: List<Int>
     pending: String?
 }
 
@@ -58,18 +61,18 @@ pub fn check(
     found: World,
     units: List<Unit>,
     modules: List<bodies.Checked>,
+    cleanup: List<Map<Int, List<linear.Frame>>>,
+    held: holds.Holds,
     reporting: Bool,
 ) -> Checked {
-    let p = program(found, units, modules)
+    let p = program(found, units, modules, cleanup, held)
     let edges = calls_of(p)
     var functions = solve(p, edges)
     var tests = List<Summary>()
     for at in 0..found.tests.len() {
         tests.push(summarize_test(p, functions, at))
     }
-    let settled = functions
-    let closes = closes_of(p, settled, &functions, &tests)
-    propagate(edges, closes, &functions, &tests, p)
+    propagate(edges, &functions, &tests, p)
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
         None => []
@@ -161,9 +164,18 @@ struct Program {
     functions: List<Int?>
     tests: List<Int?>
     untyped: Map<Int, String>
+    cleanup: List<Map<Int, List<linear.Frame>>>
+    resources: Map<Int, List<Int>>
+    held: holds.Holds
 }
 
-fn program(found: World, units: List<Unit>, modules: List<bodies.Checked>) -> Program {
+fn program(
+    found: World,
+    units: List<Unit>,
+    modules: List<bodies.Checked>,
+    cleanup: List<Map<Int, List<linear.Frame>>>,
+    held: holds.Holds,
+) -> Program {
     var p = Program(
         found,
         units,
@@ -171,6 +183,9 @@ fn program(found: World, units: List<Unit>, modules: List<bodies.Checked>) -> Pr
         functions: found.fns.map(fn(_) { None }),
         tests: found.tests.map(fn(_) { None }),
         untyped: Map<Int, String>(),
+        cleanup,
+        held,
+        resources: Map<Int, List<Int>>(),
     )
     for index in 0..modules.len() {
         if let Some(what) = modules[index].not_yet {
@@ -187,6 +202,17 @@ fn program(found: World, units: List<Unit>, modules: List<bodies.Checked>) -> Pr
                 }
                 OfConstant(_) => {}
             }
+            for frame in cleanup[index][body.root.index] ?? [] {
+                for ty in frame.types {
+                    remember(found, &p.resources, TypeId(index: ty))
+                }
+            }
+            for row in body.calls {
+                let call = row ?? continue
+                for ty in cleanup_arguments(found, call) {
+                    remember(found, &p.resources, ty)
+                }
+            }
             p.bodies.push(body)
         }
     }
@@ -194,17 +220,18 @@ fn program(found: World, units: List<Unit>, modules: List<bodies.Checked>) -> Pr
 }
 
 fn nothing() -> Summary {
-    Summary(ground: [], forwarded: [], pending: None)
+    Summary(ground: [], forwarded: [], cleanup: [], pending: None)
 }
 
 fn unknown(what: String) -> Summary {
-    Summary(ground: [], forwarded: [], pending: Some(what))
+    Summary(ground: [], forwarded: [], cleanup: [], pending: Some(what))
 }
 
 fn join(left: Summary, right: Summary) -> Summary {
     Summary(
         ground: union(left.ground, right.ground),
         forwarded: union(left.forwarded, right.forwarded),
+        cleanup: union(left.cleanup, right.cleanup),
         pending: if left.pending.is_some() { left.pending } else { right.pending },
     )
 }
@@ -212,7 +239,7 @@ fn join(left: Summary, right: Summary) -> Summary {
 /// What naming or calling a known function adds: its authority, not the parameters it forwards,
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
-    Summary(ground: found.ground, forwarded: [], pending: None)
+    Summary(ground: found.ground, forwarded: [], cleanup: [], pending: None)
 }
 
 /// Two sorted lists merged, each element once.
@@ -245,6 +272,7 @@ fn builtin_summary(found: World, builtin: Int) -> Summary {
     Summary(
         ground: set_of(found.builtins[builtin].signature.effects),
         forwarded: [],
+        cleanup: [],
         pending: None,
     )
 }
@@ -275,7 +303,8 @@ fn structural(found: World, ty: TypeId?) -> Summary? {
 
 fn row_summary(row: Row) -> Summary {
     match row {
-        Uses(effects) => Summary(ground: set_of(effects), forwarded: [], pending: None)
+        Uses(effects) =>
+            Summary(ground: set_of(effects), forwarded: [], cleanup: [], pending: None)
         _ => unknown("effects through an inferred row")
     }
 }
@@ -314,37 +343,7 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
     for slot in 0..body.slots.len() {
         flags.push(forwarded.contains(slot))
     }
-    Site(body, s, block, forwarded: flags, frames: frames_of(s, body))
-}
-
-/// Each row's innermost frame, found from the root down: a frame's rows are its node's subtree.
-fn frames_of(s: Syntax, body: Body) -> List<Int> {
-    let count = body.types.len()
-    var frames = List<Int>()
-    for _ in 0..count {
-        frames.push(-1)
-    }
-    var open = List<(Int, Int)>()
-    var row = count - 1
-    while row >= 0 {
-        loop {
-            match open.last() {
-                Some((_, first)) if first > row => {
-                    let _ = open.pop()
-                }
-                _ => break
-            }
-        }
-        frames[row] = match open.last() {
-            Some((frame, _)) => frame
-            None => -1
-        }
-        if body.closures[row].is_some() {
-            open.push((row, row - s.tree.size[body.first + row] + 1))
-        }
-        row -= 1
-    }
-    frames
+    Site(body, s, block, forwarded: flags, frames: storage.frames(s, body))
 }
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
@@ -367,6 +366,11 @@ fn walk(r: Reading) -> Summary {
         }
         w.frames = Map<Int, Summary>()
         w.read = Set<(Int, Int)>()
+        for frame in plans(r.p, r.site.body) {
+            for ty in frame.types {
+                abandon(r, &w, frame.row, TypeId(index: ty))
+            }
+        }
         for index in low..block.index + 1 {
             visit(r, &w, NodeId(index))
         }
@@ -469,7 +473,7 @@ fn named(
 fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
     let (frame, slot) = place
     if frame < 0 && (r.site.forwarded.get(slot) ?? false) {
-        return Summary(ground: [], forwarded: [slot], pending: None)
+        return Summary(ground: [], forwarded: [slot], cleanup: [], pending: None)
     }
     w.read.add(place)
     if let Some(bound) = w.slots[place] {
@@ -605,6 +609,11 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsFunction(callee) => {
             let reached = r.summaries[callee]
             absorb(&w, frame, direct(reached))
+            for param in reached.cleanup {
+                if let Some(ty) = call.type_args.get(param) {
+                    abandon(r, &w, frame, ty)
+                }
+            }
             for param in reached.forwarded {
                 let found =
                     argument(r, w, call.sources.get(param), args, receiver)
@@ -612,14 +621,24 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 absorb(&w, frame, found)
             }
         }
-        CallsBuiltin(builtin) => absorb(&w, frame, builtin_summary(r.p.found, builtin))
+        CallsBuiltin(builtin) => {
+            absorb(&w, frame, builtin_summary(r.p.found, builtin))
+            for ty in cleanup_arguments(r.p.found, call) {
+                abandon(r, &w, frame, ty)
+            }
+        }
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
             absorb(
                 &w,
                 frame,
-                Summary(ground: set_of(signature.effects), forwarded: [], pending: None),
+                Summary(
+                    ground: set_of(signature.effects),
+                    forwarded: [],
+                    cleanup: [],
+                    pending: None,
+                ),
             )
             for param in forwarded_params(r.p.found, signature) {
                 let found =
@@ -731,11 +750,19 @@ fn calls_of(p: Program) -> List<List<Int>> {
 
 fn reached_by(p: Program, body: Body) -> List<Int> {
     var reached = Set<Int>()
+    for frame in plans(p, body) {
+        for ty in frame.types {
+            dependencies(p, &reached, TypeId(index: ty))
+        }
+    }
     for row in 0..body.types.len() {
         if let Some(FunctionRef(callee)) = body.names[row] {
             reached.add(callee)
         }
         let call = body.calls[row] ?? continue
+        for ty in cleanup_arguments(p.found, call) {
+            dependencies(p, &reached, ty)
+        }
         if let CallsFunction(callee) = call.callee {
             reached.add(callee)
             for param in 0..call.sources.len() {
@@ -796,6 +823,7 @@ fn solve(p: Program, edges: List<List<Int>>) -> List<Summary> {
             let grew =
                 next.ground != summaries[member].ground
                     || next.forwarded != summaries[member].forwarded
+                    || next.cleanup != summaries[member].cleanup
             summaries[member] = next
             if grew {
                 for caller in callers[member] {
@@ -874,71 +902,70 @@ fn components(edges: List<List<Int>>) -> List<List<Int>> {
     found
 }
 
-/// The `close` functions each function's and each test's body may run through a value it holds,
-/// and, until the drop plans of the linear pass say which cleanups run where, a body that holds a
-/// value whose cleanup exercises authority is left unknown.
-fn closes_of(
-    p: Program,
-    summaries: List<Summary>,
-    functions: inout List<Summary>,
-    tests: inout List<Summary>,
-) -> List<List<Int>> {
-    var memo = Map<Int, List<Int>>()
-    var closes = List<List<Int>>()
-    for function in 0..p.found.fns.len() {
-        let reached = match p.functions[function] {
-            Some(at) =>
-                held_closes(p, summaries, p.bodies[at], &memo, &functions[function])
-            None => []
-        }
-        closes.push(reached)
-    }
-    for index in 0..p.found.tests.len() {
-        if let Some(at) = p.tests[index] {
-            let _ = held_closes(p, summaries, p.bodies[at], &memo, &tests[index])
-        }
-    }
-    closes
+fn plans(p: Program, body: Body) -> List<linear.Frame> {
+    p.cleanup[body.module - p.found.hosts][body.root.index] ?? []
 }
 
-let held_cleanup = "cleanup effects before the drop plans"
-
-fn held_closes(
-    p: Program,
-    summaries: List<Summary>,
-    body: Body,
-    memo: inout Map<Int, List<Int>>,
-    summary: inout Summary,
-) -> List<Int> {
-    var resources = Set<Int>()
-    for row in 0..body.types.len() {
-        let ty = body.types[row] ?? continue
-        for def in resources_in(p.found, &memo, ty) {
-            resources.add(def)
-        }
+/// The solver must schedule possible closers before a generic call even when the
+/// callee's cleanup parameters have not yet reached their fixed point.
+fn cleanup_arguments(found: World, call: typed.Call) -> List<TypeId> {
+    if call.type_args.len() == 0 {
+        return []
     }
-    var reached = List<Int>()
-    for def in resources.to_list().sorted() {
-        let effectful = match p.found.defs[def].close {
-            Some(ClosedBy(close)) => {
-                reached.push(close)
-                summaries[close].ground.len() > 0 || summaries[close].pending.is_some()
+    var args = List<TypeId>()
+    match call.callee {
+        CallsBuiltin(index) => {
+            for param in found.builtins[index].cleanup {
+                if let Some(ty) = call.type_args.get(param) {
+                    args.push(ty)
+                }
             }
-            Some(ClosedByBuiltin(builtin)) =>
-                p.found.builtins[builtin].signature.effects.len() > 0
-            None => false
         }
-        if effectful && summary.pending.is_none() {
-            summary.pending = Some(held_cleanup)
+        CallsFunction(index) => {
+            let bounds = found.fns[index].generics.bounds
+            for param in 0..call.type_args.len() {
+                if (bounds.get(param) ?? 0) & world.copy == 0 {
+                    args.push(call.type_args[param])
+                }
+            }
+        }
+        _ => {}
+    }
+    args
+}
+
+fn dependencies(p: Program, reached: inout Set<Int>, ty: TypeId) {
+    for def in p.resources[ty.index] ?? [] {
+        if let Some(ClosedBy(id)) = p.found.defs[def].close {
+            reached.add(id)
         }
     }
-    reached
+}
+
+fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
+    let found = r.p.found
+    if let OfFunction(id) = r.site.body.owner {
+        let bounds = found.fns[id].generics.bounds
+        for param in holds.resource_params(found, r.p.held, ty) {
+            if (bounds.get(param) ?? 0) & world.copy == 0 {
+                absorb(&w, frame, Summary(..nothing(), cleanup: [param]))
+            }
+        }
+    }
+    for def in r.p.resources[ty.index] ?? [] {
+        match found.defs[def].close {
+            Some(ClosedBy(close)) => absorb(&w, frame, direct(r.summaries[close]))
+            Some(ClosedByBuiltin(index)) =>
+                absorb(&w, frame, builtin_summary(found, index))
+            None => {}
+        }
+    }
 }
 
 /// The resources a value of `ty` may hold, through every field, payload and type argument.
-fn resources_in(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) -> List<Int> {
-    if let Some(known) = memo[ty.index] {
-        return known
+fn remember(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) {
+    if memo[ty.index].is_some() {
+        return
     }
     var resources = Set<Int>()
     var seen = Set<Int>()
@@ -963,23 +990,20 @@ fn resources_in(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) -> Li
             _ => {}
         }
     }
-    let held = resources.to_list().sorted()
-    memo[ty.index] = held
-    held
+    memo[ty.index] = resources.to_list().sorted()
 }
 
 /// Each summary left unknown makes every caller's unknown, through calls and the cleanups a
 /// body may run.
 fn propagate(
     edges: List<List<Int>>,
-    closes: List<List<Int>>,
     functions: inout List<Summary>,
     tests: inout List<Summary>,
     p: Program,
 ) {
     var callers = edges.map(fn(_) { List<Int>() })
     for function in 0..edges.len() {
-        for callee in union(edges[function], closes[function].sorted()) {
+        for callee in edges[function] {
             callers[callee].push(function)
         }
     }
@@ -1352,7 +1376,8 @@ fn polymorphic_values(
         for row in 0..body.names.len() {
             if let Some(FunctionRef(function)) = body.names[row] {
                 let found = analysis.functions[function]
-                if found.forwarded.len() == 0 || found.pending.is_some() {
+                if (found.forwarded.len() == 0 && found.cleanup.len() == 0)
+                    || found.pending.is_some() {
                     continue
                 }
                 let node = NodeId(index: body.first + row)

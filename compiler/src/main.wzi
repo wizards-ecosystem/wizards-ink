@@ -679,6 +679,7 @@ struct Analysis {
     program: bodies.Program
     order: constants.Order
     entry_unit: Int
+    held: holds.Holds
     effects: effects.Analysis
     issues: List<List<report.Diagnostic>>
 }
@@ -719,28 +720,28 @@ fn analyze(
     // As stage 0 does: linearity and task handles are checked only in a program no earlier pass
     // refused.
     var escaped = List<List<report.Diagnostic>>()
+    var cleanup = List<Map<Int, List<linear.Frame>>>()
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
         if !checking || module.not_yet.is_some() {
+            cleanup.push(Map<Int, List<linear.Frame>>())
             escaped.push([])
             continue
         }
         let syntax = d.units[index].syntax
-        var refusals = List<report.Diagnostic>()
-        if index < shown {
-            let walked = linear.check(
-                program.world,
-                solved,
-                syntax,
-                hosts + index,
-                module.bodies,
-            )
-            if let Some(what) = walked.not_yet {
-                return Err(NotYet(what))
-            }
-            refusals = walked.diagnostics
+        let walked = linear.check(
+            program.world,
+            solved,
+            syntax,
+            hosts + index,
+            module.bodies,
+        )
+        if let Some(what) = walked.not_yet {
+            return Err(NotYet("{d.units[index].name}: {what}"))
         }
+        cleanup.push(walked.cleanup)
+        var refusals = walked.diagnostics
         refusals.extend(
             task_escape.check(
                 program.world,
@@ -753,17 +754,25 @@ fn analyze(
         escaped.push(refusals)
     }
     let reporting = checking && escaped.all(fn(found_in) { found_in.len() == 0 })
-    let effected = effects.check(program.world, d.units, program.modules, reporting)
+    let held = holds.solve(program.world)
+    let effected = effects.check(
+        program.world,
+        d.units,
+        program.modules,
+        cleanup,
+        held,
+        reporting,
+    )
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]
         if let Some(what) = checked.not_yet {
-            return Err(NotYet(what))
+            return Err(NotYet("{d.units[index].name}: {what}"))
         }
         let unit = d.units[index]
         let module = hosts + index
         if let Some(what) = effects.pending_in(program.world, effected.analysis, module) {
-            return Err(NotYet(what))
+            return Err(NotYet("{d.units[index].name}: {what}"))
         }
         var diagnostics = declaration_diagnostics(d, index)
         diagnostics.extend(ordered.diagnostics[index])
@@ -783,6 +792,7 @@ fn analyze(
             program,
             order: ordered.order,
             entry_unit,
+            held,
             effects: effected.analysis,
             issues,
         ),
@@ -929,7 +939,7 @@ fn image_of(
         Err(Broken(why)) => return Refused("defect {why}")
         Err(NotYet(what)) => return Pending(what)
     }
-    let held = holds.solve(program.world)
+    let held = analysis.held
     var lowered = match lower.lower(
         made,
         program.world,

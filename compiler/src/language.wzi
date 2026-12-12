@@ -553,12 +553,23 @@ fn function(
                 ?? return Err(refuse("`{path}` is no standard effect"))
         effects.push(id)
     }
+    var cleanup = List<Int>()
+    for key in try texts(entries, "cleanup") {
+        let index =
+            generics.names.index_of(key)
+                ?? return Err(refuse("`{key}` is no type parameter"))
+        if cleanup.contains(index) {
+            return Err(refuse("duplicate cleanup parameter `{key}`"))
+        }
+        cleanup.push(index)
+    }
     Ok(
         Builtin(
             name,
             module,
             generics,
             signature: Signature(params, result, effects),
+            cleanup,
             identity,
         ),
     )
