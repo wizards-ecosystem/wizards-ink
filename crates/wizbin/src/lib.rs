@@ -10,16 +10,15 @@ use std::io::Write;
 
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::{
-    CallAdmission, CallDepth, CallableIdentity, FUEL, FailureCause, FailureSite, ResourceLimit,
-    TaskKey,
+    CallAdmission, CallDepth, CallableIdentity, FailureCause, FailureSite, ResourceLimit, TaskKey,
 };
 use wizexec::interp::builtins::{CapabilityState, Host};
 use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
 use wizexec::interp::value::{Value, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
-use wizexec::native::cleanup::{NativeExecution, NativeExecutionStep};
-use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeState, facts};
-use wizexec::runtime::host::{HostSignal, signals};
+use wizexec::native::cleanup::NativeExecution;
+use wizexec::native::{CompiledProgram, NativeHost, NativeState, facts, scheduler};
+use wizexec::runtime::host::signals;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, fresh_seed};
 use wizir::code::{BodyId, Program, Reg};
 use wizir::ids::{MainEntry, ModuleId};
@@ -204,46 +203,8 @@ fn run_main(
     };
     let body = program.body(body);
     state.box_parameters(&body.cells, body.param_count());
-    let mut execution = NativeExecution::new(state, root.stack.clone());
-    loop {
-        match execution.step(native, &mut root, TaskKey::ROOT, FUEL)? {
-            NativeExecutionStep::Returned(value) => {
-                admission.retire(&mut root.depth);
-                return Ok(Ok(value));
-            }
-            NativeExecutionStep::Failed(failure) => {
-                admission.retire(&mut root.depth);
-                return Ok(Err(failure));
-            }
-            NativeExecutionStep::Suspended(NativeChunk::Yielded, _) => {
-                if !execution.closing()
-                    && let Some(signal) = root.driver.signal()
-                {
-                    let (module, span) = root.current(execution.state());
-                    let failure = match signal {
-                        HostSignal::Interrupt => {
-                            root.driver.request_exit(signals::INTERRUPT_EXIT);
-                            let mut failure = root.panic(module, span, "interrupted".to_string());
-                            failure.cause = FailureCause::Termination(signals::INTERRUPT_EXIT);
-                            failure
-                        }
-                        HostSignal::Terminate => {
-                            let mut failure =
-                                root.panic(module, span, "task cancelled".to_string());
-                            failure.cause = FailureCause::Cancellation;
-                            failure
-                        }
-                    };
-                    execution.fail(&mut root, failure);
-                }
-            }
-            NativeExecutionStep::Suspended(_, _) => {
-                let (module, span) = root.current(execution.state());
-                let failure = root.panic(module, span, NEEDS_VM.to_string());
-                execution.fail(&mut root, failure);
-            }
-        }
-    }
+    let execution = NativeExecution::new(state, root.stack.clone());
+    scheduler::run(native, &mut root, execution, admission)
 }
 
 /// `main`'s native state with its arguments in its first registers, when compiled code enters the body at its start.
@@ -322,15 +283,6 @@ impl Machine<'_> {
             span: info.span,
             name: info.name.clone(),
         }
-    }
-
-    fn current(&self, state: &NativeState) -> (ModuleId, Span) {
-        let (body, pc) = state.current();
-        let info = self.program.body(body);
-        (
-            info.module,
-            info.spans.get(pc as usize).copied().unwrap_or(info.span),
-        )
     }
 
     fn panic(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {

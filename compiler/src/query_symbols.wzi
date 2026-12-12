@@ -20,6 +20,7 @@ pub enum Meaning {
     Function(Int)
     Builtin(Int)
     Variant(Int, Int)
+    Requirement(Int, Int)
 }
 
 pub struct Symbol {
@@ -223,7 +224,7 @@ fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
     result
 }
 
-fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
+pub fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     let tree = parents(syntax)
     let found = snapshot.analysis.program
@@ -394,6 +395,13 @@ pub fn type_text(found: World, meaning: Meaning) -> String? {
         Meaning.Builtin(id) => {
             let row = found.builtins[id]
             Some(query_facts.signature_type(found, row.generics.names, row.signature))
+        }
+        Meaning.Requirement(id, index) => {
+            let contract = found.interfaces[id]
+            let method = contract.requirements[index]
+            var names = contract.generics.names
+            names.push("Self")
+            Some(query_facts.signature_type(found, names, method.signature))
         }
         Meaning.Variant(id, index) => {
             let def = found.defs[id]

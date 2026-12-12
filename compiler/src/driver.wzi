@@ -1,6 +1,7 @@
 import std.fs
 import bodies
 import constants
+import crossing
 import declare
 import declare.Unit
 import dump
@@ -240,6 +241,7 @@ pub fn analyze_partial(
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
     var pending: String? = None
+    let shapes = crossing.solve(program.world)
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -275,6 +277,7 @@ pub fn analyze_partial(
                 module.bodies,
             ),
         )
+        refusals.extend(crossing.tasks(program.world, shapes, syntax, module.bodies))
         escaped.push(refusals)
     }
     let reporting =
@@ -286,6 +289,7 @@ pub fn analyze_partial(
         d.units,
         program.modules,
         cleanup,
+        shapes,
         reporting,
     )
     var issues = List<List<report.Diagnostic>>()

@@ -8,6 +8,7 @@ pub enum Question {
     TypeAt
     ExpectedType
     Symbols
+    Members
     AllowedEffects
     Definition
     Hover
@@ -112,6 +113,12 @@ pub fn catalogue() -> List<Entry> {
             question: Question.Symbols,
             name: "symbols",
             summary: "Everything nameable at a position, with types.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Members,
+            name: "members",
+            summary: "What can follow a member or path access here: public module items, legal fields or variants, and receiver-callable functions.",
             params: position(),
         ),
         Entry(

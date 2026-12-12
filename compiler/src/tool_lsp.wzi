@@ -5,6 +5,8 @@ import lsp_wire
 import query_catalogue.Question
 import query_inputs.Input
 import query_inputs.Target
+import query_members
+import query_symbols
 import query_service
 import query_service.Service
 import tool_json
@@ -34,6 +36,7 @@ struct Server {
     documents: Map<String, Document>
     published: Map<String, String>
     release: String
+    completion_kinds: Set<Int>
 }
 
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
@@ -45,6 +48,7 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
         documents: Map<String, Document>(),
         published: Map<String, String>(),
         release,
+        completion_kinds: (1..19).to_list().to_set(),
     )
     loop {
         let value = match lsp_wire.read() {
@@ -117,10 +121,17 @@ fn dispatch(caps: Caps, server: inout Server, message: Message) uses env, fs.rea
                 server.phase = Phase.ShuttingDown
                 lsp_wire.write(tool_rpc.result(id, json.Value.Null))
             }
-            "textDocument/hover" |
+            "textDocument/completion" |
+                "textDocument/hover" |
                 "textDocument/definition" |
                 "textDocument/formatting" => {
-                match feature(caps, &server.service, method, params) {
+                match feature(
+                    caps,
+                    &server.service,
+                    method,
+                    params,
+                    server.completion_kinds,
+                ) {
                     Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
                     Err(why) => error(id, -32602, why)
                 }
@@ -182,6 +193,7 @@ fn initialize(
             return Err("the client must support UTF-16 positions")
         }
     }
+    server.completion_kinds = try completion_kinds(capabilities)
     let root = try root_for(params)
     var warning: String? = None
     if let Some(root) = root {
@@ -204,6 +216,12 @@ fn initialize(
         [
             tool_json.member("positionEncoding", json.Value.Text("utf-16")),
             tool_json.member("textDocumentSync", sync),
+            tool_json.member(
+                "completionProvider",
+                tool_json.object(
+                    [tool_json.member("triggerCharacters", tool_json.strings(["."]))],
+                ),
+            ),
             tool_json.member("definitionProvider", json.Value.Bool(true)),
             tool_json.member("hoverProvider", json.Value.Bool(true)),
             tool_json.member("documentFormattingProvider", json.Value.Bool(true)),
@@ -349,6 +367,7 @@ fn feature(
     service: inout Service,
     method: String,
     params: json.Value,
+    completion_kinds: Set<Int>,
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
@@ -390,6 +409,35 @@ fn feature(
             ?? return Err("position.character must be a non-negative integer")
     if line > 2147483647 || column > 2147483647 {
         return Err("the position is outside the uinteger range")
+    }
+    if method == "textDocument/completion" {
+        let (snapshot, cursor) = try query_service.selection(
+            service,
+            path,
+            Position(line, column),
+            Units.Utf16,
+        )
+        let symbols = match try query_members.at(snapshot, cursor) {
+            Some(members) => members
+            None =>
+                query_symbols.json_symbols(
+                    snapshot.analysis.program.world,
+                    query_symbols.at(snapshot, cursor),
+                )
+        }
+        let list = match symbols {
+            json.Value.Array(items) => items
+            _ => return Err("completion candidates must be an array")
+        }
+        let items = list.map(fn(symbol) { completion_item(symbol, completion_kinds) })
+        return Ok(
+            tool_json.object(
+                [
+                    tool_json.member("isIncomplete", json.Value.Bool(false)),
+                    tool_json.member("items", json.Value.Array(items)),
+                ],
+            ),
+        )
     }
     let question = if method == "textDocument/hover" {
         Question.Hover
@@ -440,6 +488,49 @@ fn feature(
             ],
         ),
     )
+}
+
+fn completion_kinds(capabilities: json.Value) -> Result<Set<Int>, String> {
+    let empty = tool_json.object([])
+    let text = tool_json.get(capabilities, "textDocument") ?? empty
+    let completion = tool_json.get(text, "completion") ?? empty
+    let kinds = tool_json.get(completion, "completionItemKind") ?? empty
+    let set = tool_json.get(kinds, "valueSet") ?? return Ok((1..19).to_list().to_set())
+    let list = match set {
+        json.Value.Array(values) => values
+        _ => return Err("completionItemKind.valueSet must be an array")
+    }
+    var accepted = Set<Int>()
+    for value in list {
+        let kind =
+            tool_json.nonnegative(value)
+                ?? return Err("completionItemKind.valueSet must contain integers")
+        accepted.add(kind)
+    }
+    Ok(accepted)
+}
+
+fn completion_item(symbol: json.Value, kinds: Set<Int>) -> json.Value {
+    let name = tool_json.text(symbol, "name") ?? ""
+    let (exact, fallback) = match tool_json.text(symbol, "kind") ?? "" {
+        "function" | "builtin" => (3, 3)
+        "constant" => (21, 12)
+        "struct" => (22, 7)
+        "enum" => (13, 13)
+        "variant" => (20, 13)
+        "module" => (9, 9)
+        _ => (6, 6)
+    }
+    let kind = if kinds.contains(exact) { exact } else { fallback }
+    var fields = [
+        tool_json.member("label", json.Value.Text(name)),
+        tool_json.member("kind", tool_json.number(kind)),
+        tool_json.member("sortText", json.Value.Text("500{name}")),
+    ]
+    if let Some(ty) = tool_json.text(symbol, "ty") {
+        fields.push(tool_json.member("detail", json.Value.Text(ty)))
+    }
+    tool_json.object(fields)
 }
 
 fn definition_source(service: Service, file: String, start: Int, end: Int) -> Location?

@@ -339,7 +339,9 @@ impl Program {
         let body = self.body(caller);
         let plan = body.unwind[pc as usize];
         match body.code[pc as usize] {
-            Op::Call(..) | Op::Cleanup(..) => super::resume_plan(&self.cleanups, plan),
+            Op::Call(..) | Op::Cleanup(..) | Op::MapLit(..) => {
+                super::resume_plan(&self.cleanups, plan)
+            }
             Op::CallDefault(..) | Op::ConstRef(..) => plan,
             _ => unreachable!("a suspended frame is making a call or running cleanup"),
         }

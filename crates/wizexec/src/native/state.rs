@@ -740,6 +740,11 @@ impl NativeState {
         Some(value)
     }
 
+    /// A host operation inspects its arguments before it can proceed and take them.
+    pub fn copy_value(&mut self, reg: Reg) -> Option<GuestValue> {
+        self.with_value(reg, GuestValue::clone)
+    }
+
     /// `value` into `reg`, a scalar as a scalar and anything else as an object.
     pub fn write_value(&mut self, reg: Reg, value: GuestValue) {
         match NativeOwned::from_value(value) {

@@ -354,7 +354,10 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     for (pc, op) in body.code.iter().enumerate() {
-        if native[pc] && matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan)) {
+        if native[pc]
+            && (matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan))
+                || matches!(*op, Op::MapLit(_, _, _, true)))
+        {
             resumable[pc + 1] = true;
         }
     }

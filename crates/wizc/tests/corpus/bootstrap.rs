@@ -36,11 +36,8 @@ fn the_compiler_reproduces_its_image_and_executable() {
         fs::write(sources.join(name.strip_prefix("/std/").unwrap()), bytes).unwrap();
     }
     copy_tree(&left, &right);
-    let (a, again) = std::thread::scope(|scope| {
-        let first = scope.spawn(|| seed(&stage_zero, &left, target));
-        let again = seed(&stage_zero, &right, target);
-        (first.join().expect("the first seed build"), again)
-    });
+    let a = seed(&stage_zero, &left, target);
+    let again = seed(&stage_zero, &right, target);
     compare(
         "A executables",
         &fs::read(&a).unwrap(),

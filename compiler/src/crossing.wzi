@@ -1,0 +1,469 @@
+// Authority a value may hold across task boundaries (ADR-0184 and ADR-0211).
+
+import holds.Reach
+import report
+import report.Diagnostic
+import storage
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import typed.Callee
+import typed.Capture
+import typed.Matched
+import typed.Owner
+import typed.Resolution
+import typed.Source
+import types.Row
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import world
+import world.World
+
+pub enum Refusal {
+    Capability
+    Bound
+    Function
+}
+
+pub struct Refused {
+    name: String
+    why: Refusal
+}
+
+pub struct Shapes {
+    capabilities: List<Reach>
+    functions: List<Reach>
+}
+
+pub fn solve(found: World) -> Shapes {
+    let delegated = found.owned["Delegated"]
+    var authority = Set<Int>()
+    if let Some(revoker) = found.owned["Revoker"] {
+        authority.add(revoker)
+    }
+    for builtin in found.builtins {
+        if builtin.operation == "cap delegate" {
+            let param = builtin.signature.params.get(0) ?? continue
+            if let Nominal(def, _) = found.types.kind(param.ty) {
+                authority.add(def)
+            }
+        }
+    }
+    let readers = readers_of(found)
+    Shapes(
+        capabilities: solve_for(found, readers, authority, delegated, functions: false),
+        functions: solve_for(found, readers, authority, delegated, functions: true),
+    )
+}
+
+fn readers_of(found: World) -> List<List<Int>> {
+    var readers = found.defs.map(fn(_) { List<Int>() })
+    for index in 0..found.defs.len() {
+        var pending = world.parts(found.defs[index])
+        var seen = Set<TypeId>()
+        var named = Set<Int>()
+        while let Some(ty) = pending.pop() {
+            if seen.contains(ty) {
+                continue
+            }
+            seen.add(ty)
+            match found.types.kind(ty) {
+                Nominal(def, parts) => {
+                    named.add(def)
+                    pending.extend(found.types.items(parts))
+                }
+                Tuple(parts) | Container(_, parts) =>
+                    pending.extend(found.types.items(parts))
+                Callable(parts, result, Row.Uses(effects)) if effects.len() == 0 => {
+                    pending.extend(found.types.items(parts))
+                    pending.push(result)
+                }
+                _ => {}
+            }
+        }
+        for def in named {
+            readers[def].push(index)
+        }
+    }
+    readers
+}
+
+fn solve_for(
+    found: World,
+    readers: List<List<Int>>,
+    authority: Set<Int>,
+    delegated: Int?,
+    functions: Bool,
+) -> List<Reach> {
+    var reaches = List<Reach>()
+    var pending = List<Int>()
+    var queued = List<Bool>()
+    for index in 0..found.defs.len() {
+        let holds = authority.contains(index)
+        reaches.push(Reach(ground: holds, params: []))
+        let expandable = !holds && Some(index) != delegated
+        queued.push(expandable)
+        if expandable {
+            pending.push(index)
+        }
+    }
+    while let Some(index) = pending.pop() {
+        queued[index] = false
+        let next = reach(found, reaches, world.parts(found.defs[index]), functions)
+        if next == reaches[index] {
+            continue
+        }
+        reaches[index] = next
+        for reader in readers[index] {
+            if !queued[reader] && !authority.contains(reader)
+                && Some(reader) != delegated {
+                pending.push(reader)
+                queued[reader] = true
+            }
+        }
+    }
+    reaches
+}
+
+fn reach(
+    found: World,
+    shapes: List<Reach>,
+    roots: List<TypeId>,
+    functions: Bool,
+) -> Reach {
+    var pending = roots
+    var seen = Set<TypeId>()
+    var params = Set<Int>()
+    while let Some(ty) = pending.pop() {
+        if seen.contains(ty) {
+            continue
+        }
+        seen.add(ty)
+        match found.types.kind(ty) {
+            Generic(param) => params.add(param)
+            Tuple(parts) => pending.extend(found.types.items(parts))
+            Container(name, parts) if name != "Task" && name != "Channel" =>
+                pending.extend(found.types.items(parts))
+            Callable(parts, result, row) if functions => {
+                if row != Row.Uses([]) {
+                    return Reach(ground: true, params: [])
+                }
+                pending.extend(found.types.items(parts))
+                pending.push(result)
+            }
+            Nominal(def, parts) => {
+                let known = shapes[def]
+                if known.ground {
+                    return Reach(ground: true, params: [])
+                }
+                for param in known.params {
+                    pending.push(found.types.parts[parts.start + param])
+                }
+            }
+            _ => {}
+        }
+    }
+    Reach(ground: false, params: params.to_list().sorted())
+}
+
+struct Context {
+    world: World
+    shapes: Shapes
+    s: Syntax
+    body: Body
+    frames: List<Int>
+    bounds: List<Int>
+    immutable: Map<(Int, Int), Int>
+}
+
+fn context(found: World, shapes: Shapes, s: Syntax, body: Body) -> Context {
+    let frames = storage.frames(s, body)
+    let bounds = match body.owner {
+        OfFunction(index) => found.fns[index].generics.bounds
+        _ => []
+    }
+    var immutable = Map<(Int, Int), Int>()
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if view.kind(s, node) != LetStmt || view.has_token(s, node, Var) {
+            continue
+        }
+        let parts = view.children(s, node)
+        let pattern = parts.get(0) ?? continue
+        let value = unwrapped(s, parts.last() ?? continue)
+        if let Some(BindsSlot(slot)) = body.matched[pattern.index - body.first] {
+            immutable[(frames[row], slot)] = value.index - body.first
+        }
+    }
+    Context(world: found, shapes, s, body, frames, bounds, immutable)
+}
+
+pub fn stored(found: World, shapes: Shapes, s: Syntax, body: Body) -> Map<Int, Refused> {
+    let candidates = closures(s, body, task: false)
+    if candidates.len() == 0 {
+        return Map<Int, Refused>()
+    }
+    let context = context(found, shapes, s, body)
+    var refused = Map<Int, Refused>()
+    for row in candidates {
+        if let Some((name, why)) = inspect(
+            context,
+            row,
+            supervised: false,
+            stored: true,
+        ).get(0) {
+            refused[row] = Refused(name: view.text(s, name), why)
+        }
+    }
+    refused
+}
+
+pub fn tasks(
+    found: World,
+    shapes: Shapes,
+    s: Syntax,
+    bodies: List<Body>,
+) -> List<Diagnostic> {
+    var diagnostics = List<Diagnostic>()
+    for body in bodies {
+        let candidates = closures(s, body, task: true)
+        if candidates.len() == 0 {
+            continue
+        }
+        let context = context(found, shapes, s, body)
+        for row in candidates {
+            let node = NodeId(index: body.first + row)
+            let kind = view.kind(s, node)
+            for (name, why) in inspect(
+                context,
+                row,
+                supervised: kind == SuperviseExpr,
+                stored: false,
+            ) {
+                diagnostics.push(task_error(s, name, why))
+            }
+        }
+    }
+    diagnostics
+}
+
+fn closures(s: Syntax, body: Body, task: Bool) -> List<Int> {
+    var found = List<Int>()
+    for row in 0..body.closures.len() {
+        let made = body.closures[row] ?? continue
+        if made.captures.len() == 0 {
+            continue
+        }
+        let kind = view.kind(s, NodeId(index: body.first + row))
+        if task == (kind == SpawnExpr || kind == SuperviseExpr) {
+            found.push(row)
+        }
+    }
+    found
+}
+
+fn task_error(s: Syntax, name: NodeId, why: Refusal) -> Diagnostic {
+    let (code, message, help) = match why {
+        Capability =>
+            (
+                "capability-crossing",
+                "a capability crosses into a spawned task only inside `Delegated`",
+                "write `delegate(...)` around it where the task takes it",
+            )
+        Bound =>
+            (
+                "missing-bound",
+                "a value of a type parameter crosses into a spawned task only when the parameter has a `Transfer` bound: it may be a capability",
+                "write `: Transfer` on the type parameter",
+            )
+        Function =>
+            (
+                "capability-crossing",
+                "a function value that may hold a capability cannot cross into a spawned task",
+                "pass the capability through `delegate(...)` and let the task build its own closure",
+            )
+    }
+    report
+        .error(code, view.start(s, name), view.end(s, name), message)
+        .with_fix(report.suggest(help, []))
+}
+
+pub fn store_error(s: Syntax, value: NodeId, refused: Refused) -> Diagnostic {
+    let name = refused.name
+    let message = match refused.why {
+        Capability =>
+            "this function value holds `{name}`, a capability, but a function type with no `uses` holds none: delegate it first and hand over the value, as `let handed = delegate({name})`, pass `{name}` in as a parameter, or write the authority it is for into the type with `uses`"
+        Bound =>
+            "this function value holds `{name}`, whose type parameter has no `Transfer` bound and so may be a capability, but a function type with no `uses` holds none: write `: Transfer` on the parameter, or pass `{name}` in as a parameter"
+        Function =>
+            "this function value holds `{name}`, a function value that may hold a capability, but a function type with no `uses` holds none: pass `{name}` in as a parameter, or give the type a `uses` clause"
+    }
+    report.error("capability-crossing", view.start(s, value), view.end(s, value), message)
+}
+
+fn inspect(
+    c: Context,
+    closure: Int,
+    supervised: Bool,
+    stored: Bool,
+) -> List<(NodeId, Refusal)> {
+    let made = c.body.closures[closure] ?? return []
+    if made.captures.len() == 0 {
+        return []
+    }
+    let node = NodeId(index: c.body.first + closure)
+    let body = view.children(c.s, node).last() ?? return []
+    let begin = body.index - c.s.tree.size[body.index] + 1
+    let delegated = if stored { Set<Int>() } else { delegated_in(c, begin, body.index) }
+    var found = List<(NodeId, Refusal)>()
+    var at = body.index
+    while at >= begin {
+        let name = NodeId(index: at)
+        let row = at - c.body.first
+        at -= 1
+        let capture = own_capture(c, row, closure) ?? continue
+        let binding = storage.captured(c.body, c.frames, closure, capture)
+        let ty = c.body.types[row] ?? (slot_type(c, binding) ?? continue)
+        let why = if reaches(c, ty, functions: false) {
+            if delegated.contains(name.index) {
+                continue
+            }
+            match c.world.types.kind(ty) {
+                Generic(_) => Bound
+                _ => Capability
+            }
+        } else {
+            if supervised || !reaches(c, ty, functions: true) {
+                continue
+            }
+            if c.frames[row] == closure {
+                if let Callable(_, _, _) = c.world.types.kind(ty) {
+                    if free_literal(c, closure, capture) {
+                        continue
+                    }
+                }
+            }
+            Function
+        }
+        found.push((name, why))
+        if stored {
+            break
+        }
+    }
+    found
+}
+
+fn reaches(c: Context, ty: TypeId, functions: Bool) -> Bool {
+    let shapes = if functions { c.shapes.functions } else { c.shapes.capabilities }
+    let known = reach(c.world, shapes, [ty], functions)
+    known.ground
+        || known
+            .params
+            .any(fn(param) { (c.bounds.get(param) ?? 0) & world.transfer == 0 })
+}
+
+/// Which of the closure's own captures reaches this read through any frames in between.
+fn own_capture(c: Context, row: Int, closure: Int) -> Int? {
+    let index = match c.body.names[row] {
+        Some(CaptureIndex(index)) => index
+        _ => return None
+    }
+    var at = index
+    var frame = c.frames[row]
+    while frame != closure {
+        let made = c.body.closures.get(frame) ?? None
+        let nested = made ?? return None
+        match nested.captures.get(at) {
+            Some(CapturesCapture(outer)) => {
+                at = outer
+            }
+            _ => return None
+        }
+        frame = c.frames[frame]
+    }
+    Some(at)
+}
+
+fn free_literal(c: Context, closure: Int, capture: Int) -> Bool {
+    let made = c.body.closures[closure] ?? return false
+    let source = made.captures.get(capture) ?? return false
+    match source {
+        CapturesSlot(slot) => {
+            let initializer = c.immutable[(c.frames[closure], slot)] ?? return false
+            let literal = c.body.closures[initializer] ?? return false
+            let node = NodeId(index: c.body.first + initializer)
+            view.kind(c.s, node) == ClosureExpr
+                && literal
+                    .captures
+                    .all(
+                        fn(source) {
+                            let at = match source {
+                                CapturesSlot(slot) => (c.frames[initializer], slot)
+                                CapturesCapture(outer) =>
+                                    storage.captured(
+                                        c.body,
+                                        c.frames,
+                                        c.frames[initializer],
+                                        outer,
+                                    )
+                            }
+                            match slot_type(c, at) {
+                                Some(value) => !reaches(c, value, functions: true)
+                                None => false
+                            }
+                        },
+                    )
+        }
+        _ => false
+    }
+}
+
+fn slot_type(c: Context, place: (Int, Int)) -> TypeId? {
+    let (frame, slot) = place
+    if frame < 0 {
+        return c.body.slots.get(slot)
+    }
+    let inside = c.body.closures[frame] ?? return None
+    inside.slots.get(slot)
+}
+
+fn delegated_in(c: Context, begin: Int, end: Int) -> Set<Int> {
+    var delegated = Set<Int>()
+    for index in begin..end + 1 {
+        let node = NodeId(index)
+        let call = c.body.calls[index - c.body.first] ?? continue
+        if let CallsBuiltin(builtin) = call.callee {
+            if c.world.builtins[builtin].operation != "cap delegate" {
+                continue
+            }
+            let argument = match call.sources.get(0) {
+                Some(FromReceiver) => {
+                    let path = view.children(c.s, node).get(0) ?? continue
+                    view.children(c.s, path).get(0)
+                }
+                Some(Given(written)) => {
+                    let list = view.child(c.s, node, ArgList) ?? continue
+                    let arg = view.children_of(c.s, list, Arg).get(written) ?? continue
+                    view.children(c.s, arg).get(0)
+                }
+                _ => None
+            }
+            if let Some(value) = argument {
+                delegated.add(unwrapped(c.s, value).index)
+            }
+        }
+    }
+    delegated
+}
+
+fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
+    var found = node
+    while view.kind(s, found) == ParenExpr {
+        found = view.children(s, found).get(0) ?? break
+    }
+    found
+}

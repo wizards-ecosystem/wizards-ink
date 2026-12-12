@@ -5,6 +5,7 @@
 // argument, as Koka's row-polymorphic effects are instantiated.
 
 import bodies
+import crossing
 import declare.Unit
 import effect_rows
 import effect_rows.Forest
@@ -42,6 +43,7 @@ pub struct Summary {
     forwarded: List<Int>
     cleanup: List<Int>
     pending: String?
+    capture: crossing.Refused?
 }
 
 /// Every function's and test's summary, by index in the world's lists, and the ground set of the
@@ -66,9 +68,10 @@ pub fn check(
     units: List<Unit>,
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
+    shapes: crossing.Shapes,
     reporting: Bool,
 ) -> Checked {
-    var p = program(found, units, modules, cleanup)
+    var p = program(found, units, modules, cleanup, shapes, reporting)
     let graph = calls_of(p)
     var functions = solve(&p, graph)
     var tests = List<Summary>()
@@ -166,6 +169,7 @@ struct Program {
     found: World
     units: List<Unit>
     bodies: List<Body>
+    captured: List<Map<Int, crossing.Refused>>
     functions: List<Int?>
     tests: List<Int?>
     untyped: Map<Int, String>
@@ -178,11 +182,14 @@ fn program(
     units: List<Unit>,
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
+    shapes: crossing.Shapes,
+    reporting: Bool,
 ) -> Program {
     var p = Program(
         found,
         units,
         bodies: [],
+        captured: [],
         functions: found.fns.map(fn(_) { None }),
         tests: found.tests.map(fn(_) { None }),
         untyped: Map<Int, String>(),
@@ -204,6 +211,12 @@ fn program(
                 }
                 OfConstant(_) => {}
             }
+            let captures = if reporting {
+                crossing.stored(found, shapes, units[index].syntax, body)
+            } else {
+                Map<Int, crossing.Refused>()
+            }
+            p.captured.push(captures)
             p.bodies.push(body)
         }
     }
@@ -211,11 +224,11 @@ fn program(
 }
 
 fn nothing() -> Summary {
-    Summary(ground: [], forwarded: [], cleanup: [], pending: None)
+    Summary(ground: [], forwarded: [], cleanup: [], pending: None, capture: None)
 }
 
 fn unknown(what: String) -> Summary {
-    Summary(ground: [], forwarded: [], cleanup: [], pending: Some(what))
+    Summary(ground: [], forwarded: [], cleanup: [], pending: Some(what), capture: None)
 }
 
 fn join(left: Summary, right: Summary) -> Summary {
@@ -224,13 +237,20 @@ fn join(left: Summary, right: Summary) -> Summary {
         forwarded: union(left.forwarded, right.forwarded),
         cleanup: union(left.cleanup, right.cleanup),
         pending: if left.pending.is_some() { left.pending } else { right.pending },
+        capture: if left.capture.is_some() { left.capture } else { right.capture },
     )
 }
 
 /// What naming or calling a known function adds: its authority, not the parameters it forwards,
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
-    Summary(ground: found.ground, forwarded: [], cleanup: [], pending: None)
+    Summary(
+        ground: found.ground,
+        forwarded: [],
+        cleanup: [],
+        pending: None,
+        capture: None,
+    )
 }
 
 /// Two sorted lists merged, each element once.
@@ -265,6 +285,7 @@ fn builtin_summary(found: World, builtin: Int) -> Summary {
         forwarded: [],
         cleanup: [],
         pending: None,
+        capture: None,
     )
 }
 
@@ -294,7 +315,13 @@ fn structural(found: World, ty: TypeId?, rows: Map<Int, Summary>) -> Summary? {
 fn row_summary(row: Row) -> Summary {
     match row {
         Uses(effects) =>
-            Summary(ground: set_of(effects), forwarded: [], cleanup: [], pending: None)
+            Summary(
+                ground: set_of(effects),
+                forwarded: [],
+                cleanup: [],
+                pending: None,
+                capture: None,
+            )
         _ => unknown("effects through an inferred row")
     }
 }
@@ -308,6 +335,7 @@ struct Site {
     block: NodeId
     forwarded: List<Bool>
     frames: List<Int>
+    captured: Map<Int, crossing.Refused>
 }
 
 struct Reading {
@@ -334,7 +362,14 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
     for slot in 0..body.slots.len() {
         flags.push(forwarded.contains(slot))
     }
-    Site(body, s, block, forwarded: flags, frames: storage.frames(s, body))
+    Site(
+        body,
+        s,
+        block,
+        forwarded: flags,
+        frames: storage.frames(s, body),
+        captured: p.captured[at],
+    )
 }
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
@@ -386,7 +421,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     let found = if body.closures[row].is_some() {
         let inner = w.frames[row] ?? nothing()
         if view.kind(s, node) == ClosureExpr {
-            Some(inner)
+            Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
             absorb(&w, frame, inner)
             None
@@ -480,7 +515,13 @@ fn named(
 fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
     let (frame, slot) = place
     if frame < 0 && (r.site.forwarded.get(slot) ?? false) {
-        return Summary(ground: [], forwarded: [slot], cleanup: [], pending: None)
+        return Summary(
+            ground: [],
+            forwarded: [slot],
+            cleanup: [],
+            pending: None,
+            capture: None,
+        )
     }
     w.read.add(place)
     if let Some(bound) = w.slots[place] {
@@ -525,7 +566,7 @@ fn place_of(site: Site, frame: Int, found: Resolution?) -> (Int, Int)? {
 }
 
 fn absorb(w: inout Walk, frame: Int, found: Summary) {
-    w.frames[frame] = join(w.frames[frame] ?? nothing(), found)
+    w.frames[frame] = join(w.frames[frame] ?? nothing(), Summary(..found, capture: None))
 }
 
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
@@ -643,6 +684,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                     forwarded: [],
                     cleanup: [],
                     pending: None,
+                    capture: None,
                 ),
             )
             for param in forwarded_params(r.p.found, signature) {
@@ -1406,6 +1448,11 @@ fn beyond_row(
     }
     let beyond = effect_rows.outside(forest, ceiling, ground)
     if beyond.len() == 0 {
+        if ceiling.len() == 0 {
+            if let Some(refused) = summary.capture {
+                return Some(crossing.store_error(s, value, refused))
+            }
+        }
         return None
     }
     let extra = effect_rows.render(found, forest, beyond)

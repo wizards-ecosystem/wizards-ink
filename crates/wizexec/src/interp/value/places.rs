@@ -3,7 +3,7 @@ use std::fmt;
 use wizir::ids::EnumId;
 use wizir::numeric::IntKind;
 
-use super::{MapKey, SliceRequest, Value, WzBytes, WzList};
+use super::{MapKey, SliceRequest, Value, ValueProjection, WzBytes, WzList};
 
 #[derive(Debug)]
 pub enum PlaceStep {
@@ -16,6 +16,7 @@ pub enum PlaceStep {
 #[derive(Debug)]
 pub enum PlaceError {
     Invalid,
+    Vacancy,
     Index { at: i64, len: usize },
     Slice(String),
     MissingKey,
@@ -25,6 +26,7 @@ impl fmt::Display for PlaceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid => formatter.write_str("invalid WIR place projection"),
+            Self::Vacancy => formatter.write_str("invalid list vacancy"),
             Self::Index { at, len } => {
                 write!(formatter, "index {at} is out of bounds (length {len})")
             }
@@ -42,6 +44,29 @@ fn checked_index(at: i64, len: usize) -> Result<usize, PlaceError> {
 }
 
 impl Value {
+    pub fn retire_vacancy(&mut self, steps: &[PlaceStep]) -> Result<(), PlaceError> {
+        let mut resolved = Vec::with_capacity(steps.len());
+        for step in steps {
+            resolved.push(match step {
+                PlaceStep::Field(field) => ValueProjection::Field(*field as usize),
+                PlaceStep::Index(index) => ValueProjection::Index(
+                    usize::try_from(*index).map_err(|_| PlaceError::Vacancy)?,
+                ),
+                PlaceStep::Key(key) => ValueProjection::Key(key.clone()),
+                PlaceStep::Slice(range) => {
+                    let len = self.selected_len(&resolved).ok_or(PlaceError::Vacancy)?;
+                    let (start, end) = range.bounds(len).map_err(PlaceError::Slice)?;
+                    ValueProjection::Slice(start, end)
+                }
+            });
+        }
+        if self.remove_selected_vacancy(&resolved) {
+            Ok(())
+        } else {
+            Err(PlaceError::Vacancy)
+        }
+    }
+
     pub(crate) fn visit_place<T>(
         &self,
         steps: &[PlaceStep],

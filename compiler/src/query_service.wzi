@@ -11,6 +11,7 @@ import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
 import query_symbols
+import query_members
 import tool_json
 import tool_locations
 import tool_locations.Position
@@ -119,6 +120,7 @@ pub fn call(
         Question.TypeAt |
             Question.ExpectedType |
             Question.Symbols |
+            Question.Members |
             Question.AllowedEffects |
             Question.Definition |
             Question.Hover => {
@@ -141,11 +143,7 @@ pub fn answer(
 ) -> Result<json.Value, String>
     uses env
 {
-    let (snapshot, index) = try file_of(service, file)
-    let offset =
-        tool_locations.offset(snapshot.units[index], at, units)
-            ?? return Err("{file}:{at.line}:{at.column} is not in the file")
-    let cursor = Cursor(index, offset)
+    let (snapshot, cursor) = try selection(service, file, at, units)
     match question {
         Question.TypeAt =>
             Ok(
@@ -179,6 +177,8 @@ pub fn answer(
                     query_symbols.at(snapshot, cursor),
                 ),
             )
+        Question.Members =>
+            Ok(try query_members.at(snapshot, cursor) ?? json.Value.Array([]))
         Question.AllowedEffects =>
             Ok(
                 tool_json.object(
@@ -199,6 +199,22 @@ pub fn answer(
         Question.Hover => Ok(query_facts.hover(snapshot, cursor))
         _ => Err("query does not accept a position")
     }
+}
+
+pub fn selection(
+    service: Service,
+    file: String,
+    at: Position,
+    units: Units,
+) -> Result<(Snapshot, Cursor), String>
+    uses env
+{
+    let (snapshot, index) = try file_of(service, file)
+    let offset =
+        tool_locations.offset(snapshot.units[index], at, units)
+            ?? return Err("{file}:{at.line}:{at.column} is not in the file")
+    let cursor = Cursor(index, offset)
+    Ok((snapshot, cursor))
 }
 
 pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String>

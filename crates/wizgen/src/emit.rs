@@ -16,7 +16,8 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 
 use crate::SlotTag;
 use crate::aggregates::Shape;
-use crate::eligibility::scalar_closure_plan;
+use crate::eligibility::{scalar_closure_plan, schedule_op};
+use wizexec::native::{STATUS_SCHEDULE, STATUS_SPAWN};
 use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
@@ -27,9 +28,9 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP,
-    STATUS_FINISHED, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType,
-    TRAP_RAISED,
+    EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, HELPER_RAISED,
+    HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP, STATUS_FINISHED, STATUS_SYNTHETIC,
+    STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
@@ -122,6 +123,22 @@ pub(super) fn emit_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let regs = context.regs;
+    if context.standalone {
+        let handoff = if let Op::Spawn(dst, src) = op {
+            Some((STATUS_SPAWN, 0, dst, src))
+        } else {
+            schedule_op(op, context.program)
+                .map(|(op, dst, src)| (STATUS_SCHEDULE, op as u32, dst, src))
+        };
+        if let Some((status, target, dst, src)) = handoff {
+            for (offset, value) in [(EXIT_DST, dst), (EXIT_START, src), (EXIT_TARGET, target)] {
+                let value = builder.ins().iconst(types::I32, i64::from(value));
+                store_exit(builder, context.exit, offset, value);
+            }
+            emit_vm_exit(builder, regs, context.exit, pc, status);
+            return Ok(());
+        }
+    }
     match op {
         Op::Assign(..)
         | Op::Load(..)
@@ -132,6 +149,10 @@ pub(super) fn emit_op(
         | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
         Op::Cleanup(_, plan) if resource_cleanup(context.program, plan) => {
+            emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
+            Ok(())
+        }
+        Op::MapLit(_, _, _, true) => {
             emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
             Ok(())
         }

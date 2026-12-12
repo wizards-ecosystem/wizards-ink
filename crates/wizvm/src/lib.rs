@@ -35,7 +35,7 @@ use wizexec::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite
 use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
-    BLOCK_TUPLE, Capture, Heap, MapKey, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
+    BLOCK_TUPLE, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
     compare_values, drain_deferred, float_binary, format_value, render_display, values_equal,
 };
 use wizexec::interp::{ConstantCache, Panic, StackEntry};
@@ -1569,18 +1569,11 @@ impl Vm<'_> {
         cleanup_displaced: bool,
     ) -> Trap<Option<Value>> {
         let base = target.base;
-        let mut map = WzMap::default();
-        let mut displaced = Vec::new();
-        for pair in 0..pairs {
-            let key = self.take_reg(base, start + pair * 2);
-            let value = self.take_reg(base, start + pair * 2 + 1);
-            let key = MapKey::of(&key).expect("the checker proved this key hashes");
-            if let Some(previous) = map.insert(key, value)
-                && cleanup_displaced
-            {
-                displaced.push(previous);
-            }
-        }
+        let pairs = (0..pairs).map(|pair| {
+            let reg = start + pair * 2;
+            (self.take_reg(base, reg), self.take_reg(base, reg + 1))
+        });
+        let (map, displaced) = WzMap::from_pairs(pairs, cleanup_displaced);
         self.resume_plan(target.frame);
         self.finish_delivery(
             target,

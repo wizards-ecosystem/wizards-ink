@@ -7,6 +7,7 @@ pub mod hosted;
 #[cfg(debug_assertions)]
 mod invariants;
 pub mod objects;
+pub mod scheduler;
 mod stack;
 pub mod state;
 pub mod tasks;
@@ -148,6 +149,15 @@ pub const STATUS_UNREACHABLE: u32 = 8;
 pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
 pub const STATUS_CLEANUP: u32 = 11;
+pub const STATUS_SCHEDULE: u32 = 12;
+
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+pub enum ScheduleOp {
+    ScopeEnter,
+    ScopeExit,
+    Join,
+}
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -327,10 +337,23 @@ pub enum NativeChunk {
         dst: Reg,
         plan: u32,
     },
+    Schedule(NativeSchedule),
+    MapLiteral {
+        dst: Reg,
+        start: Reg,
+        pairs: u32,
+    },
     Spawn {
         dst: Reg,
         src: Reg,
     },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum NativeSchedule {
+    ScopeEnter,
+    ScopeExit,
+    Join { dst: Reg, handle: Reg },
 }
 
 /// What the lowering decided about one body, beside its code.

@@ -487,6 +487,7 @@ fn function(
     found: inout World,
 ) -> Result<Builtin, String> {
     let name = try text(entries, "name")
+    let operation = try text(entries, "implementation")
     let refuse = fn(why: String) { "`{name}`: {why}" }
     let module = match toml.entry_of(entries, "module") {
         Some(_) => {
@@ -566,6 +567,7 @@ fn function(
     Ok(
         Builtin(
             name,
+            operation,
             module,
             generics,
             signature: Signature(params, result, effects),

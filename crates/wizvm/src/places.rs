@@ -285,7 +285,10 @@ impl Vm<'_> {
             Root::Local(slot) => self.take_cleanup_reg(base, slot),
             Root::Capture(_) => self.take_root(frame, place.root),
         };
-        let result = self.remove_vacancy(&mut root, path, base, site);
+        let result = self.place_steps(path, base, site).and_then(|steps| {
+            root.retire_vacancy(&steps)
+                .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))
+        });
         self.write_root(place.root, root);
         result
     }
@@ -371,31 +374,5 @@ impl Vm<'_> {
         let (range, _) = self.projection_range(base, range, site)?;
         range_slice_bounds(&range, self.program.world.range, len)
             .map_err(|message| self.raise_boxed(module, span, message))
-    }
-
-    fn remove_vacancy(&self, root: &mut Value, path: &[Proj], base: usize, site: Site) -> Trap<()> {
-        let invalid =
-            || self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string());
-        let mut resolved = Vec::with_capacity(path.len());
-        for projection in path {
-            resolved.push(match projection {
-                Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(index) => ValueProjection::Index(
-                    usize::try_from(self.read_checked_int(base, *index, site)?)
-                        .map_err(|_| invalid())?,
-                ),
-                Proj::Key(key) => ValueProjection::Key(self.projection_key(base, *key, site)?),
-                Proj::Slice(range) => {
-                    let len = root.selected_len(&resolved).ok_or_else(invalid)?;
-                    let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                    ValueProjection::Slice(start, end)
-                }
-            });
-        }
-        if root.remove_selected_vacancy(&resolved) {
-            Ok(())
-        } else {
-            Err(invalid())
-        }
     }
 }

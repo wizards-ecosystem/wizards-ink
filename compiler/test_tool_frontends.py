@@ -89,6 +89,7 @@ def run(directory):
         request("open", {"file": str(main)}, 1),
         request("typeAt", position, 2),
         request("symbols", position, "scope"),
+        request("members", {"file": str(main), "line": 3, "column": 23}, "members"),
         request("definition", {"file": str(main), "line": 3, "column": 23}, 3),
         request("edit", {"file": str(main), "source": revised}, 4),
         request("typeAt", position, 5),
@@ -104,7 +105,7 @@ def run(directory):
     ]
     data = b"{invalid\n" + b"\n".join(map(encoded, requests)) + b"\n"
     (
-        banner, malformed, rejected, opened, typed, symbols, target, edited, changed,
+        banner, malformed, rejected, opened, typed, symbols, members, target, edited, changed,
         reopened, unfinished, expected, issues, shutdown,
     ) = [
         json.loads(line) for line in launched("serve", stdin=data).splitlines()
@@ -120,6 +121,7 @@ def run(directory):
     )
     binding = next(symbol for symbol in json.loads(seed.stdout) if symbol["name"] == "number")
     assert next(symbol for symbol in symbols["result"] if symbol["name"] == "number") == binding
+    assert [symbol["name"] for symbol in members["result"]] == ["answer"]
     assert target["result"]["file"] == str(terms)
     assert edited["ok"] and changed["result"] == {"type": "Bool"}
     assert reopened["result"]["files"] == [str(main)]
@@ -148,6 +150,7 @@ def run(directory):
             rpc=True,
         ),
         request("textDocument/hover", point, 3, True),
+        request("textDocument/completion", point, "complete", True),
         request("textDocument/didClose", {"textDocument": {"uri": uri}}, rpc=True),
         request("shutdown", identity=4, rpc=True),
         request("exit", rpc=True),
@@ -161,6 +164,8 @@ def run(directory):
         "uri": uri, "range": {"start": {"line": 1, "character": 8}, "end": {"line": 1, "character": 9}},
     }
     assert "Int" in lsp_replies[3]["result"]["contents"]["value"]
+    items = lsp_replies["complete"]["result"]["items"]
+    assert any(item["label"] == "x" and item["detail"] == "Int" for item in items)
     assert lsp_replies[4]["result"] is None
     assert any(
         message.get("method") == "window/showMessage" and "stale" in message["params"]["message"]

@@ -1,0 +1,451 @@
+import std.json
+import bodies
+import bodies.ReceiverUse
+import query_facts.Cursor
+import query_inputs
+import query_inputs.Snapshot
+import query_symbols
+import query_symbols.Meaning
+import query_symbols.Symbol
+import token.TokenKind
+import tool_locations.Location
+import tree
+import tree.NodeId
+import tree.NodeKind
+import typed
+import types
+import types.TypeId
+import view
+import view.Syntax
+import world
+import world.World
+
+struct Access {
+    receiver: Int
+    operator: Int
+    optional: Bool
+}
+
+struct Receiver {
+    body: typed.Body
+    node: NodeId
+    ty: TypeId
+}
+
+struct Place {
+    ty: TypeId
+    direct: Bool
+}
+
+pub fn at(snapshot: Snapshot, cursor: Cursor) -> Result<json.Value?, String> {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    let access = member_access(syntax, cursor.offset) ?? return Ok(None)
+    if let Some(qualified) = qualified_members(snapshot, cursor, access) {
+        return Ok(Some(qualified))
+    }
+    if let Some(receiver) = find_receiver(snapshot, cursor.index, access) {
+        return Ok(Some(receiver_members(snapshot, cursor, access, receiver)))
+    }
+    let before = decode(syntax.source[0..cursor.offset])
+    let after = decode(syntax.source[cursor.offset..syntax.source.len()])
+    let candidate = try query_inputs.recheck(
+        snapshot,
+        cursor.index,
+        "{before}member_probe{after}",
+    )
+    if let Some(receiver) = find_receiver(candidate, cursor.index, access) {
+        return Ok(Some(receiver_members(candidate, cursor, access, receiver)))
+    }
+    Ok(Some(json.Value.Array([])))
+}
+
+fn decode(bytes: Bytes) -> String {
+    match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => panic("the member position splits a UTF-8 character")
+    }
+}
+
+fn member_access(syntax: Syntax, offset: Int) -> Access? {
+    let tokens = syntax.tokens
+    var low = 0
+    var high = tokens.kinds.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if tokens.starts[middle] < offset {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    var end = low
+    var line_break = false
+    while end > 0 {
+        match tokens.kinds[end - 1] {
+            TokenKind.Newline => {
+                line_break = true
+            }
+            TokenKind.Whitespace => {}
+            TokenKind.Comment | TokenKind.DocComment if line_break => {}
+            TokenKind.Comment | TokenKind.DocComment => return None
+            _ => break
+        }
+        end -= 1
+    }
+    if end == low && end > 0 && tokens.kinds[end - 1] == TokenKind.Ident {
+        end = before_trivia(syntax, end - 1)
+    }
+    if end < 2 {
+        return None
+    }
+    let operator = end - 1
+    let optional = match tokens.kinds[operator] {
+        TokenKind.Dot => false
+        TokenKind.QuestionDot => true
+        _ => return None
+    }
+    let previous = before_trivia(syntax, operator)
+    if previous == 0 {
+        return None
+    }
+    Some(Access(receiver: previous - 1, operator, optional))
+}
+
+fn before_trivia(syntax: Syntax, before: Int) -> Int {
+    var at = before
+    while at > 0 {
+        let kind = syntax.tokens.kinds[at - 1]
+        if kind != TokenKind.Newline && !tree.is_trivia(kind) {
+            break
+        }
+        at -= 1
+    }
+    at
+}
+
+fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json.Value? {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    if access.optional || syntax.tokens.kinds[access.receiver] != TokenKind.Ident {
+        return None
+    }
+    let word = view.word_at(syntax, access.receiver)
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + cursor.index
+    let local = found.modules[module]
+    if bound_value(snapshot, cursor.index, word.start, word.text) {
+        return None
+    }
+    let before = before_trivia(syntax, access.receiver)
+    let qualified = before > 0 && syntax.tokens.kinds[before - 1] == TokenKind.Dot
+    var named: Int? = None
+    if qualified {
+        let left = before_trivia(syntax, before - 1)
+        if left == 0 || syntax.tokens.kinds[left - 1] != TokenKind.Ident {
+            return None
+        }
+        let alias = view.word_at(syntax, left - 1)
+        if bound_value(snapshot, cursor.index, alias.start, alias.text) {
+            return None
+        }
+        let target = local.imports[alias.text] ?? return None
+        let def = found.modules[target].types[word.text] ?? return None
+        if found.defs[def].module != target || !found.defs[def].public {
+            return None
+        }
+        named = Some(def)
+    } else {
+        if let Some(target) = local.imports[word.text] {
+            var entries = query_symbols.module_types(snapshot, target, true)
+            if !type_position(syntax, syntax.tokens.starts[access.operator]) {
+                entries.extend(query_symbols.module_values(snapshot, target, true))
+            }
+            return Some(query_symbols.json_symbols(found, query_symbols.ordered(entries)))
+        }
+        named = match local.types[word.text] {
+            Some(def) => Some(def)
+            None => found.owned[word.text]
+        }
+    }
+    let id = named ?? return None
+    let def = found.defs[id]
+    if def.kind != world.DefKind.EnumDef {
+        return None
+    }
+    if def.sealed && def.module != module {
+        return Some(json.Value.Array([]))
+    }
+    let variants = (0..def.variants.len()).map(
+        fn(index) { query_symbols.variant(snapshot, id, index) },
+    )
+    Some(query_symbols.json_symbols(found, query_symbols.ordered(variants)))
+}
+
+fn bound_value(snapshot: Snapshot, index: Int, offset: Int, name: String) -> Bool {
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + index
+    query_symbols
+        .bindings(snapshot, Cursor(index, offset))
+        .any(fn(binding) { binding.name == name })
+        || found
+            .consts
+            .any(fn(constant) { constant.module == module && constant.name == name })
+        || found
+            .fns
+            .any(fn(function) { function.module == module && function.name == name })
+}
+
+fn type_position(syntax: Syntax, at: Int) -> Bool {
+    for index in 0..syntax.written_nodes {
+        let node = NodeId(index)
+        if view.is_type(view.kind(syntax, node)) && view.start(syntax, node) <= at
+            && at <= view.end(syntax, node) {
+            return true
+        }
+    }
+    false
+}
+
+fn find_receiver(snapshot: Snapshot, index: Int, access: Access) -> Receiver? {
+    let syntax = snapshot.modules[index].outlined.syntax
+    let found = snapshot.analysis.program
+    let end = syntax.tokens.starts[access.receiver + 1]
+    var best: Receiver? = None
+    var width = 0
+    for body in found.modules[index].bodies {
+        for row in 0..body.types.len() {
+            let node = NodeId(index: body.first + row)
+            if view.generated(syntax, node)
+                || !view.is_expression(view.kind(syntax, node))
+                || view.end(syntax, node) != end {
+                continue
+            }
+            let span = end - view.start(syntax, node)
+            if span > width {
+                if let Some(ty) = body.types[row] {
+                    let kind = found.world.types.kind(ty)
+                    if kind != types.Type.Failed && kind != types.Type.Never {
+                        best = Some(Receiver(body, node, ty))
+                        width = span
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+fn receiver_members(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    access: Access,
+    receiver: Receiver,
+) -> json.Value {
+    var found = snapshot.analysis.program.world
+    let module = found.hosts + cursor.index
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    let enclosing = match receiver.body.owner {
+        typed.Owner.OfFunction(id) => Some(id)
+        _ => None
+    }
+    let root = mutable_root(snapshot, cursor.index, syntax, receiver.node)
+    let mutable = root.is_some() && !access.optional
+    let place = if access.optional { None } else { place_type(&found, syntax, receiver) }
+    var ty = receiver.ty
+    var usage = if mutable {
+        ReceiverUse.MutableReceiver
+    } else {
+        ReceiverUse.ReadReceiver
+    }
+    var direct: TypeId? = None
+    if access.optional {
+        let unwrapped = option_inner(found, ty)
+        ty = unwrapped ?? return json.Value.Array([])
+    }
+    if let Some(place) = place {
+        if place.direct {
+            usage = ReceiverUse.ReadReceiver
+            if mutable {
+                direct = Some(place.ty)
+            }
+        } else if mutable {
+            ty = place.ty
+            usage = ReceiverUse.InoutReceiver
+        } else {
+            return json.Value.Array([])
+        }
+    }
+    var entries = List<Symbol>()
+    if let types.Type.Nominal(id, run) = found.types.kind(ty) {
+        let def = found.defs[id]
+        if def.kind != world.DefKind.EnumDef && (!def.sealed || def.module == module) {
+            let args = found.types.items(run)
+            for field in def.fields {
+                let ty = found.types.instantiate(field.ty, args)
+                entries.push(
+                    Symbol(
+                        name: field.name,
+                        kind: "binding",
+                        meaning: Meaning.Value(ty, []),
+                        assignable: false,
+                        required: [],
+                        location: None,
+                    ),
+                )
+            }
+        }
+    }
+    var methods = bodies.receiver_candidates(
+        found,
+        snapshot.solved,
+        module,
+        syntax,
+        ty,
+        usage,
+        enclosing,
+    )
+    if let Some(ty) = direct {
+        methods.extend(
+            bodies.receiver_candidates(
+                found,
+                snapshot.solved,
+                module,
+                syntax,
+                ty,
+                ReceiverUse.InoutReceiver,
+                enclosing,
+            ),
+        )
+    }
+    for (name, callee) in methods {
+        match callee {
+            typed.Callee.CallsFunction(id) =>
+                entries.push(query_symbols.function(snapshot, id, true))
+            typed.Callee.CallsBuiltin(id) =>
+                entries.push(query_symbols.builtin(found, id))
+            typed.Callee.CallsRequirement(id, index, _) => {
+                let requirement = found.interfaces[id].requirements[index]
+                let location = query_symbols.locate(
+                    snapshot,
+                    found.interfaces[id].module,
+                    requirement.start,
+                    requirement.end,
+                )
+                entries.push(
+                    Symbol(
+                        name,
+                        kind: "function",
+                        meaning: Meaning.Requirement(id, index),
+                        assignable: false,
+                        required: [],
+                        location,
+                    ),
+                )
+            }
+            _ => {}
+        }
+    }
+    entries.sort_by_key(fn(item) { item.name })
+    query_symbols.json_symbols(found, entries)
+}
+
+fn mutable_root(
+    snapshot: Snapshot,
+    index: Int,
+    syntax: Syntax,
+    receiver: NodeId,
+) -> Location? {
+    var node = receiver
+    loop {
+        match view.kind(syntax, node) {
+            NodeKind.NameExpr => {
+                let word = view.first_word(syntax, node) ?? return None
+                let entries = query_symbols.bindings(
+                    snapshot,
+                    Cursor(index, offset: word.start),
+                )
+                for entry in entries {
+                    if entry.name == word.text {
+                        return if entry.assignable { entry.location } else { None }
+                    }
+                }
+                return None
+            }
+            NodeKind.FieldExpr if !view.has_token(
+                syntax,
+                node,
+                TokenKind.QuestionDot,
+            ) => {}
+            NodeKind.IndexExpr => {}
+            _ => return None
+        }
+        node = view.children(syntax, node).get(0) ?? return None
+    }
+}
+
+fn option_inner(found: World, ty: TypeId) -> TypeId? {
+    match found.types.kind(ty) {
+        types.Type.Nominal(id, args) if found.owned["Option"] == Some(id) =>
+            found.types.items(args).get(0)
+        _ => None
+    }
+}
+
+fn place_type(found: inout World, syntax: Syntax, receiver: Receiver) -> Place? {
+    var node = receiver.node
+    var legs = List<NodeId>()
+    loop {
+        match view.kind(syntax, node) {
+            NodeKind.NameExpr => break
+            NodeKind.FieldExpr if !view.has_token(
+                syntax,
+                node,
+                TokenKind.QuestionDot,
+            ) => {}
+            NodeKind.IndexExpr => {}
+            _ => return None
+        }
+        legs.push(node)
+        node = view.children(syntax, node).get(0) ?? return None
+    }
+    let row = typed.row(receiver.body, node) ?? return None
+    var ty = receiver.body.types[row] ?? return None
+    var maps = 0
+    var direct = false
+    for next in legs.reversed() {
+        let row = typed.row(receiver.body, next) ?? return None
+        let kind = view.kind(syntax, next)
+        let base = found.types.kind(ty)
+        direct = false
+        match (kind, base) {
+            (NodeKind.IndexExpr, types.Type.Container("Map", parts)) => {
+                ty = found.types.items(parts)[1]
+                direct = maps == 0
+                maps += 1
+            }
+            (NodeKind.IndexExpr, types.Type.Container("List", parts)) if maps > 0 => {
+                ty = if receiver.body.indexes[row] == Some(typed.IndexKind.ListSlice) {
+                    ty
+                } else {
+                    found.types.items(parts)[0]
+                }
+            }
+            (NodeKind.FieldExpr, types.Type.Nominal(id, parts)) if maps > 0 => {
+                let member = view.words(syntax, next).last() ?? return None
+                let fields = found.defs[id].fields
+                var selected: TypeId? = None
+                for field in fields {
+                    if field.name == member.text {
+                        let args = found.types.items(parts)
+                        selected = Some(found.types.instantiate(field.ty, args))
+                        break
+                    }
+                }
+                ty = selected ?? return None
+            }
+            _ => {
+                ty = receiver.body.types[row] ?? return None
+            }
+        }
+    }
+    if maps == 0 { None } else { Some(Place(ty, direct)) }
+}

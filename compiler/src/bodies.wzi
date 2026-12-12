@@ -186,7 +186,16 @@ struct Checker {
     discarded: List<(NodeId, TypeId)>
     /// The types of written holes and unknowns derived from them.
     hole_roots: List<TypeId>
+    scope_depth: Int
+    transfers: List<TransferCheck>
     open_iterations: List<(NodeId, TypeId)>
+}
+
+struct TransferCheck {
+    node: NodeId
+    ty: TypeId
+    why: String
+    written: Bool
 }
 
 /// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
@@ -281,15 +290,62 @@ pub fn check_program(
         }
     }
     let first = units.get(0) ?? return Program(world: found, modules: [])
+    var c = checker(
+        found,
+        owned,
+        catalog,
+        hosts,
+        first.syntax,
+        dump_count,
+        known,
+        nonescaping,
+    )
+    var written = units.map(
+        fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
+    )
+    var entered: Int? = None
+    for id in order {
+        let index = c.world.consts[id].module - hosts
+        let node = constant_node(units, index, c.world.consts[id]) ?? continue
+        if entered != Some(index) {
+            if let Some(left) = entered {
+                written[left] = kept(c)
+            }
+            resume(&c, units[index], hosts + index, written[index])
+            entered = Some(index)
+        }
+        constant(&c, node, id)
+    }
+    if let Some(left) = entered {
+        written[left] = kept(c)
+    }
+    var checked = List<Checked>()
+    for index in 0..units.len() {
+        resume(&c, units[index], hosts + index, written[index])
+        checked.push(check_module(&c, units[index], declared))
+    }
+    Program(world: c.world, modules: checked)
+}
+
+fn checker(
+    found: World,
+    owned: Owned,
+    catalog: Catalog,
+    module: Int,
+    s: Syntax,
+    dump_count: Int,
+    known: entail.Known,
+    nonescaping: Map<Int, List<Bool>>,
+) -> Checker {
     var world = found
     let returns = world.types.unit()
-    var c = Checker(
+    Checker(
         world,
         effect_forest: effect_rows.forest(found),
         owned,
         catalog,
-        module: hosts,
-        s: first.syntax,
+        module,
+        s,
         generics: [],
         infer: infer.new(),
         locals: Locals(names: [], held: Map<String, List<Held>>()),
@@ -328,33 +384,10 @@ pub fn check_program(
         local_uses: [],
         discarded: [],
         hole_roots: [],
+        scope_depth: 0,
+        transfers: [],
         open_iterations: [],
     )
-    var written = units.map(
-        fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
-    )
-    var entered: Int? = None
-    for id in order {
-        let index = c.world.consts[id].module - hosts
-        let node = constant_node(units, index, c.world.consts[id]) ?? continue
-        if entered != Some(index) {
-            if let Some(left) = entered {
-                written[left] = kept(c)
-            }
-            resume(&c, units[index], hosts + index, written[index])
-            entered = Some(index)
-        }
-        constant(&c, node, id)
-    }
-    if let Some(left) = entered {
-        written[left] = kept(c)
-    }
-    var checked = List<Checked>()
-    for index in 0..units.len() {
-        resume(&c, units[index], hosts + index, written[index])
-        checked.push(check_module(&c, units[index], declared))
-    }
-    Program(world: c.world, modules: checked)
 }
 
 /// What a module's constants wrote, kept while other modules' constants are typed.
@@ -544,6 +577,8 @@ fn begin(
     c.local_uses = []
     c.discarded = []
     c.hole_roots = []
+    c.scope_depth = 0
+    c.transfers = []
     c.open_iterations = []
     c.parameter = false
     c.typed = []
@@ -577,6 +612,37 @@ fn check_nested_rows(c: inout Checker) {
             }
             error_at(&c, "row-exceeded", nested.node, message)
         }
+    }
+}
+
+fn check_transfers(c: inout Checker, memo: inout Map<Int, TypeId>) {
+    if c.transfers.len() == 0 {
+        return
+    }
+    let table = traits.table(c.known.traits, world.Trait.Transfer, c.module)
+    for needed in c.transfers {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, needed.ty)
+        if traits.holds(c.world, table, ty, c.bounds) {
+            continue
+        }
+        let shown = c.world.display(c.generics, ty)
+        let detail = if needed.written {
+            "it does not"
+        } else {
+            let culprit = traits.blame(&c.world, table, ty, c.bounds)
+            let blamed = c.world.display(c.generics, culprit)
+            match c.world.types.kind(culprit) {
+                Generic(_) => "`{blamed}` is a type parameter without a `Transfer` bound"
+                Callable(_, _, _) => "`{blamed}` is a function"
+                _ => "`{blamed}` does not"
+            }
+        }
+        error_at(
+            &c,
+            "missing-bound",
+            needed.node,
+            "`{shown}` must cross between tasks here: {needed.why}, but {detail}",
+        )
     }
 }
 
@@ -627,6 +693,7 @@ fn finish(c: inout Checker) {
     var body = typed.empty(current.owner, c.module, first, root)
     body.bounds = c.witnesses
     var memo = Map<Int, TypeId>()
+    check_transfers(&c, &memo)
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     let float = scalar(&c, "Float")
     for (node, pending) in c.discarded {
@@ -1507,14 +1574,35 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         TryExpr => try_expr(&c, node, parts)
         ClosureExpr => closure(&c, node, expected)
         SpawnExpr => {
+            if c.scope_depth == 0 {
+                error_at(
+                    &c,
+                    "spawn-outside-scope",
+                    node,
+                    "`spawn` needs an enclosing `scope`",
+                )
+            }
             let inner = parts.get(0) ?? return c.world.types.failed()
             let ty = thunk(&c, node, inner)
+            c
+                .transfers
+                .push(
+                    TransferCheck(
+                        node,
+                        ty,
+                        why: "a spawned task hands its result to whoever joins it",
+                        written: false,
+                    ),
+                )
             record(&c, node, false, ty)
             c.world.types.container("Task", [ty])
         }
-        ScopeExpr => match parts.get(0) {
-            Some(body) => infer_expr(&c, body, expected)
-            None => c.world.types.failed()
+        ScopeExpr => {
+            let body = parts.get(0) ?? return c.world.types.failed()
+            c.scope_depth += 1
+            let ty = infer_expr(&c, body, expected)
+            c.scope_depth -= 1
+            ty
         }
         SuperviseExpr => {
             let body = parts.get(parts.len() - 1) ?? return c.world.types.failed()
@@ -1529,6 +1617,16 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 }
             }
             let ty = thunk(&c, node, body)
+            c
+                .transfers
+                .push(
+                    TransferCheck(
+                        node,
+                        ty,
+                        why: "a supervised body hands its value to the code that drew the domain",
+                        written: false,
+                    ),
+                )
             let fault = c.world.types.nominal(c.owned.fault, [])
             let result = c.owned.result
             c.world.types.nominal(result, [ty, fault])
@@ -4438,6 +4536,86 @@ fn dot_tiers(c: inout Checker, member: String, receiver: TypeId) -> List<List<Ta
     [local_tier, outer_tier, viable(&c, provided, receiver)]
 }
 
+pub enum ReceiverUse {
+    ReadReceiver
+    MutableReceiver
+    InoutReceiver
+}
+
+/// The named dot calls whose first parameter accepts this checked receiver.
+pub fn receiver_candidates(
+    found: World,
+    solved: traits.Solved,
+    module: Int,
+    syntax: Syntax,
+    receiver: TypeId,
+    usage: ReceiverUse,
+    enclosing: Int?,
+) -> List<(String, typed.Callee)> {
+    let owned = match owned(found) {
+        Ok(owned) => owned
+        Err(_) => return []
+    }
+    let known = entail.known(found, solved)
+    let catalog = catalog(found)
+    var c = checker(
+        found,
+        owned,
+        catalog,
+        module,
+        syntax,
+        0,
+        known,
+        Map<Int, List<Bool>>(),
+    )
+    c.frames = [frame(false)]
+    if let Some(id) = enclosing {
+        let generics = found.fns[id].generics
+        c.generics = generics.names
+        c.witnesses = generics.witnesses
+        c.bounds = generics.bounds
+    }
+    let home = home_module(&c, receiver)
+    var names = Set<String>()
+    for ((owner, name), _) in c.catalog.fns {
+        if owner == module || owner == found.prelude || Some(owner) == home {
+            names.add(name)
+        }
+    }
+    for ((owner, name), _) in c.catalog.builtins {
+        if owner == found.prelude || Some(owner) == home {
+            names.add(name)
+        }
+    }
+    for witness in c.witnesses {
+        for requirement in found.interfaces[witness.wanted].requirements {
+            names.add(requirement.name)
+        }
+    }
+    var candidates = List<(String, typed.Callee)>()
+    for name in names.to_list().sorted() {
+        for tier in dot_tiers(&c, name, receiver) {
+            let available = tier.filter(
+                fn(target) {
+                    match first_passing(c, target) {
+                        Some(Passing.Inout) => usage != ReceiverUse.ReadReceiver
+                        Some(_) => usage != ReceiverUse.InoutReceiver
+                        None => false
+                    }
+                },
+            )
+            let legal = viable(&c, available, receiver)
+            if legal.len() > 0 {
+                for target in legal {
+                    candidates.push((name, callee_of(c, target)))
+                }
+                break
+            }
+        }
+    }
+    candidates
+}
+
 /// How far a body's typing had come, to undo a reading tried and not taken.
 struct Mark {
     infer: infer.Mark
@@ -4453,6 +4631,7 @@ struct Mark {
     local_uses: List<LocalUse>
     discarded: Int
     hole_roots: Int
+    transfers: Int
     open_iterations: Int
 }
 
@@ -4470,6 +4649,7 @@ fn mark(c: Checker) -> Mark {
         local_uses: c.local_uses,
         discarded: c.discarded.len(),
         hole_roots: c.hole_roots.len(),
+        transfers: c.transfers.len(),
         open_iterations: c.open_iterations.len(),
     )
 }
@@ -4489,6 +4669,7 @@ fn undo(c: inout Checker, to: Mark) {
     c.local_uses = to.local_uses
     c.discarded.truncate(to.discarded)
     c.hole_roots.truncate(to.hole_roots)
+    c.transfers.truncate(to.transfers)
     c.open_iterations.truncate(to.open_iterations)
 }
 
@@ -4679,11 +4860,14 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
     }
     let outer_returns = c.returns
+    let outer_scopes = c.scope_depth
     c.returns = returned
+    c.scope_depth = 0
     let body_ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, body, body_ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
+    c.scope_depth = outer_scopes
     leave_frame(&c, node, depth)
     let row = infer.fresh_row(&c.infer)
     c.world.types.function(param_types, returned, row)
@@ -4693,14 +4877,17 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
 /// which stage 0 does not write down itself.
 fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let outer_returns = c.returns
+    let outer_scopes = c.scope_depth
     let depth = c.locals.names.len()
     c.frames.push(frame(true))
+    c.scope_depth = 0
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, body), ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
+    c.scope_depth = outer_scopes
     leave_frame(&c, node, depth)
     returned
 }
@@ -4764,7 +4951,21 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
             if let Some(shown) = world.scalar(c.world.built_in_types, written.text) {
                 return scalar(&c, shown)
             }
-            if world.container(c.world.built_in_types, written.text).is_some() {
+            if let Some(bounds) = world.container(c.world.built_in_types, written.text) {
+                for at in 0..args.len() {
+                    if bounds.get(at) == Some(Some(world.Trait.Transfer)) {
+                        c
+                            .transfers
+                            .push(
+                                TransferCheck(
+                                    node,
+                                    ty: args[at],
+                                    why: "`{written.text}` needs it",
+                                    written: true,
+                                ),
+                            )
+                    }
+                }
                 return c.world.types.container(written.text, args)
             }
             if written.text == "Never" {

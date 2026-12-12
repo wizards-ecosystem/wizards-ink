@@ -13,6 +13,7 @@ import outline.Outline
 import resolve.ModuleKey
 import resolve.Program
 import tool_paths
+import traits
 import world
 
 pub enum Target {
@@ -39,6 +40,7 @@ pub struct Snapshot {
     analysis: driver.Analysis
     language: language.Language
     program: Program
+    solved: traits.Solved
 }
 
 pub fn opened(
@@ -356,7 +358,17 @@ fn checked(
     let units = modules.map(
         fn(module) { diagnostics.source(module.path, module.outlined.syntax.source) },
     )
-    Ok(Snapshot(modules, count, units, analysis, language, program))
+    Ok(
+        Snapshot(
+            modules,
+            count,
+            units,
+            analysis,
+            language,
+            program,
+            solved: declaration.declared.solved,
+        ),
+    )
 }
 
 pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot, String> {

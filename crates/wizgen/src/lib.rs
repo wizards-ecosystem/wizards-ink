@@ -314,6 +314,7 @@ struct DeclaredFunctions {
 }
 
 struct EntryDemands {
+    standalone: bool,
     at_start: bool,
     after_captures: bool,
 }
@@ -379,19 +380,10 @@ fn prepare_body(
 ) -> Result<(bool, Option<PreparedBody>), String> {
     let standalone = refusals.is_some();
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
-    let resource_plans = standalone && eligibility::resource_plans_are_native(body, program);
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(
-            pc,
-            body,
-            &kinds,
-            program,
-            classes,
-            standalone,
-            resource_plans,
-        );
+        native[pc] = op_is_native(pc, body, &kinds, program, classes, standalone);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]
@@ -437,6 +429,7 @@ fn prepare_body(
         &retained_linear_calls,
         capture_preloads.as_deref(),
         &EntryDemands {
+            standalone,
             at_start: standalone || wholly_native || closure_complete || direct_bodies[index],
             after_captures: closure_complete,
         },
@@ -682,12 +675,13 @@ fn body_entries(
         *entry = true;
     }
     for (pc, op) in body.code.iter().enumerate() {
+        let scheduled = demands.standalone && eligibility::schedule_op(*op, program).is_some();
         let entry = match op {
             Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _) => {
                 native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
             }
             Op::ConstRef(..) | Op::CallDefault(..) | Op::Spawn(..) => true,
-            _ => false,
+            _ => scheduled,
         };
         if native[pc] && entry {
             entries[pc] = true;

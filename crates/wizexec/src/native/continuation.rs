@@ -18,14 +18,15 @@ use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
     CompiledBody, CompiledProgram, HELPER_FALLBACK, HELPER_SUCCESS, LocalWriteback,
-    NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeTrap, NativeTrapKind,
-    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
+    NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule, NativeTrap,
+    NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
-    STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
-    ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SCHEDULE,
+    STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK,
+    STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor,
+    stack,
 };
 
 enum ReturnedWriteback {
@@ -48,6 +49,24 @@ struct ExportedWindow {
 }
 
 impl CompiledProgram {
+    pub fn start_spawned(
+        &self,
+        program: &Program,
+        closure: Heap<crate::interp::value::ClosureValue>,
+    ) -> Result<NativeState, String> {
+        let body = program.closure_target(closure.module, closure.site, closure.instance);
+        if !self.supports_region(body, 0) {
+            return Err(format!("spawned body {} has no compiled entry", body.0));
+        }
+        let captures = closure
+            .try_unwrap()
+            .map_err(|_| "a spawn owns its closure")?
+            .captures;
+        let mut state = self.start_region(body)?;
+        state.set_captures(captures);
+        Ok(state)
+    }
+
     pub fn run_chunk(
         &self,
         state: &mut NativeState,
@@ -131,11 +150,26 @@ impl CompiledProgram {
                     ));
                 }
                 STATUS_CLEANUP => {
-                    let Op::Cleanup(dst, plan) = host.program().body(active).code[exit.pc as usize]
-                    else {
-                        return Err(format!("body {} exited at an invalid cleanup", active.0));
+                    let chunk = match host.program().body(active).code[exit.pc as usize] {
+                        Op::Cleanup(dst, plan) => NativeChunk::Cleanup { dst, plan },
+                        Op::MapLit(dst, start, pairs, true) => {
+                            NativeChunk::MapLiteral { dst, start, pairs }
+                        }
+                        _ => return Err(format!("body {} exited at an invalid cleanup", active.0)),
                     };
-                    return Ok((NativeChunk::Cleanup { dst, plan }, remaining));
+                    return Ok((chunk, remaining));
+                }
+                STATUS_SCHEDULE => {
+                    let request = match exit.target {
+                        op if op == ScheduleOp::ScopeEnter as u32 => NativeSchedule::ScopeEnter,
+                        op if op == ScheduleOp::ScopeExit as u32 => NativeSchedule::ScopeExit,
+                        op if op == ScheduleOp::Join as u32 => NativeSchedule::Join {
+                            dst: exit.dst,
+                            handle: exit.start,
+                        },
+                        op => return Err(format!("unknown native scheduling request {op}")),
+                    };
+                    return Ok((NativeChunk::Schedule(request), remaining));
                 }
                 STATUS_HANDOFF => continue,
                 STATUS_YIELDED if state.evaluating_constant() => continue,

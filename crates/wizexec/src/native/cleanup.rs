@@ -1,12 +1,15 @@
 use std::collections::VecDeque;
 
-use wizir::code::{BodyId, CleanupDrop, Op, Program, Reg};
+use wizir::code::{BodyId, CleanupDrop, Op, Place, Program, Proj, Reg, Root};
 use wizir::ids::{Close, ModuleId};
 use wizir::span::Span;
 
 use crate::execution::{CallOwnership, FailureSite, TaskKey};
 use crate::interp::builtins::Host;
-use crate::interp::value::{Value, argument_plan, owned_plan};
+use crate::interp::value::{
+    Capture, Heap, MapKey, PlaceError, PlaceStep, SliceRequest, Value, WzMap, argument_plan,
+    cleanup_plan, cleanup_values, owned_plan,
+};
 use crate::interp::{Panic, StackEntry};
 
 use super::objects::{NativeCaller, NativeContinuationFrame};
@@ -46,7 +49,11 @@ struct Cleanup {
 
 #[derive(Debug)]
 enum AfterCleanup {
-    Instruction(Box<Activation>, Reg),
+    Instruction {
+        active: Box<Activation>,
+        dst: Reg,
+        delivery: Option<Value>,
+    },
     Unwind(Unwind),
 }
 
@@ -64,6 +71,7 @@ struct Unwind {
 struct UnwindCursor {
     entries: std::vec::IntoIter<CleanupDrop>,
     retiring: Option<Reg>,
+    vacancies: Vec<Place>,
 }
 
 impl NativeExecution {
@@ -86,9 +94,20 @@ impl NativeExecution {
         !self.cleanup.is_empty()
     }
 
+    pub(super) fn trace(&self, program: &Program) -> Vec<StackEntry> {
+        self.active
+            .as_ref()
+            .expect("an active native task")
+            .trace(program)
+    }
+
     pub fn fail(&mut self, host: &mut dyn NativeHost, mut failure: Box<Panic>) {
+        failure.stack = self.trace(host.program());
+        self.fail_preserving_stack(host, failure);
+    }
+
+    pub(super) fn fail_preserving_stack(&mut self, host: &mut dyn NativeHost, failure: Box<Panic>) {
         let active = self.active.take().expect("an active native task");
-        failure.stack = active.trace(host.program());
         self.cleanup.push(Cleanup::unwind(*active, host, failure));
     }
 
@@ -123,6 +142,16 @@ impl NativeExecution {
                     let active = self.active.take().expect("an active native task");
                     self.cleanup
                         .push(Cleanup::instruction(active, host.program(), dst, plan));
+                }
+                NativeChunk::MapLiteral { dst, start, pairs } => {
+                    let active = self.active.take().expect("an active native task");
+                    self.cleanup.push(Cleanup::map_literal(
+                        active,
+                        host.program(),
+                        dst,
+                        start,
+                        pairs,
+                    ));
                 }
                 NativeChunk::Raised(failure) => self.fail(host, failure),
                 NativeChunk::Trapped(trap) => {
@@ -183,21 +212,38 @@ impl NativeExecution {
             return Ok(None);
         }
         if let AfterCleanup::Unwind(unwind) = &mut cleanup.after
-            && let Some((leaves, site, stack)) = unwind.next(host)
+            && let Some((leaves, site, stack)) =
+                unwind.next(host, cleanup.failure.as_mut().expect("an unwind's failure"))
         {
             cleanup.leaves = leaves;
             cleanup.site = site;
             cleanup.stack = stack;
             return Ok(None);
         }
+        if cleanup.failure.is_some()
+            && let AfterCleanup::Instruction { delivery, .. } = &mut cleanup.after
+            && let Some(value) = delivery.take()
+        {
+            cleanup.leaves = cleanup_plan(value, &host.program().world, &[]);
+            return Ok(None);
+        }
         let cleanup = self.cleanup.pop().expect("a finished cleanup");
         match (cleanup.after, cleanup.failure) {
-            (AfterCleanup::Instruction(mut active, dst), None) => {
-                active.state.write_value(dst, Value::unit());
+            (
+                AfterCleanup::Instruction {
+                    mut active,
+                    dst,
+                    delivery,
+                },
+                None,
+            ) => {
+                active
+                    .state
+                    .write_value(dst, delivery.unwrap_or_else(Value::unit));
                 active.state.pc += 1;
                 self.active = Some(active);
             }
-            (AfterCleanup::Instruction(mut active, _), Some(failure)) => {
+            (AfterCleanup::Instruction { mut active, .. }, Some(failure)) => {
                 let (body, pc) = active.state.current();
                 active.state.return_unwind = Some(host.program().suspended_plan(body, pc));
                 self.cleanup.push(Cleanup::unwind(*active, host, failure));
@@ -237,7 +283,42 @@ impl Cleanup {
             stack,
             site,
             failure: None,
-            after: AfterCleanup::Instruction(active, dst),
+            after: AfterCleanup::Instruction {
+                active,
+                dst,
+                delivery: None,
+            },
+        }
+    }
+
+    fn map_literal(
+        mut active: Box<Activation>,
+        program: &Program,
+        dst: Reg,
+        start: Reg,
+        pairs: u32,
+    ) -> Self {
+        let entries = (0..pairs).map(|pair| {
+            let reg = start + pair * 2;
+            let key = active.state.take_value(reg).expect("a map key operand");
+            let value = active
+                .state
+                .take_value(reg + 1)
+                .expect("a map value operand");
+            (key, value)
+        });
+        let (map, displaced) = WzMap::from_pairs(entries, true);
+        let delivery = Some(Value::Map(Heap::new(map)));
+        Self {
+            leaves: cleanup_values(displaced, &program.world),
+            stack: active.trace(program),
+            site: site(program, active.state.body, active.state.pc),
+            failure: None,
+            after: AfterCleanup::Instruction {
+                active,
+                dst,
+                delivery,
+            },
         }
     }
 
@@ -291,59 +372,48 @@ impl Activation {
 }
 
 impl Unwind {
-    fn next(&mut self, host: &mut dyn NativeHost) -> Option<(Leaves, Site, Vec<StackEntry>)> {
+    fn next(
+        &mut self,
+        host: &mut dyn NativeHost,
+        failure: &mut Panic,
+    ) -> Option<(Leaves, Site, Vec<StackEntry>)> {
         loop {
             let program = host.program();
-            let frame = self.frames.last_mut()?;
-            let body = program.body(frame.body);
+            let frame = self.frames.last()?;
             let pc = self.caller.map_or(frame.pc, |caller| caller.call_pc);
+            let site = self
+                .caller
+                .map_or(self.failure_site, |_| site(program, frame.body, pc));
             let cursor = self.cursor.get_or_insert_with(|| {
-                let plan = self.return_plan.take().unwrap_or_else(|| {
-                    if self.caller.is_some() {
-                        program.suspended_plan(frame.body, pc)
-                    } else {
-                        body.unwind[pc as usize]
-                    }
-                });
-                let plan = &program.cleanups[plan as usize];
-                if matches!(frame.ownership, Some(CallOwnership::Refused)) {
-                    let entries: Vec<_> = body
-                        .params
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .filter(|(_, param)| param.owns_linear())
-                        .map(|(reg, param)| {
-                            CleanupDrop::intact(
-                                reg as u32,
-                                param.ownership == wizir::code::OwnershipClass::Resource,
-                            )
-                        })
-                        .collect();
-                    UnwindCursor {
-                        entries: entries.into_iter(),
-                        retiring: None,
-                    }
-                } else {
-                    UnwindCursor {
-                        entries: plan.entries.clone().into_iter(),
-                        retiring: plan.retiring,
-                    }
-                }
+                unwind_cursor(program, frame, self.caller, self.return_plan.take(), pc)
             });
             let leaves = if let Some(drop) = cursor.entries.next() {
+                let mut vacancies = Vec::new();
+                cursor.vacancies.retain(|place| {
+                    if place.root == Root::Local(drop.slot) {
+                        vacancies.push(*place);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                retire_vacancies(&mut self.frames, vacancies, host, site, failure);
                 owned_plan(
-                    take_slot(&mut frame.slots[drop.slot as usize]),
+                    self.take(drop.slot),
                     &program.world,
                     &drop.moved,
                     drop.holds_resource,
                 )
             } else if let Some(retiring) = cursor.retiring.take() {
-                argument_plan(
-                    take_slot(&mut frame.slots[retiring as usize]),
-                    &program.world,
-                )
+                argument_plan(self.take(retiring), &program.world)
             } else {
+                retire_vacancies(
+                    &mut self.frames,
+                    std::mem::take(&mut cursor.vacancies),
+                    host,
+                    site,
+                    failure,
+                );
                 let frame = self.frames.pop().expect("an unwinding frame");
                 self.caller = frame.caller;
                 self.cursor = None;
@@ -353,9 +423,6 @@ impl Unwind {
                 continue;
             };
             if !leaves.is_empty() {
-                let site = self
-                    .caller
-                    .map_or(self.failure_site, |_| site(program, frame.body, pc));
                 let mut stack = self.base_stack.clone();
                 for frame in &self.frames {
                     if let Some(caller) = frame.caller {
@@ -364,6 +431,133 @@ impl Unwind {
                 }
                 return Some((leaves, site, stack));
             }
+        }
+    }
+
+    fn take(&mut self, reg: Reg) -> Value {
+        take_slot(&mut self.frames.last_mut().expect("an unwinding frame").slots[reg as usize])
+    }
+}
+
+fn unwind_cursor(
+    program: &Program,
+    frame: &NativeContinuationFrame,
+    caller: Option<NativeCaller>,
+    return_plan: Option<u32>,
+    pc: u32,
+) -> UnwindCursor {
+    let body = program.body(frame.body);
+    if matches!(frame.ownership, Some(CallOwnership::Refused)) {
+        let entries: Vec<_> = body
+            .params
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, param)| param.owns_linear())
+            .map(|(reg, param)| {
+                CleanupDrop::intact(
+                    reg as u32,
+                    param.ownership == wizir::code::OwnershipClass::Resource,
+                )
+            })
+            .collect();
+        return UnwindCursor {
+            entries: entries.into_iter(),
+            retiring: None,
+            vacancies: Vec::new(),
+        };
+    }
+    let plan = return_plan.unwrap_or_else(|| {
+        let plan = body.unwind[pc as usize];
+        if caller.is_some() {
+            program.suspended_plan(frame.body, pc)
+        } else {
+            plan
+        }
+    });
+    let plan = &program.cleanups[plan as usize];
+    UnwindCursor {
+        entries: plan.entries.clone().into_iter(),
+        retiring: plan.retiring,
+        vacancies: plan.vacancies.clone(),
+    }
+}
+
+fn retire_vacancies(
+    frames: &mut [NativeContinuationFrame],
+    places: Vec<Place>,
+    host: &dyn NativeHost,
+    site: Site,
+    failure: &mut Panic,
+) {
+    for place in places {
+        if let Err(error) = retire_vacancy(frames, host.program(), place) {
+            let mut suppressed = host.raise(site.0, site.1, error.to_string());
+            suppressed.stack.clone_from(&failure.stack);
+            failure.suppress(*suppressed);
+        }
+    }
+}
+
+fn retire_vacancy(
+    frames: &mut [NativeContinuationFrame],
+    program: &Program,
+    place: Place,
+) -> Result<(), PlaceError> {
+    let index = frames.len() - 1;
+    let steps = program.paths[place.path as usize]
+        .iter()
+        .map(|projection| {
+            Some(match *projection {
+                Proj::Field(field) => PlaceStep::Field(field),
+                Proj::Index(reg) => {
+                    let Value::Int(index) = slot_value(frames, index, reg)? else {
+                        return None;
+                    };
+                    PlaceStep::Index(index)
+                }
+                Proj::Key(reg) => PlaceStep::Key(MapKey::of(&slot_value(frames, index, reg)?)?),
+                Proj::Slice(reg) => PlaceStep::Slice(SliceRequest::from_value(
+                    &slot_value(frames, index, reg)?,
+                    program.world.range,
+                )?),
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(PlaceError::Vacancy)?;
+    let frame = &mut frames[index];
+    match place.root {
+        Root::Local(reg) => {
+            let slot = &mut frame.slots[reg as usize];
+            if !matches!(slot, NativeSlot::Owned(_)) {
+                return Err(PlaceError::Vacancy);
+            }
+            if let NativeSlot::Owned(NativeObject::Cell(cell)) = slot {
+                return cell.borrow_mut().retire_vacancy(&steps);
+            }
+            let mut value = take_slot(slot);
+            let result = value.retire_vacancy(&steps);
+            *slot = NativeSlot::Owned(NativeObject::from_value(value));
+            result
+        }
+        Root::Capture(index) => match &mut frame.captures[index as usize] {
+            Capture::Snapshot(value) => value.retire_vacancy(&steps),
+            Capture::Cell(cell) => cell.borrow_mut().retire_vacancy(&steps),
+        },
+    }
+}
+
+fn slot_value(
+    frames: &[NativeContinuationFrame],
+    mut frame: usize,
+    mut register: Reg,
+) -> Option<Value> {
+    loop {
+        match frames.get(frame)?.slots.get(register as usize)? {
+            NativeSlot::Owned(object) => return Some(object.clone().into_value()),
+            NativeSlot::Scalar(scalar) => return Some(scalar.into_guest()),
+            NativeSlot::Borrowed { frame: owner, reg } => (frame, register) = (*owner, *reg),
+            NativeSlot::Uninit | NativeSlot::Opaque => return None,
         }
     }
 }

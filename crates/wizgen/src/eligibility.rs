@@ -219,17 +219,6 @@ pub(super) fn value_refusal(
     }
 }
 
-pub(super) fn resource_plans_are_native(body: &Body, program: &Program) -> bool {
-    fn supported(program: &Program, plan: u32) -> bool {
-        program.cleanups[plan as usize].vacancies.is_empty()
-    }
-
-    body.unwind.iter().all(|&plan| {
-        supported(program, plan)
-            && supported(program, wizir::code::resume_plan(&program.cleanups, plan))
-    })
-}
-
 fn resource_op_is_native(
     pc: usize,
     body: &Body,
@@ -251,7 +240,10 @@ fn resource_op_is_native(
                     && (start..start + count).all(|reg| !classes[reg as usize].is_linear()))
         }
         Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
-            (path == 0 || field_path(program, path).is_some())
+            (path == 0
+                || field_path(program, path).is_some()
+                || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move)))
+                    && projected_move(program, path))
                 && (body.result_ownership[pc] != OwnershipClass::Resource
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
         }
@@ -267,12 +259,54 @@ fn resource_op_is_native(
         | Op::Decompose(..)
         | Op::List(..)
         | Op::Tuple(..)
+        | Op::MapLit(..)
         | Op::Release(..)
         | Op::IsVariant(..)
         | Op::Cleanup(..)
         | Op::Return(..) => true,
         _ => false,
     }
+}
+
+pub(super) fn schedule_op(
+    op: Op,
+    program: &Program,
+) -> Option<(wizexec::native::ScheduleOp, Reg, Reg)> {
+    use wizexec::native::ScheduleOp;
+    match op {
+        Op::ScopeEnter => Some((ScheduleOp::ScopeEnter, 0, 0)),
+        Op::ScopeExit => Some((ScheduleOp::ScopeExit, 0, 0)),
+        Op::Call(dst, Callee::Builtin(id), handle, 1, 0)
+            if is_builtin(program, id, Builtin::TaskJoin) =>
+        {
+            Some((ScheduleOp::Join, dst, handle))
+        }
+        _ => None,
+    }
+}
+
+fn task_owners_are_native(
+    op: Op,
+    pc: usize,
+    body: &Body,
+    program: &Program,
+    classes: &[OwnershipClass],
+) -> bool {
+    !body.holds_channels
+        && body.result_ownership[pc] != OwnershipClass::Resource
+        && native_regs(op, program)
+            .into_iter()
+            .all(|reg| classes[reg as usize] != OwnershipClass::Resource)
+        && (schedule_op(op, program).is_some()
+            || matches!(
+                op,
+                Op::Spawn(..)
+                    | Op::Cleanup(..)
+                    | Op::Release(..)
+                    | Op::Load(_, local_operand!(_, OperandMode::Move))
+                    | Op::Assign(_, local_operand!(_, OperandMode::Move))
+                    | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+            ))
 }
 
 pub(super) fn op_is_native(
@@ -282,11 +316,19 @@ pub(super) fn op_is_native(
     program: &Program,
     classes: &[OwnershipClass],
     standalone: bool,
-    resource_plans: bool,
 ) -> bool {
     let op = body.code[pc];
+    if standalone && matches!(op, Op::ScopeEnter | Op::ScopeExit) {
+        // Until native unwind retires scopes between lexical owners, release plans with
+        // callbacks must still be refused in a scheduled program.
+        return !program.bodies.iter().any(|body| body.holds_channels)
+            && !program.cleanups.iter().any(|plan| {
+                plan.retiring.is_some() || plan.entries.iter().any(|entry| entry.holds_resource)
+            });
+    }
     if value_refusal(pc, body, program, classes).is_some()
-        && !(resource_plans && resource_op_is_native(pc, body, program, classes))
+        && !(standalone && resource_op_is_native(pc, body, program, classes))
+        && !(standalone && task_owners_are_native(op, pc, body, program, classes))
     {
         return false;
     }
@@ -339,7 +381,7 @@ pub(super) fn op_is_native(
                         .entries
                         .iter()
                         .all(|drop| local(drop.slot) && !drop.holds_resource)
-                        || resource_plans && plan.entries.iter().any(|drop| drop.holds_resource))
+                        || standalone && plan.entries.iter().any(|drop| drop.holds_resource))
             }
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
@@ -376,8 +418,8 @@ pub(super) fn op_is_native(
                     .get(path as usize)
                     .is_some_and(|parts| !parts.is_empty() && selectors_are_local(parts, local))
         }
-        Op::Spawn(dst, src) => !standalone && local(dst) && local(src),
-        Op::IterLen(dst, src)
+        Op::Spawn(dst, src)
+        | Op::IterLen(dst, src)
         | Op::IterAdvance(dst, src)
         | Op::IsVariant(dst, src, _, _)
         | Op::Format(dst, src, _) => local(dst) && local(src),
@@ -391,8 +433,8 @@ pub(super) fn op_is_native(
         | Op::List(dst, start, count)
         | Op::Tuple(dst, start, count)
         | Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
-        Op::MapLit(dst, start, pairs, false) => {
-            local(dst) && window_is_local(body, start, pairs * 2)
+        Op::MapLit(dst, start, pairs, displaced) => {
+            (!displaced || standalone) && local(dst) && window_is_local(body, start, pairs * 2)
         }
         Op::Call(
             dst,
@@ -410,7 +452,7 @@ pub(super) fn op_is_native(
         }
         Op::Call(_, Callee::Builtin(_), _, _, _) => {
             builtin_call_is_native(op, body, kinds, program)
-                && (resource_plans
+                && (standalone
                     || !builtin_writeback(program, op)
                         .is_some_and(|entry| entry.ownership.is_linear()))
         }

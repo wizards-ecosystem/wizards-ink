@@ -1,0 +1,19 @@
+// run
+fn say(message: String) uses io {
+    print(message)
+}
+
+fn main() uses io {
+    let message = "nested child"
+    scope {
+        let task = spawn {
+            scope {
+                let _ = spawn say(message)
+            }
+            7
+        }
+        print("joined {task.join()}")
+        let _ = spawn say("unjoined child")
+    }
+    print("after scope")
+}

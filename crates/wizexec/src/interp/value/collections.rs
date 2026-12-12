@@ -108,6 +108,23 @@ impl Clone for WzMap {
 }
 
 impl WzMap {
+    pub fn from_pairs(
+        pairs: impl Iterator<Item = (Value, Value)>,
+        cleanup_displaced: bool,
+    ) -> (Self, Vec<Value>) {
+        let mut map = Self::default();
+        let mut displaced = Vec::new();
+        for (key, value) in pairs {
+            let key = MapKey::of(&key).expect("the checker proved this key hashes");
+            if let Some(previous) = map.insert(key, value)
+                && cleanup_displaced
+            {
+                displaced.push(previous);
+            }
+        }
+        (map, displaced)
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn packed() -> Self {
         Self(MapStorage::Packed(IntMap::default(), OnceCell::new()))
