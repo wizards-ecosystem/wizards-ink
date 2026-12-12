@@ -165,7 +165,10 @@ fn load_project(
                     fn(module) {
                         Module(
                             ..module,
-                            path: tool_paths.join(root, tool_paths.lexical(module.path)),
+                            path: tool_paths.under(
+                                root,
+                                module.path.slice(2..module.path.len()),
+                            ),
                         )
                     },
                 )
