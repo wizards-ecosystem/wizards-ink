@@ -713,15 +713,10 @@ fn lower_generated(
                 }
             }
         }
-        generated.Form.Value(shape) => {
-            if let Some(id) = rows.consts[index] {
-                d.world.consts[id].annotation = Some(
-                    lower_shape(&d, s, shape, reading, at),
-                )
-                if let generated.Shape.Named(kind) = shape {
-                    let node = generated.value_tree(&d.units[d.at].syntax, built, kind)
-                    d.units[d.at].generated_values[built.name] = node
-                }
+        generated.Form.Value(kind) => {
+            if rows.consts[index].is_some() {
+                let node = generated.value_tree(&d.units[d.at].syntax, built, kind)
+                d.units[d.at].generated_values[built.name] = node
             }
         }
     }

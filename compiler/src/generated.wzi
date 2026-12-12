@@ -37,9 +37,10 @@ pub struct Param {
     ty: Shape
 }
 
+/// A generated value is a declaration's tag: the type it names, built with no written annotation.
 pub enum Form {
     Structure(fields: List<(String, Shape)>, linear: Bool)
-    Value(Shape)
+    Value(String)
     Function(params: List<Param>, result: Shape?, row: List<String>)
 }
 
@@ -343,7 +344,7 @@ fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign, item: Int) 
     let kind = foreign.camel(def.name.text)
     let instance = "{kind}Instance"
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
-    add(&out, def.name.text, def, at, Value(Named(kind)))
+    add(&out, def.name.text, def, at, Value(kind))
     structure(&out, instance, def, at, ("id", Named("Int")), true)
     var params = [Param(label: "_component", passing: ByValue, ty: Named(kind))]
     var imports = List<(String, String)>()
@@ -575,7 +576,7 @@ fn binding_wrappers(
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
-    add(&out, def.name.text, def, at, Value(Named(kind)))
+    add(&out, def.name.text, def, at, Value(kind))
     let resources = resource_clauses(def)
     let owned = resources.map(fn(word) { word.text })
     let failure = from_code(def, imports)
