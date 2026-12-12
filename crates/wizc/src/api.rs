@@ -42,8 +42,8 @@ pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, Worksp
 #[doc(hidden)]
 pub use retirement::RetireWithRequest;
 pub use sarif::{
-    OwnedSarifReport, SarifReport, owned_sarif_report_with_request, sarif, sarif_failure,
-    sarif_failure_with_request, sarif_report_with_request,
+    OwnedSarifReport, SarifReport, owned_sarif_report_with_request, sarif_failure_with_request,
+    sarif_report_with_request,
 };
 pub use view::ProgramView;
 
@@ -161,10 +161,6 @@ impl Session {
         file: &str,
     ) -> Result<Option<&str>, CompilerError> {
         self.view().source_with_request(request, file)
-    }
-
-    pub fn local_imports(&self, file: &str) -> Result<Option<Vec<String>>, CompilerError> {
-        publish_default(|request| self.local_imports_with_request(request, file))
     }
 
     pub fn local_imports_with_request(
@@ -300,34 +296,8 @@ impl Session {
         self.view().diagnostics_with_request(request)
     }
 
-    /// The byte offset of a line and a column counted in characters, as [At] reports them.
-    pub fn offset_of(
-        &self,
-        file: &str,
-        line: u32,
-        column: u32,
-    ) -> Result<Option<u32>, CompilerError> {
-        self.view()
-            .with_positions(file, |positions| positions.scalar_offset(line, column))
-    }
-
-    /// The reverse of [`Session::offset_of`].
-    pub fn at(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
-        self.view()
-            .with_positions(file, |positions| positions.scalar_at(offset))
-    }
-
-    /// The type of the expression at a position.
-    pub fn type_at(&self, file: &str, offset: u32) -> Result<Option<String>, CompilerError> {
-        publish_unbounded(|request| self.type_at_with_request(request, file, offset))
-    }
-
     /// The type this position has to produce: what a `???` written here would expect, or where
     /// a hole does not parse, the type of what is already here.
-    pub fn expected_type(&self, file: &str, offset: u32) -> Result<Option<String>, CompilerError> {
-        publish_default(|request| self.expected_type_with_request(request, file, offset))
-    }
-
     pub fn expected_type_with_request(
         &self,
         request: &CompilerRequest,
@@ -353,10 +323,6 @@ impl Session {
     }
 
     /// What a `???` written at this position would be: type, effects, and what would fill it.
-    pub fn hole_at(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
-        publish_default(|request| self.hole_at_with_request(request, file, offset))
-    }
-
     pub fn hole_at_with_request(
         &self,
         request: &CompilerRequest,
@@ -383,39 +349,7 @@ impl Session {
         Ok(None)
     }
 
-    /// What a function written here may do: the enclosing function's `uses` clause.
-    pub fn allowed_effects(
-        &self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<String>>, CompilerError> {
-        publish_unbounded(|request| self.allowed_effects_with_request(request, file, offset))
-    }
-
-    /// Everything nameable at a position: bindings in scope, then module and prelude names.
-    pub fn symbols(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
-        publish_unbounded(|request| self.symbols_with_request(request, file, offset))
-    }
-
-    /// Where the name under a position was written.
-    pub fn definition(&self, file: &str, offset: u32) -> Result<Option<Location>, CompilerError> {
-        publish_unbounded(|request| self.definition_with_request(request, file, offset))
-    }
-
-    pub fn hover(&self, file: &str, offset: u32) -> Result<Option<Hover>, CompilerError> {
-        publish_unbounded(|request| self.hover_with_request(request, file, offset))
-    }
-
-    /// Every `???` in the program, with what belongs there.
-    pub fn holes(&self) -> Result<Vec<HoleAt>, CompilerError> {
-        publish_unbounded(|request| self.holes_with_request(request))
-    }
-
     /// The hole at this position, whether or not one is written there.
-    pub fn fits(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
-        publish_default(|request| self.fits_with_request(request, file, offset))
-    }
-
     pub fn fits_with_request(
         &self,
         request: &CompilerRequest,
@@ -457,11 +391,6 @@ impl Session {
     }
 
     /// The canonical formatting of a file, or the diagnostic that stopped it.
-    pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        publish_format_result(&request, self.format_with_request(&request, file))
-    }
-
     pub fn format_with_request(
         &self,
         request: &CompilerRequest,
@@ -937,23 +866,6 @@ pub fn diagnostics_of(
 // `{error}` and a bare `_` say nothing about a position; a type with an unknown part does.
 fn settled(ty: &str) -> bool {
     ty != "_" && !ty.contains("{error}")
-}
-
-fn publish_format_result<T>(
-    request: &CompilerRequest,
-    result: Result<T, crate::fmt::FormatError>,
-) -> Result<T, crate::fmt::FormatError> {
-    match result {
-        Ok(value) => {
-            request.try_publish()?;
-            Ok(value)
-        }
-        Err(error @ crate::fmt::FormatError::Diagnostics(_)) => {
-            request.try_publish()?;
-            Err(error)
-        }
-        Err(error @ crate::fmt::FormatError::Compiler(_)) => Err(error),
-    }
 }
 
 fn materialize_probe_source(

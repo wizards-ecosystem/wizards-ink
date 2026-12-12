@@ -16,10 +16,7 @@ use wizir::ids::ExprId;
 use wizir::ids::{EnumId, ModuleId};
 use wizir::span::Span;
 
-use super::{
-    ProgramView, Session, Symbol, copy_prepaid_source_inputs, module_id, projection,
-    publish_default,
-};
+use super::{ProgramView, Session, Symbol, copy_prepaid_source_inputs, module_id, projection};
 
 pub(super) struct MemberAccess {
     receiver_start: u32,
@@ -51,10 +48,6 @@ struct MemberSite<'site> {
 impl Session {
     /// What can follow a member or path access: public module items, accessible fields or
     /// variants, and legal receiver-callable functions.
-    pub fn members(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
-        publish_default(|request| self.members_with_request(request, file, offset))
-    }
-
     pub fn members_with_request(
         &self,
         request: &CompilerRequest,
@@ -67,14 +60,6 @@ impl Session {
     }
 
     /// A member position and its legal candidates, including an empty set.
-    pub fn member_context(
-        &self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        publish_default(|request| self.member_context_with_request(request, file, offset))
-    }
-
     pub fn member_context_with_request(
         &self,
         request: &CompilerRequest,

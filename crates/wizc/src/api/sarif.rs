@@ -92,7 +92,6 @@ impl RetireWithRequest for OwnedSarifReport<'_> {
 
 #[derive(Clone, Copy)]
 enum SarifSources<'source> {
-    OwnedPairs(&'source [(String, String)]),
     BorrowedPairs(&'source [(&'source str, &'source str)]),
     Modules(&'source [ModuleData]),
 }
@@ -104,12 +103,6 @@ impl<'source> SarifSources<'source> {
         after: &mut dyn FnMut(PreparationEvent) -> Result<(), CompilerError>,
     ) -> Result<(), CompilerError> {
         match self {
-            Self::OwnedPairs(sources) => {
-                for (path, source) in sources {
-                    prepared.push_source(path, source)?;
-                    after(PreparationEvent::Source)?;
-                }
-            }
             Self::BorrowedPairs(sources) => {
                 for &(path, source) in sources {
                     prepared.push_source(path, source)?;
@@ -630,14 +623,6 @@ struct SarifDescriptor<'id> {
     id: &'id str,
 }
 
-/// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
-pub fn sarif(
-    diagnostics: &[FileDiagnostic],
-    sources: &[(String, String)],
-) -> Result<String, CompilerError> {
-    super::publish_unbounded(|request| sarif_with_request(request, diagnostics, sources))
-}
-
 /// Prepares diagnostics as SARIF under the operation that will publish them.
 pub fn sarif_report_with_request<'source, 'request>(
     request: &'request CompilerRequest,
@@ -659,11 +644,6 @@ pub fn owned_sarif_report_with_request<'request>(
 }
 
 /// A failure to run at all, as an unsuccessful SARIF invocation with a notification saying why.
-pub fn sarif_failure(code: &str, message: &str) -> Result<String, CompilerError> {
-    super::publish_unbounded(|request| sarif_failure_with_request(request, code, message))
-}
-
-#[doc(hidden)]
 pub fn sarif_failure_with_request(
     request: &CompilerRequest,
     code: &str,
@@ -878,19 +858,6 @@ fn sarif_region(start: At, end: At) -> SarifRegion {
         end_line: end.line + 1,
         end_column: end.column + 1,
     }
-}
-
-fn sarif_with_request(
-    request: &CompilerRequest,
-    diagnostics: &[FileDiagnostic],
-    sources: &[(String, String)],
-) -> Result<String, CompilerError> {
-    let report = prepare_report(request, diagnostics, SarifSources::OwnedPairs(sources))?;
-    let mut answer = request.answer()?;
-    answer.push_json_pretty(&report)?;
-    let rendered = answer.finish()?;
-    report.retire()?;
-    Ok(rendered)
 }
 
 fn prepare_report<'source, 'request>(

@@ -53,11 +53,6 @@ impl<'request> SourcePositions<'request> {
         )
     }
 
-    pub fn scalar_at(&self, offset: u32) -> Result<Option<At>, CompilerError> {
-        self.index
-            .at(self.request.control(), offset, PositionColumns::Scalar)
-    }
-
     pub(super) fn scalar_span(&self, span: Span) -> Result<(At, At), CompilerError> {
         self.span(span, PositionColumns::Scalar)
     }

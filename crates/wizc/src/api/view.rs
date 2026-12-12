@@ -167,21 +167,6 @@ impl<'modules> ProgramView<'modules> {
         Ok(None)
     }
 
-    pub(super) fn with_positions<T>(
-        self,
-        file: &str,
-        ask: impl FnOnce(&SourcePositions<'_>) -> Result<Option<T>, CompilerError>,
-    ) -> Result<Option<T>, CompilerError> {
-        super::publish_unbounded(|request| {
-            let Some(positions) = self.positions_with_request(request, file)? else {
-                return Ok(None);
-            };
-            let result = ask(&positions);
-            positions.retire_with_request(request)?;
-            result
-        })
-    }
-
     pub(super) fn validate_snapshot(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         if let Some(indices) = self.indices {
             indices.validate_snapshot(request.control(), self.modules, self.checked)?;
