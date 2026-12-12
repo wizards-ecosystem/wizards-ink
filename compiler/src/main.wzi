@@ -68,6 +68,9 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
         ("fmt", 1) => format_source(read_source(), false)
         ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
         ("check", 2) => check_source(caps, args[1], read_source())
+        ("project-check", 5) => check_project(caps, project(args), false)
+        ("project-check", 6) if args[5] == "--deny-warnings" =>
+            check_project(caps, project(args), true)
         ("lex", 1) => {
             for line in dump.lexed(lexer.lex(read_source())) {
                 io.write("{line}\n")
@@ -136,7 +139,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources>\n  compiler fmt [--check]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources>\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -200,18 +203,7 @@ fn format_source(text: String, check: Bool) uses io, proc {
 fn check_source(caps: Caps, standard: String, text: String) uses fs.read, io, proc {
     match source_issues(caps, standard, text) {
         Ok(Ok(found)) => {
-            var sorted = found
-            sorted.sort_by_key(fn(issue) { (issue.start, issue.end) })
-            var unique = List<report.Diagnostic>()
-            var previous: (String, Int, Int, String)? = None
-            for issue in sorted {
-                let key = Some((issue.code, issue.start, issue.end, issue.message))
-                if key != previous {
-                    unique.push(issue)
-                    previous = key
-                }
-            }
-            write_diagnostics(text.encode_utf8(), unique)
+            write_diagnostics(text.encode_utf8(), found)
             if found.any(fn(issue) { !issue.warning }) {
                 exit(1)
             }
@@ -222,11 +214,84 @@ fn check_source(caps: Caps, standard: String, text: String) uses fs.read, io, pr
 }
 
 fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
-    if found.len() > 0 {
-        let source = diagnostics.source("<stdin>", bytes)
-        for diagnostic in found {
-            io.eprint("{diagnostics.render(source, diagnostic)}\n\n")
+    let source = diagnostics.source("<stdin>", bytes)
+    for issue in diagnostics.ordered(found) {
+        io.eprint("{diagnostics.render(source, issue)}\n\n")
+    }
+}
+
+fn check_project(caps: Caps, wanted: Project, deny: Bool) uses fs.read, io, proc {
+    let opened = match open_project(caps, wanted, true) {
+        Ok(Ok(opened)) => opened
+        Ok(Err(why)) => {
+            fail(why)
+            return
         }
+        Err(error) => {
+            fail("cannot read the workspace: {error}")
+            return
+        }
+    }
+    let d = declared_units(opened.modules, opened.program, opened.language)
+    let analysis = match analyze(d, opened.count, opened.language, 0) {
+        Ok(analysis) => analysis
+        Err(Broken(why)) => {
+            fail(why)
+            return
+        }
+        Err(NotYet(what)) => {
+            for index in 0..opened.count {
+                let module = opened.modules[index]
+                let source = diagnostics.source(
+                    module.path,
+                    module.outlined.text.encode_utf8(),
+                )
+                for issue in diagnostics.ordered(module.outlined.shown) {
+                    io.write("{diagnostics.render(source, issue)}\n\n")
+                }
+            }
+            io.flush()
+            fail("not-yet {what}")
+            return
+        }
+    }
+    for index in opened.count..opened.modules.len() {
+        let checked = analysis.program.modules[index]
+        if let Some(what) = checked.not_yet {
+            fail("not-yet {what}")
+        }
+        let module = analysis.program.world.hosts + index
+        if let Some(what) = effects.pending_in(
+            analysis.program.world,
+            analysis.effects,
+            module,
+        ) {
+            fail("not-yet {what}")
+        }
+        for issue in analysis.issues[index] {
+            if !issue.warning {
+                let path = opened.modules[index].path
+                fail("{path}: error[{issue.code}]: {issue.message}")
+            }
+        }
+    }
+    var clean = true
+    for index in 0..opened.count {
+        let module = opened.modules[index]
+        let source = diagnostics.source(module.path, module.outlined.text.encode_utf8())
+        for issue in diagnostics.ordered(analysis.issues[index]) {
+            io.write("{diagnostics.render(source, issue)}\n\n")
+            if !issue.warning || deny {
+                clean = false
+            }
+        }
+    }
+    if clean {
+        io.write("{wanted.root}: ok\n")
+    }
+    io.flush()
+    if !clean {
+        exit(1)
     }
 }
 
@@ -690,7 +755,7 @@ fn analyze(
     let reporting = checking && escaped.all(fn(found_in) { found_in.len() == 0 })
     let effected = effects.check(program.world, d.units, program.modules, reporting)
     var issues = List<List<report.Diagnostic>>()
-    for index in 0..shown {
+    for index in 0..d.units.len() {
         let checked = program.modules[index]
         if let Some(what) = checked.not_yet {
             return Err(NotYet(what))

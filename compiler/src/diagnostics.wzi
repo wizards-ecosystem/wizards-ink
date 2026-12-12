@@ -21,6 +21,21 @@ pub fn source(name: String, bytes: Bytes) -> Source {
     Source(name, bytes, starts)
 }
 
+pub fn ordered(found: List<Diagnostic>) -> List<Diagnostic> {
+    var sorted = found
+    sorted.sort_by_key(fn(issue) { (issue.start, issue.end) })
+    var unique = List<Diagnostic>()
+    var previous: (String, Int, Int, String)? = None
+    for issue in sorted {
+        let key = Some((issue.code, issue.start, issue.end, issue.message))
+        if key != previous {
+            unique.push(issue)
+            previous = key
+        }
+    }
+    unique
+}
+
 pub fn render(source: Source, diagnostic: Diagnostic) -> String {
     let severity = if diagnostic.warning { "warning" } else { "error" }
     let (primary, gutter) = excerpt(source, diagnostic.start, diagnostic.end)

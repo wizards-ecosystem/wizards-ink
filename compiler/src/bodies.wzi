@@ -9,6 +9,7 @@ import exhaust
 import exhaust.Arm
 import exhaust.Case
 import format
+import holds
 import infer
 import infer.Infer
 import names
@@ -175,6 +176,9 @@ struct Checker {
     /// In an or-pattern's later alternatives, the names its first one bound.
     sharing: Map<String, Held>?
     binding: Binding
+    parameter: Bool
+    local_uses: List<LocalUse>
+    discarded: List<(NodeId, TypeId)>
 }
 
 /// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
@@ -203,6 +207,15 @@ struct Held {
     ty: TypeId
     depth: Int
     slot: Int
+    use_index: Int?
+}
+
+struct LocalUse {
+    name: String
+    ty: TypeId
+    start: Int
+    end: Int
+    used: Bool
 }
 
 /// A frame being typed, the definition's or a closure's: its slots, and what it captures from
@@ -302,6 +315,9 @@ pub fn check_program(
         flattens: Map<Int, Bool>(),
         sharing: None,
         binding: Binding.Matching,
+        parameter: false,
+        local_uses: [],
+        discarded: [],
     )
     var written = units.map(
         fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
@@ -502,6 +518,9 @@ fn begin(
     c.closures = Map<Int, typed.Closure>()
     c.infer = infer.new()
     c.locals = Locals(names: [], held: Map<String, List<Held>>())
+    c.local_uses = []
+    c.discarded = []
+    c.parameter = false
     c.typed = []
     c.generics = generics
     c.returns = returns
@@ -521,6 +540,51 @@ fn finish(c: inout Checker) {
     var memo = Map<Int, TypeId>()
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     let float = scalar(&c, "Float")
+    for (node, pending) in c.discarded {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, pending)
+        if c.world.types.is_unit(ty) || is_failed(&c, ty) || is_never(&c, ty) {
+            continue
+        }
+        let shown = types.display(c.world.types, names, ty)
+        let held = holds.solve(c.world)
+        let cleanup = if holds.holds_resource(c.world, held, ty, c.bounds) {
+            ", which runs its cleanup at that point"
+        } else {
+            ""
+        }
+        let start = view.start(c.s, node)
+        let issue = report.error(
+            "unused-result",
+            start,
+            view.end(c.s, node),
+            "this {shown} value is unused: a discarded value is written `let _ = ...`{cleanup}",
+        )
+        let edit = report.Edit(start, end: start, replacement: "let _ = ")
+        let fix = report.suggest(
+            "prefix it with `let _ =` to discard it on purpose",
+            [edit],
+        )
+        c.diagnostics.push(report.with_fix(issue, fix))
+    }
+    for binding in c.local_uses {
+        if binding.used {
+            continue
+        }
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, binding.ty)
+        if !is_failed(&c, ty) && traits.holds(c.world, copy, ty, c.bounds) {
+            let name = binding.name
+            c
+                .diagnostics
+                .push(
+                    report.warning(
+                        "unused-binding",
+                        binding.start,
+                        binding.end,
+                        "`{name}` is never used: write `_` if that is deliberate",
+                    ),
+                )
+        }
+    }
     for entry in c.typed {
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, entry.ty)
         let linear = !traits.holds(c.world, copy, ty, c.bounds)
@@ -1119,7 +1183,9 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
     } else {
         let body_ty = infer_expr(&c, body, None)
         let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
-        if !unify(&c, flowed, result) && !c.world.types.is_unit(result) {
+        if c.world.types.is_unit(result) {
+            discard_body(&c, body, body_ty)
+        } else if !unify(&c, flowed, result) {
             mismatch(&c, body, flowed, result, "this function's body")
         }
     }
@@ -1143,7 +1209,8 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
             }
         }
     }
-    let _ = infer_expr(&c, body, Some(unit))
+    let body_ty = infer_expr(&c, body, None)
+    discard_body(&c, body, body_ty)
     finish(&c)
 }
 
@@ -1702,6 +1769,15 @@ fn tail_of(c: Checker, statement: NodeId) -> NodeId? {
     }
 }
 
+fn discard_body(c: inout Checker, body: NodeId, ty: TypeId) {
+    let statements = view.children(c.s, body)
+    if let Some(last) = statements.last() {
+        if let Some(tail) = tail_of(c, last) {
+            c.discarded.push((tail, ty))
+        }
+    }
+}
+
 /// Checks one statement and gives whether it never completes.
 fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
     let parts = view.children(c.s, statement)
@@ -1709,6 +1785,9 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
         ExprStmt | BreakStmt | ContinueStmt | ReturnStmt => {
             let expr = tail_of(c, statement) ?? return false
             let ty = infer_expr(&c, expr, None)
+            if view.kind(c.s, statement) == ExprStmt {
+                c.discarded.push((expr, ty))
+            }
             is_never(&c, ty)
         }
         LetStmt => let_statement(&c, parts)
@@ -1726,7 +1805,8 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
         }
         LoopStmt => {
             let body = view.child(c.s, statement, Block) ?? return false
-            let _ = infer_expr(&c, body, None)
+            let ty = infer_expr(&c, body, None)
+            discard_body(&c, body, ty)
             !breaks_out(c, body)
         }
         AssertStmt => {
@@ -1850,7 +1930,8 @@ fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     c.iterations[statement.index] = (new_slot(&c, held), held)
     let depth = c.locals.names.len()
     bind_binder(&c, pattern, element)
-    let _ = infer_expr(&c, body, None)
+    let body_ty = infer_expr(&c, body, None)
+    discard_body(&c, body, body_ty)
     leave(&c.locals, depth)
 }
 
@@ -1916,7 +1997,8 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     if view.kind(c.s, condition) != LetCondition {
         let ty = infer_expr(&c, condition, None)
         expect(&c, condition, ty, scalar(&c, "Bool"), "a `while` condition")
-        let _ = infer_expr(&c, body, None)
+        let body_ty = infer_expr(&c, body, None)
+        discard_body(&c, body, body_ty)
         return
     }
     let sides = view.children(c.s, condition)
@@ -1928,7 +2010,8 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let scrutinee = infer_expr(&c, value, None)
     let depth = c.locals.names.len()
     bind_pattern(&c, pattern, scrutinee)
-    let _ = infer_expr(&c, body, None)
+    let ty = infer_expr(&c, body, None)
+    discard_body(&c, body, ty)
     leave(&c.locals, depth)
     let arms = [
         Arm(pattern: Some(pattern), guarded: false),
@@ -2161,6 +2244,9 @@ fn local_held(c: Checker, name: String) -> Held? {
 /// What a name read at `node` means when it is a local: a slot of the current frame, or a
 /// capture of it, made as each closure between reaches out.
 fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
+    if let Some(index) = held.use_index {
+        c.local_uses[index].used = true
+    }
     let current = c.frames.len() - 1
     let found = if held.depth == current {
         typed.Resolution.LocalSlot(held.slot)
@@ -2200,9 +2286,19 @@ fn captured(c: inout Checker, at: Int, depth: Int, slot: Int) -> Int {
 }
 
 /// Binds a local in a new slot of the current frame.
-fn bind_local(c: inout Checker, name: String, ty: TypeId) -> Int {
+fn bind_local(c: inout Checker, node: NodeId, name: String, ty: TypeId) -> Int {
     let slot = new_slot(&c, ty)
-    name_slot(&c, name, ty, slot)
+    let word = view.words(c.s, node).get(0)
+    var use_index: Int? = None
+    if !c.parameter && !name.starts_with("_") && !name.starts_with("#") {
+        if let Some(word) = word {
+            use_index = Some(c.local_uses.len())
+            c
+                .local_uses
+                .push(LocalUse(name, ty, start: word.start, end: word.end, used: false))
+        }
+    }
+    name_slot(&c, name, ty, slot, use_index)
     slot
 }
 
@@ -2213,11 +2309,11 @@ fn new_slot(c: inout Checker, ty: TypeId) -> Int {
     c.frames[depth].slots.len() - 1
 }
 
-fn name_slot(c: inout Checker, name: String, ty: TypeId, slot: Int) {
+fn name_slot(c: inout Checker, name: String, ty: TypeId, slot: Int, use_index: Int?) {
     let depth = c.frames.len() - 1
     c.locals.names.push(name)
     var held = c.locals.held[name] ?? []
-    held.push(Held(ty, depth, slot))
+    held.push(Held(ty, depth, slot, use_index))
     c.locals.held[name] = held
 }
 
@@ -2230,11 +2326,13 @@ fn bind_param(c: inout Checker, node: NodeId, ty: TypeId, slot: Int) {
             && words[0].text != "_"
             && !names.is_capitalised(words[0].text)
     if !plain {
+        c.parameter = true
         bind_binder(&c, node, ty)
+        c.parameter = false
         return
     }
     record(&c, node, true, ty)
-    name_slot(&c, words[0].text, ty, slot)
+    name_slot(&c, words[0].text, ty, slot, None)
     c.cases[node.index] = Case.Bound
     c.matchings[node.index] = typed.Matched.BindsSlot(slot)
 }
@@ -4089,6 +4187,8 @@ struct Mark {
     failures: Int
     diagnostics: Int
     not_yet: String?
+    local_uses: List<LocalUse>
+    discarded: Int
 }
 
 fn mark(c: Checker) -> Mark {
@@ -4102,6 +4202,8 @@ fn mark(c: Checker) -> Mark {
         failures: c.failures,
         diagnostics: c.diagnostics.len(),
         not_yet: c.not_yet,
+        local_uses: c.local_uses,
+        discarded: c.discarded.len(),
     )
 }
 
@@ -4117,6 +4219,8 @@ fn undo(c: inout Checker, to: Mark) {
     c.failures = to.failures
     c.diagnostics.truncate(to.diagnostics)
     c.not_yet = to.not_yet
+    c.local_uses = to.local_uses
+    c.discarded.truncate(to.discarded)
 }
 
 fn tiered_call(
@@ -4283,7 +4387,11 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     c.returns = returned
     let body_ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
-    expect(&c, body, flowed, returned, "this closure's body")
+    if c.world.types.is_unit(shallow(&c, returned)) {
+        discard_body(&c, body, body_ty)
+    } else {
+        expect(&c, body, flowed, returned, "this closure's body")
+    }
     c.returns = outer_returns
     leave_frame(&c, node, depth)
     let row = infer.fresh_row(&c.infer)
@@ -4592,7 +4700,7 @@ fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
             expect(&c, node, ty, held.ty, "this or-pattern binding")
             held.slot
         }
-        None => bind_local(&c, written, ty)
+        None => bind_local(&c, node, written, ty)
     }
     c.cases[node.index] = Case.Bound
     c.matchings[node.index] = typed.Matched.BindsSlot(slot)
