@@ -65,9 +65,9 @@ pub fn check(
     held: holds.Holds,
     reporting: Bool,
 ) -> Checked {
-    let p = program(found, units, modules, cleanup, held)
+    var p = program(found, units, modules, cleanup, held)
     let edges = calls_of(p)
-    var functions = solve(p, edges)
+    var functions = solve(&p, edges)
     var tests = List<Summary>()
     for at in 0..found.tests.len() {
         tests.push(summarize_test(p, functions, at))
@@ -792,7 +792,26 @@ fn default_function(p: Program, callee: Int, param: Int) -> Int? {
 
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
-fn solve(p: Program, edges: List<List<Int>>) -> List<Summary> {
+fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
+    var closes = Map<Int, Int>()
+    for def in 0..p.found.defs.len() {
+        let info = p.found.defs[def]
+        if let Some(ClosedBy(id)) = info.close {
+            closes[id] = def
+        }
+        if let Some(ClosedByBuiltin(id)) = info.close {
+            let builtin = p.found.builtins[id]
+            if builtin.cleanup.len() > 0 {
+                holds.require_cleanup(
+                    p.found,
+                    &p.held,
+                    def,
+                    builtin.signature,
+                    builtin.cleanup,
+                )
+            }
+        }
+    }
     let count = edges.len()
     var summaries = p.found.fns.map(fn(_) { nothing() })
     var callers = edges.map(fn(_) { List<Int>() })
@@ -825,6 +844,12 @@ fn solve(p: Program, edges: List<List<Int>>) -> List<Summary> {
                 next.ground != summaries[member].ground
                     || next.forwarded != summaries[member].forwarded
                     || next.cleanup != summaries[member].cleanup
+            if next.cleanup != summaries[member].cleanup {
+                if let Some(def) = closes[member] {
+                    let signature = p.found.fns[member].signature
+                    holds.require_cleanup(p.found, &p.held, def, signature, next.cleanup)
+                }
+            }
             summaries[member] = next
             if grew {
                 for caller in callers[member] {
@@ -971,7 +996,12 @@ fn remember(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) {
     var resources = Set<Int>()
     var seen = Set<Int>()
     var pending = [ty]
+    var visited = Set<Int>()
     while let Some(next) = pending.pop() {
+        if visited.contains(next.index) {
+            continue
+        }
+        visited.add(next.index)
         match found.types.kind(next) {
             Tuple(parts) => pending.extend(found.types.items(parts))
             Container(name, parts) => {

@@ -32,7 +32,7 @@ pub use declarations::key_of;
 pub use functions::FunctionSet;
 pub use language::{FunctionEntry, FunctionRow, functions};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
-pub(super) use shapes::Reach;
+pub(super) use shapes::{Reach, Shapes};
 pub(super) use type_lowering::TypeLoweringScope;
 
 use std::collections::{HashMap, HashSet};
@@ -54,7 +54,7 @@ use wizir::ids::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use wizir::span::Span;
 
 use materialize::prepare_ty_drop;
-use shapes::{Shapes, UnboundedShapes};
+use shapes::UnboundedShapes;
 use storage::{MapStorage, ModuleStorage, SetStorage, SiteStorage, WorldStorage};
 
 pub(super) struct RejectedSignature {

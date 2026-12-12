@@ -128,7 +128,7 @@ impl Formula {
         Ok(self.params)
     }
 
-    fn insert<M: Producer>(&mut self, index: u32, meter: &M) -> Result<(), M::Error> {
+    pub(super) fn insert<M: Producer>(&mut self, index: u32, meter: &M) -> Result<(), M::Error> {
         let mut low = 0;
         let mut high = self.params.len();
         while low < high {

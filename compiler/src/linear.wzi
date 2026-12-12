@@ -96,6 +96,7 @@ struct Walk {
     /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
     live: List<Int>
     abandoned: Set<Int>
+    observed: Int
     scopes: List<Int>
     loops: List<Loop>
     /// The places a `read` argument lends until its call returns.
@@ -147,6 +148,7 @@ pub fn check(
             moves: linear_moves.new(0),
             live: [],
             abandoned: Set<Int>(),
+            observed: 0,
             scopes: [],
             loops: [],
             loans: [],
@@ -217,6 +219,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         places: storage.places(),
         live: [],
         abandoned: Set<Int>(),
+        observed: 0,
         scopes: [],
         loops: [],
         loans: [],
@@ -379,8 +382,12 @@ fn row(w: Walk, node: NodeId) -> Int {
 }
 
 fn each(w: inout Walk, parts: List<NodeId>, usage: Use) {
-    for part in parts {
+    for at in 0..parts.len() {
+        let part = parts[at]
         expr(&w, part, usage)
+        if usage == Value && at + 1 < parts.len() {
+            release_value(&w, part)
+        }
     }
 }
 
@@ -414,9 +421,11 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         }
         TupleExpr | ListExpr | RangeExpr | ScopeExpr => each(&w, parts, Value)
         MapExpr => {
+            var items = List<NodeId>()
             for entry in parts {
-                each(&w, view.children(w.s, entry), Value)
+                items.extend(view.children(w.s, entry))
             }
+            each(&w, items, Value)
         }
         BinaryExpr => binary(&w, node, parts)
         CallExpr => call(&w, node, parts)
@@ -676,7 +685,10 @@ fn abandon(w: inout Walk, place: Int) {
 
 /// On failure an inout argument cannot be written back. A read loan stays with its caller.
 fn unwind(w: inout Walk) {
-    for place in w.live {
+    // A binding already seen live at one unwind adds nothing at later checkpoints.
+    while w.observed < w.live.len() {
+        let place = w.live[w.observed]
+        w.observed += 1
         if w.holds[place] != Some(Lent) && w.moves.get(place) == Live {
             abandon(&w, place)
         }
@@ -755,6 +767,9 @@ fn close_scope(w: inout Walk, node: NodeId) {
     if !w.diverged {
         leaving(&w, node, start)
     }
+    if w.observed > start {
+        w.observed = start
+    }
     while w.live.len() > start {
         let slot = w.live.pop() ?? break
         let _ = w.holds.remove(slot)
@@ -787,9 +802,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
                 return not_yet(&w, "assigning a linear place")
             }
             expr(&w, value, Value)
-            mutation(&w, target)
-            expr(&w, target, Place)
-            access(&w, target, w.loans.len())
+            assign(&w, target)
         }
         ForStmt => {
             let iterable = parts.get(1) ?? return
@@ -823,6 +836,20 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             run_loop(&w, body, None, None, false)
         }
         _ => not_yet(&w, "an unread statement")
+    }
+}
+
+fn assign(w: inout Walk, target: NodeId) {
+    var pending = [target]
+    while let Some(place) = pending.pop() {
+        match view.kind(w.s, place) {
+            TupleExpr | ParenExpr => pending.extend(view.children(w.s, place).reversed())
+            _ => {
+                mutation(&w, place)
+                expr(&w, place, Place)
+                access(&w, place, w.loans.len())
+            }
+        }
     }
 }
 
@@ -1095,7 +1122,12 @@ fn field(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
         }
     }
     if view.has_token(w.s, node, QuestionDot) {
-        return expr(&w, base, optional_read(w, base))
+        let how = optional_read(w, base)
+        expr(&w, base, how)
+        if how == Value {
+            release_value(&w, base)
+        }
+        return
     }
     expr(&w, base, Borrow)
 }
@@ -1235,6 +1267,9 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             if passing == Read {
                 lend(&w, taken)
             }
+            if usage == Value && (passing == Read || args.len() > 0) {
+                release_value(&w, taken)
+            }
         }
         (Some(taken), None) => {
             let how = optional_read(w, taken)
@@ -1257,6 +1292,8 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         expr(&w, args[index].value, usages[index])
         if usages[index] == Borrow {
             lend(&w, args[index].value)
+        } else if usages[index] == Value && index + 1 < args.len() {
+            release_value(&w, args[index].value)
         }
     }
     for lent in found.inouts {

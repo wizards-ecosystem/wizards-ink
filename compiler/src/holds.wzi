@@ -13,6 +13,7 @@ import world.Closer
 import world.DefKind
 import world.Function
 import world.Passing
+import world.Signature
 import world.World
 
 /// Always, or when the argument of one of the listed parameters does.
@@ -34,29 +35,69 @@ pub enum Release {
 pub struct Holds {
     resources: List<Reach>
     releases: List<Release>
+    readers: List<List<Int>>
 }
 
 /// Both least fixed points, found by a worklist that revisits a definition only when one it reads
 /// changed; a release only rises, at most twice, so each definition is settled a bounded number of
 /// times.
 pub fn solve(found: World) -> Holds {
-    let readers = traits.readers(found)
     var held = Holds(
-        resources: found.defs.map(fn(_) { Reach(always: false, params: []) }),
+        readers: traits.readers(found),
+        resources: found
+            .defs
+            .map(fn(def) { Reach(always: def.kind == ResourceDef, params: []) }),
         releases: found.defs.map(fn(_) { Unordered }),
     )
     var pending = List<Int>()
-    var queued = List<Bool>()
     for index in 0..found.defs.len() {
         pending.push(index)
-        queued.push(true)
+    }
+    propagate(found, &held, pending)
+    held
+}
+
+/// Translate the closer's generic positions back to the resource's argument order,
+/// then update the aggregates that contain it, including recursive ones.
+pub fn require_cleanup(
+    found: World,
+    held: inout Holds,
+    def: Int,
+    closer: Signature,
+    params: List<Int>,
+) {
+    let first = closer.params.get(0) ?? return
+    let args = match found.types.kind(first.ty) {
+        Nominal(_, parts) => found.types.items(parts)
+        _ => return
+    }
+    var required = List<Int>()
+    for at in 0..args.len() {
+        if let Generic(param) = found.types.kind(args[at]) {
+            if params.contains(param) {
+                required.push(at)
+            }
+        }
+    }
+    if required != held.resources[def].params {
+        held.resources[def].params = required
+        let readers = held.readers[def]
+        propagate(found, &held, readers)
+    }
+}
+
+fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
+    var pending = inputs
+    var queued = found.defs.map(fn(_) { false })
+    for index in inputs {
+        queued[index] = true
     }
     while let Some(index) = pending.pop() {
         queued[index] = false
         let def = found.defs[index]
         let parts = world.parts(def)
         let reach = if def.kind == ResourceDef {
-            Reach(always: true, params: [])
+            held.resources[index]
         } else {
             reach_of(found, held.resources, parts)
         }
@@ -66,14 +107,13 @@ pub fn solve(found: World) -> Holds {
         }
         held.resources[index] = reach
         held.releases[index] = release
-        for reader in readers[index] {
+        for reader in held.readers[index] {
             if !queued[reader] {
                 queued[reader] = true
                 pending.push(reader)
             }
         }
     }
-    held
 }
 
 /// Whether a value of `ty` can hold a resource where the type parameters have the derived traits
@@ -112,13 +152,11 @@ fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach 
             }
             Nominal(def, parts) => {
                 let reach = resources[def]
-                always = always || reach.always || found.defs[def].kind == ResourceDef
-                if found.defs[def].kind != ResourceDef {
-                    let args = found.types.items(parts)
-                    for param in reach.params {
-                        if let Some(arg) = args.get(param) {
-                            pending.push(arg)
-                        }
+                always = always || reach.always
+                let args = found.types.items(parts)
+                for param in reach.params {
+                    if let Some(arg) = args.get(param) {
+                        pending.push(arg)
                     }
                 }
             }

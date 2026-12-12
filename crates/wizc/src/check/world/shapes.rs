@@ -9,7 +9,7 @@ use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::ids::{Close, EnumId, FnId, ModuleId, StructId};
 
 use super::World;
 use formula::Formula;
@@ -52,8 +52,10 @@ impl Reach {
 type Declaration = (bool, u32);
 
 #[derive(Debug)]
-pub(super) struct Shapes {
+pub(in crate::check) struct Shapes {
     reach: Reach,
+    /// The resource leaves use their registered closers' cleanup parameters.
+    close_params: bool,
     structs: Vec<Formula>,
     enums: Vec<Formula>,
 }
@@ -64,6 +66,7 @@ impl Shapes {
         meter.prepay_retirement(3)?;
         let shapes = Self {
             reach,
+            close_params: false,
             structs: Vec::new(),
             enums: Vec::new(),
         };
@@ -71,7 +74,10 @@ impl Shapes {
         Ok(shapes)
     }
 
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    pub(in crate::check) fn prepare_drop<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<(), M::Error> {
         meter.work(3)?;
         for formula in self.structs.iter().chain(&self.enums) {
             formula.prepare_drop(meter)?;
@@ -84,6 +90,13 @@ impl Shapes {
         reach: Reach,
         meter: &M,
     ) -> Result<Self, M::Error> {
+        let domain = Self::domain(world, meter)?;
+        let shapes = Self::solve_over(world, reach, &domain, meter);
+        meter.work(domain.len())?;
+        shapes
+    }
+
+    fn domain<M: Producer>(world: &World, meter: &M) -> Result<Vec<Declaration>, M::Error> {
         let mut domain = Vec::new();
         let total = meter.add(world.structs.len(), world.enums.len())?;
         meter.grow(&mut domain, &mut 0, total)?;
@@ -95,9 +108,81 @@ impl Shapes {
             meter.work(1)?;
             domain.push((false, meter.index(index)?));
         }
-        let shapes = Self::solve_over(world, reach, &domain, meter);
+        Ok(domain)
+    }
+
+    /// Cleanup captures compose through aggregate declarations and through the resource's own
+    /// `close`, whose type parameters need not be in resource argument order.
+    pub(in crate::check) fn cleanup_in<'effects>(
+        world: &World,
+        budget: &dyn Budget,
+        cleanup_params: impl Fn(FnId) -> &'effects [u32],
+    ) -> Result<Self, CompilerError> {
+        let meter = &Controlled(budget);
+        let domain = Self::domain(world, meter)?;
+        let mut shapes = Self::allocated(world, Reach::Resource, meter)?;
+        shapes.close_params = true;
+        for (index, info) in world.structs.iter().enumerate() {
+            meter.work(1)?;
+            if !info.resource {
+                continue;
+            }
+            let shape = &mut shapes.structs[index];
+            shape.always = true;
+            let (signature, demanded, sorted) = match info.close {
+                Some(Close::Fn(id)) => {
+                    let close = world.fn_info(id);
+                    (
+                        close.params.first().map(|param| &param.ty),
+                        cleanup_params(id),
+                        true,
+                    )
+                }
+                Some(Close::Builtin(id)) => {
+                    let close = world.builtin(id);
+                    (close.params.first(), close.cleanup.as_slice(), false)
+                }
+                None => continue,
+            };
+            let Some(Ty::Struct(_, args)) = signature else {
+                continue;
+            };
+            if demanded.is_empty() {
+                continue;
+            }
+            let search_work = if sorted {
+                demanded.len().ilog2() as usize + 2
+            } else {
+                demanded.len()
+            };
+            for (position, arg) in args.iter().enumerate() {
+                meter.work(search_work)?;
+                let Ty::Param(param) = arg else {
+                    continue;
+                };
+                let forwards = if sorted {
+                    demanded.binary_search(param).is_ok()
+                } else {
+                    demanded.contains(param)
+                };
+                if forwards {
+                    shape.insert(meter.index(position)?, meter)?;
+                }
+            }
+        }
+        shapes.settle_over(world, &domain, meter)?;
         meter.work(domain.len())?;
-        shapes
+        Ok(shapes)
+    }
+
+    pub(in crate::check) fn params_in(
+        &self,
+        world: &World,
+        budget: &dyn Budget,
+        ty: &Ty,
+    ) -> Result<Vec<u32>, CompilerError> {
+        let meter = &Controlled(budget);
+        self.of(world, ty, meter)?.into_params(meter)
     }
 
     /// The least fixed point over `domain`, every declaration; recursion through a declaration is unbounded, the greatest point of that question.
@@ -108,6 +193,21 @@ impl Shapes {
         meter: &M,
     ) -> Result<Self, M::Error> {
         meter.work(1)?;
+        let mut shapes = Self::allocated(world, reach, meter)?;
+        shapes.settle_over(world, domain, meter)?;
+        if matches!(reach, Reach::Unbounded(_)) {
+            for &(is_struct, index) in domain {
+                meter.work(1)?;
+                if shapes.leaf(world, is_struct, index).is_none() {
+                    shapes.slot(is_struct, index).always = true;
+                }
+            }
+            shapes.settle_over(world, domain, meter)?;
+        }
+        Ok(shapes)
+    }
+
+    fn allocated<M: Producer>(world: &World, reach: Reach, meter: &M) -> Result<Self, M::Error> {
         let mut shapes = Self::empty(reach, meter)?;
         meter.grow(&mut shapes.structs, &mut 0, world.structs.len())?;
         for _ in &world.structs {
@@ -118,16 +218,6 @@ impl Shapes {
         for _ in &world.enums {
             meter.work(1)?;
             shapes.enums.push(Formula::new(false, meter)?);
-        }
-        shapes.settle_over(world, domain, meter)?;
-        if matches!(reach, Reach::Unbounded(_)) {
-            for &(is_struct, index) in domain {
-                meter.work(1)?;
-                if shapes.leaf(world, is_struct, index).is_none() {
-                    shapes.slot(is_struct, index).always = true;
-                }
-            }
-            shapes.settle_over(world, domain, meter)?;
         }
         Ok(shapes)
     }
@@ -196,6 +286,9 @@ impl Shapes {
             meter.work(1)?;
             queued[at] = false;
             let (is_struct, index) = domain[at];
+            if self.close_params && is_struct && world.structs[index as usize].resource {
+                continue;
+            }
             let next = self.declared(world, is_struct, index, meter)?;
             if settle(self.slot(is_struct, index), next, meter)? {
                 for &reader in &readers[at] {
@@ -354,6 +447,9 @@ impl Shapes {
                     walk.step(meter, || Step::Visit(part))?;
                 }
                 Ok(())
+            }
+            Ty::Struct(id, args) if self.close_params => {
+                walk.expand(&self.structs[id.0 as usize], args, meter)
             }
             Ty::Struct(id, args) => match self.reach.struct_leaf(world, *id) {
                 Some(always) => walk.value(meter, Formula::new(always, meter)?),

@@ -4,7 +4,7 @@ use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{EffectRow, InterfaceId, Row, Ty};
-use crate::check::world::{self, Evidence, World};
+use crate::check::world::{self, Evidence, Shapes, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -12,7 +12,7 @@ use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::evidence::{EvidenceEntry, ForeignId, binding_class};
 use wizir::foreign::evidence::EvidenceClass;
-use wizir::ids::{BuiltinId, FnId, ModuleId};
+use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
@@ -85,6 +85,8 @@ pub(super) struct Walk<'budget> {
     erased: bool,
     /// What a call of a foreign declaration's wrapper is handed: each argument, or each branch that gives its value.
     callbacks: OrderedSet<u32>,
+    /// Cleanup captures for this walk's fixed view of the function summaries.
+    cleanup_shapes: Option<Shapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
 }
@@ -132,6 +134,7 @@ impl<'budget> Walk<'budget> {
             diagnostics,
             erased: false,
             callbacks,
+            cleanup_shapes: None,
             root: None,
         })
     }
@@ -221,6 +224,9 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         self.budget
             .work(self.callbacks.retirement_work_in(self.budget)?)?;
+        if let Some(shapes) = &self.cleanup_shapes {
+            shapes.prepare_drop(&Controlled(self.budget))?;
+        }
         self.budget.poll()?;
         let Self {
             effects,
@@ -684,17 +690,70 @@ impl<'budget> Walk<'budget> {
         }
         self.budget.lookup(12)?;
         if let Some(drops) = tables.unwind_drops(body, at) {
+            let retiring = self
+                .scopes
+                .last()
+                .and_then(|scope| scope.fn_id)
+                .is_some_and(|id| self.world.is_own_close(id));
             for drop in drops {
                 self.budget.work(1)?;
-                self.absorb_cleanup(&drop.ty)?;
+                if retiring && drop.slot == 0 {
+                    self.absorb_retiring_fields(&drop.ty)?;
+                } else {
+                    self.absorb_cleanup(&drop.ty)?;
+                }
             }
         }
         Ok(())
     }
 
-    pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
-        let params = self.world.cleanup_params_in(self.budget, ty)?;
+    fn absorb_retiring_fields(&mut self, ty: &Ty) -> Result<(), CompilerError> {
+        let Ty::Struct(id, args) = ty else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
         let world = self.world;
+        for (_, field) in &world.struct_info(*id).fields {
+            self.budget.work(1)?;
+            let ty = field.instantiate_in(args, self.budget)?;
+            let absorbed = self.absorb_cleanup(&ty);
+            retire::finish(self.budget, ty, absorbed)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
+        let world = self.world;
+        let analysis = self.analysis;
+        let calls = world.cleanup_fns_in(self.budget, ty)?;
+        let mut project = false;
+        for &close in &calls {
+            self.budget.work(1)?;
+            match close {
+                Close::Fn(close) => {
+                    self.calls.insert_in(self.budget, close)?;
+                    self.budget.work(1)?;
+                    let found = &analysis.fns[close.0 as usize];
+                    project |= !found.cleanup_params.is_empty();
+                    self.absorb_direct(found)?;
+                }
+                Close::Builtin(close) => {
+                    let found = self.primitive_summary(world.builtin(close))?;
+                    project |= !found.cleanup_params.is_empty();
+                    self.absorb_direct(&found)?;
+                    retire_effects(self.budget, found)?;
+                }
+            }
+        }
+        self.retire_sequence(calls.len())?;
+        if project && self.cleanup_shapes.is_none() {
+            self.cleanup_shapes = Some(Shapes::cleanup_in(world, self.budget, |close| {
+                analysis.fns[close.0 as usize].cleanup_params.as_slice()
+            })?);
+        }
+        let params = match &self.cleanup_shapes {
+            Some(shapes) => shapes.params_in(world, self.budget, ty)?,
+            None => world.cleanup_params_in(self.budget, ty)?,
+        };
         let bounds = self
             .scopes
             .first()
@@ -709,26 +768,7 @@ impl<'budget> Walk<'budget> {
                 self.effects.cleanup_params.insert_in(self.budget, param)?;
             }
         }
-        self.retire_sequence(params.len())?;
-        drop(params);
-        let calls = self.world.cleanup_fns_in(self.budget, ty)?;
-        for &close in &calls {
-            self.budget.work(1)?;
-            match close {
-                wizir::ids::Close::Fn(close) => {
-                    self.calls.insert_in(self.budget, close)?;
-                    self.budget.work(1)?;
-                    self.absorb_direct(&self.analysis.fns[close.0 as usize])?;
-                }
-                wizir::ids::Close::Builtin(close) => {
-                    let found = self.primitive_summary(self.world.builtin(close))?;
-                    self.absorb_direct(&found)?;
-                    retire_effects(self.budget, found)?;
-                }
-            }
-        }
-        self.retire_sequence(calls.len())?;
-        Ok(())
+        self.retire_sequence(params.len())
     }
 
     pub(super) fn absorb_direct(&mut self, found: &FnEffects) -> Result<(), CompilerError> {

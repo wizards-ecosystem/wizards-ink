@@ -1,0 +1,43 @@
+// check-fail
+resource Ticket {
+    number: Int
+}
+
+fn close(Ticket(number): Ticket) uses io {
+    print("closed {number}")
+}
+
+resource Box<Tag: Eq, T> {
+    tag: Tag
+    item: T
+}
+
+fn close<resource T, Tag: Eq>(Box(tag: _, item): Box<Tag, T>) {
+    let _ = item
+}
+
+struct Parcel<T> {
+    contents: Box<Int, T>
+}
+
+fn settle<resource T>(parcel: Parcel<T>) {
+    let _ = parcel
+}
+
+fn fail<resource T>(parcel: Parcel<T>) {
+    panic("before the parcel leaves")
+}
+
+fn copyable_case() {
+    settle(Parcel(contents: Box(tag: 0, item: 4)))
+}
+
+fn on_return() {
+    //~^ ERROR missing-effect
+    settle(Parcel(contents: Box(tag: 0, item: Ticket(number: 1))))
+}
+
+fn main() {
+    //~^ ERROR missing-effect
+    fail(Parcel(contents: Box(tag: 0, item: Ticket(number: 2))))
+}
