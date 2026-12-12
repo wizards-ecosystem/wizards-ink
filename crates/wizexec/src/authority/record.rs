@@ -402,32 +402,12 @@ fn path_text(path: &Path) -> Result<String, RecordError> {
 #[cfg(not(target_family = "wasm"))]
 fn portable_path(path: &str) -> bool {
     path.split('/').all(|part| {
-        if part.is_empty()
-            || part.ends_with(['.', ' '])
-            || part
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part
                 .chars()
                 .any(|ch| ch.is_control() || "\\:*?\"<>|".contains(ch))
-        {
-            return false;
-        }
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end()
-            .to_ascii_uppercase();
-        !matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) && !stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|port| {
-                matches!(
-                    port,
-                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            })
+            && !crate::runtime::files::is_device_name(part)
     })
 }
 

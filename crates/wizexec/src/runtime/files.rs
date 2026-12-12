@@ -412,8 +412,12 @@ pub fn lexically_beneath(path: &str) -> bool {
 }
 
 /// Windows resolves `CON`, `nul.txt`, `NUL:` and the like to a device whatever directory names them.
-fn is_device_name(name: &str) -> bool {
-    let stem = name.split(['.', ':']).next().unwrap_or("").trim_end_matches(' ');
+pub(crate) fn is_device_name(name: &str) -> bool {
+    let stem = name
+        .split(['.', ':'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     matches!(
         upper.as_str(),
