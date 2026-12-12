@@ -48,20 +48,21 @@ fn quit(ready: Channel<Int>) -> Int uses proc {
 }
 
 resource Waiting {
-    ready: Channel<Int>,
+    ready: Channel<Int>
     never: Channel<Int>
 }
 
 fn close(waiting: Waiting) uses io {
     match waiting {
-        Waiting(ready: ready, never: never) => scope {
-            let _ = spawn {
-                let sibling = Sibling(name: "sibling")
-                ready.send(1)
-                let _: Int? = never.receive()
-                let _ = sibling
+        Waiting(ready: ready, never: never) =>
+            scope {
+                let _ = spawn {
+                    let sibling = Sibling(name: "sibling")
+                    ready.send(1)
+                    let _: Int? = never.receive()
+                    let _ = sibling
+                }
             }
-        }
     }
     print("sibling cleanup resumes")
 }

@@ -3094,11 +3094,11 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId, List<Type
 }
 
 fn member_name(c: Checker, node: NodeId) -> String {
-    let words = view.words(c.s, node)
-    match words.get(words.len() - 1) {
-        Some(word) => word.text
-        None => ""
-    }
+    member_word(c, node).map(fn(word) { word.text }) ?? ""
+}
+
+fn member_word(c: Checker, node: NodeId) -> view.Word? {
+    view.words(c.s, node).last()
 }
 
 fn is_optional_access(c: Checker, node: NodeId) -> Bool {
@@ -3114,14 +3114,23 @@ enum Qualifier {
     NoQualifier
 }
 
-fn qualifier(c: Checker, base: NodeId) -> Qualifier {
+fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
     if view.kind(c.s, base) == FieldExpr && !is_optional_access(c, base) {
         let inner = view.children(c.s, base).get(0) ?? return NoQualifier
-        return match qualifier(c, inner) {
-            ModuleNamed(module) => match module_type(c, module, member_name(c, base)) {
-                Some(def) if c.world.defs[def].kind == DefKind.EnumDef => EnumNamed(def)
+        return match qualifier(&c, inner) {
+            ModuleNamed(module) => match declared_module_type(
+                c,
+                module,
+                member_name(c, base),
+            ) {
+                Some(def) if c.world.defs[def].kind == DefKind.EnumDef => {
+                    let alias = view.text(c.s, inner)
+                    check_type_visibility(&c, def, alias, base)
+                    EnumNamed(def)
+                }
                 _ => NoQualifier
             }
+            FailedImport => FailedImport
             _ => NoQualifier
         }
     }
@@ -3163,17 +3172,81 @@ fn type_named(c: Checker, written: String) -> Int? {
     }
 }
 
-fn unknown_variant(c: inout Checker) {
-    not_yet(&c, "an unknown variant")
+fn variant_member(
+    c: inout Checker,
+    def: Int,
+    member: view.Word,
+    start: Int,
+    end: Int,
+) -> Int? {
+    let found = variant_index(c, def, member.text)
+    if found.is_none() {
+        let name = c.world.defs[def].name
+        c
+            .diagnostics
+            .push(
+                report.error(
+                    "unknown-variant",
+                    start,
+                    end,
+                    "`{name}` has no variant `{member.text}`",
+                ),
+            )
+    }
+    found
+}
+
+fn declared_module_type(c: Checker, module: Int, written: String) -> Int? {
+    match c.world.modules[module].types[written] {
+        Some(def) if c.world.defs[def].module == module => Some(def)
+        _ => None
+    }
 }
 
 /// A public type another module declares, by name.
 fn module_type(c: Checker, module: Int, written: String) -> Int? {
-    match c.world.modules[module].types[written] {
-        Some(def) if c.world.defs[def].module == module && c.world.defs[def].public =>
-            Some(def)
-        _ => None
+    let def = declared_module_type(c, module, written) ?? return None
+    if c.world.defs[def].public { Some(def) } else { None }
+}
+
+fn check_type_visibility(c: inout Checker, def: Int, module: String, site: NodeId) {
+    let found = c.world.defs[def]
+    if !found.public {
+        error_at(
+            &c,
+            "private-item",
+            site,
+            "`{module}.{found.name}` is private: mark it `pub`",
+        )
     }
+}
+
+enum ModuleMember {
+    DeclaredType(Int)
+    Constant(Int)
+    Functions(List<Int>)
+    Builtins(List<Int>)
+    Absent
+}
+
+fn module_member(c: Checker, module: Int, member: String) -> ModuleMember {
+    if let Some(def) = declared_module_type(c, module, member) {
+        return DeclaredType(def)
+    }
+    if let Some(id) = c.catalog.consts[(module, member)] {
+        return Constant(id)
+    }
+    if let Some(ids) = c.catalog.fns[(module, member)] {
+        return Functions(ids)
+    }
+    if let Some(ids) = c.catalog.builtins[(module, member)] {
+        return Builtins(ids)
+    }
+    Absent
+}
+
+fn unknown_module_member(c: inout Checker, module: String, member: String, site: NodeId) {
+    error_at(&c, "unknown-name", site, "module `{module}` has no `{member}`")
 }
 
 fn variant_index(c: Checker, def: Int, written: String) -> Int? {
@@ -3188,53 +3261,24 @@ fn variant_index(c: Checker, def: Int, written: String) -> Int? {
 
 fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     let base = parts.get(0) ?? return c.world.types.failed()
-    let member = member_name(c, node)
+    let member = member_word(c, node) ?? return c.world.types.failed()
     let optional = is_optional_access(c, node)
     if !optional {
-        match qualifier(c, base) {
+        match qualifier(&c, base) {
             EnumNamed(def) => {
-                return match variant_index(c, def, member) {
-                    Some(variant) => {
-                        c.resolutions[node.index] = typed
-                            .Resolution
-                            .VariantRef(def, variant)
-                        variant_value(&c, def, variant)
-                    }
-                    None => {
-                        unknown_variant(&c)
-                        c.world.types.failed()
-                    }
-                }
+                let variant =
+                    variant_member(
+                        &c,
+                        def,
+                        member,
+                        view.start(c.s, node),
+                        view.end(c.s, node),
+                    )
+                        ?? return c.world.types.failed()
+                c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
+                return variant_value(&c, def, variant)
             }
-            ModuleNamed(module) => {
-                if let Some(def) = module_type(c, module, member) {
-                    let made = c.world.defs[def]
-                    if made.kind != DefKind.EnumDef && !made.sealed {
-                        c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
-                        return function_value(&c, Construct(def))
-                    }
-                }
-                if let Some(id) = c.catalog.consts[(module, member)] {
-                    if c.world.consts[id].public {
-                        return constant_read(&c, node, id)
-                    }
-                }
-                let public = (c.catalog.fns[(module, member)] ?? []).filter(
-                    fn(id) { c.world.fns[id].public },
-                )
-                let builtins = c.catalog.builtins[(module, member)] ?? []
-                if public.len() == 1 && builtins.len() == 0 {
-                    c.resolutions[node.index] = typed.Resolution.FunctionRef(public[0])
-                    return function_value(&c, Declared(public[0]))
-                }
-                if public.len() == 0 && builtins.len() == 1 {
-                    wrapper_primitive(&c, node, builtins[0])
-                    c.resolutions[node.index] = typed.Resolution.BuiltinRef(builtins[0])
-                    return function_value(&c, Provided(builtins[0]))
-                }
-                not_yet(&c, "a module's member read as a value")
-                return c.world.types.failed()
-            }
+            ModuleNamed(module) => return module_value(&c, module, member.text, node)
             FailedImport => return c.world.types.failed()
             NoQualifier => {}
         }
@@ -3244,10 +3288,75 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         let element = fresh(&c)
         let option = option_of(&c, element)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
-        let ty = field_type(&c, node, element, member)
+        let ty = field_type(&c, node, element, member.text)
         return wrap_optional(&c, node, ty)
     }
-    field_type(&c, node, base_ty, member)
+    field_type(&c, node, base_ty, member.text)
+}
+
+fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> TypeId {
+    let name = c.world.modules[module].name
+    let qualified = "{name}.{member}"
+    match module_member(c, module, member) {
+        DeclaredType(def) => {
+            let made = c.world.defs[def]
+            if made.kind == DefKind.EnumDef {
+                error_at(
+                    &c,
+                    "type-as-value",
+                    node,
+                    "`{qualified}` is an enum: write `{qualified}.Variant`",
+                )
+            } else {
+                check_type_visibility(&c, def, name, node)
+                if made.sealed && made.module != c.module {
+                    not_yet(&c, "an opaque constructor read as a value")
+                } else {
+                    c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
+                    return function_value(&c, Construct(def))
+                }
+            }
+        }
+        Constant(id) => {
+            if !c.world.consts[id].public {
+                error_at(
+                    &c,
+                    "private-item",
+                    node,
+                    "`{qualified}` is private: mark it `pub`",
+                )
+            }
+            return constant_read(&c, node, id)
+        }
+        Functions(ids) => {
+            if !ids.any(fn(id) { c.world.fns[id].public }) {
+                error_at(
+                    &c,
+                    "private-item",
+                    node,
+                    "`{qualified}` is private: mark it `pub`",
+                )
+            }
+            if ids.len() == 1 {
+                c.resolutions[node.index] = typed.Resolution.FunctionRef(ids[0])
+                return function_value(&c, Declared(ids[0]))
+            }
+            error_at(
+                &c,
+                "ambiguous-name",
+                node,
+                "`{qualified}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {qualified}(x) }}",
+            )
+        }
+        Builtins(ids) if ids.len() == 1 => {
+            wrapper_primitive(&c, node, ids[0])
+            c.resolutions[node.index] = typed.Resolution.BuiltinRef(ids[0])
+            return function_value(&c, Provided(ids[0]))
+        }
+        Builtins(_) => not_yet(&c, "an overloaded built-in read as a value")
+        Absent => unknown_module_member(&c, name, member, node)
+    }
+    c.world.types.failed()
 }
 
 /// A `?.` member's type as an `Option`, flattened when the member already gives one.
@@ -3875,10 +3984,24 @@ fn call_typed(
     arg_types: inout List<TypeId>,
 ) -> TypeId {
     let (slots, result, type_args) = signature(&c, target)
-    if let (Provided(id), Some(site)) = (target, c.calling) {
-        wrapper_primitive(&c, site, id)
-    }
     if let Some(site) = c.calling {
+        match target {
+            Provided(id) => wrapper_primitive(&c, site, id)
+            Declared(id) => {
+                let found = c.world.fns[id]
+                if found.module != c.module && !found.public
+                    && Some(id) != c.world.lang.arena_new
+                    && Some(id) != c.world.lang.graph_new {
+                    error_at(
+                        &c,
+                        "private-item",
+                        site,
+                        "`{found.name}` is private to its module: mark it `pub`",
+                    )
+                }
+            }
+            _ => {}
+        }
         apply_written(&c, site, target, type_args)
     }
     let hints = match expected {
@@ -4185,45 +4308,31 @@ fn method(
     expected: TypeId?,
 ) -> TypeId {
     let base = view.children(c.s, callee).get(0) ?? return c.world.types.failed()
-    let member = member_name(c, callee)
+    let written = member_word(c, callee) ?? return c.world.types.failed()
+    let member = written.text
     let optional = is_optional_access(c, callee)
     if !optional {
-        match qualifier(c, base) {
-            ModuleNamed(module) => {
-                var targets = List<Target>()
-                if let Some(fns) = c.catalog.fns[(module, member)] {
-                    for id in fns {
-                        if c.world.fns[id].public {
-                            targets.push(Declared(id))
-                        }
-                    }
-                }
-                if let Some(builtins) = c.catalog.builtins[(module, member)] {
-                    targets.extend(builtins.map(fn(id) { Provided(id) }))
-                }
-                if targets.len() == 0 {
-                    match module_type(c, module, member) {
-                        Some(def) if c.world.defs[def].kind != DefKind.EnumDef =>
-                            targets.push(Construct(def))
-                        _ => {
-                            not_yet(&c, "a module member stage 0 reads otherwise")
-                            return c.world.types.failed()
-                        }
-                    }
-                }
-                return choose(&c, node, member, true, [targets], args, expected)
-            }
+        match qualifier(&c, base) {
+            ModuleNamed(module) =>
+                return module_call(&c, module, member, node, args, expected)
             EnumNamed(def) => {
-                return match variant_index(c, def, member) {
-                    Some(variant) =>
-                        finish_call(&c, Variant(def, variant), args, None, expected)
-                    None => {
-                        unknown_variant(&c)
-                        c.world.types.failed()
-                    }
+                if let Some(variant) = variant_member(
+                    &c,
+                    def,
+                    written,
+                    written.start,
+                    written.end,
+                ) {
+                    return finish_call(&c, Variant(def, variant), args, None, expected)
                 }
+                ignored(&c, args)
+                return c.world.types.failed()
             }
-            FailedImport | NoQualifier => {}
+            FailedImport => {
+                ignored(&c, args)
+                return c.world.types.failed()
+            }
+            NoQualifier => {}
         }
     }
     if !optional {
@@ -4241,7 +4350,7 @@ fn method(
                 return method_call(&c, read, args, base, read_ty, expected)
             }
             Plain(read_ty) =>
-                return dot_call(&c, node, base, read_ty, member, args, expected, false)
+                return dot_call(&c, node, base, read_ty, written, args, expected, false)
             Unmapped => {}
         }
         if let Some(param) = literal_receiver(&c, base, member) {
@@ -4257,7 +4366,44 @@ fn method(
         }
     }
     let base_ty = infer_expr(&c, base, None)
-    dot_call(&c, node, base, base_ty, member, args, expected, optional)
+    dot_call(&c, node, base, base_ty, written, args, expected, optional)
+}
+
+fn module_call(
+    c: inout Checker,
+    module: Int,
+    member: String,
+    node: NodeId,
+    args: List<Argument>,
+    expected: TypeId?,
+) -> TypeId {
+    let name = c.world.modules[module].name
+    let qualified = "{name}.{member}"
+    let reached = module_member(c, module, member)
+    if let DeclaredType(def) = reached {
+        if c.world.defs[def].kind != DefKind.EnumDef {
+            check_type_visibility(&c, def, name, node)
+            return finish_call(&c, Construct(def), args, None, expected)
+        }
+    }
+    match reached {
+        Functions(ids) =>
+            return choose(&c, node, member, true, [ids.map(Declared)], args, expected)
+        Builtins(ids) =>
+            return choose(&c, node, member, true, [ids.map(Provided)], args, expected)
+        DeclaredType(_) =>
+            error_at(
+                &c,
+                "type-as-value",
+                node,
+                "`{qualified}` is an enum: construct it with `{qualified}.Variant(...)`",
+            )
+        Constant(_) =>
+            error_at(&c, "not-callable", node, "`{qualified}` is not a function")
+        Absent => unknown_module_member(&c, name, member, node)
+    }
+    ignored(&c, args)
+    c.world.types.failed()
 }
 
 /// A dot call on a receiver already typed: a function its type reaches, or a function its field
@@ -4267,7 +4413,7 @@ fn dot_call(
     node: NodeId,
     base: NodeId,
     base_ty: TypeId,
-    member: String,
+    member: view.Word,
     args: List<Argument>,
     expected: TypeId?,
     optional: Bool,
@@ -4282,17 +4428,73 @@ fn dot_call(
         let option = option_of(&c, receiver)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
     }
-    let tiers = dot_tiers(&c, member, receiver)
-    let result = match held_function(&c, receiver, member) {
+    let tiers = dot_tiers(&c, member.text, receiver)
+    let result = match held_function(&c, receiver, member.text) {
         Some((field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
             if let Some(call) = c.calling {
                 c.fields[call.index] = field
             }
             finish_call(&c, Value(held), args, None, expected)
         }
+        None if tiers.all(fn(tier) { tier.len() == 0 })
+            && !infer.unsolved(c.infer, &c.world.types, receiver) =>
+            return unknown_method(&c, member, receiver, args)
         _ => tiered_call(&c, tiers, args, base, receiver, expected)
     }
     if optional { wrap_optional(&c, node, result) } else { result }
+}
+
+fn unknown_method(
+    c: inout Checker,
+    member: view.Word,
+    receiver: TypeId,
+    args: List<Argument>,
+) -> TypeId {
+    let receiver = shallow(&c, receiver)
+    match c.world.types.kind(receiver) {
+        Failed | Never => {
+            ignored(&c, args)
+            return receiver
+        }
+        _ => {}
+    }
+    let shown = shown_resolved(&c, receiver)
+    var message = "no in-scope function `{member.text}` takes {shown} first"
+    if let Some(near) = method_suggestion(&c, member.text, receiver) {
+        message = "{message}. Did you mean `{near}`?"
+    }
+    c.diagnostics.push(report.error("unknown-method", member.start, member.end, message))
+    ignored(&c, args)
+    c.world.types.failed()
+}
+
+fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> String? {
+    let home = home_module(&c, receiver)
+    var candidates = Set<String>()
+    for ((module, name), ids) in c.catalog.fns {
+        if module == c.module
+            || (
+                (Some(module) == home || module == c.world.prelude)
+                    && ids.any(fn(id) { c.world.fns[id].public })
+            ) {
+            candidates.add(name)
+        }
+    }
+    for ((module, name), _) in c.catalog.builtins {
+        if module == c.world.prelude {
+            candidates.add(name)
+        }
+    }
+    var best: (Int, String)? = None
+    for candidate in candidates.to_list().sorted() {
+        if let Some(distance) = nearness(candidate, written) {
+            if best.map(fn((old, _)) { distance < old }) != Some(false)
+                && dot_targets(&c, candidate, receiver).len() > 0 {
+                best = Some((distance, candidate))
+            }
+        }
+    }
+    best.map(fn((_, candidate)) { candidate })
 }
 
 /// The index and type of the receiver's field named `member` when it holds a function.

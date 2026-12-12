@@ -497,16 +497,17 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
         serde_json::to_value(expected).unwrap()
     );
 
-    let mut unsupported = host.clone();
-    unsupported.files.insert(
+    let mut multiple_errors = host.clone();
+    multiple_errors.files.insert(
         helper.clone(),
         b"pub fn number() -> Int { let _: Int = \"wrong\"\n let _ = 1.never_existing_method()\n 1 }\n".to_vec(),
     );
-    let (code, stdout, stderr) = run(&unsupported, &args);
+    let (code, stdout, stderr) = run(&multiple_errors, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/helper.wzi"), "{stdout}");
-    assert!(stderr.contains("not-yet"), "{stderr}");
+    assert!(stdout.contains("error[unknown-method]"), "{stdout}");
+    assert!(stderr.is_empty(), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut malformed = host.clone();
@@ -520,22 +521,26 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
-    let mut standard_pending = host.clone();
-    standard_pending.files.insert(
+    let mut standard_error = host.clone();
+    standard_error.files.insert(
         "/project/src/main.wzi".into(),
         b"import std.json\nfn main() { let _: Int = \"wrong\" }\n".to_vec(),
     );
-    let json = standard_pending
+    let json = standard_error
         .files
         .get_mut("/std/json.wzi")
         .expect("the Wizzy source of std.json");
     json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
-    let (code, stdout, stderr) = run(&standard_pending, &args);
+    let (code, stdout, stderr) = run(&standard_error, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    assert!(stderr.contains("not-yet std.json:"), "{stderr}");
+    assert!(
+        stderr.contains("std/json.wzi: error[unknown-method]"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut missing = args;
@@ -545,6 +550,80 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.is_empty(), "{stdout}");
     assert!(stderr.contains("no-sources"), "{stderr}");
     assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn project_qualifier_diagnostics_match_stage_0() {
+    let main = r#"import helper as alias
+import missing
+fn main() {
+    let _ = alias.overload(1)
+    let _ = alias.overload("public")
+    {
+        let alias = alias.Record(unknown: 1)
+        let _ = alias.unknown
+    }
+    let _ = alias.unknown
+    let _ = alias.unknown(no_such_argument)
+    let _ = alias.secret
+    let _ = alias.secret_fn
+    let _ = alias.secret_fn()
+    let _ = alias.Private
+    let _ = alias.Private(value: 1)
+    let _ = alias.Flag
+    let _ = alias.Flag()
+    let _ = alias.Hidden.First
+    let _ = alias.Flag.Unknown
+    let _ = alias.Flag.Unknown(no_such_variant_argument)
+    let _ = alias.number()
+    let _ = alias.overload
+    let _ = missing.name
+    let _ = missing.name(no_argument)
+    let _ = missing.Enum.Member(no_nested)
+    let _ = 1.never_existing_method(no_method_argument)
+}
+"#;
+    let helper = r"pub struct Record { unknown: Int }
+struct Private { value: Int }
+pub enum Flag { On }
+enum Hidden { First }
+pub let number = 1
+let secret = 1
+pub fn overload(a: Int) -> Int { a }
+pub fn overload(a: String) -> String { a }
+fn overload(a: Bool) -> Bool { a }
+fn secret_fn() -> Int { 42 }
+";
+    let mut host = project_fixture();
+    let main_path = "project/src/main.wzi";
+    host.files
+        .insert(format!("/{main_path}"), main.as_bytes().to_vec());
+    host.files.insert(HELPER.into(), helper.as_bytes().to_vec());
+    let levels = supported_levels();
+    let args = [
+        "project-check",
+        "project",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+        "--format=json",
+    ];
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(driver.stderr.is_empty(), "{}", driver.stderr);
+
+    let modules = project::with_prelude(vec![
+        analyzed_at("helper", &HELPER[1..], helper.into(), Level::CURRENT),
+        analyzed_at("main", main_path, main.into(), Level::CURRENT),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 1).unwrap();
+    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    assert_eq!(expected.len(), 21);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
 }
 
 #[test]
