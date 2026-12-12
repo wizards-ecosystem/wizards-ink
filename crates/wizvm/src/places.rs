@@ -1,6 +1,7 @@
+use std::borrow::Cow;
+
 use wizexec::interp::value::{
-    Capture, MapKey, PlaceStep, SliceRequest, Value, ValueProjection, WzBytes, range_slice_bounds,
-    slice_sequence,
+    Capture, MapKey, PlaceStep, SliceRequest, Value, ValueProjection, range_slice_bounds,
 };
 use wizir::code::{Place, Proj, Reg, Root};
 
@@ -68,7 +69,7 @@ impl Vm<'_> {
     ) -> Trap<Value> {
         let projs = &self.program.paths[path as usize];
         if projs.is_empty() {
-            return Ok(self.read_reg(base, src));
+            return self.read_checked(base, src, site);
         }
         #[cfg(not(target_family = "wasm"))]
         self.materialize_projection_owner(base + src as usize);
@@ -78,17 +79,18 @@ impl Vm<'_> {
             Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
                 Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
             }
-            Slot::BorrowedPlace { owner, path } => self.project_ref(
-                &self.read_borrowed_place(*owner, path),
-                projs,
-                base,
-                site,
-                as_place,
-            ),
+            Slot::BorrowedPlace { owner, path } => {
+                let value = self.available_borrowed_place(*owner, path).ok_or_else(|| {
+                    self.raise_boxed(site.module, site.span, "invalid WIR projection base".into())
+                })?;
+                self.project_ref(&value, projs, base, site, as_place)
+            }
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(_) => unreachable!("projection owners are materialized"),
-            Slot::Uninit => unreachable!("a projected register is initialized"),
+            Slot::Uninit => {
+                Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
+            }
         }
     }
 
@@ -100,128 +102,91 @@ impl Vm<'_> {
         site: Site,
         as_place: bool,
     ) -> Trap<Value> {
-        let Some((proj, rest)) = projs.split_first() else {
-            return Ok(value.clone());
-        };
-        let Site { module, span } = site;
-        match (proj, value) {
-            (Proj::Field(index), value) => {
-                let field = value.field(*index).ok_or_else(|| {
-                    self.raise_boxed(module, span, "invalid WIR field projection".into())
-                })?;
-                self.project_ref(field, rest, base, site, as_place)
-            }
-            (Proj::Index(reg), Value::List(_) | Value::Bytes(_)) => {
-                let item = value
-                    .index_at(self.read_int(base, *reg))
-                    .expect("a checked index base")
-                    .map_err(|message| self.raise_boxed(module, span, message))?;
-                if rest.is_empty() || matches!(value, Value::Bytes(_)) {
-                    Ok(item.into_owned())
-                } else {
-                    self.project_ref(&item, rest, base, site, as_place)
-                }
-            }
-            (Proj::Key(reg), Value::Map(map)) => {
-                let key = self.read_reg(base, *reg);
-                let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                match (map.get(&key), as_place) {
-                    (Some(found), true) => self.project_ref(found, rest, base, site, as_place),
-                    (Some(found), false) => {
-                        let option =
-                            Value::new_enum(self.program.world.option, 0, vec![found.clone()]);
-                        if rest.is_empty() {
-                            Ok(option)
-                        } else {
-                            self.project_ref(&option, rest, base, site, as_place)
-                        }
-                    }
-                    (None, true) => {
-                        Err(self.raise_boxed(module, span, "no value for this key".to_string()))
-                    }
-                    (None, false) => {
-                        let option = Value::new_enum(self.program.world.option, 1, []);
-                        if rest.is_empty() {
-                            Ok(option)
-                        } else {
-                            self.project_ref(&option, rest, base, site, as_place)
-                        }
-                    }
-                }
-            }
-            (Proj::Slice(range), value) => {
-                let range = self.read_reg(base, *range);
-                let sliced = slice_sequence(value, &range, self.program.world.range)
-                    .map_err(|message| self.raise_boxed(module, span, message))?;
-                if rest.is_empty() {
-                    Ok(sliced)
-                } else {
-                    self.project_ref(&sliced, rest, base, site, as_place)
-                }
-            }
-            (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
-        }
+        self.project_value(Cow::Borrowed(value), projs, base, site, as_place)
     }
 
     pub(super) fn project(
-        &mut self,
-        mut value: Value,
+        &self,
+        value: Value,
         path: u32,
         base: usize,
         site: Site,
         as_place: bool,
     ) -> Trap<Value> {
-        let Site { module, span } = site;
-        let projs = self.program.paths[path as usize].clone();
-        for proj in &projs {
-            value = match (proj, &value) {
-                (Proj::Field(index), value) => value.field(*index).cloned().ok_or_else(|| {
-                    self.raise_boxed(module, span, "invalid WIR field projection".into())
-                })?,
-                (Proj::Index(reg), Value::List(items)) => {
-                    let at = self.read_int(base, *reg);
-                    let Some(index) = usize::try_from(at)
-                        .ok()
-                        .filter(|index| *index < items.len())
-                    else {
-                        return Err(self.raise_boxed(
-                            module,
-                            span,
-                            format!("index {at} is out of bounds (length {})", items.len()),
-                        ));
-                    };
-                    items.get(index).expect("a checked index").into_owned()
+        self.project_value(
+            Cow::Owned(value),
+            &self.program.paths[path as usize],
+            base,
+            site,
+            as_place,
+        )
+    }
+
+    fn project_value(
+        &self,
+        mut current: Cow<'_, Value>,
+        path: &[Proj],
+        base: usize,
+        site: Site,
+        as_place: bool,
+    ) -> Trap<Value> {
+        for &projection in path {
+            current = match current {
+                Cow::Borrowed(value) => {
+                    self.project_step(value, projection, base, site, as_place)?
                 }
-                (Proj::Index(reg), Value::Bytes(bytes)) => {
-                    self.read_byte(bytes, *reg, base, site)?
-                }
-                (Proj::Key(reg), Value::Map(map)) => {
-                    let key = self.read_reg(base, *reg);
-                    let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                    match (map.get(&key), as_place) {
-                        (Some(found), true) => found.clone(),
-                        (Some(found), false) => {
-                            Value::new_enum(self.program.world.option, 0, vec![found.clone()])
-                        }
-                        (None, true) => {
-                            return Err(self.raise_boxed(
-                                module,
-                                span,
-                                "no value for this key".to_string(),
-                            ));
-                        }
-                        (None, false) => Value::new_enum(self.program.world.option, 1, []),
-                    }
-                }
-                (Proj::Slice(range), value) => {
-                    let range = self.read_reg(base, *range);
-                    slice_sequence(value, &range, self.program.world.range)
-                        .map_err(|message| self.raise_boxed(module, span, message))?
-                }
-                (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
+                Cow::Owned(value) => Cow::Owned(
+                    self.project_step(&value, projection, base, site, as_place)?
+                        .into_owned(),
+                ),
             };
         }
-        Ok(value)
+        Ok(current.into_owned())
+    }
+
+    fn project_step<'value>(
+        &self,
+        value: &'value Value,
+        projection: Proj,
+        base: usize,
+        site: Site,
+        as_place: bool,
+    ) -> Trap<Cow<'value, Value>> {
+        let Site { module, span } = site;
+        match (projection, value) {
+            (Proj::Field(index), value) => value.field(index).map(Cow::Borrowed).ok_or_else(|| {
+                self.raise_boxed(module, span, "invalid WIR field projection".into())
+            }),
+            (Proj::Index(reg), value) => value
+                .index_at(self.read_checked_int(base, reg, site)?)
+                .ok_or_else(|| self.raise_boxed(module, span, "invalid WIR index base".into()))?
+                .map_err(|message| self.raise_boxed(module, span, message)),
+            (Proj::Key(reg), Value::Map(map)) => {
+                let key = self.projection_key(base, reg, site)?;
+                let found = map.get(&key);
+                if as_place {
+                    found.map(Cow::Borrowed).ok_or_else(|| {
+                        self.raise_boxed(module, span, "no value for this key".into())
+                    })
+                } else {
+                    let option = self.program.world.option;
+                    let optional = match found {
+                        Some(value) => Value::new_enum(option, 0, [value.clone()]),
+                        None => Value::new_enum(option, 1, []),
+                    };
+                    Ok(Cow::Owned(optional))
+                }
+            }
+            (Proj::Slice(range), Value::List(items)) => {
+                let (start, end) = self.slice_bounds(base, range, items.len(), site)?;
+                Ok(Cow::Owned(Value::List(items.slice(start, end))))
+            }
+            (Proj::Slice(range), Value::Bytes(bytes)) => {
+                let (start, end) = self.slice_bounds(base, range, bytes.len(), site)?;
+                Ok(Cow::Owned(Value::Bytes(bytes.slice(start, end))))
+            }
+            _ => Err(self.raise_boxed(module, span, "invalid WIR projection base".into())),
+        }
     }
 
     /// Rewrites the value at a place. The value leaves its root first, so what the walk uniquifies
@@ -239,7 +204,10 @@ impl Vm<'_> {
             self.write_root(root, new);
             return Ok(());
         }
-        let projs = self.place_steps(&self.program.paths[path as usize], base);
+        let projs = match self.place_steps(&self.program.paths[path as usize], base, site) {
+            Ok(projs) => projs,
+            Err(panic) => return Err(WriteFailure { panic, value: new }),
+        };
         let mut target = self.take_root(frame, root);
         let mut new = Some(new);
         let done = target.write_place(&projs, &mut new);
@@ -256,7 +224,7 @@ impl Vm<'_> {
         source: Reg,
         path: u32,
         value: Value,
-    ) -> Value {
+    ) -> Option<Value> {
         let mut source_value = self.take_reg(base, source);
         let path = self.program.paths[path as usize].clone();
         let previous = Self::swap_tuple_path(&mut source_value, &path, value);
@@ -264,22 +232,37 @@ impl Vm<'_> {
         previous
     }
 
-    fn place_steps(&self, projs: &[Proj], base: usize) -> Vec<PlaceStep> {
+    fn place_steps(&self, projs: &[Proj], base: usize, site: Site) -> Trap<Vec<PlaceStep>> {
         projs
             .iter()
             .map(|projection| match *projection {
-                Proj::Field(field) => PlaceStep::Field(field),
-                Proj::Index(reg) => PlaceStep::Index(self.read_int(base, reg)),
-                Proj::Key(reg) => PlaceStep::Key(
-                    MapKey::of(&self.read_reg(base, reg))
-                        .expect("the checker proved this key hashes"),
-                ),
-                Proj::Slice(reg) => PlaceStep::Slice(
-                    SliceRequest::from_value(&self.read_reg(base, reg), self.program.world.range)
-                        .expect("a checked range"),
-                ),
+                Proj::Field(field) => Ok(PlaceStep::Field(field)),
+                Proj::Index(reg) => self.read_checked_int(base, reg, site).map(PlaceStep::Index),
+                Proj::Key(reg) => self.projection_key(base, reg, site).map(PlaceStep::Key),
+                Proj::Slice(reg) => self
+                    .projection_range(base, reg, site)
+                    .map(|(_, range)| PlaceStep::Slice(range)),
             })
             .collect()
+    }
+
+    fn projection_key(&self, base: usize, reg: Reg, site: Site) -> Trap<MapKey> {
+        let value = self.read_checked(base, reg, site)?;
+        MapKey::of(&value)
+            .ok_or_else(|| self.raise_boxed(site.module, site.span, "invalid WIR map key".into()))
+    }
+
+    fn projection_range(&self, base: usize, reg: Reg, site: Site) -> Trap<(Value, SliceRequest)> {
+        let value = self.read_checked(base, reg, site)?;
+        let range =
+            SliceRequest::from_value(&value, self.program.world.range).ok_or_else(|| {
+                self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "invalid WIR value: expected Range".into(),
+                )
+            })?;
+        Ok((value, range))
     }
 
     pub(super) fn take_projected(
@@ -290,7 +273,7 @@ impl Vm<'_> {
         site: Site,
     ) -> Trap<Value> {
         target
-            .take_place(&self.place_steps(projs, base))
+            .take_place(&self.place_steps(projs, base, site)?)
             .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))
     }
 
@@ -320,8 +303,10 @@ impl Vm<'_> {
             let selected = match proj {
                 Proj::Field(field) => ValueProjection::Field(*field as usize),
                 Proj::Index(reg) => {
-                    let len = value.selected_len(&resolved).expect("checked list base");
-                    let at = self.read_int(base, *reg);
+                    let len = value.selected_len(&resolved).ok_or_else(|| {
+                        self.raise_boxed(site.module, site.span, "invalid WIR index base".into())
+                    })?;
+                    let at = self.read_checked_int(base, *reg, site)?;
                     let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
                         return Err(self.raise_boxed(
                             site.module,
@@ -331,11 +316,11 @@ impl Vm<'_> {
                     };
                     ValueProjection::Index(index)
                 }
-                Proj::Key(reg) => ValueProjection::Key(
-                    MapKey::of(&self.read_reg(base, *reg)).expect("checked key"),
-                ),
+                Proj::Key(reg) => ValueProjection::Key(self.projection_key(base, *reg, site)?),
                 Proj::Slice(reg) => {
-                    let len = value.selected_len(&resolved).expect("checked slice base");
+                    let len = value.selected_len(&resolved).ok_or_else(|| {
+                        self.raise_boxed(site.module, site.span, "invalid WIR slice base".into())
+                    })?;
                     let (start, end) = self.slice_bounds(base, *reg, len, site)?;
                     ValueProjection::Slice(start, end)
                 }
@@ -365,32 +350,14 @@ impl Vm<'_> {
         }
     }
 
-    fn read_byte(&self, bytes: &WzBytes, index: Reg, base: usize, site: Site) -> Trap<Value> {
-        let at = self.read_int(base, index);
-        match usize::try_from(at)
-            .ok()
-            .filter(|index| *index < bytes.len())
-        {
-            Some(index) => Ok(Value::byte(bytes.as_slice()[index])),
-            None => Err(self.raise_boxed(
-                site.module,
-                site.span,
-                format!("index {at} is out of bounds (length {})", bytes.len()),
-            )),
+    fn swap_tuple_path(mut target: &mut Value, path: &[Proj], value: Value) -> Option<Value> {
+        for projection in path {
+            let (Proj::Field(field), Value::Tuple(parts)) = (projection, &mut *target) else {
+                return None;
+            };
+            target = parts.make_mut().get_mut(*field as usize)?;
         }
-    }
-
-    fn swap_tuple_path(target: &mut Value, path: &[Proj], value: Value) -> Value {
-        let Some((first, rest)) = path.split_first() else {
-            return std::mem::replace(target, value);
-        };
-        let Proj::Field(field) = first else {
-            unreachable!("a tuple assignment source path contains only fields")
-        };
-        let Value::Tuple(parts) = target else {
-            unreachable!("a tuple assignment source holds its checked tuple")
-        };
-        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
+        Some(std::mem::replace(target, value))
     }
 
     fn slice_bounds(
@@ -401,7 +368,7 @@ impl Vm<'_> {
         site: Site,
     ) -> Trap<(usize, usize)> {
         let Site { module, span } = site;
-        let range = self.read_reg(base, range);
+        let (range, _) = self.projection_range(base, range, site)?;
         range_slice_bounds(&range, self.program.world.range, len)
             .map_err(|message| self.raise_boxed(module, span, message))
     }
@@ -413,10 +380,11 @@ impl Vm<'_> {
         for projection in path {
             resolved.push(match projection {
                 Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(index) => ValueProjection::Index(self.read_int(base, *index) as usize),
-                Proj::Key(key) => ValueProjection::Key(
-                    MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
+                Proj::Index(index) => ValueProjection::Index(
+                    usize::try_from(self.read_checked_int(base, *index, site)?)
+                        .map_err(|_| invalid())?,
                 ),
+                Proj::Key(key) => ValueProjection::Key(self.projection_key(base, *key, site)?),
                 Proj::Slice(range) => {
                     let len = root.selected_len(&resolved).ok_or_else(invalid)?;
                     let (start, end) = self.slice_bounds(base, *range, len, site)?;

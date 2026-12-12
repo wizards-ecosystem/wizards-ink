@@ -259,6 +259,15 @@ impl Vm<'_> {
         owner: usize,
         path: &[wizexec::interp::value::ValueProjection],
     ) -> Value {
+        self.available_borrowed_place(owner, path)
+            .expect("a verified field borrow reaches its live selected value")
+    }
+
+    pub(super) fn available_borrowed_place(
+        &self,
+        owner: usize,
+        path: &[wizexec::interp::value::ValueProjection],
+    ) -> Option<Value> {
         match self.resolved_slot(owner) {
             Slot::Direct(value) => value.copy_selected(path),
             Slot::Cell(cell) => cell.borrow().copy_selected(path),
@@ -266,7 +275,6 @@ impl Vm<'_> {
             Slot::Native(value) => value.clone().into_value().copy_selected(path),
             _ => None,
         }
-        .expect("a verified field borrow reaches its live selected value")
     }
 
     pub(super) fn borrow_reg(&mut self, base: usize, dst: Reg, src: Reg) {
@@ -316,7 +324,16 @@ impl Vm<'_> {
     }
 
     pub(super) fn read_absolute(&self, slot: usize) -> Value {
-        match self.resolved_slot(slot) {
+        self.available_absolute(slot)
+            .expect("the checker guarantees definite assignment")
+    }
+
+    fn available_absolute(&self, slot: usize) -> Option<Value> {
+        Some(match self.resolved_slot(slot) {
+            Slot::BorrowedPlace { owner, path } => {
+                return self.available_borrowed_place(*owner, path);
+            }
+            Slot::Uninit => return None,
             Slot::Int(value) => Value::Int(*value),
             Slot::Float(value) => Value::Float(*value),
             Slot::Bool(value) => Value::Bool(*value),
@@ -325,10 +342,29 @@ impl Vm<'_> {
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
-            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
-            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
-        }
+        })
+    }
+
+    pub(super) fn read_checked(&self, base: usize, reg: Reg, site: Site) -> Trap<Value> {
+        self.available_absolute(base + reg as usize).ok_or_else(|| {
+            self.raise_boxed(
+                site.module,
+                site.span,
+                "invalid WIR value: missing operand".into(),
+            )
+        })
+    }
+
+    pub(super) fn read_checked_int(&self, base: usize, reg: Reg, site: Site) -> Trap<i64> {
+        let Value::Int(value) = self.read_checked(base, reg, site)? else {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "invalid WIR value: expected Int".into(),
+            ));
+        };
+        Ok(value)
     }
 
     pub(super) fn read_int(&self, base: usize, reg: Reg) -> i64 {

@@ -15,6 +15,7 @@ mod dirty;
 mod entry;
 mod frames;
 mod hosts;
+mod iteration;
 pub mod matrix;
 #[cfg(not(target_family = "wasm"))]
 mod native;
@@ -35,8 +36,7 @@ use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
     BLOCK_TUPLE, Capture, Heap, MapKey, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
-    compare_values, drain_deferred, float_binary, format_value, iter_advance, iter_element,
-    iter_len, render_display, take_iter_element, values_equal,
+    compare_values, drain_deferred, float_binary, format_value, render_display, values_equal,
 };
 use wizexec::interp::{ConstantCache, Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
@@ -880,7 +880,9 @@ impl Vm<'_> {
                 }
             }
             Op::JumpIfIntGe(value, limit, target) => {
-                let taken = self.read_int(base, value) >= self.read_int(base, limit);
+                let site = Site { module, span };
+                let taken = self.read_checked_int(base, value, site)?
+                    >= self.read_checked_int(base, limit, site)?;
                 if let Some(collector) = &mut self.coverage {
                     collector.branch(body, pc, taken);
                 }
@@ -889,7 +891,8 @@ impl Vm<'_> {
                 }
             }
             Op::IncrementInt(reg, target) => {
-                let Some(value) = self.read_int(base, reg).checked_add(1) else {
+                let site = Site { module, span };
+                let Some(value) = self.read_checked_int(base, reg, site)?.checked_add(1) else {
                     return Err(self.raise_boxed(module, span, "Int overflow in `+`".to_string()));
                 };
                 self.set_int(base, reg, value);
@@ -1064,11 +1067,17 @@ impl Vm<'_> {
                 }
             }
             Op::TupleWrite(root, path, source, source_path, _) => {
-                let value = self.swap_tuple_reg(base, source, source_path, Value::unit());
+                let value = self
+                    .swap_tuple_reg(base, source, source_path, Value::unit())
+                    .ok_or_else(|| {
+                        self.raise_boxed(module, span, "invalid WIR tuple projection".into())
+                    })?;
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
                 {
-                    let displaced = self.swap_tuple_reg(base, source, source_path, failure.value);
+                    let displaced = self
+                        .swap_tuple_reg(base, source, source_path, failure.value)
+                        .expect("a failed write preserves the checked source path");
                     debug_assert!(matches!(displaced, Value::Unit));
                     return Err(failure.panic);
                 }
@@ -1255,22 +1264,12 @@ impl Vm<'_> {
                 self.set_reg(base, dst, value);
             }
             Op::IterLen(dst, src) => {
-                let len = match self.resolved_slot(base + src as usize) {
-                    #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(wizexec::native::NativeObject::IntList(list)) => {
-                        list.values().len()
-                    }
-                    _ => iter_len(&self.read_reg(base, src)),
-                };
-                self.set_int(base, dst, len as i64);
+                let len = self.iteration_length(base, src, Site { module, span })?;
+                self.set_int(base, dst, len);
             }
             Op::IterAdvance(dst, src) => {
-                let at = match self.read_reg(base, dst) {
-                    Value::Int(at) => at as usize,
-                    other => unreachable!("a loop cursor is an Int, not {other:?}"),
-                };
-                let next = iter_advance(&self.read_reg(base, src), at);
-                self.set_reg(base, dst, Value::Int(next as i64));
+                let next = self.advance_iteration(base, src, dst, Site { module, span })?;
+                self.set_int(base, dst, next);
             }
             Op::IterElem(
                 dst,
@@ -1280,51 +1279,12 @@ impl Vm<'_> {
                             root: Root::Local(src),
                             path: 0,
                         },
-                    mode: OperandMode::Copy,
+                    mode: mode @ (OperandMode::Copy | OperandMode::Move),
                 },
-                at,
+                cursor,
             ) => {
-                let at = self.read_int(base, at);
-                let value = match self.resolved_slot(base + src as usize) {
-                    #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(wizexec::native::NativeObject::IntList(list)) => {
-                        Value::Int(list.values()[at as usize])
-                    }
-                    _ => iter_element(&self.read_reg(base, src), at as usize),
-                };
-                self.set_reg(base, dst, value);
-            }
-            Op::IterElem(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-                at,
-            ) => {
-                let at = self.read_int(base, at);
-                #[cfg(not(target_family = "wasm"))]
-                if matches!(self.regs[base + src as usize], Slot::Native(_)) {
-                    let slot = self.move_reg(base, src);
-                    self.regs[base + src as usize] = Slot::Direct(self.materialize(slot));
-                }
-                let value = match &mut self.regs[base + src as usize] {
-                    Slot::Direct(value) => take_iter_element(value, at as usize),
-                    Slot::Cell(cell) => take_iter_element(&mut cell.borrow_mut(), at as usize),
-                    Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
-                        unreachable!("a consuming iterator cannot borrow its collection")
-                    }
-                    Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
-                        unreachable!("an iterable survived checking as a scalar")
-                    }
-                    #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(_) => unreachable!("native iterables are materialized"),
-                    Slot::Uninit => unreachable!("the iterator binding is initialized"),
-                };
+                let value =
+                    self.read_iteration_element(base, src, cursor, mode, Site { module, span })?;
                 self.set_reg(base, dst, value);
             }
             Op::Panic(message) => {
