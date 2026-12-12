@@ -3,7 +3,6 @@
 
 import std.crypto
 import std.fs
-import ed25519
 import foreign
 import lexer
 import lock
@@ -723,7 +722,7 @@ fn locked_member(
             return Err(Unloaded.Refused(stale(why)))
         }
         if let Some(record) = row.provenance {
-            if !ed25519.verify(
+            if !crypto.ed25519_verify(
                 record.publisher,
                 release_message(row, files),
                 record.signature,
