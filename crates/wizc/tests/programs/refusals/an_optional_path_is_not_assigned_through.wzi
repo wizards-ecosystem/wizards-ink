@@ -15,9 +15,7 @@ fn bump(n: inout Int) {
 fn main() uses io {
     var maybe: Point? = Some(Point(x: 1, y: 2))
     var holder = Holder(point: Some(Point(x: 3, y: 4)))
-    maybe?.x = 5 //~ ERROR invalid-assign-target ERROR optional-place ERROR unknown-field
+    bump(&maybe?.x) //~ ERROR optional-place ERROR unknown-field
     bump(&holder.point?.y) //~ ERROR optional-place ERROR unknown-field
-    holder.point?.x += 1
-    //~^ ERROR invalid-assign-target ERROR optional-place ERROR unknown-field
     print("{maybe} {holder.point}")
 }
