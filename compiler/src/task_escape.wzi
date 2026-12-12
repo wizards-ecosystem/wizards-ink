@@ -550,7 +550,7 @@ fn enter(w: inout Walk, node: NodeId) {
     if let Some(list) = view.child(w.s, node, ParamList) {
         for param in view.children_of(w.s, list, Param) {
             if let Some(pattern) = view.children(w.s, param).get(0) {
-                let carried = if pattern_carries(w, pattern) { w.depth } else { 0 }
+                let carried = if node_carries(w, pattern) { w.depth } else { 0 }
                 bind(&w, pattern, false, carried)
             }
         }
@@ -568,8 +568,8 @@ fn bind(w: inout Walk, pattern: NodeId, mutable: Bool, region: Int) {
         let row = typed.row(w.body, node) ?? continue
         if let Some(BindsSlot(at)) = w.body.matched[row] {
             let held = if mutable {
-                if pattern_carries(w, node) { w.depth } else { 0 }
-            } else if region > 0 && pattern_carries(w, node) {
+                if node_carries(w, node) { w.depth } else { 0 }
+            } else if region > 0 && node_carries(w, node) {
                 region
             } else {
                 0
@@ -624,10 +624,6 @@ fn node_carries(w: Walk, node: NodeId) -> Bool {
         Some(ty) => carries(w, ty)
         None => true
     }
-}
-
-fn pattern_carries(w: Walk, pattern: NodeId) -> Bool {
-    node_carries(w, pattern)
 }
 
 fn outlives(w: inout Walk, node: NodeId, name: String) {
