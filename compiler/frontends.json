@@ -505,5 +505,12 @@
     {"send": {"method": "shutdown", "id": 4, "jsonrpc": "2.0"}},
     {"send": {"method": "exit", "jsonrpc": "2.0"}}
   ]
-}
+},
+{"name": "check refuses a repeated flag", "args": ["check", "--deny-warnings", "--deny-warnings"]},
+{"name": "check refuses a repeated option", "args": ["check", "--format", "json", "--format=human"]},
+{"name": "check reads a path after --", "cwd": "{dir}", "files": {"-dash.wzi": "fn main() {}\n"}, "args": ["check", "--", "-dash.wzi"]},
+{"name": "check format without a value", "args": ["check", "--format"]},
+{"name": "check flag with a value", "args": ["check", "--deny-warnings=yes"]},
+{"name": "fmt refuses a repeated flag", "args": ["fmt", "--json", "--json"]},
+{"name": "levels refuses a path", "args": ["levels", "x"]}
 ]

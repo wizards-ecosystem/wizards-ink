@@ -7,6 +7,8 @@ import format_check
 import loader
 import manifest
 import query_inputs
+import tool_args
+import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_json
@@ -24,28 +26,10 @@ struct Change {
 pub fn run(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
-    var paths = List<String>()
-    var check = false
-    var machine = false
-    for word in words {
-        if word == "--check" {
-            check = true
-        } else if word == "--json" {
-            machine = true
-        } else if word == "-h" || word == "--help" {
-            io.write(help)
-            io.flush()
-            return
-        } else if word.starts_with("-") {
-            let shown = diagnostics.visible(word)
-            io.eprint(
-                "error: unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n",
-            )
-            exit(2)
-        } else {
-            paths.push(word)
-        }
-    }
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let paths = parsed.positionals
+    let check = parsed.flags.contains("--check")
+    let machine = parsed.flags.contains("--json")
     let found = match discover(caps, paths) {
         Ok(found) => found
         Err(failure) => {
@@ -382,6 +366,18 @@ fn lines(text: String) -> List<String> {
     }
     found
 }
+
+let accepted =
+    Spec(
+        command: "fmt",
+        help: help,
+        brief: None,
+        flags: ["--check", "--json"],
+        options: [],
+        required: [],
+        optional: None,
+        usage: "[OPTIONS] [PATHS]...",
+    )
 
 let help =
     "Format source files in the one canonical style\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nArguments:\n  [PATHS]...  Files or directories; defaults to `src/` and `tests/` of this project\n\nOptions:\n      --check                   Report which files would change instead of rewriting them\n      --json                    Emit the files that changed, or would change, as JSON\n  -h, --help                    Print help\n"

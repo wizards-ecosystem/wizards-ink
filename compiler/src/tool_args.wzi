@@ -1,19 +1,30 @@
 import std.io
 import diagnostics
 
-/// A subcommand's command line as stage 0's parser reads it: flags, each at most once, then
-/// the required positionals and up to `optional` more.
+/// A subcommand's command line as stage 0's parser reads it: flags and options, each at most
+/// once, then the required positionals and up to `optional` more, any number when None. `brief`
+/// is the `-h` text where it differs from the `--help` text.
 pub struct Spec {
     command: String
     help: String
+    brief: String?
     flags: List<String>
+    options: List<Choice>
     required: List<String>
-    optional: Int
+    optional: Int?
     usage: String
+}
+
+/// An option that takes a value, such as `--format <FORMAT>`; any value when `values` is empty.
+pub struct Choice {
+    name: String
+    shown: String
+    values: List<String>
 }
 
 pub struct Parsed {
     flags: Set<String>
+    values: Map<String, String>
     positionals: List<String>
 }
 
@@ -21,39 +32,87 @@ pub struct Parsed {
 /// not take is refused in stage 0's words, and the process exits with status 2.
 pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
     var flags = Set<String>()
+    var values = Map<String, String>()
     var positionals = List<String>()
     var literal = false
-    for word in words {
+    var at = 0
+    while at < words.len() {
+        let word = words[at]
+        at += 1
         if literal || word == "-" || !word.starts_with("-") {
-            if positionals.len() == accepted.required.len() + accepted.optional {
-                refuse(
-                    accepted,
-                    "unexpected argument '{diagnostics.visible(word)}' found\n",
-                    true,
-                )
+            if let Some(most) = accepted.optional {
+                if positionals.len() == accepted.required.len() + most {
+                    refuse(
+                        accepted,
+                        "unexpected argument '{diagnostics.visible(word)}' found\n",
+                        accepted.usage,
+                    )
+                }
             }
             positionals.push(word)
-        } else if word == "--" {
+            continue
+        }
+        if word == "--" {
             literal = true
-        } else if word == "-h" || word == "--help" {
-            io.write(accepted.help)
+            continue
+        }
+        if word == "-h" || word == "--help" {
+            let shown = if word == "-h" { accepted.brief } else { None }
+            io.write(shown ?? accepted.help)
             io.flush()
             return None
-        } else if accepted.flags.contains(word) {
-            if flags.contains(word) {
-                refuse(
-                    accepted,
-                    "the argument '{word}' cannot be used multiple times\n",
-                    true,
+        }
+        let parts = word.split("=")
+        let (name, attached) = if parts.len() > 1 && word.starts_with("--") {
+            (parts[0], Some(parts[1..parts.len()].join("=")))
+        } else {
+            (word, None)
+        }
+        if let Some(choice) = accepted
+            .options
+            .filter(fn(choice) { choice.name == name })
+            .get(0) {
+            if values.contains_key(name) {
+                repeated(accepted, choice.shown)
+            }
+            let value = match attached {
+                Some(value) => value
+                None if at < words.len()
+                    && (words[at] == "-" || !words[at].starts_with("-")) => {
+                    at += 1
+                    words[at - 1]
+                }
+                None => ""
+            }
+            if value == "" {
+                invalid(
+                    choice,
+                    "a value is required for '{choice.shown}' but none was supplied",
                 )
             }
-            flags.add(word)
+            if choice.values.len() > 0 && !choice.values.contains(value) {
+                let shown = diagnostics.visible(value)
+                invalid(choice, "invalid value '{shown}' for '{choice.shown}'")
+            }
+            values[name] = value
+        } else if accepted.flags.contains(name) {
+            if let Some(value) = attached {
+                refuse(
+                    accepted,
+                    "unexpected value '{diagnostics.visible(value)}' for '{name}' found; no more were expected\n",
+                    accepted.usage.replace("[OPTIONS]", name),
+                )
+            }
+            if flags.contains(name) {
+                repeated(accepted, name)
+            }
+            flags.add(name)
         } else {
             let shown = diagnostics.visible(word)
             refuse(
                 accepted,
                 "unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n",
-                true,
+                accepted.usage,
             )
         }
     }
@@ -63,14 +122,32 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
         refuse(
             accepted,
             "the following required arguments were not provided:\n{listed}",
-            false,
+            accepted.required.join(" "),
         )
     }
-    Some(Parsed(flags, positionals))
+    Some(Parsed(flags, values, positionals))
 }
 
-fn refuse(accepted: Spec, why: String, options: Bool) uses io, proc {
-    let usage = if options { accepted.usage } else { accepted.required.join(" ") }
+fn repeated(accepted: Spec, shown: String) uses io, proc {
+    refuse(
+        accepted,
+        "the argument '{shown}' cannot be used multiple times\n",
+        accepted.usage,
+    )
+}
+
+fn invalid(choice: Choice, why: String) uses io, proc {
+    let possible = if choice.values.len() == 0 {
+        ""
+    } else {
+        "  [possible values: {choice.values.join(", ")}]\n"
+    }
+    io.eprint("error: {why}\n{possible}\nFor more information, try '--help'.\n")
+    exit(2)
+}
+
+/// Refused with the usage line clap shows for it: the options' or the arguments' own.
+fn refuse(accepted: Spec, why: String, usage: String) uses io, proc {
     io.eprint(
         "error: {why}\nUsage: wzi {accepted.command} {usage}\n\nFor more information, try '--help'.\n",
     )

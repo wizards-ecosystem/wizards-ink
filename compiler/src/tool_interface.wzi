@@ -159,9 +159,11 @@ let public_items =
     Spec(
         command: "interface",
         help: "Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash\n\nUsage: wzi interface [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json     Emit the public items as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
         flags: ["--json", "--offline"],
+        options: [],
         required: [],
-        optional: 1,
+        optional: Some(1),
         usage: "[OPTIONS] [FILE]",
     )
 
@@ -169,9 +171,11 @@ let moved_clauses =
     Spec(
         command: "interface-diff",
         help: "Compare two programs' public interfaces: one verdict and which clause moved\n\nUsage: wzi interface-diff [OPTIONS] <BASE> <FILE>\n\nArguments:\n  <BASE>  Entry file of the earlier program\n  <FILE>  Entry file of the later program\n\nOptions:\n      --json     Emit the verdict and each moved clause as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
         flags: ["--json", "--offline"],
+        options: [],
         required: ["<BASE>", "<FILE>"],
-        optional: 0,
+        optional: Some(0),
         usage: "[OPTIONS] <BASE> <FILE>",
     )
 
@@ -179,8 +183,10 @@ let change_bound =
     Spec(
         command: "diff-certificate",
         help: "Bound what a change between two programs can do\n\nUsage: wzi diff-certificate [OPTIONS] <BASE> <FILE>\n\nArguments:\n  <BASE>  Entry file of the earlier program\n  <FILE>  Entry file of the later program\n\nOptions:\n      --json     Emit the certificate as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
         flags: ["--json", "--offline"],
+        options: [],
         required: ["<BASE>", "<FILE>"],
-        optional: 0,
+        optional: Some(0),
         usage: "[OPTIONS] <BASE> <FILE>",
     )
