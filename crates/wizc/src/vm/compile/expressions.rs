@@ -398,14 +398,14 @@ impl Compiler<'_> {
             .iter()
             .map(|&(index, root)| {
                 let frame = self.frame();
-                let (ownership, rep) = match root {
+                let (ownership, ty) = match root {
                     Root::Local(slot) => (
                         frame.slot_ownership[slot as usize],
-                        frame.slot_reps[slot as usize],
+                        frame.slot_types[slot as usize],
                     ),
                     Root::Capture(index) => {
                         let capture = frame.captures[index as usize];
-                        (capture.ownership, capture.rep)
+                        (capture.ownership, capture.ty)
                     }
                 };
                 CaptureDecl {
@@ -415,7 +415,7 @@ impl Compiler<'_> {
                         CaptureStorage::Snapshot
                     },
                     ownership,
-                    rep,
+                    ty,
                 }
             })
             .collect();

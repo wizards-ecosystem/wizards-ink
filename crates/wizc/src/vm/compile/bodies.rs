@@ -5,7 +5,7 @@ use crate::check::world::CleanupHold;
 use crate::interp::run_fn;
 use wizir::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
-    ParamDecl, ParamMode, Reg, Rep, Root, Type, Typing,
+    ParamDecl, ParamMode, Reg, Root, Type, TypeId, Typing,
 };
 use wizir::ids::Close;
 use wizir::ids::MainEntry;
@@ -24,11 +24,11 @@ struct BodyPlan {
     info_key: ExprId,
     bounds_key: ExprId,
     params: Vec<ParamDecl>,
-    /// The representation of each parameter's value.
-    param_reps: Vec<Rep>,
+    /// The type of each parameter's value.
+    param_types: Vec<TypeId>,
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
-    result: Rep,
+    result: TypeId,
     span: Span,
     closure: Option<ExprId>,
     /// Which of its site's closure bodies it is.
@@ -229,7 +229,7 @@ impl Compiler<'_> {
             registers: 0,
             persistent: 0,
             entry: Vec::new(),
-            result: Rep::Any,
+            result: self.program.types.any(),
             result_ownership: Vec::new(),
             unwind: Vec::new(),
             reuse_capacity: 0,
@@ -291,7 +291,7 @@ impl Compiler<'_> {
         self.instancing = Instancing::default();
     }
 
-    fn function_plan(&self, fn_id: FnId) -> BodyPlan {
+    fn function_plan(&mut self, fn_id: FnId) -> BodyPlan {
         let info = self.checked.world.fn_info(fn_id);
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
@@ -302,6 +302,14 @@ impl Compiler<'_> {
         } else {
             0
         };
+        let any = self.program.types.any();
+        let param_types = info
+            .params
+            .iter()
+            .map(|param| self.type_of(&param.ty))
+            .chain(std::iter::repeat_n(any, dictionaries))
+            .collect();
+        let result = self.type_of(&info.return_type);
         BodyPlan {
             module,
             body,
@@ -322,15 +330,10 @@ impl Compiler<'_> {
                     dictionaries,
                 ))
                 .collect(),
-            param_reps: info
-                .params
-                .iter()
-                .map(|param| self.rep_of(&param.ty))
-                .chain(std::iter::repeat_n(Rep::Any, dictionaries))
-                .collect(),
+            param_types,
             dictionaries: Some(params),
             lexical_fn: Some(fn_id),
-            result: self.rep_of(&info.return_type),
+            result,
             span,
             closure: None,
             site_instance: 0,
@@ -339,23 +342,24 @@ impl Compiler<'_> {
     }
 
     fn body_plan(
-        &self,
+        &mut self,
         module: ModuleId,
         body: ExprId,
         bounds_key: ExprId,
         lexical_fn: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(body).span;
+        let result = self.expr_type(module, body);
         BodyPlan {
             module,
             body,
             info_key: body,
             bounds_key,
             params: Vec::new(),
-            param_reps: Vec::new(),
+            param_types: Vec::new(),
             dictionaries: None,
             lexical_fn,
-            result: self.expr_rep(module, body),
+            result,
             span,
             closure: None,
             site_instance: 0,
@@ -364,7 +368,7 @@ impl Compiler<'_> {
     }
 
     fn closure_plan(
-        &self,
+        &mut self,
         module: ModuleId,
         expr: ExprId,
         body: ExprId,
@@ -373,6 +377,12 @@ impl Compiler<'_> {
     ) -> BodyPlan {
         let span = self.ast(module).expr(expr).span;
         let slot_tys = &self.tables(module).bodies[&expr].slot_tys;
+        let param_types = slot_tys
+            .iter()
+            .take(params as usize)
+            .map(|ty| self.type_of(ty))
+            .collect();
+        let result = self.expr_type(module, body);
         BodyPlan {
             module,
             body,
@@ -391,14 +401,10 @@ impl Compiler<'_> {
                     ),
                 })
                 .collect(),
-            param_reps: slot_tys
-                .iter()
-                .take(params as usize)
-                .map(|ty| self.rep_of(ty))
-                .collect(),
+            param_types,
             dictionaries: None,
             lexical_fn,
-            result: self.expr_rep(module, body),
+            result,
             span,
             closure: Some(expr),
             site_instance: 0,
@@ -480,7 +486,7 @@ impl Compiler<'_> {
         (shadows, holds, channels)
     }
 
-    fn new_frame(&self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
+    fn new_frame(&mut self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
         let BodyPlan {
             module,
             info_key,
@@ -503,6 +509,9 @@ impl Compiler<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        let slot_types = info
+            .map(|info| info.slot_tys.iter().map(|ty| self.type_of(ty)).collect())
+            .unwrap_or_default();
         FrameBuilder {
             failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
@@ -510,9 +519,8 @@ impl Compiler<'_> {
                 .map(|info| info.entry_captures.clone())
                 .unwrap_or_default(),
             slot_ownership,
-            slot_reps: info
-                .map(|info| info.slot_tys.iter().map(|ty| self.rep_of(ty)).collect())
-                .unwrap_or_default(),
+            slot_types,
+
             module,
             body: info_key,
             code: Vec::new(),
@@ -594,7 +602,7 @@ impl Compiler<'_> {
             body,
             info_key,
             params,
-            param_reps,
+            param_types,
             lexical_fn,
             result,
             closure,
@@ -629,10 +637,10 @@ impl Compiler<'_> {
         target.registers = frame.max_reg.max(slots);
         target.entry = params
             .iter()
-            .zip(param_reps)
-            .map(|(param, rep)| match param.mode {
-                ParamMode::Read => Type::Lent(rep),
-                ParamMode::ByValue | ParamMode::Inout => Type::Owned(rep),
+            .zip(param_types)
+            .map(|(param, ty)| match param.mode {
+                ParamMode::Read => Type::Lent(ty),
+                ParamMode::ByValue | ParamMode::Inout => Type::Owned(ty),
             })
             .collect();
         target.result = result;

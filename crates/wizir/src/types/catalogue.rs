@@ -9,6 +9,7 @@ use crate::ids::{EnumId, StructId};
 use crate::language::{self, Function, Nominal};
 use crate::numeric::{FloatKind, IntKind, NumKind};
 use crate::prelude::OPTION;
+use crate::run_world::{RunEnum, RunStruct};
 
 /// A type as the catalogue writes it, its type variables by position.
 #[derive(Debug)]
@@ -154,6 +155,8 @@ pub(crate) fn instantiate(
 #[derive(Debug)]
 struct Declared {
     generics: u32,
+    /// A struct's field names.
+    names: Vec<&'static str>,
     fields: Vec<Vec<Written>>,
 }
 
@@ -187,14 +190,16 @@ fn declared(row: &'static language::Type) -> Declared {
         .strip_suffix('}')
         .unwrap_or_else(|| refuse("a declaration's body ends it"));
     let read = |written: &str| parse_in(row.line, written, &vars, row.module);
+    let mut names = Vec::new();
     let fields = match row.nominal() {
         Nominal::Struct(_) => vec![
             split(body)
                 .into_iter()
                 .map(|field| {
-                    let (_, ty) = field
+                    let (name, ty) = field
                         .split_once(':')
                         .unwrap_or_else(|| refuse("a field has a type"));
+                    names.push(name.trim());
                     read(ty.trim())
                 })
                 .collect(),
@@ -214,8 +219,42 @@ fn declared(row: &'static language::Type) -> Declared {
     };
     Declared {
         generics: vars.len() as u32,
+        names,
         fields,
     }
+}
+
+/// The catalogue's declarations as a program's world begins with them.
+pub(crate) fn world(types: &mut Types) -> (Vec<RunStruct>, Vec<RunEnum>) {
+    let (mut structs, mut enums) = (Vec::new(), Vec::new());
+    let (struct_templates, enum_templates) = templates(types);
+    let (mut struct_templates, mut enum_templates) =
+        (struct_templates.into_iter(), enum_templates.into_iter());
+    for (row, declared) in language::types().iter().zip(declarations()) {
+        match row.nominal() {
+            Nominal::Struct(name) => {
+                let (generics, field_types) = struct_templates.next().unwrap_or_default();
+                structs.push(RunStruct {
+                    name: name.to_string(),
+                    generics,
+                    fields: declared.names.iter().map(|name| (*name).to_string()).collect(),
+                    field_types,
+                    close: None,
+                });
+            }
+            Nominal::Enum(name, variants) => {
+                let (generics, payloads) = enum_templates.next().unwrap_or_default();
+                enums.push(RunEnum {
+                    name: name.to_string(),
+                    generics,
+                    variants: variants.into_iter().map(str::to_string).collect(),
+                    payloads,
+                    labels: Vec::new(),
+                });
+            }
+        }
+    }
+    (structs, enums)
 }
 
 /// Each catalogue declaration's type parameters and field types (a struct's as its one variant), in

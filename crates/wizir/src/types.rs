@@ -424,6 +424,13 @@ pub fn builtin_signature(
     catalogue::instantiate(types, declared.id.0 as usize, arguments)
 }
 
+/// The catalogue's declarations, which a program's world begins with, their field types in `types`.
+pub fn catalogue_world(
+    types: &mut Types,
+) -> (Vec<crate::run_world::RunStruct>, Vec<crate::run_world::RunEnum>) {
+    catalogue::world(types)
+}
+
 /// Each catalogue declaration's type parameters and field types, which a program's world begins with.
 pub fn catalogue_templates(
     types: &mut Types,

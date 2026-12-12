@@ -6,11 +6,11 @@ use crate::check::types::Ty;
 use crate::check::world::Evidence;
 use crate::interp::run_fn;
 use crate::mono::{Discovery, InstanceId, Unit};
-use wizir::code::{Rep, ScalarType};
+use wizir::code::{ScalarType, TypeId};
 use wizir::ids::{ExprId, FnId, ItemId, ModuleId};
 
 use super::bodies::Pending;
-use super::{Compiler, rep_of, scalar_type};
+use super::{Compiler, intern_type, scalar_entry, scalar_type};
 
 /// The instances discovery found and the program function each one became.
 pub(super) struct Mono {
@@ -74,8 +74,15 @@ impl Compiler<'_> {
             .is_none_or(|targets| mono.discovery.instances.get(targets[0]).args.is_none())
     }
 
-    pub(super) fn rep_of(&self, ty: &Ty) -> Rep {
-        rep_of(&self.close(ty))
+    /// The entry of a type of the body being lowered, read at its instance's arguments.
+    pub(super) fn type_of(&mut self, ty: &Ty) -> TypeId {
+        let closed = self.close(ty).into_owned();
+        intern_type(&mut self.program.types, &closed, false)
+    }
+
+    /// The entry of a scalar slot's type.
+    pub(super) fn scalar_type_of(&mut self, scalar: ScalarType) -> TypeId {
+        scalar_entry(&mut self.program.types, scalar)
     }
 
     /// How the body of an instance is lowered.
