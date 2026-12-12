@@ -180,6 +180,7 @@ pub(super) fn concurrent(prim: Prim) -> bool {
             | Prim::ChanReceive
             | Prim::ChanClose
             | Prim::TaskJoin(_)
+            | Prim::FaultKind
             | Prim::FaultMessage
             | Prim::FaultSummary
             | Prim::FaultReport
@@ -1181,6 +1182,23 @@ impl Machine<'_> {
                 held.push(first);
                 let failure = &fault.failure;
                 let value = match prim {
+                    Prim::FaultKind => {
+                        let kind = match failure.kind {
+                            Kind::Limit { .. } => "ResourceLimit",
+                            _ => "Panic",
+                        };
+                        let data = program.fault_kind;
+                        let Some(ctor) = program.data[data as usize]
+                            .ctors
+                            .iter()
+                            .position(|ctor| &*ctor.name == kind)
+                        else {
+                            return Err(
+                                self.no_rule(Rule::RDomainFail, "a FaultKind without the kind")
+                            );
+                        };
+                        Value::datum(data, ctor as u32, Vec::new())
+                    }
                     Prim::FaultMessage => Value::str(&match failure.kind {
                         Kind::Limit { .. } => render::headline(failure),
                         _ => failure.message.clone(),

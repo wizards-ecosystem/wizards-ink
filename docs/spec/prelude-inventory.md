@@ -664,6 +664,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.bytes` | `write_uint64_le` | `fn write_uint64_le(inout Bytes, Int, Uint64) -> ()` | primitive | none | none |
 | `std.env` | `Vars` | `pub opaque type Vars` | type | none | none |
 | `std.env` | `args` | `fn args() -> List<String>` | primitive | env | state, nonportable |
+| `std.env` | `executable` | `fn executable() -> Option<String>` | primitive | env | state, nonportable |
 | `std.env` | `get` | `fn get(Vars, String) -> Option<String>` | primitive | env | state, nonportable |
 | `std.env` | `names` | `fn names(Vars) -> List<String>` | primitive | env | state, nonportable |
 | `std.env` | `only` | `fn only(Vars, List<String>) -> Vars` | primitive | none | none |

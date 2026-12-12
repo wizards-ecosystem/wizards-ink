@@ -1,0 +1,58 @@
+import std.io
+import std.json
+import diagnostics
+import tool_json
+import toolchain
+
+/// `wzi levels [--json]`: the levels this toolchain reads, the current one first.
+pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
+    var machine = false
+    for word in words {
+        if word == "--json" {
+            machine = true
+        } else if word == "-h" || word == "--help" {
+            io.write(help)
+            io.flush()
+            return
+        } else {
+            let shown = diagnostics.visible(word)
+            io.eprint(
+                "error: unexpected argument '{shown}' found\n\nUsage: wzi levels [OPTIONS]\n\nFor more information, try '--help'.\n",
+            )
+            exit(2)
+        }
+    }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    let current = tree.running.levels[0]
+    if machine {
+        let previous = match tree.previous {
+            Some(level) => json.Value.Text(level)
+            None => json.Value.Null
+        }
+        let report = tool_json.object(
+            [
+                tool_json.member("current", json.Value.Text(current)),
+                tool_json.member("previous", previous),
+                tool_json.member("supported", tool_json.strings(tree.supported)),
+            ],
+        )
+        io.write("{json.write(report)}\n")
+    } else {
+        io.write("{current} (current)\n")
+        for level in tree.supported {
+            if level != current {
+                io.write("{level}\n")
+            }
+        }
+    }
+    io.flush()
+}
+
+let help =
+    "Show the language levels this toolchain reads, the current one first\n\nUsage: wzi levels [OPTIONS]\n\nOptions:\n      --json  Emit `current`, `previous` and `supported` as JSON\n  -h, --help  Print help\n"

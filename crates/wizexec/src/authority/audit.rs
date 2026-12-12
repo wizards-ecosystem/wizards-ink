@@ -476,6 +476,10 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.exercised("env", "env.args", None);
         self.inner.args()
     }
+    fn executable(&mut self) -> Option<String> {
+        self.exercised("env", "env.executable", None);
+        self.inner.executable()
+    }
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.exercised("env", "env.var", Some(name.to_string()));
         self.inner.env_var(name)

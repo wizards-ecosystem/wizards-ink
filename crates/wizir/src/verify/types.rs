@@ -418,20 +418,18 @@ fn call(
     // A projected place erased to Any is checked by the engine as the callee writes it back.
     let mut arguments = Vec::with_capacity(count as usize);
     for slot in 0..count {
-        let argument = match seated.iter().find(|writeback| writeback.param == slot) {
-            Some(writeback) => {
+        let argument =
+            if let Some(writeback) = seated.iter().find(|writeback| writeback.param == slot) {
                 let place = writeback.source.place;
                 let ty = place_type(context, body, state, place, site)?;
                 let erased = matches!(context.types.borrow().get(ty), Some(Shape::Any))
                     && !context.tables.paths[place.path as usize].is_empty();
                 (!erased).then_some(ty)
-            }
-            None => {
+            } else {
                 let argument = held(start + slot);
                 site.require(argument != Type::Void, "a call's argument holds a value")?;
                 argument.id()
-            }
-        };
+            };
         arguments.push(argument);
     }
     let mut types = context.types.borrow_mut();

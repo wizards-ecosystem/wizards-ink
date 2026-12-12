@@ -215,7 +215,7 @@ fn declared(row: &'static language::Type) -> Declared {
                         .unwrap_or_else(|| refuse("a variant's payload closes")),
                 )
                 .into_iter()
-                .map(|ty| read(ty))
+                .map(read)
                 .collect(),
                 None => Vec::new(),
             })
@@ -228,69 +228,42 @@ fn declared(row: &'static language::Type) -> Declared {
     }
 }
 
-/// The catalogue's declarations as a program's world begins with them.
+/// The catalogue's declarations as a program's world begins with them, their field types over
+/// `Param`s in `types`.
 pub(crate) fn world(types: &mut Types) -> (Vec<RunStruct>, Vec<RunEnum>) {
-    let (mut structs, mut enums) = (Vec::new(), Vec::new());
-    let (struct_templates, enum_templates) = templates(types);
-    let (mut struct_templates, mut enum_templates) =
-        (struct_templates.into_iter(), enum_templates.into_iter());
-    for (row, declared) in language::types().iter().zip(declarations()) {
-        match row.nominal() {
-            Nominal::Struct(name) => {
-                let (generics, field_types) = struct_templates.next().unwrap_or_default();
-                structs.push(RunStruct {
-                    name: name.to_string(),
-                    generics,
-                    fields: declared
-                        .names
-                        .iter()
-                        .map(|name| (*name).to_string())
-                        .collect(),
-                    field_types,
-                    close: None,
-                });
-            }
-            Nominal::Enum(name, variants) => {
-                let (generics, payloads) = enum_templates.next().unwrap_or_default();
-                enums.push(RunEnum {
-                    name: name.to_string(),
-                    generics,
-                    variants: variants.into_iter().map(str::to_string).collect(),
-                    payloads,
-                    labels: Vec::new(),
-                });
-            }
-        }
-    }
-    (structs, enums)
-}
-
-/// Each catalogue declaration's type parameters and field types (a struct's as its one variant), in
-/// the order of the image's struct and enum tables.
-pub(crate) fn templates(
-    types: &mut Types,
-) -> (Vec<(u32, Vec<TypeId>)>, Vec<(u32, Vec<Vec<TypeId>>)>) {
     let (mut structs, mut enums) = (Vec::new(), Vec::new());
     for (row, declared) in language::types().iter().zip(declarations()) {
         let params: Vec<TypeId> = (0..declared.generics)
             .map(|index| types.intern(Shape::Param(index)))
             .collect();
-        let fields: Vec<Vec<TypeId>> = declared
+        let mut fields: Vec<Vec<TypeId>> = declared
             .fields
             .iter()
             .map(|variant| build_all(variant, types, &params))
             .collect();
         match row.nominal() {
-            Nominal::Struct(_) => structs.push((
-                declared.generics,
-                fields.into_iter().next().unwrap_or_default(),
-            )),
-            Nominal::Enum(..) => enums.push((declared.generics, fields)),
+            Nominal::Struct(name) => structs.push(RunStruct {
+                name: name.to_string(),
+                generics: declared.generics,
+                fields: declared
+                    .names
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect(),
+                field_types: fields.pop().unwrap_or_default(),
+                close: None,
+            }),
+            Nominal::Enum(name, variants) => enums.push(RunEnum {
+                name: name.to_string(),
+                generics: declared.generics,
+                variants: variants.into_iter().map(str::to_string).collect(),
+                payloads: fields,
+                labels: Vec::new(),
+            }),
         }
     }
     (structs, enums)
 }
-
 /// The parts of a comma-separated list at its top level.
 fn split(text: &str) -> Vec<&str> {
     let (mut depth, mut start, mut parts) = (0_i32, 0, Vec::new());
@@ -396,9 +369,10 @@ enum NominalId {
 }
 
 /// Each catalogue type by its module and name: its id and how many type parameters it takes.
-fn nominals() -> &'static HashMap<(Option<&'static str>, &'static str), (NominalId, usize)> {
-    static NOMINALS: OnceLock<HashMap<(Option<&'static str>, &'static str), (NominalId, usize)>> =
-        OnceLock::new();
+type Nominals = HashMap<(Option<&'static str>, &'static str), (NominalId, usize)>;
+
+fn nominals() -> &'static Nominals {
+    static NOMINALS: OnceLock<Nominals> = OnceLock::new();
     NOMINALS.get_or_init(|| {
         let (mut structs, mut enums) = (0, 0);
         language::types()

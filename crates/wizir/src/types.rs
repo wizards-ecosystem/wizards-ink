@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use crate::code::{
-    Access, Base, Body, BodyId, Callee, Decomposition, Frame, Mode, Number, Op, Operand, Program,
-    Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
+    Access, Base, Body, BodyId, Callee, Decomposition, Frame, Mode, Number, Op, Operand,
+    OwnershipClass, Program, Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types,
+    Typing,
 };
 use crate::ids::{EnumId, StructId};
 use crate::numeric::IntKind;
@@ -84,6 +85,12 @@ pub fn settle(program: &mut Program) {
         for (narrowing, narrows) in body.narrowings.iter_mut().zip(inferred.narrows) {
             if !narrows {
                 *narrowing = None;
+            }
+        }
+        // A scalar owns nothing, whether a narrowing or its operands gave the result that type.
+        for (pc, class) in body.result_ownership.iter_mut().enumerate() {
+            if inferred.typing.result_kind(pc).is_some() {
+                *class = OwnershipClass::None;
             }
         }
         body.frames = inferred.frames;
@@ -325,7 +332,7 @@ pub fn project(
 ) -> Option<TypeId> {
     let shape = types.get(ty)?.clone();
     Some(match (shape, proj) {
-        (Shape::Any, _) => ty,
+        (Shape::Any, _) | (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => ty,
         (Shape::Struct(id, args), Proj::Field(field)) => {
             let template = *world
                 .structs
@@ -359,7 +366,6 @@ pub fn project(
         (Shape::Map(_, value), Proj::Key(_)) => {
             types.intern(Shape::Enum(world.option, vec![value]))
         }
-        (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => ty,
         _ => return None,
     })
 }
@@ -437,13 +443,6 @@ pub fn catalogue_world(
     Vec<crate::run_world::RunEnum>,
 ) {
     catalogue::world(types)
-}
-
-/// Each catalogue declaration's type parameters and field types, which a program's world begins with.
-pub fn catalogue_templates(
-    types: &mut Types,
-) -> (Vec<(u32, Vec<TypeId>)>, Vec<(u32, Vec<Vec<TypeId>>)>) {
-    catalogue::templates(types)
 }
 
 struct Walker<'walk, 'program> {

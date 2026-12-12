@@ -321,6 +321,8 @@ pub trait RuntimeDriver {
     /// `count` bytes of standard input, or through the first `until` among them, fewer only where it ends; `None` once it has ended.
     fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>>;
     fn args(&mut self) -> &[String];
+    /// The path of the executable this process runs; a simulated host has none.
+    fn executable(&mut self) -> Option<String>;
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// The names `allowed` admits, leaving out any that is not valid Unicode; the trace holds only those.
     fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String>;
@@ -552,6 +554,14 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn args(&mut self) -> &[String] {
         trace!(self, format!("env.args=>{:?}", self.args));
         &self.args
+    }
+
+    fn executable(&mut self) -> Option<String> {
+        let path = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.into_os_string().into_string().ok());
+        trace!(self, format!("env.executable=>{path:?}"));
+        path
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
@@ -1313,6 +1323,11 @@ impl RuntimeDriver for SimulationDriver {
     fn args(&mut self) -> &[String] {
         self.event(format!("env.args=>{:?}", self.args));
         &self.args
+    }
+
+    fn executable(&mut self) -> Option<String> {
+        self.event("env.executable=>None".to_string());
+        None
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {

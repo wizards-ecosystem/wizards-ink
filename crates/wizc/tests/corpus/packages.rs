@@ -2,16 +2,12 @@ use super::*;
 use std::fmt::Write as _;
 
 fn check(host: &Host, target: Option<&str>, diagnostics: Option<&str>) {
-    let levels = supported_levels();
-    let mut args = vec![
-        "project-check",
-        "app",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-    ];
-    args.extend(target);
-    let mut driver = frontend_driver(&args, host, b"");
+    let mut host = host.clone();
+    if let Some(target) = target {
+        host.files
+            .insert(MANIFEST.into(), toolchain_file(&supported_levels(), target));
+    }
+    let mut driver = frontend_driver(&["internal", "project-check", "app"], &host, b"");
     let code = run_frontend(&mut driver).code;
     if let Some(reason) = diagnostics {
         assert_eq!(code, 1);
@@ -151,7 +147,7 @@ fn a_target_filters_root_and_transitive_edges_only_after_validation() {
     for host in [&direct, &transitive] {
         check(host, Some("linux"), None);
         check(host, Some("windows"), Some("unknown-module"));
-        check(host, None, Some("host target was not supplied"));
+        check(host, Some("unknown"), Some("unknown-module"));
     }
     direct
         .files

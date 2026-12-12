@@ -61,6 +61,8 @@ struct FrameBuilder {
     entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
     slot_types: Vec<TypeId>,
+    /// What the body returns.
+    result_type: TypeId,
     /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,

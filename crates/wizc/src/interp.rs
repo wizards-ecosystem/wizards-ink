@@ -299,7 +299,7 @@ pub(crate) fn run_world(world: &World) -> RunWorld {
 }
 
 /// The world of a compiled program: its builtins and its functions, each a checked function, and
-/// each declaration's field types in 	ypes.
+/// each declaration's field types in `types`.
 pub(crate) fn compiled_world(
     world: &World,
     builtins: Vec<BuiltinDeclaration>,
