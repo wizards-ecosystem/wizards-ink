@@ -196,7 +196,7 @@ fn answer(caps: Caps, connection: inout Connection, message: Message) -> json.Va
                     "the resource list has no continuation cursor",
                     None,
                 )
-            "resources/list" => match resources(caps, connection.input.standard) {
+            "resources/list" => match resources(caps, connection.input.skill) {
                 Ok(listed) =>
                     tool_rpc.result(
                         id,
@@ -367,7 +367,7 @@ fn modern_request(
                 "the resource list has no continuation cursor",
                 None,
             )
-        "resources/list" => match resources(caps, connection.input.standard) {
+        "resources/list" => match resources(caps, connection.input.skill) {
             Ok(listed) => {
                 var fields = [tool_json.member("resources", listed)]
                 fields.extend(cached)
@@ -622,10 +622,10 @@ fn modern_reply(
     tool_rpc.result(id, tool_json.object(result))
 }
 
-fn skill_names(caps: Caps, standard: String) -> Result<List<String>, String>
+fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String>
     uses fs.read
 {
-    let folder = match fs.read_only(caps, "{standard}/skill") {
+    let folder = match fs.read_only(caps, skill) {
         Ok(folder) => folder
         Err(error) => return Err("cannot read the skill: {error}")
     }
@@ -652,8 +652,8 @@ fn mime_type(name: String) -> String {
     if name.to_lower().ends_with(".md") { "text/markdown" } else { "text/plain" }
 }
 
-fn resources(caps: Caps, standard: String) -> Result<json.Value, String> uses fs.read {
-    let names = try skill_names(caps, standard)
+fn resources(caps: Caps, skill: String) -> Result<json.Value, String> uses fs.read {
+    let names = try skill_names(caps, skill)
     Ok(
         json
             .Value
@@ -694,15 +694,15 @@ fn read_resource(
         return Err(missing)
     }
     let name = uri.slice(skill_scheme.len()..uri.len())
-    let standard = connection.input.standard
-    let names = match skill_names(caps, standard) {
+    let skill = connection.input.skill
+    let names = match skill_names(caps, skill) {
         Ok(names) => names
         Err(why) => return Err((-32603, why))
     }
     if !names.contains(name) {
         return Err(missing)
     }
-    let folder = match fs.read_only(caps, "{standard}/skill") {
+    let folder = match fs.read_only(caps, skill) {
         Ok(folder) => folder
         Err(error) => return Err((-32603, "cannot read the skill: {error}"))
     }

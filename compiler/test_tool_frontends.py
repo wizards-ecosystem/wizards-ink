@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -15,6 +16,8 @@ from pathlib import Path
 
 COMPILER = Path(__file__).resolve().parent
 REPOSITORY = COMPILER.parent
+sys.path.insert(0, str(REPOSITORY / "scripts"))
+from toolchain import toolchain_file  # noqa: E402
 HANDLE = re.compile(r"ws_[0-9a-f]{32}")
 TIMEOUT = 150
 
@@ -165,21 +168,23 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="wzi-frontends-") as scratch:
         scratch = Path(scratch)
-        standard = scratch / "standard"
-        shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
-        shutil.copytree(REPOSITORY / "crates/wzi/skill", standard / "skill")
-        for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml"):
-            shutil.copy(REPOSITORY / "crates" / relative, standard)
-        host = Path(shutil.which(reference) or reference).with_name("wizfiles" + Path(reference).suffix)
+        toolchain = scratch / "toolchain"
+        library = toolchain / "lib" / "wizzy"
+        shutil.copytree(REPOSITORY / "crates/wizc/src/standard", library / "std")
+        shutil.copytree(REPOSITORY / "crates/wzi/skill", library / "skill")
+        for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml", "wizir/src/instructions.toml"):
+            shutil.copy(REPOSITORY / "crates" / relative, library / "std")
+        (library / "toolchain.toml").write_text(toolchain_file(Path(shutil.which(reference) or reference)))
+        files = Path(shutil.which(reference) or reference).with_name("wizfiles" + Path(reference).suffix)
+        (toolchain / "bin").mkdir()
+        shutil.copy(files, toolchain / "bin")
         for case in cases:
             if case.get("compiled") and compiled is None:
                 continue
             directory = scratch / "case"
-            names = {"dir": str(directory), "uri": directory.as_uri(), "std": str(standard), "files_host": str(host)}
+            names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain)}
             args = case.get("args")
-            mine = case.get("candidate") or [args[0], "--standard-sources", "{std}", *args[1:]]
-            if case.get("compiled"):
-                mine = args
+            mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
             framed = (args or [""])[0] == "lsp"
             expected = replay(case, directory, [reference, *fill(case.get("reference") or args, names)], names, dict(os.environ), framed)
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed)

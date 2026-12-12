@@ -125,6 +125,8 @@ pub enum Builtin {
     FsExists,
     FsListDir,
     EnvArgs,
+    /// The path of the executable this process runs, where the host has one.
+    EnvExecutable,
     EnvVar,
     IoReadLine,
     IoEprint,
@@ -329,6 +331,7 @@ keyed!(Builtin, formatter {
     DequePushBack = "deque-push-back",
     DequePushFront = "deque-push-front",
     EnvArgs = "env-args",
+    EnvExecutable = "env-executable",
     EnvVar = "env-var",
     Exit = "exit",
     FaultKind = "fault-kind",

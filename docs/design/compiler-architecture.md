@@ -1318,25 +1318,24 @@ The compiler image must also match the retained `B.wzm`.
 
 ### The compiler in Wizzy
 
-The [Wizzy compiler](../../compiler) reads a single source on stdin for `fmt`,
-`fmt --check`, `check <standard-sources>` and `image <standard-sources> <source-path>`.
-For a project, use the adjacent `std` directory and run from `builds/first` in a
-bootstrap build. The root is relative to that directory.
+The [Wizzy compiler](../../compiler) finds its toolchain tree beside its own executable,
+`<exe dir>/../lib/wizzy`: the standard sources in `std/`, the agent skill in `skill/`, and
+`toolchain.toml` stating `release`, `target`, `current`, an optional `previous` and the
+supported `levels`. `scripts/toolchain.py` writes the tree. A leading `--toolchain DIR`
+names another tree, as the corpus harness does on the VM. The stage dumps the harness
+compares are a test interface under `internal`: `syntax`, `lex`, `fmt`, `check`,
+`outline`, `signatures`, `bodies`, `wirm-sample` and `image <path>` read one source on
+stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` and
+`project-image` take a project root. In a bootstrap build, from `builds/first`:
 
 ```sh
-./B project-check compiler std 0.3.0 2026 --format json --deny-warnings
-./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
+./B --toolchain toolchain internal project-check compiler --format json --deny-warnings
+./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
-For a project with target-specific dependencies, pass `linux`, `macos`, `windows` or
-`unknown` immediately after the levels argument. An unknown host activates only
-unconditional dependencies. Set `WZI_TARGET` to the same value for the query tools.
-
-The `new NAME` command checks the package name against the language level, writes the
-manifest and sources and creates the project only at an unused path. Set
-`WZI_FILES_HOST` to the absolute path of the staged `bin/wizfiles`. The compiler
-sends the complete transaction on the child's standard input. This grants the
-compiler process authority. Use the helper from the same trusted toolchain.
+The `new NAME` command checks the package name against the toolchain's levels, writes the
+manifest and sources and creates the project only at an unused path, through the tree's
+`bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
 
 Both CLIs share the [file transaction](../../crates/wzi/src/transaction.rs).
 It holds file identities across publication, checks the original contents and
@@ -1345,13 +1344,11 @@ editor's replacement and reports any files it could not safely restore.
 
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.
-Put `--standard-sources DIR` immediately after the command or set `WZI_STANDARD_SOURCES`.
 The query catalogue lists the implemented questions. For example, in `builds/first`:
 
 ```sh
-./B query --help
-./B query --standard-sources std symbols --file compiler/src/main.wzi
-./B def-hash --standard-sources std compiler/src/main.wzi --json
+./B --toolchain toolchain query --help
+./B --toolchain toolchain def-hash compiler/src/main.wzi --json
 ```
 
 `serve` reads one JSON request per line. A file edit replaces a snapshot and advances

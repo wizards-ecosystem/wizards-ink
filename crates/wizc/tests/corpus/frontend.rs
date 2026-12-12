@@ -84,7 +84,7 @@ fn frontend() -> &'static Program {
 
 /// What the Wizzy frontend writes for `source`, or why it did not finish.
 fn frontend_dump(source: &str) -> Result<String, String> {
-    frontend_run(&[], &Host::default(), source)
+    frontend_run(&["internal", "syntax"], &Host::default(), source)
 }
 
 /// What the simulated host holds, by path from the repository root under `/`: files, symbolic
@@ -131,7 +131,8 @@ fn frontend_driver(args: &[&str], host: &Host, stdin: &[u8]) -> SimulationDriver
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     driver.strategy = ScheduleStrategy::Fifo;
     driver.roots.insert("/".to_string());
-    driver.args = std::iter::once("wizc")
+    driver.args = ["wizc", "--toolchain", TOOLCHAIN]
+        .into_iter()
         .chain(args.iter().copied())
         .map(ToString::to_string)
         .collect();
@@ -174,36 +175,36 @@ fn the_wizzy_formatter_uses_stdin_only_for_valid_commands() {
     let host = Host::default();
     let source = "fn main(){print(\"café\")}\r\n";
     let expected = wizc::fmt::format(source).expect("stage 0 formats");
-    let actual = frontend_run(&["fmt"], &host, source).expect("fmt formats");
+    let actual = frontend_run(&["internal", "fmt"], &host, source).expect("fmt formats");
     assert_eq!(actual, expected);
 
-    let mut check = frontend_driver(&["fmt", "--check"], &host, source.as_bytes());
+    let mut check = frontend_driver(&["internal", "fmt", "--check"], &host, source.as_bytes());
     assert_eq!(run_frontend(&mut check).code, 1);
     assert!(check.stdout.is_empty());
-    let mut clean = frontend_driver(&["fmt", "--check"], &host, expected.as_bytes());
+    let mut clean = frontend_driver(&["internal", "fmt", "--check"], &host, expected.as_bytes());
     assert_eq!(run_frontend(&mut clean).code, 0);
     assert!(clean.stdout.is_empty());
 
     let source = b"fn main(){print(1);}";
-    let mut invalid = frontend_driver(&["fmt"], &host, source);
+    let mut invalid = frontend_driver(&["internal", "fmt"], &host, source);
     assert_eq!(run_frontend(&mut invalid).code, 1);
     assert!(invalid.stdout.is_empty());
     assert!(invalid.stderr.contains("no-semicolons"));
 
-    let mut non_utf8 = frontend_driver(&["fmt"], &host, b"\xff");
+    let mut non_utf8 = frontend_driver(&["internal", "fmt"], &host, b"\xff");
     let outcome = run_frontend(&mut non_utf8);
     assert_eq!(outcome.code, 1);
     assert!(outcome.failure.is_none());
     assert!(non_utf8.stdout.is_empty());
 
-    for args in [["fomt", "--check"], ["fmt", "--unknown"]] {
-        let mut malformed = frontend_driver(&args, &host, source);
+    for args in [&["fomt", "--check"][..], &["internal", "fmt", "--unknown"]] {
+        let mut malformed = frontend_driver(args, &host, source);
         assert_eq!(run_frontend(&mut malformed).code, 2);
         assert!(malformed.stdout.is_empty());
         assert_eq!(malformed.stdin.make_contiguous(), source);
     }
 
-    let mut broken = frontend_driver(&["fmt"], &host, source);
+    let mut broken = frontend_driver(&["internal", "fmt"], &host, source);
     broken.script_fault(ScriptedFault::new(
         "stdin.read_bytes",
         1,
@@ -220,7 +221,7 @@ fn the_wizzy_formatter_uses_stdin_only_for_valid_commands() {
 #[test]
 fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     let standard = standard_files();
-    let args = ["check", "/std"];
+    let args = ["internal", "check"];
     let source =
         b"import std.json\nfn keep(value: json.Value) -> json.Value { value }\nfn main() {}\n";
     let mut clean = frontend_driver(&args, &standard, source);
@@ -236,7 +237,7 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
 
     // The multibyte character distinguishes byte offsets from source columns.
     let mut json = frontend_driver(
-        &["check", "/std", "--deny-warnings", "--format", "json"],
+        &["internal", "check", "--deny-warnings", "--format", "json"],
         &standard,
         UNICODE_HOLE.as_bytes(),
     );
@@ -373,16 +374,8 @@ fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver 
     seeded.files.extend(project.files);
     seeded.links.extend(project.links);
     seeded.others.extend(project.others);
-    let levels = supported_levels();
     let label = label_of(root);
-    let args = [
-        mode,
-        &label,
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-        host_target(),
-    ];
+    let args = ["internal", mode, &label];
     frontend_driver(&args, &seeded, b"")
 }
 
@@ -408,14 +401,7 @@ fn project_fixture() -> Host {
 fn project_check_reports_every_module_and_honors_warning_policy() {
     let mut host = project_fixture();
     let helper = HELPER.to_string();
-    let levels = supported_levels();
-    let args = [
-        "project-check",
-        "project",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-    ];
+    let args = ["internal", "project-check", "project"];
     let run = |host: &Host, args: &[&str]| {
         let mut driver = frontend_driver(args, host, b"");
         let outcome = run_frontend(&mut driver);
@@ -542,7 +528,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     );
     let json = standard_error
         .files
-        .get_mut("/std/json.wzi")
+        .get_mut(&format!("{STANDARD}/json.wzi"))
         .expect("the Wizzy source of std.json");
     json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
     let (code, stdout, stderr) = run(&standard_error, &args);
@@ -558,7 +544,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut missing = args;
-    missing[1] = "missing";
+    missing[2] = "missing";
     let (code, stdout, stderr) = run(&host, &missing);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
@@ -579,14 +565,8 @@ fn project_checks_use_the_declared_language_level() {
     host.files
         .insert(format!("/{main_path}"), main.as_bytes().to_vec());
     host.files.insert(HELPER.into(), helper.as_bytes().to_vec());
-    let mut args = [
-        "project-check",
-        "project",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        "2026",
-        "--format=json",
-    ];
+    let args = ["internal", "project-check", "project", "--format=json"];
+    host.files.insert(MANIFEST.into(), toolchain_file("2026", host_target()));
     let mut denied = frontend_driver(&args, &host, b"");
     assert_eq!(run_frontend(&mut denied).code, 1);
     assert!(denied.stdout.is_empty());
@@ -600,8 +580,10 @@ fn project_checks_use_the_declared_language_level() {
     let Some(level) = Level::parse("rehearsal") else {
         return;
     };
-    let levels = supported_levels();
-    args[4] = &levels;
+    host.files.insert(
+        MANIFEST.into(),
+        toolchain_file(&supported_levels(), host_target()),
+    );
     let mut driver = frontend_driver(&args, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 1);
     assert!(driver.stderr.is_empty(), "{}", driver.stderr);
@@ -633,13 +615,9 @@ fn project_checks_use_the_declared_language_level() {
     let file = format!("/{main_path}");
     host.files.insert(file.clone(), written.as_bytes().to_vec());
     let query = |name, options: &[&str]| {
-        let mut args = vec!["query", "--standard-sources", "/std", name, "--file", &file];
+        let mut args = vec!["query", name, "--file", &file];
         args.extend_from_slice(options);
-        let mut driver = frontend_driver(&args, &host, b"");
-        driver.env.insert("WZI_LEVELS".into(), levels.clone());
-        driver
-            .env
-            .insert("WZI_RELEASE".into(), env!("CARGO_PKG_VERSION").into());
+        let driver = frontend_driver(&args, &host, b"");
         let output = dump_output(driver).unwrap();
         serde_json::from_slice::<Value>(&output).unwrap()
     };
@@ -681,15 +659,7 @@ fn main() { assert saved(1) == 2 }
     host.files
         .insert(format!("/{main}"), source.as_bytes().to_vec());
     host.files.remove(HELPER);
-    let levels = supported_levels();
-    let args = [
-        "project-check",
-        "project",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-        "--format=json",
-    ];
+    let args = ["internal", "project-check", "project", "--format=json"];
     let mut driver = frontend_driver(&args, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 1);
     assert!(driver.stderr.is_empty(), "{}", driver.stderr);
@@ -966,15 +936,7 @@ fn qualified_project_diagnostics(main: &str, helper: &str) -> Vec<wizc::api::Fil
     host.files
         .insert(format!("/{main_path}"), main.as_bytes().to_vec());
     host.files.insert(HELPER.into(), helper.as_bytes().to_vec());
-    let levels = supported_levels();
-    let args = [
-        "project-check",
-        "project",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-        "--format=json",
-    ];
+    let args = ["internal", "project-check", "project", "--format=json"];
     let modules = project::with_prelude(vec![
         analyzed_at("helper", &HELPER[1..], helper.into(), Level::CURRENT),
         analyzed_at("main", main_path, main.into(), Level::CURRENT),
@@ -1029,14 +991,7 @@ plugins = []
         host.files.insert(path.into(), source.as_bytes().to_vec());
     }
 
-    let levels = supported_levels();
-    let args = [
-        "project-check",
-        "app",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-    ];
+    let args = ["internal", "project-check", "app"];
     let mut driver = frontend_driver(&args, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
     assert_eq!(driver.stdout, b"app: ok\n");
@@ -1049,7 +1004,7 @@ plugins = []
     assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
 
     let mut confined = args;
-    confined[1] = "/app";
+    confined[2] = "/app";
     let mut driver = frontend_driver(&confined, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 1);
     assert!(
@@ -1057,7 +1012,7 @@ plugins = []
         "{}",
         driver.stderr
     );
-    formatted[1] = "/app";
+    formatted[2] = "/app";
     let mut driver = frontend_driver(&formatted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 1);
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
@@ -1144,7 +1099,7 @@ fn main() uses io {
             1,
         ),
     ] {
-        let mut driver = frontend_driver(&["check", "/std"], &host, source.as_bytes());
+        let mut driver = frontend_driver(&["internal", "check"], &host, source.as_bytes());
         let outcome = run_frontend(&mut driver);
         assert_eq!(outcome.code, 1, "{}", driver.stderr);
         assert!(outcome.failure.is_none() && outcome.entry_error.is_none());
@@ -1205,7 +1160,7 @@ fn frontend_agrees(sample: usize) {
         let lexed = syntax::lex(source, Level::CURRENT).expect("stage 0 lexes");
         tokens += lexed.tokens.len();
         compared += 1;
-        let actual = frontend_run(&["lex"], &Host::default(), source);
+        let actual = frontend_run(&["internal", "lex"], &Host::default(), source);
         compare_dumps(label, &syntax::dump::lexed(&lexed), actual, &mut failures);
     }
     let elapsed = started.elapsed();
@@ -1229,7 +1184,24 @@ fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(1);
 }
 
-/// Sources and compiler-owned data the Wizzy compiler reads under `/std/<name>`.
+/// The toolchain tree the Wizzy compiler runs in: `--toolchain` names it.
+const TOOLCHAIN: &str = "/toolchain";
+const STANDARD: &str = "/toolchain/lib/wizzy/std";
+const MANIFEST: &str = "/toolchain/lib/wizzy/toolchain.toml";
+
+/// The `toolchain.toml` of a toolchain reading the comma-separated `levels` for `target`.
+fn toolchain_file(levels: &str, target: &str) -> Vec<u8> {
+    let listed: Vec<String> = levels.split(',').map(|level| format!("{level:?}")).collect();
+    format!(
+        "release = {:?}\ntarget = {target:?}\ncurrent = {:?}\nlevels = [{}]\n",
+        env!("CARGO_PKG_VERSION"),
+        Level::CURRENT.name(),
+        listed.join(", "),
+    )
+    .into_bytes()
+}
+
+/// A toolchain tree holding the standard sources and compiler-owned data, for the host's target.
 fn standard_files() -> Host {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = wzi_files(&source.join("standard"), false);
@@ -1242,10 +1214,14 @@ fn standard_files() -> Host {
         .map(|path| {
             let name = path.file_name().expect("a file name").to_string_lossy();
             (
-                format!("/std/{name}"),
+                format!("{STANDARD}/{name}"),
                 std::fs::read(&path).expect("a standard source"),
             )
         })
+        .chain([(
+            MANIFEST.to_string(),
+            toolchain_file(&supported_levels(), host_target()),
+        )])
         .collect();
     Host {
         files,
@@ -1331,7 +1307,7 @@ fn declarations_agree(sample: usize, stage: Stage) {
             .expect("stage 0 analyzes the input");
         let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
         let expected = stage.stage_0(&modules, "", 0);
-        let actual = frontend_run(&[stage.source_mode(), "/std"], &files, source);
+        let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
         let read = modules[0].lexed.tokens.len();
         runs.push((label.clone(), expected, actual, read, false));
     }
@@ -1621,7 +1597,7 @@ fn main() uses io {
     print("{amount(Bundle(item: 4))}")
 }
 "#;
-    let dump = frontend_run(&["bodies", "/std"], &standard_files(), source)
+    let dump = frontend_run(&["internal", "bodies"], &standard_files(), source)
         .expect("the body pass reports diagnostics");
     assert!(
         dump.lines()
@@ -1657,7 +1633,8 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
                 .join("crates/wizc/tests/programs/refusals")
                 .join(file),
         );
-        let mut driver = frontend_driver(&["image", "/std", file], &standard, source.as_bytes());
+        let mut driver =
+            frontend_driver(&["internal", "image", file], &standard, source.as_bytes());
         let outcome = run_frontend(&mut driver);
         assert_eq!(outcome.code, 1, "{file}: {outcome:?}");
         assert!(outcome.failure.is_none(), "{file}: {outcome:?}");
@@ -1670,7 +1647,7 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
     }
 
     let source = b"fn main() { let _ = ??? }\n";
-    let stdin = frontend_driver(&["image", "/std", "main.wzi"], &standard, source);
+    let stdin = frontend_driver(&["internal", "image", "main.wzi"], &standard, source);
     standard.files.insert(
         "/limited/wzi.toml".into(),
         b"[package]\nname = \"limited\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n".to_vec(),
@@ -1678,18 +1655,7 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
     standard
         .files
         .insert("/limited/src/main.wzi".into(), source.to_vec());
-    let levels = supported_levels();
-    let project = frontend_driver(
-        &[
-            "project-image",
-            "limited",
-            "/std",
-            env!("CARGO_PKG_VERSION"),
-            &levels,
-        ],
-        &standard,
-        b"",
-    );
+    let project = frontend_driver(&["internal", "project-image", "limited"], &standard, b"");
     for driver in [stdin, project] {
         match image_output(driver) {
             Ok(image) => assert!(!image.is_empty()),
@@ -1701,14 +1667,20 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
         }
     }
 
-    for (release, levels) in [("bad-release", "2026"), ("0.3.0", "2026,")] {
+    for stated in [
+        "release = \"bad-release\"\ntarget = \"linux\"\ncurrent = \"2026\"\nlevels = [\"2026\"]\n",
+        "release = \"0.3.0\"\ntarget = \"linux\"\ncurrent = \"2026\"\nlevels = [\"2026\", \"\"]\n",
+    ] {
+        let mut invalid = Host::default();
+        invalid.files.insert(MANIFEST.into(), stated.as_bytes().to_vec());
         let mut driver = frontend_driver(
-            &["project-image", "limited", "/missing", release, levels],
-            &Host::default(),
+            &["internal", "project-image", "limited"],
+            &invalid,
             b"unread",
         );
         let outcome = run_frontend(&mut driver);
-        assert_eq!(outcome.code, 2, "{outcome:?}");
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert!(driver.stderr.contains("invalid-toolchain"), "{}", driver.stderr);
         assert!(outcome.failure.is_none());
         assert!(driver.stdout.is_empty());
         assert_eq!(driver.stdin.make_contiguous(), b"unread");
@@ -1720,7 +1692,7 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
 #[test]
 fn the_wirm_self_test_image_decodes_and_verifies() {
     let bytes = frontend_output(
-        &["wirm-sample-image", "/std"],
+        &["internal", "wirm-sample-image"],
         &standard_files(),
         b"fn main() {}\n",
     )
@@ -1808,7 +1780,7 @@ fn wizzy_image(case: &Case) -> Result<Vec<u8>, ImageFailure> {
     let driver = match &case.project {
         Some(root) => project_driver("project-image", root, &standard),
         None => frontend_driver(
-            &["image", "/std", &case.file],
+            &["internal", "image", &case.file],
             &standard,
             case.source.as_bytes(),
         ),

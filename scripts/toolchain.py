@@ -3,8 +3,10 @@
     python3 scripts/toolchain.py <root>
 
 <root>/bin/wzi finds the rest beside itself: lib/wizzy/bin/rust-lld (and on Linux the LLVM library it
-loads, in lib/wizzy/lib), and lib/wizzy/<target>/ holding the core and component archives with the C
-library and start files the Rust toolchain ships for the host's executable target. Both archive SHA-256
+loads, in lib/wizzy/lib), lib/wizzy/<target>/ holding the core and component archives with the C
+library and start files the Rust toolchain ships for the host's executable target, the standard sources
+in lib/wizzy/std/, the agent skill in lib/wizzy/skill/, and lib/wizzy/toolchain.toml stating the
+release, target and language levels. Both archive SHA-256
 digests are printed for the build log. Linux staging needs a musl C compiler for Wasmtime's helper.
 Windows staging needs the pinned Windows GNU host toolchain's MinGW component.
 """
@@ -75,6 +77,20 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     if probe.returncode:
         sys.exit(f"{compiler} cannot preprocess for {target}: {probe.stderr.strip()}")
     return {**env, dashed: compiler}
+
+
+def toolchain_file(wzi: Path) -> str:
+    def ask(*args: str) -> str:
+        return subprocess.run([str(wzi), *args], check=True, capture_output=True, text=True).stdout
+
+    release = ask("--version").split()[1]
+    levels = json.loads(ask("levels", "--json"))
+    stated = {"release": release, "target": platform.system().lower(), "current": levels["current"]}
+    if levels["previous"] is not None:
+        stated["previous"] = levels["previous"]
+    lines = [f"{key} = {json.dumps(value)}" for key, value in stated.items()]
+    lines.append(f"levels = [{', '.join(json.dumps(level) for level in levels['supported'])}]")
+    return "".join(f"{line}\n" for line in lines)
 
 
 def stage(root: Path, binary_target: str | None, *, archives_only: bool = False) -> None:
@@ -170,6 +186,18 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False)
             shutil.copy2(library, wizzy / "bin")
         for item in target_files.values():
             shutil.copy2(item, files)
+        standard = wizzy / "std"
+        standard.mkdir()
+        sources = ROOT / "crates" / "wizc" / "src"
+        for source in (
+            *(path for path in (sources / "standard").iterdir() if path.is_file()),
+            sources / "prelude.wzi",
+            ROOT / "crates" / "wizir" / "src" / "language.toml",
+            ROOT / "crates" / "wizir" / "src" / "instructions.toml",
+        ):
+            shutil.copy2(source, standard)
+        shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
+        (wizzy / "toolchain.toml").write_text(toolchain_file(stage_root / "bin" / f"wzi{EXE}"), encoding="utf-8")
         digests = {}
         for name in RUNTIME_ARCHIVES.values():
             archive = files / name

@@ -228,7 +228,7 @@
     "empty SARIF project/.keep": ""
   },
   "reference": ["check", "{dir}/SARIF café #/src/main.wzi", "--format", "sarif"],
-  "candidate": ["project-check", "{dir}/SARIF café #", "{std}", "0.3.0", "2026", "--format=sarif"]
+  "candidate": ["internal", "project-check", "{dir}/SARIF café #", "--format=sarif"]
 },
 {
   "name": "sarif unreadable",
@@ -236,14 +236,13 @@
     "bad/src/main.wzi": [255]
   },
   "reference": ["check", "{dir}/bad/src/main.wzi", "--format", "sarif"],
-  "candidate": ["project-check", "{dir}/bad", "{std}", "0.3.0", "2026", "--format", "sarif"]
+  "candidate": ["internal", "project-check", "{dir}/bad", "--format", "sarif"]
 },
 {
   "name": "new project",
   "compiled": true,
   "tree": true,
   "cwd": "{dir}",
-  "env": {"WZI_FILES_HOST": "{files_host}"},
   "args": ["new", "project_one"]
 },
 {

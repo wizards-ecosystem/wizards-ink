@@ -1,9 +1,9 @@
-import std.env
 import std.io
 import std.json
 import manifest
 import tool_files
 import tool_json
+import toolchain
 
 fn file(path: String, source: String) -> json.Value {
     tool_json.object(
@@ -14,14 +14,15 @@ fn file(path: String, source: String) -> json.Value {
     )
 }
 
-fn request(name: String, release: String) -> Result<json.Value, String> {
-    if let Some(why) = manifest.name_problem(name, ["2026"]) {
+fn request(name: String, release: String, levels: List<String>) -> Result<json.Value, String> {
+    let level = levels[0]
+    if let Some(why) = manifest.name_problem(name, levels) {
         return Err(
             "`{name}` is not a project name: {why}. A project name is a Wizzy identifier: a letter, then letters, digits or `_`.",
         )
     }
     let package =
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nlevel = \"2026\"\ntoolchain = \"{release}\"\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nlevel = \"{level}\"\ntoolchain = \"{release}\"\n"
     let main =
         "pub fn greeting() -> String {{\n    \"Hello, Wizzy!\"\n}}\n\nfn main() uses io {{\n    print(greeting())\n}}\n"
     let test_source =
@@ -58,19 +59,17 @@ fn request(name: String, release: String) -> Result<json.Value, String> {
     )
 }
 
-pub fn run(caps: Caps, words: List<String>) -> Result<Bool, String>
+pub fn run(caps: Caps, tree: toolchain.Tree, words: List<String>) -> Result<Bool, String>
     uses env, io, process
 {
     if words.len() != 1 {
         return Err("new needs one project name")
     }
     let name = words[0]
-    let release = env.var("WZI_RELEASE") ?? "0.3.0"
-    if manifest.parse_version(release).is_none() {
-        return Err("WZI_RELEASE must be a toolchain version")
-    }
-    let payload = try request(name, release)
-    try tool_files.transact(caps, payload)
+    let levels = tree.running.levels
+    let release = manifest.shown(tree.running.release)
+    let payload = try request(name, release, levels)
+    try tool_files.transact(caps, tree, payload)
     io.write("created {name}/\n")
     io.flush()
     Ok(true)

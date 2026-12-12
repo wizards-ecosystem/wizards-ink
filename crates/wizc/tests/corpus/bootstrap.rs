@@ -181,7 +181,7 @@ fn main() {
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let seed = vm::compile_mono(&checked, &units).expect("the seed compiles both spellings");
     let image = frontend_output(
-        &["image", "/std", file],
+        &["internal", "image", file],
         &standard_files(),
         source.as_bytes(),
     )
@@ -261,10 +261,10 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let left = out.join("first");
     let right = out.join("second");
     copy_tree(&repo().join("compiler"), &left.join("compiler"));
-    let sources = left.join("std");
-    fs::create_dir(&sources).unwrap();
     for (name, bytes) in &standard.files {
-        fs::write(sources.join(name.strip_prefix("/std/").unwrap()), bytes).unwrap();
+        let path = left.join(name.trim_start_matches('/'));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
     }
     copy_tree(&left, &right);
     let a = seed(&stage_zero, &left, target);
@@ -302,17 +302,9 @@ fn the_compiler_reproduces_its_image_and_executable() {
         compilers.compare(&fs::read(input).unwrap(), args, code)
     };
     let hello = repo().join("examples/v0.1/hello.wzi");
-    probe(&hello, &[], 0);
-    probe(&hello, &["fmt"], 0);
-    let levels = supported_levels();
-    let mut project = vec![
-        "project-check",
-        "project",
-        "std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-        host_target(),
-    ];
+    probe(&hello, &["internal", "syntax"], 0);
+    probe(&hello, &["internal", "fmt"], 0);
+    let mut project = vec!["internal", "project-check", "project"];
     let helper = right.join(HELPER.trim_start_matches('/'));
     probe(&helper, &project, 0);
     project.push("--deny-warnings");
@@ -325,7 +317,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
     assert_eq!(diagnostics[0]["file"], HELPER.trim_start_matches('/'));
     let cases = cases();
     let hole = typed_hole_example();
-    let (out, warning) = compilers.compare_output(hole.source.as_bytes(), &["check", "std"], 0);
+    let (out, warning) = compilers.compare_output(hole.source.as_bytes(), &["internal", "check"], 0);
     assert!(out.is_empty());
     assert_eq!(
         warning,
@@ -346,7 +338,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
     for case in pinned.chain([&hole]) {
         let label = &case.label;
         eprintln!("comparing {label}");
-        let bytes = probe(&repo().join(label), &["image", "std", &case.file], 0);
+        let bytes = probe(&repo().join(label), &["internal", "image", &case.file], 0);
         let built = built_of(case, None).expect("stage 0 checks the probe");
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
         let program =
@@ -369,7 +361,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
     }
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
-    probe(&invalid, &["check", "std"], 1);
+    probe(&invalid, &["internal", "check"], 1);
     benchmark_pins(cases, &b.executable, &right, &toolchain);
 }
 
@@ -394,7 +386,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
         let output = Command::new(b)
             .current_dir(dir)
             .env_clear()
-            .args(["image", "std", &case.file])
+            .args(["--toolchain", "toolchain", "internal", "image", &case.file])
             .stdin(fs::File::open(repo().join(&case.label)).unwrap())
             .output()
             .expect("run B on the benchmark");
@@ -516,14 +508,7 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
     let output = Command::new(parent)
         .current_dir(dir)
         .env_clear()
-        .args([
-            "project-image",
-            "compiler",
-            "std",
-            env!("CARGO_PKG_VERSION"),
-            &supported_levels(),
-            host_target(),
-        ])
+        .args(["--toolchain", "toolchain", "internal", "project-image", "compiler"])
         .output()
         .expect("run the previous compiler");
     let bytes = success(parent, output);
@@ -613,6 +598,7 @@ impl Generations<'_> {
             let mut child = Command::new(compiler)
                 .current_dir(self.directory)
                 .env_clear()
+                .args(["--toolchain", "toolchain"])
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -706,7 +692,7 @@ fn retained_generations_compare_corpus() {
         for (name, bytes) in &standard_files().files {
             assert_eq!(
                 *bytes,
-                fs::read(dir.join("std").join(name.strip_prefix("/std/").unwrap())).unwrap(),
+                fs::read(dir.join(name.trim_start_matches('/'))).unwrap(),
                 "{name}"
             );
         }
@@ -793,7 +779,7 @@ impl Generations<'_> {
         for path in sources {
             let source = fs::read_to_string(path).unwrap();
             let formatted = wizc::fmt::format(&source).expect("stage 0 formats the compiler");
-            let actual = self.compare(source.as_bytes(), &["fmt"], 0);
+            let actual = self.compare(source.as_bytes(), &["internal", "fmt"], 0);
             compare(&path.display().to_string(), formatted.as_bytes(), &actual);
         }
         let mut files = self.host.clone();
@@ -802,17 +788,9 @@ impl Generations<'_> {
             host: &files,
             ..*self
         };
-        let levels = supported_levels();
-        let args = [
-            "project-image",
-            "compiler",
-            "std",
-            env!("CARGO_PKG_VERSION"),
-            &levels,
-            host_target(),
-        ];
+        let args = ["internal", "project-image", "compiler"];
         let mut check = args.to_vec();
-        check[0] = "project-check";
+        check[1] = "project-check";
         check.extend(["--format", "json", "--deny-warnings"]);
         compiler.diagnostics(b"", &check, &[]);
         let image = compiler.compare(b"", &args, 0);
@@ -861,11 +839,11 @@ impl Generations<'_> {
                 diagnostic.file = "<stdin>".to_string();
             }
         }
-        self.diagnostics(input, &["check", "std", "--format", "json"], &expected);
+        self.diagnostics(input, &["internal", "check", "--format", "json"], &expected);
         if case.mode != Mode::Run {
             return Vec::new();
         }
-        let bytes = self.compare(input, &["image", "std", &case.file], 0);
+        let bytes = self.compare(input, &["internal", "image", &case.file], 0);
         let built = built_of(case, None).expect("stage 0 builds the run case");
         compare_built(case, &built, &bytes, tally)
     }
@@ -878,17 +856,9 @@ impl Generations<'_> {
             ..*self
         };
         let name = disk.to_str().expect("a UTF-8 project path");
-        let levels = supported_levels();
-        let args = [
-            "project-image",
-            name,
-            "std",
-            env!("CARGO_PKG_VERSION"),
-            &levels,
-            host_target(),
-        ];
+        let args = ["internal", "project-image", name];
         let mut check = args.to_vec();
-        check[0] = "project-check";
+        check[1] = "project-check";
         check.extend(["--format", "json"]);
         if case.mode != Mode::Run {
             let session = wizc::api::Session::open_project(disk).expect("open the project");

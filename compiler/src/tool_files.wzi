@@ -1,15 +1,14 @@
-import std.env
 import std.json
 import std.process
 import tool_paths
+import toolchain
 
-pub fn transact(caps: Caps, request: json.Value) -> Result<(), String> uses env, process {
-    let host =
-        env.var("WZI_FILES_HOST")
-            ?? return Err("WZI_FILES_HOST is required for file transactions")
-    if !absolute_host(host) {
-        return Err("WZI_FILES_HOST must name an absolute executable path")
-    }
+pub fn transact(caps: Caps, tree: toolchain.Tree, request: json.Value) -> Result<(), String>
+    uses env, process
+{
+    let suffix = if tree.running.target == Some("windows") { ".exe" } else { "" }
+    let named = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
+    let host = if absolute_host(named) { named } else { tool_paths.absolute(named) }
     let command = process.Command(
         exe: host,
         argv: [host],
