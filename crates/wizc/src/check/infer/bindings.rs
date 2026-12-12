@@ -13,7 +13,9 @@ use crate::compiler_control::materialize::{
     Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
 };
 use crate::diagnostics::Severity;
+use crate::check::types::materialize::Controlled;
 use wizir::ids::StructId;
+use wizir::prelude::{OPTION, RESULT};
 use wizir::ids::{ExprId, PatId};
 use wizir::span::Span;
 
@@ -1014,6 +1016,11 @@ impl Checker<'_> {
         what: &str,
     ) -> CheckResult<()> {
         let contains_error = self.unifier.mentions_error_in(expected, self.budget)?;
+        let help = if contains_error {
+            None
+        } else {
+            mismatch_help(self.budget, found, expected)?
+        };
         let found = display_prepaid_in(
             found,
             &crate::check::types::WithParams {
@@ -1032,21 +1039,88 @@ impl Checker<'_> {
         )?;
         found.retire_in(self.budget, |found| {
             expected.retire_in(self.budget, |expected| {
-                self.error_with("type-mismatch", span, |budget| {
-                    if contains_error {
-                        format_text(budget, format_args!("{what} has type {found}"))
-                    } else {
-                        format_text(
-                            budget,
-                            format_args!(
-                                "{what} has type {found}, but {expected} is required here"
-                            ),
-                        )
-                    }
-                })
+                let budget = self.budget;
+                let mut diagnostic =
+                    retire::diagnostic_with(budget, Severity::Error, "type-mismatch", span, || {
+                        if contains_error {
+                            format_text(budget, format_args!("{what} has type {found}"))
+                        } else {
+                            format_text(
+                                budget,
+                                format_args!(
+                                    "{what} has type {found}, but {expected} is required here"
+                                ),
+                            )
+                        }
+                    })?;
+                match help {
+                    Some(MismatchHelp::WrapSome) => retire::push_lone_fixit(
+                        budget,
+                        &mut diagnostic,
+                        format_args!("a value is never an Option by itself: write `Some(...)`"),
+                    )?,
+                    Some(MismatchHelp::MayBeNone) => retire::push_lone_fixit(
+                        budget,
+                        &mut diagnostic,
+                        format_args!(
+                            "the value may be `None`: give a default with `?? value`, or match on it"
+                        ),
+                    )?,
+                    Some(MismatchHelp::MayFail) => retire::push_lone_fixit(
+                        budget,
+                        &mut diagnostic,
+                        format_args!(
+                            "this may be an `Err`: propagate it with `try` from a function that returns a `Result`, or match on it"
+                        ),
+                    )?,
+                    Some(MismatchHelp::Convert) => retire::push_lone_fixit(
+                        budget,
+                        &mut diagnostic,
+                        format_args!("numbers never convert by themselves: write `{expected}(...)`"),
+                    )?,
+                    None => {}
+                }
+                self.push_diagnostic(diagnostic)
             })
         })
     }
+}
+
+enum MismatchHelp {
+    WrapSome,
+    MayBeNone,
+    MayFail,
+    Convert,
+}
+
+/// The one local fix for a mismatch a learner meets often, where there is one.
+fn mismatch_help(
+    budget: &dyn Budget,
+    found: &Ty,
+    expected: &Ty,
+) -> CheckResult<Option<MismatchHelp>> {
+    let meter = Controlled(budget);
+    let inner = |ty: &Ty, id| match ty {
+        Ty::Enum(enumeration, args) if *enumeration == id => args.first(),
+        _ => None,
+    };
+    if let Some(wanted) = inner(expected, OPTION)
+        && found.equal_with(wanted, &meter)?
+    {
+        return Ok(Some(MismatchHelp::WrapSome));
+    }
+    if let Some(held) = inner(found, OPTION)
+        && held.equal_with(expected, &meter)?
+    {
+        return Ok(Some(MismatchHelp::MayBeNone));
+    }
+    if let Some(held) = inner(found, RESULT)
+        && held.equal_with(expected, &meter)?
+    {
+        return Ok(Some(MismatchHelp::MayFail));
+    }
+    let numeric = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_));
+    Ok((numeric(found) && numeric(expected)).then_some(MismatchHelp::Convert))
 }
 
 fn reject_body_shell(
