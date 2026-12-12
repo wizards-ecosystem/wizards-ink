@@ -231,14 +231,21 @@ fn optional_field(l: inout Lowering, step: Step) {
 
 /// A place, or a read of one: its root, its indexes in written order, then the projection.
 fn path(l: inout Lowering, step: Step) {
-    let (root, steps) = steps_of(l, step.node)
-    let base = base_of(l, root)
+    let located = step.want == Located
+    // A map read returns an Option. ReadPath needs a local receiver, even
+    // when the map lives in a captured field. Evaluate it before the key.
+    // A write still needs the original place so it can update its owner.
+    let (root, steps, base) = if !located && map_lookup(l, step.node) {
+        let map =
+            lower.first_child(l, step.node)
+                ?? return lower.not_yet(&l, "a map without its receiver")
+        (map, [step.node], Computed)
+    } else {
+        let (root, steps) = steps_of(l, step.node)
+        (root, steps, base_of(l, root))
+    }
     let indexes = steps.filter(fn(node) { view.kind(l.s, node) == IndexExpr })
     if step.phase == 0 {
-        let located = match step.want {
-            Located => true
-            _ => false
-        }
         if located && base == Computed {
             return lower.not_yet(&l, "a place rooted in a value")
         }
@@ -285,6 +292,14 @@ fn path(l: inout Lowering, step: Step) {
     }
 }
 
+fn map_lookup(l: Lowering, node: NodeId) -> Bool {
+    if view.kind(l.s, node) != IndexExpr {
+        return false
+    }
+    let row = typed.row(l.typed, node) ?? return false
+    l.typed.indexes[row] == Some(MapKey)
+}
+
 /// A read of a formed place into `dst`: a copy of a copyable value, a move of any other, which
 /// leaves a hole the cleanup plans account for; a map key reads as an `Option`.
 fn read(
@@ -313,13 +328,8 @@ fn read(
         Local(_) => true
         Captured(_) => false
     }
-    if keyed {
-        if !copied {
-            return lower.not_yet(&l, "a value moved out of a map")
-        }
-        if !local {
-            return lower.not_yet(&l, "a map read through a capture")
-        }
+    if keyed && !copied {
+        return lower.not_yet(&l, "a value moved out of a map")
     }
     let indexed = projections.any(
         fn(projection) {

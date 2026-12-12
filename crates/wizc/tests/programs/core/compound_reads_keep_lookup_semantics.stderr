@@ -1,4 +1,4 @@
 panic: index 3 is out of bounds (length 3)
-  --> compound_reads_keep_lookup_semantics.wzi:20:13
+  --> compound_reads_keep_lookup_semantics.wzi:23:13
   in main at compound_reads_keep_lookup_semantics.wzi:9:1
 

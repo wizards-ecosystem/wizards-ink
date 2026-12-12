@@ -10,6 +10,9 @@ fn main() uses io {
     var values = Map<String, Int>()
     values["fig"] = 3
     var rows = [Row(values, counts: [1, 2, 4])]
+    let lookup = fn(key: String) -> Int? { rows[0].values[key] }
+    assert lookup("fig") == Some(3)
+    assert lookup("pear").is_none()
     let original = fn() -> Int { rows[0].counts[1] }
     rows[0].counts[1] = 5
     assert original() == 2
