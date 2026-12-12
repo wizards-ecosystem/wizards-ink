@@ -191,7 +191,7 @@ impl Vm<'_> {
     }
 
     fn result_value(&self, variant: u32, payload: Value) -> Value {
-        Value::new_enum(self.program.world.result, variant, vec![payload])
+        Value::new_enum(self.program.world.result, variant, [payload])
     }
 }
 

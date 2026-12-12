@@ -68,7 +68,9 @@ fn main() {
     var samples: List<Int128> = []
     samples.push(18446744073709551619)
     let initial: List<Int128> = [18446744073709551619]
-    assert samples == initial
+    var constructed = List<Bool>()
+    constructed.push(true)
+    assert samples == initial && constructed == [true]
 }
 ";
     write_main(&root, source);
@@ -108,6 +110,15 @@ fn main() {
         );
         assert!(rendered.contains(layout), "{rendered}");
     }
+    let constructor = decisions
+        .iter()
+        .find(|decision| decision["place"] == "List<Bool>()")
+        .and_then(|decision| decision["layout"].as_str())
+        .expect("a typed list constructor reports its empty layout");
+    assert!(
+        constructor.contains("flat when populated with Bool") && rendered.contains(constructor),
+        "{constructor}"
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 

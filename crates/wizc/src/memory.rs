@@ -133,7 +133,7 @@ impl BodyScan<'_> {
         let builtins = &self.program.world.builtins;
         let mut decisions = Vec::new();
         for (pc, (op, span)) in self.body.code.iter().zip(&self.body.spans).enumerate() {
-            if let Some(layout) = built_layout(op, *span, self.list_elements) {
+            if let Some(layout) = self.built_layout(op, *span) {
                 decisions.push(Decision {
                     layout: Some(layout),
                     ..self.decision("built", 0, *span)?
@@ -170,6 +170,24 @@ impl BodyScan<'_> {
             }
         }
         Ok(decisions)
+    }
+
+    /// The layout a construction gives its value, which both engines share ([ADR-0216]).
+    fn built_layout(&self, op: &Op, span: Span) -> Option<String> {
+        let fields = match *op {
+            Op::Call(_, Callee::Struct(_) | Callee::Variant(..), _, count, 0)
+            | Op::Tuple(_, _, count) => count,
+            Op::Some(..) => 1,
+            Op::None(..) | Op::VariantRef(..) => 0,
+            Op::List(_, _, count) => return list_layout(self.list_elements.get(&span)?, count),
+            Op::Call(_, Callee::Builtin(id), _, _, _)
+                if self.program.world.builtins[id.0 as usize].row.kind == Builtin::ListNew =>
+            {
+                return list_layout(self.list_elements.get(&span)?, 0);
+            }
+            _ => return None,
+        };
+        Some(aggregate_layout(fields as usize))
     }
 
     fn push_sent(
@@ -314,7 +332,7 @@ fn function_reports(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         return None;
                     };
                     let expression = expressions.get(id.0 as usize)?;
-                    matches!(expression.kind, ExprKind::List(_))
+                    matches!(expression.kind, ExprKind::List(_) | ExprKind::Call { .. })
                         .then_some((expression.span, element.as_ref()))
                 })
                 .collect()
@@ -450,18 +468,6 @@ pub fn render(memory: &MemoryReport) -> String {
     }
     text.push_str(REPORT_FOOTER);
     text
-}
-
-/// The layout a construction gives its value, which both engines share ([ADR-0216]).
-fn built_layout(op: &Op, span: Span, list_elements: &HashMap<Span, &Ty>) -> Option<String> {
-    let fields = match *op {
-        Op::Call(_, Callee::Struct(_) | Callee::Variant(..), _, count, 0)
-        | Op::Tuple(_, _, count) => count,
-        Op::VariantRef(..) => 0,
-        Op::List(_, _, count) => return list_layout(list_elements.get(&span)?, count),
-        _ => return None,
-    };
-    Some(aggregate_layout(fields as usize))
 }
 
 fn aggregate_layout(fields: usize) -> String {

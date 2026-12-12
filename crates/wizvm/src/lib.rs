@@ -1231,7 +1231,7 @@ impl Vm<'_> {
                 },
             ) => {
                 let inner = self.read_reg(base, src);
-                let value = Value::new_enum(self.program.world.option, 0, vec![inner]);
+                let value = Value::new_enum(self.program.world.option, 0, [inner]);
                 self.set_reg(base, dst, value);
             }
             Op::Some(
@@ -1246,7 +1246,7 @@ impl Vm<'_> {
                 },
             ) => {
                 let inner = self.take_reg(base, src);
-                let value = Value::new_enum(self.program.world.option, 0, vec![inner]);
+                let value = Value::new_enum(self.program.world.option, 0, [inner]);
                 self.set_reg(base, dst, value);
             }
             Op::None(dst) => {

@@ -10,9 +10,7 @@ use wizir::ids::ModuleId;
 use wizir::prelude::{HOST, LISTENER, NET_ERROR, SOCKET};
 use wizir::span::Span;
 
-use super::capabilities::{
-    Denial, covers, field, int, ints, root_bounds, root_grants, structure, text,
-};
+use super::capabilities::{Denial, covers, field, int, ints, root_bounds, root_grants, text};
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
 
@@ -58,13 +56,13 @@ fn host_value(
 ) -> Value {
     let list =
         |ports: Vec<i64>| Value::List(WzList::new(ports.into_iter().map(Value::Int).collect()));
-    structure(
+    Value::new_struct(
         HOST,
-        vec![
+        [
             Value::str(name),
             Value::Int(rights),
             chain,
-            Value::new_tuple(vec![list(connect), list(listen)]),
+            Value::new_tuple([list(connect), list(listen)]),
         ],
     )
 }
@@ -117,7 +115,7 @@ impl dyn Host + '_ {
         self.err_value(Value::new_enum(
             NET_ERROR,
             variant,
-            vec![Value::str(detail)],
+            [Value::str(detail)],
         ))
     }
 
@@ -125,7 +123,7 @@ impl dyn Host + '_ {
         self.err_value(Value::new_enum(
             NET_ERROR,
             INVALID,
-            vec![Value::str(detail)],
+            [Value::str(detail)],
         ))
     }
 
@@ -454,13 +452,13 @@ impl dyn Host + '_ {
         match result {
             Err(error) => (self.net_error(&error, &what), writeback(args)),
             Ok(Reply::Socket { handle, .. }) => (
-                self.ok_value(structure(SOCKET, vec![Value::Int(handle as i64), chain])),
+                self.ok_value(Value::new_struct(SOCKET, [Value::Int(handle as i64), chain])),
                 writeback(args),
             ),
             Ok(Reply::Listening { handle, port }) => (
-                self.ok_value(structure(
+                self.ok_value(Value::new_struct(
                     LISTENER,
-                    vec![
+                    [
                         Value::Int(handle as i64),
                         Value::Int(i64::from(port)),
                         chain,

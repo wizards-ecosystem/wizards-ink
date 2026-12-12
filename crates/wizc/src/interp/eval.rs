@@ -441,7 +441,7 @@ impl<'checked> Interp<'checked> {
     }
 
     fn some_value(&self, inner: Value) -> Value {
-        Value::new_enum(self.world().option, 0, vec![inner])
+        Value::new_enum(self.world().option, 0, [inner])
     }
 
     fn apply_binop(

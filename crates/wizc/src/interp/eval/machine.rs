@@ -1045,7 +1045,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         };
         Action::Value(Value::new_struct(
             self.interp.world().range,
-            vec![Value::Int(start), Value::Int(end), Value::Bool(inclusive)],
+            [Value::Int(start), Value::Int(end), Value::Bool(inclusive)],
         ))
     }
 
@@ -1065,7 +1065,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     }
 
     fn resume_converted(&mut self, site: Site, value: Value) -> Action {
-        let error = Value::new_enum(self.interp.world().result, 1, vec![value]);
+        let error = Value::new_enum(self.interp.world().result, 1, [value]);
         self.start_abandon(site, Signal::Return(error))
     }
 

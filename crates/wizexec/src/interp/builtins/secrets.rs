@@ -74,7 +74,7 @@ impl dyn Host + '_ {
                 }
                 Err(error) => plain(self.err_value(Value::new_struct(
                     self.world().utf8_error,
-                    vec![Value::Int(error.valid_up_to() as i64)],
+                    [Value::Int(error.valid_up_to() as i64)],
                 ))),
             },
             C::SecretExposeBytes => plain(Value::Bytes(WzBytes::new(contents(&args[0]).to_vec()))),

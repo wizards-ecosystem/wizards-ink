@@ -549,7 +549,7 @@ pub fn take_iter_element(value: &mut Value, at: usize) -> Value {
         Value::List(items) => items.take(at),
         Value::Map(map) => {
             let (key, value) = map.make_mut().take_value_at(at);
-            Value::new_tuple(vec![key.to_value(), value])
+            Value::new_tuple([key.to_value(), value])
         }
         Value::Deque(items) => std::mem::replace(&mut items.make_mut()[at], Value::unit()),
         Value::Set(_) | Value::Bytes(_) => iter_element(value, at),
@@ -562,7 +562,7 @@ pub fn iter_element(value: &Value, at: usize) -> Value {
         Value::List(items) => items.get(at).expect("an iterated position").into_owned(),
         Value::Map(map) => {
             let (key, value) = map.entry_at(at);
-            Value::new_tuple(vec![key.to_value(), value.clone()])
+            Value::new_tuple([key.to_value(), value.clone()])
         }
         Value::Set(set) => set.element_at(at).to_value(),
         Value::Deque(items) => items[at].clone(),

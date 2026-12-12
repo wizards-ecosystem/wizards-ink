@@ -203,10 +203,6 @@ pub(super) fn text(value: &Value) -> &str {
     text.as_ref()
 }
 
-pub(super) fn structure(id: StructId, fields: Vec<Value>) -> Value {
-    Value::new_struct(id, fields)
-}
-
 fn rights_text(rights: i64) -> String {
     match (rights & READ != 0, rights & WRITE != 0) {
         (true, true) => "fs.read, fs.write",
@@ -407,7 +403,7 @@ impl dyn Host + '_ {
             }
             C::TimeClock => {
                 self.narrowed_from_root("time.Clock", "time", None, "time.clock");
-                plain(structure(CLOCK, Vec::new()))
+                plain(Value::new_struct(CLOCK, []))
             }
             C::TimeNow => {
                 self.driver().through("time.Clock");
@@ -423,7 +419,7 @@ impl dyn Host + '_ {
             }
             C::RandomSource => {
                 self.narrowed_from_root("random.Source", "random", None, "random.source");
-                plain(structure(SOURCE, Vec::new()))
+                plain(Value::new_struct(SOURCE, []))
             }
             C::RandomInt => {
                 self.driver().through("random.Source");
@@ -444,7 +440,7 @@ impl dyn Host + '_ {
             | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
             C::IoConsole => {
                 self.narrowed_from_root("io.Console", "io", None, "io.console");
-                plain(structure(CONSOLE, Vec::new()))
+                plain(Value::new_struct(CONSOLE, []))
             }
             C::IoPrint => {
                 self.driver().through("io.Console");
@@ -508,7 +504,7 @@ impl dyn Host + '_ {
             | C::SocketRelease => self.net_builtin(op, args, module, span),
             C::Delegate => {
                 self.language_checked(EventKind::Delegated, &args[0], "delegate");
-                plain(structure(DELEGATED, vec![args.swap_remove(0)]))
+                plain(Value::new_struct(DELEGATED, [args.swap_remove(0)]))
             }
             C::Receive => {
                 let received = field(&args[0], 0).clone();
@@ -537,9 +533,9 @@ impl dyn Host + '_ {
                 chain.push(Value::Int(id));
                 let mut kept = fields.iter().cloned().collect::<Vec<_>>();
                 kept[2] = Value::List(WzList::new(chain));
-                let narrowed = structure(kind, kept);
-                let revoker = structure(REVOKER, vec![Value::Int(id)]);
-                plain(Value::new_tuple(vec![narrowed, revoker]))
+                let narrowed = Value::new_struct(kind, kept);
+                let revoker = Value::new_struct(REVOKER, [Value::Int(id)]);
+                plain(Value::new_tuple([narrowed, revoker]))
             }
             C::TestRoot => plain(self.root()),
             C::Revoke => {
@@ -583,16 +579,16 @@ impl dyn Host + '_ {
             enforcer: denial.enforcer,
             boundary: None,
         });
-        let denial = structure(
+        let denial = Value::new_struct(
             DENIAL,
-            vec![
+            [
                 Value::str(denial.operation),
                 Value::str(denial.required),
                 Value::str(denial.granted),
                 Self::enforcer(denial.enforcer),
             ],
         );
-        self.err_value(Value::new_enum(error, variant, vec![denial]))
+        self.err_value(Value::new_enum(error, variant, [denial]))
     }
 
     fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
@@ -741,9 +737,9 @@ impl dyn Host + '_ {
                     boundary: None,
                 });
                 let released = Rc::clone(&self.capability_state().released);
-                self.ok_value(structure(
+                self.ok_value(Value::new_struct(
                     DIR,
-                    vec![
+                    [
                         Value::Lease(Rc::new(Lease::new(handle, released))),
                         Value::Int(rights),
                         chain,
@@ -884,9 +880,9 @@ impl dyn Host + '_ {
                 names.into_iter().map(Value::str).collect(),
             ))),
             (C::Exists, _) => self.ok_value(Value::Bool(true)),
-            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(structure(
+            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(Value::new_struct(
                 METADATA,
-                vec![
+                [
                     Value::new_enum(FS_KIND, found.kind.variant(), []),
                     Value::Int(found.size as i64),
                     Value::Int(found.modified_ms),
@@ -902,9 +898,9 @@ impl dyn Host + '_ {
                 } else {
                     WRITE
                 };
-                self.ok_value(structure(
+                self.ok_value(Value::new_struct(
                     FILE,
-                    vec![
+                    [
                         Value::Int(handle as i64),
                         Value::Int(rights),
                         field(held, 2).clone(),
@@ -966,9 +962,9 @@ impl dyn Host + '_ {
             .flat_map(|list| list.split(',').map(Value::str))
             .collect();
         let restricted = !granted || !names.is_empty();
-        structure(
+        Value::new_struct(
             VARS,
-            vec![Value::List(WzList::new(names)), Value::Bool(restricted)],
+            [Value::List(WzList::new(names)), Value::Bool(restricted)],
         )
     }
 
@@ -980,9 +976,9 @@ impl dyn Host + '_ {
             .filter(|name| visible(vars, text(name)))
             .cloned()
             .collect();
-        structure(
+        Value::new_struct(
             VARS,
-            vec![Value::List(WzList::new(kept)), Value::Bool(true)],
+            [Value::List(WzList::new(kept)), Value::Bool(true)],
         )
     }
 }

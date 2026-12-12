@@ -305,7 +305,7 @@ impl Vm<'_> {
     }
 
     fn some(&self, value: Value) -> Value {
-        Value::new_enum(self.program.world.option, 0, vec![value])
+        Value::new_enum(self.program.world.option, 0, [value])
     }
 }
 

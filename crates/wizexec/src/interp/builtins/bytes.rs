@@ -135,7 +135,7 @@ impl dyn Host + '_ {
             Ok(text) => self.ok_value(Value::str(text)),
             Err(error) => {
                 let offset = Value::Int(error.valid_up_to() as i64);
-                self.err_value(Value::new_struct(self.world().utf8_error, vec![offset]))
+                self.err_value(Value::new_struct(self.world().utf8_error, [offset]))
             }
         }
     }

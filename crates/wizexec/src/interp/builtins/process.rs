@@ -11,7 +11,7 @@ use wizir::ids::{ModuleId, StructId};
 use wizir::prelude::{CHILD, IDENTITY, LIVENESS, PIPE, PROCESS_ERROR, RUNNER, STATUS};
 use wizir::span::Span;
 
-use super::capabilities::{Denial, field, int, items, root_bounds, root_grants, structure, text};
+use super::capabilities::{Denial, field, int, items, root_bounds, root_grants, text};
 use super::{BuiltinArgs, BuiltinFailure, BuiltinSuccess, Host, Outcome, RawOutcome};
 
 const DENIED: u32 = 4;
@@ -67,11 +67,11 @@ fn status(exit: ExitStatus) -> Value {
         ExitStatus::Exited(code) => (0, code),
         ExitStatus::Signaled(signal) => (1, signal),
     };
-    Value::new_enum(STATUS, variant, vec![Value::Int(code)])
+    Value::new_enum(STATUS, variant, [Value::Int(code)])
 }
 
 fn pipe(handle: i64) -> Value {
-    structure(PIPE, vec![Value::Int(handle)])
+    Value::new_struct(PIPE, [Value::Int(handle)])
 }
 
 impl dyn Host + '_ {
@@ -85,7 +85,7 @@ impl dyn Host + '_ {
         self.err_value(Value::new_enum(
             PROCESS_ERROR,
             variant,
-            vec![Value::str(detail)],
+            [Value::str(detail)],
         ))
     }
 
@@ -128,7 +128,7 @@ impl dyn Host + '_ {
                 }
                 let mut kept = fields.iter().cloned().collect::<Vec<_>>();
                 kept[at] = Value::Int(0);
-                let child = structure(id, kept);
+                let child = Value::new_struct(id, kept);
                 args.swap_remove(0);
                 Ok((self.some_value(pipe(handle)), Some(child)))
             }
@@ -138,9 +138,9 @@ impl dyn Host + '_ {
                     Ok(ProcReply::Identity(id)) => {
                         self.capability_state()
                             .named(child, id.pid, id.start, id.token.clone());
-                        plain(structure(
+                        plain(Value::new_struct(
                             IDENTITY,
-                            vec![
+                            [
                                 Value::Int(id.pid),
                                 Value::Int(id.start),
                                 Value::str(id.token),
@@ -247,9 +247,9 @@ impl dyn Host + '_ {
         let exes: Vec<Value> = root_bounds(&args[0], "process").map(Value::str).collect();
         let restricted = !granted || !exes.is_empty();
         let identity = self.capability_state().mint_runner();
-        structure(
+        Value::new_struct(
             RUNNER,
-            vec![
+            [
                 Value::List(WzList::new(exes)),
                 Value::Bool(restricted),
                 Value::Int(identity),
@@ -315,9 +315,9 @@ impl dyn Host + '_ {
                     .spawned(spawned.child, int(field(runner, 2)));
                 let handle =
                     |found: Option<u64>| Value::Int(found.map_or(0, |handle| handle as i64));
-                self.ok_value(structure(
+                self.ok_value(Value::new_struct(
                     CHILD,
-                    vec![
+                    [
                         Value::Int(spawned.child as i64),
                         handle(spawned.stdin),
                         handle(spawned.stdout),

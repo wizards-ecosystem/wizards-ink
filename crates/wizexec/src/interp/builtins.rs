@@ -579,7 +579,7 @@ impl dyn Host + '_ {
                 let found = map
                     .iter()
                     .next()
-                    .map(|(key, value)| Value::new_tuple(vec![key.to_value(), value.clone()]));
+                    .map(|(key, value)| Value::new_tuple([key.to_value(), value.clone()]));
                 plain(self.option_value(found))
             }
             B::SetAdd => {
@@ -973,7 +973,7 @@ impl dyn Host + '_ {
             Ok(line) => self.ok_value(self.some_value(Value::str(line))),
             Err(error) => {
                 let at = Value::Int(error.utf8_error().valid_up_to() as i64);
-                self.err_value(Value::new_struct(self.world().utf8_error, vec![at]))
+                self.err_value(Value::new_struct(self.world().utf8_error, [at]))
             }
         };
         Ok((answer, None))
@@ -1173,15 +1173,15 @@ impl dyn Host + '_ {
     }
 
     fn ok_value(&self, value: Value) -> Value {
-        Value::new_enum(self.world().result, 0, vec![value])
+        Value::new_enum(self.world().result, 0, [value])
     }
 
     fn err_value(&self, error: Value) -> Value {
-        Value::new_enum(self.world().result, 1, vec![error])
+        Value::new_enum(self.world().result, 1, [error])
     }
 
     fn parse_error(&self, text: &str) -> Value {
-        Value::new_enum(self.world().parse_error, 0, vec![Value::str(text)])
+        Value::new_enum(self.world().parse_error, 0, [Value::str(text)])
     }
 
     fn fs_error(&self, error: &std::io::Error, path: &str) -> Value {
@@ -1191,7 +1191,7 @@ impl dyn Host + '_ {
             std::io::ErrorKind::Unsupported => (4, path.to_string()),
             _ => (2, format!("{path}: {error}")),
         };
-        Value::new_enum(self.world().fs_error, variant, vec![Value::str(detail)])
+        Value::new_enum(self.world().fs_error, variant, [Value::str(detail)])
     }
 
     fn random_int(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1225,7 +1225,7 @@ impl dyn Host + '_ {
     }
 
     fn some_value(&self, inner: Value) -> Value {
-        Value::new_enum(self.world().option, 0, vec![inner])
+        Value::new_enum(self.world().option, 0, [inner])
     }
 
     fn exit(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
