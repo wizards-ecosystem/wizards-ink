@@ -134,7 +134,10 @@ pub(super) fn run(
             "plugin-failed",
             &step.name,
             None,
-            format_args!("the plugin of step `{}` does not compile: {error}", step.name),
+            format_args!(
+                "the plugin of step `{}` does not compile: {error}",
+                step.name
+            ),
         )
     })?;
     let launch = Launch::derive(&program, &allowance).map_err(|refusal| {

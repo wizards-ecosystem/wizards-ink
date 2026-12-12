@@ -71,7 +71,9 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
             vec!["io".to_string(), "io".to_string()],
         ] {
             let allowance = Allowance::parse(&flags, false).unwrap();
-            let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
+            let launch = Launch::authorize(&checked, &modules, &allowance)
+                .unwrap()
+                .unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
             for vm in [false, true] {
                 let result = execute(&checked, &modules, &launch, vm);
@@ -258,8 +260,7 @@ fn a_close_written_into_any_struct_is_required_by_the_launch() {
     let body = program.fns[shout].0 as usize;
     program.bodies[body].retires_argument = true;
     let caps = program.world.caps.0 as usize;
-    program.world.structs[caps].close =
-        Some(wizir::ids::Close::Fn(wizir::ids::FnId(shout as u32)));
+    program.world.structs[caps].close = Some(wizir::ids::Close::Fn(wizir::ids::FnId(shout as u32)));
     let edited = wizir::image::decode(&wizir::image::encode(&program).unwrap())
         .expect("the verifier admits a close of the root's struct");
     let refused = Launch::derive(&edited, &deny_all).unwrap_err();
@@ -284,7 +285,9 @@ fn capabilities_cannot_cross_a_data_channel() {
     );
     let (modules, checked) = clean(PURE);
     let denied = Allowance::parse(&[], true).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &denied).unwrap().unwrap();
+    let launch = Launch::authorize(&checked, &modules, &denied)
+        .unwrap()
+        .unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
         execute(&checked, &modules, &launch, true),
@@ -350,7 +353,9 @@ fn cleanup_runs_once_on_success_and_panic() {
             })
         );
         let allowance = Allowance::parse(&["io".to_string()], false).unwrap();
-        let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
+        let launch = Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .unwrap();
         let walked = execute(&checked, &modules, &launch, false);
         let compiled = execute(&checked, &modules, &launch, true);
         assert_eq!(walked, compiled);
@@ -509,7 +514,9 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
     let (modules, checked) = clean(SCOPED);
     let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
     let allowance = Allowance::parse(&flags, false).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
+    let launch = Launch::authorize(&checked, &modules, &allowance)
+        .unwrap()
+        .unwrap();
     for vm in [false, true] {
         let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
         assert_eq!(run.failure, "");
@@ -704,7 +711,9 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
     ] {
         let (modules, checked) = clean(ambient);
         let allowance = Allowance::parse(&flags, false).unwrap();
-        let refused = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap_err();
+        let refused = Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .unwrap_err();
         assert!(refused.withheld.effects.is_empty(), "{ambient}");
         assert_eq!(
             refused.withheld.ambient,
@@ -719,7 +728,11 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
         "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
     ));
     let allowance = Allowance::parse(&flags, false).unwrap();
-    assert!(Launch::authorize(&checked, &modules, &allowance).unwrap().is_ok());
+    assert!(
+        Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .is_ok()
+    );
 }
 
 #[test]

@@ -44,7 +44,9 @@ fn launch(checked: &Checked, modules: &[ModuleData], flags: &[String]) -> Launch
         return Launch::unflagged(checked, &units).unwrap();
     }
     let allowance = Allowance::parse(flags, false).unwrap();
-    Launch::authorize(checked, modules, &allowance).unwrap().unwrap()
+    Launch::authorize(checked, modules, &allowance)
+        .unwrap()
+        .unwrap()
 }
 
 #[derive(Clone, Default)]
