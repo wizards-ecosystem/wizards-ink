@@ -15,6 +15,30 @@ closed block: the inner binding, the newest
 closed block: second
 closed block: first
 failed: refused
+closed argument: the older binding, moved in, the newest
+closed argument: the newer binding
+failed: refused
+closed guarded: the scrutinee, moved in, the newest
+closed guarded: the arm's binding
+failed: refused
+closed receiver: the older binding, moved in, the newest
+closed receiver: the newer binding
+failed: refused
+closed field: the older binding, moved in, the newest
+closed field: the newer binding
+failed: refused
+closed tuple: the older binding, moved in, the newest
+closed tuple: the newer binding
+failed: refused
+closed variant: the older binding, moved in, the newest
+closed variant: the newer binding
+failed: refused
+closed element: the older binding, moved in, the newest
+closed element: the newer binding
+failed: refused
+closed return: the older binding, moved in, the newest
+closed return: the newer binding
+failed: refused
 closed return: second
 closed return: first
 closed return: the binding, the oldest

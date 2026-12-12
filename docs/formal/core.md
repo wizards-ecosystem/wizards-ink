@@ -1362,7 +1362,9 @@ the enclosing loop frame.
 caller-owned place live; an evaluated `owned_read` argument or default acquires a caller
 temporary owner outside the callee frame. Failure during any later argument retires those
 temporaries and previously acquired by-value argument owners in reverse acquisition
-order. Read loans themselves have no cleanup owner. After callee, value arguments and
+order. A by-value argument's owner is acquired when the argument is evaluated, also when it
+moves an older binding's value, so it retires before every owner older than the call. Read
+loans themselves have no cleanup owner. After callee, value arguments and
 defaults are values and place indices are fixed:
 
 1. check every inout place left-to-right; then, left-to-right, take each place whose type is
