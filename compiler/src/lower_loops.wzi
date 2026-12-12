@@ -6,7 +6,6 @@
 
 import lower
 import lower.Lowering
-import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
@@ -79,108 +78,73 @@ let flag_at = 2
 let inclusive_at = 3
 
 /// Lowers `if`, a loop statement, a `break` or a `continue`.
-pub fn control(l: inout Lowering, step: Step) {
-    match view.kind(l.s, step.node) {
-        IfExpr => if_expression(&l, step)
-        WhileStmt => while_loop(&l, step)
-        LoopStmt => infinite_loop(&l, step)
-        ForStmt => for_loop(&l, step)
-        BreakStmt => leave_loop(&l, step, true)
-        ContinueStmt => leave_loop(&l, step, false)
-        kind => lower.not_yet(&l, "{kind}")
+pub fn control(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    match view.kind(l.s, node) {
+        IfExpr => if_expression(&l, node, want)
+        WhileStmt => while_loop(&l, node, want)
+        LoopStmt => infinite_loop(&l, node, want)
+        ForStmt => for_loop(&l, node, want)
+        BreakStmt => leave_loop(&l, node, want, true)
+        ContinueStmt => leave_loop(&l, node, want, false)
+        kind => lower.stop(&l, "{kind}")
     }
 }
 
 /// `if`: its test, then each arm into the one destination; a missing `else` writes `()` when the
 /// value is wanted. An `if let` holds what its pattern binds in a scope that ends with the arm.
-fn if_expression(l: inout Lowering, step: Step) {
+fn if_expression(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let condition =
-        lower.first_child(l, step.node)
-            ?? return lower.not_yet(&l, "an `if` without a test")
+        lower.first_child(l, node) ?? return lower.stop(&l, "an `if` without a test")
     let then =
         lower.next_sibling(l, condition)
-            ?? return lower.not_yet(&l, "an `if` without a block")
+            ?? return lower.stop(&l, "an `if` without a block")
     let binds = view.kind(l.s, condition) == LetCondition
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let dst = destination(&l, step.want)
-        if binds {
-            lower_cleanup.open(&l, step.node)
-        }
-        lower.save(&l, dst)
-        lower.save(&l, l.b.mark())
-        lower.resume(&l, step, 1)
-        let first = tested(&l, condition) ?? return
-        return lower.schedule(&l, first, Anywhere)
+    let at = lower.span(l, node)
+    let dst = lower.arms(&l, want)
+    if binds {
+        lower_cleanup.open(&l, node)
     }
-    if step.phase == 1 {
-        let found = lower.read(l, lower.value(&l))
-        let mark = lower.restore(&l)
-        let dst = lower.restore(&l)
-        let skip = l.b.label()
-        branch_unless(&l, condition, found, skip, at)
-        l.b.free_to(mark)
-        lower.save(&l, dst)
-        lower.save(&l, skip.index)
-        lower.resume(&l, step, 2)
-        return lower.schedule(&l, then, into(dst))
+    let mark = l.b.mark()
+    let found = tested(&l, condition) ?? return None
+    let skip = l.b.label()
+    branch_unless(&l, condition, found, skip, at)
+    l.b.free_to(mark)
+    let _ = lower.expr(&l, then, lower.into(dst)) ?? return None
+    if binds {
+        lower_cleanup.close(&l, node)
     }
-    let _ = lower.value(&l)
-    if step.phase == 2 {
-        let skip = Label(index: lower.restore(&l))
-        let dst = lower.restore(&l)
-        if binds {
-            lower_cleanup.close(&l, step.node)
-        }
-        let otherwise = lower.next_sibling(l, then)
-        if otherwise.is_none() && dst < 0 {
-            l.b.bind(skip)
-            return lower.answer(&l, Unwanted)
-        }
-        let end = l.b.label()
-        if l.b.reachable() {
-            let _ = l.b.jump(end, at)
-        }
+    let otherwise = lower.next_sibling(l, then)
+    if otherwise.is_none() && dst.is_none() {
         l.b.bind(skip)
-        match otherwise {
-            Some(other) => {
-                lower.save(&l, dst)
-                lower.save(&l, end.index)
-                lower.resume(&l, step, 3)
-                lower.schedule(&l, other, into(dst))
-            }
-            None => {
-                let _ = l.b.nullary("Unit", Register(index: dst), at)
-                l.b.bind(end)
-                lower.deliver(&l, step.want, Register(index: dst))
-            }
-        }
-        return
+        return Some(Unwanted)
     }
-    l.b.bind(Label(index: lower.restore(&l)))
-    let dst = lower.restore(&l)
-    if dst < 0 {
-        lower.answer(&l, Unwanted)
+    let end = l.b.label()
+    if l.b.reachable() {
+        let _ = l.b.jump(end, at)
+    }
+    l.b.bind(skip)
+    if let Some(other) = otherwise {
+        let _ = lower.expr(&l, other, lower.into(dst)) ?? return None
+    } else if let Some(reg) = dst {
+        let _ = l.b.nullary("Unit", reg, at)
+    }
+    l.b.bind(end)
+    lower.joined(dst)
+}
+
+/// The register an `if` or a `while` tests: its `Bool` test's value, or a `let` test's scrutinee's.
+fn tested(l: inout Lowering, condition: NodeId) -> Register? {
+    let first = if view.kind(l.s, condition) != LetCondition {
+        condition
     } else {
-        lower.deliver(&l, step.want, Register(index: dst))
+        lower_patterns.scrutinee(l, condition)
+            ?? return lower.stop(&l, "a `let` condition")
     }
+    let found = lower.expr(&l, first, Anywhere) ?? return None
+    Some(lower.read(l, found))
 }
 
-/// What an `if` or a `while` evaluates first: its `Bool` test, or a `let` test's scrutinee.
-fn tested(l: inout Lowering, condition: NodeId) -> NodeId? {
-    if view.kind(l.s, condition) != LetCondition {
-        return Some(condition)
-    }
-    match lower_patterns.scrutinee(l, condition) {
-        Some(value) => Some(value)
-        None => {
-            lower.not_yet(&l, "a `let` condition")
-            None
-        }
-    }
-}
-
-/// Branches to `fail` unless `condition` holds, given what `tested` named in `found`.
+/// Branches to `fail` unless `condition` holds, given what `tested` read in `found`.
 fn branch_unless(
     l: inout Lowering,
     condition: NodeId,
@@ -195,102 +159,62 @@ fn branch_unless(
     }
 }
 
-/// The register every arm writes, or -1 when only the arms' effects are wanted.
-fn destination(l: inout Lowering, want: Want) -> Int {
-    match want {
-        ForEffect => -1
-        _ => lower.target(&l, want).index
-    }
-}
-
-fn into(dst: Int) -> Want {
-    if dst < 0 { ForEffect } else { Into(Register(index: dst)) }
-}
-
 /// `while`: the test at the top, the body, then the pass's `BackEdge`. A `while let` holds what
 /// its pattern binds for the pass, in a scope `break` and `continue` leave.
-fn while_loop(l: inout Lowering, step: Step) {
+fn while_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let condition =
-        lower.first_child(l, step.node)
-            ?? return lower.not_yet(&l, "a `while` without a test")
+        lower.first_child(l, node) ?? return lower.stop(&l, "a `while` without a test")
     let body =
         lower.next_sibling(l, condition)
-            ?? return lower.not_yet(&l, "a `while` without a block")
+            ?? return lower.stop(&l, "a `while` without a block")
     let binds = view.kind(l.s, condition) == LetCondition
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let top = l.b.label()
-        l.b.bind(top)
-        if binds {
-            lower_cleanup.open(&l, step.node)
-        }
-        lower.save(&l, top.index)
-        lower.save(&l, l.b.mark())
-        lower.resume(&l, step, 1)
-        let first = tested(&l, condition) ?? return
-        return lower.schedule(&l, first, Anywhere)
-    }
-    if step.phase == 1 {
-        let found = lower.read(l, lower.value(&l))
-        let base = lower.restore(&l)
-        let top = Label(index: lower.restore(&l))
-        let exit = l.b.label()
-        branch_unless(&l, condition, found, exit, at)
-        l.b.free_to(base)
-        let depth = if binds { l.scopes.len() - 1 } else { l.scopes.len() }
-        let next = l.b.label()
-        return begin(&l, step, body, Loop(depth, top, next, exit, latch: Again, base))
-    }
-    let found = finish(&l)
+    let at = lower.span(l, node)
+    let top = l.b.label()
+    l.b.bind(top)
     if binds {
-        lower_cleanup.close(&l, step.node)
+        lower_cleanup.open(&l, node)
     }
-    pass(&l, found, at)
-    l.b.bind(found.exit)
-    l.b.free_to(found.base)
-    statement(&l, step, at)
+    let base = l.b.mark()
+    let found = tested(&l, condition) ?? return None
+    let exit = l.b.label()
+    branch_unless(&l, condition, found, exit, at)
+    l.b.free_to(base)
+    let depth = if binds { l.scopes.len() - 1 } else { l.scopes.len() }
+    let next = l.b.label()
+    let walked =
+        passes(&l, body, Loop(depth, top, next, exit, latch: Again, base)) ?? return None
+    if binds {
+        lower_cleanup.close(&l, node)
+    }
+    pass(&l, walked, at)
+    l.b.bind(walked.exit)
+    l.b.free_to(walked.base)
+    statement(&l, want, at)
 }
 
 /// `loop`: the body, then the pass's `BackEdge`; it ends only by `break`, `return` or a failure.
-fn infinite_loop(l: inout Lowering, step: Step) {
+fn infinite_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let body =
-        lower.first_child(l, step.node)
-            ?? return lower.not_yet(&l, "a `loop` without a block")
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let top = l.b.label()
-        l.b.bind(top)
-        let next = l.b.label()
-        let exit = l.b.label()
-        let depth = l.scopes.len()
-        return begin(
-            &l,
-            step,
-            body,
-            Loop(depth, top, next, exit, latch: Again, base: l.b.mark()),
-        )
-    }
-    let found = finish(&l)
-    pass(&l, found, at)
-    l.b.bind(found.exit)
-    l.b.free_to(found.base)
-    statement(&l, step, at)
+        lower.first_child(l, node) ?? return lower.stop(&l, "a `loop` without a block")
+    let at = lower.span(l, node)
+    let top = l.b.label()
+    l.b.bind(top)
+    let next = l.b.label()
+    let exit = l.b.label()
+    let depth = l.scopes.len()
+    let found = Loop(depth, top, next, exit, latch: Again, base: l.b.mark())
+    let walked = passes(&l, body, found) ?? return None
+    pass(&l, walked, at)
+    l.b.bind(walked.exit)
+    l.b.free_to(walked.base)
+    statement(&l, want, at)
 }
 
-/// Opens a loop's passes and lowers its body; the loop resumes at phase 2 once the body is done.
-fn begin(l: inout Lowering, step: Step, body: NodeId, found: Loop) {
+/// A loop's body lowered with the loop open, which `break` and `continue` leave.
+fn passes(l: inout Lowering, body: NodeId, found: Loop) -> Loop? {
     l.loops.push(found)
-    lower.resume(&l, step, 2)
-    lower.schedule(&l, body, ForEffect)
-}
-
-/// The loop whose body was just lowered, closed.
-fn finish(l: inout Lowering) -> Loop {
-    let _ = lower.value(&l)
-    match l.loops.pop() {
-        Some(found) => found
-        None => panic("a loop of `{l.b.name}` ends that never began")
-    }
+    let _ = lower.expr(&l, body, ForEffect) ?? return None
+    l.loops.pop()
 }
 
 /// The end of a pass, where `continue` lands: one unit of fuel, then the next pass. A rising or
@@ -322,142 +246,124 @@ fn pass(l: inout Lowering, found: Loop, at: wirm.Span) {
 }
 
 /// A loop is a statement: its value, where one is wanted, is `()`.
-fn statement(l: inout Lowering, step: Step, at: wirm.Span) {
-    if let ForEffect = step.want {
-        return lower.answer(&l, Unwanted)
+fn statement(l: inout Lowering, want: Want, at: wirm.Span) -> Value? {
+    if let ForEffect = want {
+        return Some(Unwanted)
     }
-    let dst = lower.target(&l, step.want)
+    let dst = lower.target(&l, want)
     let _ = l.b.nullary("Unit", dst, at)
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
 /// `break` and `continue`: the scopes inside the loop cleaned, then a jump to its end or to its
 /// pass's end. Neither yields, so its own destination is left unwritten.
-fn leave_loop(l: inout Lowering, step: Step, breaks: Bool) {
-    let found = match l.loops.last() {
-        Some(found) => found
-        None => return lower.not_yet(&l, "`break` or `continue` outside a loop")
-    }
-    lower_cleanup.unwind_to(&l, found.depth, step.node)
-    let at = lower.span(l, step.node)
+fn leave_loop(l: inout Lowering, node: NodeId, want: Want, breaks: Bool) -> Value? {
+    let found =
+        l.loops.last() ?? return lower.stop(&l, "`break` or `continue` outside a loop")
+    lower_cleanup.unwind_to(&l, found.depth, node)
+    let at = lower.span(l, node)
     if l.b.reachable() {
         let _ = l.b.jump(if breaks { found.exit } else { found.next }, at)
     }
-    let dst = lower.target(&l, step.want)
-    lower.deliver(&l, step.want, dst)
+    let dst = lower.target(&l, want)
+    lower.delivered(want, dst)
 }
 
 /// `for`: what it walks evaluated into its registers or its iteration slot, the first test, then
 /// per pass the element into the binder, the body, and the pass's one unit of fuel. The loop holds
 /// its iterable in a scope that ends after its last pass, and the binder holds its element for one
 /// pass.
-fn for_loop(l: inout Lowering, step: Step) {
+fn for_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let pattern =
-        lower.first_child(l, step.node)
-            ?? return lower.not_yet(&l, "a `for` without a binder")
+        lower.first_child(l, node) ?? return lower.stop(&l, "a `for` without a binder")
     let iterable =
         lower.next_sibling(l, pattern)
-            ?? return lower.not_yet(&l, "a `for` without an iterable")
+            ?? return lower.stop(&l, "a `for` without an iterable")
     let body =
         lower.next_sibling(l, iterable)
-            ?? return lower.not_yet(&l, "a `for` without a block")
+            ?? return lower.stop(&l, "a `for` without a block")
     let iterable_type =
-        lower.type_of(l, iterable) ?? return lower.not_yet(&l, "an untyped iterable")
+        lower.type_of(l, iterable) ?? return lower.stop(&l, "an untyped iterable")
+    let at = lower.span(l, node)
     if types.kind(l.world.types, lower.closed(&l, iterable_type)) == Never {
-        if step.phase == 0 {
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, iterable, ForEffect)
-        } else {
-            let _ = lower.value(&l)
-            statement(&l, step, lower.span(l, step.node))
-        }
-        return
+        let _ = lower.expr(&l, iterable, ForEffect) ?? return None
+        return statement(&l, want, at)
     }
-    if step.phase < 2 {
-        let walk =
-            walk_of(&l, iterable)
-                ?? return lower.not_yet(&l, "a `for` over a value it cannot walk")
-        if step.phase == 0 {
-            return enter_for(&l, step, pattern, iterable, walk)
-        }
-        return head_for(&l, step, pattern, body, walk)
-    }
-    let found = finish(&l)
-    let iterable_slot = lower.restore(&l)
-    let at = lower.span(l, step.node)
-    lower_cleanup.close(&l, pattern)
-    pass(&l, found, at)
-    l.b.bind(found.exit)
-    let held =
-        l.scopes.last().map(fn(leaving) { leaving.bound.contains(iterable_slot) })
-            ?? false
-    lower_cleanup.close(&l, step.node)
-    if iterable_slot >= 0 && !held {
-        let _ = l.b.release(Register(index: iterable_slot), at)
-    }
-    l.b.free_to(found.base)
-    statement(&l, step, at)
-}
-
-/// Takes the loop's registers and evaluates what it walks: a written range's bounds straight into
-/// the index and the limit, anything else into the iteration slot.
-fn enter_for(
-    l: inout Lowering,
-    step: Step,
-    pattern: NodeId,
-    iterable: NodeId,
-    walk: Walk,
-) {
+    let walk =
+        walk_of(&l, iterable)
+            ?? return lower.stop(&l, "a `for` over a value it cannot walk")
     let base = l.b.mark()
     let _ = l.b.window(registers(walk))
+    let (slot, evaluated) = walked(&l, node, iterable, walk, base) ?? return None
+    let found = head_for(&l, node, pattern, walk, base, slot, evaluated) ?? return None
+    let done = passes(&l, body, found) ?? return None
+    lower_cleanup.close(&l, pattern)
+    pass(&l, done, at)
+    l.b.bind(done.exit)
+    let held = l.scopes.last().map(fn(leaving) { leaving.bound.contains(slot) }) ?? false
+    lower_cleanup.close(&l, node)
+    if slot >= 0 && !held {
+        let _ = l.b.release(Register(index: slot), at)
+    }
+    l.b.free_to(done.base)
+    statement(&l, want, at)
+}
+
+/// Evaluates what a `for` walks: a written range's bounds straight into the index and the limit,
+/// anything else into the iteration slot; that slot (-1 for none) and the iterable's value.
+fn walked(
+    l: inout Lowering,
+    node: NodeId,
+    iterable: NodeId,
+    walk: Walk,
+    base: Int,
+) -> (Int, Value)? {
     let index = Register(index: base + index_at)
     let limit = Register(index: base + limit_at)
-    lower.save(&l, base)
     match walk {
         Literal(start, end, _) => {
-            lower.save(&l, -1)
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, end, Into(limit))
-            lower.schedule(&l, start, Into(index))
+            let _ = lower.expr(&l, start, Into(index)) ?? return None
+            let found = lower.expr(&l, end, Into(limit)) ?? return None
+            Some((-1, found))
         }
         Descent(start, end, _) => {
-            lower.save(&l, -1)
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, end, Into(index))
-            lower.schedule(&l, start, Into(limit))
+            let _ = lower.expr(&l, start, Into(limit)) ?? return None
+            let found = lower.expr(&l, end, Into(index)) ?? return None
+            Some((-1, found))
         }
         _ => {
-            let slot = match typed.row(l.typed, step.node) {
+            let slot = match typed.row(l.typed, node) {
                 Some(row) => l.typed.iterations[row]
                 None => None
             }
             let held =
                 slot
-                    ?? return lower.not_yet(
+                    ?? return lower.stop(
                         &l,
                         "a `for` whose iteration slot `typed.iterations` does not hold",
                     )
-            lower.save(&l, held)
-            lower.resume(&l, step, 1)
             let dst = if let ArenaEntries(_) = walk {
                 l.b.temp()
             } else {
                 Register(index: held)
             }
-            lower.schedule(&l, iterable, Into(dst))
+            let found = lower.expr(&l, iterable, Into(dst)) ?? return None
+            Some((held, found))
         }
     }
 }
 
-/// The loop's first test, its top, and the binder's element; then its body.
-fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: Walk) {
-    let evaluated = lower.value(&l)
-    if let Literal(_, _, _) | Descent(_, _, _) = walk {
-        let _ = lower.value(&l)
-    }
-    let slot = lower.restore(&l)
-    let base = lower.restore(&l)
-    let at = lower.span(l, step.node)
+/// The loop's first test, its top, and the binder's element: the loop its body runs in.
+fn head_for(
+    l: inout Lowering,
+    node: NodeId,
+    pattern: NodeId,
+    walk: Walk,
+    base: Int,
+    slot: Int,
+    evaluated: Value,
+) -> Loop? {
+    let at = lower.span(l, node)
     let index = Register(index: base + index_at)
     let limit = Register(index: base + limit_at)
     let flag = Register(index: base + flag_at)
@@ -465,7 +371,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     let source = Register(index: slot)
     if let ArenaEntries(args) = walk {
         let domain = lower.read(l, evaluated)
-        let domains = l.domains ?? return lower.not_yet(&l, "an arena without entries")
+        let domains = l.domains ?? return lower.stop(&l, "an arena without entries")
         let function = lower.function_id(&l, domains.entries, args)
         let pc = l
             .b
@@ -480,7 +386,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
         lower.writes(&l, pc, l.typed.slots[slot])
         l.b.free_to(domain.index)
     }
-    lower_cleanup.open(&l, step.node)
+    lower_cleanup.open(&l, node)
     if slot >= 0 {
         lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
     }
@@ -555,8 +461,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     }
     if binder.is_some() || !ignored || mode == Moved {
         let mark = l.b.mark()
-        let ty =
-            lower.type_of(l, pattern) ?? return lower.not_yet(&l, "an untyped binder")
+        let ty = lower.type_of(l, pattern) ?? return lower.stop(&l, "an untyped binder")
         let into = match binder {
             Some(slot) if !lower.is_cell(l, slot) => Register(index: slot)
             _ => l.b.temp()
@@ -578,16 +483,14 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             }
             None => {
                 if !ignored && !lower_patterns.bind(&l, pattern, into) {
-                    return
+                    return None
                 }
                 lower_cleanup.discard(&l, into, ty, pattern)
             }
         }
         l.b.free_to(mark)
     }
-    let next = l.b.label()
-    lower.save(&l, slot)
-    begin(&l, step, body, Loop(depth, top, next, exit, latch, base))
+    Some(Loop(depth, top, next: l.b.label(), exit, latch, base))
 }
 
 /// What a `for` walks, from the iterable as written and its type.

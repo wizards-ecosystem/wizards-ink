@@ -679,7 +679,7 @@ fn run(l: inout Lowering, depth: Int) {
             MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
                 lower_patterns.pattern(&l, next)
             IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
-                lower_loops.control(&l, next)
+                answered(&l, lower_loops.control(&l, next.node, next.want))
             ScopeExpr | SpawnExpr | SuperviseExpr => lower_tasks.task(&l, next)
             _ => lower_exprs.expression(&l, next)
         }
@@ -730,6 +730,12 @@ pub fn next_sibling(l: Lowering, node: NodeId) -> NodeId? {
 
 pub fn answer(l: inout Lowering, found: Value) {
     l.values.push(found)
+}
+
+fn answered(l: inout Lowering, found: Value?) {
+    if let Some(value) = found {
+        answer(&l, value)
+    }
 }
 
 /// The value the last node lowered left.
