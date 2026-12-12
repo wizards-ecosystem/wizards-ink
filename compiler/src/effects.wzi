@@ -1290,10 +1290,7 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
         while let Some(member) = pending.pop() {
             queued[member] = false
             let next = summarize_function(p, summaries, member)
-            let grew =
-                next.ground != summaries[member].ground
-                    || next.forwarded != summaries[member].forwarded
-                    || next.cleanup != summaries[member].cleanup
+            let grew = next != summaries[member]
             if next.cleanup != summaries[member].cleanup {
                 if let Some(def) = holds.retired_resource(p.found, member) {
                     let signature = p.found.fns[member].signature
