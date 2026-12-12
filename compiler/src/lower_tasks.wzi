@@ -6,90 +6,84 @@
 
 import lower
 import lower.Lowering
-import lower.Step
+import lower.Value
 import lower.Want
 import lower_cleanup
 import lower_exprs
+import tree.NodeId
 import tree.NodeKind
 import view
 import wirm
 import wirm.Register
 
-pub fn task(l: inout Lowering, step: Step) {
-    match view.kind(l.s, step.node) {
-        ScopeExpr => scoped(&l, step)
-        SpawnExpr => spawned(&l, step)
-        _ => supervised(&l, step)
+pub fn task(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    match view.kind(l.s, node) {
+        ScopeExpr => scoped(&l, node, want)
+        SpawnExpr => spawned(&l, node, want)
+        _ => supervised(&l, node, want)
     }
 }
 
 /// `ScopeEnter`, the body into the scope's destination, then the body's bindings released and
 /// `ScopeExit`, which waits for its tasks.
-fn scoped(l: inout Lowering, step: Step) {
-    if step.phase == 1 {
-        return lower_cleanup.close(&l, step.node)
-    }
+fn scoped(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let body =
-        view.child(l.s, step.node, Block)
-            ?? return lower.not_yet(&l, "a `scope` without its block")
-    lower_cleanup.open_tasks(&l, step.node)
-    lower.resume(&l, step, 1)
-    lower.schedule(&l, body, step.want)
+        view.child(l.s, node, Block)
+            ?? return lower.stop(&l, "a `scope` without its block")
+    lower_cleanup.open_tasks(&l, node)
+    let found = lower.expr(&l, body, want) ?? return None
+    lower_cleanup.close(&l, node)
+    Some(found)
 }
 
 /// The thunk's closure, then `Spawn`, which takes it and writes the task.
-fn spawned(l: inout Lowering, step: Step) {
-    let dst = lower.target(&l, step.want)
+fn spawned(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let dst = lower.target(&l, want)
     let mark = l.b.mark()
     let thunk = l.b.temp()
-    if !lower_exprs.closure_value(&l, step.node, thunk) {
-        return
+    if !lower_exprs.closure_value(&l, node, thunk) {
+        return None
     }
-    let pc = l.b.spawned(dst, thunk, lower.span(l, step.node))
-    finish(&l, step, pc, dst, mark)
+    let pc = l.b.spawned(dst, thunk, lower.span(l, node))
+    finish(&l, node, want, pc, dst, mark)
 }
 
 /// The policy, when written, in the frame around, then the body's closure, then `Supervise`, which
 /// takes both and writes the body's `Result`.
-fn supervised(l: inout Lowering, step: Step) {
-    let parts = view.children(l.s, step.node)
-    if step.phase == 0 {
-        let dst = lower.target(&l, step.want)
-        lower.save(&l, dst.index)
-        lower.save(&l, l.b.mark())
-        if parts.len() == 2 {
-            let policy = l.b.temp()
-            lower.save(&l, policy.index)
-            lower.resume(&l, step, 1)
-            return lower.schedule(&l, parts[0], Into(policy))
-        }
-    }
-    let policy = if step.phase == 1 {
-        let _ = lower.value(&l)
-        Some(Register(index: lower.restore(&l)))
+fn supervised(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let parts = view.children(l.s, node)
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let policy = if parts.len() == 2 {
+        let policy = l.b.temp()
+        let _ = lower.expr(&l, parts[0], Into(policy)) ?? return None
+        Some(policy)
     } else {
         None
     }
-    let mark = lower.restore(&l)
-    let dst = Register(index: lower.restore(&l))
     let thunk = l.b.temp()
-    if !lower_exprs.closure_value(&l, step.node, thunk) {
-        return
+    if !lower_exprs.closure_value(&l, node, thunk) {
+        return None
     }
-    let pc = l.b.supervised(dst, thunk, policy, lower.span(l, step.node))
-    finish(&l, step, pc, dst, mark)
+    let pc = l.b.supervised(dst, thunk, policy, lower.span(l, node))
+    finish(&l, node, want, pc, dst, mark)
 }
 
 /// The task's or outcome's class, its operands' temporaries freed, and the value delivered or,
 /// unused, released.
-fn finish(l: inout Lowering, step: Step, pc: Int, dst: Register, mark: Int) {
-    let ty =
-        lower.type_of(l, step.node)
-            ?? return lower.not_yet(&l, "an untyped task expression")
+fn finish(
+    l: inout Lowering,
+    node: NodeId,
+    want: Want,
+    pc: Int,
+    dst: Register,
+    mark: Int,
+) -> Value? {
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped task expression")
     lower.writes(&l, pc, ty)
     l.b.free_to(mark)
-    if let ForEffect = step.want {
-        lower_cleanup.discard(&l, dst, ty, step.node)
+    if let ForEffect = want {
+        lower_cleanup.discard(&l, dst, ty, node)
     }
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
