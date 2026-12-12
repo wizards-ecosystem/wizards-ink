@@ -1,0 +1,17 @@
+// run
+
+fn main() {
+    let wide: Int128 = 18446744073709551619
+    let original: List<Int128> = [1, wide, -wide, 4]
+    let window = original[1..3]
+    var edited = original
+    edited[1..2] = window
+    assert edited == [1, wide, -wide, -wide, 4]
+
+    let joined = edited.concat(window)
+    assert joined == [1, wide, -wide, -wide, 4, wide, -wide]
+    edited[2..4] = []
+    assert edited == [1, wide, 4]
+    assert original == [1, wide, -wide, 4]
+    assert window == [wide, -wide]
+}

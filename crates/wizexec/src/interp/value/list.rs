@@ -170,6 +170,17 @@ impl Words {
         });
     }
 
+    fn splice(&mut self, range: Range<usize>, replacement: Self) {
+        match (self, replacement) {
+            (Self::W1(items), Self::W1(replacement)) => drop(items.splice(range, replacement)),
+            (Self::W2(items), Self::W2(replacement)) => drop(items.splice(range, replacement)),
+            (Self::W4(items), Self::W4(replacement)) => drop(items.splice(range, replacement)),
+            (Self::W8(items), Self::W8(replacement)) => drop(items.splice(range, replacement)),
+            (Self::W16(items), Self::W16(replacement)) => drop(items.splice(range, replacement)),
+            _ => unreachable!("one scalar kind has one width"),
+        }
+    }
+
     fn clear(&mut self) {
         each_width!(self, items => items.clear());
     }
@@ -297,35 +308,39 @@ impl Elements {
         }
     }
 
-    fn splice(&mut self, range: Range<usize>, replacement: Vec<Value>) {
+    fn splice(&mut self, range: Range<usize>, replacement: Self) {
+        let replacement = match (&mut *self, replacement) {
+            (Self::Flat(kind, words), Self::Flat(other_kind, replacement))
+                if *kind == other_kind =>
+            {
+                words.splice(range, replacement);
+                return;
+            }
+            (_, replacement) => replacement.into_values(),
+        };
         if self.len() == 0 {
             for value in replacement {
                 self.push(value);
             }
             return;
         }
-        if let Self::Flat(kind, _) = self {
-            let kind = *kind;
-            if !replacement
+        if let Self::Flat(kind, words) = self {
+            if replacement
                 .iter()
-                .all(|value| Scalar::of(value) == Some(kind))
+                .all(|value| Scalar::of(value) == Some(*kind))
             {
-                self.generalize();
+                each_width_typed!(words, items, T => {
+                    let replacement = replacement.iter().map(|value| Scalar::bits(value) as T);
+                    drop(items.splice(range, replacement));
+                });
+                return;
             }
+            self.generalize();
         }
-        match self {
-            Self::Values(values) => drop(values.splice(range, replacement)),
-            Self::Flat(_, words) => {
-                let tail = words.window(range.end..words.len());
-                each_width!(words, items => items.truncate(range.start));
-                for value in &replacement {
-                    words.push(Scalar::bits(value));
-                }
-                for at in 0..tail.len() {
-                    words.push(tail.get(at));
-                }
-            }
-        }
+        let Self::Values(values) = self else {
+            unreachable!("incompatible list storage uses general values")
+        };
+        drop(values.splice(range, replacement));
     }
 
     fn into_values(self) -> Vec<Value> {
@@ -582,7 +597,10 @@ impl WzList {
 
     pub fn replace_range(&mut self, range: Range<usize>, replacement: Self) {
         debug_assert!(range.start <= range.end && range.end <= self.len);
-        let replacement = replacement.into_vec();
+        let replacement = match replacement.into_storage().try_unwrap() {
+            Ok(elements) => elements,
+            Err(storage) => (*storage).clone(),
+        };
         self.normalize();
         let elements = self.storage.make_mut();
         elements.splice(range, replacement);
@@ -591,13 +609,7 @@ impl WzList {
 
     #[must_use]
     pub fn concat(mut self, other: Self) -> Self {
-        let other = other.into_vec();
-        self.normalize();
-        let elements = self.storage.make_mut();
-        for value in other {
-            elements.push(value);
-        }
-        self.len = elements.len();
+        self.replace_range(self.len..self.len, other);
         self
     }
 
@@ -620,9 +632,13 @@ impl WzList {
         self.start = 0;
     }
 
-    pub fn into_vec(mut self) -> Vec<Value> {
+    fn into_storage(mut self) -> Heap<Elements> {
         self.normalize();
-        match self.storage.try_unwrap() {
+        self.storage
+    }
+
+    pub fn into_vec(self) -> Vec<Value> {
+        match self.into_storage().try_unwrap() {
             Ok(elements) => elements.into_values(),
             Err(storage) => storage.copied_values(),
         }
