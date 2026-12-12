@@ -23,3 +23,15 @@ fn nickname() -> String? {
 fn initial(name: String) -> String {
     name[0] //~ ERROR no-string-index
 }
+
+fn unresolved() uses io {
+    let double = fn(x) { x + x } //~ ERROR cannot-infer
+    print(double("hello"))
+}
+
+fn inferred_from_a_hole() uses io {
+    let x = ??? //~ WARNING hole
+    let doubled = x + x //~ ERROR no-string-plus
+    let name: String = x
+    print("{name} {doubled}")
+}

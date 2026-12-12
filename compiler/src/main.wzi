@@ -669,10 +669,6 @@ fn source_issues(
         Err(why) => return Ok(Err(why))
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
-    let syntax = modules[0].outlined.shown
-    if syntax.any(fn(issue) { !issue.warning }) {
-        return Ok(Ok(syntax))
-    }
     let d = driver.declared_units(modules, program, found)
     for index in 1..modules.len() {
         for issue in driver.declaration_diagnostics(d, index) {
@@ -683,8 +679,17 @@ fn source_issues(
         }
     }
     Ok(
-        match driver.analyze(d, 1, found, 0) {
-            Ok(analysis) => Ok(analysis.issues[0])
+        match driver.analyze_partial(d, 1, found, 0) {
+            Ok(analysis) => {
+                // A parse refusal may leave a call without typing facts. Report the
+                // diagnostics recovered from it without admitting an unchecked file.
+                if let Some(what) = analysis.pending {
+                    if !modules[0].outlined.shown.any(fn(issue) { !issue.warning }) {
+                        return Ok(Err("not-yet {what}"))
+                    }
+                }
+                Ok(analysis.issues[0])
+            }
             Err(Broken(why)) => Err(why)
             Err(NotYet(what)) => Err("not-yet {what}")
         },

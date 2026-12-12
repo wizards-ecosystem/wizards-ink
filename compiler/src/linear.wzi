@@ -551,7 +551,7 @@ fn exits(w: Walk, node: NodeId) -> Bool {
         NameExpr | Block | IfExpr | MatchExpr => false
         _ => match w.body.types[row(w, node)] {
             Some(ty) => match w.found.types.kind(ty) {
-                Never => true
+                Never => !w.body.owed[row(w, node)]
                 _ => false
             }
             None => false
@@ -945,6 +945,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             let body = view.child(w.s, node, Block) ?? return
             run_loop(&w, body, None, None, false)
         }
+        ErrorTree | RejectedFunction => {}
         _ => not_yet(&w, "an unread statement")
     }
 }

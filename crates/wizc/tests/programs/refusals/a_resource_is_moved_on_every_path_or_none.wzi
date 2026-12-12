@@ -15,6 +15,16 @@ fn maybe(t: Token, done: Bool) {
     }
 }
 
+fn still_checked(t: Token) {
+    let _ = if true {
+        ??? //~ WARNING hole
+    } else {
+        ??? //~ WARNING hole
+    }
+    close(t)
+    close(t) //~ ERROR use-after-move
+}
+
 fn main() {
     maybe(Token(id: 1), true)
 }

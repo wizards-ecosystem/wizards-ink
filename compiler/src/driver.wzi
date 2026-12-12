@@ -424,8 +424,7 @@ pub fn analyze_partial(
 fn sound(d: Declaration, program: bodies.Program) -> Bool {
     for index in 0..d.units.len() {
         let checked = program.modules[index]
-        var found = d.modules[index].outlined.shown
-        found.extend(d.modules[index].outlined.outline.diagnostics)
+        var found = d.modules[index].outlined.outline.diagnostics
         found.extend(d.resolutions[index].diagnostics)
         found.extend(d.declared.diagnostics[index])
         found.extend(checked.diagnostics)
