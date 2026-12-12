@@ -1117,6 +1117,18 @@ bounds panics. The full corpus, alternate
 schedules and offline replay from a frozen seed remain separate
 requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
 
+A successful run writes `manifest.json`. To repeat the comparison on another checkout,
+copy just the manifest there and give the next run a fresh directory.
+
+```sh
+python3 scripts/verify.py bootstrap --out ../repeated --against ../wizzy-bootstrap/manifest.json
+```
+
+This checks the compiler and standard sources, toolchain pin, lockfile, target,
+runtime archive and each A, B and C output. The Rust host tool's digest is recorded
+separately. Comparing runs alone does not establish the provenance of the Rust
+archives or prove that the seed can build offline.
+
 For a size comparison, start with the instruction counts the runner prints for the
 two lowerings of the same compiler. A and B share the native backend. Differences in
 temporary registers, assignments and releases can change machine code size even when

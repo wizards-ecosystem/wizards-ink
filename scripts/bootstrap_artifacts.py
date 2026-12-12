@@ -1,0 +1,92 @@
+"""The bytes compared across independent bootstrap runs. Never use a retained binary as an input."""
+
+import hashlib
+import json
+import platform
+from pathlib import Path
+
+from toolchain import EXE, ROOT, TARGETS
+
+
+def fingerprint(path):
+    with path.open("rb") as source:
+        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
+
+
+def tree_fingerprint(root):
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError(f"expected a source directory: {root}")
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"symlink in bootstrap inputs: {path}")
+        if path.is_file():
+            relative = path.relative_to(root).as_posix().encode("utf-8")
+            digest.update(len(relative).to_bytes(8, "big"))
+            digest.update(relative)
+            with path.open("rb") as source:
+                digest.update(hashlib.file_digest(source, "sha256").digest())
+            count += 1
+        elif not path.is_dir():
+            raise ValueError(f"non-regular bootstrap input: {path}")
+    return {"files": count, "sha256": digest.hexdigest()}
+
+
+def artifacts(out):
+    """Input and output digests that must survive a rebuild in another directory."""
+    target = TARGETS[(platform.system(), platform.machine())]
+    first = out / "builds" / "first"
+    second = out / "builds" / "second"
+    substrate = out / "toolchain" / "lib" / "wizzy" / target / "libwizbin.a"
+    items = {
+        "target": target,
+        "Cargo.lock": fingerprint(ROOT / "Cargo.lock"),
+        "rust-toolchain.toml": fingerprint(ROOT / "rust-toolchain.toml"),
+        "compiler": tree_fingerprint(first / "compiler"),
+        "std": tree_fingerprint(first / "std"),
+        "libwizbin.a": fingerprint(substrate),
+        "first/A": fingerprint(first / f"A{EXE}"),
+        "second/A": fingerprint(second / f"A{EXE}"),
+        "B": fingerprint(first / f"B{EXE}"),
+        "C": fingerprint(second / f"C{EXE}"),
+        "B.wzm": fingerprint(first / "B.wzm"),
+        "C.wzm": fingerprint(second / "C.wzm"),
+    }
+    for left, right in (("first/A", "second/A"), ("B", "C"), ("B.wzm", "C.wzm")):
+        if items[left] != items[right]:
+            raise ValueError(f"retained outputs disagree: {left} and {right}")
+    for name in ("compiler", "std"):
+        if items[name] != tree_fingerprint(second / name):
+            raise ValueError(f"bootstrap source copies differ: {name}")
+    return items
+
+
+def expected(path: Path):
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(record, dict) or record.get("kind") != "wizzy-bootstrap-v1":
+        raise ValueError(f"not a Wizzy bootstrap manifest: {path}")
+    items = record.get("artifacts")
+    if not isinstance(items, dict) or not items:
+        raise ValueError(f"missing bootstrap artifacts: {path}")
+    return items
+
+
+def record(out, provenance, reference):
+    items = artifacts(out)
+    # The host tool is provenance only. Check the exact bytes it produces and
+    # the runtime archive, independently of debug paths in the Rust executable.
+    host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
+    data = {"kind": "wizzy-bootstrap-v1", "host": host, "source": provenance, "artifacts": items}
+    if reference is not None:
+        differences = sorted(
+            name for name in items.keys() | reference.keys()
+            if name not in items or name not in reference or items[name] != reference[name]
+        )
+        if differences:
+            raise ValueError("bootstrap differs from the retained run: " + ", ".join(differences))
+    path = out / "manifest.json"
+    with path.open("x", encoding="utf-8", newline="\n") as file:
+        json.dump(data, file, indent=2, sort_keys=True)
+        file.write("\n")
+    print(f"bootstrap manifest: {path}")

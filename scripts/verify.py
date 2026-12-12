@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import bootstrap_artifacts
 import check
 
 ROOT = check.ROOT
@@ -312,11 +313,33 @@ def bootstrap(args: argparse.Namespace) -> int:
     if args.dry:
         for step in (stage, compare):
             print(check.shown(step))
+        if args.against:
+            print(f"compare with {args.against}")
         return 0
     if out.exists():
         raise VerifyError(f"{out} already exists; choose a new directory")
-    print(f"$ {check.shown(stage)}", flush=True)
-    return run_step(stage) or execute("bootstrap", (compare,))
+    try:
+        reference = bootstrap_artifacts.expected(args.against) if args.against else None
+    except (OSError, ValueError) as error:
+        raise VerifyError(str(error)) from error
+    try:
+        source = {"tree": git("rev-parse", "HEAD^{tree}"), "dirty": bool(git("status", "--porcelain"))}
+    except (OSError, VerifyError):
+        source = None  # A source archive has no checkout.
+    for step in (stage, compare):
+        print(f"$ {check.shown(step)}", flush=True)
+        try:
+            code = run_step(step)
+        except KeyboardInterrupt:
+            return 130
+        if code:
+            return code
+    try:
+        bootstrap_artifacts.record(out, source, reference)
+    except (OSError, ValueError) as error:
+        raise VerifyError(str(error)) from error
+    print("bootstrap: pass")
+    return 0
 
 
 def land(args: argparse.Namespace) -> int:
@@ -580,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     one.set_defaults(run=changed)
     one = moments.add_parser("bootstrap", parents=[dry], help="rebuild the compiler twice and compare exact bytes")
     one.add_argument("--out", type=Path, required=True, help="new directory for the toolchain, inputs, images and executables")
+    one.add_argument("--against", type=Path, help="also match the exact artifacts of a prior bootstrap manifest")
     one.set_defaults(run=bootstrap)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")

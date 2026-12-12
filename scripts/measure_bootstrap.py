@@ -18,35 +18,14 @@ import tempfile
 import time
 from pathlib import Path
 
+from bootstrap_artifacts import fingerprint, tree_fingerprint
+
 ROOT = Path(__file__).resolve().parent.parent
 BLOCK = 1024 * 1024
 
 
 class MeasurementError(Exception):
     pass
-
-
-def fingerprint(path):
-    with path.open("rb") as source:
-        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
-
-
-def tree_fingerprint(root):
-    digest = hashlib.sha256()
-    count = 0
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            raise MeasurementError(f"symlink in measurement inputs: {path}")
-        if path.is_file():
-            relative = path.relative_to(root).as_posix().encode("utf-8")
-            digest.update(len(relative).to_bytes(8, "big"))
-            digest.update(relative)
-            with path.open("rb") as source:
-                digest.update(hashlib.file_digest(source, "sha256").digest())
-            count += 1
-        elif not path.is_dir():
-            raise MeasurementError(f"non-regular measurement input: {path}")
-    return {"files": count, "sha256": digest.hexdigest()}
 
 
 def identical(left, right):
