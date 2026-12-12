@@ -1,0 +1,335 @@
+import std.fs
+import std.io
+import std.json
+import diagnostics
+import driver
+import format_check
+import loader
+import manifest
+import tool_files
+import tool_json
+import tool_paths
+import toolchain
+
+/// A source `wzi fmt` reformats: the path it is shown by, its text and its canonical text.
+struct Change {
+    path: String
+    original: String
+    source: String
+}
+
+/// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
+pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+    var paths = List<String>()
+    var check = false
+    var machine = false
+    for word in words {
+        if word == "--check" {
+            check = true
+        } else if word == "--json" {
+            machine = true
+        } else if word == "-h" || word == "--help" {
+            io.write(help)
+            io.flush()
+            return
+        } else if word.starts_with("-") {
+            let shown = diagnostics.visible(word)
+            io.eprint(
+                "error: unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n",
+            )
+            exit(2)
+        } else {
+            paths.push(word)
+        }
+    }
+    let found = match discover(caps, paths) {
+        Ok(found) => found
+        Err(failure) => {
+            fail(machine, failure)
+            exit(1)
+        }
+    }
+    var changes = List<Change>()
+    var problems = List<json.Value>()
+    var out = List<String>()
+    var failed = false
+    for path in found {
+        let (parent, name) = tool_paths.split(path)
+        let read = match fs.read_only(caps, parent) {
+            Ok(folder) => loader.read_source(folder, name, path)
+            Err(error) =>
+                Err(manifest.refusal("cannot-read", path, None, manifest.reason(error)))
+        }
+        let text = match read {
+            Ok(text) => text
+            Err(error) => {
+                failed = true
+                if !machine {
+                    io.eprint("error: {error.message}\n")
+                }
+                problems.push(
+                    tool_json.object(
+                        [
+                            tool_json.member("code", json.Value.Text(error.code)),
+                            tool_json.member("error", json.Value.Text(error.message)),
+                            tool_json.member("file", json.Value.Text(path)),
+                        ],
+                    ),
+                )
+                continue
+            }
+        }
+        match driver.canonical(text, format_check.read(text)) {
+            Ok((formatted, _)) if formatted != text =>
+                changes.push(Change(path, original: text, source: formatted))
+            Ok(_) => {}
+            Err(issues) => {
+                failed = true
+                let source = diagnostics.source(path, text.encode_utf8())
+                for issue in issues {
+                    if !machine {
+                        out.push("{diagnostics.render(source, issue)}\n\n")
+                    }
+                    problems.push(problem(diagnostics.structured(source, issue)))
+                }
+            }
+        }
+    }
+    let checked = found.len()
+    if machine {
+        let report = tool_json.object(
+            [
+                tool_json.member("applied", json.Value.Bool(!check && !failed)),
+                tool_json.member(
+                    "changed",
+                    tool_json.strings(changes.map(fn(change) { change.path })),
+                ),
+                tool_json.member("checked", tool_json.number(checked)),
+                tool_json.member("problems", json.Value.Array(problems)),
+            ],
+        )
+        out.push("{tool_json.pretty(report)}\n")
+    } else {
+        if check || !failed {
+            for change in changes {
+                out.push("{change.path}\n")
+                if check {
+                    out.push(diff(change.original, change.source))
+                }
+            }
+        }
+        if failed && !check {
+            io.eprint("no files were changed\n")
+        } else if check && changes.len() > 0 {
+            io.eprint("{changes.len()} file{plural(changes.len())} would be reformatted\n")
+        } else if !check {
+            out.push("formatted {changes.len()} of {checked} file{plural(checked)}\n")
+        }
+    }
+    if !check && !failed && changes.len() > 0 {
+        let tree = match toolchain.locate(caps, named) {
+            Ok(tree) => tree
+            Err(why) => {
+                fail(machine, manifest.LoadError(code: "invalid-toolchain", path: "", message: why))
+                exit(1)
+            }
+        }
+        let request = tool_json.object(
+            [
+                tool_json.member("version", tool_json.number(1)),
+                tool_json.member("changes", json.Value.Array(changes.map(replacement))),
+            ],
+        )
+        if let Err(why) = tool_files.transact(caps, tree, request) {
+            fail(machine, manifest.LoadError(code: "commit-failed", path: "", message: why))
+            exit(1)
+        }
+    }
+    io.write(out.join(""))
+    io.flush()
+    if failed || (check && changes.len() > 0) {
+        exit(1)
+    }
+}
+
+fn replacement(change: Change) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(change.path)),
+            tool_json.member("original", json.Value.Text(change.original)),
+            tool_json.member("source", json.Value.Text(change.source)),
+        ],
+    )
+}
+
+/// The diagnostic as a problem of the report: its fields without the line and column pairs.
+fn problem(structured: json.Value) -> json.Value {
+    let kept = ["code", "file", "fixits", "labels", "message", "severity", "span"]
+    match structured {
+        json.Value.Object(fields) =>
+            tool_json.object(fields.filter(fn(field) { kept.contains(field.key) }))
+        other => other
+    }
+}
+
+fn plural(count: Int) -> String {
+    if count == 1 { "" } else { "s" }
+}
+
+fn fail(machine: Bool, error: manifest.LoadError) uses io {
+    if machine {
+        let detail = tool_json.object(
+            [
+                tool_json.member("code", json.Value.Text(error.code)),
+                tool_json.member("message", json.Value.Text(error.message)),
+            ],
+        )
+        io.write("{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n")
+        io.flush()
+    } else {
+        io.eprint("error: {error.message}\n")
+    }
+}
+
+/// The `.wzi` files the paths name, each once, by the path that names it: a directory's files
+/// at any depth without following a link, `src/` and `tests/` when no path is named.
+fn discover(caps: Caps, paths: List<String>) -> Result<List<String>, manifest.LoadError>
+    uses fs.read
+{
+    var found = List<String>()
+    var pending = List<String>()
+    if paths.len() == 0 {
+        let here = match fs.read_only(caps, ".") {
+            Ok(here) => here
+            Err(error) =>
+                return Err(manifest.refusal("cannot-read", ".", None, manifest.reason(error)))
+        }
+        for root in ["src", "tests"] {
+            if let Ok(entry) = fs.lstat(here, root) {
+                if entry.kind == fs.Kind.Dir {
+                    pending.push(root)
+                }
+            }
+        }
+    }
+    for path in paths {
+        let (parent, name) = tool_paths.split(path)
+        let entry = match fs.read_only(caps, parent) {
+            Ok(folder) => fs.stat(folder, name)
+            Err(error) => Err(error)
+        }
+        match entry {
+            Ok(entry) if entry.kind == fs.Kind.Dir => pending.push(path)
+            Ok(_) if tool_paths.source_name(name).is_some() => found.push(path)
+            Ok(_) => {}
+            Err(error) =>
+                return Err(manifest.refusal("cannot-read", path, None, manifest.reason(error)))
+        }
+    }
+    while let Some(directory) = pending.pop() {
+        let folder = match fs.read_only(caps, directory) {
+            Ok(folder) => folder
+            Err(error) =>
+                return Err(
+                    manifest.refusal("cannot-read", directory, None, manifest.reason(error)),
+                )
+        }
+        let names = match fs.list_dir(folder, ".") {
+            Ok(names) => names
+            Err(error) =>
+                return Err(
+                    manifest.refusal("cannot-read", directory, None, manifest.reason(error)),
+                )
+        }
+        for name in names {
+            let path = tool_paths.join(directory, name)
+            match fs.lstat(folder, name) {
+                Ok(entry) if entry.kind == fs.Kind.Dir => pending.push(path)
+                Ok(entry) if entry.kind == fs.Kind.File && tool_paths.source_name(name).is_some() =>
+                    found.push(path)
+                _ => {}
+            }
+        }
+    }
+    if found.len() == 0 {
+        let context = paths.get(0) ?? "."
+        let message = if paths.len() == 0 {
+            "no .wzi files under {context}/src or {context}/tests"
+        } else {
+            "no .wzi source files found under {context}"
+        }
+        return Err(manifest.LoadError(code: "no-sources", path: context, message))
+    }
+    var unique = List<String>()
+    for path in found.sorted() {
+        if unique.last() != Some(path) {
+            unique.push(path)
+        }
+    }
+    Ok(unique)
+}
+
+/// How far ahead a hunk looks for a line both texts share before it takes the rest as one hunk.
+let resync = 64
+
+/// Stage 0's line diff: each line keeps its line break, and a hunk ends at the nearest line the
+/// two texts share within `resync` lines of either.
+fn diff(original: String, formatted: String) -> String {
+    let old = lines(original)
+    let new = lines(formatted)
+    var out = List<String>()
+    var a = 0
+    var b = 0
+    while a < old.len() || b < new.len() {
+        if a < old.len() && b < new.len() && old[a] == new[b] {
+            a += 1
+            b += 1
+            continue
+        }
+        var skip = (old.len() - a, new.len() - b)
+        var total = 1
+        var settled = false
+        while total <= 2 * resync && !settled {
+            for i in 0..=total {
+                let j = total - i
+                if i <= resync && j <= resync && a + i < old.len() && b + j < new.len()
+                    && old[a + i] == new[b + j] {
+                    skip = (i, j)
+                    settled = true
+                    break
+                }
+            }
+            total += 1
+        }
+        let (skip_old, skip_new) = skip
+        out.push("@@ -{a + 1} +{b + 1} @@\n")
+        for line in old[a..a + skip_old] {
+            out.push("-{bare(line)}\n")
+        }
+        for line in new[b..b + skip_new] {
+            out.push("+{bare(line)}\n")
+        }
+        a += skip_old
+        b += skip_new
+    }
+    out.join("")
+}
+
+fn bare(line: String) -> String {
+    if line.ends_with("\n") { line.slice(0..line.len() - 1) } else { line }
+}
+
+fn lines(text: String) -> List<String> {
+    let parts = text.split("\n")
+    var found = List<String>()
+    for at in 0..parts.len() {
+        if at + 1 < parts.len() {
+            found.push("{parts[at]}\n")
+        } else if parts[at] != "" {
+            found.push(parts[at])
+        }
+    }
+    found
+}
+
+let help = "Format source files in the one canonical style\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nArguments:\n  [PATHS]...  Files or directories; defaults to `src/` and `tests/` of this project\n\nOptions:\n      --check                   Report which files would change instead of rewriting them\n      --json                    Emit the files that changed, or would change, as JSON\n  -h, --help                    Print help\n"
