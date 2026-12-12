@@ -1,0 +1,8 @@
+// check-fail
+fn sum(first: Int second: Int) -> Int { //~ ERROR expected
+    first + second
+}
+
+fn main() uses io {
+    print("{sum(1, 2)}")
+}

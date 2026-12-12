@@ -81,7 +81,12 @@ impl<M: Budget> Parser<'_, '_, M> {
             }
             Frame::ParameterAfter(delimited) => {
                 self.skip_newlines()?;
+                let another =
+                    self.at(T::Ident)? && (self.nth(1)? == T::Colon || self.colons_at(1)?);
                 if self.eat(T::Comma)? {
+                    work.push(Step::Function(Frame::ParameterNext(delimited)))?;
+                } else if another {
+                    self.expect(T::Comma)?;
                     work.push(Step::Function(Frame::ParameterNext(delimited)))?;
                 } else {
                     self.end_delimited(delimited, T::RParen, ParamList, work)?;
