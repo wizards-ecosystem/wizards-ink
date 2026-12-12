@@ -1,0 +1,9 @@
+// An `Int8` sum past its range: the panic the VM reports, which compiled code raises itself.
+
+fn bump(x: Int8) -> Int8 {
+    x + 1
+}
+
+fn main() {
+    let _ = bump(127)
+}

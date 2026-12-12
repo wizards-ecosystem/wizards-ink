@@ -31,6 +31,7 @@ fn an_executable_runs_main_as_the_vm_does() {
         ("tests/programs/bounce.wzi", 0),
         ("tests/programs/towers.wzi", 0),
         ("tests/programs/overflow.wzi", 1),
+        ("tests/programs/narrow.wzi", 1),
         ("tests/programs/text.wzi", 1),
         ("tests/programs/inout.wzi", 0),
         (
