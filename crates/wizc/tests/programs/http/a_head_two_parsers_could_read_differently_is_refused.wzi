@@ -1,0 +1,21 @@
+// run
+// world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 81, "response": ["HTTP/1.1 200 OK\r\ncontent-length : 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 82, "response": ["HTTP/1.1 200 OK\r\nx: a\ncontent-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 83, "response": ["HTTP/1.1 200 OK\r\nx: a\r\n content-length: 2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 84, "response": ["HTTP/1.1 200 OK\r\ncontent-length: +2\r\n\r\nhi"]}, {"address": "10.0.0.5", "port": 85, "response": ["HTTP/1.1 429 Slow down\r\nretry-after: 99999999999999999\r\n\r\n"]}]}}
+// A header that one parser reads and another skips is how requests are smuggled: whitespace
+// before the colon, a bare LF, a folded line and a signed length are refused, and an absurd
+// retry hint is no hint rather than an overflow.
+import std.http
+import std.net
+
+fn main(caps: Caps) uses io, net.connect {
+    let host = net.host(caps, "10.0.0.5").unwrap()
+    for port in 80..=85 {
+        let answer = match http.endpoint("http", host, port, "") {
+            Ok(endpoint) => match http.get(endpoint, "/") {
+                Ok(body) => "ok {body}"
+                Err(error) => error.message()
+            }
+            Err(error) => error.message()
+        }
+        print("{port}: {answer}")
+    }
+}

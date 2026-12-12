@@ -203,10 +203,23 @@ fn inside(prefix: String, target: String) -> Bool {
     path.starts_with("{prefix}/")
 }
 
+/// Whether the text is a token, as a method and a header name must be (RFC 9110 section 5.6.2).
+fn token(text: String) -> Bool {
+    if text.len() == 0 {
+        return false
+    }
+    for c in text.chars() {
+        if !c.is_ascii_alphanumeric() && !"!#$%&'*+-.^_`|~".contains(c) {
+            return false
+        }
+    }
+    true
+}
+
 /// Whether every header of the response can be written as one line.
 fn writable(response: Response) -> Bool {
     for held in response.headers {
-        if !word(held.name) || held.name.contains(":") || !one_line(held.value) {
+        if !token(held.name) || !one_line(held.value) {
             return false
         }
     }
@@ -300,12 +313,13 @@ struct Unread {
     error: Error
 }
 
-/// Reads until the head is complete, then until the body the head announces is complete.
-/// A message with no length runs to the end of the stream when `to_end` says so.
+/// Reads until the head is complete, then until the body the head announces is complete, and
+/// answers the start line, the headers and the body. A message with no length runs to the end of
+/// the stream when `to_end` says so. A head that two parsers could read differently is refused.
 fn read_message(
     socket: inout net.Socket,
     to_end: Bool,
-) -> Result<(String, Bytes), Unread> {
+) -> Result<(String, List<Header>, Bytes), Unread> {
     var buffer = Bytes()
     var end = head_end(buffer)
     let long_head = Unread(
@@ -346,41 +360,36 @@ fn read_message(
         Ok(text) => text
         Err(_) => return Err(Unread(status: 400, error: Decode("the head is not UTF-8")))
     }
-    var body = buffer[split + 4..buffer.len()]
+    let lines = head.split("\r\n")
+    let headers = match headers_of(lines) {
+        Ok(parsed) => parsed
+        Err(error) => return Err(Unread(status: 400, error: error))
+    }
     var wanted = -1
-    var announced = false
-    for line in head.split("\r\n") {
-        let parts = line.split(":")
-        if parts.len() > 1 && parts[0].trim().to_lower() == "content-length" {
-            if announced {
+    for held in headers {
+        if held.name == "transfer-encoding" {
+            return Err(
+                Unread(status: 501, error: Invalid("transfer-encoding is not supported")),
+            )
+        }
+        if held.name == "content-length" {
+            if wanted >= 0 {
                 return Err(
                     Unread(status: 400, error: Invalid("more than one content-length")),
                 )
             }
-            announced = true
-            match parts[1].trim().parse_int() {
-                Ok(length) => {
-                    wanted = length
-                }
-                Err(_) => {
-                    return Err(
-                        Unread(
-                            status: 400,
-                            error: Invalid("a content-length that is not a number"),
-                        ),
-                    )
-                }
-            }
-            if wanted < 0 {
+            if !held.value.is_ascii_digit() {
                 return Err(
-                    Unread(status: 400, error: Invalid("a negative content-length")),
+                    Unread(
+                        status: 400,
+                        error: Invalid("a content-length that is not a number"),
+                    ),
                 )
             }
-        }
-        if parts.len() > 1 && parts[0].trim().to_lower() == "transfer-encoding" {
-            return Err(
-                Unread(status: 501, error: Invalid("transfer-encoding is not supported")),
-            )
+            wanted = match held.value.parse_int() {
+                Ok(length) => length
+                Err(_) => return Err(long_body)
+            }
         }
     }
     if wanted > max_body {
@@ -389,6 +398,7 @@ fn read_message(
     if wanted < 0 && !to_end {
         wanted = 0
     }
+    var body = buffer[split + 4..buffer.len()]
     while wanted < 0 || body.len() < wanted {
         if body.len() > max_body {
             return Err(long_body)
@@ -416,56 +426,59 @@ fn read_message(
     if wanted >= 0 && body.len() > wanted {
         body = body[0..wanted]
     }
-    Ok((head, body))
+    Ok((lines[0], headers, body))
 }
 
+/// The headers after the start line, with lower-case names. A CR or LF that does not end a line,
+/// a name that is not a token (as with space before the colon or a folded line) or a line without
+/// a colon is refused (RFC 9112 sections 2.2 and 5).
 fn headers_of(lines: List<String>) -> Result<List<Header>, Error> {
+    for line in lines {
+        if !one_line(line) {
+            return Err(Invalid("a CR or LF that does not end a line"))
+        }
+    }
     var headers = List<Header>()
-    var at = 1
-    while at < lines.len() {
-        let parts = lines[at].split(":")
-        if parts.len() < 2 {
+    for line in lines[1..lines.len()] {
+        let name = line.split(":")[0]
+        if name.len() == line.len() {
             return Err(Invalid("a header line without a colon"))
         }
-        var value = parts[1]
-        var more = 2
-        while more < parts.len() {
-            value = "{value}:{parts[more]}"
-            more += 1
+        if !token(name) {
+            return Err(Invalid("a header name that is not a token"))
         }
-        headers.push(Header(name: parts[0].trim().to_lower(), value: value.trim()))
-        at += 1
+        let value = line.slice(name.len() + 1..line.len()).trim()
+        headers.push(Header(name: name.to_lower(), value: value))
     }
     Ok(headers)
 }
 
-fn parse_request(head: String, body: Bytes) -> Result<Request, Error> {
-    let lines = head.split("\r\n")
-    let first = lines[0].split(" ")
-    if first.len() != 3 || !first[2].starts_with("HTTP/1.") {
+fn parse_request(
+    start: String,
+    headers: List<Header>,
+    body: Bytes,
+) -> Result<Request, Error> {
+    let first = start.split(" ")
+    if first.len() != 3 || !token(first[0]) || !first[2].starts_with("HTTP/1.") {
         return Err(Invalid("a request line that is not `METHOD target HTTP/1.x`"))
     }
-    Ok(
-        Request(
-            method: first[0],
-            target: first[1],
-            headers: try headers_of(lines),
-            body: body,
-        ),
-    )
+    Ok(Request(method: first[0], target: first[1], headers: headers, body: body))
 }
 
-fn parse_response(head: String, body: Bytes) -> Result<Response, Error> {
-    let lines = head.split("\r\n")
-    let first = lines[0].split(" ")
+fn parse_response(
+    start: String,
+    headers: List<Header>,
+    body: Bytes,
+) -> Result<Response, Error> {
+    let first = start.split(" ")
     if first.len() < 2 || !first[0].starts_with("HTTP/1.") {
         return Err(Decode("a status line that is not `HTTP/1.x code reason`"))
     }
     let status = match first[1].parse_int() {
-        Ok(code) => code
-        Err(_) => return Err(Decode("a status code that is not a number"))
+        Ok(code) if first[1].len() == 3 && first[1].is_ascii_digit() => code
+        _ => return Err(Decode("a status code that is not three digits"))
     }
-    Ok(Response(status: status, headers: try headers_of(lines), body: body))
+    Ok(Response(status: status, headers: headers, body: body))
 }
 
 fn render(response: Response) -> Bytes {
@@ -482,7 +495,7 @@ fn render(response: Response) -> Bytes {
 fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
     var socket = connection
     let response = match read_message(&socket, false) {
-        Ok((head, body)) => match parse_request(head, body) {
+        Ok((start, headers, body)) => match parse_request(start, headers, body) {
             Ok(request) => {
                 let outcome = supervise {
                     handler(request)
@@ -604,8 +617,8 @@ fn single(
         Err(error) => Err(error)
     }
     close(socket)
-    let (answered, content) = try received
-    parse_response(answered, content)
+    let (start, headers, content) = try received
+    parse_response(start, headers, content)
 }
 
 fn call(
@@ -621,8 +634,8 @@ fn call(
             Invalid("the scheme {endpoint.scheme} needs TLS, and std.http has none"),
         )
     }
-    if !word(method) {
-        return Err(Invalid("a method that is not one word"))
+    if !token(method) {
+        return Err(Invalid("a method that is not a token"))
     }
     var target = first
     var verb = method
@@ -662,11 +675,14 @@ fn call(
 
 fn answer(response: Response) -> Result<String, Error> {
     if response.status == 429 {
-        let seconds = match response_header(response, "retry-after") {
-            Some(text) => text.parse_int().unwrap_or(0)
-            None => 0
+        let wait = match response_header(response, "retry-after") {
+            Some(text) if text.is_ascii_digit() => match text.parse_int() {
+                Ok(seconds) => seconds.checked_mul(1000) ?? 0
+                Err(_) => 0
+            }
+            _ => 0
         }
-        return Err(RateLimited(seconds * 1000))
+        return Err(RateLimited(wait))
     }
     if response.status < 200 || response.status > 299 {
         return Err(Invalid("the server answered {response.status}"))
