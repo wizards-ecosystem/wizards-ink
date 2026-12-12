@@ -10,12 +10,14 @@ import outline.ItemKind
 import outline.Items
 import report
 import report.Diagnostic
+import synthetic.Builder
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import view
 import view.Syntax
 import view.Word
+import view.Reference
 import world.BuiltinTypes
 import world.Passing
 
@@ -37,8 +39,16 @@ pub struct Param {
 
 pub enum Form {
     Structure(fields: List<(String, Shape)>, linear: Bool)
-    Value
+    Value(Shape)
     Function(params: List<Param>, result: Shape?, row: List<String>)
+}
+
+pub enum Wrapper {
+    Instantiate(Int, String)
+    ComponentFunction(Int, Int)
+    ComponentClose(Int, String)
+    NativeFunction(Int, Int)
+    NativeClose(Int, Int, String)
 }
 
 /// One generated item, at the span of the word that caused it.
@@ -49,6 +59,7 @@ pub struct Item {
     start: Int
     end: Int
     form: Form
+    wrapper: Wrapper?
 }
 
 pub struct Generated {
@@ -82,20 +93,55 @@ pub fn build(
             && readable_component(s, def, types) {
             match misplaced_self(s, def) {
                 Some(finding) => out.diagnostics.push(finding)
-                None => component_wrappers(&out, s, def)
+                None =>
+                    component_wrappers(
+                        &out,
+                        s,
+                        def,
+                        items.nodes.index_of(def.node) ?? -1,
+                        types,
+                    )
             }
         }
     }
     for def in declarations {
         if !def.isolated && wrappable.contains(def.node)
             && readable_binding(s, def, types) {
-            binding_wrappers(&out, s, def)
+            binding_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1, types)
         }
     }
     if json {
         out.codecs = codecs(s, items)
     }
     out
+}
+
+/// The declaration value is the generated tag constructor, placed at its declaration.
+pub fn value_tree(s: inout Syntax, built: Item, kind: String) -> NodeId {
+    var b = Builder(
+        syntax: s,
+        origin: Word(text: built.name, start: built.start, end: built.end),
+        ordinal: 0,
+    )
+    let constant = b.mark()
+    b.token(Let, "let")
+    b.token(Ident, built.name)
+    b.token(Eq, "=")
+    let call = b.mark()
+    b.name(kind, Some(OwnType))
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    b.token(Ident, "tag")
+    b.token(Colon, ":")
+    b.literal(IntLiteral, "0")
+    let _ = b.node(arg, Arg)
+    b.token(Rparen, ")")
+    let _ = b.node(args, ArgList)
+    let _ = b.node(call, CallExpr)
+    let result = b.node(constant, ConstItem)
+    s = b.syntax
+    result
 }
 
 fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: Form) {
@@ -106,7 +152,9 @@ fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: F
                 Structure(fields: _, linear) => linear
                 _ => false
             }
-    out.items.push(Item(name, public: def.public, hidden, start, end, form))
+    out
+        .items
+        .push(Item(name, public: def.public, hidden, start, end, form, wrapper: None))
 }
 
 fn structure(
@@ -267,12 +315,18 @@ fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
     None
 }
 
-fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
+fn component_wrappers(
+    out: inout Generated,
+    s: Syntax,
+    def: Foreign,
+    item: Int,
+    types: BuiltinTypes,
+) {
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     let instance = "{kind}Instance"
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
-    add(&out, def.name.text, def, at, Value)
+    add(&out, def.name.text, def, at, Value(Named(kind)))
     structure(&out, instance, def, at, ("id", Named("Int")), true)
     var params = [Param(label: "_component", passing: ByValue, ty: Named(kind))]
     for entry in def.members {
@@ -295,8 +349,13 @@ fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
     }
     let made = Function(params, result: Some(Named(instance)), row: [])
     add(&out, "instantiate", def, at, made)
+    if !def.members.any(fn(member) { member.kind == Import }) {
+        out.items[out.items.len() - 1].wrapper = Some(Instantiate(item, instance))
+    }
     close(&out, def, at, "instance", instance)
-    for member in def.members {
+    out.items[out.items.len() - 1].wrapper = Some(ComponentClose(item, instance))
+    for index in 0..def.members.len() {
+        let member = def.members[index]
         match member.kind {
             Resource => {
                 let place = named(member.name)
@@ -307,7 +366,20 @@ fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
                     wrapped(&out, s, def, method, None)
                 }
             }
-            Fn => wrapped(&out, s, def, member, Some(instance))
+            Fn => {
+                wrapped(&out, s, def, member, Some(instance))
+                let params = foreign.params(s, member.node)
+                let result = foreign.result_type(s, member.node)
+                if params.all(
+                    fn(param) { scalar(s, foreign.param_type(s, param), types) },
+                )
+                    && result.is_some()
+                    && scalar(s, result, types) {
+                    out.items[out.items.len() - 1].wrapper = Some(
+                        ComponentFunction(item, index),
+                    )
+                }
+            }
             _ => {}
         }
     }
@@ -442,18 +514,46 @@ fn first_word(member: Member, key: String) -> String? {
     }
 }
 
-fn binding_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
+fn binding_wrappers(
+    out: inout Generated,
+    s: Syntax,
+    def: Foreign,
+    item: Int,
+    types: BuiltinTypes,
+) {
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
-    add(&out, def.name.text, def, at, Value)
-    for word in resource_clauses(def) {
+    add(&out, def.name.text, def, at, Value(Named(kind)))
+    let resources = resource_clauses(def)
+    for index in 0..resources.len() {
+        let word = resources[index]
         let place = (word.start, word.end)
         structure(&out, word.text, def, place, ("handle", Named("Int")), true)
         close(&out, def, place, "owner", word.text)
+        if foreign.header_word(def, "twin") == Some("none") {
+            out.items[out.items.len() - 1].wrapper = Some(
+                NativeClose(item, def.members.len() + index, word.text),
+            )
+        }
     }
-    for member in def.members {
+    for index in 0..def.members.len() {
+        let member = def.members[index]
         native(&out, s, def, member, kind)
+        let params = foreign.params(s, member.node)
+        let result = foreign.result_type(s, member.node)
+        if foreign.header_word(def, "twin") == Some("none")
+            && first_word(member, "returns") == Some("value")
+            && params.all(
+                fn(param) {
+                    scalar(s, foreign.param_type(s, param), types)
+                        && !foreign.is_inout(s, param)
+                },
+            )
+            && result.is_some()
+            && scalar(s, result, types) {
+            out.items[out.items.len() - 1].wrapper = Some(NativeFunction(item, index))
+        }
     }
 }
 

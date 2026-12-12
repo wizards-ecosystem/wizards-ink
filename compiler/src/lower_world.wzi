@@ -275,27 +275,55 @@ fn enum_of(
 fn domains(program: wirm.Program, found: World) -> wirm.Domains? {
     let arena = prelude_struct(found, "Arena") ?? return None
     let graph = prelude_struct(found, "Graph") ?? return None
-    let complete =
-        prelude_struct(found, "Handle").is_some()
-            && prelude_struct(found, "Link").is_some()
-            && ["arena", "graph", "slot_of", "link_slot_of", "entries"].all(
-                fn(name) {
-                    found
-                        .fns
-                        .any(
-                            fn(function) {
-                                function.module == found.prelude && function.name == name
-                            },
-                        )
-                },
-            )
-            && has_fields(found.defs[arena], ["tag", "marks", "values"])
-            && has_fields(found.defs[graph], ["nodes", "links"])
-    match (complete, program.nominals[arena], program.nominals[graph]) {
-        (true, InStructs(arena_id), InStructs(graph_id)) =>
+    let _ = access(found) ?? return None
+    match (program.nominals[arena], program.nominals[graph]) {
+        (InStructs(arena_id), InStructs(graph_id)) =>
             Some(wirm.Domains(arena: arena_id, graph: graph_id))
         _ => None
     }
+}
+
+/// Field offsets and helper definitions are resolved by name in the prelude, never in a caller.
+pub struct DomainAccess {
+    tag: Int
+    marks: Int
+    values: Int
+    nodes: Int
+    links: Int
+    slot_of: Int
+    link_slot_of: Int
+    entries: Int
+}
+
+pub fn access(found: World) -> DomainAccess? {
+    let arena = found.defs[prelude_struct(found, "Arena") ?? return None]
+    let graph = found.defs[prelude_struct(found, "Graph") ?? return None]
+    let _ = prelude_struct(found, "Handle") ?? return None
+    let _ = prelude_struct(found, "Link") ?? return None
+    var helpers = Map<String, Int>()
+    for index in 0..found.fns.len() {
+        let f = found.fns[index]
+        if f.module == found.prelude {
+            helpers[f.name] = index
+        }
+    }
+    if helpers["arena"].is_none() || helpers["graph"].is_none() {
+        return None
+    }
+    let fields = arena.fields.map(fn(field) { field.name })
+    let domains = graph.fields.map(fn(field) { field.name })
+    Some(
+        DomainAccess(
+            tag: fields.index_of("tag") ?? return None,
+            marks: fields.index_of("marks") ?? return None,
+            values: fields.index_of("values") ?? return None,
+            nodes: domains.index_of("nodes") ?? return None,
+            links: domains.index_of("links") ?? return None,
+            slot_of: helpers["slot_of"] ?? return None,
+            link_slot_of: helpers["link_slot_of"] ?? return None,
+            entries: helpers["entries"] ?? return None,
+        ),
+    )
 }
 
 fn prelude_struct(found: World, name: String) -> Int? {
@@ -307,10 +335,6 @@ fn prelude_struct(found: World, name: String) -> Int? {
             && found.defs[def].kind != EnumDef => Some(def)
         _ => None
     }
-}
-
-fn has_fields(def: world.Def, names: List<String>) -> Bool {
-    names.all(fn(name) { def.fields.any(fn(field) { field.name == name }) })
 }
 
 /// Each conformance's place among its interface's, in declaration order.
@@ -338,7 +362,7 @@ fn foreign_sites(program: inout wirm.Program, found: World, modules: List<Module
         let s = modules[index].outlined.syntax
         let module = found.hosts + index
         var item = 0
-        for node in s.tree.children(s.tree.root()) {
+        for node in s.tree.children(NodeId(index: s.written_nodes - 1)) {
             let kind = s.tree.kind(node)
             if !is_item(kind) {
                 continue

@@ -76,23 +76,21 @@ fn construct_in_registers(
     if !movable {
         return HELPER_FALLBACK;
     }
-    let fields = fields
-        .map(|reg| {
-            let at = reg as usize * 2;
-            let (value, tag) = (state.registers[at], state.registers[at + 1]);
-            // SAFETY: the tag was just read beside this value in the state's registers.
-            match unsafe { direct_field(value, tag) } {
-                Some(field) => {
-                    state.registers[at + 1] = SLOT_UNINIT;
-                    field
-                }
-                None => state
-                    .take_owned(reg)
-                    .expect("validated native aggregate field is owned"),
+    let fields = fields.map(|reg| {
+        let at = reg as usize * 2;
+        let (value, tag) = (state.registers[at], state.registers[at + 1]);
+        // SAFETY: the tag was just read beside this value in the state's registers.
+        match unsafe { direct_field(value, tag) } {
+            Some(field) => {
+                state.registers[at + 1] = SLOT_UNINIT;
+                field
             }
-        })
-        .collect::<Vec<_>>();
-    let block = Block::new(kind, id, variant, fields.into_iter());
+            None => state
+                .take_owned(reg)
+                .expect("validated native aggregate field is owned"),
+        }
+    });
+    let block = Block::new(kind, id, variant, fields);
     state.write_object(dst, NativeObject::Block(block));
     HELPER_SUCCESS
 }
@@ -111,16 +109,14 @@ fn construct_in_window(
     if !movable {
         return HELPER_FALLBACK;
     }
-    let fields = fields
-        .map(|reg| {
-            let at = reg as usize * 2;
-            let (value, tag) = (window[at], window[at + 1]);
-            window[at + 1] = SLOT_UNINIT;
-            // SAFETY: the tag was just read beside this value in the window.
-            unsafe { direct_field(value, tag) }.expect("validated direct construction field")
-        })
-        .collect::<Vec<_>>();
-    let block = Block::new(kind, id, variant, fields.into_iter());
+    let fields = fields.map(|reg| {
+        let at = reg as usize * 2;
+        let (value, tag) = (window[at], window[at + 1]);
+        window[at + 1] = SLOT_UNINIT;
+        // SAFETY: the tag was just read beside this value in the window.
+        unsafe { direct_field(value, tag) }.expect("validated direct construction field")
+    });
+    let block = Block::new(kind, id, variant, fields);
     let at = dst as usize * 2;
     if window[at + 1] == SLOT_BLOCK_OBJECT {
         // SAFETY: an owned block register holds the count of a live block, which the

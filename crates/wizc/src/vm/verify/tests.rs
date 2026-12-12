@@ -319,6 +319,22 @@ fn refuses_what_an_engine_would_trust() {
             "a struct constructor supplies every field",
         ),
     ];
+    let mut program = crate::vm::compile_source(include_str!(
+        "../../../tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi"
+    ));
+    let close = program
+        .bodies
+        .iter_mut()
+        .find(|body| body.retires_argument)
+        .expect("a closer");
+    close.retires_argument = false;
+    assert_eq!(
+        verify(&program)
+            .expect_err("otherwise failure re-enters close")
+            .invariant,
+        "a resource's close retires its own argument",
+    );
+
     for &(change, invariant) in cases {
         let mut changed = crate::vm::compile_source(SOURCE);
         assert_eq!(verify_program(&changed), Ok(()));

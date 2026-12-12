@@ -1,0 +1,138 @@
+// The specialization worklist uses homeomorphic embedding to keep recursive instances finite.
+
+import types
+import types.Type
+import types.TypeId
+import types.Types
+import wirm
+
+pub fn arguments(
+    program: wirm.Program,
+    table: Types,
+    index: Int,
+    args: List<TypeId>,
+) -> List<TypeId>? {
+    if args.len() == 0 {
+        return Some(args)
+    }
+    if !closed(table, args) {
+        return None
+    }
+    var asking = program.asking
+    while let Some(body) = asking {
+        let request = program.requests[body.index]
+        if request.definition == wirm.Definition.FunctionDef(index) {
+            if let Some(earlier) = request.types {
+                if embeds_all(table, earlier, args) {
+                    return None
+                }
+            }
+        }
+        asking = program.parents[body.index]
+    }
+    Some(args)
+}
+
+fn closed(table: Types, args: List<TypeId>) -> Bool {
+    var pending = args
+    var seen = Set<TypeId>()
+    while let Some(ty) = pending.pop() {
+        if seen.contains(ty) {
+            continue
+        }
+        seen.add(ty)
+        match table.kind(ty) {
+            Generic(_) | Unsolved(_) | Failed => return false
+            _ => pending.extend(children(table, ty))
+        }
+    }
+    true
+}
+
+fn embeds_all(table: Types, small: List<TypeId>, big: List<TypeId>) -> Bool {
+    for index in 0..small.len() {
+        if !embeds(table, small[index], big[index]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Children are interned before their parent. Compute each pair of reachable types once.
+fn embeds(table: Types, small: TypeId, big: TypeId) -> Bool {
+    if small == big {
+        return true
+    }
+    let below = nodes(table, big)
+    var embedded = Set<(TypeId, TypeId)>()
+    for left in nodes(table, small) {
+        let parts = children(table, left)
+        for right in below {
+            let candidates = children(table, right)
+            let coupled =
+                same_head(table.kind(left), table.kind(right))
+                    && embeds_parts(parts, candidates, embedded)
+            if coupled || candidates.any(fn(part) { embedded.contains((left, part)) }) {
+                embedded.add((left, right))
+            }
+        }
+    }
+    embedded.contains((small, big))
+}
+
+fn embeds_parts(
+    parts: List<TypeId>,
+    candidates: List<TypeId>,
+    embedded: Set<(TypeId, TypeId)>,
+) -> Bool {
+    var at = 0
+    for part in parts {
+        while at < candidates.len() && !embedded.contains((part, candidates[at])) {
+            at += 1
+        }
+        if at == candidates.len() {
+            return false
+        }
+        at += 1
+    }
+    true
+}
+
+fn same_head(left: Type, right: Type) -> Bool {
+    match (left, right) {
+        (Tuple(_), Tuple(_)) => true
+        (Container(a, _), Container(b, _)) => a == b
+        (Nominal(a, _), Nominal(b, _)) => a == b
+        (Callable(_, _, a), Callable(_, _, b)) => a == b
+        _ => left == right
+    }
+}
+
+fn nodes(table: Types, root: TypeId) -> List<TypeId> {
+    var seen = Set<Int>()
+    var pending = [root]
+    while let Some(ty) = pending.pop() {
+        if !seen.contains(ty.index) {
+            seen.add(ty.index)
+            pending.extend(children(table, ty))
+        }
+    }
+    var ordered = List<Int>()
+    for index in seen {
+        ordered.push(index)
+    }
+    ordered.sort()
+    ordered.map(fn(index) { TypeId(index) })
+}
+
+fn children(table: Types, ty: TypeId) -> List<TypeId> {
+    match table.kind(ty) {
+        Tuple(parts) | Container(_, parts) | Nominal(_, parts) => table.items(parts)
+        Callable(parts, result, _) => {
+            var found = table.items(parts)
+            found.push(result)
+            found
+        }
+        _ => []
+    }
+}

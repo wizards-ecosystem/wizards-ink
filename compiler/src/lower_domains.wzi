@@ -1,0 +1,105 @@
+// ADR-0206. A handle is evaluated once. Resolve its slot against the current
+// domain each time the enclosing place is read or written.
+
+import lower
+import lower.Lowering
+import tree.NodeId
+import typed.IndexKind
+import types
+import types.Type
+import view
+import wirm
+import wirm.Mode
+import wirm.Proj
+import wirm.Register
+import wirm.Root
+import world
+
+pub struct Location {
+    place: wirm.Place
+    guards: List<Guard>
+}
+
+pub struct Guard {
+    node: NodeId
+    domain: List<Proj>
+    handle: Register
+    slot: Register
+    link: Bool
+}
+
+pub fn project(
+    l: inout Lowering,
+    path: inout List<Proj>,
+    guards: inout List<Guard>,
+    node: NodeId,
+    kind: IndexKind,
+    handle: Register,
+) {
+    let fields = l.domains ?? return lower.not_yet(&l, "a domain without the prelude")
+    if kind == GraphNode {
+        path.push(ToField(fields.nodes))
+    } else if kind == GraphLink {
+        path.push(ToField(fields.links))
+    }
+    let slot = l.b.temp()
+    guards.push(Guard(node, domain: path, handle, slot, link: kind == GraphLink))
+    path.push(ToField(fields.values))
+    path.push(AtIndex(slot))
+    path.push(ToField(0))
+}
+
+pub fn checked(l: inout Lowering, location: Location, at: wirm.Span) -> wirm.Place {
+    for guard in location.guards {
+        resolve(&l, location.place.root, guard, at)
+    }
+    location.place
+}
+
+fn resolve(l: inout Lowering, root: Root, guard: Guard, at: wirm.Span) {
+    let fields = l.domains ?? return lower.not_yet(&l, "a domain without the prelude")
+    let parts = view.children(l.s, guard.node)
+    let base = parts[0]
+    let domain = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped domain")
+    let handle =
+        lower.type_of(l, parts[1]) ?? return lower.not_yet(&l, "an untyped handle")
+    let ty = lower.closed(&l, handle)
+    let args = match types.kind(l.world.types, ty) {
+        Nominal(_, run) => types.items(l.world.types, run)
+        _ => return lower.not_yet(&l, "a handle without type arguments")
+    }
+    let helper = if guard.link { fields.link_slot_of } else { fields.slot_of }
+    let callee = wirm.Callee.ToFunction(lower.function_id(&l, helper, args))
+    let mark = l.b.mark()
+    let window = l.b.window(4)
+    let integer = types.scalar(&l.world.types, "Int")
+    let tag = types.scalar(&l.world.types, "Uint32")
+    let marks = types.container(&l.world.types, "List", [integer])
+    let text = types.scalar(&l.world.types, "String")
+    for (field, dst, result) in [
+        (fields.tag, window, tag),
+        (fields.marks, Register(index: window.index + 1), marks),
+    ] {
+        var path = guard.domain
+        path.push(ToField(field))
+        let place = wirm.Place(root, path: wirm.path(&l.program, path))
+        let load = l.b.load(dst, wirm.Operand(place, mode: Copied), at)
+        lower.writes(&l, load, result)
+    }
+    let value = wirm.Place(root: Local(guard.handle), path: wirm.PathId(index: 0))
+    let copy = l
+        .b
+        .assign(
+            Register(index: window.index + 2),
+            wirm.Operand(place: value, mode: Copied),
+            at,
+        )
+    lower.writes(&l, copy, handle)
+    let shown = "{view.text(l.s, base)}: {world.display(l.world, [], domain)}"
+    let label = wirm.string(&l.program, shown)
+    let string = l.b.str(Register(index: window.index + 3), label, at)
+    lower.writes(&l, string, text)
+    let call = l.b.call(guard.slot, callee, window, 4, wirm.WritebacksId(index: 0), at)
+    lower.writes(&l, call, integer)
+    l.b.free_to(mark)
+}

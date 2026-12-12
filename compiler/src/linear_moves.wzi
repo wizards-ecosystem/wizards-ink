@@ -2,6 +2,8 @@
 // some of the paths that joined here. One column holds the current point and an undo trail the
 // changes, so a branch costs what its arms change rather than a copy of every place.
 
+import storage.Places
+
 /// A place's state, with the span of the move that left it moved.
 pub enum Status {
     Live
@@ -16,6 +18,7 @@ pub struct Change {
 
 pub struct Moves {
     status: List<Status>
+    below: List<Set<Int>>
     trail: List<Change>
 }
 
@@ -24,30 +27,81 @@ pub struct Arm {
     ends: Map<Int, Status>
 }
 
-/// `count` places, every one live.
-pub fn new(count: Int) -> Moves {
-    var status = List<Status>()
-    for _ in 0..count {
-        status.push(Live)
-    }
-    Moves(status, trail: [])
+pub fn new() -> Moves {
+    Moves(status: [], below: [], trail: [])
 }
 
-/// A new place, live, numbered after the others.
-pub fn add(moves: inout Moves) -> Int {
-    moves.status.push(Live)
-    moves.status.len() - 1
+pub fn ensure(moves: inout Moves, place: Int) {
+    while moves.status.len() <= place {
+        moves.status.push(Live)
+        moves.below.push(Set<Int>())
+    }
 }
 
 pub fn get(moves: Moves, place: Int) -> Status {
-    moves.status[place]
+    moves.status.get(place) ?? Live
 }
 
-pub fn set(moves: inout Moves, place: Int, status: Status) {
-    let before = moves.status[place]
+/// A move at this place or one of its ancestors.
+pub fn covering(moves: Moves, places: Places, place: Int) -> (Int, Status)? {
+    var at = place
+    while at >= 0 {
+        let status = moves.get(at)
+        if status != Live {
+            return Some((at, status))
+        }
+        at = places.parents[at]
+    }
+    None
+}
+
+/// A move overlapping this place, in either direction.
+pub fn conflict(moves: Moves, places: Places, place: Int) -> (Int, Status)? {
+    if let Some(covering) = moves.covering(places, place) {
+        return Some(covering)
+    }
+    let below = moves.below.get(place) ?? return None
+    let first = below.to_list().sorted().get(0) ?? return None
+    Some((first, moves.get(first)))
+}
+
+pub fn partly_moved(moves: Moves, place: Int) -> Bool {
+    moves.below.get(place).map(fn(paths) { paths.len() > 0 }) ?? false
+}
+
+pub fn set(moves: inout Moves, places: Places, place: Int, status: Status) {
+    let before = moves.get(place)
     if before != status {
         moves.trail.push(Change(place, before))
-        moves.status[place] = status
+        write(&moves, places, place, status)
+    }
+}
+
+pub fn restore(moves: inout Moves, places: Places, place: Int) -> List<Int> {
+    var restored = (moves.below.get(place) ?? Set<Int>()).to_list().sorted()
+    if moves.get(place) != Live {
+        restored.push(place)
+    }
+    for part in restored {
+        moves.set(places, part, Live)
+    }
+    restored
+}
+
+fn write(moves: inout Moves, places: Places, place: Int, status: Status) {
+    let before = moves.status[place]
+    moves.status[place] = status
+    if (before == Live) == (status == Live) {
+        return
+    }
+    var at = places.parents[place]
+    while at >= 0 {
+        if status == Live {
+            let _ = moves.below[at].remove(place)
+        } else {
+            moves.below[at].add(place)
+        }
+        at = places.parents[at]
     }
 }
 
@@ -57,14 +111,14 @@ pub fn mark(moves: Moves) -> Int {
 }
 
 /// The arm begun at `mark`: what it changed, as it left it, with the state put back to the mark.
-pub fn close_arm(moves: inout Moves, mark: Int) -> Arm {
+pub fn close_arm(moves: inout Moves, places: Places, mark: Int) -> Arm {
     var ends = Map<Int, Status>()
     while moves.trail.len() > mark {
         let change = moves.trail.pop() ?? panic("a trail longer than its mark")
         if !ends.contains_key(change.place) {
             ends[change.place] = moves.status[change.place]
         }
-        moves.status[change.place] = change.before
+        write(&moves, places, change.place, change.before)
     }
     Arm(ends)
 }
@@ -83,7 +137,7 @@ pub fn since(moves: Moves, mark: Int) -> Arm {
 /// The arms that reach the join, in source order, merged into the state at the mark they began
 /// from: a place the arms disagree on is moved on some paths, so maybe moved; every other place
 /// keeps the state they agree on. Gives the places any arm touched, in order.
-pub fn join(moves: inout Moves, arms: List<Arm>) -> List<Int> {
+pub fn join(moves: inout Moves, storage: Places, arms: List<Arm>) -> List<Int> {
     if arms.len() == 0 {
         return []
     }
@@ -100,7 +154,7 @@ pub fn join(moves: inout Moves, arms: List<Arm>) -> List<Int> {
         for index in 1..arms.len() {
             joined = merge(joined, arms[index].ends[place] ?? base)
         }
-        set(&moves, place, joined)
+        set(&moves, storage, place, joined)
     }
     places
 }

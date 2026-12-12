@@ -142,8 +142,9 @@ impl NativeIntList {
             .expect("a native list is flat `Int`s")
     }
 
-    pub fn values_mut(&mut self) -> Option<&mut Vec<i64>> {
-        self.list.int_values_mut()
+    pub(crate) fn append_view(&mut self) -> Option<(*mut i64, usize)> {
+        let values = self.list.int_values_mut()?;
+        Some((values.as_mut_ptr(), values.capacity()))
     }
 
     pub fn write(&mut self, index: usize, value: i64) -> bool {
@@ -158,8 +159,12 @@ impl NativeIntList {
         self.list.push(Value::Int(value));
     }
 
-    pub fn sync_len(&mut self, len: usize) {
-        self.list.sync_int_len(len);
+    /// # Safety
+    ///
+    /// Every appended slot below `len` has been initialized through `data`.
+    pub(crate) unsafe fn sync_len(&mut self, data: *const i64, len: usize) {
+        // SAFETY: the caller initialized the appended elements.
+        unsafe { self.list.sync_int_len(data, len) };
     }
 
     pub fn into_list(self) -> WzList {
@@ -1079,8 +1084,10 @@ pub fn drain_deferred(budget: usize) {
 /// Structural equality; finite Float uses numeric equality (`-0.0 == 0.0`).
 /// Iterative, because a value nests as deep as the program that built it.
 pub fn values_equal(left: &Value, right: &Value) -> bool {
-    let mut work = vec![(left, right)];
-    while let Some((left, right)) = work.pop() {
+    let mut pair = (left, right);
+    let mut work = Vec::new();
+    loop {
+        let (left, right) = pair;
         let same = match (left, right) {
             (Value::Int(left), Value::Int(right)) => left == right,
             #[expect(clippy::float_cmp, reason = "`Float` equality is exact and numeric")]
@@ -1138,8 +1145,11 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
         if !same {
             return false;
         }
+        let Some(next) = work.pop() else {
+            return true;
+        };
+        pair = next;
     }
-    true
 }
 
 /// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order for `String`,
@@ -1163,8 +1173,9 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
             work.push(Step::Pair(left, right));
         }
     }
-    let mut work = vec![Step::Pair(left, right)];
-    while let Some(step) = work.pop() {
+    let mut step = Step::Pair(left, right);
+    let mut work = Vec::new();
+    loop {
         let ordering = match step {
             Step::Lengths(left, right) => left.cmp(&right),
             Step::Pair(left, right) => match (left, right) {
@@ -1220,8 +1231,11 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
         if ordering != Ordering::Equal {
             return ordering;
         }
+        let Some(next) = work.pop() else {
+            return Ordering::Equal;
+        };
+        step = next;
     }
-    Ordering::Equal
 }
 
 fn narrowed_window(

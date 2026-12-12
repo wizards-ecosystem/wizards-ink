@@ -165,10 +165,7 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     let value = scrutinee(l, condition) ?? return lower.not_yet(&l, "a `let` condition")
     let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped scrutinee")
     let class = lower.class(&l, ty)
-    if class == Ownership.Resource {
-        return lower.not_yet(&l, "a resource a failed `let` condition abandons")
-    }
-    if from.index < l.b.slots || class != Ownership.Linear {
+    if from.index < l.b.slots || class == Ownership.Plain || class == Ownership.Counted {
         let mark = tests(&l, pattern, from, fail)
         let _ = bind(&l, pattern, from)
         l.b.free_to(mark)

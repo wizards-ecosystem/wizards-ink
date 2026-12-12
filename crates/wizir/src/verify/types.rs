@@ -37,7 +37,19 @@ pub(super) fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> 
 /// host enters take what it passes.
 fn entries(program: &Program) -> Result<(), InvalidBytecode> {
     for (id, body) in program.bodies.iter().enumerate() {
-        CodeLocation::in_body(id).require(
+        let site = CodeLocation::in_body(id);
+        if body.retires_argument {
+            site.require(
+                matches!(body.entry.as_slice(), [Type::Owned(Rep::Struct(resource))]
+                    if program.world.structs.get(resource.0 as usize)
+                        .is_some_and(|info| matches!(info.close, Some(Close::Fn(_)))))
+                    && matches!(body.params.as_slice(), [param]
+                        if param.mode == ParamMode::ByValue && param.ownership == OwnershipClass::Resource)
+                    && body.result == Rep::Unit,
+                "a retiring frame consumes a resource and returns Unit",
+            )?;
+        }
+        site.require(
             body.entry.iter().enumerate().all(|(slot, ty)| {
                 let lent = body
                     .params
@@ -61,12 +73,14 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
     for (id, info) in program.world.structs.iter().enumerate() {
         let id = StructId(id as u32);
         match info.close {
-            Some(Close::Fn(close)) => takes(
-                program,
-                program.fns.get(close.0 as usize).copied(),
-                id,
-                "a resource's close takes the resource",
-            )?,
+            Some(Close::Fn(close)) => {
+                let body = program.fns[close.0 as usize].0 as usize;
+                let closer = &program.bodies[body];
+                CodeLocation::in_body(body).require(
+                    closer.retires_argument && closer.entry == [Type::Owned(Rep::of_struct(id))],
+                    "a resource's close retires its own argument",
+                )?;
+            }
             Some(Close::Builtin(close)) => {
                 let site = CodeLocation::default();
                 let row = site

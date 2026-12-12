@@ -1113,7 +1113,9 @@ the VM on syntax, formatting, diagnostics and every image the
 [frontend tests](../../crates/wizc/tests/corpus/frontend.rs) pin. Each image has to
 verify and run alike on the VM and native tier, including a program that reaches a typed
 hole. Direct and nested lookup cases must also link and run alone, including their
-bounds panics. The full corpus, alternate
+bounds panics. B also compiles the 130 LeetCode drivers and all 14 Are We Fast Yet
+benchmarks. Their verified images must match the recorded answers and stage 0 on the
+VM, and the native tier must agree with the VM. The full corpus, alternate
 schedules and offline replay from a frozen seed remain separate
 requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
 
@@ -1128,6 +1130,48 @@ This checks the compiler and standard sources, toolchain pin, lockfile, target,
 runtime archive and each A, B and C output. The Rust host tool's digest is recorded
 separately. Comparing runs alone does not establish the provenance of the Rust
 archives or prove that the seed can build offline.
+
+#### Replaying from verified archives
+
+`scripts/seed.py` prepares an isolated source, vendor directory and Rust installation,
+then runs the same bootstrap comparison with Cargo offline. It consumes a trusted JSON
+manifest; paths are relative to that manifest and each SHA-256 covers the complete archive:
+
+```json
+{
+  "kind": "wizzy-seed-inputs-v1",
+  "source": {"path": "source.tar.gz", "sha256": "<sha256>"},
+  "vendor": {"path": "vendor.tar.gz", "sha256": "<sha256>"},
+  "rust": [
+    {"path": "rustc.tar.xz", "sha256": "<sha256>"},
+    {"path": "cargo.tar.xz", "sha256": "<sha256>"},
+    {"path": "rust-std-host.tar.xz", "sha256": "<sha256>"},
+    {"path": "rust-std-musl.tar.xz", "sha256": "<sha256>"}
+  ]
+}
+```
+
+The source archive has the checkout contents at its root, including `Cargo.lock`,
+`rust-toolchain.toml` and `scripts/`; the vendor archive has the `cargo vendor --locked --versioned-dirs`
+output at its root, including each crate's checksum file. Rust archives are the official
+component installers for the pinned host and musl target. Obtain and retain them and their
+SHA-256 values independently before disconnecting; the hashes in the manifest are trust
+inputs, not signatures checked by this script. From a checkout, with an independently
+retained successful bootstrap manifest:
+
+```sh
+python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json --out ../seed-replay
+```
+
+The script verifies every archive before extraction, checks the installed `rustc` release
+against the source pin, sets an isolated Cargo home with vendored sources and offline mode,
+and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
+runtime maps registry and versioned vendor source directories to the same virtual path;
+a reference made before that normalization needs to be rebuilt before comparison. A successful
+comparison prints `offline bootstrap replay` and the output directory. Cargo offline mode
+does not stop a build script from using the network: run in a network-isolated environment
+to demonstrate an offline build. The output is scratch replay material, not a frozen seed,
+and this procedure neither covers later bootstrap hops nor holds G-113 or G-114.
 
 For a size comparison, start with the instruction counts the runner prints for the
 two lowerings of the same compiler. A and B share the native backend. Differences in

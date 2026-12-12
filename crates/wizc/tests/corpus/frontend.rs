@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "bootstrap.rs"]
 mod bootstrap;
+#[path = "mutated_self_images.rs"]
+mod mutated_self_images;
 
 /// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the
 /// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
@@ -1150,6 +1152,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "benchmarks/benchmarks-game/nbody.wzi",
     INDEX_IMAGE,
     COMPOUND_IMAGE,
+    "crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi",
     "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
@@ -1256,17 +1259,21 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
         Ok(program) => program,
         Err(error) => return ImageRun::Compared(vec![error.to_string()]),
     };
-    ImageRun::Compared(compare_image(case, &built, &program))
+    if case.label == mutated_self_images::CASE {
+        mutated_self_images::check(case, &built, &bytes);
+    }
+    let (_, failures) = compare_image(case, &built, &program);
+    ImageRun::Compared(failures)
 }
 
-fn compare_image(case: &Case, built: &Built, program: &Program) -> Vec<String> {
+fn compare_image(case: &Case, built: &Built, program: &Program) -> (Observed, Vec<String>) {
+    let image = observe(built, case, Engine::Compiled(program));
     let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let mono = match vm::compile_mono(&built.checked, &units) {
         Ok(program) => program,
-        Err(error) => return vec![format!("stage 0 mono: {error}")],
+        Err(error) => return (image, vec![format!("stage 0 mono: {error}")]),
     };
     let reference = observe(built, case, Engine::Compiled(&mono));
-    let image = observe(built, case, Engine::Compiled(program));
     let alike = image.stdout == reference.stdout
         && image.stderr == reference.stderr
         && image.exit == reference.exit
@@ -1291,7 +1298,7 @@ fn compare_image(case: &Case, built: &Built, program: &Program) -> Vec<String> {
             "native lowering of the Wizzy image failed: {error}"
         )),
     }
-    failures
+    (image, failures)
 }
 
 /// Every `sample`th run program and project, and each of `RUN_FROM_WIZZY_IMAGES`, among those `WIZZY_CASES` selects,

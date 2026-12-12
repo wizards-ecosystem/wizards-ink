@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::interp::heap::BLOCK_STRUCT;
 use crate::interp::value::Value as GuestValue;
 use wizir::code::BodyId;
+use wizir::ids::StructId;
 
 use super::helpers::{wizzy_native_block_construct, wizzy_native_clone_object};
 use super::objects::NativeObject;
@@ -41,5 +42,24 @@ fn a_block_built_and_copied_through_a_borrow_of_its_owner_stays_alive() {
         assert!(!inner.is_unique());
         assert!(matches!(inner[..], [GuestValue::Int(7)]));
     }
+    assert!(state.owns_nothing());
+}
+
+#[test]
+fn a_decomposed_struct_stays_a_tuple_inside_a_native_construction() {
+    let mut state = NativeState::new(BodyId(0), REGISTERS, Rc::default());
+    let nominal = StructId(7);
+    let value = GuestValue::new_struct(nominal, [GuestValue::Int(21)]);
+    let fields = value.field(0).expect("the struct's field") as *const GuestValue;
+    let product = value.decompose(nominal, 1).expect("the matching nominal");
+    state.write_value(0, product);
+    assert_eq!(construct(&mut state, 1, 0, 1), HELPER_SUCCESS);
+
+    let outer = state.take_value(1).expect("the native construction result");
+    let Some(GuestValue::Tuple(block)) = outer.field(0) else {
+        panic!("the inserted product keeps its tuple kind");
+    };
+    assert_eq!(block.as_ptr(), fields);
+    assert!(matches!(block[..], [GuestValue::Int(21)]));
     assert!(state.owns_nothing());
 }

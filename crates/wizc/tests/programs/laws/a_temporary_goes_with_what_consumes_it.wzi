@@ -35,6 +35,18 @@ fn give() -> Channel<Ledger> uses io {
     return filled("returned")
 }
 
+fn describe(first: read Ledger, second: read Ledger, marker: Int) -> String {
+    "read {first.name} and {second.name}: {marker}"
+}
+
+fn by_default(item: read Ledger = Ledger(name: "default")) -> String {
+    item.name
+}
+
+fn fail_argument() -> Int {
+    panic("later argument failed")
+}
+
 fn main() uses io {
     print("{count(filled("an argument"))} printed after the callee returned")
     print("{filled("a receiver").count()} printed after the receiver's call")
@@ -66,5 +78,15 @@ fn main() uses io {
     let _ = filled("an abandoned temporary")
     print("after the abandonment")
     print("{[filled("in a temporary list")].len()} counted from a temporary list")
+    print("read {Ledger(name: "a temporary field").name}")
+    print(describe(Ledger(name: "first argument"), Ledger(name: "second argument"), 1))
+    let outcome = supervise {
+        describe(Ledger(name: "first held"), Ledger(name: "second held"), fail_argument())
+    }
+    match outcome {
+        Ok(_) => print("unexpected success")
+        Err(fault) => print(fault.message())
+    }
+    print(by_default())
     print("main ends")
 }

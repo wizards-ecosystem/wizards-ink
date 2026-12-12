@@ -291,7 +291,7 @@ pub fn closes(found: inout World, module: Int, json: Int, out: inout List<Diagno
         }
         var named: Int? = None
         for candidate in candidates {
-            if named.is_none() && takes(found, found.fns[candidate], index) {
+            if named.is_none() && resource_parameter(found, candidate) == Some(index) {
                 named = Some(candidate)
             }
         }
@@ -337,13 +337,21 @@ pub fn builtin_closes(found: inout World) {
     }
 }
 
-fn takes(found: World, close: Function, owner: Int) -> Bool {
-    let params = close.signature.params
-    params.len() == 1 && params[0].passing == ByValue
-        && match found.types.kind(params[0].ty) {
-            Nominal(def, _) => def == owner
-            _ => false
-        }
+fn resource_parameter(found: World, function: Int) -> Int? {
+    let params = found.fns[function].signature.params
+    if params.len() != 1 || params[0].passing != ByValue {
+        return None
+    }
+    match found.types.kind(params[0].ty) {
+        Nominal(def, _) if found.defs[def].kind == ResourceDef => Some(def)
+        _ => None
+    }
+}
+
+/// Only the registered closer retires the argument instead of closing it on failure.
+pub fn retired_resource(found: World, function: Int) -> Int? {
+    let def = resource_parameter(found, function) ?? return None
+    if found.defs[def].close == Some(ClosedBy(function)) { Some(def) } else { None }
 }
 
 fn close_contract(

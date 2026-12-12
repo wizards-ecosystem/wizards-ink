@@ -131,7 +131,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
         let program =
             vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
-        let failures = compare_image(case, &built, &program);
+        let (_, failures) = compare_image(case, &built, &program);
         assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
         if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
             continue;
@@ -149,6 +149,52 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
     probe(&invalid, &["check", "std"], 1);
+    benchmark_pins(cases, &b.executable, &right);
+}
+
+/// B must satisfy the recorded answers even if the two frontends agree on a wrong result.
+fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path) {
+    const LEETCODE: &str = "evals/leetcode/comparisons/";
+    const AWFY: &str = "benchmarks/are-we-fast-yet/";
+    cases.retain(|case| case.label.starts_with(LEETCODE) || case.label.starts_with(AWFY));
+    cases.extend(run_cases("benchmarks/are-we-fast-yet/soak"));
+    for (prefix, required) in [(LEETCODE, 130), (AWFY, 14)] {
+        let mut labels = BTreeSet::new();
+        for case in cases.iter().filter(|case| case.label.starts_with(prefix)) {
+            assert!(runs(case) && labels.insert(&case.label), "{}", case.label);
+            if let Golden::Beside(base) = &case.golden {
+                assert!(base.with_extension("stdout").is_file(), "{}", case.label);
+            }
+        }
+        assert_eq!(labels.len(), required, "{prefix} pins");
+    }
+    let failures = on_workers(&cases, 1, |case| {
+        let output = Command::new(b)
+            .current_dir(dir)
+            .env_clear()
+            .args(["image", "std", &case.file])
+            .stdin(fs::File::open(repo().join(&case.label)).unwrap())
+            .output()
+            .expect("run B on the benchmark");
+        if !output.status.success() || !output.stderr.is_empty() {
+            return vec![format!(
+                "B exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )];
+        }
+        let built = built_of(case, None).expect("stage 0 checks the benchmark");
+        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+        let program = match vm::decode_for(&output.stdout, &built.checked, &units) {
+            Ok(program) => program,
+            Err(error) => return vec![error.to_string()],
+        };
+        let (run, mut failures) = compare_image(case, &built, &program);
+        failures.extend(super::compare(case, &run, false));
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    eprintln!("B matched the 130 LeetCode and 14 Are We Fast Yet answers on both engines");
 }
 
 fn directory(name: &str) -> PathBuf {

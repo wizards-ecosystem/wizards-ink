@@ -653,6 +653,8 @@ pub struct Program {
     built: List<Bool>
     /// What each body is lowered from, by body.
     requests: List<Request>
+    parents: List<BodyId?>
+    asking: BodyId?
     requested: Map<Request, BodyId>
     /// Bodies requested and not yet taken by `next`.
     pending: List<BodyId>
@@ -748,6 +750,8 @@ pub fn new(table: Instructions) -> Program {
         bodies: [],
         built: [],
         requests: [],
+        parents: [],
+        asking: None,
         requested: Map<Request, BodyId>(),
         pending: [],
         functions: [],
@@ -793,6 +797,7 @@ pub fn request(program: inout Program, wanted: Request) -> BodyId {
     program.bodies.push(body(program.table, "", -1, Span(start: 0, end: 0), [], 0))
     program.built.push(false)
     program.requests.push(wanted)
+    program.parents.push(program.asking)
     program.requested[wanted] = id
     program.pending.push(id)
     id
@@ -837,7 +842,9 @@ pub fn test_body(program: inout Program, index: Int) -> BodyId {
 
 /// The next requested body to lower, newest first.
 pub fn next(program: inout Program) -> BodyId? {
-    program.pending.pop()
+    let next = program.pending.pop()
+    program.asking = next
+    next
 }
 
 /// Stores a lowered body in the place its request reserved.

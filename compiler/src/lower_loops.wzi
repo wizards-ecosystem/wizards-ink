@@ -19,6 +19,7 @@ import typed.Callee
 import typed.Source
 import types
 import types.Type
+import types.TypeId
 import view
 import wirm
 import wirm.Label
@@ -64,6 +65,7 @@ enum Walk {
     StrideValue
     /// A collection by position; a map or a set steps past its removed entries (ADR-0095).
     Positions(Bool)
+    ArenaEntries(List<TypeId>)
 }
 
 // A `for` loop's registers, from its base: the index, the limit, a test, and a range value's
@@ -433,14 +435,19 @@ fn enter_for(
                     )
             lower.save(&l, held)
             lower.resume(&l, step, 1)
-            lower.schedule(&l, iterable, Into(Register(index: held)))
+            let dst = if let ArenaEntries(_) = walk {
+                l.b.temp()
+            } else {
+                Register(index: held)
+            }
+            lower.schedule(&l, iterable, Into(dst))
         }
     }
 }
 
 /// The loop's first test, its top, and the binder's element; then its body.
 fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: Walk) {
-    let _ = lower.value(&l)
+    let evaluated = lower.value(&l)
     if let Literal(_, _, _) | Descent(_, _, _) = walk {
         let _ = lower.value(&l)
     }
@@ -452,6 +459,23 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     let flag = Register(index: base + flag_at)
     let inclusive = Register(index: base + inclusive_at)
     let source = Register(index: slot)
+    if let ArenaEntries(args) = walk {
+        let domain = lower.read(l, evaluated)
+        let domains = l.domains ?? return lower.not_yet(&l, "an arena without entries")
+        let function = lower.function_id(&l, domains.entries, args)
+        let pc = l
+            .b
+            .call(
+                source,
+                wirm.Callee.ToFunction(function),
+                domain,
+                1,
+                wirm.WritebacksId(index: 0),
+                at,
+            )
+        lower.writes(&l, pc, l.typed.slots[slot])
+        l.b.free_to(domain.index)
+    }
     lower_cleanup.open(&l, step.node)
     if slot >= 0 {
         lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
@@ -502,11 +526,11 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             l.b.bind(top)
             Falling
         }
-        Positions(tombstoned) => {
+        Positions(_) | ArenaEntries(_) => {
             let _ = l.b.int(index, 0, at)
             let _ = l.b.unary("IterLen", limit, source, at)
             l.b.bind(top)
-            if tombstoned {
+            if walk == Positions(true) {
                 let _ = l.b.unary("IterAdvance", index, source, at)
             }
             let _ = l.b.jump_if_int_ge(index, limit, exit, at)
@@ -533,7 +557,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             Some(slot) if !lower.is_cell(l, slot) => Register(index: slot)
             _ => l.b.temp()
         }
-        if let Positions(_) = walk {
+        if let Positions(_) | ArenaEntries(_) = walk {
             let element = wirm.Operand(place: whole(source), mode)
             let pc = l.b.iter_elem(into, element, index, at)
             lower.writes(&l, pc, ty)
@@ -582,6 +606,8 @@ fn walk_of(l: inout Lowering, iterable: NodeId) -> Walk? {
         Nominal(def, _) if Some(def) == world.owned_type(l.world, "Range") =>
             Some(RangeValue)
         Nominal(def, _) if Some(def) == l.world.lang.stride => Some(StrideValue)
+        Nominal(def, args) if Some(def) == l.world.lang.arena =>
+            Some(ArenaEntries(l.world.types.items(args)))
         _ => None
     }
 }
@@ -634,7 +660,7 @@ fn unwrapped(l: Lowering, node: NodeId) -> NodeId {
 
 fn registers(walk: Walk) -> Int {
     match walk {
-        Literal(_, _, false) | Positions(_) => 2
+        Literal(_, _, false) | Positions(_) | ArenaEntries(_) => 2
         Literal(_, _, true) | Descent(_, _, _) => 3
         RangeValue | StrideValue => 4
     }

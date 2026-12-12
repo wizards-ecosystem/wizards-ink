@@ -8,6 +8,7 @@ import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
+import lower_domains
 import lower_exprs
 import token.TokenKind
 import tree.NodeId
@@ -55,7 +56,8 @@ pub fn place(l: inout Lowering, step: Step) {
         if let Some(at) = typed.row(l.typed, step.node) {
             if l.typed.names[at].is_some() {
                 return match step.want {
-                    Located => lower.not_yet(&l, "a qualified name used as a place")
+                    Located | Destination =>
+                        lower.not_yet(&l, "a qualified name used as a place")
                     _ => lower_exprs.name(&l, step)
                 }
             }
@@ -231,7 +233,7 @@ fn optional_field(l: inout Lowering, step: Step) {
 
 /// A place, or a read of one: its root, its indexes in written order, then the projection.
 fn path(l: inout Lowering, step: Step) {
-    let located = step.want == Located
+    let located = step.want == Located || step.want == Destination
     // A map read returns an Option. ReadPath needs a local receiver, even
     // when the map lives in a captured field. Evaluate it before the key.
     // A write still needs the original place so it can update its owner.
@@ -243,6 +245,10 @@ fn path(l: inout Lowering, step: Step) {
     } else {
         let (root, steps) = steps_of(l, step.node)
         (root, steps, base_of(l, root))
+    }
+    let owned = match lower.type_of(l, root) {
+        Some(ty) if base == Computed && !copyable(&l, ty) => Some(ty)
+        _ => None
     }
     let indexes = steps.filter(fn(node) { view.kind(l.s, node) == IndexExpr })
     if step.phase == 0 {
@@ -266,7 +272,14 @@ fn path(l: inout Lowering, step: Step) {
             at -= 1
         }
         if base == Computed {
-            lower.schedule(&l, root, Anywhere)
+            let want = if owned.is_some() {
+                let reg = l.b.temp()
+                lower_cleanup.hold(&l, reg)
+                Into(reg)
+            } else {
+                Anywhere
+            }
+            lower.schedule(&l, root, want)
         }
         return
     }
@@ -280,13 +293,23 @@ fn path(l: inout Lowering, step: Step) {
     }
     let window = lower.restore(&l)
     let mark = lower.restore(&l)
-    let projections = projections(&l, steps, window) ?? return
+    var guards = List<lower_domains.Guard>()
+    let projections = projections(&l, steps, window, &guards) ?? return
     let found = wirm.Place(root: start, path: wirm.path(&l.program, projections))
+    let location = lower_domains.Location(place: found, guards)
+    if step.want == Destination {
+        return l.places.push(location)
+    }
+    let _ = lower_domains.checked(&l, location, lower.span(l, step.node))
     match step.want {
-        Located => lower.locate(&l, found)
+        Located => l.places.push(location)
         _ => {
             let dst = Register(index: lower.restore(&l))
             read(&l, step, found, projections, dst)
+            if let (Local(reg), Some(ty)) = (start, owned) {
+                lower_cleanup.let_go(&l, reg)
+                lower_cleanup.discard(&l, reg, ty, root)
+            }
             l.b.free_to(mark)
         }
     }
@@ -410,7 +433,12 @@ fn base_of(l: Lowering, root: NodeId) -> Base {
 }
 
 /// Each step's projection, the `n`th index read from the `n`th register of the window.
-fn projections(l: inout Lowering, steps: List<NodeId>, window: Int) -> List<Proj>? {
+fn projections(
+    l: inout Lowering,
+    steps: List<NodeId>,
+    window: Int,
+    guards: inout List<lower_domains.Guard>,
+) -> List<Proj>? {
     var found = List<Proj>()
     var index = window
     for node in steps {
@@ -435,15 +463,13 @@ fn projections(l: inout Lowering, steps: List<NodeId>, window: Int) -> List<Proj
                     &l,
                     "an index, whose kind `typed.indexes` does not hold",
                 )
-        found.push(
-            match kind {
-                ListIndex => AtIndex(reg)
-                MapKey => AtKey(reg)
-                ListSlice => AtSlice(reg)
-                ArenaSlot | GraphNode | GraphLink =>
-                    return missing(&l, "an arena or graph index")
-            },
-        )
+        match kind {
+            ListIndex => found.push(AtIndex(reg))
+            MapKey => found.push(AtKey(reg))
+            ListSlice => found.push(AtSlice(reg))
+            ArenaSlot | GraphNode | GraphLink =>
+                lower_domains.project(&l, &found, &guards, node, kind, reg)
+        }
     }
     Some(found)
 }
@@ -475,7 +501,7 @@ fn assign(l: inout Lowering, step: Step) {
             let (root, steps) = steps_of(l, target)
             if op.is_some() {
                 lower.resume(&l, step, 3)
-                return lower.schedule(&l, target, Located)
+                return lower.schedule(&l, target, Destination)
             }
             if let InSlot(slot) = base_of(l, root) {
                 if steps.len() == 0 && !reaches(l, value, slot) {
@@ -485,7 +511,7 @@ fn assign(l: inout Lowering, step: Step) {
             }
             lower.resume(&l, step, 2)
             lower.schedule(&l, value, Anywhere)
-            lower.schedule(&l, target, Located)
+            lower.schedule(&l, target, Destination)
         }
         1 => {
             let _ = lower.value(&l)
@@ -493,19 +519,20 @@ fn assign(l: inout Lowering, step: Step) {
         }
         2 => {
             let found = lower.value(&l)
-            let into = lower.located(&l)
-            write(&l, into, found, lower.span(l, step.node))
+            let at = lower.span(l, step.node)
+            let into = lower_domains.checked(&l, l.places.pop().unwrap(), at)
+            write(&l, into, found, at)
             finish(&l)
         }
         3 => {
-            let into = lower.located(&l)
+            let at = lower.span(l, step.node)
+            let into = lower_domains.checked(&l, l.places.last().unwrap(), at)
             let ty =
                 lower.type_of(l, target) ?? return lower.not_yet(&l, "an untyped place")
             let current = l.b.temp()
             let source = wirm.Operand(place: into, mode: Copied)
             let pc = l.b.load(current, source, lower.span(l, target))
             lower.writes(&l, pc, ty)
-            save_place(&l, into)
             lower.save(&l, current.index)
             lower.resume(&l, step, 4)
             lower.schedule(&l, value, Anywhere)
@@ -513,7 +540,8 @@ fn assign(l: inout Lowering, step: Step) {
         _ => {
             let right = lower.read(l, lower.value(&l))
             let current = Register(index: lower.restore(&l))
-            let into = restore_place(&l)
+            let location = l.places.pop().unwrap()
+            let into = location.place
             let ty =
                 lower.type_of(l, target) ?? return lower.not_yet(&l, "an untyped place")
             let at = lower.span(l, step.node)
@@ -525,6 +553,7 @@ fn assign(l: inout Lowering, step: Step) {
             let pc = arithmetic(&l, op ?? Plus, ty, dst, current, right, at) ?? return
             lower.writes(&l, pc, ty)
             if direct.is_none() {
+                let _ = lower_domains.checked(&l, location, at)
                 write(&l, into, Written(dst), at)
             }
             finish(&l)
@@ -613,28 +642,6 @@ fn arithmetic(
     }
     let rep = lower.rep(&l, ty)
     lower_exprs.operate(&l, numeric, rep, dst, left, right, at)
-}
-
-fn save_place(l: inout Lowering, found: wirm.Place) {
-    match found.root {
-        Local(reg) => {
-            lower.save(&l, reg.index)
-            lower.save(&l, 0)
-        }
-        Captured(index) => {
-            lower.save(&l, index)
-            lower.save(&l, 1)
-        }
-    }
-    lower.save(&l, found.path.index)
-}
-
-fn restore_place(l: inout Lowering) -> wirm.Place {
-    let path = wirm.PathId(index: lower.restore(&l))
-    let captured = lower.restore(&l) == 1
-    let index = lower.restore(&l)
-    let root = if captured { Captured(index) } else { Local(Register(index)) }
-    wirm.Place(root, path)
 }
 
 /// `(a, b) = value`: the value whole into a temporary, then each target in written order formed

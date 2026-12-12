@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::value::{
-    BLOCK_ENUM, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
+    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
 };
 use wizir::code::{BodyId, Reg, ScalarType};
 use wizir::ids::EnumId;
@@ -44,9 +44,8 @@ impl NativeObject {
             GuestValue::Map(map) if map.integers().is_some() => {
                 Self::IntMap(NativeIntMap::from_map(map))
             }
-            GuestValue::Struct(block) | GuestValue::Enum(block) | GuestValue::Tuple(block) => {
-                Self::Block(block)
-            }
+            GuestValue::Struct(block) | GuestValue::Enum(block) => Self::Block(block),
+            GuestValue::Tuple(block) if block.kind() == BLOCK_TUPLE => Self::Block(block),
             value => Self::Guest(value),
         }
     }
@@ -55,8 +54,8 @@ impl NativeObject {
         match self {
             Self::IntList(list) => {
                 let len = list.values().len();
-                let (data, capacity) = match list.values_mut() {
-                    Some(values) => (values.as_mut_ptr(), values.capacity()),
+                let (data, capacity) = match list.append_view() {
+                    Some(view) => view,
                     None => (list.values().as_ptr().cast_mut(), len),
                 };
                 NativeView {

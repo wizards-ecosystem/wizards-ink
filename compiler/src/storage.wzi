@@ -81,6 +81,7 @@ pub fn captured(body: Body, frames: List<Int>, closure: Int, index: Int) -> (Int
 pub enum Step {
     Root(Int, Int)
     Field(String)
+    Member(Int)
 }
 
 /// Places by parent and last step, each with its depth below its root.

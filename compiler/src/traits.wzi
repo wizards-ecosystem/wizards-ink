@@ -212,13 +212,20 @@ fn definition(found: World, table: Table, index: Int) -> Formula {
     let def = found.defs[index]
     let wanted = table.wanted
     if def.sealed && table.from != Some(def.module) {
-        if def.outside & world.bit(wanted) != 0 {
-            return holds_always()
+        let id = Some(index)
+        if id == found.lang.arena || id == found.lang.graph {
+            if wanted == Ord {
+                return fails()
+            }
+        } else if id != found.lang.handle && id != found.lang.link {
+            if def.outside & world.bit(wanted) != 0 {
+                return holds_always()
+            }
+            if wanted == Copy && def.kind != ResourceDef && !def.affine {
+                return every_param(def.generics.names.len())
+            }
+            return fails()
         }
-        if wanted == Copy && def.kind != ResourceDef && !def.affine {
-            return every_param(def.generics.names.len())
-        }
-        return fails()
     }
     if def.kind == ResourceDef && wanted != Transfer {
         return fails()

@@ -2,6 +2,7 @@
 // type once one is found. Every change is logged, so a speculative reading is undone to a mark
 // in the time it took, never by copying the whole state.
 
+import tree.NodeId
 import types
 import types.Row
 import types.Type
@@ -16,6 +17,7 @@ pub struct Infer {
     bound: List<TypeId?>
     rows: List<Row?>
     nested: List<(Int, Row)>
+    flows: List<(NodeId, Row)>
     trail: List<Change>
 }
 
@@ -34,10 +36,11 @@ pub struct Mark {
     unknowns: Int
     rows: Int
     nested: Int
+    flows: Int
 }
 
 pub fn new() -> Infer {
-    Infer(parents: [], ranks: [], bound: [], rows: [], nested: [], trail: [])
+    Infer(parents: [], ranks: [], bound: [], rows: [], nested: [], flows: [], trail: [])
 }
 
 pub fn mark(infer: Infer) -> Mark {
@@ -46,6 +49,7 @@ pub fn mark(infer: Infer) -> Mark {
         unknowns: infer.parents.len(),
         rows: infer.rows.len(),
         nested: infer.nested.len(),
+        flows: infer.flows.len(),
     )
 }
 
@@ -72,6 +76,7 @@ pub fn undo(infer: inout Infer, to: Mark) {
     infer.bound.truncate(to.unknowns)
     infer.rows.truncate(to.rows)
     infer.nested.truncate(to.nested)
+    infer.flows.truncate(to.flows)
 }
 
 pub fn fresh_row(infer: inout Infer) -> Row {
@@ -109,8 +114,17 @@ fn bind_row(infer: inout Infer, index: Int, found: Row) {
 
 /// A function value's type as it flows into a typed position: every row in it a fresh unknown,
 /// so the position decides it; a row of its parts that nothing decides is the one copied.
-pub fn flowing(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
-    copy_rows(&infer, &types, ty, true)
+pub fn flowing(
+    infer: inout Infer,
+    types: inout Types,
+    node: NodeId,
+    ty: TypeId,
+) -> TypeId {
+    let found = copy_rows(&infer, &types, ty, true)
+    if let Callable(_, _, row) = types.kind(found) {
+        infer.flows.push((node, row))
+    }
+    found
 }
 
 fn copy_rows(infer: inout Infer, types: inout Types, ty: TypeId, top: Bool) -> TypeId {

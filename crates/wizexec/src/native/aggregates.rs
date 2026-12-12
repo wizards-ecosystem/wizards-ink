@@ -100,7 +100,9 @@ impl NativeObject {
     pub(super) fn sync(&mut self, view: NativeView) {
         match self {
             Self::IntList(list) if view.dirty != 0 => {
-                list.sync_len(usize::try_from(view.len).expect("native list length fits the host"));
+                let len = usize::try_from(view.len).expect("native list length fits the host");
+                // SAFETY: compiled appends write each element before publishing the new length.
+                unsafe { list.sync_len(view.data, len) };
             }
             Self::IntMap(map) if view.dirty != 0 => {
                 assert!(

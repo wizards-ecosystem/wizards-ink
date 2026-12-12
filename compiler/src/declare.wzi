@@ -5,6 +5,7 @@ import codecs
 import entail
 import entail.Entailment
 import generated
+import foreign_trees
 import inhabited
 import outline
 import outline.ItemKind
@@ -52,6 +53,8 @@ pub struct Unit {
     bound: Map<String, Bound>
     syntax: Syntax
     codec_items: List<NodeId>
+    generated_values: Map<String, NodeId>
+    generated_functions: List<NodeId>
 }
 
 /// Which row of the world each item became, by item index.
@@ -687,9 +690,29 @@ fn lower_generated(
                     result: returned,
                     effects,
                 )
+                if let Some(wrapper) = built.wrapper {
+                    let node = foreign_trees.function(
+                        &d.units[d.at].syntax,
+                        built,
+                        params,
+                        wrapper,
+                    )
+                    d.world.fns[id].body = view.child(d.units[d.at].syntax, node, Block)
+                    d.units[d.at].generated_functions.push(node)
+                }
             }
         }
-        generated.Form.Value => {}
+        generated.Form.Value(shape) => {
+            if let Some(id) = rows.consts[index] {
+                d.world.consts[id].annotation = Some(
+                    lower_shape(&d, s, shape, reading, at),
+                )
+                if let generated.Shape.Named(kind) = shape {
+                    let node = generated.value_tree(&d.units[d.at].syntax, built, kind)
+                    d.units[d.at].generated_values[built.name] = node
+                }
+            }
+        }
     }
     for later in shown..d.diagnostics[d.at].len() {
         d.diagnostics[d.at][later].start = built.start

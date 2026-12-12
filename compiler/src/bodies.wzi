@@ -12,6 +12,7 @@ import format
 import holds
 import infer
 import infer.Infer
+import lowering
 import names
 import outline.ItemKind
 import report
@@ -238,7 +239,7 @@ struct Frame {
 struct Pending {
     callee: typed.Callee
     sources: List<typed.Source>
-    inouts: List<(Int, TypeId)>
+    inouts: List<(Int, NodeId, TypeId)>
     type_args: List<TypeId>
     witnesses: List<world.Witness>
 }
@@ -381,6 +382,9 @@ fn resume(c: inout Checker, unit: Unit, module: Int, from: Written) {
 /// The declaration of a constant of the unit at `index`, found by its start.
 fn constant_node(units: List<Unit>, index: Int, declared: world.Constant) -> NodeId? {
     let unit = units.get(index) ?? return None
+    if let Some(node) = unit.generated_values[declared.name] {
+        return Some(node)
+    }
     let items = unit.outline.items
     for at in 0..items.nodes.len() {
         if items.kinds[at] == ValueDecl && items.starts[at] == declared.start {
@@ -460,7 +464,9 @@ fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked 
             _ => {}
         }
     }
-    for node in unit.codec_items {
+    var generated_items = unit.codec_items
+    generated_items.extend(unit.generated_functions)
+    for node in generated_items {
         let body = view.child(c.s, node, Block) ?? continue
         if let Some(id) = declared.functions[(c.module, body.index)] {
             function(&c, node, id)
@@ -697,6 +703,13 @@ fn finish(c: inout Checker) {
             body.calls[at] = Some(settled_call(&c, &memo, pending, site))
         }
     }
+    for (node, written) in c.infer.flows {
+        if let Open(row) = infer.row(c.infer, written) {
+            var into = body.row_flows[node.index] ?? []
+            into.push(row)
+            body.row_flows[node.index] = into
+        }
+    }
     for (index, made) in c.closures {
         if let Some(at) = typed.row(body, NodeId(index)) {
             var slots = List<TypeId>()
@@ -887,7 +900,7 @@ fn call_text(c: Checker, found: typed.Call) -> String {
             match source {
                 FromReceiver => "r"
                 Given(at) => "g{at}"
-                Defaulted => "d"
+                Defaulted(_, _) => "d"
             },
         )
     }
@@ -908,14 +921,14 @@ fn settled_call(
     require_call_traits(&c, site, pending.callee, type_args)
     var inouts = List<typed.Inout>()
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
-    for (param, written) in pending.inouts {
+    for (param, place, written) in pending.inouts {
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, written)
         let passed = if traits.holds(c.world, copy, ty, c.bounds) {
             typed.Passed.CopiedBack
         } else {
             typed.Passed.MovedBack
         }
-        inouts.push(typed.Inout(param, passed, ty))
+        inouts.push(typed.Inout(param, place, passed, ty))
     }
     let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
     var evidence = List<typed.Evidence>()
@@ -954,7 +967,14 @@ fn settled_call(
             CallsValue(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
         other => other
     }
-    typed.Call(callee, sources: pending.sources, inouts, type_args, evidence)
+    var sources = pending.sources
+    for at in 0..sources.len() {
+        if let Defaulted(ty, read) = sources[at] {
+            let resolved = infer.resolved_in(c.infer, &c.world.types, &memo, ty)
+            sources[at] = Defaulted(resolved, read)
+        }
+    }
+    typed.Call(callee, sources, inouts, type_args, evidence)
 }
 
 fn require_call_traits(
@@ -1228,7 +1248,7 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
         let _ = infer_expr(&c, body, Some(result))
     } else {
         let body_ty = infer_expr(&c, body, None)
-        let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
+        let flowed = infer.flowing(&c.infer, &c.world.types, body, body_ty)
         if c.world.types.is_unit(result) {
             discard_body(&c, body, body_ty)
         } else if !unify(&c, flowed, result) {
@@ -1304,6 +1324,14 @@ fn option_inner(c: inout Checker, ty: TypeId) -> TypeId? {
     }
 }
 
+fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
+    var found = node
+    while view.kind(s, found) == ParenExpr {
+        found = view.children(s, found).get(0) ?? break
+    }
+    found
+}
+
 /// The expression's type, checked against `expected` where one is given, and written down
 /// where stage 0 writes it; parentheses are transparent.
 fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
@@ -1315,7 +1343,7 @@ fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     }
     let ty = synthesize(&c, node, expected)
     if let Some(want) = expected {
-        let flowed = infer.flowing(&c.infer, &c.world.types, ty)
+        let flowed = infer.flowing(&c.infer, &c.world.types, node, ty)
         expect(&c, node, flowed, want, "this expression")
     }
     record(&c, node, false, ty)
@@ -1556,6 +1584,18 @@ fn literal(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                     }
                 }
                 None => None
+            }
+            if hint == Some("Float32") {
+                if let Some(token) = view.tokens_of(c.s, node).get(0) {
+                    if !lowering.float32_holds(view.word_at(c.s, token).text) {
+                        error_at(
+                            &c,
+                            "float-literal-range",
+                            node,
+                            "this literal is outside what Float32 can hold (32-bit IEEE 754)",
+                        )
+                    }
+                }
             }
             scalar(&c, hint ?? "Float")
         }
@@ -1881,7 +1921,9 @@ fn let_statement(c: inout Checker, parts: List<NodeId>) -> Bool {
     let annotation = if parts.len() == 3 { Some(lower(&c, parts[1])) } else { None }
     let value = parts.get(parts.len() - 1) ?? return false
     let value_ty = infer_expr(&c, value, annotation)
-    let bound = annotation ?? infer.flowing(&c.infer, &c.world.types, value_ty)
+    let bound =
+        annotation
+            ?? infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, value), value_ty)
     bind_binder(&c, target, bound)
     is_never(&c, value_ty)
 }
@@ -2449,6 +2491,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         if builtins.len() + fns.len() == 1 {
             if let Some(id) = builtins.get(0) {
+                wrapper_primitive(&c, node, id)
                 c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
                 return function_value(&c, Provided(id))
             }
@@ -2920,7 +2963,7 @@ fn qualifier(c: Checker, base: NodeId) -> Qualifier {
             let def = c.world.modules[c.module].types[word.text] ?? return NoQualifier
             return EnumNamed(def)
         }
-        None => {}
+        Some(BoundaryPrimitive) | None => {}
     }
     if local(c, word.text).is_some()
         || c.catalog.consts.contains_key((c.module, word.text)) {
@@ -3010,6 +3053,7 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
                     return function_value(&c, Declared(public[0]))
                 }
                 if public.len() == 0 && builtins.len() == 1 {
+                    wrapper_primitive(&c, node, builtins[0])
                     c.resolutions[node.index] = typed.Resolution.BuiltinRef(builtins[0])
                     return function_value(&c, Provided(builtins[0]))
                 }
@@ -3216,6 +3260,16 @@ fn call_at(
         FieldExpr => method(&c, node, callee, args, expected)
         NameExpr => {
             let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
+            if c.s.protected[callee] == Some(BoundaryPrimitive) {
+                let candidates = c.catalog.builtins[(c.world.prelude, word.text)] ?? []
+                for id in candidates {
+                    if c.world.builtins[id].wrapper_only {
+                        return finish_call(&c, Provided(id), args, None, expected)
+                    }
+                }
+                not_yet(&c, "a boundary primitive absent from the prelude")
+                return c.world.types.failed()
+            }
             if c.s.protected[callee] == Some(OwnType) {
                 let def =
                     c.world.modules[c.module].types[word.text]
@@ -3645,6 +3699,9 @@ fn call_typed(
     arg_types: inout List<TypeId>,
 ) -> TypeId {
     let (slots, result, type_args) = signature(&c, target)
+    if let (Provided(id), Some(site)) = (target, c.calling) {
+        wrapper_primitive(&c, site, id)
+    }
     if let Some(site) = c.calling {
         apply_written(&c, site, target, type_args)
     }
@@ -3653,8 +3710,11 @@ fn call_typed(
         None => []
     }
     var callee = callee_of(c, target)
-    var sources = slots.map(fn(_) { typed.Source.Defaulted })
+    var sources = slots.map(
+        fn(slot) { typed.Source.Defaulted(slot.ty, slot.passing == Read) },
+    )
     var offset = 0
+    var places = Map<Int, NodeId>()
     if let Some(given) = first {
         offset = 1
         if sources.len() > 0 {
@@ -3665,8 +3725,14 @@ fn call_typed(
         }
         match slots.get(0) {
             Some(slot) => {
+                places[0] = given.node
                 let flowed = if given.flows {
-                    infer.flowing(&c.infer, &c.world.types, given.ty)
+                    infer.flowing(
+                        &c.infer,
+                        &c.world.types,
+                        unwrapped(c.s, given.node),
+                        given.ty,
+                    )
                 } else {
                     given.ty
                 }
@@ -3710,6 +3776,7 @@ fn call_typed(
                 filled[slot] = true
                 sources[slot] = typed.Source.Given(arg.at)
                 if arg.by_ref {
+                    places[slot] = arg.value
                     let ty = place(&c, arg.value)
                     arg_types.push(ty)
                     expect(&c, arg.value, ty, slots[slot].ty, "this inout argument")
@@ -3730,13 +3797,15 @@ fn call_typed(
             }
         }
     }
-    var inouts = List<(Int, TypeId)>()
+    var inouts = List<(Int, NodeId, TypeId)>()
     for at in 0..slots.len() {
         if !filled[at] && !slots[at].default {
             c.failures += 1
         }
-        if filled[at] && slots[at].passing == Passing.Inout {
-            inouts.push((at, slots[at].ty))
+        if slots[at].passing == Passing.Inout {
+            if let Some(place) = places[at] {
+                inouts.push((at, place, slots[at].ty))
+            }
         }
     }
     if let Some(site) = c.calling {
@@ -4540,7 +4609,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let outer_returns = c.returns
     c.returns = returned
     let body_ty = infer_expr(&c, body, None)
-    let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
+    let flowed = infer.flowing(&c.infer, &c.world.types, body, body_ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     leave_frame(&c, node, depth)
@@ -4557,7 +4626,7 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
-    let flowed = infer.flowing(&c.infer, &c.world.types, ty)
+    let flowed = infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, body), ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     leave_frame(&c, node, depth)
@@ -4956,6 +5025,19 @@ fn shown_resolved(c: inout Checker, ty: TypeId) -> String {
     let names = types.Names(..c.world.labels, params: c.generics)
     let resolved = infer.resolved(c.infer, &c.world.types, ty)
     types.display(c.world.types, names, resolved)
+}
+
+fn wrapper_primitive(c: inout Checker, node: NodeId, id: Int) {
+    let primitive = c.world.builtins[id]
+    if !primitive.wrapper_only || view.generated(c.s, node) {
+        return
+    }
+    let native = primitive.name.starts_with("native_")
+    let code = if native { "native-primitive" } else { "component-primitive" }
+    let declaration = if native { "binding" } else { "component" }
+    let message =
+        "`{primitive.name}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may"
+    error_at(&c, code, node, message)
 }
 
 fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {

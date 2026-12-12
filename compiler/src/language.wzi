@@ -570,6 +570,7 @@ fn function(
             generics,
             signature: Signature(params, result, effects),
             cleanup,
+            wrapper_only: try flag(entries, "wrapper-only"),
             identity,
         ),
     )

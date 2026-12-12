@@ -25,6 +25,7 @@ pub struct Syntax {
 pub enum Reference {
     OwnType
     StandardJson
+    BoundaryPrimitive
 }
 
 /// A word of the source and where it is.
@@ -190,6 +191,11 @@ pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
 
 /// A constant's value: the first expression after its `=`.
 pub fn constant_value(s: Syntax, node: NodeId) -> NodeId? {
+    if generated(s, node) {
+        return children(s, node)
+            .filter(fn(child) { is_expression(kind(s, child)) })
+            .get(0)
+    }
     let eq =
         tokens_of(s, node).filter(fn(token) { s.tokens.kinds[token] == Eq }).get(0)
             ?? return None

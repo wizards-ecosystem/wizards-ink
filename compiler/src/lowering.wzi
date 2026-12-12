@@ -5,6 +5,7 @@ import outline
 import string_text
 import report
 import report.Diagnostic
+import std.num
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
@@ -265,6 +266,31 @@ fn float_holds(text: String) -> Bool {
     if exponent == -323 {
         return significant
             > "24703282292062327208828439643411068618252990130716238221279284125033775363510437593264991".encode_utf8()
+    }
+    true
+}
+
+/// Whether rounding decimal text to binary32 gives a finite, non-underflowed value.
+pub fn float32_holds(text: String) -> Bool {
+    let digits = text.replace("_", "")
+    let value = match digits.parse_float32() {
+        Ok(value) => value
+        Err(_) => return false
+    }
+    let bits = num.to_bits(value)
+    if bits >= Uint32(0x7f800000) {
+        return false
+    }
+    if bits != Uint32(0) {
+        return true
+    }
+    for byte in digits.encode_utf8() {
+        if byte == 0x65 || byte == 0x45 {
+            break
+        }
+        if byte >= 0x31 && byte <= 0x39 {
+            return false
+        }
     }
     true
 }

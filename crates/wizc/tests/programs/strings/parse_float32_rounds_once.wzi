@@ -11,6 +11,12 @@ fn shown(text: String) -> String {
 fn main() uses io {
     let tie = "1.00000005960464477539063"
     let twice = Float32(tie.parse_float().unwrap())
+    let literal: Float32 = 1.00000005960464477539063
+    let largest: Float32 = 3.4028235e38
+    let smallest: Float32 = 1e-45
+    print(
+        "literal: {num.to_bits(literal)} {num.to_bits(largest)} {num.to_bits(smallest)}",
+    )
     print("{tie}: {shown(tie)} through Float {num.to_bits(twice)}")
     for text in ["0.1", "3.4028235e38", "1e40", "-inf", "1e-46", "-0.0", "x1"] {
         print("{text}: {shown(text)}")

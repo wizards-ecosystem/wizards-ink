@@ -12,8 +12,10 @@ import holds.Holds
 import lower_calls
 import lower_cleanup
 import lower_exprs
+import lower_instances
 import lower_loops
 import lower_patterns
+import lower_domains
 import lower_places
 import lower_tasks
 import lower_world
@@ -50,12 +52,14 @@ pub enum Want {
     Anywhere
     ForEffect
     Located
+    Destination
 }
 
 /// A requested closure body's enclosing definition and the types its captures have there.
 pub struct Enclosed {
     owner: Owner
     captures: List<TypeId>
+    dictionaries: Int
 }
 
 /// Where a body reads one of its captures, and the capture's type.
@@ -87,6 +91,7 @@ pub struct Step {
 pub struct Lowering {
     program: wirm.Program
     world: World
+    domains: lower_world.DomainAccess?
     held: Holds
     solved: traits.Solved
     /// The derived traits and the conformances by head, which a requirement's call reaches its
@@ -102,11 +107,13 @@ pub struct Lowering {
     /// The instance's type arguments, by the definition's type parameters, and those parameters'
     /// derived traits.
     subst: List<TypeId>
+    erased: Bool
+    dictionaries: List<wirm.Root>
     bounds: List<Int>
     copies: traits.Table
     work: List<Step>
     values: List<Value>
-    places: List<wirm.Place>
+    places: List<lower_domains.Location>
     /// What a construct keeps between its phases, popped in the order it was pushed back.
     saved: List<Int>
     pattern_selectors: Map<Int, Register>
@@ -160,6 +167,7 @@ pub fn lower(
     var l = Lowering(
         program,
         world: found,
+        domains: lower_world.access(found),
         held,
         solved,
         known: entail.known(found, solved),
@@ -171,6 +179,8 @@ pub fn lower(
         typed: empty,
         s: first.syntax,
         subst: [],
+        erased: false,
+        dictionaries: [],
         bounds: [],
         copies: traits.table(solved, Copy, found.hosts),
         work: [],
@@ -235,22 +245,15 @@ fn lower_body(l: inout Lowering, id: wirm.BodyId) {
 
 fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<TypeId>?) {
     let f = l.world.fns[index]
-    let types =
-        wanted
-            ?? return not_yet(
-                &l,
-                "`{f.name}`'s erased instance, which takes dictionaries",
-            )
+    let types = wanted ?? []
     let t =
         l.typed_functions[index]
             ?? return not_yet(&l, "`{f.name}`, a body no check typed")
-    if types.len() != f.generics.names.len() {
-        return not_yet(
-            &l,
-            "`{f.name}` without its type arguments, a polymorphic recursion",
-        )
+    if wanted.is_some() && types.len() != f.generics.names.len() {
+        return not_yet(&l, "`{f.name}` without its type arguments")
     }
     begin(&l, t, f.module, types, f.generics.bounds)
+    l.erased = wanted.is_none()
     var params = List<wirm.Param>()
     var entry = List<wirm.Type>()
     var passing = List<Passing>()
@@ -271,10 +274,24 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
         )
         passing.push(param.passing)
     }
+    let hidden = if l.erased { f.generics.witnesses.len() } else { 0 }
+    for _ in 0..hidden {
+        params.push(dictionary_param())
+        entry.push(wirm.Type.Owned(AnyRep))
+    }
     let span = wirm.Span(start: f.start, end: f.end)
-    l.b = wirm.body(l.program.table, f.name, f.module, span, params, t.slots.len())
+    let slots = if t.slots.len() > params.len() { t.slots.len() } else { params.len() }
+    l.b = wirm.body(l.program.table, f.name, f.module, span, params, slots)
     l.b.entry = entry
+    l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
     l.b.result = rep(&l, f.signature.result)
+    for index in 0..hidden {
+        let source = wirm.Root.Local(Register(index: passing.len() + index))
+        let dst = l.b.temp()
+        let pc = l.b.assign(dst, dictionary_operand(source, wirm.Mode.Moved), span)
+        l.b.set_class(pc, Counted)
+        l.dictionaries.push(wirm.Root.Local(dst))
+    }
     frame(&l, t.root, passing)
     finish(&l, id)
 }
@@ -289,7 +306,7 @@ fn default_body(
     wanted: List<TypeId>?,
 ) {
     let f = l.world.fns[index]
-    let types = wanted ?? return not_yet(&l, "a default of `{f.name}`'s erased instance")
+    let types = wanted ?? []
     let t =
         l.typed_functions[index]
             ?? return not_yet(&l, "`{f.name}`, a body no check typed")
@@ -390,7 +407,7 @@ fn closure_body(
     let enclosed =
         l.enclosed[id.index]
             ?? panic("closure body {id.index} was requested outside closure_request")
-    let types = wanted ?? return not_yet(&l, "a closure of an erased instance")
+    let types = wanted ?? []
     let (t, item, bounds) = match enclosed.owner {
         OfFunction(index) =>
             (
@@ -407,6 +424,7 @@ fn closure_body(
     let found =
         typed_body.closures[at] ?? return not_yet(&l, "a closure the check left unread")
     begin(&l, typed_body, module, types, bounds)
+    l.erased = wanted.is_none()
     l.typed.slots = found.slots
     l.typed.cells = found.cells
     l.steady = found.slots.map(fn(_) { false })
@@ -420,6 +438,16 @@ fn closure_body(
         }
         declared.push(wirm.CaptureDecl(storage, class: class(&l, ty), rep: rep(&l, ty)))
         l.captured.push(Captured(root: wirm.Root.Captured(index), ty))
+    }
+    for _ in 0..enclosed.dictionaries {
+        l.dictionaries.push(wirm.Root.Captured(declared.len()))
+        declared.push(
+            wirm.CaptureDecl(
+                storage: wirm.Storage.Snapshotted,
+                class: Counted,
+                rep: AnyRep,
+            ),
+        )
     }
     let site = wirm.Definition.ClosureDef(module, node.index)
     let instance = l.instances[site] ?? 0
@@ -483,8 +511,13 @@ pub fn closure_request(
         )
     }
     let definition = wirm.Definition.ClosureDef(l.typed.module, node.index)
-    let id = wirm.request(&l.program, wirm.Request(definition, types: Some(l.subst)))
-    l.enclosed[id.index] = Enclosed(owner: l.typed.owner, captures)
+    let types = if l.erased { None } else { Some(l.subst) }
+    let id = wirm.request(&l.program, wirm.Request(definition, types))
+    l.enclosed[id.index] = Enclosed(
+        owner: l.typed.owner,
+        captures,
+        dictionaries: l.dictionaries.len(),
+    )
     id
 }
 
@@ -516,6 +549,8 @@ fn begin(
     l.typed = t
     l.s = l.units[module - l.world.hosts].syntax
     l.subst = subst
+    l.erased = false
+    l.dictionaries = []
     l.bounds = bounds
     l.copies = traits.table(l.solved, Copy, module)
     l.work = []
@@ -613,7 +648,7 @@ fn move_in_captures(l: inout Lowering, at: wirm.Span) {
 pub fn run(l: inout Lowering) {
     while l.missing.is_none() {
         let next = l.work.pop() ?? break
-        if let Located = next.want {
+        if next.want == Located || next.want == Destination {
             lower_places.place(&l, next)
             continue
         }
@@ -685,14 +720,10 @@ pub fn value(l: inout Lowering) -> Value {
     }
 }
 
-pub fn locate(l: inout Lowering, found: wirm.Place) {
-    l.places.push(found)
-}
-
-/// The place the last node lowered under `Located` left.
+/// A place already checked at the point its argument was evaluated.
 pub fn located(l: inout Lowering) -> wirm.Place {
     match l.places.pop() {
-        Some(found) => found
+        Some(found) => found.place
         None => panic("a step of `{l.b.name}` left no place")
     }
 }
@@ -781,7 +812,22 @@ pub fn function_id(
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    wirm.function(&l.program, index, Some(types), l.world.fns[index].item)
+    let wanted = lower_instances.arguments(l.program, l.world.types, index, types)
+    wirm.function(&l.program, index, wanted, l.world.fns[index].item)
+}
+
+pub fn erased_function(l: inout Lowering, index: Int) -> wirm.FunctionId {
+    let f = l.world.fns[index]
+    let wanted = if f.generics.names.len() == 0 { Some([]) } else { None }
+    wirm.function(&l.program, index, wanted, f.item)
+}
+
+pub fn dictionary_param() -> wirm.Param {
+    wirm.Param(mode: wirm.ParamMode.ByValue, class: Counted)
+}
+
+pub fn dictionary_operand(root: wirm.Root, mode: wirm.Mode) -> wirm.Operand {
+    wirm.Operand(place: wirm.Place(root, path: wirm.PathId(index: 0)), mode)
 }
 
 /// A built-in by the signature the language table writes for it.

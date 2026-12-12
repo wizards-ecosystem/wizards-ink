@@ -115,27 +115,37 @@ fn literal(l: inout Lowering, step: Step) {
         }
         FloatLiteral => {
             let text = view.word_at(l.s, token).text.replace("_", "")
-            let found = match text.parse_float() {
-                Ok(found) => found
-                Err(_) => return lower.not_yet(&l, "a float literal that does not read")
-            }
             match rep {
-                FloatRep => {
-                    let _ = l.b.float(dst, found, at)
-                }
-                RawRep(F64) => {
-                    let bits = Uint128(num.to_bits(Float64(found)))
+                RawRep(F32) => {
+                    let found = match text.parse_float32() {
+                        Ok(found) => found
+                        Err(_) =>
+                            return lower.not_yet(&l, "a float literal that does not read")
+                    }
+                    let bits = Uint128(num.to_bits(found))
                     let id = wirm.number(
                         &l.program,
-                        wirm.Number(kind: RawDomain(F64), bits),
+                        wirm.Number(kind: RawDomain(F32), bits),
                     )
                     let _ = l.b.number_value(dst, id, at)
                 }
-                RawRep(F32) =>
-                    return lower.not_yet(
-                        &l,
-                        "a `Float32` literal, until the prelude reads decimal text as `Float32` rounded once",
-                    )
+                FloatRep | RawRep(F64) => {
+                    let found = match text.parse_float() {
+                        Ok(found) => found
+                        Err(_) =>
+                            return lower.not_yet(&l, "a float literal that does not read")
+                    }
+                    if rep == FloatRep {
+                        let _ = l.b.float(dst, found, at)
+                    } else {
+                        let bits = Uint128(num.to_bits(Float64(found)))
+                        let id = wirm.number(
+                            &l.program,
+                            wirm.Number(kind: RawDomain(F64), bits),
+                        )
+                        let _ = l.b.number_value(dst, id, at)
+                    }
+                }
                 _ => return lower.not_yet(&l, "a float literal of a type no float is")
             }
         }
@@ -1030,6 +1040,9 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
             }
             _ => {}
         }
+    }
+    for root in l.dictionaries {
+        sources.push(wirm.CaptureSource.Snapshot(lower.dictionary_operand(root, Copied)))
     }
     let body = lower.closure_request(&l, node, found)
     let captures = wirm.capture_list(&l.program, sources)

@@ -627,6 +627,8 @@ fn declared_units(
                 bound: resolution.bound,
                 syntax: module.outlined.syntax,
                 codec_items: [],
+                generated_values: Map<String, tree.NodeId>(),
+                generated_functions: [],
             ),
         )
     }
@@ -801,7 +803,7 @@ fn analyze_partial(
         }
         let syntax = d.units[index].syntax
         let walked = linear.check(
-            program.world,
+            &program.world,
             solved,
             syntax,
             hosts + index,

@@ -290,12 +290,11 @@ fn forwarded_params(found: World, signature: Signature) -> List<Int> {
     params
 }
 
-/// What calling a value of type `ty` may exercise: its row, when the type is a function's; a row
-/// the body leaves open stands for the function values that reach it, which the typed body does
-/// not record yet.
-fn structural(found: World, ty: TypeId?) -> Summary? {
+/// What a callable type admits, including values that flowed into an inferred row.
+fn structural(found: World, ty: TypeId?, rows: Map<Int, Summary>) -> Summary? {
     let known = ty ?? return None
     match found.types.kind(known) {
+        Callable(_, _, Open(row)) => Some(rows[row] ?? nothing())
         Callable(_, _, row) => Some(row_summary(row))
         _ => None
     }
@@ -330,6 +329,7 @@ struct Reading {
 /// the slots read this pass, and whether a slot read this pass grew after, so another pass is due.
 struct Walk {
     values: List<Summary?>
+    rows: Map<Int, Summary>
     frames: Map<Int, Summary>
     slots: Map<(Int, Int), Summary>
     read: Set<(Int, Int)>
@@ -353,6 +353,7 @@ fn walk(r: Reading) -> Summary {
     let low = block.index - r.site.s.tree.size[block.index] + 1
     var w = Walk(
         values: [],
+        rows: Map<Int, Summary>(),
         frames: Map<Int, Summary>(),
         slots: Map<(Int, Int), Summary>(),
         read: Set<(Int, Int)>(),
@@ -391,17 +392,28 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
     }
-    if body.closures[row].is_some() {
+    let found = if body.closures[row].is_some() {
         let inner = w.frames[row] ?? nothing()
         if view.kind(s, node) == ClosureExpr {
-            w.values[row] = Some(inner)
+            Some(inner)
         } else {
             absorb(&w, frame, inner)
+            None
         }
-        return
+    } else {
+        value_of(r, &w, node, frame)
     }
-    let found = value_of(r, &w, node, frame)
     w.values[row] = found
+    if let Some(value) = found {
+        for into in body.row_flows[node.index] ?? [] {
+            let before = w.rows[into] ?? nothing()
+            let after = join(before, value)
+            if before != after {
+                w.rows[into] = after
+                w.again = true
+            }
+        }
+    }
 }
 
 /// The function value a node gives: what its name means, the branches that give its value, or the
@@ -429,7 +441,7 @@ fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
         }
         MatchExpr =>
             joined(r, w, parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
-        _ => structural(r.p.found, body.types[row])
+        _ => structural(r.p.found, body.types[row], w.rows)
     }
 }
 
@@ -458,7 +470,7 @@ fn named(
     match found {
         FunctionRef(callee) => direct(r.summaries[callee])
         BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
-        ConstantRef(_) => structural(r.p.found, ty) ?? nothing()
+        ConstantRef(_) => structural(r.p.found, ty, w.rows) ?? nothing()
         LocalSlot(slot) => slot_value(r, &w, (frame, slot))
         CaptureIndex(index) => match captured(r.site, frame, index) {
             Some(place) => slot_value(r, &w, place)
@@ -487,7 +499,7 @@ fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
             None => None
         }
     }
-    structural(r.p.found, ty) ?? nothing()
+    structural(r.p.found, ty, w.rows) ?? nothing()
 }
 
 /// The frame and slot a capture reads, followed out through each closure between.
@@ -600,10 +612,8 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
     let s = r.site.s
     let args = arguments(s, node)
     let receiver = receiver_of(s, node)
-    for (arg, lent) in args {
-        if lent {
-            lend(r, &w, frame, arg)
-        }
+    for lent in call.inouts {
+        lend(r, &w, frame, lent.place, lent.ty)
     }
     match call.callee {
         CallsFunction(callee) => {
@@ -650,7 +660,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let callee = view.children(s, node).get(0)
             let summary =
                 valued(r, w, callee)
-                    ?? (structural(r.p.found, Some(ty)) ?? unknown(untyped_value))
+                    ?? (structural(r.p.found, Some(ty), w.rows) ?? unknown(untyped_value))
             absorb(&w, frame, summary)
         }
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
@@ -672,7 +682,7 @@ fn argument(
             None => Some(unknown(untyped_value))
         }
         Some(FromReceiver) => Some(valued(r, w, receiver) ?? unknown(untyped_value))
-        Some(Defaulted) => None
+        Some(Defaulted(_, _)) => None
         None => Some(unknown(untyped_value))
     }
 }
@@ -689,17 +699,23 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
     match body.names.get(row) ?? None {
         Some(FunctionRef(function)) => direct(r.summaries[function])
         Some(BuiltinRef(builtin)) => builtin_summary(r.p.found, builtin)
-        _ => structural(r.p.found, body.types.get(row) ?? None) ?? nothing()
+        _ =>
+            structural(r.p.found, body.types.get(row) ?? None, Map<Int, Summary>())
+                ?? nothing()
     }
 }
 
 /// A slot lent to an `inout` parameter may hold whatever its row admits when the call writes it
 /// back.
-fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId) {
-    let row = arg.index - r.site.body.first
-    let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
-    if let Some(found) = structural(r.p.found, r.site.body.types[row]) {
-        bind(&w, place, found)
+fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
+    var place = arg
+    while view.kind(r.site.s, place) == ParenExpr {
+        place = view.children(r.site.s, place).get(0) ?? return
+    }
+    let row = place.index - r.site.body.first
+    let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
+    if let Some(found) = structural(r.p.found, Some(ty), w.rows) {
+        bind(&w, target, found)
     }
 }
 
@@ -766,7 +782,7 @@ fn reached_by(p: Program, body: Body) -> List<Int> {
         if let CallsFunction(callee) = call.callee {
             reached.add(callee)
             for param in 0..call.sources.len() {
-                if call.sources[param] == Defaulted {
+                if let Defaulted(_, _) = call.sources[param] {
                     if let Some(named) = default_function(p, callee, param) {
                         reached.add(named)
                     }
@@ -792,12 +808,8 @@ fn default_function(p: Program, callee: Int, param: Int) -> Int? {
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
 fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
-    var closes = Map<Int, Int>()
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
-        if let Some(ClosedBy(id)) = info.close {
-            closes[id] = def
-        }
         if let Some(ClosedByBuiltin(id)) = info.close {
             let builtin = p.found.builtins[id]
             if builtin.cleanup.len() > 0 {
@@ -844,7 +856,7 @@ fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
                     || next.forwarded != summaries[member].forwarded
                     || next.cleanup != summaries[member].cleanup
             if next.cleanup != summaries[member].cleanup {
-                if let Some(def) = closes[member] {
+                if let Some(def) = holds.retired_resource(p.found, member) {
                     let signature = p.found.fns[member].signature
                     holds.require_cleanup(p.found, &p.held, def, signature, next.cleanup)
                 }

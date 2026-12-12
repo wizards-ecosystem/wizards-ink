@@ -49,7 +49,7 @@ impl Scalar {
         }
     }
 
-    fn empty(self) -> Words {
+    fn words(self, capacity: usize) -> Words {
         let width = match self {
             Self::Bool => 1,
             Self::Fixed(kind) => kind.bits() / 8,
@@ -57,18 +57,18 @@ impl Scalar {
             Self::Int | Self::Float | Self::Raw(FloatKind::F64) => 8,
         };
         match width {
-            1 => Words::W1(Vec::new()),
-            2 => Words::W2(Vec::new()),
-            4 => Words::W4(Vec::new()),
-            8 => Words::W8(Vec::new()),
-            _ => Words::W16(Vec::new()),
+            1 => Words::W1(Vec::with_capacity(capacity)),
+            2 => Words::W2(Vec::with_capacity(capacity)),
+            4 => Words::W4(Vec::with_capacity(capacity)),
+            8 => Words::W8(Vec::with_capacity(capacity)),
+            _ => Words::W16(Vec::with_capacity(capacity)),
         }
     }
 }
 
 /// Flat elements at one width; a scalar's bits are zero above its width.
 #[derive(Clone, Debug)]
-pub enum Words {
+enum Words {
     W1(Vec<u8>),
     W2(Vec<u16>),
     W4(Vec<u32>),
@@ -192,7 +192,7 @@ impl Words {
 
 /// A list's storage: general values, or one scalar kind flat at its width.
 #[derive(Clone, Debug)]
-pub enum Elements {
+enum Elements {
     Values(Vec<Value>),
     Flat(Scalar, Words),
 }
@@ -218,13 +218,13 @@ impl Elements {
         match self {
             Self::Values(values) if values.is_empty() => {
                 if let Some(kind) = wanted {
-                    *self = Self::Flat(kind, kind.empty());
+                    *self = Self::Flat(kind, kind.words(0));
                 }
             }
             Self::Flat(kind, words) if Some(*kind) != wanted => {
                 if words.len() == 0 {
                     *self = match wanted {
-                        Some(kind) => Self::Flat(kind, kind.empty()),
+                        Some(kind) => Self::Flat(kind, kind.words(0)),
                         None => Self::Values(Vec::new()),
                     };
                 } else {
@@ -316,8 +316,13 @@ impl Elements {
                 words.splice(range, replacement);
                 return;
             }
-            (_, replacement) => replacement.into_values(),
+            (_, replacement) => replacement,
         };
+        if self.len() == 0 && replacement.len() != 0 && matches!(replacement, Self::Flat(..)) {
+            *self = replacement;
+            return;
+        }
+        let replacement = replacement.into_values();
         if self.len() == 0 {
             for value in replacement {
                 self.push(value);
@@ -404,18 +409,34 @@ pub struct WzList {
 
 impl WzList {
     pub fn new(values: Vec<Value>) -> Self {
-        Self::from_values(values.into_iter())
+        if let Some(kind) = values.first().and_then(Scalar::of)
+            && values[1..]
+                .iter()
+                .all(|value| Scalar::of(value) == Some(kind))
+        {
+            let mut words = kind.words(values.len());
+            for value in values {
+                words.push(Scalar::bits(&value));
+            }
+            Self::from_elements(Elements::Flat(kind, words))
+        } else {
+            Self::from_elements(Elements::Values(values))
+        }
     }
 
     pub fn from_values(values: impl Iterator<Item = Value>) -> Self {
         let mut values = values.peekable();
-        let mut elements = match values.peek().and_then(Scalar::of) {
-            Some(kind) => Elements::Flat(kind, kind.empty()),
-            None => Elements::Values(Vec::with_capacity(values.size_hint().0)),
+        let Some(kind) = values.peek().and_then(Scalar::of) else {
+            return Self::from_elements(Elements::Values(values.collect()));
         };
+        let mut elements = Elements::Flat(kind, kind.words(values.size_hint().0));
         for value in values {
             elements.push(value);
         }
+        Self::from_elements(elements)
+    }
+
+    fn from_elements(elements: Elements) -> Self {
         let len = elements.len();
         Self {
             storage: Heap::new(elements),
@@ -426,13 +447,8 @@ impl WzList {
 
     /// An empty list that is flat for `Int` from the start.
     #[cfg(not(target_family = "wasm"))]
-    pub fn ints(values: Vec<i64>) -> Self {
-        let len = values.len();
-        Self {
-            storage: Heap::new(Elements::Flat(Scalar::Int, Words::W8(values))),
-            start: 0,
-            len,
-        }
+    pub(super) fn ints(values: Vec<i64>) -> Self {
+        Self::from_elements(Elements::Flat(Scalar::Int, Words::W8(values)))
     }
 
     pub fn len(&self) -> usize {
@@ -546,14 +562,12 @@ impl WzList {
     }
 
     pub fn push(&mut self, value: Value) {
-        self.normalize();
-        self.storage.make_mut().push(value);
+        self.own_exactly().push(value);
         self.len += 1;
     }
 
     pub fn pop(&mut self) -> Option<Value> {
-        self.normalize();
-        let value = self.storage.make_mut().pop();
+        let value = self.own_exactly().pop();
         if value.is_some() {
             self.len -= 1;
         }
@@ -597,12 +611,8 @@ impl WzList {
 
     pub fn replace_range(&mut self, range: Range<usize>, replacement: Self) {
         debug_assert!(range.start <= range.end && range.end <= self.len);
-        let replacement = match replacement.into_storage().try_unwrap() {
-            Ok(elements) => elements,
-            Err(storage) => (*storage).clone(),
-        };
-        self.normalize();
-        let elements = self.storage.make_mut();
+        let replacement = replacement.into_elements();
+        let elements = self.own_exactly();
         elements.splice(range, replacement);
         self.len = elements.len();
     }
@@ -622,26 +632,36 @@ impl WzList {
         self.start = 0;
     }
 
-    fn normalize(&mut self) {
+    fn own_exactly(&mut self) -> &mut Elements {
         if self.start == 0 && self.len == self.storage.len() {
-            return;
+            return self.storage.make_mut();
         }
-        let replacement = Heap::new(Elements::Values(Vec::new()));
-        let storage = std::mem::replace(&mut self.storage, replacement);
-        self.storage = Heap::new(take_window(storage, self.start, self.len));
-        self.start = 0;
+        self.detach_visible_if_shared();
+        let elements = self.storage.make_mut();
+        if self.start != 0 || self.len != elements.len() {
+            elements.truncate_front(self.start, self.len);
+            self.start = 0;
+        }
+        elements
     }
 
-    fn into_storage(mut self) -> Heap<Elements> {
-        self.normalize();
-        self.storage
+    fn into_elements(self) -> Elements {
+        match self.storage.try_unwrap() {
+            Ok(mut elements) => {
+                if self.start != 0 || self.len != elements.len() {
+                    elements.truncate_front(self.start, self.len);
+                }
+                elements
+            }
+            Err(storage) => storage.window(self.start..self.start + self.len),
+        }
     }
 
     pub fn into_vec(self) -> Vec<Value> {
-        match self.into_storage().try_unwrap() {
-            Ok(elements) => elements.into_values(),
-            Err(storage) => storage.copied_values(),
+        if !self.is_unique() {
+            return self.to_vec();
         }
+        self.into_elements().into_values()
     }
 
     pub(super) fn storage_count(&self) -> usize {
@@ -654,7 +674,7 @@ impl WzList {
 
     /// The flat `Int` elements of a list whose window is its whole storage.
     #[cfg(not(target_family = "wasm"))]
-    pub fn int_values(&self) -> Option<&[i64]> {
+    pub(super) fn int_values(&self) -> Option<&[i64]> {
         match &*self.storage {
             Elements::Flat(Scalar::Int, Words::W8(values))
                 if self.start == 0 && self.len == values.len() =>
@@ -668,7 +688,7 @@ impl WzList {
     /// Whether a unique list whose window is its whole storage is flat `Int`s, which an empty
     /// one becomes.
     #[cfg(not(target_family = "wasm"))]
-    pub fn adopt_ints(&mut self) -> bool {
+    pub(super) fn adopt_ints(&mut self) -> bool {
         if self.int_values().is_some() {
             return true;
         }
@@ -682,7 +702,7 @@ impl WzList {
 
     /// The flat `Int` buffer of a unique list whose window is its whole storage.
     #[cfg(not(target_family = "wasm"))]
-    pub fn int_values_mut(&mut self) -> Option<&mut Vec<i64>> {
+    pub(super) fn int_values_mut(&mut self) -> Option<&mut Vec<i64>> {
         if !self.storage.is_unique() {
             return None;
         }
@@ -694,29 +714,29 @@ impl WzList {
     }
 
     /// Publishes a length compiled code wrote into the flat `Int` buffer's spare capacity.
+    ///
+    /// # Safety
+    ///
+    /// Every appended slot below `len` has been initialized through `data`.
     #[cfg(not(target_family = "wasm"))]
-    pub fn sync_int_len(&mut self, len: usize) {
+    pub(super) unsafe fn sync_int_len(&mut self, data: *const i64, len: usize) {
         let values = self
             .int_values_mut()
             .expect("dirty native lists are unique and flat");
+        assert_eq!(
+            data.addr(),
+            values.as_ptr().addr(),
+            "a dirty native list view names this list's elements"
+        );
         assert!(
             (values.len()..=values.capacity()).contains(&len),
             "native list length stays within its initialized append window"
         );
         if len > values.len() {
-            // SAFETY: JIT-only. The JIT initializes every slot below `len` before
-            // publishing it; the assertion bounds that append window by this unique
-            // Vec's capacity.
+            // SAFETY: the caller initializes the append window bounded above.
             unsafe { values.set_len(len) };
         }
         self.len = len;
-    }
-}
-
-impl Heap<Elements> {
-    fn copied_values(&self) -> Vec<Value> {
-        let len = self.len();
-        (0..len).map(|at| self.get(at).into_owned()).collect()
     }
 }
 
@@ -756,15 +776,44 @@ impl From<u128> for Wide {
     }
 }
 
-fn take_window(storage: Heap<Elements>, start: usize, len: usize) -> Elements {
-    match storage.try_unwrap() {
-        Ok(mut elements) => {
-            elements.truncate_front(start, len);
-            elements
-        }
-        Err(storage) => {
-            crate::interp::heap::record_cow_clone(len);
-            storage.window(start..start + len)
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interp::heap::{counters, reset_counters, stop_counters};
+
+    #[test]
+    fn resizing_a_flat_window_detaches_once_when_shared_and_reuses_unique_storage() {
+        let raw = |bits| Value::Raw(RawFloat::from_bits(FloatKind::F32, bits));
+        let bits = |list: &WzList| {
+            list.iter()
+                .map(|value| match value.as_ref() {
+                    Value::Raw(raw) => raw.bits(),
+                    _ => panic!("expected an F32 element"),
+                })
+                .collect::<Vec<_>>()
+        };
+        reset_counters();
+        let source = WzList::new(vec![raw(0), raw(0x7fc0_0001), raw(0x8000_0000)]);
+        let mut shared = source.slice(1, 2);
+        let before = counters();
+        shared.push(raw(0x7fc0_0002));
+        assert_eq!(counters().allocations - before.allocations, 1);
+        assert_eq!(counters().cow_clones - before.cow_clones, 1);
+        assert_eq!(bits(&shared), [0x7fc0_0001, 0x7fc0_0002]);
+        assert_eq!(bits(&source), [0, 0x7fc0_0001, 0x8000_0000]);
+
+        let mut unique = source.slice(1, 3);
+        drop(source);
+        let before = counters();
+        assert!(matches!(unique.pop(), Some(Value::Raw(value)) if value.bits() == 0x8000_0000));
+        assert_eq!(counters().allocations, before.allocations);
+        assert_eq!(counters().cow_clones, before.cow_clones);
+        assert_eq!(bits(&unique), [0x7fc0_0001]);
+
+        drop((shared, unique));
+        let after = counters();
+        stop_counters();
+        assert_eq!(after.allocations, after.logical_frees);
+        assert_eq!(after.releases, after.retains + after.logical_frees);
     }
 }

@@ -1,0 +1,191 @@
+import generated.Item
+import generated.Param
+import generated.Wrapper
+import synthetic.Builder
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view.Reference
+import view.Syntax
+import view.Word
+
+pub fn function(
+    s: inout Syntax,
+    item: Item,
+    params: List<Param>,
+    wrapper: Wrapper,
+) -> NodeId {
+    var b = Builder(
+        syntax: s,
+        origin: Word(text: item.name, start: item.start, end: item.end),
+        ordinal: 0,
+    )
+    let function = b.mark()
+    b.token(Fn, "fn")
+    b.token(Ident, item.name)
+    let list = b.mark()
+    b.token(Lparen, "(")
+    for index in 0..params.len() {
+        if index > 0 {
+            b.token(Comma, ",")
+        }
+        let param = b.mark()
+        b.pattern(params[index].label)
+        let _ = b.node(param, Param)
+    }
+    b.token(Rparen, ")")
+    let _ = b.node(list, ParamList)
+    let body = b.block()
+    match wrapper {
+        Instantiate(site, instance) => instantiate(&b, site, instance)
+        ComponentFunction(site, member) => component_call(&b, site, member, params)
+        ComponentClose(site, instance) => close(&b, site, 0, instance, "instance", false)
+        NativeFunction(site, member) => native_call(&b, site, member, params)
+        NativeClose(site, member, owned) => close(&b, site, member, owned, "owner", true)
+    }
+    b.end_block(body)
+    let node = b.node(function, FnItem)
+    s = b.syntax
+    node
+}
+
+enum Operand {
+    Integer(Int)
+    Local(String)
+    Field(String, String)
+}
+
+fn primitive(b: inout Builder, name: String, operands: List<Operand>) {
+    let call = b.mark()
+    b.name(name, Some(BoundaryPrimitive))
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    if operands.len() == 1 {
+        operand(&b, operands[0])
+    } else {
+        let tuple = b.mark()
+        b.token(Lparen, "(")
+        for index in 0..operands.len() {
+            if index > 0 {
+                b.token(Comma, ",")
+            }
+            operand(&b, operands[index])
+        }
+        b.token(Rparen, ")")
+        let _ = b.node(tuple, TupleExpr)
+    }
+    let _ = b.node(arg, Arg)
+    b.token(Rparen, ")")
+    let _ = b.node(args, ArgList)
+    let _ = b.node(call, CallExpr)
+}
+
+fn operand(b: inout Builder, value: Operand) {
+    match value {
+        Integer(number) => b.literal(IntLiteral, "{number}")
+        Local(name) => b.name(name, None)
+        Field(name, field) => {
+            let start = b.mark()
+            b.name(name, None)
+            b.member(start, field)
+        }
+    }
+}
+
+fn instantiate(b: inout Builder, site: Int, instance: String) {
+    let call = b.mark()
+    b.name(instance, Some(OwnType))
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    b.token(Ident, "id")
+    b.token(Colon, ":")
+    primitive(&b, "component_instantiate", [Integer(site)])
+    let _ = b.node(arg, Arg)
+    b.token(Rparen, ")")
+    let _ = b.node(args, ArgList)
+    let _ = b.node(call, CallExpr)
+}
+
+fn component_call(b: inout Builder, site: Int, member: Int, params: List<Param>) {
+    var operands = [Integer(site), Integer(member), Integer(0), Field("instance", "id")]
+    for index in 1..params.len() {
+        operands.push(Local(params[index].label))
+    }
+    primitive(&b, "component_call", operands)
+}
+
+fn native_call(b: inout Builder, site: Int, member: Int, params: List<Param>) {
+    var operands = [Integer(site), Integer(member)]
+    for index in 1..params.len() {
+        operands.push(Local(params[index].label))
+    }
+    let simulated = b.mark()
+    b.token(Let, "let")
+    let name = b.bind("simulated")
+    b.pattern(name)
+    b.token(Eq, "=")
+    primitive(&b, "native_twin", operands)
+    let _ = b.node(simulated, LetStmt)
+    primitive(&b, "native_call", operands)
+}
+
+fn close(
+    b: inout Builder,
+    site: Int,
+    member: Int,
+    ty: String,
+    owner: String,
+    native: Bool,
+) {
+    let matching = b.mark()
+    b.token(Match, "match")
+    b.name(owner, None)
+    b.token(Lbrace, "{{")
+    let arm = b.mark()
+    let pattern = b.spelling([ty])
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    let field = if native { "handle" } else { "id" }
+    b.token(Ident, field)
+    b.token(Colon, ":")
+    let handle = b.bind(field)
+    b.pattern(handle)
+    let _ = b.node(arg, PatArg)
+    b.token(Rparen, ")")
+    let _ = b.node(args, PatArgList)
+    let _ = b.node(pattern, PathPat)
+    b.token(FatArrow, "=>")
+    let body = b.block()
+    let operands = [Integer(site), Integer(member), Local(handle)]
+    if native {
+        let simulated = b.mark()
+        b.token(Let, "let")
+        let name = b.bind("simulated")
+        b.pattern(name)
+        b.token(Eq, "=")
+        primitive(&b, "native_twin", operands)
+        let _ = b.node(simulated, LetStmt)
+        let status = b.mark()
+        b.token(Let, "let")
+        let status_name = b.bind("status")
+        b.pattern(status_name)
+        b.token(Colon, ":")
+        b.type_path(["Int"])
+        b.token(Eq, "=")
+        primitive(&b, "native_call", operands)
+        let _ = b.node(status, LetStmt)
+        let unit = b.mark()
+        b.token(Lparen, "(")
+        b.token(Rparen, ")")
+        let _ = b.node(unit, TupleExpr)
+    } else {
+        primitive(&b, "component_close", operands)
+    }
+    b.end_block(body)
+    let _ = b.node(arm, MatchArm)
+    b.token(Rbrace, "}}")
+    let _ = b.node(matching, MatchExpr)
+}

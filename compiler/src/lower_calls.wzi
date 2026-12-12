@@ -1,7 +1,6 @@
 // Calls: every callee kind, arguments in written order into a window, defaults, `inout`
 // writebacks, and the plans a call holds while it runs.
 
-import entail
 import holds
 import lower
 import lower.Lowering
@@ -9,13 +8,13 @@ import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
+import lower_dictionaries
 import lower_places
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import typed
 import typed.Callee
-import typed.Owner
 import typed.Passed
 import typed.Source
 import types
@@ -40,6 +39,7 @@ enum Seat {
     Owned
     Placed
     Lent
+    LentTemporary(Int)
 }
 
 /// One argument in evaluation order: the expression or place it is, and the parameter it fills.
@@ -83,18 +83,15 @@ fn enter(
     callee: NodeId,
     items: List<Item>,
 ) {
-    let defaults = found.sources.any(fn(source) { source == Defaulted })
-    if value_type(found).is_some() && (items.len() > 0 || defaults)
-        && is_linear(&l, callee) {
+    if value_type(found).is_some() && items.len() > 0 && is_linear(&l, callee) {
         return lower.not_yet(
             &l,
             "a call of a linear function value with arguments after it",
         )
     }
-    let count = window_size(found, items)
     let dst = lower.target(&l, step.want)
     let mark = l.b.mark()
-    let window = if count == 0 { dst } else { l.b.window(count) }
+    let window = call_window(&l, found, items, dst)
     lower.save(&l, dst.index)
     lower.save(&l, mark)
     lower.save(&l, window.index)
@@ -113,6 +110,7 @@ fn schedule_arguments(l: inout Lowering, items: List<Item>, window: Register) {
         let want = match item.seat {
             Owned => Into(Register(index: window.index + item.param))
             Placed | Lent => Located
+            LentTemporary(offset) => Into(Register(index: window.index + offset))
         }
         lower.schedule(&l, item.node, want)
     }
@@ -136,8 +134,7 @@ fn field_call(
         0 => {
             let dst = lower.target(&l, step.want)
             let mark = l.b.mark()
-            let count = window_size(found, items)
-            let window = if count == 0 { dst } else { l.b.window(count) }
+            let window = call_window(&l, found, items, dst)
             lower.save(&l, dst.index)
             lower.save(&l, mark)
             lower.save(&l, window.index)
@@ -260,8 +257,7 @@ fn optional_call(
                 cleanup,
                 dst,
             )
-            let count = found.sources.len()
-            let window = if count == 0 { dst } else { l.b.window(count) }
+            let window = call_window(&l, found, items, dst)
             match param {
                 Some(param) => {
                     let seated = Register(index: window.index + param)
@@ -324,9 +320,9 @@ fn optional_call(
             schedule_arguments(&l, items, window)
         }
         _ => {
-            let places = argument_places(&l, items, found.sources.len())
             let end = Label(index: lower.restore(&l))
             let window = Register(index: lower.restore(&l))
+            let places = argument_places(&l, items, found.sources.len())
             let value = Register(index: lower.restore(&l))
             let mark = lower.restore(&l)
             let dst = Register(index: lower.restore(&l))
@@ -350,18 +346,18 @@ fn optional_call(
             ) {
                 return lower.not_yet(&l, what)
             }
-            for reg in held(&l, items, window) {
-                lower_cleanup.let_go(&l, reg)
-            }
             if linear && !reads {
                 if let Some(param) = param {
                     lower_cleanup.let_go(&l, Register(index: window.index + param))
                 }
             }
-            if retained {
-                lower_cleanup.let_go(&l, value)
-                lower_cleanup.release(&l, [value.index], at)
-            }
+            release_arguments(
+                &l,
+                items,
+                window,
+                if retained { Some(value) } else { None },
+                at,
+            )
             lower_places.optional_join(&l, step.node, result, dst, payload, end)
             if let ForEffect = step.want {
                 lower_cleanup.discard(&l, dst, result.ty, step.node)
@@ -400,11 +396,12 @@ fn plan(
         return Ok(items)
     }
     let passing = passing_of(l, found.callee)
+    var next_temp = found.sources.len() + dictionary_count(l, found)
     if include_receiver {
         if let Some(param) = found.sources.index_of(FromReceiver) {
             let callee = lower.first_child(l, node) ?? return Err("a call")
             let receiver = lower.first_child(l, callee) ?? return Err("a call's receiver")
-            items.push(try item(&l, found, passing, receiver, param))
+            items.push(item(&l, found, passing, receiver, param, &next_temp))
         }
     }
     for at in 0..written.len() {
@@ -414,9 +411,9 @@ fn plan(
         let value = lower.first_child(l, written[at]) ?? return Err("an argument")
         if view.kind(l.s, value) == RefExpr {
             let place = lower.first_child(l, value) ?? return Err("an `&` argument")
-            items.push(try item(&l, found, passing, place, param))
+            items.push(item(&l, found, passing, place, param, &next_temp))
         } else {
-            items.push(try item(&l, found, passing, value, param))
+            items.push(item(&l, found, passing, value, param, &next_temp))
         }
     }
     Ok(items)
@@ -430,19 +427,20 @@ fn item(
     passing: List<Passing>,
     node: NodeId,
     param: Int,
-) -> Result<Item, String> {
+    next_temp: inout Int,
+) -> Item {
     if found.inouts.any(fn(passed) { passed.param == param }) {
-        return Ok(Item(node, param, seat: Placed))
+        return Item(node, param, seat: Placed)
     }
     if passing.get(param) == Some(Read) && is_linear(&l, node) {
-        if !typed.is_place(l.s, l.typed, node) {
-            return Err(
-                "a linear argument to a `read` parameter that is no place, which the call cleans after it",
-            )
+        if typed.is_place(l.s, l.typed, node) {
+            return Item(node, param, seat: Lent)
         }
-        return Ok(Item(node, param, seat: Lent))
+        let offset = next_temp
+        next_temp += 1
+        return Item(node, param, seat: LentTemporary(offset))
     }
-    Ok(Item(node, param, seat: Owned))
+    Item(node, param, seat: Owned)
 }
 
 /// Each parameter's passing; a constructor, a variant and a function value take theirs by value.
@@ -467,24 +465,81 @@ fn is_linear(l: inout Lowering, node: NodeId) -> Bool {
     }
 }
 
-/// The window's registers that own a linear argument until the call takes them, released on any
-/// exit taken while a later argument is evaluated.
+/// The evaluated arguments whose owners an early exit must release.
 fn held(l: inout Lowering, items: List<Item>, window: Register) -> List<Register> {
     var regs = List<Register>()
     for item in items {
-        if item.seat == Owned && is_linear(&l, item.node) {
-            regs.push(Register(index: window.index + item.param))
+        match item.seat {
+            Owned if is_linear(&l, item.node) =>
+                regs.push(Register(index: window.index + item.param))
+            LentTemporary(offset) => regs.push(Register(index: window.index + offset))
+            _ => {}
         }
     }
     regs
 }
 
+fn release_arguments(
+    l: inout Lowering,
+    items: List<Item>,
+    window: Register,
+    receiver: Register?,
+    at: wirm.Span,
+) {
+    for reg in held(&l, items, window) {
+        lower_cleanup.let_go(&l, reg)
+    }
+    var owners = List<Int>()
+    for item in items {
+        if let LentTemporary(offset) = item.seat {
+            owners.push(window.index + offset)
+        }
+    }
+    if let Some(reg) = receiver {
+        lower_cleanup.let_go(&l, reg)
+        owners.push(reg.index)
+    }
+    lower_cleanup.release(&l, owners, at)
+}
+
 /// The window's registers: one per parameter, or for an update one per written argument.
-fn window_size(found: typed.Call, items: List<Item>) -> Int {
+fn window_size(l: Lowering, found: typed.Call, items: List<Item>) -> Int {
     match found.callee {
         Updates(_) => items.len()
-        _ => found.sources.len()
+        _ => found.sources.len() + dictionary_count(l, found)
     }
+}
+
+fn dictionary_count(l: Lowering, found: typed.Call) -> Int {
+    match found.callee {
+        CallsFunction(index) => l.world.fns[index].generics.witnesses.len()
+        CallsRequirement(contract, _, _) => {
+            var largest = 0
+            for conformance in l.world.conformances {
+                let count = conformance.generics.witnesses.len()
+                if conformance.conformed == Some(contract) && count > largest {
+                    largest = count
+                }
+            }
+            largest
+        }
+        _ => 0
+    }
+}
+
+fn call_window(
+    l: inout Lowering,
+    found: typed.Call,
+    items: List<Item>,
+    dst: Register,
+) -> Register {
+    var count = window_size(l, found, items)
+    for item in items {
+        if let LentTemporary(_) = item.seat {
+            count += 1
+        }
+    }
+    if count == 0 { dst } else { l.b.window(count) }
 }
 
 fn argument_places(
@@ -504,6 +559,11 @@ fn argument_places(
             Placed | Lent => {
                 places[item.param] = Some((lower.located(&l), item.node))
             }
+            LentTemporary(_) => {
+                let reg = lower.read(l, lower.value(&l))
+                let place = wirm.Place(root: Local(reg), path: wirm.PathId(index: 0))
+                places[item.param] = Some((place, item.node))
+            }
         }
     }
     places
@@ -516,13 +576,13 @@ fn finish(
     items: List<Item>,
     retained: Bool,
 ) {
-    let places = argument_places(&l, items, window_size(found, items))
+    let window = Register(index: lower.restore(&l))
+    let places = argument_places(&l, items, window_size(l, found, items))
     let value = if value_type(found).is_some() {
         Some(lower.read(l, lower.value(&l)))
     } else {
         None
     }
-    let window = Register(index: lower.restore(&l))
     let receiver = if retained { Some(Register(index: lower.restore(&l))) } else { None }
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
@@ -543,13 +603,7 @@ fn finish(
     ) {
         return lower.not_yet(&l, what)
     }
-    for reg in held(&l, items, window) {
-        lower_cleanup.let_go(&l, reg)
-    }
-    if let Some(reg) = receiver {
-        lower_cleanup.let_go(&l, reg)
-        lower_cleanup.release(&l, [reg.index], at)
-    }
+    release_arguments(&l, items, window, receiver, at)
     l.b.free_to(mark)
     if types.kind(l.world.types, ty) == Never {
         let _ = l.b.bare("Unreachable", at)
@@ -571,119 +625,63 @@ fn invoke(
     at: wirm.Span,
     value: Register?,
 ) -> Result<(), String> {
-    let target = try callee_of(&l, found, value)
     lend(&l, items, places, window, at)
     let writebacks = writebacks_of(&l, found, places)
-    fill_defaults(&l, found, window, at)
-    let pc = l.b.call(dst, target, window, found.sources.len(), writebacks, at)
+    let owners = fill_defaults(&l, found, window, at)
+    let (target, count) = try callee_of(&l, found, value, window, at)
+    let pc = l.b.call(dst, target, window, count, writebacks, at)
     lower.writes(&l, pc, ty)
+    lower_cleanup.release(&l, owners, at)
     Ok(())
 }
 
-/// What a call reaches, its body requested: a function at its instance, which is what
-/// monomorphization is here; a requirement through the conformance its closed type has, called
-/// directly; a built-in; a constructor; a variant; or the function value it evaluated.
+/// A call's target and argument count, including any dictionaries passed to an erased function.
 fn callee_of(
     l: inout Lowering,
     found: typed.Call,
     value: Register?,
-) -> Result<wirm.Callee, String> {
+    window: Register,
+    at: wirm.Span,
+) -> Result<(wirm.Callee, Int), String> {
+    let count = found.sources.len()
     match found.callee {
         CallsFunction(index) => {
             var args = List<TypeId>()
             for ty in found.type_args {
                 args.push(lower.closed(&l, ty))
             }
-            Ok(wirm.Callee.ToFunction(try instance(&l, index, args)))
+            lower_dictionaries.named(&l, index, args, window, count, at)
         }
-        CallsRequirement(_, requirement, bound) => implementation(&l, requirement, bound)
+        CallsRequirement(contract, requirement, bound) =>
+            lower_dictionaries.requirement(
+                &l,
+                contract,
+                requirement,
+                bound,
+                window,
+                count,
+                at,
+            )
         CallsBuiltin(index) => {
             if found.evidence.len() > 0 {
                 return Err("a built-in called with an interface's evidence")
             }
-            Ok(wirm.Callee.ToBuiltin(lower.builtin_id(&l, index)))
+            Ok((wirm.Callee.ToBuiltin(lower.builtin_id(&l, index)), count))
         }
         Constructs(def) => match l.program.nominals.get(def) {
-            Some(InStructs(id)) => Ok(wirm.Callee.ToStruct(id))
+            Some(InStructs(id)) => Ok((wirm.Callee.ToStruct(id), count))
             _ => Err("a constructor before the type tables")
         }
         CallsVariant(def, variant) => match l.program.nominals.get(def) {
-            Some(InEnums(id)) => Ok(wirm.Callee.ToVariant(id, variant))
+            Some(InEnums(id)) => Ok((wirm.Callee.ToVariant(id, variant), count))
             _ => Err("a variant before the type tables")
         }
         CallsValue(_) => match value {
-            Some(evaluated) => Ok(wirm.Callee.ToValue(evaluated))
+            Some(evaluated) => Ok((wirm.Callee.ToValue(evaluated), count))
             None => Err("a function value no step evaluated")
         }
         Updates(_) => Err("an update called as a function")
     }
-}
-
-/// A function's instance at closed type arguments. A function asking for itself at arguments
-/// that hold its own grows its type without end: that polymorphic recursion keeps one erased
-/// instance, which this lowering has not got yet.
-fn instance(
-    l: inout Lowering,
-    index: Int,
-    args: List<TypeId>,
-) -> Result<wirm.FunctionId, String> {
-    if grows(l, index, args) {
-        return Err("`{l.world.fns[index].name}`, a polymorphic recursion")
-    }
-    Ok(lower.function_id(&l, index, args))
-}
-
-fn grows(l: Lowering, index: Int, args: List<TypeId>) -> Bool {
-    if l.typed.owner != OfFunction(index) || args == l.subst {
-        return false
-    }
-    var pending = args
-    while let Some(ty) = pending.pop() {
-        let parts = match types.kind(l.world.types, ty) {
-            Tuple(run) | Container(_, run) | Nominal(_, run) =>
-                types.items(l.world.types, run)
-            Callable(run, result, _) => {
-                var found = types.items(l.world.types, run)
-                found.push(result)
-                found
-            }
-            _ => []
-        }
-        for part in parts {
-            if l.subst.contains(part) {
-                return true
-            }
-            pending.push(part)
-        }
-    }
-    false
-}
-
-/// A requirement called through bound `bound` in an instance: the one conformance of the bound's
-/// closed type to its interface, whose implementation's instance at that type's arguments is
-/// called directly.
-fn implementation(
-    l: inout Lowering,
-    requirement: Int,
-    bound: Int,
-) -> Result<wirm.Callee, String> {
-    let witness = l.typed.bounds.get(bound) ?? return Err("a requirement of no bound")
-    let subject =
-        l.subst.get(witness.param) ?? return Err("a requirement call in an erased body")
-    var wanted = List<TypeId>()
-    for arg in witness.args {
-        wanted.push(lower.closed(&l, arg))
-    }
-    let held = entail.Scope(bounds: [], witnesses: [])
-    let conformance =
-        entail.conformance_for(&l.world, l.known, subject, witness.wanted, wanted, held)
-            ?? return Err("a requirement no conformance of its type meets")
-    let function =
-        l.world.conformances[conformance].implementations.get(requirement)
-            ?? return Err("a requirement its conformance does not implement")
-    let made = function ?? return Err("a requirement its conformance does not implement")
-    let args = entail.arguments_of(l.world, subject)
-    Ok(wirm.Callee.ToFunction(try instance(&l, made, args)))
 }
 
 /// Each linear place a `read` parameter borrows, lent into its window register.
@@ -695,8 +693,9 @@ fn lend(
     at: wirm.Span,
 ) {
     for item in items {
-        if item.seat != Lent {
-            continue
+        match item.seat {
+            Lent | LentTemporary(_) => {}
+            _ => continue
         }
         let (place, _) =
             places[item.param] ?? panic("a lent argument of `{l.b.name}` has no place")
@@ -769,31 +768,55 @@ fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> B
         && holds.release(l.world, l.held, lower.closed(&l, ty)) != holds.Release.Unordered
 }
 
-/// Each defaulted parameter in parameter order: its default's own body, requested at the callee's
-/// instance, called into its window register.
-fn fill_defaults(l: inout Lowering, found: typed.Call, window: Register, at: wirm.Span) {
+/// A linear default lent to a read parameter stays in its caller until the call returns.
+fn fill_defaults(
+    l: inout Lowering,
+    found: typed.Call,
+    window: Register,
+    at: wirm.Span,
+) -> List<Int> {
     let index = match found.callee {
         CallsFunction(index) => index
-        _ => return
+        _ => return []
     }
     var args = List<TypeId>()
-    for ty in found.type_args {
-        args.push(lower.closed(&l, ty))
-    }
-    let params = l.world.fns[index].signature.params
+    var owners = List<Int>()
     for param in 0..found.sources.len() {
-        if found.sources[param] != Defaulted {
-            continue
+        let (ty, read) = match found.sources[param] {
+            Defaulted(ty, read) => (ty, read)
+            _ => continue
+        }
+        if args.len() == 0 {
+            for arg in found.type_args {
+                args.push(lower.closed(&l, arg))
+            }
         }
         let wanted = wirm.Request(
             definition: Definition.DefaultDef(index, param),
             types: Some(args),
         )
         let body = wirm.request(&l.program, wanted)
-        let pc = l.b.call_default(Register(index: window.index + param), body, at)
-        let ty = types.instantiate(&l.world.types, params[param].ty, args)
+        let slot = Register(index: window.index + param)
+        let lent =
+            read
+                && match lower.class(&l, ty) {
+                    Linear | Ownership.Resource => true
+                    Plain | Counted => false
+                }
+        let owner = if lent { l.b.temp() } else { slot }
+        let pc = l.b.call_default(owner, body, at)
         lower.writes(&l, pc, ty)
+        if lent {
+            owners.push(owner.index)
+            let source = wirm.Operand(
+                place: wirm.Place(root: Local(owner), path: wirm.PathId(index: 0)),
+                mode: Borrowed,
+            )
+            let loan = l.b.load(slot, source, at)
+            lower.lends(&l, loan, ty)
+        }
     }
+    owners
 }
 
 /// `Type(..base, field: value)`: the base moved into the destination and each written field
@@ -905,9 +928,8 @@ fn convert(
             _ => None
         }
             ?? return Err("a `try` of no `Result`")
-    let target = try callee_of(&l, conversion, None)
     let at = lower.span(l, node)
-    let window = l.b.temp()
+    let window = l.b.window(1 + dictionary_count(l, conversion))
     let payload = wirm.path(&l.program, [Proj.ToField(0)])
     let copied = lower_places.copyable(&l, operand_ty)
     let source = wirm.Operand(
@@ -923,7 +945,8 @@ fn convert(
     }
     let converted = l.b.temp()
     let none = wirm.WritebacksId(index: 0)
-    let call = l.b.call(converted, target, window, 1, none, at)
+    let (target, count) = try callee_of(&l, conversion, None, window, at)
+    let call = l.b.call(converted, target, window, count, none, at)
     let class = try converted_class(&l, conversion)
     l.b.set_class(call, class)
     let wrapped = l.b.temp()

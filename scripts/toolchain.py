@@ -52,17 +52,27 @@ def stage(root: Path, binary_target: str | None) -> None:
     sysroot = Path(rustc("--print", "sysroot").strip())
     host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
     binaries = ["-p", "wzi", "-p", "wizrun"]
-    metadata = subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT
-    )
-    cargo_target = Path(json.loads(metadata)["target_directory"])
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target], cwd=ROOT
+    ))
+    cargo_target = Path(metadata["target_directory"])
+    registry_roots = set()
+    for package in metadata["packages"]:
+        if package["source"] != "registry+https://github.com/rust-lang/crates.io-index":
+            continue
+        directory = Path(package["manifest_path"]).parent
+        if directory.name != f'{package["name"]}-{package["version"]}':
+            raise ValueError(f"registry sources need versioned directories: {directory}")
+        registry_roots.add(directory.parent.resolve())
     binary_directory = cargo_target
     if binary_target is not None:
         binaries.extend(("--target", binary_target))
         binary_directory /= binary_target
 
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    remap = "\x1f".join((f"--remap-path-prefix={ROOT}=.", f"--remap-path-prefix={cargo_home}=cargo"))
+    remaps = [f"--remap-path-prefix={ROOT}=.", f"--remap-path-prefix={cargo_home}=cargo"]
+    remaps.extend(f"--remap-path-prefix={path}=cargo-registry" for path in sorted(registry_roots))
+    remap = "\x1f".join(remaps)
     cargo_build("-p", "wizbin", "--target", target, env={**os.environ, "CARGO_ENCODED_RUSTFLAGS": remap})
     cargo_build(*binaries)
 
