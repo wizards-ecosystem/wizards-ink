@@ -628,7 +628,7 @@ fn native_result(
         Some("handle") => resource_path(s, written, resources).map(fn(path) { OwnedHandle(path) })
         Some("nullable-handle") => {
             let outer = written ?? return None
-            let inner = foreign.first_type(s, outer)
+            let inner = foreign.type_children(s, outer).get(0)
             resource_path(s, inner, resources).map(fn(path) { NullableHandle(path) })
         }
         _ => None

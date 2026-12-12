@@ -1710,7 +1710,7 @@ fn foreign_callbacks(p: Program, body: Body) -> List<(Int, Int)> {
             }
             let unit = p.units[callee.module - p.found.hosts]
             let built = outline.generated_at(unit.outline, callee.item) ?? continue
-            if built.wrapper.is_some() {
+            if let generated.Form.Function(_, _, _) = built.form {
                 callbacks.push((row, id))
             }
         }

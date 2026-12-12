@@ -282,7 +282,7 @@ impl World {
                 public: def.public,
                 opaque: def.opaque,
                 resource: def.resource,
-                task_bound: module.wrapped_by(index).is_some() && !transfers,
+                task_bound: def.resource && module.wrapped_by(index).is_some() && !transfers,
                 generated: module.is_generated_item(index),
                 sealed: super::Sealed {
                     transfer: transfers,
