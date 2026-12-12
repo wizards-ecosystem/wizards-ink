@@ -1216,6 +1216,9 @@ fn require_call_traits(
             if traits.holds(c.world, table, ty, c.bounds) {
                 continue
             }
+            if wanted == world.Trait.Eq && stronger_fails(&c, ty, bounds) {
+                continue
+            }
             let culprit = traits.blame(&c.world, table, ty, c.bounds)
             if wanted == world.Trait.Copy {
                 let shown = c.world.display(c.generics, ty)
@@ -1235,6 +1238,17 @@ fn require_call_traits(
             }
         }
     }
+}
+
+/// Whether an `Ord` or `Hash` bound among `bounds` fails on `ty`, which already says it is not `Eq`.
+fn stronger_fails(c: inout Checker, ty: TypeId, bounds: Int) -> Bool {
+    for stronger in world.traits_of(bounds & (world.ord | world.hash)) {
+        let table = traits.table(c.known.traits, stronger, c.module)
+        if !traits.holds(c.world, table, ty, c.bounds) {
+            return true
+        }
+    }
+    false
 }
 
 fn require_copyable(
