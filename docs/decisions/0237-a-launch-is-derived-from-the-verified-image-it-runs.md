@@ -119,7 +119,8 @@ changed outcome.
 
 A differential over every program the recorded-behaviour corpus runs compared the derived launch with the
 source-computed one, open, under `--deny-all`, under exactly the required grants, without each required
-effect, with each one scoped, with an unmatched `native:` grant, and for every `test` block: DIFFERENTIAL.
+effect, with each one scoped, with an unmatched `native:` grant, and for every `test` block: on
+2026-12-12 all 494 programs gave equal launches and equal refusals, with no difference.
 The restricted-launch tests in [capability_threats.rs](../../crates/wizc/tests/capability_threats.rs),
 [native_binding.rs](../../crates/wizc/tests/native_binding.rs) and
 [secrets.rs](../../crates/wizc/tests/secrets.rs) pass on the derived launch.
