@@ -472,20 +472,12 @@ impl Unifier {
         self.row_with(row, &Controlled(budget))
     }
 
-    pub fn fresh(&mut self) -> Ty {
-        ordinary(self.fresh_with(&Ordinary, &UnifierStorage::empty()))
-    }
-
     pub(super) fn fresh_in(
         &mut self,
         budget: &dyn Budget,
         storage: &UnifierStorage,
     ) -> Result<Ty, CompilerError> {
         self.fresh_with(&Controlled(budget), storage)
-    }
-
-    pub fn fresh_many(&mut self, count: usize) -> Vec<Ty> {
-        ordinary(self.fresh_many_with(count, &Ordinary, &UnifierStorage::empty()))
     }
 
     pub(super) fn fresh_many_in(
@@ -497,18 +489,8 @@ impl Unifier {
         self.fresh_many_with(count, &Controlled(budget), storage)
     }
 
-    /// Follows variable bindings one level.
-    pub fn shallow(&self, ty: &Ty) -> Ty {
-        ordinary(self.shallow_with(ty, &Ordinary))
-    }
-
     pub(super) fn shallow_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
         self.shallow_with(ty, &Controlled(budget))
-    }
-
-    /// Fully resolves; unresolved variables become `Error`.
-    pub fn resolve(&self, ty: &Ty) -> Ty {
-        ordinary(self.resolve_with(ty, &Ordinary))
     }
 
     pub(super) fn resolve_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
@@ -522,11 +504,6 @@ impl Unifier {
         budget: &dyn Budget,
     ) -> Result<PrepaidTy, CompilerError> {
         self.resolve_settled_prepaid_with(ty, &Controlled(budget))
-    }
-
-    /// Binds every variable still free in a type to `Error` ([ADR-0029]).
-    pub fn mark(&mut self, ty: &Ty) {
-        ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty(), || Ty::Error));
     }
 
     pub(super) fn mark_in(
@@ -548,6 +525,11 @@ impl Unifier {
         self.mark_with(ty, &Controlled(budget), storage, || Ty::Never)
     }
 
+    /// Whether the type, followed through its bindings, holds a type that already produced a diagnostic.
+    pub(super) fn mentions_error_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<bool, CompilerError> {
+        self.mentions_error_with(ty, &Controlled(budget))
+    }
+
     pub(super) fn occurs_in(
         &self,
         var: u32,
@@ -557,18 +539,8 @@ impl Unifier {
         self.occurs_with(var, ty, &Controlled(budget))
     }
 
-    /// Fully resolves, leaving what is still unknown as a variable.
-    pub fn known(&self, ty: &Ty) -> Ty {
-        ordinary(self.known_with(ty, &Ordinary))
-    }
-
     pub(super) fn known_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
         self.known_with(ty, &Controlled(budget))
-    }
-
-    /// Whether the type has more than `limit` nodes, counted through bindings.
-    pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
-        ordinary(self.size_exceeds_with(ty, limit, &Ordinary))
     }
 
     pub(super) fn size_exceeds_in(
@@ -580,20 +552,12 @@ impl Unifier {
         self.size_exceeds_with(ty, limit, &Controlled(budget))
     }
 
-    pub fn is_resolved(&self, ty: &Ty) -> bool {
-        ordinary(self.is_resolved_with(ty, &Ordinary))
-    }
-
     pub(super) fn is_resolved_in(
         &self,
         ty: &Ty,
         budget: &dyn Budget,
     ) -> Result<bool, CompilerError> {
         self.is_resolved_with(ty, &Controlled(budget))
-    }
-
-    pub fn unify(&mut self, left: &Ty, right: &Ty) -> Result<(), (Ty, Ty)> {
-        ordinary(self.unify_with(left, right, &Ordinary, &UnifierStorage::empty()))
     }
 
     pub(super) fn unify_in(
@@ -616,16 +580,6 @@ impl Unifier {
         let materializer = Controlled(budget);
         self.unify_owned_with(left, right, &materializer, storage)?
             .into_compatibility(&materializer)
-    }
-
-    /// Whether `left` and `right` could unify, without committing any bindings.
-    pub fn probe(&self, left: &Ty, right: &Ty) -> bool {
-        ordinary(self.probe_with(left, right, &Ordinary))
-    }
-
-    /// The joined type of two branches: divergence defers to the other side.
-    pub fn join(&self, left: &Ty, right: &Ty) -> Ty {
-        ordinary(self.join_with(left, right, &Ordinary))
     }
 
     pub(super) fn join_in(

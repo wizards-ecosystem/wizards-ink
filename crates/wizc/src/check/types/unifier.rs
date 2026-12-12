@@ -468,6 +468,14 @@ impl Unifier {
         Ok(!reaches_var)
     }
 
+    pub(super) fn mentions_error_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        meter: &M,
+    ) -> Result<bool, M::Error> {
+        self.reaches_with(ty, meter, |ty| matches!(ty, Ty::Error))
+    }
+
     pub(super) fn occurs_with<M: Producer>(
         &self,
         var: u32,
@@ -507,66 +515,6 @@ impl Unifier {
         meter.poll()?;
         self.publish_prepared_binding(var, binding);
         Ok(())
-    }
-
-    pub(super) fn probe_with<M: Producer>(
-        &self,
-        left: &Ty,
-        right: &Ty,
-        meter: &M,
-    ) -> Result<bool, M::Error> {
-        Self::with_temporary_with(meter, |scratch, storage| {
-            UnifierStorage::grow(
-                meter,
-                &mut scratch.bindings,
-                &storage.bindings,
-                self.bindings.len(),
-            )?;
-            for binding in &self.bindings {
-                meter.work(1)?;
-                meter.nodes(1)?;
-                meter.prepay_retirement(1)?;
-                let binding = match binding {
-                    Slot::Variable(Some(ty)) => Slot::Variable(Some(walk::copy(ty, meter)?)),
-                    Slot::Variable(None) => Slot::Variable(None),
-                    Slot::Row(row) => Slot::Row(row.clone()),
-                    Slot::Term {
-                        ty,
-                        fingerprint,
-                        previous,
-                    } => {
-                        meter.prepay_retirement(3)?;
-                        Slot::Term {
-                            ty: walk::copy(ty, meter)?,
-                            fingerprint: *fingerprint,
-                            previous: *previous,
-                        }
-                    }
-                };
-                meter.poll()?;
-                scratch.bindings.push(binding);
-            }
-            if !self.term_heads.is_empty() {
-                let mut capacity = storage.term_heads.get();
-                let reserved = meter.grow_map(
-                    &mut scratch.term_heads,
-                    &mut capacity,
-                    self.term_heads.len(),
-                );
-                storage.term_heads.set(capacity);
-                reserved?;
-                for (&fingerprint, &index) in &self.term_heads {
-                    meter.work(4)?;
-                    meter.nodes(1)?;
-                    meter.prepay_retirement(2)?;
-                    meter.poll()?;
-                    scratch.term_heads.insert(fingerprint, index);
-                }
-            }
-            scratch
-                .unify_owned_with(left, right, meter, storage)?
-                .into_compatibility(meter)
-        })
     }
 
     pub(super) fn join_with<M: Producer>(

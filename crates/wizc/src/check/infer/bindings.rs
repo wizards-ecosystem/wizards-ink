@@ -1013,6 +1013,7 @@ impl Checker<'_> {
         span: Span,
         what: &str,
     ) -> CheckResult<()> {
+        let contains_error = self.unifier.mentions_error_in(expected, self.budget)?;
         let found = display_prepaid_in(
             found,
             &crate::check::types::WithParams {
@@ -1031,7 +1032,6 @@ impl Checker<'_> {
         )?;
         found.retire_in(self.budget, |found| {
             expected.retire_in(self.budget, |expected| {
-                let contains_error = mentions_error_type(self.budget, expected)?;
                 self.error_with("type-mismatch", span, |budget| {
                     if contains_error {
                         format_text(budget, format_args!("{what} has type {found}"))
@@ -1057,16 +1057,4 @@ fn reject_body_shell(
 ) -> CheckResult<()> {
     let result = finish(budget, scopes.into_inner(), Err(error));
     finish(budget, return_type, result)
-}
-
-fn mentions_error_type(budget: &dyn Budget, text: &str) -> CheckResult<bool> {
-    for offset in 0..text.len() {
-        budget.work(1)?;
-        if text.is_char_boundary(offset)
-            && crate::db::phase::scan::starts_with(budget, &text[offset..], "{error}")?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
