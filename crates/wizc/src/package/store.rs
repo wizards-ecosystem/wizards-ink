@@ -13,6 +13,7 @@ use wizexec::io::{fs_reason, io_reason};
 use wizexec::sha256::sha256_hex;
 
 use super::digest::{portable, tree_digest};
+use super::file::MAX_FILE_BYTES;
 use super::{PACKAGE_FILE, refuse};
 
 const MAX_TREE_FILES: usize = 4096;
@@ -191,6 +192,21 @@ pub(super) fn write_atomic(dir: &Dir, path: &str, content: &[u8]) -> io::Result<
         let _ = dir.remove_file(&partial);
     }
     written
+}
+
+/// A registry's file, read no further than the size a package-format file may have.
+pub(super) fn read_record(dir: &Dir, path: &str) -> io::Result<String> {
+    let mut content = Vec::new();
+    dir.open(path)?
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut content)?;
+    if content.len() > MAX_FILE_BYTES {
+        return Err(wizexec::io::raised(
+            io::ErrorKind::InvalidData,
+            format!("a package file is at most {MAX_FILE_BYTES} bytes"),
+        ));
+    }
+    wizexec::io::utf8(content)
 }
 
 pub(super) fn unreadable(path: &Path, error: &io::Error) -> CompilerError {

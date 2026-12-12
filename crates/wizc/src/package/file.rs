@@ -4,7 +4,7 @@ use wizir::toml::{Entry, Line, Pos, Syntax, Value, read_line};
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-const MAX_FILE_BYTES: usize = 1 << 20;
+pub(super) const MAX_FILE_BYTES: usize = 1 << 20;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Section {

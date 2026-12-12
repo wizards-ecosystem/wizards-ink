@@ -17,8 +17,8 @@ use super::schema::{
 };
 use super::sign::{self, Owner, Signer};
 use super::store::{
-    Files, Project, cannot_write, digest_of, manifest_digest, place_tree, read_manifest, read_tree,
-    unreadable, write_atomic,
+    Files, Project, cannot_write, digest_of, manifest_digest, place_tree, read_manifest,
+    read_record, read_tree, unreadable, write_atomic,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
 use wizir::toml::{Entry, Pos, Value};
@@ -169,9 +169,7 @@ impl Registry {
         label: String,
         key: Option<String>,
     ) -> Result<Self, CompilerError> {
-        let text = dir
-            .read(REGISTRY_FILE)
-            .and_then(wizexec::io::utf8)
+        let text = read_record(&dir, REGISTRY_FILE)
             .map_err(|error| unreadable(&Path::new(&label).join(REGISTRY_FILE), &error))?;
         let path = format!("{label}/{REGISTRY_FILE}");
         let doc = parse_doc(request, &path, &text)?;
@@ -314,7 +312,7 @@ impl Registry {
         Self::check_name(package)?;
         let relative = Self::index_path(package);
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read(&relative).and_then(wizexec::io::utf8) {
+        let text = match read_record(&self.dir, &relative) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
@@ -471,7 +469,7 @@ impl Registry {
     ) -> Result<Option<Owners>, CompilerError> {
         let relative = format!("index/{package}/{OWNERS_FILE}");
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read(&relative).and_then(wizexec::io::utf8) {
+        let text = match read_record(&self.dir, &relative) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
