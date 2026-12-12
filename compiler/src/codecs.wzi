@@ -1,4 +1,5 @@
 import string_text
+import synthetic
 import synthetic.Builder
 import synthetic.Mark
 import token.TokenKind
@@ -50,13 +51,12 @@ pub fn build(s: inout Syntax, def: Def, written: NodeId) -> List<NodeId> {
         cases: variants,
         enumeration: def.kind == EnumDef,
     )
-    var b = Builder(
-        syntax: s,
-        origin: Word(text: def.name, start: def.name_start, end: def.name_end),
-        ordinal: 0,
+    var b = synthetic.take(
+        &s,
+        Word(text: def.name, start: def.name_start, end: def.name_end),
     )
     let nodes = [encode(&b, codec), decode(&b, codec), absent(&b, codec), emits_null(&b)]
-    s = b.syntax
+    b.give(&s)
     nodes
 }
 
