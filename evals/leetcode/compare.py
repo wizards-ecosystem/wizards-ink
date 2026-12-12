@@ -14,7 +14,8 @@ from pathlib import Path
 SUITE = Path(__file__).resolve().parent
 REPO = SUITE.parent.parent
 BUILD = SUITE / "results" / "build"
-LANGUAGES = {"wzi": "Wizzy", "py": "Python", "go": "Go", "rs": "Rust"}
+LANGUAGES = {"wzi": "Wizzy", "wzi-native": "Wizzy native", "py": "Python", "go": "Go", "rs": "Rust"}
+DEFAULT_LANGUAGES = ["wzi", "py", "go", "rs"]
 COMMENT = {"wzi": "//", "py": "#", "go": "//", "rs": "//"}
 DECLARATION = {
     "wzi": r"(?:pub\s+)?(?:fn|struct|enum)\s+(\w+)",
@@ -93,9 +94,8 @@ def timed(command):
     return done, (time.perf_counter() - started) * 1000
 
 
-def build(language, source, name):
-    BUILD.mkdir(parents=True, exist_ok=True)
-    binary = BUILD / f"{name}-{language}"
+def build(language, source, name, directory):
+    binary = directory / f"{name}-{language}"
     if language == "go":
         command, env = ["go", "build", "-trimpath", "-o", binary, source], {"GO111MODULE": "off", "GOWORK": "off"}
     else:
@@ -105,6 +105,16 @@ def build(language, source, name):
     if done.returncode:
         sys.exit(f"{name} {language}: build failed\n{done.stderr}")
     return binary
+
+
+def build_wizzy(source, name, wzi, directory):
+    """Build once; compilation is recorded separately from process execution."""
+    suffix = ".exe" if os.name == "nt" else ""
+    binary = directory / f"{name}-wzi-native{suffix}"
+    binary.unlink(missing_ok=True)
+    command = [wzi, "build", "--offline", "--emit", "exe", "--output", binary, source]
+    done, milliseconds = timed(command)
+    return binary, done, milliseconds
 
 
 def rows(text):
@@ -136,38 +146,50 @@ def matches(entry, text):
 
 def run_language(entry, language, args, wzi, input_path):
     name, directory = entry["name"], SUITE / "comparisons" / entry["family"] / entry["name"]
-    source = directory / f"main.{language}"
+    source_language = "wzi" if language == "wzi-native" else language
+    source = directory / f"main.{source_language}"
     default = camel(entry["solver"]) if language == "go" else entry["solver"]
-    seeds = entry.get("seeds", {}).get(language, [default])
-    lines = solver_lines(source.read_text(encoding="utf-8"), language, seeds)
-    if language == "wzi":
+    seeds = entry.get("seeds", {}).get(source_language, [default])
+    lines = solver_lines(source.read_text(encoding="utf-8"), source_language, seeds)
+    details = {}
+    if language == "wzi-native":
+        binary, built, build_ms = build_wizzy(source, name, wzi, input_path.parent)
+        details = {"mode": "standalone", "compiler": str(wzi), "build_ms": build_ms, "runs": args.runs}
+        if built.returncode or not binary.is_file():
+            error = (built.stderr or built.stdout).strip()[:300] or "build produced no executable"
+            return {"lines": lines, "ms": None, "error": error, **details}
+        command = [binary, input_path]
+    elif language == "wzi":
         command = [wzi, "run", source, "--", input_path]
     elif language == "py":
         command = [sys.executable, source, input_path]
     else:
-        command = [build(language, source, name), input_path]
+        command = [build(language, source, name, input_path.parent), input_path]
     times = []
     for _ in range(args.runs):
         done, milliseconds = timed(command)
         if done.returncode or not matches(entry, done.stdout):
-            return {"lines": lines, "ms": None, "error": (done.stderr or done.stdout).strip()[:300] or "no output"}
+            return {"lines": lines, "ms": None, "error": (done.stderr or done.stdout).strip()[:300] or "no output", **details}
         times.append(milliseconds)
-    return {"lines": lines, "ms": statistics.median(times)}
+    return {"lines": lines, "ms": statistics.median(times), **details}
 
 
 def table(rows, languages):
     header = ["problem"] + [f"{LANGUAGES[language]} {unit}" for language in languages for unit in ("lines", "ms")]
     body = []
-    totals = {language: [0, 0.0] for language in languages}
+    totals = {language: [0, 0.0, False] for language in languages}
     for entry, results in rows:
         cells = [f"{entry['id']} {entry['title']}"[:44]]
         for language in languages:
             result = results[language]
             totals[language][0] += result["lines"]
             totals[language][1] += result["ms"] or 0
+            totals[language][2] |= result["ms"] is None
             cells += [str(result["lines"]), "FAIL" if result["ms"] is None else f"{result['ms']:.1f}"]
         body.append(cells)
-    body.append(["total"] + [cell for language in languages for cell in (str(totals[language][0]), f"{totals[language][1]:.1f}")])
+    body.append(["total"] + [cell for language in languages for cell in (
+        str(totals[language][0]), "FAIL" if totals[language][2] else f"{totals[language][1]:.1f}"
+    )])
     widths = [max(len(row[i]) for row in [header, *body]) for i in range(len(header))]
     return "\n".join(
         "  ".join(cell.ljust(widths[i]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(row))
@@ -179,19 +201,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wzi", default="wzi", help="the wzi executable (default: wzi on PATH)")
     parser.add_argument("--filter", default="", help="only problems whose id or name contains this text")
-    parser.add_argument("--languages", nargs="+", choices=LANGUAGES, default=list(LANGUAGES))
+    parser.add_argument("--languages", nargs="+", choices=LANGUAGES, default=DEFAULT_LANGUAGES)
     parser.add_argument("--runs", type=int, default=5, help="timed runs per solution; the median is reported")
+    parser.add_argument("--output", type=Path, default=SUITE / "results" / "compare.json", help="JSON result path")
+    parser.add_argument("--build-dir", type=Path, default=BUILD, help="directory for build outputs and input")
     args = parser.parse_args()
-    tools = {"wzi": args.wzi, "py": sys.executable, "go": "go", "rs": "rustc"}
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    tools = {"wzi": args.wzi, "wzi-native": args.wzi, "py": sys.executable, "go": "go", "rs": "rustc"}
     missing = [f"{tools[language]} ({LANGUAGES[language]})" for language in args.languages if not shutil.which(tools[language])]
     if missing:
         sys.exit("missing tool: " + ", ".join(missing))
     wzi = shutil.which(args.wzi)
+    if wzi is not None:
+        wzi = str(Path(wzi).resolve())
     entries = [e for e in json.loads((SUITE / "suite.json").read_text(encoding="utf-8")) if args.filter in f"{e['id']} {e['name']}"]
     if not entries:
         sys.exit("no problem matches the filter")
-    BUILD.mkdir(parents=True, exist_ok=True)
-    input_path = BUILD / "input.txt"
+    directory = args.build_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    input_path = directory / "input.txt"
     rows, failures = [], []
     for entry in entries:
         input_path.write_text(entry["input"] + "\n", encoding="utf-8", newline="\n")
@@ -200,9 +229,10 @@ def main():
         failures += [f"{entry['name']} {language}: {r['error']}" for language, r in results.items() if r["ms"] is None]
     print(table(rows, args.languages))
     record = [{"id": e["id"], "name": e["name"], "results": r} for e, r in rows]
-    (SUITE / "results" / "compare.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
     if failures:
-        sys.exit("output differs from the pin:\n" + "\n".join(failures))
+        sys.exit("comparison failed:\n" + "\n".join(failures))
 
 
 if __name__ == "__main__":

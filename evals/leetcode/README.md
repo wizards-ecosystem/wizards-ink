@@ -21,8 +21,12 @@ python3 evals/leetcode/compare.py --wzi target/release/wzi
 
 It needs `wzi`, Python, `go` and `rustc` (edition 2024) on `PATH`. Go and Rust drivers are
 built into `results/build/`. Options: `--filter TEXT` (problem id or name), `--languages wzi py
-go rs`, `--runs N` (default 5). It prints one table, writes `results/compare.json`, and exits
-nonzero if any output differs from its pin or a requested tool is missing. An entry marked
+go rs`, `--runs N` (default 5). Add `wzi-native` to `--languages` to build and time a
+standalone executable with the supplied `--wzi` toolchain, alongside the default `wzi run`
+baseline. A native build needs the staged target linker and runtime archives; a failed build is
+reported as a failure, never replaced by a VM run. Use `--output PATH` and `--build-dir DIR`
+to retain results outside the checkout. It prints one table, writes JSON to `results/compare.json`
+by default, and exits nonzero on a build failure, an output mismatch or a missing tool. An entry marked
 `unordered` (permutations, subsets) compares its rows in any order.
 
 `crates/wizc/tests/corpus.rs` checks every problem and runs every Wizzy driver against its pin.
@@ -33,8 +37,11 @@ nonzero if any output differs from its pin or a requested tool is missing. An en
   declaration they name, transitively (methods come with their type). Input decoding, output
   formatting and `main` are not counted.
 - Milliseconds: median wall time of N runs of the whole process, including startup, input
-  parsing and, for Wizzy, the frontend. They are observations from one machine; there is no
-  pass mark beyond equal output
+  parsing and, for `wzi run`, the frontend. The `wzi-native`, Go and Rust times exclude their
+  builds; the native Wizzy result records build time and compiler path separately in JSON. These
+  are observations from one machine; Go uses `go build -trimpath`, Rust uses `rustc -O`, and
+  Wizzy uses its staged standalone target. Compiler settings and runtime environments differ.
+  There is no pass mark beyond equal output
   ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
 
 The earlier full qualification (oracles over random inputs, allocation observers, micro-benchmarks,
