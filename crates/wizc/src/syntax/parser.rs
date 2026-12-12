@@ -516,11 +516,12 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
 
     fn too_deep(&mut self) -> Result<(), CompilerError> {
         self.meter.work(1)?;
+        let first = self.depth_refusals == 0;
         self.depth_refusals = self.depth_refusals.saturating_add(1);
-        if self.reported_too_deep {
+        self.reported_too_deep = true;
+        if !first {
             return Ok(());
         }
-        self.reported_too_deep = true;
         let mut diagnostic = self.meter.diagnostic(
             "nesting-limit",
             self.current_span()?,
