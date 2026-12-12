@@ -6,6 +6,190 @@ use wizexec::sha256::sha256_hex;
 use wizgen::{Target, Toolchain};
 
 #[test]
+fn a_named_twin_refuses_a_callback_that_parks() {
+    let main = r#"
+import helper
+import std.time
+
+enum CbError {
+    Other(Int)
+}
+
+fn from_code(code: Int64) -> CbError {
+    Other(code)
+}
+
+binding cb from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin helper
+    error CbError
+
+    fn each(visit: fn(Int) -> Int uses time) -> Int
+        symbol "cb_each"
+        returns value
+        callbacks visit via 1 abort 1
+        reentrancy none
+}
+
+fn main() uses time {
+    let visit = fn(value: Int) -> Int {
+        time.sleep_ms(1)
+        value
+    }
+    let _ = cb.each(visit)
+}
+"#;
+    let helper = r"
+pub fn each(visit: fn(Int) -> Int uses time) -> Int uses time {
+    visit(4)
+}
+";
+    let diagnostics = qualified_project_diagnostics(main, helper);
+    let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
+    assert_eq!(codes, ["callback-suspends"]);
+}
+
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[test]
+fn both_nullable_native_handle_spellings_run_from_verified_images() {
+    use wizexec::foreign::native::libraries::host_triple;
+    use wizexec::foreign::sources::{LockedLibrary, Sources};
+    use wizexec::runtime::ProductionDriver;
+
+    let source = r#"
+enum CbError {
+    Other(Int)
+}
+
+fn from_code(code: Int64) -> CbError {
+    Other(code)
+}
+
+binding cb from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CbError
+    resource Cell cleanup "cb_close"
+
+    fn open_short(n: Int) -> Cell?
+        symbol "cb_open"
+        returns nullable-handle
+        callbacks none
+        reentrancy none
+
+    fn open_full(n: Int) -> Option<Cell>
+        symbol "cb_open"
+        returns nullable-handle
+        callbacks none
+        reentrancy none
+
+    fn value(owner: read Cell) -> Int
+        symbol "cb_value"
+        returns value
+        callbacks none
+        reentrancy none
+
+    fn live() -> Int
+        symbol "cb_live"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn absent(result: Cell?) {
+    match result {
+        Some(_) => panic("expected a null handle")
+        None => ()
+    }
+    assert cb.live() == 0
+}
+
+fn present(result: Cell?, expected: Int) {
+    match result {
+        Some(owner) => {
+            assert cb.live() == 1
+            assert cb.value(owner) == expected
+        }
+        None => panic("expected a live handle")
+    }
+    assert cb.live() == 0
+}
+
+fn main() {
+    absent(cb.open_short(-1))
+    present(cb.open_short(17), 17)
+    absent(cb.open_full(-1))
+    present(cb.open_full(42), 42)
+}
+"#;
+    let file = "nullable_native_handles.wzi";
+    let modules = project::with_prelude(vec![analyzed_at(
+        "main",
+        file,
+        source.into(),
+        Level::CURRENT,
+    )])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let seed = vm::compile_mono(&checked, &units).expect("the seed compiles both spellings");
+    let image = frontend_output(&["image", "/std", file], &standard_files(), source.as_bytes())
+        .expect("Wizzy writes an image with both wrappers");
+    let wizzy = vm::decode_for(&image, &checked, &units).expect("the Wizzy image verifies");
+
+    let root = std::env::temp_dir().join(format!("wizzy-nullable-handles-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let path = PathBuf::from("cb_export.so");
+    let library = root.join(&path);
+    let fixture = repo().join("crates/wizc/tests/fixtures/native/cb_export/cb_export.c");
+    let status = Command::new("cc")
+        .args(["-shared", "-fPIC", "-pthread"])
+        .arg(fixture)
+        .arg("-o")
+        .arg(&library)
+        .status()
+        .expect("compile the native fixture");
+    assert!(status.success(), "cc exited with {status}");
+    let sha256 = wizexec::sha256::sha256(&fs::read(&library).unwrap());
+    let launch = Launch::unflagged(&checked).with_components(Sources {
+        root: root.clone(),
+        components: Vec::new(),
+        libraries: vec![LockedLibrary {
+            library: "cbx".into(),
+            triple: host_triple(),
+            sha256,
+            path,
+        }],
+    });
+    for (name, program) in [("seed", &seed), ("Wizzy", &wizzy)] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let outcome = {
+            let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
+            vm::run_compiled_main(program, &launch, &mut driver, ExecutionProfile::default())
+        };
+        assert_eq!(outcome.failure, None, "{name}");
+        assert_eq!(outcome.entry_error, None, "{name}");
+        assert_eq!(outcome.code, 0, "{name}");
+        assert!(
+            stdout.is_empty(),
+            "{name}: {:?}",
+            String::from_utf8_lossy(&stdout)
+        );
+        assert!(
+            stderr.is_empty(),
+            "{name}: {:?}",
+            String::from_utf8_lossy(&stderr)
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 #[ignore = "requires a staged WIZZY_TOOLCHAIN and a new WIZZY_BOOTSTRAP output directory"]
 fn the_compiler_reproduces_its_image_and_executable() {
     let target = Target::host().expect("a native target");

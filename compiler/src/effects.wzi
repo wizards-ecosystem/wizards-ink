@@ -1023,7 +1023,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         generated.Wrapper.ComponentClose(item, kind, _) => (item, kind - 1, 0)
         generated.Wrapper.ComponentFunction(item, member, method, _, _) =>
             (item, member, method)
-        generated.Wrapper.NativeFunction(item, member, _, _) |
+        generated.Wrapper.NativeFunction(item, member, _, _, _) |
             generated.Wrapper.NativeClose(item, member, _) => (item, member, 0)
     }
     let node = unit.outline.items.nodes[item]

@@ -47,7 +47,7 @@ pub enum Wrapper {
     Instantiate(Int, String, List<(String, String)>)
     ComponentFunction(Int, Int, Int, List<List<String>?>, ComponentResult)
     ComponentClose(Int, Int, String)
-    NativeFunction(Int, Int, List<NativeArgument>, NativeResult)
+    NativeFunction(Int, Int, List<NativeArgument>, NativeResult, String?)
     NativeClose(Int, Int, String)
 }
 
@@ -583,7 +583,7 @@ fn binding_wrappers(
     let resources = resource_clauses(def)
     let owned = resources.map(fn(word) { word.text })
     let failure = from_code(def, imports)
-    let no_twin = foreign.header_word(def, "twin") == Some("none")
+    let twin = foreign.twin(def)
     for index in 0..resources.len() {
         let word = resources[index]
         let place = (word.start, word.end)
@@ -600,34 +600,29 @@ fn binding_wrappers(
             )
         out.items[out.items.len() - 1].transfer = Some(transfer)
         close(&out, def, place, "owner", word.text)
-        if no_twin {
-            out.items[out.items.len() - 1].wrapper = Some(
-                NativeClose(item, def.members.len() + index, word.text),
-            )
-        }
+        out.items[out.items.len() - 1].wrapper = Some(
+            NativeClose(item, def.members.len() + index, word.text),
+        )
     }
     for index in 0..def.members.len() {
         let member = def.members[index]
         native(&out, s, def, member, kind)
-        if no_twin {
-            let returned = native_result(s, member, failure, owned) ?? continue
-            var arguments = List<NativeArgument>()
-            for param in foreign.params(s, member.node) {
-                let ty = foreign.param_type(s, param)
-                let argument = if ty.map(fn(node) { view.kind(s, node) == FnType })
-                    ?? false {
-                    CallbackHolder("{kind}{foreign.camel(member.name.text)}Callback")
-                } else if resource_path(s, ty, owned).is_some() {
-                    BorrowedHandle
-                } else {
-                    PlainArgument
-                }
-                arguments.push(argument)
+        let returned = native_result(s, member, failure, owned) ?? continue
+        var arguments = List<NativeArgument>()
+        for param in foreign.params(s, member.node) {
+            let ty = foreign.param_type(s, param)
+            let argument = if ty.map(fn(node) { view.kind(s, node) == FnType }) ?? false {
+                CallbackHolder("{kind}{foreign.camel(member.name.text)}Callback")
+            } else if resource_path(s, ty, owned).is_some() {
+                BorrowedHandle
+            } else {
+                PlainArgument
             }
-            out.items[out.items.len() - 1].wrapper = Some(
-                NativeFunction(item, index, arguments, returned),
-            )
+            arguments.push(argument)
         }
+        out.items[out.items.len() - 1].wrapper = Some(
+            NativeFunction(item, index, arguments, returned, twin),
+        )
     }
 }
 

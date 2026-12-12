@@ -53,8 +53,8 @@ pub fn function(
             close(&b, site, kind, ty, "instance", "id", false)
         ComponentClose(site, kind, ty) =>
             close(&b, site, kind, ty, "owner", "handle", false)
-        NativeFunction(site, member, arguments, returned) =>
-            native_call(&b, (site, member), params, arguments, returned)
+        NativeFunction(site, member, arguments, returned, twin) =>
+            native_call(&b, (site, member), params, arguments, returned, twin, item.name)
         NativeClose(site, member, owned) =>
             close(&b, site, member, owned, "owner", "handle", true)
     }
@@ -212,10 +212,11 @@ fn native_call(
     params: List<Param>,
     arguments: List<NativeArgument>,
     returned: NativeResult,
+    twin: String?,
+    name: String,
 ) {
     let (site, member) = slot
     var operands = [Integer(site), Integer(member)]
-    let simulated = b.bind("simulated")
     let raw = b.bind("raw")
     var regions = List<(String, String)>()
     for index in 0..arguments.len() {
@@ -231,14 +232,94 @@ fn native_call(
             regions.push((param.label, b.bind("region")))
         }
     }
-    let twin = b.mark()
-    b.token(Let, "let")
-    b.pattern(simulated)
-    b.token(Colon, ":")
-    b.type_path(["Bool"])
-    b.token(Eq, "=")
-    primitive(&b, "native_twin", operands)
-    let _ = b.node(twin, LetStmt)
+    if let Some(module) = twin {
+        let branch = b.mark()
+        b.token(If, "if")
+        primitive(&b, "native_twin", operands)
+        let simulated = b.block()
+        let maps_handle = match returned {
+            OwnedHandle(_) | NullableHandle(_) => true
+            _ => false
+        }
+        let start = b.mark()
+        if maps_handle {
+            b.token(Let, "let")
+            b.pattern(raw)
+            b.token(Colon, ":")
+            b.type_path(["Int"])
+            b.token(Eq, "=")
+        }
+        twin_call(&b, module, name, params, arguments)
+        if maps_handle {
+            let _ = b.node(start, LetStmt)
+            let tail = b.mark()
+            native_result(&b, raw, returned)
+            b.statement(tail)
+        } else {
+            b.statement(start)
+        }
+        b.end_block(simulated)
+        b.token(Else, "else")
+        let real = b.block()
+        native_body(&b, raw, returned, regions, operands)
+        b.end_block(real)
+        let _ = b.node(branch, IfExpr)
+        b.statement(branch)
+    } else {
+        let check = b.mark()
+        b.token(Let, "let")
+        let simulated = b.bind("simulated")
+        b.pattern(simulated)
+        b.token(Colon, ":")
+        b.type_path(["Bool"])
+        b.token(Eq, "=")
+        primitive(&b, "native_twin", operands)
+        let _ = b.node(check, LetStmt)
+        native_body(&b, raw, returned, regions, operands)
+    }
+}
+
+fn twin_call(
+    b: inout Builder,
+    module: String,
+    name: String,
+    params: List<Param>,
+    arguments: List<NativeArgument>,
+) {
+    let call = b.mark()
+    b.name(module, Some(ImportedModule))
+    b.member(call, name)
+    let args = b.mark()
+    b.token(Lparen, "(")
+    for index in 0..arguments.len() {
+        if index > 0 {
+            b.token(Comma, ",")
+        }
+        let param = params[index + 1]
+        let arg = b.mark()
+        if param.passing == Passing.Inout {
+            b.token(Amp, "&")
+            b.name(param.label, None)
+            let _ = b.node(arg, RefExpr)
+        } else if let BorrowedHandle = arguments[index] {
+            operand(&b, Field(param.label, "handle"))
+        } else {
+            b.name(param.label, None)
+        }
+        let _ = b.node(arg, Arg)
+    }
+    b.token(Rparen, ")")
+    let _ = b.node(args, ArgList)
+    let _ = b.node(call, CallExpr)
+}
+
+fn native_body(
+    b: inout Builder,
+    raw: String,
+    returned: NativeResult,
+    regions: List<(String, String)>,
+    operands: List<Operand>,
+) {
     native_raw(&b, raw, returned, regions, operands)
     let tail = b.mark()
     native_result(&b, raw, returned)
@@ -434,13 +515,13 @@ fn close(
     let matching = resource_match(&b, owner, [ty], field, handle)
     let operands = [Integer(site), Integer(member), Local(handle)]
     if native {
-        let simulated = b.mark()
-        b.token(Let, "let")
-        let name = b.bind("simulated")
-        b.pattern(name)
-        b.token(Eq, "=")
+        let branch = b.mark()
+        b.token(If, "if")
         primitive(&b, "native_twin", operands)
-        let _ = b.node(simulated, LetStmt)
+        let simulated = b.block()
+        b.end_block(simulated)
+        b.token(Else, "else")
+        let real = b.block()
         let status = b.mark()
         b.token(Let, "let")
         let status_name = b.bind("status")
@@ -455,6 +536,9 @@ fn close(
         b.token(Rparen, ")")
         let _ = b.node(unit, TupleExpr)
         b.statement(unit)
+        b.end_block(real)
+        let _ = b.node(branch, IfExpr)
+        b.statement(branch)
     } else {
         let tail = b.mark()
         primitive(&b, "component_close", operands)

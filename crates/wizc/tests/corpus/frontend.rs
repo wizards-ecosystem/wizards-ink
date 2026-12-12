@@ -961,10 +961,6 @@ fn qualified_project_diagnostics(main: &str, helper: &str) -> Vec<wizc::api::Fil
         &levels,
         "--format=json",
     ];
-    let mut driver = frontend_driver(&args, &host, b"");
-    assert_eq!(run_frontend(&mut driver).code, 1);
-    assert!(driver.stderr.is_empty(), "{}", driver.stderr);
-
     let modules = project::with_prelude(vec![
         analyzed_at("helper", &HELPER[1..], helper.into(), Level::CURRENT),
         analyzed_at("main", main_path, main.into(), Level::CURRENT),
@@ -972,6 +968,12 @@ fn qualified_project_diagnostics(main: &str, helper: &str) -> Vec<wizc::api::Fil
     .unwrap();
     let checked = project::check_modules(&modules, 1).unwrap();
     let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    let failed = expected
+        .iter()
+        .any(|row| row.diagnostic.severity == Severity::Error);
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, u8::from(failed));
+    assert!(driver.stderr.is_empty(), "{}", driver.stderr);
     assert_eq!(
         serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
         serde_json::to_value(&expected).unwrap()
@@ -1085,50 +1087,85 @@ plugins = []
 
 #[test]
 fn a_locked_registry_graph_uses_only_verified_cached_trees() {
-    let mut host = standard_files();
-    let app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { version = \"1.0.0\" }\n";
-    let mut lock = String::from(
-        "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n",
-    );
-    let mut cached = String::new();
-    for (name, needs, source, dependencies) in [
-        (
-            "helper",
-            "[dependencies]\nleaf = { version = \"1.0.0\" }\n",
-            "import leaf.tools as source\npub fn answer() -> Int { source.answer() }\n",
-            "[\"leaf@1.1.0\"]",
-        ),
-        ("leaf", "", "pub fn answer() -> Int { 42 }\n", "[]"),
-    ] {
-        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.1.0\"\n{needs}");
-        let files = [
-            ("src/tools.wzi".to_string(), source.as_bytes().to_vec()),
-            ("wzi.toml".to_string(), manifest.into_bytes()),
-        ];
-        let tree = wizc::package::tree_digest(&files);
-        cached = format!("/app/.wzi/cache/{tree}");
-        for (path, bytes) in files {
-            host.files.insert(format!("{cached}/{path}"), bytes);
+    fn graph(plugin_version: Option<&str>) -> (Host, String) {
+        let mut host = standard_files();
+        let mut app = String::from(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { version = \"1.0.0\" }\n",
+        );
+        if plugin_version.is_some() {
+            app.push_str(
+                r#"builder = { version = "2.0.0" }
+[build.prepare]
+plugin = "builder"
+inputs = ["input.txt"]
+outputs = ["output.txt"]
+"#,
+            );
         }
-        lock.push_str(&format!(
-            r#"
+        host.files.insert("/app/wzi.toml".into(), app.into_bytes());
+        host.files.insert(
+            "/app/src/main.wzi".into(),
+            b"import helper.tools\nfn main() { assert tools.answer() == 42 }\n".to_vec(),
+        );
+        let mut lock = String::from(
+            "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n",
+        );
+        let mut cached = String::new();
+        for (name, version) in [("builder", "1.1.0"), ("builder", "2.0.0"), ("helper", "1.1.0")] {
+            if version == "2.0.0" && plugin_version.is_none() {
+                continue;
+            }
+            let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
+            let mut dependencies = "[]";
+            let mut facts = "[]";
+            let mut file = "src/tools.wzi";
+            let source = if name == "helper" {
+                manifest.push_str("[dependencies]\nbuilder = { version = \"1.0.0\" }\n");
+                dependencies = "[\"builder@1.1.0\"]";
+                if plugin_version.is_none() {
+                    "import builder.tools as source\npub fn answer() -> Int { source.answer() }\n"
+                } else {
+                    "pub fn answer() -> Int { 42 }\n"
+                }
+            } else if plugin_version == Some(version) {
+                manifest.push_str(
+                    "[plugin]\nentry = \"main\"\nreads = \"inputs\"\nwrites = \"outputs\"\ndeterminism = \"reproducible\"\n",
+                );
+                file = "src/main.wzi";
+                facts = "[\"determinism:reproducible\", \"entry:main\"]";
+                "pub fn marker() -> Int { 1 }\n"
+            } else {
+                "pub fn answer() -> Int { 42 }\n"
+            };
+            let files = [
+                (file.to_string(), source.as_bytes().to_vec()),
+                ("wzi.toml".to_string(), manifest.into_bytes()),
+            ];
+            let tree = wizc::package::tree_digest(&files);
+            let root = format!("/app/.wzi/cache/{tree}");
+            for (path, bytes) in files {
+                host.files.insert(format!("{root}/{path}"), bytes);
+            }
+            if name == "builder" && version == "1.1.0" {
+                cached = root;
+            }
+            lock.push_str(&format!(
+                r#"
 [[package]]
 name = "{name}"
-version = "1.1.0"
+version = "{version}"
 source = "registry:main"
 tree = "{tree}"
 dependencies = {dependencies}
 authority = {{ declared = [], inferred = [] }}
 native = []
-plugins = []
+plugins = {facts}
 "#
-        ));
+            ));
+        }
+        host.files.insert("/app/wzi.lock".into(), lock.into_bytes());
+        (host, cached)
     }
-    host.files.insert("/app/wzi.lock".into(), lock.into_bytes());
-    host.files.insert(
-        "/app/src/main.wzi".into(),
-        b"import helper.tools\nfn main() { assert tools.answer() == 42 }\n".to_vec(),
-    );
     let levels = supported_levels();
     let args = [
         "project-check",
@@ -1148,18 +1185,20 @@ plugins = []
             assert_eq!(driver.stdout, b"app: ok\n");
         }
     };
-    host.files
-        .insert("/app/wzi.toml".into(), app.as_bytes().to_vec());
+    let (mut host, cached) = graph(None);
     run(&host, None);
-    let signed = format!("{app}[policy]\nrequire_provenance = \"signed\"\n");
-    host.files
-        .insert("/app/wzi.toml".into(), signed.into_bytes());
-    run(&host, Some("provenance-required"));
-    host.files
-        .insert("/app/wzi.toml".into(), app.as_bytes().to_vec());
+    let mut signed = host.clone();
+    signed
+        .files
+        .get_mut("/app/wzi.toml")
+        .unwrap()
+        .extend_from_slice(b"[policy]\nrequire_provenance = \"signed\"\n");
+    run(&signed, Some("provenance-required"));
     host.files
         .insert(format!("{cached}/src/tools.wzi"), Vec::new());
     run(&host, Some("artifact-mismatch"));
+    run(&graph(Some("2.0.0")).0, Some("missing-trust"));
+    run(&graph(Some("1.1.0")).0, Some("not-a-plugin"));
 }
 
 #[test]
@@ -1846,6 +1885,15 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "examples/v0.3/root_capability.wzi",
 ];
 
+fn required_image(label: &str) -> bool {
+    RUN_FROM_WIZZY_IMAGES.contains(&label)
+        || matches!(
+            label,
+            "crates/wizc/tests/programs/projects/wrapper_names"
+                | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
+        )
+}
+
 enum ImageFailure {
     Unsupported(String),
     Refused(String),
@@ -1989,9 +2037,7 @@ fn images_run_alike(sample: usize) {
     let chosen: BTreeSet<&str> = eligible
         .iter()
         .enumerate()
-        .filter(|(at, case)| {
-            at % sample == 0 || RUN_FROM_WIZZY_IMAGES.contains(&case.label.as_str())
-        })
+        .filter(|(at, case)| at % sample == 0 || required_image(&case.label))
         .map(|(_, case)| case.label.as_str())
         .collect();
     let compared = AtomicUsize::new(0);
@@ -2022,10 +2068,7 @@ fn images_run_alike(sample: usize) {
     reasons.sort_by(|(one, many), (other, more)| more.len().cmp(&many.len()).then(one.cmp(other)));
     for (why, labels) in reasons {
         eprintln!("  outside the subset: {} {why}", labels.len());
-        for label in labels
-            .iter()
-            .filter(|label| RUN_FROM_WIZZY_IMAGES.contains(&label.as_str()))
-        {
+        for label in labels.iter().filter(|label| required_image(label)) {
             failures.push(format!("{label}: must run from the Wizzy compiler's image, but is outside the subset: {why}"));
         }
     }

@@ -429,11 +429,7 @@ fn binding_of(s: Syntax, def: Foreign, types: BuiltinTypes) -> wirm.Binding? {
         Some(_) => wirm.Affinity.AnyThread
         None => return None
     }
-    let twin = match foreign.header_word(def, "twin") {
-        Some("none") => None
-        Some(other) => Some(other)
-        None => return None
-    }
+    let twin = foreign.twin(def)
     let class = if foreign.header_word(def, "trust") == Some("trusted-native") {
         wirm.Evidence.TrustedNative
     } else {

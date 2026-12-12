@@ -367,6 +367,13 @@ fn word(c: inout Contract, text: String, start: Int, end: Int, typed: Bool) -> B
     false
 }
 
+pub fn twin(def: Foreign) -> String? {
+    match header_word(def, "twin") {
+        Some("none") => None
+        other => other
+    }
+}
+
 /// The first word of the header clause `key`.
 pub fn header_word(def: Foreign, key: String) -> String? {
     match find_clause(def.clauses, key) {
