@@ -1084,7 +1084,7 @@ pub fn checked_pow(x: Float, y: Float) -> Float? {
             return Some(x)
         }
         if hy == 0x40000000 {
-            return checked_product(x, x)
+            return x.checked_mul(x)
         }
         if hy == 0x3fe00000 && hx >= 0 {
             return Some(sqrt(x))
@@ -1224,10 +1224,6 @@ pub fn checked_pow(x: Float, y: Float) -> Float? {
         z2 = with_high_word(z2, shifted)
     }
     Some(s * z2)
-}
-
-fn checked_product(a: Float, b: Float) -> Float? {
-    a.checked_mul(b)
 }
 
 /// `x` to the power `y`; a panic when the result is not a `Float` (see `checked_pow`).
