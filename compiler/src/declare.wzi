@@ -182,8 +182,10 @@ pub fn declare(
             json = module_of(d, index)
         }
     }
+    let rows = surface.rows(d.world)
     for index in 0..d.units.len() {
-        let found = surface.check(&d.world, module_of(d, index), packages, json, solved)
+        let module = module_of(d, index)
+        let found = surface.check(&d.world, module, rows[module], packages, json, solved)
         d.diagnostics[index].extend(found)
     }
     if json >= 0 {

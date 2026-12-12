@@ -18,33 +18,73 @@ import world.Passing
 import world.Trait
 import world.World
 
-/// Every finding of these checks for `module`, in the order stage 0 makes them; `packages` gives
-/// each module's package, by world index, and `json` the world index of `std.json` or -1.
+/// One module's rows of each world table, in table order.
+pub struct Rows {
+    defs: List<Int>
+    fns: List<Int>
+    consts: List<Int>
+    interfaces: List<Int>
+    conformances: List<Int>
+}
+
+/// Each module's rows, by world index, read in one pass over every table.
+pub fn rows(found: World) -> List<Rows> {
+    var all = found
+        .modules
+        .map(
+            fn(_) {
+                Rows(defs: [], fns: [], consts: [], interfaces: [], conformances: [])
+            },
+        )
+    for index in 0..found.defs.len() {
+        if found.defs[index].module >= 0 {
+            all[found.defs[index].module].defs.push(index)
+        }
+    }
+    for index in 0..found.fns.len() {
+        all[found.fns[index].module].fns.push(index)
+    }
+    for index in 0..found.consts.len() {
+        all[found.consts[index].module].consts.push(index)
+    }
+    for index in 0..found.interfaces.len() {
+        all[found.interfaces[index].module].interfaces.push(index)
+    }
+    for index in 0..found.conformances.len() {
+        all[found.conformances[index].module].conformances.push(index)
+    }
+    all
+}
+
+/// Every finding of these checks for `module`, whose rows are `own`, in the order stage 0 makes
+/// them; `packages` gives each module's package, by world index, and `json` the world index of
+/// `std.json` or -1.
 pub fn check(
     found: inout World,
     module: Int,
+    own: Rows,
     packages: List<String>,
     json: Int,
     solved: traits.Solved,
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
-    opaque_contracts(found, module, traits.table(solved, Trait.Copy, module), &out)
-    overloads(found, module, json, &out)
-    public_surface(found, module, &out)
-    conformances(&found, module, packages, json, &out)
+    opaque_contracts(found, own, traits.table(solved, Trait.Copy, module), &out)
+    overloads(found, module, own, json, &out)
+    public_surface(found, module, own, &out)
+    conformances(&found, module, own, packages, json, &out)
     holds.closes(&found, module, json, &out)
     out
 }
 
 fn opaque_contracts(
     found: World,
-    module: Int,
+    own: Rows,
     table: traits.Table,
     out: inout List<Diagnostic>,
 ) {
-    for index in 0..found.defs.len() {
+    for index in own.defs {
         let def = found.defs[index]
-        if def.module != module || !def.public || !def.sealed || def.kind == ResourceDef {
+        if !def.public || !def.sealed || def.kind == ResourceDef {
             continue
         }
         if traits.formula(table, index).never {
@@ -63,13 +103,18 @@ fn opaque_contracts(
     }
 }
 
-fn overloads(found: World, module: Int, json: Int, out: inout List<Diagnostic>) {
+fn overloads(
+    found: World,
+    module: Int,
+    own: Rows,
+    json: Int,
+    out: inout List<Diagnostic>,
+) {
     var slots = Map<String, Int>()
     var groups = List<List<Int>>()
-    for index in 0..found.fns.len() {
+    for index in own.fns {
         let function = found.fns[index]
-        if function.module != module || function.name == ""
-            || (module == json && function.conformance.is_some()) {
+        if function.name == "" || (module == json && function.conformance.is_some()) {
             continue
         }
         match slots[function.name] {
@@ -259,9 +304,10 @@ fn occurs(
     false
 }
 
-fn public_surface(found: World, module: Int, out: inout List<Diagnostic>) {
-    for function in found.fns {
-        if function.module != module || !function.public {
+fn public_surface(found: World, module: Int, own: Rows, out: inout List<Diagnostic>) {
+    for index in own.fns {
+        let function = found.fns[index]
+        if !function.public {
             continue
         }
         let what = "the signature of `pub fn {function.name}`"
@@ -278,8 +324,9 @@ fn public_surface(found: World, module: Int, out: inout List<Diagnostic>) {
             &out,
         )
     }
-    for constant in found.consts {
-        if constant.module != module || !constant.public {
+    for index in own.consts {
+        let constant = found.consts[index]
+        if !constant.public {
             continue
         }
         if let Some(ty) = constant.annotation {
@@ -287,8 +334,9 @@ fn public_surface(found: World, module: Int, out: inout List<Diagnostic>) {
             private_types(found, module, ty, constant.start, constant.end, what, &out)
         }
     }
-    for contract in found.interfaces {
-        if contract.module != module || !contract.public {
+    for index in own.interfaces {
+        let contract = found.interfaces[index]
+        if !contract.public {
             continue
         }
         let what = "the requirements of `pub interface {contract.name}`"
@@ -307,8 +355,9 @@ fn public_surface(found: World, module: Int, out: inout List<Diagnostic>) {
             )
         }
     }
-    for def in found.defs {
-        if def.module != module || !def.public || def.sealed {
+    for index in own.defs {
+        let def = found.defs[index]
+        if !def.public || def.sealed {
             continue
         }
         let what = if def.kind == EnumDef {
@@ -366,15 +415,13 @@ fn private_types(
 fn conformances(
     found: inout World,
     module: Int,
+    own: Rows,
     packages: List<String>,
     json: Int,
     out: inout List<Diagnostic>,
 ) {
-    for index in 0..found.conformances.len() {
+    for index in own.conformances {
         let info = found.conformances[index]
-        if info.module != module {
-            continue
-        }
         let (target, contract) = match (info.target, info.conformed) {
             (Some(target), Some(contract)) => (target, contract)
             _ => continue
