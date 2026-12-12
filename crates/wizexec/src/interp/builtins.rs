@@ -791,7 +791,7 @@ impl dyn Host + '_ {
                     Err(self.panic_at(module, span, "unwrap on None"))
                 }
             }
-            B::OptUnwrapOr | B::ResUnwrapOr => {
+            B::ResUnwrapOr => {
                 if args.variant(0) == 0 {
                     plain(take_payload(args))
                 } else {

@@ -705,8 +705,8 @@ fn parse_config(text: String) -> Result<Config, ConfigError> {
 
 `a ?? b` is `a`'s value or `b`, and `let x = found ?? return Err(e)` leaves early when there
 is none; `a?.f()` calls through an `Option` and gives `None` when
-`a` is `None`, and `unwrap`, `unwrap_or`, `is_some`, `is_none`, `is_ok`, `is_err` and
-`map` complete the set:
+`a` is `None`, and `unwrap`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and, on a
+`Result`, `unwrap_or` complete the set:
 
 ```wzi title="examples/v0.1/options.wzi"
 fn find_user(users: List<User>, name: String) -> User? {

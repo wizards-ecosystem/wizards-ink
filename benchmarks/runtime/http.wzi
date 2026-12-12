@@ -6,7 +6,7 @@ fn item(request: http.Request) -> http.Response {
     if request.path() != "/item" {
         return http.not_found()
     }
-    let n = request.param("n").unwrap_or("0").parse_int().unwrap_or(0)
+    let n = (request.param("n") ?? "0").parse_int().unwrap_or(0)
     http.ok("{n * 7919 % 1009}")
 }
 

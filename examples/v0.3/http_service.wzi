@@ -32,7 +32,7 @@ fn verify(session: Session, presented: String) -> Bool {
 }
 
 fn greet(req: http.Request) -> http.Response {
-    let name = req.param("name").unwrap_or("stranger")
+    let name = req.param("name") ?? "stranger"
     let body = Greeting(name: name, message: "Hello, {name}!")
     http.ok(json.write(body)).with_header("content-type", "application/json")
 }

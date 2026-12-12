@@ -4308,16 +4308,6 @@ allocates = true
 implementation = "opt-unwrap"
 
 [[function]]
-name = "unwrap_or"
-generics = ["resource T"]
-params = ["T?", "T"]
-result = "T"
-cleanup = ["T"]
-normal-cleanup = ["T"]
-allocates = true
-implementation = "opt-unwrap-or"
-
-[[function]]
 name = "is_some"
 generics = ["resource T"]
 params = ["read T?"]

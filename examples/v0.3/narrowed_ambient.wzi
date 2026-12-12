@@ -13,7 +13,7 @@ import std.time
 
 fn read_environment(vars: env.Vars) -> String uses env {
     let kept = env.only(vars, ["WZ_KEPT"])
-    "{env.names(kept)} {env.get(kept, "WZ_HIDDEN").unwrap_or("absent")}"
+    "{env.names(kept)} {env.get(kept, "WZ_HIDDEN") ?? "absent"}"
 }
 
 fn reads_forward(clock: time.Clock) -> Bool uses time {

@@ -596,7 +596,6 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `unwrap` | `fn unwrap<resource T, resource U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U |
 | `prelude` | `unwrap` | `fn unwrap<resource T>(Option<T>) -> T` | primitive | none | none |
 | `prelude` | `unwrap_or` | `fn unwrap_or<resource T, resource U>(Result<T, U>, T) -> T` | primitive | none | forwards cleanup T + U |
-| `prelude` | `unwrap_or` | `fn unwrap_or<resource T>(Option<T>, T) -> T` | primitive | none | forwards cleanup T |
 | `prelude` | `values` | `fn values<T: Hash, U>(Map<T, U>) -> List<U>` | primitive | none | none |
 | `std.bytes` | `push_float32_be` | `fn push_float32_be(inout Bytes, Float32) -> ()` | primitive | none | none |
 | `std.bytes` | `push_float32_le` | `fn push_float32_le(inout Bytes, Float32) -> ()` | primitive | none | none |

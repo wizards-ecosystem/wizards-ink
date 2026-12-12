@@ -120,7 +120,7 @@ match load_config("app.toml") {
 
 Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err`, for programs
 where `Err` is a bug), `.unwrap_or(default)`, `.is_ok()`, `.is_err()`. On `Option`:
-`.unwrap()`, `.unwrap_or(default)`, `.map(f)`, `.is_some()`, `.is_none()`.
+`.unwrap()`, `.map(f)`, `.is_some()`, `.is_none()`; `x ?? default` gives the default lazily.
 
 ## When a panic is the wrong answer
 
@@ -129,7 +129,7 @@ user's expression must not reach one on bad input. Every panicking numeric opera
 `checked_` partner that returns `Option` instead
 ([chapter 3](03-types.md), [ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)),
 and the same pairing runs through the rest of the surface: `xs[i]` panics where `xs.get(i)`
-answers, `unwrap` panics where `unwrap_or` answers, and `code_point` panics on text that is
+answers, `unwrap` panics where `??` answers, and `code_point` panics on text that is
 not one character where the caller can count characters first.
 
 ## Guest call-depth budget

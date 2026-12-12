@@ -501,7 +501,6 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::StrIsSpace => Prim::StrIsSpace,
         Builtin::IntCharacter => Prim::IntCharacter,
         Builtin::OptUnwrap => Prim::OptUnwrap,
-        Builtin::OptUnwrapOr => Prim::OptUnwrapOr,
         Builtin::OptIsSome => Prim::OptIsSome,
         Builtin::OptIsNone => Prim::OptIsNone,
         Builtin::ResUnwrap => Prim::ResUnwrap,

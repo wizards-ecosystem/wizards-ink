@@ -375,7 +375,6 @@ pub enum Prim {
     StrIsSpace,
     IntCharacter,
     OptUnwrap,
-    OptUnwrapOr,
     OptIsSome,
     OptIsNone,
     ResUnwrap,

@@ -1055,7 +1055,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 (_, None) => panic("unwrap of a malformed result".to_string()),
             }
         }
-        Prim::OptUnwrapOr | Prim::ResUnwrapOr => {
+        Prim::ResUnwrapOr => {
             let (whole, fallback) = (next(), next());
             let keep = matches!(&whole, Value::Datum(datum) if datum.ctor == 0);
             if keep {
