@@ -390,6 +390,9 @@ fn transfer(
                     "update-place" | "assign-place" => {
                         let place = wirm.place_at(b.words, word_of(b, pc, operands[0]))
                         refill(program, &state, place)
+                        if name == "assign-place" {
+                            reown(program, b, pass, pc, kinds, place, &state)
+                        }
                     }
                     "selectors" => {
                         let path = b.words[word_of(b, pc, operands[0])]
@@ -492,6 +495,28 @@ fn transfer(
         }
     }
     resume
+}
+
+/// A whole local slot an `assign-place` writes owns its new value again when that is linear.
+fn reown(
+    program: wirm.Program,
+    b: Body,
+    pass: Pass,
+    pc: Int,
+    kinds: List<Kind>,
+    place: Place,
+    state: inout State,
+) {
+    let reg = match place.root {
+        Local(found) if program.paths.items[place.path.index].len() == 0 => found.index
+        _ => return
+    }
+    let at =
+        kinds.index_of(ClassArg) ?? panic("an `assign-place` row has no class operand")
+    let class = wirm.class_of(b.words[word_of(b, pc, at)])
+    if is_linear(class) {
+        wrote(&state, pass, pc, reg, class, None, false)
+    }
 }
 
 fn whole_move_of(program: wirm.Program, operand: wirm.Operand, retiring: Int?) -> Bool {
