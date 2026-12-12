@@ -68,14 +68,23 @@ pub fn run(caps: Caps, named: String?, args: List<String>) uses env, fs.read, io
         }
         ("outline", 0) => {
             let standard = located(caps, named).standard
-            write_lines(outline_source(caps, standard, read_source()), "the standard sources")
+            write_lines(
+                outline_source(caps, standard, read_source()),
+                "the standard sources",
+            )
         }
         ("project", 1) => {
-            write_lines(outline_project(caps, project(caps, named, rest[0])), "the workspace")
+            write_lines(
+                outline_project(caps, project(caps, named, rest[0])),
+                "the workspace",
+            )
         }
         ("signatures", 0) => {
             let standard = located(caps, named).standard
-            write_lines(signatures_source(caps, standard, read_source()), "the standard sources")
+            write_lines(
+                signatures_source(caps, standard, read_source()),
+                "the standard sources",
+            )
         }
         ("project-signatures", 1) => {
             let wanted = project(caps, named, rest[0])
@@ -83,10 +92,16 @@ pub fn run(caps: Caps, named: String?, args: List<String>) uses env, fs.read, io
         }
         ("bodies", 0) => {
             let standard = located(caps, named).standard
-            write_lines(bodies_source(caps, standard, read_source()), "the standard sources")
+            write_lines(
+                bodies_source(caps, standard, read_source()),
+                "the standard sources",
+            )
         }
         ("project-bodies", 1) => {
-            write_lines(bodies_project(caps, project(caps, named, rest[0])), "the workspace")
+            write_lines(
+                bodies_project(caps, project(caps, named, rest[0])),
+                "the workspace",
+            )
         }
         ("wirm-sample", 0) => {
             match try_sample(caps, located(caps, named).standard, read_source()) {
@@ -105,10 +120,16 @@ pub fn run(caps: Caps, named: String?, args: List<String>) uses env, fs.read, io
         }
         ("image", 1) => {
             let standard = located(caps, named).standard
-            write_image(image_source(caps, standard, rest[0], read_source()), "the standard sources")
+            write_image(
+                image_source(caps, standard, rest[0], read_source()),
+                "the standard sources",
+            )
         }
         ("project-image", 1) => {
-            write_image(image_project(caps, project(caps, named, rest[0])), "the workspace")
+            write_image(
+                image_project(caps, project(caps, named, rest[0])),
+                "the workspace",
+            )
         }
         _ => {
             let command = diagnostics.visible(args.join(" "))
@@ -449,7 +470,9 @@ fn outline_source(
     )
 }
 
-fn project(caps: Caps, named: String?, root: String) -> Project uses env, fs.read, io, proc {
+fn project(caps: Caps, named: String?, root: String) -> Project
+    uses env, fs.read, io, proc
+{
     let tree = located(caps, named)
     Project(root, standard: tree.standard, toolchain: tree.running)
 }

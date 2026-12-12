@@ -76,7 +76,9 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
     let doc = match toml.read(text) {
         Ok(doc) => doc
         Err(failure) =>
-            return Err(manifest.refusal(codes.invalid, path, Some(failure.at), failure.why))
+            return Err(
+                manifest.refusal(codes.invalid, path, Some(failure.at), failure.why),
+            )
     }
     let start = toml.Pos(line: 1, column: 1)
     if let Some(section) = doc.sections.get(0) {
@@ -102,7 +104,8 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
         None => None
     }
     let listed =
-        try manifest.strings(fields, "levels") ?? return Err(manifest.missing(fields, "levels"))
+        try manifest.strings(fields, "levels")
+            ?? return Err(manifest.missing(fields, "levels"))
     let supported = listed.map(fn((level, _)) { level })
     if !supported.contains(current) || supported.any(fn(level) { level.contains(",") }) {
         let why = "`levels` names every level the toolchain reads, `current` among them"
@@ -113,7 +116,11 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
     var running =
         manifest.toolchain(release, levels.join(","))
             ?? return Err(
-                manifest.invalid(fields, release_at, "`release` is not a `major.minor.patch` version"),
+                manifest.invalid(
+                    fields,
+                    release_at,
+                    "`release` is not a `major.minor.patch` version",
+                ),
             )
     if !manifest.valid_target(target) {
         let why = "`target` is windows, linux, macos or unknown"

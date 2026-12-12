@@ -622,9 +622,7 @@ fn modern_reply(
     tool_rpc.result(id, tool_json.object(result))
 }
 
-fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String>
-    uses fs.read
-{
+fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String> uses fs.read {
     let folder = match fs.read_only(caps, skill) {
         Ok(folder) => folder
         Err(error) => return Err("cannot read the skill: {error}")

@@ -14,7 +14,11 @@ fn file(path: String, source: String) -> json.Value {
     )
 }
 
-fn request(name: String, release: String, levels: List<String>) -> Result<json.Value, String> {
+fn request(
+    name: String,
+    release: String,
+    levels: List<String>,
+) -> Result<json.Value, String> {
     let level = levels[0]
     if let Some(why) = manifest.name_problem(name, levels) {
         return Err(

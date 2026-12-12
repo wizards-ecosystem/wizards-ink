@@ -3,7 +3,11 @@ import std.process
 import tool_paths
 import toolchain
 
-pub fn transact(caps: Caps, tree: toolchain.Tree, request: json.Value) -> Result<(), String>
+pub fn transact(
+    caps: Caps,
+    tree: toolchain.Tree,
+    request: json.Value,
+) -> Result<(), String>
     uses env, process
 {
     let suffix = if tree.running.target == Some("windows") { ".exe" } else { "" }

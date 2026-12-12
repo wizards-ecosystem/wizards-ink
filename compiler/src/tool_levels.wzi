@@ -54,4 +54,5 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
     io.flush()
 }
 
-let help = "Show the language levels this toolchain reads, the current one first\n\nUsage: wzi levels [OPTIONS]\n\nOptions:\n      --json  Emit `current`, `previous` and `supported` as JSON\n  -h, --help  Print help\n"
+let help =
+    "Show the language levels this toolchain reads, the current one first\n\nUsage: wzi levels [OPTIONS]\n\nOptions:\n      --json  Emit `current`, `previous` and `supported` as JSON\n  -h, --help  Print help\n"

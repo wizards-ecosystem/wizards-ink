@@ -44,7 +44,12 @@ pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
     }
 }
 
-fn run(caps: Caps, named: String?, command: String, args: List<String>) -> Result<Bool, String>
+fn run(
+    caps: Caps,
+    named: String?,
+    command: String,
+    args: List<String>,
+) -> Result<Bool, String>
     uses env, fs.read, io, process
 {
     if command == "new" {
@@ -83,7 +88,12 @@ fn run(caps: Caps, named: String?, command: String, args: List<String>) -> Resul
         return tool_explain.show(caps, tree.standard, request)
     }
     let release = tree.running.named
-    let input = Input(standard: tree.standard, skill: tree.skill, root: None, toolchain: tree.running)
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
     if let Some(options) = authority {
         return Ok(tool_authority.report(caps, input, command, options))
     }

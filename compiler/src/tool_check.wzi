@@ -52,8 +52,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
             }
         } else if word == "--deny-warnings" {
             deny = true
-        } else if word == "--offline" {
-        } else if word == "-h" || word == "--help" {
+        } else if word == "--offline" {} else if word == "-h" || word == "--help" {
             io.write(if word == "-h" { short_help } else { help })
             io.flush()
             return
@@ -91,7 +90,12 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
         }
         return
     }
-    let snapshot = match query_inputs.open_checked(caps, input, target, Map<String, String>()) {
+    let snapshot = match query_inputs.open_checked(
+        caps,
+        input,
+        target,
+        Map<String, String>(),
+    ) {
         Ok(snapshot) => snapshot
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)
@@ -135,7 +139,9 @@ fn fail(format: Format, code: String, message: String, release: String) uses io 
                     tool_json.member("message", json.Value.Text(message)),
                 ],
             )
-            io.write("{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n")
+            io.write(
+                "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
+            )
             io.flush()
         }
         Sarif => tool_sarif.write(tool_sarif.failure(code, message, release))
@@ -160,6 +166,8 @@ fn refuse_value(option: String) uses io {
     )
 }
 
-let help = "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+let help =
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
 
-let short_help = "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                    Print help (see more with '--help')\n"
+let short_help =
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                    Print help (see more with '--help')\n"
