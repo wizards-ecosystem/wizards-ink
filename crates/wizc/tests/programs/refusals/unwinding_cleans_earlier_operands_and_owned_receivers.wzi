@@ -1,0 +1,48 @@
+// check-fail
+resource Ticket {
+    id: Int
+}
+
+fn close(Ticket(id: id): Ticket) uses io {
+    print("{id}")
+}
+
+fn risky(ok: Bool) -> Int {
+    if ok { 1 } else { panic("interrupted") }
+}
+
+fn accept(t: Ticket, _: Int) -> Ticket {
+    t
+}
+
+fn fields(ok: Bool) -> (Ticket, Int) {
+    //~^ ERROR missing-effect
+    (Ticket(id: 1), risky(ok))
+}
+
+fn call(ok: Bool) -> Ticket {
+    //~^ ERROR missing-effect
+    accept(Ticket(id: 2), risky(ok))
+}
+
+fn possible() -> Ticket? {
+    Some(Ticket(id: 3))
+}
+
+fn projection() -> Int? {
+    //~^ ERROR missing-effect
+    possible()?.id
+}
+
+fn number(t: read Ticket) -> Int {
+    t.id
+}
+
+fn method() -> Int? {
+    //~^ ERROR missing-effect
+    possible()?.number()
+}
+
+fn forward(t: Ticket) -> Ticket {
+    t
+}

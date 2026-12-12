@@ -1,0 +1,23 @@
+// check-fail
+resource Ticket {
+    id: Int
+}
+
+fn close(Ticket(id: _): Ticket) {}
+
+fn observe(t: read Ticket, n: Int) -> Int {
+    t.id + n
+}
+
+fn main() {
+    var ticket = Ticket(id: 1)
+    var copy = 1
+    let _ = observe(
+        ticket,
+        {
+            (ticket.id, copy) = (2, 3)
+            //~^ ERROR resource-borrow-conflict
+            copy
+        },
+    )
+}

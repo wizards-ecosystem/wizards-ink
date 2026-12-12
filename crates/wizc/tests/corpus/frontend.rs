@@ -425,7 +425,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
 }
 
 #[test]
-fn stdin_check_refuses_discarded_optional_values_and_linear_optional_fields() {
+fn stdin_check_refuses_implicit_copies_discards_and_unacknowledged_cleanup() {
     let host = standard_files();
     let source = r#"struct Pair { x: Int }
 fn work(pair: Pair) -> Int uses io {
@@ -439,13 +439,30 @@ fn main() uses io {
     pair?.work()
 }
 "#;
-    let resource =
-        read(&repo().join(
-            "crates/wizc/tests/programs/refusals/optional_access_does_not_copy_a_resource.wzi",
-        ));
+    let refusals = repo().join("crates/wizc/tests/programs/refusals");
+    let read_case = |name: &str| read(&refusals.join(name));
     for (source, code, occurrences) in [
-        (source, "unused-result", 2),
-        (resource.as_str(), "linear-element-copy", 1),
+        (source.to_string(), "unused-result", 2),
+        (
+            read_case("optional_access_does_not_copy_a_resource.wzi"),
+            "linear-element-copy",
+            1,
+        ),
+        (
+            read_case("unwinding_cleans_earlier_operands_and_owned_receivers.wzi"),
+            "missing-effect",
+            4,
+        ),
+        (
+            read_case("a_generic_close_forwards_cleanup_at_the_resource_argument.wzi"),
+            "missing-effect",
+            2,
+        ),
+        (
+            read_case("tuple_writes_respect_active_read_loans.wzi"),
+            "resource-borrow-conflict",
+            1,
+        ),
     ] {
         let mut driver = frontend_driver(&["check", "/std"], &host, source.as_bytes());
         let outcome = run_frontend(&mut driver);
@@ -1047,15 +1064,22 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
     LINKED_IMAGE,
+    "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
     "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
+    "crates/wizc/tests/programs/laws/a_linear_loop_moves_each_element_and_releases_its_remainder.wzi",
+    "crates/wizc/tests/programs/laws/an_or_pattern_discards_only_the_selected_resources.wzi",
     "evals/exercism/house.wzi",
     "examples/site/query_target.wzi",
     "examples/v0.1/errors.wzi",
     "examples/v0.1/hello.wzi",
     "examples/v0.1/structs.wzi",
+    "examples/v0.2/resources.wzi",
     "examples/v0.3/config_loader.wzi",
+    "examples/v0.3/pipeline.wzi",
+    "examples/v0.3/router.wzi",
+    "examples/v0.3/session_token.wzi",
     "examples/v0.3/root_capability.wzi",
 ];
 
