@@ -245,7 +245,7 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
 #[test]
 fn a_close_written_into_any_struct_is_required_by_the_launch() {
     let (modules, checked) = clean(
-        "pub fn shout(_: Caps) uses io {\n    print(\"closed\")\n}\n\nfn main(caps: Caps) {}\n",
+        "fn shout(_: Caps) uses io {\n    print(\"closed\")\n}\n\nfn main(caps: Caps) {}\n\ntest \"keeps shout\" {\n    let _ = shout\n}\n",
     );
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let mut program = wizc::vm::compile(&checked, &units).unwrap();
@@ -254,7 +254,7 @@ fn a_close_written_into_any_struct_is_required_by_the_launch() {
         .world
         .fns
         .iter()
-        .position(|info| info.name == "shout")
+        .position(|info| info.name.ends_with("shout"))
         .unwrap();
     let body = program.fns[shout].0 as usize;
     program.bodies[body].retires_argument = true;
