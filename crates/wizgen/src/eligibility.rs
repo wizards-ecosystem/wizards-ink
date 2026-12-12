@@ -566,7 +566,7 @@ pub(super) fn scalar_closure_plan(
         site,
         instance,
         captures,
-        result_scalar: program.body(body).result.scalar(),
+        result_scalar: program.types.rep(program.body(body).result).scalar(),
     })
 }
 

@@ -3,6 +3,7 @@
 mod checked_image;
 mod compile;
 pub mod fault_matrix;
+#[cfg(test)]
 mod seeds;
 mod testing;
 #[cfg(test)]
@@ -11,9 +12,9 @@ mod verify {
 }
 
 pub use checked_image::{CheckedImageError, decode_for};
+pub(crate) use compile::intern_type;
 pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
-pub use seeds::{compile_source, malformed_image_seeds};
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
 };

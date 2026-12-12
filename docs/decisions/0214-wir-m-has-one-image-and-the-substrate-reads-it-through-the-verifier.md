@@ -38,6 +38,9 @@
   bare handle without its cleanup obligation. Both writers now preserve the wrapper so a
   refused call retires it through the same shielded cleanup as any other failed call. Only a
   borrowed parameter crosses as a handle. The reader enforces the resource positions in spec 15.
+- Amended 2026-12-12 (format version 12): the image carries a type table and every register type
+  names an entry of it ([ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md)
+  item 2).
 
 ## Problem
 

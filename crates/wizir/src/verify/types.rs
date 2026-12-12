@@ -1,51 +1,68 @@
 use crate::code::{
     Access, BodyId, Callee, Frame, Mode, Need, Op, OwnershipClass, ParamMode, Place, Proj, Rep,
-    Root, Type, Typing,
+    Root, Shape, Type, TypeId, Types, Typing,
 };
 use crate::ids::{Close, MainAbi, StructId};
-use crate::numeric::IntKind;
-use crate::types::{Context, Event, builtins, falls_through, frame_points, walk};
+use crate::types::{Context, Event, builtin_signature, falls_through, frame_points, project, walk};
 
 use super::{Body, CodeLocation, InvalidBytecode, Program};
 
-struct Shapes<'program> {
-    program: &'program Program,
-    enum_fields: Vec<u32>,
-}
-
-/// Each body's frames checked in one pass, every operand against its types ([ADR-0228] item 3).
-pub(super) fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
-    entries(program)?;
+/// Each body's frames checked in one pass, every operand against its types ([ADR-0228] item 3), and
+/// the type table with every type the pass derived.
+pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode> {
     let context = program.context();
-    let shapes = Shapes {
-        program,
-        enum_fields: program
-            .enum_variant_arities
-            .iter()
-            .map(|arities| arities.iter().copied().max().unwrap_or(0))
-            .collect(),
-    };
-    program
+    entries(program, &context)?;
+    let typings = program
         .bodies
         .iter()
         .enumerate()
-        .map(|(id, body)| body_types(&shapes, &context, body, CodeLocation::in_body(id)))
-        .collect()
+        .map(|(id, body)| body_types(&context, body, CodeLocation::in_body(id)))
+        .collect::<Result<_, _>>()?;
+    Ok((typings, context.types.into_inner()))
 }
 
-/// A parameter is lent exactly when it is `read`, a persistent local is owned, and the bodies the
-/// host enters take what it passes.
-fn entries(program: &Program) -> Result<(), InvalidBytecode> {
+/// A type a register can hold: an entry of the table with no type parameter in it.
+fn closed(types: &Types, ty: TypeId) -> bool {
+    !types.is_open(ty)
+}
+
+/// A parameter is lent exactly when it is `read`, a persistent local is owned, every type a body
+/// declares is closed, and the bodies the host enters take what it passes.
+fn entries(program: &Program, context: &Context<'_>) -> Result<(), InvalidBytecode> {
+    let mut types = context.types.borrow_mut();
     for (id, body) in program.bodies.iter().enumerate() {
         let site = CodeLocation::in_body(id);
+        site.require(
+            closed(&types, body.result)
+                && body
+                    .captures
+                    .iter()
+                    .all(|capture| closed(&types, capture.ty))
+                && body
+                    .narrowings
+                    .iter()
+                    .flatten()
+                    .all(|&ty| closed(&types, ty))
+                && body
+                    .entry
+                    .iter()
+                    .chain(
+                        body.frames
+                            .iter()
+                            .flat_map(|frame| frame.registers.iter().flatten().map(|(_, ty)| ty)),
+                    )
+                    .all(|ty| ty.id().is_some_and(|ty| closed(&types, ty))),
+            "a register's type is a closed entry of the type table",
+        )?;
         if body.retires_argument {
             site.require(
-                matches!(body.entry.as_slice(), [Type::Owned(Rep::Struct(resource))]
-                    if program.world.structs.get(resource.0 as usize)
-                        .is_some_and(|info| matches!(info.close, Some(Close::Fn(_)))))
+                matches!(body.entry.as_slice(), [Type::Owned(resource)]
+                    if matches!(types.get(*resource), Some(Shape::Struct(resource, _))
+                        if program.world.structs.get(resource.0 as usize)
+                            .is_some_and(|info| matches!(info.close, Some(Close::Fn(_))))))
                     && matches!(body.params.as_slice(), [param]
                         if param.mode == ParamMode::ByValue && param.ownership == OwnershipClass::Resource)
-                    && body.result == Rep::Unit,
+                    && types.rep(body.result) == Rep::Unit,
                 "a retiring frame consumes a resource and returns Unit",
             )?;
         }
@@ -65,6 +82,7 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
     {
         takes(
             program,
+            &types,
             program.fns.get(main.function.0 as usize).copied(),
             program.world.caps,
             "the entry takes the root capabilities",
@@ -77,7 +95,9 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
                 let body = program.fns[close.0 as usize].0 as usize;
                 let closer = &program.bodies[body];
                 CodeLocation::in_body(body).require(
-                    closer.retires_argument && closer.entry == [Type::Owned(Rep::of_struct(id))],
+                    closer.retires_argument
+                        && matches!(closer.entry.as_slice(), [Type::Owned(argument)]
+                            if types.rep(*argument) == Rep::of_struct(id)),
                     "a resource's close retires its own argument",
                 )?;
             }
@@ -90,13 +110,16 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
                         "a resource's builtin close names an existing builtin",
                     )?
                     .row;
+                let signature = builtin_signature(&mut types, &program.world, close.0, &[]);
                 site.require(
                     !row.first_read
                         && !row.first_inout
                         && row.name == "close"
-                        && builtins::representation(row, &row.result) == Rep::Unit
-                        && matches!(row.params.as_slice(), [param]
-                            if builtins::representation(row, param) == Rep::of_struct(id)),
+                        && signature.is_some_and(|(params, result)| {
+                            types.rep(result) == Rep::Unit
+                                && matches!(params.as_slice(), [param]
+                                    if types.rep(*param) == Rep::of_struct(id))
+                        }),
                     "a builtin close takes its resource by value and returns Unit",
                 )?;
             }
@@ -108,6 +131,7 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
 
 fn takes(
     program: &Program,
+    types: &Types,
     body: Option<BodyId>,
     id: StructId,
     invariant: &'static str,
@@ -118,15 +142,12 @@ fn takes(
         invariant,
     )?;
     site.require(
-        body.entry
-            .first()
-            .is_some_and(|&ty| Type::Owned(Rep::of_struct(id)).le(ty)),
+        matches!(body.entry.first(), Some(Type::Owned(ty)) if types.rep(*ty) == Rep::of_struct(id)),
         invariant,
     )
 }
 
 fn body_types(
-    shapes: &Shapes<'_>,
     context: &Context<'_>,
     body: &Body,
     site: CodeLocation,
@@ -141,20 +162,20 @@ fn body_types(
         "frames name every branch target and instruction after an end",
     )?;
     let walked = walk(context, body, &body.frames, |event| match event {
-        Event::Before(pc, state) => operands(shapes, body, state, site.at(pc), pc),
+        Event::Before(pc, state) => operands(context, body, state, site.at(pc), pc),
         Event::Arrives(state, frame) => site.at(frame.pc as usize).require(
-            within(state, frame),
+            within(context, state, frame),
             "the types that fall into a frame are within it",
         ),
         Event::Branches(pc, state, frame) => site.at(pc).require(
-            frame.is_some_and(|frame| within(state, frame)),
+            frame.is_some_and(|frame| within(context, state, frame)),
             "a branch reaches a frame its types are within",
         ),
     })?;
     for (pc, (narrowing, &narrows)) in body.narrowings.iter().zip(&walked.narrows).enumerate() {
         site.at(pc).require(
             narrowing.is_none() || narrows,
-            "a narrowing narrows a result its operands leave Any",
+            "a narrowing narrows the result its operands give",
         )?;
     }
     for (pc, &class) in body.result_ownership.iter().enumerate() {
@@ -170,22 +191,38 @@ fn body_types(
     Ok(walked.typing)
 }
 
-fn within(state: &[Type], frame: &Frame) -> bool {
-    frame
-        .registers
-        .iter()
-        .all(|&(reg, ty)| state.get(reg as usize).is_some_and(|&held| held.le(ty)))
+/// A typed frame every register's type is within; a path never reaches an unreachable one.
+fn within(context: &Context<'_>, state: &[Type], frame: &Frame) -> bool {
+    let types = context.types.borrow();
+    frame.registers.as_ref().is_some_and(|registers| {
+        registers.iter().all(|&(reg, ty)| {
+            state
+                .get(reg as usize)
+                .is_some_and(|&held| type_le(&types, held, ty))
+        })
+    })
+}
+
+/// `Void` is the top; otherwise one ownership, the type within the other's.
+fn type_le(types: &Types, held: Type, ty: Type) -> bool {
+    match (held, ty) {
+        (_, Type::Void) => true,
+        (Type::Owned(held), Type::Owned(ty)) | (Type::Lent(held), Type::Lent(ty)) => {
+            types.le(held, ty)
+        }
+        _ => false,
+    }
 }
 
 fn operands(
-    shapes: &Shapes<'_>,
+    context: &Context<'_>,
     body: &Body,
     state: &[Type],
     site: CodeLocation,
     pc: usize,
 ) -> Result<(), InvalidBytecode> {
-    let program = shapes.program;
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
+    let rep = |ty: Type| ty.id().map(|id| context.types.borrow().rep(id));
     let op = body.code[pc];
     site.require(
         !falls_through(op) || pc + 1 < body.code.len(),
@@ -195,17 +232,17 @@ fn operands(
         Op::Call(_, _, start, count, _) => start..start + count,
         _ => 0..0,
     };
-    for (reg, access) in op.effects(program.tables()).accesses {
+    for (reg, access) in op.effects(context.tables).accesses {
         let ty = held(reg);
         match access {
             Access::Drop | Access::Write | Access::Clobber => {}
             Access::Take(_) if window.contains(&reg) => {}
             Access::Take(need) if !transfers(op) => site.require(
-                matches!(ty, Type::Owned(rep) if satisfies(rep, need)),
+                matches!(ty, Type::Owned(_)) && rep(ty).is_some_and(|rep| satisfies(rep, need)),
                 "a consumed operand is owned and has its representation",
             )?,
             Access::Read(need) | Access::Take(need) | Access::Update(need) => site.require(
-                ty.rep().is_some_and(|rep| satisfies(rep, need)),
+                rep(ty).is_some_and(|rep| satisfies(rep, need)),
                 "an operand holds its representation",
             )?,
             Access::Inspect => {
@@ -214,37 +251,48 @@ fn operands(
         }
     }
     match op {
-        Op::Load(_, source) | Op::ReadPath(_, source) => {
-            place_rep(shapes, body, state, source.place, site).map(drop)
-        }
-        Op::WritePath(place, _) => place_rep(shapes, body, state, place, site).map(drop),
+        Op::Load(_, source) => place_type(context, body, state, source.place, site).map(drop),
+        // A copying path read takes a map key as a value: an option of what the key holds.
+        Op::ReadPath(_, source) => projected(
+            context,
+            body,
+            state,
+            source.place,
+            source.mode != Mode::Copy,
+            site,
+        )
+        .map(drop),
+        Op::WritePath(place, _) => place_type(context, body, state, place, site).map(drop),
         Op::CheckPlace(root, path) => {
-            place_rep(shapes, body, state, Place { root, path }, site).map(drop)
+            place_type(context, body, state, Place { root, path }, site).map(drop)
         }
         Op::IterLen(_, collection) => site.require(
-            held(collection).rep().is_some_and(iterable),
+            rep(held(collection)).is_some_and(iterable),
             "an iteration length reads a collection",
         ),
         Op::IterAdvance(_, collection) => site.require(
-            matches!(held(collection).rep(), Some(Rep::Map | Rep::Set)),
+            matches!(rep(held(collection)), Some(Rep::Map | Rep::Set)),
             "an iteration cursor skips tombstones in a map or set",
         ),
         Op::IterElem(_, source, _) => {
-            let Root::Local(collection) = source.place.root else {
-                unreachable!("a verified iterator has a local collection")
+            let collection = match source.place.root {
+                Root::Local(collection) => held(collection),
+                Root::Capture(_) => Type::Void,
             };
             site.require(
-                match held(collection) {
-                    Type::Owned(rep) => iterable(rep),
-                    Type::Lent(rep) => source.mode == Mode::Copy && iterable(rep),
+                match collection {
+                    Type::Owned(_) => rep(collection).is_some_and(iterable),
+                    Type::Lent(_) => {
+                        source.mode == Mode::Copy && rep(collection).is_some_and(iterable)
+                    }
                     Type::Void => false,
                 },
                 "an iteration element reads a collection and moves only from an owned one",
             )
         }
         Op::TupleWrite(root, path, tuple, source_path, _) => {
-            place_rep(
-                shapes,
+            place_type(
+                context,
                 body,
                 state,
                 Place {
@@ -253,29 +301,34 @@ fn operands(
                 },
                 site,
             )?;
-            place_rep(shapes, body, state, Place { root, path }, site).map(drop)
+            place_type(context, body, state, Place { root, path }, site).map(drop)
         }
         Op::Return(src) => {
+            let types = context.types.borrow();
             site.require(
-                held(src).rep().is_some_and(|rep| rep.le(body.result)),
-                "a return delivers its body's result representation",
+                held(src).id().is_some_and(|ty| types.le(ty, body.result)),
+                "a return delivers its body's result type",
             )?;
             for (slot, param) in body.params.iter().enumerate() {
                 if param.mode == ParamMode::Inout {
                     site.require(
-                        state[slot].le(body.entry[slot]),
-                        "a return restores each inout parameter's representation",
+                        type_le(&types, state[slot], body.entry[slot]),
+                        "a return restores each inout parameter's type",
                     )?;
                 }
             }
             Ok(())
         }
-        Op::Spawn(_, closure) | Op::Supervise(_, closure, _) => site.require(
-            held(closure) == Type::Owned(Rep::Closure),
-            "a task runs an owned closure",
-        ),
+        Op::Spawn(_, closure) | Op::Supervise(_, closure, _) => {
+            let types = context.types.borrow();
+            site.require(
+                matches!(held(closure), Type::Owned(thunk)
+                    if matches!(types.get(thunk), Some(Shape::Closure(params, _)) if params.is_empty())),
+                "a task runs an owned closure that takes nothing",
+            )
+        }
         Op::Call(_, callee, start, count, writebacks) => call(
-            shapes,
+            context,
             body,
             state,
             site,
@@ -294,58 +347,45 @@ fn iterable(rep: Rep) -> bool {
     )
 }
 
-/// Checks the shape a known representation gives to each step of the path.
-fn place_rep(
-    shapes: &Shapes<'_>,
+/// The type of a place, each step of its path applying to the type before it.
+fn place_type(
+    context: &Context<'_>,
     body: &Body,
     state: &[Type],
     place: Place,
     site: CodeLocation,
-) -> Result<Rep, InvalidBytecode> {
-    let program = shapes.program;
-    let mut rep = match place.root {
-        Root::Local(reg) => state[reg as usize].rep().unwrap_or(Rep::Any),
-        Root::Capture(index) => body.captures[index as usize].rep,
+) -> Result<TypeId, InvalidBytecode> {
+    projected(context, body, state, place, true, site)
+}
+
+fn projected(
+    context: &Context<'_>,
+    body: &Body,
+    state: &[Type],
+    place: Place,
+    as_place: bool,
+    site: CodeLocation,
+) -> Result<TypeId, InvalidBytecode> {
+    let mut types = context.types.borrow_mut();
+    let any = types.any();
+    let mut ty = match place.root {
+        Root::Local(reg) => state[reg as usize].id().unwrap_or(any),
+        Root::Capture(index) => body.captures[index as usize].ty,
     };
-    for &projection in &program.paths[place.path as usize] {
+    for &projection in &context.tables.paths[place.path as usize] {
         if let Proj::Slice(selector) = projection {
+            let range = state[selector as usize].id().map(|id| types.rep(id));
             site.require(
-                state[selector as usize].rep() == Some(Rep::Struct(program.world.range)),
+                range == Some(Rep::Struct(context.world.range)),
                 "a slice selector is a Range",
             )?;
         }
-        let selected = match (rep, projection) {
-            (Rep::Any, _) | (Rep::List, Proj::Index(_)) | (Rep::Map, Proj::Key(_)) => {
-                Some(Rep::Any)
-            }
-            (Rep::Enum(id), Proj::Field(field))
-                if shapes
-                    .enum_fields
-                    .get(id.0 as usize)
-                    .is_some_and(|&arity| field < arity) =>
-            {
-                Some(Rep::Any)
-            }
-            (Rep::Tuple(arity), Proj::Field(field)) if field < arity => Some(Rep::Any),
-            (Rep::Struct(id), Proj::Field(field))
-                if program
-                    .world
-                    .structs
-                    .get(id.0 as usize)
-                    .is_some_and(|info| (field as usize) < info.fields.len()) =>
-            {
-                Some(Rep::Any)
-            }
-            (Rep::Bytes, Proj::Index(_)) => Some(Rep::Fixed(IntKind::U8)),
-            (Rep::Bytes | Rep::List, Proj::Slice(_)) => Some(rep),
-            _ => None,
-        };
-        rep = site.present(
-            selected,
-            "a projection matches its input representation and fields",
+        ty = site.present(
+            project(&mut types, context.world, ty, projection, as_place),
+            "a projection matches its input type and fields",
         )?;
     }
-    Ok(rep)
+    Ok(ty)
 }
 
 /// A whole local moved into a register keeps its type, a lent one included.
@@ -360,9 +400,11 @@ fn transfers(op: Op) -> bool {
     }
 }
 
-/// A known callee supplies the expected representation of each argument.
+/// Every argument is within its parameter's type: a function's entry, a builtin's catalogue
+/// signature at its arguments, a constructor's fields at its arguments, a function value's
+/// parameters; a bound call's arms take what they are given and check it.
 fn call(
-    shapes: &Shapes<'_>,
+    context: &Context<'_>,
     body: &Body,
     state: &[Type],
     site: CodeLocation,
@@ -370,76 +412,106 @@ fn call(
     (start, count): (u32, u32),
     writebacks: u32,
 ) -> Result<(), InvalidBytecode> {
-    let program = shapes.program;
+    let program_bodies = &context.signatures;
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
-    let seated = &program.writebacks[writebacks as usize];
-    // Whole places retain their representation. A projected field or element can
-    // have its type erased in WIR-M, but the path must still be valid.
-    let writeback_rep = |place: Place| -> Result<Option<Rep>, InvalidBytecode> {
-        let rep = place_rep(shapes, body, state, place, site)?;
-        Ok((rep != Rep::Any || program.paths[place.path as usize].is_empty()).then_some(rep))
-    };
-    if let Callee::Builtin(id) = callee {
-        let row = program.world.builtins[id.0 as usize].row;
-        for (slot, param) in row.params.iter().enumerate() {
-            let writeback = seated
-                .first()
-                .filter(|writeback| writeback.param as usize == slot);
-            let argument = if let Some(writeback) = writeback {
-                let Some(rep) = writeback_rep(writeback.source.place)? else {
-                    continue;
-                };
-                Some(rep)
-            } else {
-                held(start + slot as u32).rep()
-            };
-            let expected = builtins::representation(row, param);
-            site.require(
-                argument.is_some_and(|actual| actual.le(expected)),
-                "a builtin argument has its declared representation",
-            )?;
-        }
-        return Ok(());
-    }
-    let target = program
-        .function(callee)
-        .and_then(|function| program.fns.get(function.0 as usize))
-        .and_then(|&target| program.bodies.get(target.0 as usize));
-    for writeback in seated {
-        let actual = writeback_rep(writeback.source.place)?;
-        if let (Some(target), Some(actual)) = (target, actual) {
-            site.require(
-                target
-                    .entry
-                    .get(writeback.param as usize)
-                    .and_then(|param| param.rep())
-                    .is_some_and(|expected| actual.le(expected)),
-                "a writeback's source has its parameter's type",
-            )?;
-        }
-    }
+    let seated = &context.tables.writebacks[writebacks as usize];
+    // A projected place erased to Any is checked by the engine as the callee writes it back.
+    let mut arguments = Vec::with_capacity(count as usize);
     for slot in 0..count {
-        if seated.iter().any(|writeback| writeback.param == slot) {
-            continue;
-        }
-        let argument = held(start + slot);
-        let taken = match (target, callee) {
-            (Some(target), _) => target
-                .entry
-                .get(slot as usize)
-                .and_then(|param| param.rep())
-                .is_some_and(|expected| argument.rep().is_some_and(|rep| rep.le(expected))),
-            (None, Callee::Struct(_) | Callee::Variant(..)) => {
-                matches!(argument, Type::Owned(_))
+        let argument = match seated.iter().find(|writeback| writeback.param == slot) {
+            Some(writeback) => {
+                let place = writeback.source.place;
+                let ty = place_type(context, body, state, place, site)?;
+                let erased = matches!(context.types.borrow().get(ty), Some(Shape::Any))
+                    && !context.tables.paths[place.path as usize].is_empty();
+                (!erased).then_some(ty)
             }
-            (None, _) => argument != Type::Void,
+            None => {
+                let argument = held(start + slot);
+                site.require(argument != Type::Void, "a call's argument holds a value")?;
+                argument.id()
+            }
         };
-        site.require(taken, "a call's argument has its parameter's type")?;
+        arguments.push(argument);
     }
-    if let Callee::Value(reg) = callee {
+    let mut types = context.types.borrow_mut();
+    let params: Option<Vec<TypeId>> = match callee {
+        Callee::Fn(_) | Callee::Dictionary(_) => {
+            let function = match callee {
+                Callee::Fn(id) => Some(id),
+                Callee::Dictionary(index) => context
+                    .tables
+                    .dictionary_calls
+                    .get(index as usize)
+                    .map(|declaration| declaration.function),
+                _ => None,
+            };
+            let target = function
+                .and_then(|function| context.fns.get(function.0 as usize))
+                .and_then(|target| program_bodies.get(target.0 as usize));
+            let target = site.present(target, "a call names an existing function")?;
+            Some(target.0.clone())
+        }
+        Callee::Builtin(id) => {
+            let signature = builtin_signature(&mut types, context.world, id.0, &arguments);
+            Some(
+                site.present(signature, "a call names an existing builtin")?
+                    .0,
+            )
+        }
+        Callee::Struct(id) => {
+            let info = site.present(
+                context.world.structs.get(id.0 as usize),
+                "a constructor names an existing struct",
+            )?;
+            let actual: Vec<TypeId> = arguments.iter().flatten().copied().collect();
+            Some(
+                crate::types::constructed(
+                    &mut types,
+                    info.generics,
+                    &info.field_types,
+                    Some(&actual),
+                )
+                .1,
+            )
+        }
+        Callee::Variant(id, variant) => {
+            let payload =
+                site.present(
+                    context.world.enums.get(id.0 as usize).and_then(|info| {
+                        Some((info.generics, info.payloads.get(variant as usize)?))
+                    }),
+                    "a constructor names an existing variant",
+                )?;
+            let actual: Vec<TypeId> = arguments.iter().flatten().copied().collect();
+            Some(crate::types::constructed(&mut types, payload.0, payload.1, Some(&actual)).1)
+        }
+        Callee::Value(reg) => {
+            let callable = held(reg).id().and_then(|id| match types.get(id) {
+                Some(Shape::Closure(params, _) | Shape::Callable(params, _)) => {
+                    Some(params.clone())
+                }
+                _ => None,
+            });
+            Some(site.present(callable, "a value call's callee is a function value")?)
+        }
+        Callee::Bound(..) => None,
+    };
+    // A builtin also takes the dictionaries its bounds need, after its declared parameters.
+    let exact = !matches!(callee, Callee::Builtin(_));
+    if let Some(params) = params {
         site.require(
-            held(reg).rep().is_some_and(|rep| rep.le(Rep::Callable)),
-            "a value call's callee is callable",
+            (params.len() == count as usize || (!exact && params.len() < count as usize))
+                && arguments.iter().zip(&params).all(|(argument, &param)| {
+                    argument.is_none_or(|argument| types.le(argument, param))
+                }),
+            "a call's argument has its parameter's type",
+        )?;
+    }
+    if matches!(callee, Callee::Struct(_) | Callee::Variant(..)) {
+        site.require(
+            (start..start + count).all(|reg| matches!(held(reg), Type::Owned(_))),
+            "a constructor's fields are owned",
         )?;
     }
     Ok(())

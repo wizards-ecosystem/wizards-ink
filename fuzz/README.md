@@ -20,15 +20,13 @@ compiled for every engine, about two executions a second, too slow for coverage-
 
 ## Tracked seed corpora
 
-The checked corpus contains 62 seeds and 554,082 bytes. The selection considered the
+The checked corpus contains 46 seeds and 13,684 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
-or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
-`structs.wzi`, `enums.wzi` and `collections.wzi`; the twelve others are the malformed images
-of `vm::verify::tests::a_malformed_image_is_refused_or_traps`, each named for its change, which
-the verifier refuses or the VM traps on. `cargo run -p wizc --example image_seeds` writes all
-sixteen from the current toolchain; run it whenever the image format, the built-in types or the
-compiler's output for those programs changes. The two portable-artifact seeds are what
+or package shape. The `wirm_image` seeds are not kept: they are the WIR-M images this toolchain
+makes of `examples/v0.1/hello.wzi`, `structs.wzi`, `enums.wzi` and `collections.wzi`
+(`image_seeds()` in `src/lib.rs`), which the seed test replays in memory and `scripts/fuzz_matrix.py`
+writes with `examples/image_seeds.rs` before a campaign stages its inputs. The two portable-artifact seeds are what
 `wzi build --emit image` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
 inside the portable subset. The eight checker seeds are six refusal programs, two for linearity and one each for effects,
 task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits.wzi` and `effects.wzi`.
@@ -40,7 +38,7 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 1,188 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
-| `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 540,398 |
+| `wirm_image` | The bytes of one image, limited to 1 MiB | 4, made at the start | - |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
 

@@ -605,8 +605,8 @@ mod tests {
         use wizir::foreign::binding::{Affinity, Binding};
         use wizir::foreign::declaration::Declaration;
         use wizir::ids::ModuleId;
-        use wizir::language::{self, Nominal};
-        use wizir::run_world::{Locations, RunEnum, RunStruct};
+        use wizir::language;
+        use wizir::run_world::Locations;
 
         let mut program = Program::default();
         let module = ModuleId(language::std_modules() as u32);
@@ -616,23 +616,18 @@ mod tests {
             .map(str::to_string)
             .collect();
         program.locations = Locations::from_parts(vec![("main.wzi".into(), String::new())]);
-        for row in language::types() {
-            match row.nominal() {
-                Nominal::Struct(name) => program.world.structs.push(RunStruct {
-                    name: name.into(),
-                    fields: Vec::new(),
-                    close: None,
-                }),
-                Nominal::Enum(name, variants) => {
-                    program.enum_variant_arities.push(vec![0; variants.len()]);
-                    program.world.enums.push(RunEnum {
-                        name: name.into(),
-                        variants: variants.into_iter().map(str::to_string).collect(),
-                        labels: Vec::new(),
-                    });
-                }
-            }
-        }
+        let (structs, enums) = wizir::types::catalogue_world(&mut program.types);
+        program.enum_variant_arities = enums
+            .iter()
+            .map(|info| {
+                info.payloads
+                    .iter()
+                    .map(|payload| payload.len() as u32)
+                    .collect()
+            })
+            .collect();
+        program.world.structs = structs;
+        program.world.enums = enums;
         program.bindings.push(BindingSite {
             module,
             item: 0,

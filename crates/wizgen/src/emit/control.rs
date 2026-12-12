@@ -173,7 +173,7 @@ pub(super) fn emit_direct_return(
     let value = regs.value(builder, reg);
     let tag = regs.tag(builder, reg);
     let deliverable = match (
-        body.result.scalar(),
+        context.program.types.rep(body.result).scalar(),
         context.block_results[regs.body_id.0 as usize],
     ) {
         (Some(kind), _) => builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag()),

@@ -4,8 +4,7 @@ use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use wizir::code::{
     BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Rep, Root, ScalarType,
-    Writeback,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
 use wizir::ids::{ExprId, Site};
 use wizir::ids::{FnId, ModuleId};
@@ -169,7 +168,18 @@ impl<'checked> Compiler<'checked> {
             let function = this.temp();
             this.note_ownership(function, OwnershipClass::Counted);
             let pc = this.emit_field(function, callee, OperandMode::Copy, field, at);
-            this.narrow(pc, Rep::Callable);
+            let holder = if optional {
+                this.optional_receiver_ty(base).clone()
+            } else {
+                this.expr_ty(base).cloned().unwrap_or(Ty::Error)
+            };
+            let holder = this.close(&holder).into_owned();
+            if let Ty::Struct(id, args) = &holder {
+                let checked = this.checked;
+                let declared = &checked.world.structs[id.0 as usize].fields[field as usize].1;
+                let ty = this.type_of(&declared.instantiate(args));
+                this.narrow(pc, ty);
+            }
             let callee = function;
             let expressions: Vec<_> = args.into_iter().map(|arg| arg.value).collect();
             this.expr_values(

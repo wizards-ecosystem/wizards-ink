@@ -474,12 +474,13 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 11 |
+| Format version | `u32`, exactly 12 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
+| Types | `seq` type, below: each type the image names, once, numbered in the order the later sections first name it, its components before it |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
-| Structs | `seq` of `str` name, `seq str` field names, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
-| Enums | `seq` of `str` name, `seq` of `str` variant and `u32` payload arity, `seq seq str` payload labels |
+| Structs | `seq` of `str` name, `u32` type parameters, `seq` of `str` field name and `u32` field type, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
+| Enums | `seq` of `str` name, `u32` type parameters, `seq` of `str` variant and `seq u32` payload types, `seq seq str` payload labels |
 | Prelude types | `u32` struct indices of `Range`, `Caps` and `Utf8Error`; `u32` enum indices of `Option`, `Result`, `ParseError`, `FsError`, `Desc` and `FaultKind`; `opt` graph domains, the `u32` struct indices of `Arena` and `Graph` |
 | Bodies | `seq` body, below |
 | Functions | `seq` of `u32` body, `item` site and `u32` instance, which instance of its site's generic function the body is; a function's name, module and span are its body's |
@@ -500,28 +501,41 @@ An image is these sections in this order, and nothing follows them.
 
 A body is, in order: `opt failures`; `str` name; `u32` module; `span`; `opt` closure site
 (`u32` module, `closure`, `u32` instance); `seq param`; `seq` captures (cell or snapshot, then `ownership` and
-`rep`); `u32` registers; `u32` persistent locals, the registers a session `main` keeps from one
-entry to the next; `seq type` entry, the type of each parameter register and each persistent
-local, as many as the larger of the two counts; `rep` result, what every return delivers;
+`u32` type); `u32` registers; `u32` persistent locals, the registers a session `main` keeps from one
+entry to the next; `seq` entry, the owned or lent type of each parameter register and each persistent
+local, as many as the larger of the two counts; `u32` result type, what every return delivers;
 `seq ownership` result ownership of each instruction; `seq u32` abnormal-exit plan of each
 instruction; `u32` reuse capacity; `seq u32` cell slots; `seq` instructions; `seq span`, one per
-instruction; `seq` narrowings, each `u32` instruction and the `rep` its result has where its
-operands leave it any, strictly ascending; `seq` frames, each `u32` instruction and `seq` of
-`u32` register and `type`, strictly ascending by instruction and by register; `bool` whether the
+instruction; `seq` narrowings, each `u32` instruction and the `u32` type within the one its
+operands give its result, strictly ascending; `seq` frames, each `u32` instruction, then `u8` 1
+for a frame no path reaches, or 0 and `seq` of `u32` register and its owned or lent type, strictly
+ascending by instruction and by register; `bool` whether the
 body is a resource's own `close`; `seq u32` shadows, per register the shadow that keeps its value
 to its block's end or 2³²−1, empty when no register has one; `u32` shadow start and `u32` shadow
 end, the range of shadow registers; `seq u32` the cleanup plans whose every owner is a shadow;
 `bool` whether a plan names a copyable owner kept to its block's end; and `bool` whether a
 binding's type holds a channel.
 
+A type is a `u8` tag and its components, each a `u32` type that precedes it ([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) item 2):
+any (0); `Int`, `Float`, a fixed integer domain other than `Int` then `int-kind`, a raw float then
+its kind, `Bool`, unit, string, bytes (1 to 8); a list, map (key, value), set, deque or heap of
+its elements (9 to 13); a tuple, `seq` of its parts (14); a struct or enum, its `u32` declaration
+and `seq` type arguments (15, 16), its fields the declaration's field types at those arguments; a
+closure or any function value, `seq` parameters and result (17, 18); a task or channel of its
+value (19, 20); and a declaration's type parameter, `u32` index, which only a declaration's field
+types name (21). A register type is owned (1) or lent (2) and a type; void is never written.
+Erased code names any where a type variable stood.
+
 A register enters a body as its entry type, or void when it has none. A frame is written at every
 instruction a branch targets or that follows an instruction with no fall-through (a jump, a back
 edge, an increment, a return, a panic or unreachable), and names every register that is not void
 there. Stage 0 computes the frames after the memory passes, in a pass of its own
 (`wizir::types::settle`): each instruction's result is derived from its operands' types and the
-program's tables, a narrowing applies where that result is any, and where paths meet a register's
-types join (two representations to the least one above both, owned and lent to void). A frame point
-no path reaches has an empty frame.
+program's tables (a builtin's catalogue signature at its arguments' types, a projection's field or
+element type), a narrowing applies where it is within that result, and where paths meet a register's
+types join (to the one the other is within, else any; owned and lent to void). A frame point no path
+reaches is written as such: what follows it is not checked until the next frame, and no path may
+enter it.
 
 A component declaration is `str` name, artifact and world; `seq` imports and `seq` functions,
 each `u32` member, `str` name, `seq wit` parameters and `wit` result; and `seq` resources,
@@ -616,9 +630,10 @@ those by position; `wizir` reads each type row's name and an enum's variant name
 of its declaration and the leading word of each variant. A version or level the decoder does not know is refused by name.
 
 Narrowings and frames name instructions of their body in strictly ascending order, and a frame's
-registers are strictly ascending registers of the body, none of them void; a fixed
-representation is not `Int64`; the entry has one type per parameter or persistent local, whichever
-is more; and every struct and enum a representation names exists.
+registers are strictly ascending registers of the body, none of them void; a fixed domain is not
+`Int64`; each type is in the table once; the entry has one type per parameter or persistent local,
+whichever is more; every struct and enum a type names exists at its number of type parameters; and
+the built-in declarations' field types are the catalogue's.
 
 Every count is checked against the bytes that remain before anything is allocated for it, so
 the decoder allocates in proportion to its input. An image is at most 256 MiB. A body has at
@@ -632,8 +647,8 @@ of a body, of its failure sites and of its calls' writebacks renders at a charac
 its module's source. A failed check is `ImageError::Malformed` with the byte where reading
 stopped.
 
-The verifier checks structure, initialization, places and ownership. Its type pass scans reachable
-instructions from the entry and checks each arriving state against the destination frame. Frames
+The verifier checks structure, initialization, places and ownership. Its type pass checks every
+instruction outside an unreachable frame's reach, and each arriving state against the destination frame. Frames
 appear exactly at branch targets and after instructions that cannot fall through. It checks
 each operand against its instruction, each return against its declared result, and arguments to a
 known function against its entry. It reads direct builtin argument and result representations from
@@ -645,8 +660,8 @@ projection steps unchecked by the verifier.
 Iteration requires a collection of a kind the instruction handles. Moving an element requires an
 owned collection.
 `Any` is accepted only where the instruction does not require a specific representation. A
-narrowing is accepted where the instruction leaves the result `Any`,
-and its declared representation still depends on the compiler. An image is therefore as trusted as the
+narrowing is accepted where it is within the type the instruction derives, where erasure left a part
+any, and its declared representation still depends on the compiler. An image is therefore as trusted as the
 compiler that produced it, and `wzi` never runs an image from a source it would not run a native
 executable from. Today every image the VM or the native tier runs is one the toolchain's own
 compiler just wrote, and none is read from a file. On the VM, a hostile image that verifies could

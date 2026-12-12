@@ -293,7 +293,7 @@ impl State {
         for shadow in body.shadow_start..body.shadow_end {
             Self::insert(&mut self.initialized, shadow);
         }
-        for &(reg, ty) in &frame.registers {
+        for &(reg, ty) in frame.registers.iter().flatten() {
             Self::insert(&mut self.initialized, reg);
             if matches!(ty, Type::Lent(_)) && !Self::contains(&self.may_cells, reg) {
                 Self::insert(&mut self.borrowed, reg);

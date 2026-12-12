@@ -14,7 +14,6 @@ crates/wizc/tests/fixtures/embedded/templates/properties/item-02.wzi whitespace=
 crates/wizc/tests/fixtures/embedded/templates/properties/item-03.wzi whitespace=-blank-at-eof
 
 # Fuzz seeds that are images are binary.
-fuzz/corpus/wirm_image/** -text
 
 # Standard output recorded byte for byte, line ends and all.
 crates/wizc/tests/programs/stdio/*.stdout -text

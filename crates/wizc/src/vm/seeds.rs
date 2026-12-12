@@ -1,4 +1,4 @@
-//! The image seeds of the `wirm_image` fuzz target, which `examples/image_seeds.rs` writes.
+//! Programs compiled from source for the verifier's tests, and malformed images they refuse.
 
 use crate::project;
 use wizir::code::{Body, Callee, Op, Reg};
@@ -8,7 +8,7 @@ use wizir::ids::MainAbi;
 use wizir::code::Program;
 
 /// A one-module program from source, compiled as `wzi run` compiles it; panics on source that does not check.
-pub fn compile_source(source: &str) -> Program {
+pub(super) fn compile_source(source: &str) -> Program {
     let module =
         project::analyze_source("main", "main.wzi", source.into()).expect("the source parses");
     assert!(module.syntax_diagnostics().is_empty());
@@ -46,9 +46,9 @@ const RESOURCE: &str = "resource Handle {\n id: Int\n}\n\
 
 type Change = fn(&mut Program);
 
-/// The malformed image seeds of the `wirm_image` fuzz target, by name: each is refused by the
+/// Malformed images, by name: each is refused by the
 /// verifier, or verifies and traps with the named message where the verifier cannot see a register's type.
-pub fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
+pub(super) fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
     const DICTIONARY: Option<&str> = Some("invalid WIR dictionary for a bound call");
     const SUPERVISE: Option<&str> = Some("invalid WIR operand for `supervise`");
     let changes: [(&str, &str, Change, Option<&str>); 12] = [

@@ -1,13 +1,13 @@
 use crate::code::{
-    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass, Rep,
-    Writeback,
+    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass,
+    TypeId, Writeback,
 };
 use crate::span::Span;
 
 pub(super) struct BeforeInsertion<'code> {
     pub(super) code: &'code [Op],
     pub(super) spans: &'code [Span],
-    pub(super) narrowings: &'code [Option<Rep>],
+    pub(super) narrowings: &'code [Option<TypeId>],
     pub(super) ownership: &'code [OwnershipClass],
     pub(super) unwind: &'code [u32],
     pub(super) probes: Option<&'code [Vec<FailureProbe>]>,

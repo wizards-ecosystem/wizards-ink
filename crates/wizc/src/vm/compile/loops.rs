@@ -2,7 +2,7 @@ use crate::ast::{self, ExprKind};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
-use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Rep};
+use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Shape};
 use wizir::ids::FnId;
 use wizir::ids::{ExprId, PatId, Site};
 
@@ -257,12 +257,13 @@ impl Compiler<'_> {
     fn read_range(&mut self, range: Reg, fields: [Reg; 3], at: At) {
         for (field, (dst, rep)) in fields
             .into_iter()
-            .zip([Rep::Int, Rep::Int, Rep::Bool])
+            .zip([Shape::Int, Shape::Int, Shape::Bool])
             .enumerate()
         {
             self.note_ownership(dst, OwnershipClass::None);
             let pc = self.emit_field(dst, range, OperandMode::Copy, field as u32, at);
-            self.narrow(pc, rep);
+            let ty = self.program.types.intern(rep);
+            self.narrow(pc, ty);
         }
     }
 
@@ -363,7 +364,11 @@ impl Compiler<'_> {
             this.note_ownership(window, OwnershipClass::Counted);
             this.declare_value(index, module, &Ty::Int);
             let pc = this.emit_field(window, collection, OperandMode::Copy, 0, at);
-            this.narrow(pc, Rep::Struct(this.checked.world.range));
+            let range = this
+                .program
+                .types
+                .intern(Shape::Struct(this.checked.world.range, Vec::new()));
+            this.narrow(pc, range);
             this.read_range(window, [limit, end, inclusive], at);
             this.enter_descent(for_loop, end, inclusive);
         });
