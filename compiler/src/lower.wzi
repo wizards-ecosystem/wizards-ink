@@ -1,8 +1,8 @@
 // Lowering: a checked program's bodies into one WIR-M program, from the roots a host enters, each
-// definition lowered once per closed type arguments. A body's nodes are lowered from an explicit
-// stack of steps, so no input deepens the call stack, and each expression writes its value where
-// its consumer names (destination-driven, after Dybvig), which spares the moves a value computed
-// anywhere would need.
+// definition lowered once per closed type arguments. Each construct is one function that lowers its
+// children by recursion, as body typing walks the same trees, and each expression writes its value
+// where its consumer names (destination-driven code generation, after Dybvig, Hieb and Butler),
+// which spares the moves a value computed anywhere would need.
 
 import declare.Unit
 import disposition
@@ -16,7 +16,6 @@ import lower_exprs
 import lower_instances
 import lower_loops
 import lower_patterns
-import lower_domains
 import lower_places
 import lower_tasks
 import lower_world
@@ -45,14 +44,12 @@ import world.Passing
 import world.Trait
 import world.World
 
-/// Where a consumer wants an expression's value: in the register it names, in any register, nowhere
-/// since only the expression's effects matter, or as a place, left on `Lowering.places`.
+/// Where a consumer wants an expression's value: in the register it names, in any register, or
+/// nowhere since only the expression's effects matter.
 pub enum Want {
     Into(Register)
     Anywhere
     ForEffect
-    Located
-    Destination
 }
 
 /// A requested closure body's enclosing definition and the types its captures have there.
@@ -68,26 +65,16 @@ pub struct Captured {
     ty: TypeId
 }
 
-/// What an expression leaves on `Lowering.values`: its value in a register it wrote, a binding's
-/// register it only names, which a consumer may read in place and copies to keep, or nothing.
+/// What an expression gives its consumer: its value in a register it wrote, a binding's register
+/// it only names, which a consumer may read in place and copies to keep, or nothing.
 pub enum Value {
     Written(Register)
     Named(Register)
     Unwanted
 }
 
-/// One unit of work: a node lowered for a destination, at phase 0 on entry and then at whatever
-/// phase its construct resumes at once the steps it scheduled have run. Every node's steps leave
-/// exactly one `Value`, or under `Located` one place.
-pub struct Step {
-    node: NodeId
-    want: Want
-    phase: Int
-}
-
 /// The context every piece of the lowering threads: the program being built, the world and typed
-/// bodies it is built from, and the body being lowered with its work, value, place and saved stacks
-/// and its open scopes and loops.
+/// bodies it is built from, and the body being lowered with its open scopes and loops.
 pub struct Lowering {
     program: wirm.Program
     world: World
@@ -111,11 +98,6 @@ pub struct Lowering {
     dictionaries: List<wirm.Root>
     bounds: List<Int>
     copies: traits.Table
-    work: List<Step>
-    values: List<Value>
-    places: List<lower_domains.Location>
-    /// What a construct keeps between its phases, popped in the order it was pushed back.
-    saved: List<Int>
     pattern_selectors: Map<Int, Register>
     /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
     steady: List<Bool>
@@ -185,10 +167,6 @@ pub fn lower(
         dictionaries: [],
         bounds: [],
         copies: traits.table(solved, Copy, found.hosts),
-        work: [],
-        values: [],
-        places: [],
-        saved: [],
         pattern_selectors: Map<Int, Register>(),
         steady: [],
         guard_cells: [],
@@ -545,10 +523,6 @@ fn begin(
     l.dictionaries = []
     l.bounds = bounds
     l.copies = traits.table(l.solved, Copy, module)
-    l.work = []
-    l.values = []
-    l.places = []
-    l.saved = []
     l.pattern_selectors = Map<Int, Register>()
     l.steady = t.slots.map(fn(_) { false })
     l.guard_cells = []
@@ -633,43 +607,24 @@ fn move_in_captures(l: inout Lowering, at: wirm.Span) {
     }
 }
 
-/// Lowers `node` for `want` and gives its value, or None once it named a construct no piece lowers
-/// yet.
+/// Lowers `node` for `want` by the piece that owns its kind and gives its value, or None once
+/// it named a construct no piece lowers yet.
 pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
-    let depth = l.work.len()
-    schedule(&l, node, want)
-    run(&l, depth)
     if l.missing.is_some() {
         return None
     }
-    Some(value(&l))
-}
-
-/// Stops the body at a construct no piece lowers yet, as `not_yet`, for a step that gives a result.
-pub fn stop<T>(l: inout Lowering, what: String) -> T? {
-    not_yet(&l, what)
-    None
-}
-
-/// Runs steps until the work stack is back to `depth` or a step named a construct no piece lowers
-/// yet, each by the piece that owns its node's kind; a place is always the places piece's.
-fn run(l: inout Lowering, depth: Int) {
-    while l.missing.is_none() && l.work.len() > depth {
-        let next = l.work.pop() ?? break
-        match view.kind(l.s, next.node) {
-            CallExpr => answered(&l, lower_calls.call(&l, next.node, next.want))
-            TryExpr => answered(&l, lower_calls.try_expr(&l, next.node, next.want))
-            FieldExpr | IndexExpr | RefExpr | AssignStmt =>
-                answered(&l, lower_places.place(&l, next.node, next.want))
-            MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
-                answered(&l, lower_patterns.pattern(&l, next.node, next.want))
-            IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
-                answered(&l, lower_loops.control(&l, next.node, next.want))
-            ScopeExpr | SpawnExpr | SuperviseExpr =>
-                answered(&l, lower_tasks.task(&l, next.node, next.want))
-            _ => answered(&l, lower_exprs.expression(&l, next.node, next.want))
-        }
+    let found = match view.kind(l.s, node) {
+        CallExpr => lower_calls.call(&l, node, want)
+        TryExpr => lower_calls.try_expr(&l, node, want)
+        FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, node, want)
+        MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
+            lower_patterns.pattern(&l, node, want)
+        IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
+            lower_loops.control(&l, node, want)
+        ScopeExpr | SpawnExpr | SuperviseExpr => lower_tasks.task(&l, node, want)
+        _ => lower_exprs.expression(&l, node, want)
     }
+    if l.missing.is_none() { found } else { None }
 }
 
 /// Stops the body at a construct no piece lowers yet, which names it; the first one named is the
@@ -678,30 +633,12 @@ pub fn not_yet(l: inout Lowering, what: String) {
     if l.missing.is_none() {
         l.missing = Some(what)
     }
-    l.work = []
 }
 
-/// Lowers `node` for `want` before the steps scheduled before it.
-pub fn schedule(l: inout Lowering, node: NodeId, want: Want) {
-    l.work.push(Step(node, want, phase: 0))
-}
-
-/// Resumes `step`'s construct at `phase` once the steps scheduled after this have run.
-pub fn resume(l: inout Lowering, step: Step, phase: Int) {
-    l.work.push(Step(..step, phase))
-}
-
-/// The phase that resumes at a child, or -1 past the last one.
-pub fn at_child(next: NodeId?) -> Int {
-    match next {
-        Some(node) => node.index + 1
-        None => -1
-    }
-}
-
-/// The child a phase from `at_child` resumes at.
-pub fn child_at(phase: Int) -> NodeId? {
-    if phase > 0 { Some(NodeId(index: phase - 1)) } else { None }
+/// Stops the body at a construct no piece lowers yet, as `not_yet`, where a result is expected.
+pub fn stop<T>(l: inout Lowering, what: String) -> T? {
+    not_yet(&l, what)
+    None
 }
 
 pub fn first_child(l: Lowering, node: NodeId) -> NodeId? {
@@ -714,56 +651,11 @@ pub fn next_sibling(l: Lowering, node: NodeId) -> NodeId? {
     if found >= 0 { Some(NodeId(index: found)) } else { None }
 }
 
-pub fn answer(l: inout Lowering, found: Value) {
-    l.values.push(found)
-}
-
-fn answered(l: inout Lowering, found: Value?) {
-    if let Some(value) = found {
-        answer(&l, value)
-    }
-}
-
-/// The value the last node lowered left.
-pub fn value(l: inout Lowering) -> Value {
-    match l.values.pop() {
-        Some(found) => found
-        None => panic("a step of `{l.b.name}` left no value")
-    }
-}
-
-/// A place already checked at the point its argument was evaluated.
-pub fn located(l: inout Lowering) -> wirm.Place {
-    match l.places.pop() {
-        Some(found) => found.place
-        None => panic("a step of `{l.b.name}` left no place")
-    }
-}
-
-pub fn save(l: inout Lowering, word: Int) {
-    l.saved.push(word)
-}
-
-pub fn restore(l: inout Lowering) -> Int {
-    match l.saved.pop() {
-        Some(word) => word
-        None => panic("a construct of `{l.b.name}` restores what it never saved")
-    }
-}
-
 /// The register an expression writes its value to: the one wanted, or a new temporary.
 pub fn target(l: inout Lowering, want: Want) -> Register {
     match want {
         Into(reg) => reg
         _ => l.b.temp()
-    }
-}
-
-/// Answers the value an expression wrote to the register `target` gave it.
-pub fn deliver(l: inout Lowering, want: Want, reg: Register) {
-    match want {
-        ForEffect => answer(&l, Unwanted)
-        _ => answer(&l, Written(reg))
     }
 }
 
