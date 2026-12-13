@@ -1,7 +1,7 @@
 use crate::ast::{self, ClauseWord, ForeignDef, ForeignKind};
 use crate::check::infer::TableStorage;
 use crate::check::types::Ty;
-use crate::check::types::materialize::Controlled;
+use crate::check::types::materialize::{Controlled, Materializer};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;

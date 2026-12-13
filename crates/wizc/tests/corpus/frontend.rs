@@ -1553,6 +1553,71 @@ fn every_input_declares_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Signatures);
 }
 
+/// The `declares` and `bodies` dumps of generated binding declarations and their one-token mutants, from the
+/// Wizzy compiler and from stage 0, are one dump; a body dump stage 0 shows a code in that the Wizzy body pass
+/// never emits is outside the comparison, as in [`declarations_agree`].
+#[cfg(not(target_family = "wasm"))]
+fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
+    let files = standard_files();
+    let sources = super::binding::sources(seeds, cases, mutations);
+    let (mut compared, mut failures) = (0, Vec::new());
+    for stage in [Stage::Signatures, Stage::Bodies] {
+        let runs: Vec<_> = sources
+            .iter()
+            .map(|(label, source)| {
+                let module = project::analyze_source("main", "main.wzi", source.clone())
+                    .expect("stage 0 analyzes the input");
+                let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
+                let expected = stage.stage_0(&modules, "", 0);
+                let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
+                (label, expected, actual)
+            })
+            .collect();
+        let emitted: BTreeSet<&str> = runs
+            .iter()
+            .filter_map(|(_, _, actual)| actual.as_deref().ok())
+            .flat_map(codes)
+            .collect();
+        for (label, expected, actual) in &runs {
+            if stage
+                .outside(expected, &emitted)
+                .or_else(|| not_yet(actual))
+                .is_some()
+            {
+                continue;
+            }
+            compared += 1;
+            let label = format!("{label}, {}", stage.source_mode());
+            compare_dumps(&label, expected, actual.clone(), &mut failures);
+        }
+    }
+    eprintln!(
+        "bindings: {compared} of {} dumps compared",
+        2 * sources.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "{} of {compared} differ:
+{}",
+        failures.len(),
+        failures.join("
+")
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_bindings_declare_and_type_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(&[1, 2], 1, 3);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "every seed, run by the nightly soak"]
+fn every_generated_binding_declares_and_types_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(super::generated::SEEDS, 4, 12);
+}
+
 #[test]
 fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(64, Stage::Bodies);
