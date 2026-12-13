@@ -236,7 +236,16 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
         edit(&mut edited);
         let decoded = wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes));
         let Some(native) = native else {
-            assert!(decoded.is_err(), "{name}: the decoder accepts it");
+            assert!(
+                matches!(
+                    decoded,
+                    Err(wizir::image::ImageError::Malformed {
+                        reason: "each binding declaration has its own module and item",
+                        ..
+                    })
+                ),
+                "{name}"
+            );
             continue;
         };
         let decoded = decoded.unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -273,6 +282,69 @@ fn a_close_hung_on_the_root_is_refused_and_would_be_required() {
     ));
     let refused = Launch::derive(&program, &deny_all).unwrap_err();
     assert_eq!(refused.withheld.effects, ["io"]);
+}
+
+#[test]
+fn a_resource_no_entry_can_make_charges_nothing() {
+    let (modules, checked) = clean(concat!(
+        "enum ClockError {\n    Other(Int)\n}\n\n",
+        "fn from_code(code: Int64) -> ClockError {\n    Other(code)\n}\n\n",
+        "binding clock from \"libclock\" {\n    abi c\n    trust opaque-native\n    affinity any\n",
+        "    twin none\n    error ClockError\n    resource Timer cleanup \"clock_timer_free\"\n\n",
+        "    fn tick() -> Int\n        symbol \"clock_tick\"\n        returns value\n",
+        "        callbacks none\n        reentrancy none\n}\n\n",
+        "resource Ledger {\n    name: String\n}\n\n",
+        "fn close(l: Ledger) uses io {\n    match l {\n        Ledger(name: name) => print(\"closed {name}\")\n    }\n}\n\n",
+        "fn main() uses io {\n    print(\"hi\")\n}\n\n",
+        "test \"pure\" {\n    assert 1 + 1 == 2\n}\n",
+    ));
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let io = Allowance::parse(&["io".to_string()], false).unwrap();
+    let launch = Launch::derive(&program, &io).unwrap();
+    assert_eq!(launch.root().effects(), ["io"]);
+    assert!(launch.natives().is_empty());
+    let site = &program.bindings[0];
+    assert!(!Launch::unflagged_for(&program).opens(site.module.0, site.item));
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    assert!(
+        Launch::derive_test(&program, 0, &deny_all)
+            .root()
+            .effects()
+            .is_empty()
+    );
+    assert_eq!(
+        Launch::admit_tests(&program, &[0], &deny_all),
+        Ok(Vec::new())
+    );
+}
+
+#[test]
+fn a_main_that_runs_a_test_body_fails_where_it_asks_for_the_test_root() {
+    let (modules, checked) = clean(
+        "fn main() {}
+
+test \"holds the root\" (caps: Caps) {
+    let _ = caps
+}
+",
+    );
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let mut program = wizc::vm::compile(&checked, &units).unwrap();
+    let main = program.main_fn().unwrap().0 as usize;
+    program.fns[main] = program.tests[0];
+    let launch = Launch::unflagged_for(&program);
+    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+    let outcome = wizc::vm::run_compiled_main(
+        &program,
+        &launch,
+        &mut driver,
+        wizexec::execution::ExecutionProfile::default(),
+    );
+    assert_ne!(outcome.code, 0);
+    assert!(outcome.failure.is_some_and(|failure| {
+        failure.contains("the test root exists only inside a `test` block")
+    }));
 }
 
 #[test]

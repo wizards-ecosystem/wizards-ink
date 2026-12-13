@@ -1893,6 +1893,15 @@ fn compare_image_on(
             "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
         ));
     }
+    let ours = Launch::derive(program, &built.allowance);
+    let theirs = Launch::derive(&mono, &built.allowance);
+    if ours != theirs {
+        failures.push(format!(
+            "the image's launch differs
+  stage 0 mono: {theirs:?}
+  Wizzy image:  {ours:?}"
+        ));
+    }
     match wizgen::compile(program) {
         Ok(native) => {
             let run = observe(built, case, Engine::CompiledNative(program, &native));

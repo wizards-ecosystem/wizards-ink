@@ -41,7 +41,8 @@ pub trait Host {
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
     fn capability_state(&mut self) -> &mut CapabilityState;
-    fn root(&self) -> Value;
+    /// The root a `test` block's launch minted; `None` outside a test.
+    fn root(&self) -> Option<Value>;
 }
 
 /// Whether a builtin takes a failure checkpoint and may park; waking re-runs the instruction, so

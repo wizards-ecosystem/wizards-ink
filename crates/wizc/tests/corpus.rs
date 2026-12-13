@@ -145,6 +145,8 @@ struct Built {
     checked: Checked,
     program: Program,
     launch: Launch,
+    /// The case's grants, under which a program compiled elsewhere derives its own launch.
+    allowance: Allowance,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -808,6 +810,7 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         checked,
         program,
         launch,
+        allowance,
     })
 }
 
@@ -856,6 +859,16 @@ fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
     )
 }
 
+/// The launch a program compiled elsewhere derives from its own code under the case's grants.
+fn derived(built: &Built, program: &Program) -> Launch {
+    Launch::derive(program, &built.allowance).unwrap_or_else(|refusal| {
+        panic!(
+            "the launch is refused: {}",
+            refusal.withheld.explain("this program", "uses")
+        )
+    })
+}
+
 fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> Observed {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let launch = &built.launch;
@@ -863,9 +876,11 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
         Engine::Vm => vm::run_main_on(&built.checked, &units, launch, driver, profile, None),
-        Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
+        Engine::Compiled(program) => {
+            vm::run_compiled_main(program, &derived(built, program), driver, profile)
+        }
         Engine::CompiledNative(program, native) => {
-            vm::run_compiled_main_native(program, native, launch, driver, profile)
+            vm::run_compiled_main_native(program, native, &derived(built, program), driver, profile)
         }
         Engine::Native(program, native) => vm::run_main_on(
             &built.checked,

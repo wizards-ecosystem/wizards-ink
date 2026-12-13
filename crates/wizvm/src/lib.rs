@@ -1634,8 +1634,8 @@ impl Host for Vm<'_> {
         &mut self.capability_state
     }
 
-    fn root(&self) -> Value {
-        self.root.clone().expect("a test run mints its root first")
+    fn root(&self) -> Option<Value> {
+        self.root.clone()
     }
 }
 

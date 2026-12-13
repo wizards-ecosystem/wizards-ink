@@ -26,9 +26,11 @@ pub struct Reach {
     pub bindings: BTreeSet<(u32, u32)>,
 }
 
-/// The reach of `entry` in a verified program: nothing when it has no `main`. Every struct's `close` is reached, since
-/// the runtime makes values of structs no body constructs (the root `Caps`, a delegated capability). A reference
-/// outside the program's tables is no verified program, and panics rather than being skipped.
+/// The reach of `entry` in a verified program: nothing when it has no `main`. A struct's `close` is reached exactly when
+/// a value of the struct can exist in the run: a reached instruction constructs it (a binding's or component's wrapper
+/// constructs the resource it returns), it is the root `Caps`, or a reached builtin's row can produce it, by the types
+/// its result names and through the fields of the language's own types. A reference outside the program's tables is
+/// no verified program, and panics rather than being skipped.
 pub fn reach(program: &Program, entry: Entry) -> Reach {
     let start = match entry {
         Entry::Main => match program.main_fn() {
@@ -42,14 +44,10 @@ pub fn reach(program: &Program, entry: Entry) -> Reach {
         reach: Reach::default(),
         seen: vec![false; program.bodies.len()],
         pending: Vec::new(),
+        made: vec![false; program.world.structs.len()],
+        produced: BTreeSet::new(),
     };
-    for info in &program.world.structs {
-        match info.close {
-            Some(Close::Fn(close)) => walk.function(close),
-            Some(Close::Builtin(close)) => walk.builtin(close),
-            None => {}
-        }
-    }
+    walk.construct(program.world.caps);
     walk.body(start);
     while let Some(body) = walk.pending.pop() {
         walk.visit(body);
@@ -66,6 +64,30 @@ struct Walk<'program> {
     reach: Reach,
     seen: Vec<bool>,
     pending: Vec<BodyId>,
+    /// The structs a value of which can exist in the run.
+    made: Vec<bool>,
+    /// The type names a reached builtin can produce a value of.
+    produced: BTreeSet<&'static str>,
+}
+
+/// The identifiers a type or declaration text names.
+fn names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// The language's own type a name declares, by the word after its kind.
+fn declaration(name: &str) -> Option<&'static str> {
+    crate::language::types().iter().find_map(|ty| {
+        let text: &'static str = ty.declaration.as_ref();
+        let mut words = text.split_whitespace();
+        words
+            .find(|word| matches!(*word, "struct" | "resource" | "enum"))
+            .and_then(|_| words.next())
+            .map(|word| word.trim_end_matches(|c: char| !(c == '_' || c.is_ascii_alphanumeric())))
+            .is_some_and(|declared| declared == name)
+            .then_some(text)
+    })
 }
 
 impl Walk<'_> {
@@ -81,8 +103,43 @@ impl Walk<'_> {
         self.body(fn_body(self.program, id));
     }
 
+    /// A value of the struct can exist, so its `close` can run.
+    fn construct(&mut self, id: crate::ids::StructId) {
+        let made = &mut self.made[id.0 as usize];
+        if *made {
+            return;
+        }
+        *made = true;
+        match self.program.world.structs[id.0 as usize].close {
+            Some(Close::Fn(close)) => self.function(close),
+            Some(Close::Builtin(close)) => self.builtin(close),
+            None => {}
+        }
+    }
+
+    /// The structs a type text names, and the ones the language's own types it names hold in their fields.
+    fn produce(&mut self, text: &'static str) {
+        let mut pending: Vec<&'static str> = names(text).collect();
+        while let Some(name) = pending.pop() {
+            if !self.produced.insert(name) {
+                continue;
+            }
+            if let Some(declared) = declaration(name) {
+                pending.extend(names(declared));
+            }
+            let structs = &self.program.world.structs;
+            let named: Vec<_> = (0..structs.len())
+                .filter(|&at| structs[at].name.rsplit('.').next() == Some(name))
+                .collect();
+            for at in named {
+                self.construct(crate::ids::StructId(at as u32));
+            }
+        }
+    }
+
     fn builtin(&mut self, id: BuiltinId) {
         let row = self.program.world.builtins[id.0 as usize].row;
+        self.produce(row.result.as_ref());
         let capability = matches!(row.kind, Builtin::Cap(op) if !op.is_ambient());
         for &effect in &row.effects {
             self.reach.effects.insert(effect);
@@ -105,7 +162,8 @@ impl Walk<'_> {
                 }
             }
             Callee::Builtin(id) => self.builtin(id),
-            Callee::Struct(_) | Callee::Variant(..) | Callee::Value(_) => {}
+            Callee::Struct(id) => self.construct(id),
+            Callee::Variant(..) | Callee::Value(_) => {}
         }
     }
 
@@ -125,6 +183,7 @@ impl Walk<'_> {
                     native |= native_call(program, builtin);
                     self.builtin(builtin);
                 }
+                Op::StructCtorRef(_, id) => self.construct(id),
                 Op::ConstRef(_, constant) => self.body(program.consts[constant.0 as usize]),
                 Op::Closure(_, closure, _) => {
                     self.body(closure);
@@ -144,7 +203,6 @@ impl Walk<'_> {
                 | Op::Unit(..)
                 | Op::Assign(..)
                 | Op::Release(..)
-                | Op::StructCtorRef(..)
                 | Op::VariantRef(..)
                 | Op::Load(..)
                 | Op::Store(..)
