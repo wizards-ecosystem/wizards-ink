@@ -107,27 +107,7 @@ pub fn open_checked(
 ) -> Result<Snapshot, OpenError>
     uses env, fs.read
 {
-    let sources = match fs.read_only(caps, input.standard) {
-        Ok(sources) => sources
-        Err(error) =>
-            return Err(
-                OpenError.Refused(
-                    "cannot-read",
-                    "cannot read the standard sources: {error}",
-                ),
-            )
-    }
-    let language = match driver.language_of(sources) {
-        Ok(Ok(language)) => language
-        Ok(Err(why)) => return Err(OpenError.Refused("invalid-language", why))
-        Err(error) =>
-            return Err(
-                OpenError.Refused(
-                    "cannot-read",
-                    "cannot read the standard sources: {error}",
-                ),
-            )
-    }
+    let (sources, language) = try standard_sources(caps, input)
     let loaded = match target {
         Project(root) => try load_project(caps, input, root, sources, language, buffers)
         File(path) => try load_file(caps, input, path, sources, language, buffers)
@@ -146,6 +126,45 @@ pub fn open_checked(
             try complete(sources, [module], language.names)
         }
     }
+    analyzed(sources, loaded, language, every_body)
+}
+
+/// The standard package itself, as a request that names it reads it: every body typed, and every
+/// diagnostic inside one reported.
+pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError> uses fs.read {
+    let (sources, language) = try standard_sources(caps, input)
+    match loader.load_standard(sources, language.names) {
+        Ok(loaded) => analyzed(sources, loaded, language, true)
+        Err(error) => Err(unreadable_standard(error))
+    }
+}
+
+fn standard_sources(caps: Caps, input: Input) -> Result<(fs.Dir, language.Language), OpenError>
+    uses fs.read
+{
+    let sources = match fs.read_only(caps, input.standard) {
+        Ok(sources) => sources
+        Err(error) => return Err(unreadable_standard(error))
+    }
+    match driver.language_of(sources) {
+        Ok(Ok(language)) => Ok((sources, language))
+        Ok(Err(why)) => Err(OpenError.Refused("invalid-language", why))
+        Err(error) => Err(unreadable_standard(error))
+    }
+}
+
+fn unreadable_standard(error: fs.Error) -> OpenError {
+    OpenError.Refused("cannot-read", "cannot read the standard sources: {error}")
+}
+
+fn analyzed(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+    language: language.Language,
+    every_body: Bool,
+) -> Result<Snapshot, OpenError>
+    uses fs.read
+{
     match snapshot(sources, loaded, language, every_body) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
@@ -410,13 +429,7 @@ fn complete(
 {
     let known = match loader.written(standard) {
         Ok(known) => known
-        Err(error) =>
-            return Err(
-                OpenError.Refused(
-                    "cannot-read",
-                    "cannot read the standard sources: {error}",
-                ),
-            )
+        Err(error) => return Err(unreadable_standard(error))
     }
     var program = Program(
         outlines: Map<ModuleKey, Outline>(),
@@ -429,13 +442,7 @@ fn complete(
     }
     match loader.add_standard(standard, &program) {
         Ok(standard) => Ok(loader.Loaded(modules, standard, program, package: None))
-        Err(error) =>
-            Err(
-                OpenError.Refused(
-                    "cannot-read",
-                    "cannot read the standard sources: {error}",
-                ),
-            )
+        Err(error) => Err(unreadable_standard(error))
     }
 }
 
@@ -450,11 +457,12 @@ fn snapshot(
     var modules = loaded.modules
     let count = modules.len()
     var program = loaded.program
-    let prelude = match loader.add_prelude(sources, &program) {
-        Ok(prelude) => prelude
-        Err(error) => return Err("cannot read the standard prelude: {error}")
+    if !program.outlines.contains_key(ModuleKey(package: "std", name: "prelude")) {
+        match loader.add_prelude(sources, &program) {
+            Ok(prelude) => modules.push(prelude)
+            Err(error) => return Err("cannot read the standard prelude: {error}")
+        }
     }
-    modules.push(prelude)
     modules.extend(loaded.standard)
     checked(modules, count, program, language, loaded.package, every_body)
 }

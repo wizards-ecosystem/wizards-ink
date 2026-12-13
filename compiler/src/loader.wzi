@@ -113,6 +113,25 @@ pub fn written(standard: fs.Dir) -> Result<List<String>, fs.Error> uses fs.read 
     )
 }
 
+/// The standard package itself: every standard module written in Wizzy, by name, then the prelude.
+pub fn load_standard(standard: fs.Dir, names: world.Names) -> Result<Loaded, fs.Error>
+    uses fs.read
+{
+    let known = try written(standard)
+    var program = Program(
+        outlines: Map<ModuleKey, Outline>(),
+        packages: None,
+        written: known,
+        names,
+    )
+    var modules = List<Module>()
+    for name in known {
+        modules.push(try standard_module(standard, name, &program))
+    }
+    modules.push(try add_prelude(standard, &program))
+    Ok(Loaded(modules, standard: [], program, package: None))
+}
+
 /// The prelude, which every program reads without importing it.
 pub fn add_prelude(standard: fs.Dir, program: inout Program) -> Result<Module, fs.Error>
     uses fs.read

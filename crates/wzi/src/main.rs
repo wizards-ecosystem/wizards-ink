@@ -247,6 +247,9 @@ enum Command {
         deny_warnings: bool,
         #[arg(long, help = OFFLINE)]
         offline: bool,
+        /// Check the toolchain's standard library itself, every body included
+        #[arg(long, conflicts_with = "file")]
+        std: bool,
     },
     /// Show what a program is allowed to do, computed from its effects
     Capabilities {
@@ -534,9 +537,11 @@ fn main() -> ExitCode {
             format,
             deny_warnings,
             offline,
+            std,
         } => check(
             compiler.profile(),
             file.as_deref(),
+            std,
             format,
             deny_warnings,
             offline,

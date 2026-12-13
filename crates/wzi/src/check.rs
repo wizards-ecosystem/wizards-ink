@@ -48,12 +48,18 @@ pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 pub(super) fn check(
     profile: CompilerProfile,
     file: Option<&Path>,
+    standard: bool,
     format: Format,
     deny_warnings: bool,
     offline: bool,
 ) -> ExitCode {
     let request = CompilerRequest::new(profile);
-    let session = match open_session_with_request(&request, file, offline) {
+    let opened = if standard {
+        Session::open_standard_with_request(&request)
+    } else {
+        open_session_with_request(&request, file, offline)
+    };
+    let session = match opened {
         Ok(session) => session,
         Err(error) => return fail_request(format, &request, error),
     };
@@ -83,7 +89,12 @@ pub(super) fn check(
                 if clean {
                     output.stdout().push_format(format_args!(
                         "{}: ok\n",
-                        file.unwrap_or(Path::new(".")).display()
+                        if standard {
+                            Path::new("std")
+                        } else {
+                            file.unwrap_or(Path::new("."))
+                        }
+                        .display()
                     ))?;
                 }
             }

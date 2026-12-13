@@ -51,6 +51,7 @@ let accepted =
         required: [],
         optional: Some(0),
         usage: "[OPTIONS]",
+        conflicts: [],
     )
 
 let help =
