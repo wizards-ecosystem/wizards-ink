@@ -861,6 +861,13 @@ impl Context<'_> {
                 self.budget,
                 format_args!("`{shown}` holds `{blamed}`, which is marked `resource`"),
             )?,
+            Ty::Task(_) if shown == blamed => {
+                format_text(self.budget, format_args!("`{blamed}` is a moved value"))?
+            }
+            Ty::Task(_) => format_text(
+                self.budget,
+                format_args!("`{shown}` holds the moved value `{blamed}`"),
+            )?,
             _ if shown == blamed => {
                 format_text(self.budget, format_args!("`{blamed}` is a resource"))?
             }

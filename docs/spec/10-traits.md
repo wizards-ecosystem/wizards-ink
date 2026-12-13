@@ -175,8 +175,8 @@ structure decides whether the whole is linear, so `Option<File>`, `List<File>`,
 such a parameter is `resource-type-parameter`. An interface's `Self` likewise takes any
 type, so a resource can conform.
 
-- A type argument that may hold a resource, passed where a function takes copyable values,
-  is `copyable-type-argument`. Its help names the parameter the function's author can mark,
+- A type argument that may hold a resource or a task handle, passed where a function takes
+  copyable values, is `copyable-type-argument`. Its help names the parameter the function's author can mark,
   as in `<resource V>`, when the body uses each value once. For a function that comes with the
   language, it points at a `for` loop, `pop` or `remove` instead. When an interface bound on the
   same argument also fails, only that bound is reported.
