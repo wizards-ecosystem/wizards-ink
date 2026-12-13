@@ -12,9 +12,7 @@ import tool_json
 import tool_paths
 
 /// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
-pub fn run(caps: Caps, words: List<String>)
-    uses env, fs, io, proc
-{
+pub fn run(caps: Caps, words: List<String>) uses env, fs, io, proc {
     var paths = List<String>()
     var check = false
     var machine = false
