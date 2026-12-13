@@ -263,10 +263,8 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(hole.stderr.contains("wzi query fits"));
 
     let case = typed_hole_example();
-    match runs_alike_from_its_image(&case) {
-        ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
-        ImageRun::Outside(reason) => panic!("typed hole: {reason}"),
-    }
+    let errors = runs_alike_from_its_image(&case);
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 
     for (source, message) in [
         (
@@ -300,10 +298,8 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
 
         let mut case = typed_hole_example();
         case.source = source.to_owned();
-        match runs_alike_from_its_image(&case) {
-            ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
-            ImageRun::Outside(reason) => panic!("{source}: {reason}"),
-        }
+        let errors = runs_alike_from_its_image(&case);
+        assert!(errors.is_empty(), "{source}: {}", errors.join("\n"));
     }
 
     let source = b"fn main() { let _: fn() uses io = ??? }\n";
@@ -635,12 +631,8 @@ fn project_checks_use_the_declared_language_level() {
             .find(|case| case.label == label)
             .unwrap_or_else(|| panic!("missing cross-level project: {label}"));
         assert!(case.project.is_some(), "{label}");
-        match runs_alike_from_its_image(case) {
-            ImageRun::Compared(failures) => {
-                assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-            }
-            ImageRun::Outside(reason) => panic!("{label}: {reason}"),
-        }
+        let failures = runs_alike_from_its_image(case);
+        assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
     }
 }
 
@@ -1254,38 +1246,11 @@ impl Stage {
             Self::Bodies => "project-bodies",
         }
     }
-
-    /// Why an input is outside the subset this stage compares: stage 0's dump carries every diagnostic
-    /// of its whole check, so a program is compared once the Wizzy passes emit each code stage 0
-    /// reports for it, and until then it is counted by the first code they do not.
-    fn outside(self, expected: &str, emitted: &BTreeSet<&str>) -> Option<String> {
-        match self {
-            Self::Outline | Self::Signatures => None,
-            Self::Bodies => codes(expected)
-                .find(|code| !emitted.contains(code))
-                .map(|code| format!("stage 0 reports {code}")),
-        }
-    }
-}
-
-/// The code of every diagnostic a dump shows.
-fn codes(dump: &str) -> impl Iterator<Item = &str> {
-    dump.lines()
-        .filter_map(|line| line.strip_prefix("diagnostic "))
-        .filter_map(|line| line.split(' ').nth(1))
-}
-
-/// The construct a Wizzy dump says its pass does not handle yet.
-fn not_yet(actual: &Result<String, String>) -> Option<String> {
-    let text = actual.as_ref().ok()?;
-    let what = text.strip_prefix("not-yet ")?;
-    Some(format!("not yet: {}", what.trim_end()))
 }
 
 /// Every `sample`th input's `stage` dump from the Wizzy compiler is stage 0's, each input read as
 /// module `main` of a program of its own with the standard modules it imports, and so is every
-/// `sample`th project's; an input outside the stage's subset is counted by why. The codes the Wizzy
-/// passes emit are the ones their dumps of these inputs show.
+/// `sample`th project's.
 fn declarations_agree(sample: usize, stage: Stage) {
     let inputs: Vec<_> = frontend_inputs()
         .into_iter()
@@ -1340,27 +1305,14 @@ fn declarations_agree(sample: usize, stage: Stage) {
             .map(|stdout| String::from_utf8_lossy(&stdout).into_owned());
         runs.push((label, expected, actual, read, true));
     }
-    let emitted: BTreeSet<&str> = runs
-        .iter()
-        .filter_map(|(_, _, actual, _, _)| actual.as_deref().ok())
-        .flat_map(codes)
-        .collect();
-    let (mut compared, mut projects, mut items, mut tokens) = (0, 0, 0, 0);
+    let compared = runs.len();
+    let (mut projects, mut items, mut tokens) = (0, 0, 0);
     let mut failures = Vec::new();
-    let mut outside = BTreeMap::<String, usize>::new();
-    for (label, expected, actual, read, project) in &runs {
-        if let Some(why) = stage
-            .outside(expected, &emitted)
-            .or_else(|| not_yet(actual))
-        {
-            *outside.entry(why).or_default() += 1;
-            continue;
-        }
+    for (label, expected, actual, read, project) in runs {
         tokens += read;
-        items += declared_lines(expected);
-        compared += 1;
-        projects += usize::from(*project);
-        compare_dumps(label, expected, actual.clone(), &mut failures);
+        items += declared_lines(&expected);
+        projects += usize::from(project);
+        compare_dumps(&label, &expected, actual, &mut failures);
     }
     let elapsed = started.elapsed();
     eprintln!(
@@ -1370,11 +1322,6 @@ fn declarations_agree(sample: usize, stage: Stage) {
         elapsed.as_secs_f64(),
         elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
     );
-    let mut reasons: Vec<_> = outside.into_iter().collect();
-    reasons.sort_by(|(one, many), (other, more)| more.cmp(many).then(one.cmp(other)));
-    for (why, count) in reasons {
-        eprintln!("  outside the subset: {count} {why}");
-    }
     assert!(
         failures.is_empty(),
         "{} of {compared} differ:\n{}",
@@ -1651,11 +1598,9 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
     for driver in [stdin, project] {
         match image_output(driver) {
             Ok(image) => assert!(!image.is_empty()),
-            Err(
-                ImageFailure::Failed(why)
-                | ImageFailure::Refused(why)
-                | ImageFailure::Unsupported(why),
-            ) => panic!("hole image: {why}"),
+            Err(ImageFailure::Failed(why) | ImageFailure::Refused(why)) => {
+                panic!("hole image: {why}")
+            }
         }
     }
 
@@ -1768,7 +1713,6 @@ fn required_image(label: &str) -> bool {
 }
 
 enum ImageFailure {
-    Unsupported(String),
     Refused(String),
     Failed(String),
 }
@@ -1802,64 +1746,48 @@ fn image_output(mut driver: SimulationDriver) -> Result<Vec<u8>, ImageFailure> {
             driver.stdout.len()
         )));
     }
-    if let Some(what) = message.strip_prefix("not-yet ") {
-        return Err(ImageFailure::Unsupported(what.to_string()));
-    }
     if message.starts_with("error[") || message.starts_with("error ") {
         return Err(ImageFailure::Refused(message.to_string()));
     }
     Err(ImageFailure::Failed(message.to_string()))
 }
 
-/// How a case's run from the Wizzy compiler's image went: compared, with what differed, or outside the subset and why.
-enum ImageRun {
-    Compared(Vec<String>),
-    Outside(String),
-}
-
 /// A case stage 0 refuses to build has no image to run: the Wizzy compiler refuses it too.
-fn refused_alike(case: &Case, refusal: &str) -> ImageRun {
+fn refused_alike(case: &Case, refusal: &str) -> Vec<String> {
     match wizzy_image(case) {
-        Err(ImageFailure::Refused(_)) => ImageRun::Compared(Vec::new()),
-        Err(ImageFailure::Unsupported(what)) => ImageRun::Outside(format!("not yet: {what}")),
-        Err(ImageFailure::Failed(error)) => ImageRun::Compared(vec![error]),
-        Ok(_) => ImageRun::Compared(vec![format!(
+        Err(ImageFailure::Refused(_)) => Vec::new(),
+        Err(ImageFailure::Failed(error)) => vec![error],
+        Ok(_) => vec![format!(
             "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
-        )]),
+        )],
     }
 }
 
-/// A case's image from the Wizzy compiler, presented with its checked source and run under the launch computed from
-/// that source, runs as the VM runs the source: the same output and exit code, and the counter laws optimisation
-/// does not change.
-fn runs_alike_from_its_image(case: &Case) -> ImageRun {
+/// A case's image from the Wizzy compiler verifies against its checked source and, when the program has a `main`, run
+/// under the launch computed from that source, runs as the VM runs the source: the same output and exit code, and
+/// the counter laws optimisation does not change.
+fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
         Err(refusal) => return refused_alike(case, &refusal),
     };
-    if built.checked.main_entry().is_none() {
-        return ImageRun::Outside("no main".to_string());
-    }
     let bytes = match wizzy_image(case) {
         Ok(bytes) => bytes,
-        Err(ImageFailure::Unsupported(what)) => {
-            return ImageRun::Outside(format!("not yet: {what}"));
-        }
-        Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => {
-            return ImageRun::Compared(vec![error]);
-        }
+        Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => return vec![error],
     };
     let program = match image::decode(&bytes) {
         Ok(program) => program,
-        Err(error) => return ImageRun::Compared(vec![error.to_string()]),
+        Err(error) => return vec![error.to_string()],
     };
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
+    }
     if case.label == mutated_self_images::CASE {
         mutated_self_images::check(case, &built, &bytes);
     } else if case.label == "examples/v0.1/hello.wzi" {
         mutated_self_images::terminal(case, &built, &bytes);
     }
-    let (_, failures) = compare_image(case, &built, &program);
-    ImageRun::Compared(failures)
+    compare_image(case, &built, &program).1
 }
 
 fn compare_image(case: &Case, built: &Built, program: &Program) -> (Observed, Vec<String>) {
@@ -1917,7 +1845,7 @@ fn compare_image_on(
 }
 
 /// Every `sample`th run program and project, and each of `RUN_FROM_WIZZY_IMAGES`, among those `WIZZY_CASES` selects,
-/// runs alike from the Wizzy compiler's image; a case outside the subset is counted by why, and a named one never is.
+/// runs alike from the Wizzy compiler's image.
 fn images_run_alike(sample: usize) {
     let cases = cases();
     let eligible: Vec<&Case> = cases
@@ -1931,38 +1859,13 @@ fn images_run_alike(sample: usize) {
         .filter(|(at, case)| at % sample == 0 || required_image(&case.label))
         .map(|(_, case)| case.label.as_str())
         .collect();
-    let compared = AtomicUsize::new(0);
-    let outside = Mutex::new(BTreeMap::<String, Vec<String>>::new());
-    let mut failures = on_workers_where(
+    let failures = on_workers_where(
         &cases,
         1,
         |case| chosen.contains(case.label.as_str()),
-        |case| match runs_alike_from_its_image(case) {
-            ImageRun::Compared(failures) => {
-                compared.fetch_add(1, Ordering::Relaxed);
-                failures
-            }
-            ImageRun::Outside(why) => {
-                let mut outside = outside.lock().expect("the outside counts");
-                outside.entry(why).or_default().push(case.label.clone());
-                Vec::new()
-            }
-        },
+        runs_alike_from_its_image,
     );
-    let outside = outside.into_inner().expect("the outside counts");
-    eprintln!(
-        "images: {} of {} programs and projects compared",
-        compared.into_inner(),
-        chosen.len()
-    );
-    let mut reasons: Vec<_> = outside.iter().collect();
-    reasons.sort_by(|(one, many), (other, more)| more.len().cmp(&many.len()).then(one.cmp(other)));
-    for (why, labels) in reasons {
-        eprintln!("  outside the subset: {} {why}", labels.len());
-        for label in labels.iter().filter(|label| required_image(label)) {
-            failures.push(format!("{label}: must run from the Wizzy compiler's image, but is outside the subset: {why}"));
-        }
-    }
+    eprintln!("images: {} programs and projects compared", chosen.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
