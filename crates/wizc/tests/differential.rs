@@ -5,6 +5,16 @@
 mod generated;
 mod shrink;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/binding.rs"]
+mod binding;
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/capability.rs"]
+mod capability;
+#[cfg(all(feature = "rehearsal-level", not(target_family = "wasm")))]
+#[path = "support/migration.rs"]
+mod migration;
+
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project::{self, ModuleData};

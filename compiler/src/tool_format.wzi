@@ -6,42 +6,39 @@ import driver
 import format_check
 import loader
 import manifest
+import query_inputs
+import tool_args
+import tool_args.Spec
+import tool_cli
 import tool_files
 import tool_files.Edit as Change
 import tool_json
 import tool_paths
+import toolchain
 
 /// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
-pub fn run(caps: Caps, words: List<String>) uses env, fs, io, proc {
-    var paths = List<String>()
-    var check = false
-    var machine = false
-    for word in words {
-        if word == "--check" {
-            check = true
-        } else if word == "--json" {
-            machine = true
-        } else if word == "-h" || word == "--help" {
-            io.write(help)
-            io.flush()
-            return
-        } else if word.starts_with("-") {
-            let shown = diagnostics.visible(word)
-            io.eprint(
-                "error: unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n",
-            )
-            exit(2)
-        } else {
-            paths.push(word)
-        }
-    }
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs, io, proc
+{
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let paths = parsed.positionals
+    let check = parsed.flags.contains("--check")
+    let machine = parsed.flags.contains("--json")
     let found = match discover(caps, paths) {
         Ok(found) => found
         Err(failure) => {
-            fail(machine, failure)
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    var levels = Map<String, String?>()
     var changes = List<Change>()
     var problems = List<json.Value>()
     var out = List<String>()
@@ -72,7 +69,21 @@ pub fn run(caps: Caps, words: List<String>) uses env, fs, io, proc {
                 continue
             }
         }
-        match driver.canonical(text, format_check.read(text)) {
+        let root = query_inputs.package_root(path)
+        let level = match levels[root] {
+            Some(known) => known
+            None => match level_at(caps, root, tree.running) {
+                Ok(level) => {
+                    levels[root] = level
+                    level
+                }
+                Err(failure) => {
+                    tool_cli.fail(machine, failure.code, failure.message)
+                    exit(1)
+                }
+            }
+        }
+        match driver.canonical(text, format_check.read_at(text, level)) {
             Ok((formatted, _)) if formatted != text =>
                 changes.push(Change(path, original: text, source: formatted))
             Ok(_) => {}
@@ -123,7 +134,7 @@ pub fn run(caps: Caps, words: List<String>) uses env, fs, io, proc {
     }
     if !check && !failed {
         if let Err(failure) = tool_files.commit(caps, changes) {
-            fail(machine, failure)
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
@@ -132,6 +143,37 @@ pub fn run(caps: Caps, words: List<String>) uses env, fs, io, proc {
     if failed || (check && changes.len() > 0) {
         exit(1)
     }
+}
+
+/// The language level of the package rooted at `root`: its package file's, or the current one
+/// where it has none, as stage 0's `level_at` reads it.
+fn level_at(
+    caps: Caps,
+    root: String,
+    running: manifest.Toolchain,
+) -> Result<String?, manifest.LoadError>
+    uses fs.read
+{
+    let unreadable =
+        fn(path: String, error: fs.Error) {
+            manifest.refusal(
+                "cannot-read",
+                path,
+                None,
+                "cannot read: {manifest.reason(error)}",
+            )
+        }
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(unreadable(root, error))
+    }
+    let text = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(unreadable(tool_paths.under(root, "wzi.toml"), error))
+    }
+    Ok(Some((try manifest.read("wzi.toml", text, true, running)).level))
 }
 
 /// The diagnostic as a problem of the report: its fields without the line and column pairs.
@@ -146,23 +188,6 @@ fn problem(structured: json.Value) -> json.Value {
 
 fn plural(count: Int) -> String {
     if count == 1 { "" } else { "s" }
-}
-
-fn fail(machine: Bool, error: manifest.LoadError) uses io {
-    if machine {
-        let detail = tool_json.object(
-            [
-                tool_json.member("code", json.Value.Text(error.code)),
-                tool_json.member("message", json.Value.Text(error.message)),
-            ],
-        )
-        io.write(
-            "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
-        )
-        io.flush()
-    } else {
-        io.eprint("error: {error.message}\n")
-    }
 }
 
 /// The `.wzi` files the paths name, each once, by the path that names it: a directory's files
@@ -319,6 +344,18 @@ fn lines(text: String) -> List<String> {
     }
     found
 }
+
+let accepted =
+    Spec(
+        command: "fmt",
+        help: help,
+        brief: None,
+        flags: ["--check", "--json"],
+        options: [],
+        required: [],
+        optional: None,
+        usage: "[OPTIONS] [PATHS]...",
+    )
 
 let help =
     "Format source files in the one canonical style\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nArguments:\n  [PATHS]...  Files or directories; defaults to `src/` and `tests/` of this project\n\nOptions:\n      --check                   Report which files would change instead of rewriting them\n      --json                    Emit the files that changed, or would change, as JSON\n  -h, --help                    Print help\n"

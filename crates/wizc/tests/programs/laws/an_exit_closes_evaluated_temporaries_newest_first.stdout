@@ -1,0 +1,53 @@
+closed try: second, the newest
+closed try: first
+closed try: the binding, the oldest
+failed: refused
+closed mixed: third
+closed mixed: second
+closed mixed: first
+closed mixed: the binding, the oldest
+failed: refused
+closed nested: inner
+closed nested: second
+closed nested: first
+failed: refused
+closed block: the inner binding, the newest
+closed block: second
+closed block: first
+failed: refused
+closed argument: the older binding, moved in, the newest
+closed argument: the newer binding
+failed: refused
+closed guarded: the scrutinee, moved in, the newest
+closed guarded: the arm's binding
+failed: refused
+closed receiver: the older binding, moved in, the newest
+closed receiver: the newer binding
+failed: refused
+closed field: the older binding, moved in, the newest
+closed field: the newer binding
+failed: refused
+closed tuple: the older binding, moved in, the newest
+closed tuple: the newer binding
+failed: refused
+closed variant: the older binding, moved in, the newest
+closed variant: the newer binding
+failed: refused
+closed element: the older binding, moved in, the newest
+closed element: the newer binding
+failed: refused
+closed return: the older binding, moved in, the newest
+closed return: the newer binding
+failed: refused
+closed return: second
+closed return: first
+closed return: the binding, the oldest
+returned 7
+closed for 0: second
+closed for 0: first
+closed for 0: the binding
+closed for 1: second
+closed for 1: first
+closed for 1: the binding
+the loop is left
+main ends

@@ -409,8 +409,10 @@ impl Compiler<'_> {
 
     fn enter_loop(&mut self) {
         let scopes = self.frame_mut().scopes.len() as u32;
+        let temps = self.mark();
         self.frame_mut().loops.push(LoopContext {
             scopes,
+            temps,
             breaks: Vec::new(),
             continues: Vec::new(),
         });

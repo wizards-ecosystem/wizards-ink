@@ -1,0 +1,11 @@
+// check-fail
+fn work() -> Int {
+    1
+}
+
+fn main() {
+    let handles = channel(1) //~ ERROR missing-bound
+    scope {
+        handles.send(spawn work())
+    }
+}

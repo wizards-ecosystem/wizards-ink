@@ -1137,9 +1137,17 @@ the rows check under FIFO and the PCT sweep under seeded schedules.
 | A close that panics or spawns | `a_failing_close_does_not_skip_the_next_one` | among unjoined results and among buffered values, a close that panics does not skip the next close, a close may open a scope and spawn, and the first failure is the primary |
 | Refused admission | `a_refused_call_closes_the_argument_it_was_given` | a by-value argument of a call refused at the depth limit is closed once; an explicit `close` refused at the limit is replaced by the exempt implicit close |
 | Cancelled before start | `a_child_cancelled_before_it_starts_closes_its_capture` | a child cancelled before its first step closes the capture it took |
+| Cancelled through its handle in a send | `a_task_cancelled_in_a_send_closes_the_value_it_still_holds` | `cancel` wakes the blocked sender, which closes the value it still holds and then its own owner |
+| Cancelled through its handle before start | `a_task_cancelled_before_it_starts_closes_its_capture_once` | the capture is closed once, by the cancelled child |
+| Cancelled through its handle on a timer | `a_task_cancelled_on_a_timer_leaves_its_sleep` | the sleeper leaves its host wait at once and closes what it holds |
+| Cancelled while its `close` suspends | `a_cancelled_task_finishes_the_close_it_was_running` | the shielded `close` finishes its receive and prints before the cancellation is delivered |
+| Cancelled with children of its own | `a_cancelled_task_waits_for_its_own_children_before_its_older_owners` | the child closes its capture before the cancelled parent closes the owner older than its scope |
+| The canceller cancelled | `a_cancelled_owner_still_waits_for_the_task_it_cancelled` | an owner cancelled after its own `cancel` still waits at its scope for that child, which closes first |
+| Cancel, then the scope fails | `a_scope_that_fails_after_a_cancel_closes_the_cancelled_task_once` | the cancelled child is no failure; a sibling's panic fails the scope, and every capture is closed once |
+| A cancelled task's `close` panics | `a_cancelled_tasks_failing_close_fails_its_scope` | the cleanup failure is a child failure: it cancels the sibling and reaches the supervisor as a `Fault` |
 | Termination | `an_exit_closes_every_task_and_buffer` | `exit` cancels every task: a blocked child closes what it holds, the root releases its owners newest first, so the binding declared after the channel closes before the channel's buffer, and the code is the requested one |
 | Map literal collision | `a_map_literal_closes_the_value_a_repeated_key_displaces` | the displaced value is closed before the map is delivered, the kept values as the loop consumes them |
-| Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | for a linear result the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
+| Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
 | A `transfer yes` binding handle | `a_binding_handle_crosses_tasks_only_with_transfer_yes` (`check-fail`) | a handle whose clause ends `transfer yes` moves into a task and through a channel; a task-bound handle is refused (`resource-captured`). Its run half is the next row |
 | A component's instance and resources | `a_component_instance_or_resource_never_crosses_a_task` (`check-fail`) | an instance, a resource passed to a spawned call and a resource captured by a spawn are each refused (`resource-captured`): they stay on the task that made them, so no handoff exists to be atomic and no run can move one. `component.rs` `a_supervised_trap_is_a_component_trap_fault_and_the_program_goes_on` runs an instance made inside a supervised body, a task, where it is used and ends |
 | Delegated capabilities | `a_delegated_capability_moves_through_every_handoff` | a `Delegated<io.Console>` moves through a channel, out of a task as its result and into a task blocked when a sibling fails; each is used only by the side that holds it, and one left in a queue has nothing to close |
@@ -1550,7 +1558,7 @@ coverage is named with the construct that puts it there. The rows that press on 
 | A refused admission is a resource limit | `laws/a_refused_call_closes_the_argument_it_was_given`, `laws/a_supervisor_contains_a_panic_and_a_resource_limit` |
 | A root blocked inside its own close at a deadlock | `laws/a_root_blocked_in_its_own_close_takes_the_deadlock_panic`: the root takes the deadlock panic at the receive inside the close, the close fails, and the run finishes with code 1 |
 | A stranded task at termination | `laws/an_exit_leaves_a_close_blocked_at_a_deadlock_where_it_is`: the machine finishes with the task blocked |
-| A join after its scope exits | `core/a_join_after_its_scope_exits_panics` |
+| A join after its scope exits | refused statically: a handle is linear, so the callback that would keep it captures a linear value (`resource-captured`, `laws/a_join_after_its_scope_exits_closes_nothing`) |
 
 ## Law 6: simulation adequacy
 

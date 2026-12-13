@@ -406,8 +406,9 @@ pub enum Prim {
     ChanSend,
     ChanReceive,
     ChanClose,
-    /// `join`, and whether the result type is linear, so the result moves out rather than being copied.
-    TaskJoin(bool),
+    /// `join`, which moves the result out of the handle.
+    TaskJoin,
+    TaskCancel,
     FaultKind,
     FaultMessage,
     FaultSummary,

@@ -108,11 +108,22 @@ pub fn check(
     Checked(analysis, held: p.held, diagnostics)
 }
 
-/// The first construct the analysis cannot account for in a definition `module` declares: a
-/// written function or a test.
-pub fn pending_in(found: World, analysis: Analysis, module: Int) -> String? {
+/// The first construct the analysis cannot account for in a definition `module` declares and
+/// its check typed: a written function or a test.
+pub fn pending_in(
+    found: World,
+    analysis: Analysis,
+    module: Int,
+    typed_bodies: List<Body>,
+) -> String? {
+    var typed_functions = Set<Int>()
+    for body in typed_bodies {
+        if let OfFunction(id) = body.owner {
+            typed_functions.add(id)
+        }
+    }
     for at in 0..found.fns.len() {
-        if found.fns[at].module == module && found.fns[at].body.is_some() {
+        if found.fns[at].module == module && typed_functions.contains(at) {
             if let Some(what) = analysis.functions[at].pending {
                 return Some(what)
             }
@@ -186,7 +197,6 @@ struct Program {
     tests: List<Int?>
     constants: List<Held>
     defaults: Map<(Int, Int), Held>
-    untyped: Map<Int, String>
     cleanup: List<Map<Int, List<linear.Frame>>>
     held: holds.Holds
 }
@@ -235,15 +245,11 @@ fn program(
         tests: found.tests.map(fn(_) { None }),
         constants: found.consts.map(fn(_) { empty_held() }),
         defaults: Map<(Int, Int), Held>(),
-        untyped: Map<Int, String>(),
         cleanup,
         held,
     )
     var references = found.consts.map(fn(_) { List<Int>() })
     for index in 0..modules.len() {
-        if let Some(what) = modules[index].not_yet {
-            p.untyped[found.hosts + index] = what
-        }
         for body in modules[index].bodies {
             let at = p.bodies.len()
             match body.owner {
@@ -918,8 +924,6 @@ fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
     view.children(s, callee).get(0)
 }
 
-let untyped_value = "effects through a function value the body pass leaves untyped"
-
 fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call) {
     let s = r.site.s
     let args = arguments(s, node)
@@ -993,15 +997,16 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let callee = view.children(s, node).get(0)
             let summary =
                 valued(r, w, callee)
-                    ?? (structural(r.p.found, Some(ty), w.rows) ?? unknown(untyped_value))
+                    ?? (structural(r.p.found, Some(ty), w.rows) ?? nothing())
             absorb(&w, frame, summary)
         }
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
     }
 }
 
-/// The function value a parameter is given: a written argument or the receiver; None for one the
-/// call leaves to its default.
+/// The function value a parameter is given: a written argument or the receiver, where one the body
+/// pass left without a function type, after an error, does nothing; None for one the call leaves to
+/// its default.
 fn argument(
     r: Reading,
     w: Walk,
@@ -1009,15 +1014,13 @@ fn argument(
     args: List<(NodeId, Bool)>,
     receiver: NodeId?,
 ) -> Summary? {
-    match source {
-        Some(Given(index)) => match args.get(index) {
-            Some((arg, _)) => Some(valued(r, w, Some(arg)) ?? unknown(untyped_value))
-            None => Some(unknown(untyped_value))
-        }
-        Some(FromReceiver) => Some(valued(r, w, receiver) ?? unknown(untyped_value))
-        Some(Defaulted(_, _)) | Some(Missing) => None
-        None => Some(unknown(untyped_value))
+    let given = match source {
+        Some(Given(index)) => args.get(index).map(fn((arg, _)) { arg })
+        Some(FromReceiver) => receiver
+        Some(Defaulted(_, _)) | Some(Missing) => return None
+        None => None
     }
+    Some(valued(r, w, given) ?? nothing())
 }
 
 /// What a parameter's default does when a call leaves it out, read in the callee's own body.
@@ -1026,7 +1029,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
         Some(Some(node)) => node
         _ => return nothing()
     }
-    let at = r.p.functions[callee] ?? return unknown(untyped_value)
+    let at = r.p.functions[callee] ?? return unknown("effects through an untyped body")
     let body = r.p.bodies[at]
     let row = node.index - body.first
     match body.names.get(row) ?? None {
@@ -1055,9 +1058,6 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
 fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
     let declared = p.found.fns[function]
     let block = declared.body ?? return unknown("effects of a generated function")
-    if let Some(what) = p.untyped[declared.module] {
-        return unknown("effects through an untyped body: {what}")
-    }
     let at = p.functions[function] ?? return unknown("effects through an untyped body")
     let forwarded = forwarded_params(p.found, declared.signature)
     let site = site_of(p, at, block, forwarded)
@@ -1158,9 +1158,6 @@ fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<I
 
 fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
     let declared = p.found.tests[index]
-    if let Some(what) = p.untyped[declared.module] {
-        return unknown("effects through an untyped body: {what}")
-    }
     let at = p.tests[index] ?? return unknown("effects through an untyped body")
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return nothing()
@@ -1803,9 +1800,6 @@ fn stored_values(
     var erased = false
     for index in 0..p.bodies.len() {
         let body = p.bodies[index]
-        if p.untyped[body.module].is_some() {
-            continue
-        }
         var flows = List<(Int, List<Int>?)>()
         for (source, rows) in body.row_flows {
             for row in rows {

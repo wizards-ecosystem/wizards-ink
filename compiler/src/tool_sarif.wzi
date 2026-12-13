@@ -36,7 +36,7 @@ pub fn check(
     uses env, fs.read, io
 {
     let release = manifest.shown(input.toolchain.release)
-    let snapshot = match query_inputs.open_checked(caps, input, target, buffers) {
+    let snapshot = match query_inputs.open_checked(caps, input, target, buffers, false) {
         Ok(found) => found
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)

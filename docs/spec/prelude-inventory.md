@@ -199,6 +199,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `back` | `fn back<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `byte_count` | `fn byte_count(String) -> Int` | primitive | none | none |
 | `prelude` | `byte_slice` | `fn byte_slice(String, Range) -> String` | primitive | none | none |
+| `prelude` | `cancel` | `fn cancel<resource T>(Task<T>) -> ()` | primitive | none | state |
 | `prelude` | `channel` | `fn channel<resource T: Transfer>(Int) -> Channel<T>` | primitive | none | state |
 | `prelude` | `character` | `fn character(Int) -> Option<String>` | primitive | none | none |
 | `prelude` | `chars` | `fn chars(String) -> List<String>` | primitive | none | none |

@@ -1,0 +1,63 @@
+// run
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => print("closed {name}")
+    }
+}
+
+fn make(name: String) -> Res {
+    Res(name: name)
+}
+
+fn take1(a: Res, n: Int) uses io {
+    print("take1 runs {a.name} {n}")
+}
+
+fn refused() -> Result<Int, String> {
+    Err("refused")
+}
+
+enum Wrap {
+    One(Res)
+    Two(Res, Int)
+}
+
+fn guarded_then_moved() -> Result<Int, String> uses io {
+    match make("guarded: scrutinee") {
+        Res(name: name) if name.len() > 100 => print("not reached")
+        r => take1(r, try refused())
+    }
+    Ok(0)
+}
+
+fn guarded_then_taken() uses io {
+    match make("taken: scrutinee") {
+        Res(name: name) if name.len() > 100 => print("not reached {name}")
+        Res(name: name) => print("taken {name}")
+    }
+}
+
+fn guarded_in_variant() -> Result<Int, String> uses io {
+    match Wrap.Two(make("variant: payload"), 3) {
+        Two(Res(name: name), n) if n > 5 => print("not reached {name}")
+        Two(r, n) => take1(r, n + (try refused()))
+        One(r) => take1(r, 0)
+    }
+    Ok(0)
+}
+
+fn main() uses io {
+    match guarded_then_moved() {
+        Ok(_) => print("not reached")
+        Err(why) => print("guarded {why}")
+    }
+    guarded_then_taken()
+    match guarded_in_variant() {
+        Ok(_) => print("not reached")
+        Err(why) => print("variant {why}")
+    }
+}

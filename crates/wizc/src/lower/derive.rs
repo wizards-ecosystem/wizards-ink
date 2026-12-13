@@ -411,9 +411,8 @@ fn decode_struct(
     let open = opened(tree, &binder, "fields", name)?;
     let reads = labeled_reads(tree, fields, &binder)?;
     let built = tree.call_path(&[name], reads)?;
-    let base = tree.local(&binder)?;
-    let done = tree.method(base, "done", vec![Tree::arg(built)])?;
-    tree.block(vec![open], Some(done))
+    let ok = tree.call_prelude("Ok", vec![Tree::arg(built)])?;
+    tree.block(vec![open], Some(ok))
 }
 
 fn decode_enum(
@@ -428,9 +427,8 @@ fn decode_enum(
         tree.meter().work(1)?;
         let pattern = tree.text_pat(&case.name)?;
         let (statements, built) = decode_payload(tree, name, case, &tagged)?;
-        let base = tree.local(&tagged)?;
-        let done = tree.method(base, "done", vec![Tree::arg(built)])?;
-        let body = tree.block(statements, Some(done))?;
+        let ok = tree.call_prelude("Ok", vec![Tree::arg(built)])?;
+        let body = tree.block(statements, Some(ok))?;
         arms.push(Tree::arm(pattern, body));
     }
     let wildcard = tree.wildcard()?;

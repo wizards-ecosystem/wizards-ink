@@ -1,8 +1,7 @@
-// DESIGN SKETCH: cancelling a task.
-// Delivered by: ADR-0233, once the scheduler has moved into `wizvm`.
-//
-// The scope's owner stops a task it no longer needs with `cancel`, which consumes the handle.
-// The task unwinds at its next checkpoint and its scope swallows the cancellation.
+// rules: R-CANCEL-TASK, R-CANCEL
+// The scope's owner stops a task it no longer needs with `cancel`, which
+// consumes the handle. The task unwinds at its next checkpoint, cleaning up as
+// on any exit, and its scope swallows the cancellation.
 
 import std.time
 
@@ -14,6 +13,8 @@ fn naturals(out: Channel<Int>) {
     }
 }
 
+// The consumer decides when to stop. It does not close the channel, which
+// belongs to the sender: it cancels the producer.
 fn sum_first(count: Int) -> Int {
     let numbers: Channel<Int> = channel(4)
     scope {
@@ -27,18 +28,18 @@ fn sum_first(count: Int) -> Int {
     }
 }
 
-fn slow_answer() -> Int {
-    var spin = 0
-    for i in 0..100000000 {
-        spin += i % 7
-    }
-    spin
+// Work that waits for a reply that never comes.
+fn slow_answer(replies: Channel<Int>) -> Int {
+    replies.receive() ?? 0
 }
 
+// A deadline is a race in one channel: the work and a timer each send, the
+// owner takes the first message and cancels both.
 fn answer_within(ms: Int) -> Int? uses time {
     let first: Channel<Int?> = channel(2)
+    let replies: Channel<Int> = channel(0)
     scope {
-        let work = spawn first.send(Some(slow_answer()))
+        let work = spawn first.send(Some(slow_answer(replies)))
         let timer = spawn {
             time.sleep_ms(ms)
             first.send(None)
@@ -50,6 +51,8 @@ fn answer_within(ms: Int) -> Int? uses time {
     }
 }
 
+// Once one search has answered, the others are cancelled through their
+// handles, which a consuming loop takes out of the list one by one.
 fn find_shard(shards: List<List<Int>>, wanted: Int) -> Int? {
     let replies: Channel<Int?> = channel(shards.len())
     scope {
@@ -80,4 +83,8 @@ fn main() uses io, time {
     print("{sum_first(10)}")
     print("{answer_within(5)}")
     print("{find_shard([[1, 2], [3, 4], [5, 6]], 4)}")
+}
+
+test "a cancelled producer stops where the consumer did" {
+    assert sum_first(4) == 10
 }

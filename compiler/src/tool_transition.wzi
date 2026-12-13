@@ -94,6 +94,7 @@ fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenE
         input,
         Target.File(wanted.file),
         buffers,
+        false,
     )
     let index =
         query_service.module_index(snapshot, wanted.file)

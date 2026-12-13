@@ -1,0 +1,4 @@
+panic: reached a hole: `???` here has to be Int
+  --> typed_hole.wzi:6:21
+  in main at typed_hole.wzi:5:1
+

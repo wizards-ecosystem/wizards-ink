@@ -512,19 +512,33 @@ impl SimulationDriver {
             let wanted = parts("/", path).ok_or_else(|| FsFailure::Escape(path.to_string()))?;
             self.resolve("/", &wanted.join("/"))?
         } else {
-            let (bound, rest) = bounds
-                .iter()
-                .find_map(|bound| bound_remainder("/", bound, path).map(|rest| (bound, rest)))
-                .ok_or_else(|| {
-                    FsFailure::Escape(format!("{path:?} is outside every granted directory"))
-                })?;
-            let named = parts("/", bound).ok_or_else(|| FsFailure::Escape(bound.clone()))?;
-            let root = self.resolve("/", &named.join("/"))?;
-            self.ambient_root(&root)?;
-            self.resolve(&root, &rest)?
+            self.within_bounds(path, bounds)?
         };
         self.ambient_root(&opened)?;
         Ok(opened)
+    }
+
+    fn within_bounds(&self, path: &str, bounds: &[String]) -> Result<String, FsFailure> {
+        let mut first = None;
+        for bound in bounds {
+            let Some(rest) = bound_remainder("/", bound, path) else {
+                continue;
+            };
+            let named = parts("/", bound).ok_or_else(|| FsFailure::Escape(bound.clone()))?;
+            let beneath = self
+                .resolve("/", &named.join("/"))
+                .and_then(|root| self.ambient_root(&root).map(|()| root))
+                .and_then(|root| self.resolve(&root, &rest));
+            match beneath {
+                Ok(opened) => return Ok(opened),
+                Err(failure) => {
+                    first.get_or_insert(failure);
+                }
+            }
+        }
+        Err(first.unwrap_or_else(|| {
+            FsFailure::Escape(format!("{path:?} is outside every granted directory"))
+        }))
     }
 
     fn ambient_root(&self, path: &str) -> Result<(), FsFailure> {

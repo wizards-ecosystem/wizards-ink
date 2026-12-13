@@ -25,6 +25,10 @@ import syntax
 import task_escape
 import tool_paths
 import tree
+import tree.NodeKind
+import view
+import view.Syntax
+import world.World
 
 pub fn canonical(
     text: String,
@@ -138,36 +142,35 @@ pub fn read_project(
 ) -> Result<Result<Opened, ProjectFailure>, fs.Error>
     uses fs.read
 {
-    let absolute = loader.absolute_path(wanted.root)
-    let workspace = try fs.read_only(caps, if absolute { wanted.root } else { "." })
-    let root = if absolute { "." } else { wanted.root }
     let sources = try fs.read_only(caps, wanted.standard)
     let found = match try language_of(sources) {
         Ok(found) => found
         Err(message) =>
             return Ok(Err(ProjectFailure(code: "invalid-language", message, path: None)))
     }
-    let loaded = match loader.load_project(
-        workspace,
-        root,
-        sources,
-        wanted.toolchain,
-        found.names,
-    ) {
-        Ok(loaded) => loaded
-        Err(loader.Unloaded.Refused(error)) => {
-            let path = if absolute && error.path.starts_with("./") {
-                tool_paths.join(wanted.root, tool_paths.lexical(error.path))
-            } else {
-                error.path
-            }
-            let message = if path == error.path {
-                error.message
-            } else {
-                error.message.replace(error.path, path)
-            }
-            return Ok(Err(ProjectFailure(code: error.code, message, path: Some(path))))
+    let refused =
+        fn(error: manifest.LoadError) {
+            ProjectFailure(
+                code: error.code,
+                message: error.message,
+                path: Some(error.path),
+            )
         }
+    let folder = match fs.read_only(caps, wanted.root) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) =>
+            return Ok(Err(refused(loader.no_sources(wanted.root))))
+        Err(error) => return Err(error)
+    }
+    let root = loader.reach(
+        folder,
+        wanted.root,
+        wanted.toolchain,
+        fn(path) { fs.read_only(caps, path) },
+    )
+    let loaded = match loader.load_project(root, sources, wanted.toolchain, found.names) {
+        Ok(loaded) => loaded
+        Err(loader.Unloaded.Refused(error)) => return Ok(Err(refused(error)))
         Err(loader.Unloaded.NotYet(what)) => {
             return Ok(
                 Err(
@@ -182,16 +185,6 @@ pub fn read_project(
     }
     var program = loaded.program
     var modules = loaded.modules
-    if absolute {
-        modules = modules.map(
-            fn(module) {
-                Module(
-                    ..module,
-                    path: tool_paths.join(wanted.root, tool_paths.lexical(module.path)),
-                )
-            },
-        )
-    }
     let count = modules.len()
     if prelude {
         modules.push(try loader.add_prelude(sources, &program))
@@ -276,8 +269,9 @@ pub fn analyze(
     shown: Int,
     source: language.Language,
     dump_count: Int,
+    demand: bodies.Demand,
 ) -> Result<Analysis, Unlowered> {
-    let result = try analyze_partial(d, shown, source, dump_count)
+    let result = try analyze_partial(d, shown, source, dump_count, demand)
     if let Some(what) = result.pending {
         return Err(NotYet(what))
     }
@@ -290,6 +284,7 @@ pub fn analyze_partial(
     shown: Int,
     source: language.Language,
     dump_count: Int,
+    demand: bodies.Demand,
 ) -> Result<Analysis, Unlowered> {
     var found = d.declared.world
     if let Err(why) = language.read(source, &found) {
@@ -310,6 +305,7 @@ pub fn analyze_partial(
         dump_count,
         solved,
         ordered.order.order,
+        demand,
     )
     let entry_unit = entry.module_of(d.units, shown)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
@@ -326,7 +322,7 @@ pub fn analyze_partial(
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
-        if !checking || module.not_yet.is_some() {
+        if !checking {
             cleanup.push(Map<Int, List<linear.Frame>>())
             escaped.push([])
             continue
@@ -339,14 +335,6 @@ pub fn analyze_partial(
             hosts + index,
             module.bodies,
         )
-        if let Some(what) = walked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-            cleanup.push(Map<Int, List<linear.Frame>>())
-            escaped.push(walked.diagnostics)
-            continue
-        }
         cleanup.push(walked.cleanup)
         var refusals = walked.diagnostics
         refusals.extend(
@@ -362,8 +350,7 @@ pub fn analyze_partial(
         escaped.push(refusals)
     }
     let reporting =
-        checking && pending.is_none()
-            && program.modules.all(fn(module) { module.not_yet.is_none() })
+        checking
             && escaped.all(
                 fn(found_in) { found_in.all(fn(diagnostic) { diagnostic.warning }) },
             )
@@ -379,14 +366,14 @@ pub fn analyze_partial(
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]
-        if let Some(what) = checked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-        }
         let unit = d.units[index]
         let module = hosts + index
-        if let Some(what) = effects.pending_in(program.world, effected.analysis, module) {
+        if let Some(what) = effects.pending_in(
+            program.world,
+            effected.analysis,
+            module,
+            checked.bodies,
+        ) {
             if pending.is_none() {
                 pending = Some("{d.units[index].name}: {what}")
             }
@@ -405,6 +392,16 @@ pub fn analyze_partial(
         if let Some(issue) = filename_issue(d.modules[index]) {
             diagnostics.push(issue)
         }
+        if index >= shown && d.modules[index].key.package == "std" {
+            let held = body_spans(program.world, unit.syntax, module)
+            diagnostics = diagnostics.filter(
+                fn(issue) {
+                    !held.any(
+                        fn((start, end)) { start <= issue.start && issue.end <= end },
+                    )
+                },
+            )
+        }
         issues.push(diagnostics)
     }
     Ok(
@@ -418,6 +415,27 @@ pub fn analyze_partial(
             pending,
         ),
     )
+}
+
+/// Where the function and test bodies of `module` lie. The toolchain checks a standard module's
+/// bodies once when it is built, so a check of another package reports nothing inside them.
+fn body_spans(found: World, s: Syntax, module: Int) -> List<(Int, Int)> {
+    var spans = List<(Int, Int)>()
+    for function in found.fns {
+        if function.module == module {
+            if let Some(body) = function.body {
+                spans.push((view.start(s, body), view.end(s, body)))
+            }
+        }
+    }
+    for written in found.tests {
+        if written.module == module {
+            if let Some(body) = view.child(s, written.node, Block) {
+                spans.push((view.start(s, body), view.end(s, body)))
+            }
+        }
+    }
+    spans
 }
 
 /// Whether no module has a known error, so later passes may report their diagnostics.

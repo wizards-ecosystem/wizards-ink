@@ -1,0 +1,5 @@
+closed guarded: scrutinee
+guarded refused
+taken taken: scrutinee
+closed variant: payload
+variant refused

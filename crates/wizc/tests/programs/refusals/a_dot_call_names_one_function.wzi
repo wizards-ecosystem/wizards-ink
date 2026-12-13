@@ -1,0 +1,29 @@
+// check-fail
+interface Sized {
+    fn size(value: Self) -> Int
+}
+
+interface Measured {
+    fn size(value: Self) -> Int
+}
+
+fn width(value: Int, extra: Int) -> Int {
+    value + extra
+}
+
+fn width(value: Int, extra: Int) -> Int {
+    value //~^ ERROR duplicate-name
+}
+
+fn both<T: Sized + Measured>(value: T) -> Int {
+    value.size() //~ ERROR ambiguous-call
+}
+
+fn make<T>() -> T {
+    ??? //~ WARNING hole
+}
+
+fn main() {
+    let _ = 1.width(2 + 3) //~ ERROR ambiguous-call
+    let _ = make().other(4) //~ ERROR cannot-infer ERROR unknown-method
+}

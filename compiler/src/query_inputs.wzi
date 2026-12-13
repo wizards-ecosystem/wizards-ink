@@ -1,4 +1,5 @@
 import std.fs
+import bodies.Demand
 import diagnostics
 import driver
 import dump
@@ -47,12 +48,27 @@ pub struct Snapshot {
     solved: traits.Solved
     revisions: List<Int>
     package: loader.Package?
+    /// Whether every library body is typed, as a query service needs for any question it is
+    /// asked; a check types only the bodies its program reaches.
+    every_body: Bool
 }
 
 pub enum OpenError {
     Load(manifest.LoadError)
     Refused(String, String)
     Pending(String)
+}
+
+/// What a command line's path names: a directory is a project, anything else a file, and no
+/// path the project in the working directory.
+pub fn target_of(caps: Caps, path: String?) -> Target uses fs.read {
+    match path {
+        None => Target.Project(".")
+        Some(named) => match fs.read_only(caps, named) {
+            Ok(_) => Target.Project(named)
+            Err(_) => Target.File(named)
+        }
+    }
 }
 
 pub fn error_detail(error: OpenError) -> (String, String) {
@@ -71,7 +87,7 @@ pub fn opened(
 ) -> Result<Snapshot, String>
     uses env, fs.read
 {
-    match open_checked(caps, input, target, buffers) {
+    match open_checked(caps, input, target, buffers, true) {
         Ok(snapshot) => Ok(snapshot)
         Err(OpenError.Load(found)) =>
             Err(dump.load_error(found.code, found.path, found.message))
@@ -87,6 +103,7 @@ pub fn open_checked(
     input: Input,
     target: Target,
     buffers: Map<String, String>,
+    every_body: Bool,
 ) -> Result<Snapshot, OpenError>
     uses env, fs.read
 {
@@ -129,7 +146,7 @@ pub fn open_checked(
             try complete(sources, [module], language.names)
         }
     }
-    match snapshot(sources, loaded, language) {
+    match snapshot(sources, loaded, language, every_body) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
     }
@@ -145,32 +162,38 @@ fn load_project(
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
-    try admitted(input, root)
-    let folder = try directory(caps, input, root)
-    let overlay = relative_buffers(root, buffers)
-    let result = loader.load_project_with_sources(
-        folder,
-        ".",
-        standard,
-        input.toolchain,
-        language.names,
-        overlay,
+    let reach = try project_root(caps, input, root)
+    unloaded(
+        loader.load_project_with_sources(
+            reach,
+            standard,
+            input.toolchain,
+            language.names,
+            relative_buffers(root, buffers),
+        ),
     )
+}
+
+/// The project at `root`, reaching no further than it and the path dependencies it names.
+fn project_root(caps: Caps, input: Input, root: String) -> Result<loader.Root, OpenError>
+    uses fs.read
+{
+    let folder = try directory(caps, input, root)
+    Ok(
+        loader.reach(
+            folder,
+            root,
+            input.toolchain,
+            fn(path) { folder_at(caps, input, path) },
+        ),
+    )
+}
+
+fn unloaded(
+    result: Result<loader.Loaded, loader.Unloaded>,
+) -> Result<loader.Loaded, OpenError> {
     match result {
-        Ok(loaded) => {
-            var loaded = loaded
-            loaded.modules = loaded
-                .modules
-                .map(
-                    fn(module) {
-                        Module(
-                            ..module,
-                            path: tool_paths.join(root, tool_paths.lexical(module.path)),
-                        )
-                    },
-                )
-            Ok(loaded)
-        }
+        Ok(loaded) => Ok(loaded)
         Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
         Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
     }
@@ -278,29 +301,16 @@ fn load_file(
         }
     }
     let root = package_root(path)
-    let workspace = try directory(caps, input, root)
-    let ordinary = modules.len()
-    let loaded = loader.load_entry(
-        workspace,
-        standard,
-        input.toolchain,
-        language.names,
-        modules,
-        relative_buffers(root, buffers),
+    unloaded(
+        loader.load_entry(
+            try project_root(caps, input, root),
+            standard,
+            input.toolchain,
+            language.names,
+            modules,
+            relative_buffers(root, buffers),
+        ),
     )
-    match loaded {
-        Ok(loaded) => {
-            var published = loaded
-            for index in ordinary..published.modules.len() {
-                let module = published.modules[index]
-                let path = tool_paths.join(root, tool_paths.lexical(module.path))
-                published.modules[index] = Module(..module, path)
-            }
-            Ok(published)
-        }
-        Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
-        Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
-    }
 }
 
 /// The project governing an explicit entry matches the file loader's search.
@@ -369,19 +379,25 @@ fn admitted(input: Input, path: String) -> Result<(), OpenError> {
 fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, OpenError>
     uses fs.read
 {
-    let found = if let Some(root) = input.root {
-        let relative = try within(root, path)
-        if relative == "." {
-            return Ok(root.folder)
-        }
-        fs.read_only(root.folder, relative)
-    } else {
-        fs.read_only(caps, path)
-    }
-    match found {
+    try admitted(input, path)
+    match folder_at(caps, input, path) {
         Ok(folder) => Ok(folder)
         Err(error) =>
             Err(OpenError.Refused("cannot-read", "cannot read `{path}`: {error}"))
+    }
+}
+
+/// The directory at `path`, which a service holding a root opens only inside it.
+fn folder_at(caps: Caps, input: Input, path: String) -> Result<fs.Dir, fs.Error>
+    uses fs.read
+{
+    match input.root {
+        Some(root) => match within(root, path) {
+            Ok(".") => Ok(root.folder)
+            Ok(relative) => fs.read_only(root.folder, relative)
+            Err(_) => Err(fs.Error.PermissionDenied(path))
+        }
+        None => fs.read_only(caps, path)
     }
 }
 
@@ -427,6 +443,7 @@ fn snapshot(
     sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
+    every_body: Bool,
 ) -> Result<Snapshot, String>
     uses fs.read
 {
@@ -439,7 +456,7 @@ fn snapshot(
     }
     modules.push(prelude)
     modules.extend(loaded.standard)
-    checked(modules, count, program, language, loaded.package)
+    checked(modules, count, program, language, loaded.package, every_body)
 }
 
 fn checked(
@@ -448,9 +465,16 @@ fn checked(
     program: Program,
     language: language.Language,
     package: loader.Package?,
+    every_body: Bool,
 ) -> Result<Snapshot, String> {
     let declaration = driver.declared_units(modules, program, language)
-    let analysis = match driver.analyze_partial(declaration, count, language, 0) {
+    let analysis = match driver.analyze_partial(
+        declaration,
+        count,
+        language,
+        0,
+        if every_body { Every } else { Reached(count) },
+    ) {
         Ok(analysis) => analysis
         Err(Unlowered.Broken(why)) => return Err(why)
         Err(Unlowered.NotYet(what)) => return Err("not-yet {what}")
@@ -469,6 +493,7 @@ fn checked(
             solved: declaration.declared.solved,
             revisions: (0..count).map(fn(_) { 0 }),
             package,
+            every_body,
         ),
     )
 }
@@ -601,6 +626,7 @@ fn checked_replacement(
         program,
         snapshot.language,
         snapshot.package,
+        snapshot.every_body,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
 }
@@ -638,6 +664,7 @@ pub fn recheck_workspace(
         program,
         snapshot.language,
         snapshot.package,
+        snapshot.every_body,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
 }

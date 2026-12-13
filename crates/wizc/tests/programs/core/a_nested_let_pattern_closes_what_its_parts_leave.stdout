@@ -1,0 +1,16 @@
+tuple a 1
+close i
+close g
+rest in a tuple h 5
+close k
+close j
+close m
+rest in a struct l
+close s
+close q
+rest two levels down r 3
+end
+close r
+close l
+close h
+close a

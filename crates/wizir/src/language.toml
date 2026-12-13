@@ -4565,6 +4565,14 @@ allocates = true
 implementation = "task-join"
 
 [[function]]
+name = "cancel"
+generics = ["resource T"]
+params = ["Task<T>"]
+result = "()"
+behavior = ["state"]
+implementation = "task-cancel"
+
+[[function]]
 name = "channel"
 generics = ["resource T: Transfer"]
 params = ["Int"]

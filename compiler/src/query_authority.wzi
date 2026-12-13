@@ -3,7 +3,6 @@ import diagnostics
 import effect_rows
 import effects.Summary
 import manifest
-import outline
 import query_inputs.Snapshot
 import tool_json
 import tool_locations
@@ -211,10 +210,11 @@ fn program_function(snapshot: Snapshot, index: Int) -> Bool {
     if unit < 0 || unit >= snapshot.count || found.modules[def.module].standard {
         return false
     }
-    let outlined = snapshot.modules[unit].outlined.outline
     // The seed hides derived codecs. Foreign wrappers are callable declarations.
-    def.item < outlined.items.nodes.len()
-        || outline.generated_at(outlined, def.item).is_some()
+    match def.conformance {
+        Some(id) => !found.conformances[id].derived
+        None => true
+    }
 }
 
 pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {

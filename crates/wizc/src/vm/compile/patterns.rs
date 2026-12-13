@@ -6,7 +6,7 @@ use crate::check::PatRes;
 use crate::check::types::Ty;
 use wizir::code::{
     CleanupDrop, Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Proj, Reg,
-    Root, local_place,
+    Root,
 };
 use wizir::ids::{EnumId, StructId};
 use wizir::ids::{PatId, Site};
@@ -138,26 +138,7 @@ impl<'checked> Compiler<'checked> {
     pub(super) fn bind(&mut self, pat: PatId, value: Reg, at: At) {
         let mark = self.mark();
         let discarded = self.wildcard_layout(pat);
-        let start = self.here() as usize;
         let discarded = self.walk_pattern(pat, value, &mut Vec::new(), at, Mode::Bind, discarded);
-        let end = self.here() as usize;
-        for pc in start..end {
-            if let Op::Store(local_place!(reg), source) = self.frame().code[pc]
-                && source.place
-                    != (Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    })
-            {
-                self.frame_mut()
-                    .acquisitions
-                    .push(wizir::memory::Acquisition {
-                        pc,
-                        reg,
-                        binding: true,
-                    });
-            }
-        }
         if let Some(discarded) = discarded {
             let entries = discarded
                 .positions
@@ -609,16 +590,19 @@ impl<'checked> Compiler<'checked> {
                 self.load_pattern_part(pat, view, value.operand(OperandMode::Borrow), at);
             } else {
                 let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
-                self.emit(
-                    Op::Store(
-                        Place {
-                            root: Root::Local(slot),
-                            path: 0,
-                        },
-                        value.operand(operand_mode),
-                    ),
-                    at,
-                );
+                let target = Place {
+                    root: Root::Local(slot),
+                    path: 0,
+                };
+                let source = value.operand(operand_mode);
+                let pc = self.emit(Op::Store(target, source), at);
+                if source.place != target {
+                    self.frame_mut().acquire(wizir::memory::Acquisition {
+                        pc,
+                        reg: slot,
+                        binding: true,
+                    });
+                }
             }
         }
     }
@@ -685,7 +669,7 @@ impl<'checked> Compiler<'checked> {
         &mut self,
         walk: &mut PatternWalk<'_, 'checked>,
         pat: PatId,
-        value: Subject,
+        mut value: Subject,
         id: StructId,
         fields: &[(u32, PatId)],
     ) {
@@ -693,7 +677,7 @@ impl<'checked> Compiler<'checked> {
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Bind) {
             if self.checked.world.struct_info(id).resource {
-                self.decompose_resource(pat, value.root, id, at);
+                value = Subject::whole(self.decompose_resource(pat, value.root, id, at));
             }
             if self.frame().ownership[value.root as usize].is_some_and(OwnershipClass::is_linear) {
                 let moved = fields
@@ -810,7 +794,8 @@ impl<'checked> Compiler<'checked> {
         self.emit(Op::JumpIfFalse(equal, 0), at)
     }
 
-    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, at: At) {
+    /// Into a register of its own, so the matched one keeps its class on a later arm's path.
+    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, at: At) -> Reg {
         let module = self.module();
         let Some(Ty::Struct(_, args)) = self.tables(module).pat_tys.get(&pat) else {
             unreachable!("a checked struct pattern has its nominal type")
@@ -838,14 +823,16 @@ impl<'checked> Compiler<'checked> {
                 self.program.decompositions.push(declaration);
                 self.program.decompositions.len() - 1
             });
-        self.note_ownership(value, product);
+        let fields = self.temp();
+        self.note_ownership(fields, product);
         self.emit(
             Op::Decompose(
-                value,
+                fields,
                 Operand::local(value, OperandMode::Move),
                 index as u32,
             ),
             at,
         );
+        fields
     }
 }

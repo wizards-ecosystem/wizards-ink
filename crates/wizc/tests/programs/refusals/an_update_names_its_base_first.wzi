@@ -1,0 +1,11 @@
+// check-fail
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn main() {
+    let p = Point(x: 1, y: 2)
+    let _ = Point(x: 3, ..p) //~ ERROR update-base
+    let _ = Point(..p, y: 4, ..p) //~ ERROR update-base
+}

@@ -134,7 +134,8 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
     let tested = wzi(&world.app, &["test"]);
     assert!(tested.status.success(), "{}", text(&tested));
 
-    let ambient = wzi(
+    // A binding's `uses ambient` row binds its callers, not the launch: the `native:` grant admits it (ADR-0237).
+    let unmarked = wzi(
         &world.app,
         &[
             &["run", "--deny-all", "--allow", native.as_str()][..],
@@ -144,12 +145,7 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
         ]
         .concat(),
     );
-    assert_eq!(ambient.status.code(), Some(1), "{}", text(&ambient));
-    assert!(
-        text(&ambient).contains("this program uses ambient, which you did not allow"),
-        "{}",
-        text(&ambient)
-    );
+    assert!(unmarked.status.success(), "{}", text(&unmarked));
 
     std::fs::write(world.app.join("src/main.wzi"), HOPS).unwrap();
     let hops = wzi(

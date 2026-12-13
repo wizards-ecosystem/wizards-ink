@@ -1,0 +1,198 @@
+import std.io
+import std.json
+import interface_diff
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import query_interface
+import tool_args
+import tool_args.Spec
+import tool_cli
+import tool_json
+import toolchain
+
+/// `wzi interface [FILE]`, `wzi interface-diff BASE FILE` and `wzi diff-certificate BASE FILE`,
+/// answered as stage 0 answers them.
+pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
+    uses env, fs.read, io, proc
+{
+    let accepted = match command {
+        "interface" => public_items
+        "interface-diff" => moved_clauses
+        _ => change_bound
+    }
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let machine = parsed.flags.contains("--json")
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let paths = if parsed.positionals.len() == 0 {
+        [None]
+    } else {
+        parsed.positionals.map(fn(path) { Some(path) })
+    }
+    var programs = List<Snapshot>()
+    for path in paths {
+        let target = query_inputs.target_of(caps, path)
+        match query_inputs.open_checked(
+            caps,
+            input,
+            target,
+            Map<String, String>(),
+            false,
+        ) {
+            Ok(snapshot) => programs.push(snapshot)
+            Err(error) => {
+                let (code, message) = query_inputs.error_detail(error)
+                tool_cli.fail(machine, code, message)
+                exit(1)
+            }
+        }
+    }
+    let answered = match command {
+        "interface" => match query_interface.collect(programs[0]) {
+            Ok(items) => Ok((query_interface.structured(items), listing(items)))
+            Err(why) => Err(why)
+        }
+        "interface-diff" => match interface_diff.compare(programs[0], programs[1]) {
+            Ok(found) => Ok((found, moved(found)))
+            Err(why) => Err(why)
+        }
+        _ => match interface_diff.certificate(programs[0], programs[1]) {
+            Ok(found) => Ok((found, "{tool_json.text(found, "sentence") ?? ""}\n"))
+            Err(why) => Err(why)
+        }
+    }
+    match answered {
+        Ok((found, text)) => {
+            io.write(if machine { "{tool_json.pretty(found)}\n" } else { text })
+            io.flush()
+        }
+        Err(why) => {
+            tool_cli.fail(machine, "invalid-interface", why)
+            exit(1)
+        }
+    }
+}
+
+fn listing(items: List<query_interface.Item>) -> String {
+    if items.len() == 0 {
+        return "no public items: nothing here is marked `pub`\n"
+    }
+    var out = List<String>()
+    var current = ""
+    for item in items {
+        if item.module != current {
+            current = item.module
+            out.push("{current}\n")
+        }
+        out.push("  {item.kind} {item.name}{flat(item.signature)}")
+        if let Some(ceiling) = item.ceiling {
+            let shown = if ceiling.len() == 0 {
+                "authority-free"
+            } else {
+                "uses {ceiling.join(", ")}"
+            }
+            out.push("; {shown}")
+        }
+        if let Some(free) = item.allocation_free {
+            out.push(if free { "; fip" } else { "; not fip" })
+        }
+        out.push("; fmt-1:{item.sha256}\n")
+    }
+    out.join("")
+}
+
+fn moved(found: json.Value) -> String {
+    var out = ["verdict: {tool_json.text(found, "verdict") ?? ""}\n"]
+    let changes = match tool_json.get(found, "changes") {
+        Some(json.Value.Array(changes)) => changes
+        _ => []
+    }
+    for change in changes {
+        let field = fn(name: String) { tool_json.text(change, name) ?? "" }
+        out.push(
+            "  {field("kind")} {field("module")}.{field("name")}: {variant(field("clause"))} {variant(field("direction"))}: {flat(field("before"))} -> {flat(field("after"))}",
+        )
+        out.push(
+            match tool_json.text(change, "verdict") {
+                Some(verdict) => "     {verdict}\n"
+                None => "     displayed only\n"
+            },
+        )
+    }
+    out.join("")
+}
+
+/// A one-word clause or direction as stage 0's debug form names it: `uses` is `Uses`.
+fn variant(word: String) -> String {
+    if word == "" {
+        word
+    } else {
+        "{word.slice(0..1).to_upper()}{word.slice(1..word.len())}"
+    }
+}
+
+/// The text with each run of white space made one space, as Rust's `split_whitespace` joins it.
+fn flat(text: String) -> String {
+    var words = List<String>()
+    var word = List<String>()
+    for c in text.chars() {
+        if !c.is_space() {
+            word.push(c)
+        } else if word.len() > 0 {
+            words.push(word.join(""))
+            word = []
+        }
+    }
+    if word.len() > 0 {
+        words.push(word.join(""))
+    }
+    words.join(" ")
+}
+
+let public_items =
+    Spec(
+        command: "interface",
+        help: "Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash\n\nUsage: wzi interface [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json     Emit the public items as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
+        flags: ["--json", "--offline"],
+        options: [],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [FILE]",
+    )
+
+let moved_clauses =
+    Spec(
+        command: "interface-diff",
+        help: "Compare two programs' public interfaces: one verdict and which clause moved\n\nUsage: wzi interface-diff [OPTIONS] <BASE> <FILE>\n\nArguments:\n  <BASE>  Entry file of the earlier program\n  <FILE>  Entry file of the later program\n\nOptions:\n      --json     Emit the verdict and each moved clause as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
+        flags: ["--json", "--offline"],
+        options: [],
+        required: ["<BASE>", "<FILE>"],
+        optional: Some(0),
+        usage: "[OPTIONS] <BASE> <FILE>",
+    )
+
+let change_bound =
+    Spec(
+        command: "diff-certificate",
+        help: "Bound what a change between two programs can do\n\nUsage: wzi diff-certificate [OPTIONS] <BASE> <FILE>\n\nArguments:\n  <BASE>  Entry file of the earlier program\n  <FILE>  Entry file of the later program\n\nOptions:\n      --json     Emit the certificate as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
+        flags: ["--json", "--offline"],
+        options: [],
+        required: ["<BASE>", "<FILE>"],
+        optional: Some(0),
+        usage: "[OPTIONS] <BASE> <FILE>",
+    )

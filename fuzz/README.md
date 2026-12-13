@@ -17,6 +17,10 @@ case in a fresh forkserver child.
 
 Generated programs are swept by `crates/wizc/tests/differential.rs`, not fuzzed here: each one is checked and
 compiled for every engine, about two executions a second, too slow for coverage-guided fuzzing to get past its seeds.
+The same seeded, shrinking generators hold three more surfaces to stated properties: language-level migration
+(`support/migration.rs`, under `--features rehearsal-level`), launch grants and their scopes under simulation
+(`support/capability.rs`), and native binding declarations with their one-token mutants (`support/binding.rs`).
+The commit tier runs a few cases a seed; each has an ignored larger corpus the nightly soak runs.
 
 ## Tracked seed corpora
 

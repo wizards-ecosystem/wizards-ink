@@ -46,7 +46,7 @@ def artifacts(out):
         "Cargo.lock": fingerprint(out / "inputs" / "Cargo.lock"),
         "rust-toolchain.toml": fingerprint(out / "inputs" / "rust-toolchain.toml"),
         "compiler": tree_fingerprint(first / "compiler"),
-        "std": tree_fingerprint(first / "std"),
+        "toolchain": tree_fingerprint(first / "toolchain"),
         "rust-lld": fingerprint(linker),
         "linker-bin": tree_fingerprint(substrate.parent / "bin"),
         "linker-libraries": tree_fingerprint(substrate.parent / "lib"),
@@ -63,7 +63,7 @@ def artifacts(out):
     for left, right in (("first/A", "second/A"), ("B", "C"), ("B.wzm", "C.wzm")):
         if items[left] != items[right]:
             raise ValueError(f"retained outputs disagree: {left} and {right}")
-    for name in ("compiler", "std"):
+    for name in ("compiler", "toolchain"):
         if items[name] != tree_fingerprint(second / name):
             raise ValueError(f"bootstrap source copies differ: {name}")
     return items

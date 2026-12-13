@@ -5,6 +5,7 @@ import internal
 import tool_check
 import tool_cli
 import tool_format
+import tool_interface
 import tool_levels
 import toolchain
 
@@ -49,8 +50,10 @@ fn main(caps: Caps) uses env, fs, io, proc {
         }
         "internal" => internal.run(caps, named, words)
         "check" => tool_check.run(caps, named, words)
-        "fmt" => tool_format.run(caps, words)
+        "fmt" => tool_format.run(caps, named, words)
         "levels" => tool_levels.run(caps, named, words)
+        "interface" | "interface-diff" | "diff-certificate" =>
+            tool_interface.run(caps, named, command, words)
         "query" |
             "new" |
             "serve" |

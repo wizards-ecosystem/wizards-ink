@@ -1,0 +1,42 @@
+// run
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => print("close {name}")
+    }
+}
+
+struct Pair {
+    r: Res
+    s: Res
+    t: Res
+    n: String
+}
+
+struct Outer {
+    p: Pair
+    q: Res
+}
+
+fn main() uses io {
+    let (p, k) = (Res(name: "a"), 1)
+    print("tuple {p.name} {k}")
+    let w = (Pair(r: Res(name: "g"), s: Res(name: "h"), t: Res(name: "i"), n: "z"), 5)
+    let (Pair(s: s2, ..), j) = w
+    print("rest in a tuple {s2.name} {j}")
+    let o = Outer(
+        p: Pair(r: Res(name: "j"), s: Res(name: "k"), t: Res(name: "l"), n: "y"),
+        q: Res(name: "m"),
+    )
+    let Outer(p: Pair(t: t2, ..), ..) = o
+    print("rest in a struct {t2.name}")
+    let ((Pair(s: s3, ..), _), m) = (
+        (Pair(r: Res(name: "q"), s: Res(name: "r"), t: Res(name: "s"), n: "w"), 2),
+        3,
+    )
+    print("rest two levels down {s3.name} {m}")
+    print("end")
+}

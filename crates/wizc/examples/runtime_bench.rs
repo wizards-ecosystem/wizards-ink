@@ -154,7 +154,7 @@ mod native {
         tier: Option<vm::NativeTier<'_>>,
         options: &Options,
     ) -> Result<String, String> {
-        let mut launch = Launch::unflagged(checked);
+        let mut launch = Launch::unflagged(checked, units).map_err(|error| error.to_string())?;
         if let Some(sources) = sources {
             launch = launch.with_components(sources.clone());
         }

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-21
+- Amended by: [ADR-0237](0237-a-launch-is-derived-from-the-verified-image-it-runs.md) (a launch is derived from the verified image's code)
 - Amends: [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) and
   [ADR-0212](0212-a-restricted-launch-names-every-native-binding-it-runs.md) in which libraries a
   launch loads and when a refusal comes, [ADR-0190](0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md)

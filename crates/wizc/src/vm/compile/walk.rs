@@ -37,7 +37,9 @@ impl<'checked> Compiler<'checked> {
                     let scalar = ty.and_then(|ty| self.scalar_of(ty));
                     let rep = ty.map(|ty| self.rep_of(ty));
                     let start = self.frame().code.len();
-                    if crate::check::never_yields(self.tables(module), self.ast(module), expr) {
+                    let diverges =
+                        crate::check::never_yields(self.tables(module), self.ast(module), expr);
+                    if diverges {
                         let call = matches!(
                             self.ast(module).expr(expr).kind,
                             ExprKind::Call { .. } | ExprKind::MethodCall { .. }
@@ -46,10 +48,13 @@ impl<'checked> Compiler<'checked> {
                         self.end_diverging(dst, at, call);
                     }
                     self.set_scalar_hint(dst, scalar);
-                    let held = dst >= self.frame().temps_start()
-                        && ty.is_some_and(|ty| {
-                            self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
-                        });
+                    let hold = match ty {
+                        Some(ty) if dst >= self.frame().temps_start() => {
+                            self.checked.world.cleanup_hold(&self.close(ty))
+                        }
+                        _ => CleanupHold::None,
+                    };
+                    let held = hold != CleanupHold::None;
                     *self.frame_mut().result_contexts.entry(dst).or_default() += 1;
                     if held {
                         *self.frame_mut().held_results.entry(dst).or_default() += 1;
@@ -58,6 +63,10 @@ impl<'checked> Compiler<'checked> {
                         leave_context(&mut this.frame_mut().result_contexts, dst);
                         if held {
                             leave_context(&mut this.frame_mut().held_results, dst);
+                            // An enclosing expression that writes the same register owns the value.
+                            if !diverges && !this.frame().result_contexts.contains_key(&dst) {
+                                this.evaluated_temp(dst, hold == CleanupHold::Lexical);
+                            }
                         }
                         this.clear_scalar_hint(dst);
                         if let Some(rep) = rep {
