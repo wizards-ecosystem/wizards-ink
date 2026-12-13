@@ -1287,14 +1287,18 @@ impl<'checked> Elaborator<'checked> {
                 } else if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
-                    if !self.copy(Self::ty(body, *base).as_ref()) {
-                        return outside("a field of a temporary that holds a resource");
-                    }
-                    let Some(field) = body.tables.field_resolutions.get(&id) else {
+                    let Some(field) = body.tables.field_resolutions.get(&id).copied() else {
                         return outside("an unresolved field");
                     };
-                    let base = self.expr(body, *base)?;
-                    term(Term::Field(base, *field))
+                    if self.copy(Self::ty(body, *base).as_ref()) {
+                        let base = self.expr(body, *base)?;
+                        term(Term::Field(base, field))
+                    } else {
+                        self.held(body, *base, site, |elaborator, body, mut place| {
+                            place.path.push(Proj::Field(field));
+                            Ok(elaborator.read_or_move(body, id, place))
+                        })?
+                    }
                 }
             }
             ExprKind::MethodCall {
@@ -1572,6 +1576,29 @@ impl<'checked> Elaborator<'checked> {
                     site,
                 },
             ],
+        )))
+    }
+
+    /// A temporary bound to a fresh local for the extent of `inner`, which reaches it as a place: what
+    /// `inner` does not move out of it is released when that block ends (ADR-0209).
+    fn held(
+        &mut self,
+        body: &mut Body<'checked>,
+        temporary: ExprId,
+        site: Site,
+        inner: impl FnOnce(&mut Self, &mut Body<'checked>, Place) -> Done<T>,
+    ) -> Done<T> {
+        let value = self.operand(body, temporary)?;
+        let slot = body.fresh();
+        let place = Place {
+            root: Root::Local(slot),
+            path: Vec::new(),
+        };
+        let tail = inner(self, body, place)?;
+        Ok(term(Term::Block(
+            vec![Stmt::Bind(Pat::Bind(slot), value, site)],
+            tail,
+            site,
         )))
     }
 
@@ -2715,10 +2742,13 @@ impl<'checked> Elaborator<'checked> {
                                 place.path.push(Proj::Field(field));
                                 term(Term::Read(Rc::new(place)))
                             }
-                            None if !self.copy(Self::ty(body, base).as_ref()) => {
-                                return outside("a field of a temporary that holds a resource");
+                            None => {
+                                return self.held(body, base, site, |_, _, mut place| {
+                                    place.path.push(Proj::Field(field));
+                                    let callee = term(Term::Read(Rc::new(place)));
+                                    Ok(term(Term::Call(Callee::Value(callee), elaborated, site)))
+                                });
                             }
-                            None => term(Term::Field(self.operand(body, base)?, field)),
                         }
                     }
                     (None, None) => return outside("a value call with no callee"),

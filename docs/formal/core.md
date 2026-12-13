@@ -1218,7 +1218,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 | Boolean | the corresponding value |
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
-| field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
+| field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))`; a field of a temporary of linear type is `block(bind x = E(base), E(local(x).field(i)))`, and a callable field called on any temporary is `block(bind x = E(base), call(read(local(x).field(i)), E(args)))`, which lends it to the call; what the field does not take of the temporary is released when that block ends ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)) |
 | optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)); a receiver of linear type that is a place `p` is borrowed, not moved: its indices are bound first, then `if(is_some(loan(p)), Some(...), None)` with `p.field(0)` in the receiver's place |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; read arguments follow `[E-PLACE]`; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
