@@ -3498,6 +3498,10 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     if declared.len() == 1 {
         return declared_value(&c, node, declared[0], word.text)
     }
+    if declared.len() > 1 {
+        ambiguous_value(&c, node, word.text)
+        return c.world.types.failed()
+    }
     if c.world.modules[c.module].failed.contains(word.text) {
         return c.world.types.failed()
     }
@@ -3525,6 +3529,11 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         return variant_value(&c, def, variant)
     }
+    let variants = bare_variants(c, word.text)
+    if variants.len() > 1 {
+        ambiguous_variant(&c, node, word.text, variants)
+        return c.world.types.failed()
+    }
     if declared.len() == 0 && !c.world.modules[c.module].imports.contains_key(word.text) {
         let builtins = c.catalog.builtins[(c.world.prelude, word.text)] ?? []
         let fns = (c.catalog.fns[(c.world.prelude, word.text)] ?? []).filter(
@@ -3543,21 +3552,38 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             }
             return declared_value(&c, node, fns[0], word.text)
         }
-        if builtins.len() + fns.len() == 0 {
-            if let Some(def) = value_type(c, word.text) {
-                let made = c.world.defs[def]
-                if made.kind != DefKind.EnumDef {
-                    if sealed_representation(&c, def, node) {
-                        return c.world.types.failed()
-                    }
-                    put(
-                        &c.resolutions,
-                        &c.writes,
-                        node.index,
-                        typed.Resolution.ConstructorRef(def),
-                    )
-                    return function_value(&c, Construct(def))
+        if builtins.len() + fns.len() > 1 {
+            ambiguous_value(&c, node, word.text)
+            return c.world.types.failed()
+        }
+        if let Some(def) = value_type(c, word.text) {
+            if c.world.defs[def].kind != DefKind.EnumDef {
+                if sealed_representation(&c, def, node) {
+                    return c.world.types.failed()
                 }
+                put(
+                    &c.resolutions,
+                    &c.writes,
+                    node.index,
+                    typed.Resolution.ConstructorRef(def),
+                )
+                return function_value(&c, Construct(def))
+            }
+        }
+        let named = match c.world.modules[c.module].types[word.text] {
+            Some(def) => Some(def)
+            None => world.owned_type(c.world, word.text)
+        }
+        if let Some(def) = named {
+            if c.world.defs[def].kind == DefKind.EnumDef {
+                let shown = c.world.defs[def].name
+                error_at(
+                    &c,
+                    "type-as-value",
+                    node,
+                    "`{shown}` is a type: construct a value with `{shown}.Variant(...)`",
+                )
+                return c.world.types.failed()
             }
         }
     }
@@ -3570,11 +3596,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         return c.world.types.failed()
     }
-    if names_nothing(c, word.text) {
-        return unknown_name(&c, word)
-    }
-    not_yet(&c, "a name stage 0 reads otherwise")
-    c.world.types.failed()
+    unknown_name(&c, word)
 }
 
 fn constructor_or_variant(
@@ -3840,11 +3862,42 @@ fn edit_distance(left: List<String>, right: List<String>) -> Int {
 /// The enum variant a bare name means here: of an enum this module declares or imports, or one
 /// the prelude names (`Some`, `None`, `Ok`, `Err`, `Desc`); a prelude built-in keeps its name.
 fn bare_variant(c: Checker, written: String) -> (Int, Int)? {
-    if c.catalog.builtins.contains_key((c.world.prelude, written)) {
-        return None
-    }
-    let known = c.variants[written] ?? return None
+    let known = bare_variants(c, written)
     if known.len() == 1 { known.get(0) } else { None }
+}
+
+fn bare_variants(c: Checker, written: String) -> List<(Int, Int)> {
+    if c.catalog.builtins.contains_key((c.world.prelude, written)) {
+        return []
+    }
+    c.variants[written] ?? []
+}
+
+/// A bare name several enums in scope declare a variant by, each shown by the first name this
+/// module calls its enum.
+fn ambiguous_variant(
+    c: inout Checker,
+    node: NodeId,
+    written: String,
+    candidates: List<(Int, Int)>,
+) {
+    let types = c.world.modules[c.module].types
+    var qualifiers = Set<String>()
+    for (def, _) in candidates {
+        let names = types.keys().filter(fn(name) { types[name] == Some(def) }).sorted()
+        qualifiers.add(names.get(0) ?? c.world.defs[def].name)
+    }
+    let choices = qualifiers
+        .to_list()
+        .sorted()
+        .map(fn(qualifier) { "{qualifier}.{written}" })
+        .join(" or ")
+    error_at(
+        &c,
+        "ambiguous-variant",
+        node,
+        "`{written}` is declared by more than one enum; write {choices}",
+    )
 }
 
 fn protected_variant(c: Checker, owner: String, written: String) -> (Int, Int)? {
@@ -4363,7 +4416,7 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
             if ids.len() == 1 {
                 return declared_value(&c, node, ids[0], qualified)
             }
-            ambiguous_module_value(&c, node, qualified)
+            ambiguous_value(&c, node, qualified)
         }
         Builtins(ids) => {
             let ambient = ids.filter(fn(id) { !c.world.builtins[id].capability })
@@ -4379,19 +4432,19 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
                 )
                 return function_value(&c, Provided(id))
             }
-            ambiguous_module_value(&c, node, qualified)
+            ambiguous_value(&c, node, qualified)
         }
         Absent => unknown_module_member(&c, name, member, node)
     }
     c.world.types.failed()
 }
 
-fn ambiguous_module_value(c: inout Checker, node: NodeId, qualified: String) {
+fn ambiguous_value(c: inout Checker, node: NodeId, written: String) {
     error_at(
         &c,
         "ambiguous-name",
         node,
-        "`{qualified}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {qualified}(x) }}",
+        "`{written}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {written}(x) }}",
     )
 }
 
