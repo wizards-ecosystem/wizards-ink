@@ -80,6 +80,8 @@ mod binding;
 mod emi;
 #[path = "corpus/frontend.rs"]
 mod frontend;
+#[path = "support/generated.rs"]
+mod generated;
 #[path = "corpus/images.rs"]
 mod images;
 #[path = "corpus/mutants.rs"]
@@ -92,8 +94,6 @@ mod rules;
 mod schedules;
 #[path = "corpus/settings.rs"]
 mod settings;
-#[path = "support/generated.rs"]
-mod generated;
 #[path = "shrink/mod.rs"]
 mod shrink;
 

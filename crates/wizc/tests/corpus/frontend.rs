@@ -1567,7 +1567,8 @@ fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
             .map(|(label, source)| {
                 let module = project::analyze_source("main", "main.wzi", source.clone())
                     .expect("stage 0 analyzes the input");
-                let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
+                let modules =
+                    project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
                 let expected = stage.stage_0(&modules, "", 0);
                 let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
                 (label, expected, actual)
@@ -1597,11 +1598,9 @@ fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
     );
     assert!(
         failures.is_empty(),
-        "{} of {compared} differ:
-{}",
+        "{} of {compared} differ:\n{}",
         failures.len(),
-        failures.join("
-")
+        failures.join("\n")
     );
 }
 

@@ -18,10 +18,10 @@ use wizc::{project, vm};
 
 #[cfg(not(target_family = "wasm"))]
 #[path = "elaborate.rs"]
-mod elaborate;
+pub(crate) mod elaborate;
 #[cfg(not(target_family = "wasm"))]
 #[path = "world.rs"]
-mod world;
+pub(crate) mod world;
 
 pub(super) const PRELUDE: &str =
     include_str!("../fixtures/embedded/programs/differential/below-01.wzi");

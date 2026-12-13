@@ -37,14 +37,14 @@ use wizir::span::Span;
 /// Why a checked program has no Core terms here: a construct or primitive the oracle does not cover yet,
 /// or a rule of section 4 that has no answer for a program the checker accepted, a counterexample.
 #[derive(Debug)]
-pub(super) enum Refusal {
+pub(crate) enum Refusal {
     Outside(String),
     Stuck(String),
 }
 
-pub(super) struct Elaborated {
-    pub(super) program: Program,
-    pub(super) fired: BTreeSet<Rule>,
+pub(crate) struct Elaborated {
+    pub(crate) program: Program,
+    pub(crate) fired: BTreeSet<Rule>,
 }
 
 type Done<V> = Result<V, Refusal>;
@@ -152,7 +152,7 @@ struct Elaborator<'checked> {
 }
 
 /// The program under a launch whose root is `root`; the oracle's root holds effects and no bound (`[E-ROOT]` of an open launch).
-pub(super) fn elaborate(
+pub(crate) fn elaborate(
     checked: &Checked,
     modules: &[ModuleData],
     root: &RootGrant,

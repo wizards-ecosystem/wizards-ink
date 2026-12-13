@@ -1,9 +1,6 @@
 use super::*;
 
-#[path = "../support/elaborate.rs"]
-mod elaborate;
-#[path = "../support/world.rs"]
-mod world;
+use crate::generated::{elaborate, world};
 
 // A run of the oracle that has not finished after this many steps fails, naming its program: every corpus
 // program ends inside it, the sha512 and ed25519 vectors taking past 100,000,000.
