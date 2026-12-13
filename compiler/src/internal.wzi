@@ -1,6 +1,7 @@
 import std.fs
 import std.io
 import std.json
+import bodies.Demand
 import constants
 import driver
 import driver.Declaration
@@ -318,7 +319,13 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
         }
     }
     let d = driver.declared_units(opened.modules, opened.program, opened.language)
-    let analysis = match driver.analyze_partial(d, opened.count, opened.language, 0) {
+    let analysis = match driver.analyze_partial(
+        d,
+        opened.count,
+        opened.language,
+        0,
+        Reached(opened.count),
+    ) {
         Ok(analysis) => analysis
         Err(Broken(why)) => {
             fail_project(
@@ -607,7 +614,7 @@ fn source_issues(
         }
     }
     Ok(
-        match driver.analyze_partial(d, 1, found, 0) {
+        match driver.analyze_partial(d, 1, found, 0, Reached(1)) {
             Ok(analysis) => {
                 // A parse refusal may leave a call without typing facts. Report the
                 // diagnostics recovered from it without admitting an unchecked file.
@@ -661,7 +668,7 @@ fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
 /// The body dump of the first `shown` modules, with the built-ins read from the language source;
 /// a construct the body pass does not type yet is named alone.
 fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
-    let analysis = match driver.analyze(d, shown, source, shown) {
+    let analysis = match driver.analyze(d, shown, source, shown, Reached(shown)) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return [why]
         Err(NotYet(what)) => return ["not-yet {what}"]
@@ -772,7 +779,7 @@ fn image_of(
     table: wirm.Instructions,
     root: String?,
 ) -> Imaged {
-    let analysis = match driver.analyze(d, shown, source, 0) {
+    let analysis = match driver.analyze(d, shown, source, 0, Every) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return Refused(why)
         Err(NotYet(what)) => return Pending(what)

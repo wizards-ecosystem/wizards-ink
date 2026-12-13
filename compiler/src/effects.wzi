@@ -108,11 +108,22 @@ pub fn check(
     Checked(analysis, held: p.held, diagnostics)
 }
 
-/// The first construct the analysis cannot account for in a definition `module` declares: a
-/// written function or a test.
-pub fn pending_in(found: World, analysis: Analysis, module: Int) -> String? {
+/// The first construct the analysis cannot account for in a definition `module` declares and
+/// its check typed: a written function or a test.
+pub fn pending_in(
+    found: World,
+    analysis: Analysis,
+    module: Int,
+    typed_bodies: List<Body>,
+) -> String? {
+    var typed_functions = Set<Int>()
+    for body in typed_bodies {
+        if let OfFunction(id) = body.owner {
+            typed_functions.add(id)
+        }
+    }
     for at in 0..found.fns.len() {
-        if found.fns[at].module == module && found.fns[at].body.is_some() {
+        if found.fns[at].module == module && typed_functions.contains(at) {
             if let Some(what) = analysis.functions[at].pending {
                 return Some(what)
             }

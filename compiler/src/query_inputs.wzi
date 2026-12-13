@@ -1,4 +1,5 @@
 import std.fs
+import bodies.Demand
 import diagnostics
 import driver
 import dump
@@ -461,7 +462,13 @@ fn checked(
     package: loader.Package?,
 ) -> Result<Snapshot, String> {
     let declaration = driver.declared_units(modules, program, language)
-    let analysis = match driver.analyze_partial(declaration, count, language, 0) {
+    let analysis = match driver.analyze_partial(
+        declaration,
+        count,
+        language,
+        0,
+        Reached(count),
+    ) {
         Ok(analysis) => analysis
         Err(Unlowered.Broken(why)) => return Err(why)
         Err(Unlowered.NotYet(what)) => return Err("not-yet {what}")

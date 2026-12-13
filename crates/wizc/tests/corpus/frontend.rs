@@ -536,10 +536,8 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    assert!(
-        stderr.contains("std/json.wzi: error[unknown-method]"),
-        "{stderr}"
-    );
+    // The toolchain checks standard-library bodies when it is built; a project check reports none.
+    assert!(!stderr.contains("std/json.wzi"), "{stderr}");
     assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 

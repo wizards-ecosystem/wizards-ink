@@ -39,6 +39,7 @@ import view.Reference
 import view.Syntax
 import wirm
 import world
+import world.Closer
 import world.DefKind
 import world.Passing
 import world.World
@@ -296,8 +297,17 @@ struct Pending {
     witnesses: List<world.Witness>
 }
 
-/// Every body typed against the declared world, with dump text for the first `dump_count` modules.
-/// Constants are checked first in dependency order.
+/// Which bodies a request types: every one, or every body of the first units and the functions
+/// those bodies reach, which a caller's inference reads.
+pub enum Demand {
+    Every
+    Reached(Int)
+}
+
+/// The bodies `demand` asks for typed against the declared world, with dump text for the first
+/// `dump_count` modules. Constants are checked first in dependency order. A reached function is
+/// typed on demand, as a query of a demand-driven build is (Mokhov, Mitchell and Peyton Jones,
+/// "Build Systems a la Carte", 2018).
 pub fn check_program(
     found: World,
     owned: Owned,
@@ -305,6 +315,7 @@ pub fn check_program(
     dump_count: Int,
     solved: traits.Solved,
     order: List<Int>,
+    demand: Demand,
 ) -> Program {
     let catalog = catalog(found)
     let known = entail.known(found, solved)
@@ -359,12 +370,134 @@ pub fn check_program(
     if let Some(left) = entered {
         written[left] = kept(c)
     }
-    var checked = List<Checked>()
-    for index in 0..units.len() {
-        resume(&c, units[index], hosts + index, written[index])
-        checked.push(check_module(&c, units[index], declared))
+    let whole = match demand {
+        Every => units.len()
+        Reached(count) => count
     }
-    Program(world: c.world, modules: checked, nonescaping: c.nonescaping)
+    let demanding = whole < units.len()
+    var seen = Set<Int>()
+    var due = List<Int>()
+    if demanding {
+        for def in c.world.defs {
+            if let Some(Closer.ClosedBy(id)) = def.close {
+                demand_function(c.world, id, &seen, &due)
+            }
+        }
+        for kept_in in written {
+            for body in kept_in.bodies {
+                reached(c.world, body, &seen, &due)
+            }
+        }
+    }
+    for index in 0..whole {
+        resume(&c, units[index], hosts + index, written[index])
+        for definition in definitions(c, units[index], declared) {
+            match definition {
+                FunctionAt(node, id) => function(&c, node, id)
+                TestAt(node, id) => test_body(&c, node, id)
+            }
+        }
+        if demanding {
+            for body in c.bodies {
+                reached(c.world, body, &seen, &due)
+            }
+        }
+        written[index] = kept(c)
+    }
+    while due.len() > 0 {
+        let round = due
+        let asked = round.to_set()
+        let entered_modules = round.map(fn(id) { c.world.fns[id].module }).to_set()
+        due = []
+        for index in whole..units.len() {
+            let module = hosts + index
+            if !entered_modules.contains(module) {
+                continue
+            }
+            resume(&c, units[index], module, written[index])
+            let before = c.bodies.len()
+            for definition in definitions(c, units[index], declared) {
+                if let FunctionAt(node, id) = definition {
+                    if asked.contains(id) {
+                        function(&c, node, id)
+                    }
+                }
+            }
+            for body in c.bodies[before..c.bodies.len()] {
+                reached(c.world, body, &seen, &due)
+            }
+            written[index] = kept(c)
+        }
+    }
+    Program(world: c.world, modules: written.map(finished), nonescaping: c.nonescaping)
+}
+
+/// A body a module writes: a function's item or a test's, with its id.
+enum Definition {
+    FunctionAt(NodeId, Int)
+    TestAt(NodeId, Int)
+}
+
+/// The bodies of the unit `c` has entered, in item order, then its generated functions.
+fn definitions(c: Checker, unit: Unit, declared: Definitions) -> List<Definition> {
+    var found = List<Definition>()
+    let items = unit.outline.items
+    for index in 0..items.nodes.len() {
+        let node = items.nodes[index]
+        match items.kinds[index] {
+            FnDecl | MemberDecl => {
+                let body = view.child(c.s, node, Block) ?? continue
+                if let Some(id) = declared.functions[(c.module, body.index)] {
+                    found.push(FunctionAt(node, id))
+                }
+            }
+            TestDecl => {
+                if let Some(id) = declared.tests[(c.module, node.index)] {
+                    found.push(TestAt(node, id))
+                }
+            }
+            _ => {}
+        }
+    }
+    var generated_items = unit.codec_items
+    generated_items.extend(unit.generated_functions)
+    for node in generated_items {
+        let body = view.child(c.s, node, Block) ?? continue
+        if let Some(id) = declared.functions[(c.module, body.index)] {
+            found.push(FunctionAt(node, id))
+        }
+    }
+    found
+}
+
+/// Queues each written function a typed body names, calls or takes a conformance's
+/// implementation from, once.
+fn reached(found: World, body: typed.Body, seen: inout Set<Int>, due: inout List<Int>) {
+    for row in 0..body.names.len() {
+        if let Some(Resolution.FunctionRef(id)) = body.names[row] {
+            demand_function(found, id, &seen, &due)
+        }
+        let call = body.calls[row] ?? continue
+        if let Callee.CallsFunction(id) = call.callee {
+            demand_function(found, id, &seen, &due)
+        }
+        for proof in call.evidence {
+            if let typed.Evidence.ByConformance(id) = proof {
+                for implementation in found.conformances[id].implementations {
+                    if let Some(made) = implementation {
+                        demand_function(found, made, &seen, &due)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn demand_function(found: World, id: Int, seen: inout Set<Int>, due: inout List<Int>) {
+    if found.fns[id].body.is_some() && !seen.contains(id) {
+        seen.add(id)
+        due.push(id)
+    }
 }
 
 fn checker(
@@ -516,45 +649,23 @@ fn dumping(c: Checker) -> Bool {
         && !(c.current.map(fn(body) { view.generated(c.s, body.root) }) ?? false)
 }
 
-/// Every body of the module `c` has entered.
-fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked {
-    let items = unit.outline.items
-    for index in 0..items.nodes.len() {
-        let node = items.nodes[index]
-        match items.kinds[index] {
-            FnDecl | MemberDecl => {
-                let body = view.child(c.s, node, Block) ?? continue
-                if let Some(id) = declared.functions[(c.module, body.index)] {
-                    function(&c, node, id)
-                }
-            }
-            TestDecl => {
-                if let Some(id) = declared.tests[(c.module, node.index)] {
-                    test_body(&c, node, id)
-                }
-            }
-            _ => {}
-        }
-    }
-    var generated_items = unit.codec_items
-    generated_items.extend(unit.generated_functions)
-    for node in generated_items {
-        let body = view.child(c.s, node, Block) ?? continue
-        if let Some(id) = declared.functions[(c.module, body.index)] {
-            function(&c, node, id)
-        }
-    }
-    c.lines.sort()
+/// A module's typed bodies, its dump lines sorted once each.
+fn finished(from: Written) -> Checked {
     var lines = List<String>()
     var last = ""
-    for (start, end, kind, shown) in c.lines {
+    for (start, end, kind, shown) in from.lines.sorted() {
         let line = "{kind} {start} {end} {shown}"
         if line != last {
             lines.push(line)
         }
         last = line
     }
-    Checked(lines, diagnostics: c.diagnostics, not_yet: c.not_yet, bodies: c.bodies)
+    Checked(
+        lines,
+        diagnostics: from.diagnostics,
+        not_yet: from.not_yet,
+        bodies: from.bodies,
+    )
 }
 
 fn catalog(found: World) -> Catalog {
