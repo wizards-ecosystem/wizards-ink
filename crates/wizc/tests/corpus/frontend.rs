@@ -1008,8 +1008,7 @@ plugins = []
     rooted[2] = "/app";
     let mut driver = frontend_driver(&rooted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
-    assert_eq!(driver.stdout, b"/app: ok
-");
+    assert_eq!(driver.stdout, b"/app: ok\n");
     formatted[2] = "/app";
     let mut driver = frontend_driver(&formatted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
