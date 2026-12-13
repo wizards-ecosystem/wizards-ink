@@ -463,7 +463,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 let truncated = float.trunc();
                 let converted = if target == Some(Width::U128) {
                     (truncated >= 0.0 && truncated < 2f64.powi(128))
-                        .then(|| Value::Fixed(Width::U128, truncated as u128 as i128))
+                        .then_some(Value::Fixed(Width::U128, truncated as u128 as i128))
                 } else {
                     (truncated >= lowest(target) as f64
                         && truncated < highest(target) as f64 + 1.0

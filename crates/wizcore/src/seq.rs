@@ -128,22 +128,24 @@ impl<T: Clone> Seq<T> {
     }
 
     fn rotate_left(self) -> Self {
-        let Some((a, x, right)) = self.expose() else {
+        let Some((low, first, right)) = self.expose() else {
             return Self::new();
         };
         match right.expose() {
-            Some((b, y, c)) => Self::node(Self::node(a, x, b), y, c),
-            None => Self::node(a, x, Self::new()),
+            Some((middle, second, high)) => {
+                Self::node(Self::node(low, first, middle), second, high)
+            }
+            None => Self::node(low, first, Self::new()),
         }
     }
 
     fn rotate_right(self) -> Self {
-        let Some((left, y, c)) = self.expose() else {
+        let Some((left, second, high)) = self.expose() else {
             return Self::new();
         };
         match left.expose() {
-            Some((a, x, b)) => Self::node(a, x, Self::node(b, y, c)),
-            None => Self::node(Self::new(), y, c),
+            Some((low, first, middle)) => Self::node(low, first, Self::node(middle, second, high)),
+            None => Self::node(Self::new(), second, high),
         }
     }
 
@@ -228,6 +230,7 @@ impl<T: Clone> Seq<T> {
         })
     }
 
+    #[must_use]
     pub fn append(self, other: Self) -> Self {
         match self.split_last() {
             None => other,
@@ -290,12 +293,14 @@ impl<T: Clone> Seq<T> {
     }
 
     /// The items from `from` up to `to`, which must not pass the end.
+    #[must_use]
     pub fn slice(&self, from: usize, to: usize) -> Self {
         let (head, _) = self.clone().split_at(to);
         head.split_at(from).1
     }
 
     /// The items from `from` up to `to` replaced by `with`, and what they were.
+    #[must_use]
     pub fn splice(&mut self, from: usize, to: usize, with: Self) -> Self {
         let (head, tail) = std::mem::take(self).split_at(to);
         let (head, removed) = head.split_at(from);
@@ -323,16 +328,14 @@ impl<T: Clone> Seq<T> {
 impl<T: Holds> Seq<T> {
     /// Whether an item holds what `Holds` looks for.
     pub fn holds(&self) -> bool {
-        self.0
-            .as_deref()
-            .is_some_and(|node| match node.holds.get() {
-                Some(holds) => holds,
-                None => {
-                    let holds = node.left.holds() || node.item.holds() || node.right.holds();
-                    node.holds.set(Some(holds));
-                    holds
-                }
-            })
+        self.0.as_deref().is_some_and(|node| {
+            if let Some(holds) = node.holds.get() {
+                return holds;
+            }
+            let holds = node.left.holds() || node.item.holds() || node.right.holds();
+            node.holds.set(Some(holds));
+            holds
+        })
     }
 
     /// The items that hold what `Holds` looks for, in order.

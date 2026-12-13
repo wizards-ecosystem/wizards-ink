@@ -523,8 +523,11 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
     }
 }
 
-/// An arena's tag and its slots, each mark with a live slot's payload, when the value reads as one.
-fn slots(domains: Domains, arena: &Datum) -> Option<(i128, Vec<(i64, Option<&Value>)>)> {
+/// An arena's tag, and per slot its mark with a live slot's payload.
+type Slots<'value> = (i128, Vec<(i64, Option<&'value Value>)>);
+
+/// An arena's tag and slots, when the value reads as one.
+fn slots(domains: Domains, arena: &Datum) -> Option<Slots<'_>> {
     if arena.data != domains.arena {
         return None;
     }
