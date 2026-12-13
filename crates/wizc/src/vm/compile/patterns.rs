@@ -667,7 +667,7 @@ impl<'checked> Compiler<'checked> {
             let kind = &self.ast(module).pat(node).kind;
             if matches!(kind, ast::PatKind::Wildcard(_)) {
                 let class = self.wildcard_class(node);
-                self.reserve(&mut positions[start], class);
+                self.reserve_position(&mut positions[start], class);
             }
             let same_start = matches!(kind, ast::PatKind::Or(_));
             let mut next = start;
@@ -680,7 +680,7 @@ impl<'checked> Compiler<'checked> {
                         }
                     }
                     Part::Left(field, ty, class) => {
-                        self.reserve(&mut positions[next], class);
+                        self.reserve_position(&mut positions[next], class);
                         left.entry(node).or_insert_with(Vec::new).push(Left {
                             field,
                             position: next,
@@ -699,7 +699,7 @@ impl<'checked> Compiler<'checked> {
         })
     }
 
-    fn reserve(&mut self, position: &mut DiscardPosition, class: OwnershipClass) {
+    fn reserve_position(&mut self, position: &mut DiscardPosition, class: OwnershipClass) {
         let slot = if class == OwnershipClass::Resource {
             &mut position.resource
         } else {
