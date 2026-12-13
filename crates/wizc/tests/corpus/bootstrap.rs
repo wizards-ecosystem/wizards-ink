@@ -336,19 +336,25 @@ fn the_compiler_reproduces_its_image_and_executable() {
             .find(|case| case.label == label)
             .unwrap_or_else(|| panic!("missing image case: {label}"))
     });
-    for case in pinned.chain([&hole]) {
-        let label = &case.label;
-        eprintln!("comparing {label}");
-        let bytes = probe(&repo().join(label), &["internal", "image", &case.file], 0);
+    let tally = Mutex::new(OracleTally::new());
+    for case in pinned {
+        let failures = compilers.case(case, &tally);
+        assert!(failures.is_empty(), "{}: {}", case.label, failures.join("\n"));
+    }
+    let image = |case: &Case| {
+        let bytes = probe(&repo().join(&case.label), &["internal", "image", &case.file], 0);
         let built = built_of(case, None).expect("stage 0 checks the probe");
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
         let program =
             vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
-        let (_, failures) = compare_image(case, &built, &program);
-        assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-        if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
-            continue;
-        }
+        (built, program)
+    };
+    let (built, program) = image(&hole);
+    let (_, failures) = compare_image(&hole, &built, &program);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for label in [INDEX_IMAGE, COMPOUND_IMAGE] {
+        let case = cases.iter().find(|case| case.label == label).unwrap();
+        let (built, program) = image(case);
         let executable = link_program(&toolchain, &built.launch, &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
         compare_executable(
@@ -736,19 +742,7 @@ fn retained_generations_compare_corpus() {
         &chosen,
         1,
         |case| case.label != "compiler",
-        |case| {
-            eprintln!("comparing {}", case.label);
-            if let Some(root) = &case.project {
-                let disk = materialized(root).expect("a host that supports project fixtures");
-                let failures = generations.project(case, &disk, &tally);
-                if disk != *root {
-                    fs::remove_dir_all(disk).unwrap();
-                }
-                failures
-            } else {
-                generations.single_file(case, &tally)
-            }
-        },
+        |case| generations.case(case, &tally),
     );
     // Give the largest compilation the machine to itself.
     failures.extend(on_workers_where(
@@ -775,6 +769,19 @@ fn retained_generations_compare_corpus() {
 }
 
 impl Generations<'_> {
+    fn case(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
+        eprintln!("comparing {}", case.label);
+        let Some(root) = &case.project else {
+            return self.single_file(case, tally);
+        };
+        let disk = materialized(root).expect("a host that supports project fixtures");
+        let failures = self.project(case, &disk, tally);
+        if disk != *root {
+            fs::remove_dir_all(disk).unwrap();
+        }
+        failures
+    }
+
     fn compiler(
         &self,
         case: &Case,
