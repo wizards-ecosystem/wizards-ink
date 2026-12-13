@@ -8,8 +8,7 @@ use wizir::code::{
     CleanupDrop, Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Proj, Reg,
     Root,
 };
-use wizir::ids::{EnumId, StructId};
-use wizir::ids::PatId;
+use wizir::ids::{EnumId, PatId, StructId};
 use wizir::numeric::Exact;
 
 use super::{At, Compiler, moved_or_copied};
@@ -597,7 +596,12 @@ impl<'checked> Compiler<'checked> {
             self.pat_ty(pat),
         ) {
             (Some(PatRes::Struct { id, .. }), Some(Ty::Struct(_, args))) => (
-                world.struct_info(*id).fields.iter().map(|(_, ty)| ty).collect(),
+                world
+                    .struct_info(*id)
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| ty)
+                    .collect(),
                 args,
             ),
             (
@@ -616,7 +620,10 @@ impl<'checked> Compiler<'checked> {
             ),
             _ => unreachable!("a checked struct or variant pattern has its nominal type"),
         };
-        declared.into_iter().map(|ty| ty.instantiate(args)).collect()
+        declared
+            .into_iter()
+            .map(|ty| ty.instantiate(args))
+            .collect()
     }
 
     /// Positions for what a pattern abandons, in structural order. Alternatives share them, and
