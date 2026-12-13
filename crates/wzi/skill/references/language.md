@@ -15,13 +15,13 @@ Sections, by the line of this file each starts on:
 - 759: Interfaces and generics
 - 817: Effects and `uses`
 - 856: Capabilities and `main(caps: Caps)`
-- 956: Resources and cleanup
-- 1031: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1197: Tests
-- 1238: Modules and packages
-- 1299: The standard library
-- 1366: The command line
-- 1382: Habits from other languages
+- 958: Resources and cleanup
+- 1033: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1199: Tests
+- 1240: Modules and packages
+- 1301: The standard library
+- 1368: The command line
+- 1384: Habits from other languages
 
 # Writing Wizzy
 
@@ -867,9 +867,11 @@ to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside 
 describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
 (a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
 refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an
-open `File`, so what a program checks is what it reads. `dir.replace(name, bytes)` writes a whole
-file in one step: a reader sees the old file or the new one, never part of either.
-`mkdir` makes exactly one directory and is refused when the name is taken.
+open `File`, so what a program checks is what it reads; its `read_only` says whether its permissions
+refuse a write. `dir.replace(name, bytes, seen)` writes a whole file in one step, so a reader sees the
+old file or the new one, and only while the name still holds what `seen` (an `lstat`, or `None` for
+nothing) describes, else `fs.Error.Changed`; `fs.Error.Unsynced` means it was written but not
+confirmed durable. `mkdir` makes exactly one directory and is refused when the name is taken.
 `remove_dir` removes an empty directory. `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
 and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as

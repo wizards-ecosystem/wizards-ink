@@ -23,10 +23,18 @@ struct Claim {
     contents: Bytes?
 }
 
-/// Replaces every edited file or none: each is checked against what was read, replaced in
-/// one step, and on any failure the files already replaced get their originals back.
+/// Where an edit's file is, and what its name held when its contents were checked.
+struct Place {
+    dir: fs.Dir
+    name: String
+    seen: fs.Metadata
+}
+
+/// Replaces every edited file or none. Each file is checked against what was read before
+/// any is replaced, each is replaced only while its name holds what was checked, and on
+/// any failure the files already replaced get their originals back.
 pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
-    var places = List<(fs.Dir, String)>()
+    var places = List<Place>()
     for index in 0..edits.len() {
         let path = edits[index].path
         let earlier = edits[0..index]
@@ -47,31 +55,52 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
                     ),
                 )
         }
-        if let Err(why) = claimed(dir, name, edits[index]) {
-            return Err(unclaimed(edits[index].path, why, []))
+        match claimed(dir, name, edits[index]) {
+            Ok(seen) => places.push(Place(dir, name, seen))
+            Err(why) => return Err(unclaimed(path, why, []))
         }
-        places.push((dir, name))
     }
     var done = List<Int>()
+    var unsynced = List<String>()
     for index in 0..edits.len() {
-        let (dir, name) = places[index]
+        let place = places[index]
         let edit = edits[index]
-        let installed = match claimed(dir, name, edit) {
-            Ok(()) => reasoned(fs.replace(dir, name, edit.source.encode_utf8()))
-            Err(why) =>
-                return Err(unclaimed(edit.path, why, restore(places, edits, done)))
+        let bytes = edit.source.encode_utf8()
+        let why = match fs.replace(place.dir, place.name, bytes, Some(place.seen)) {
+            Ok(()) => {
+                done.push(index)
+                continue
+            }
+            Err(fs.Error.Unsynced(why)) => {
+                done.push(index)
+                unsynced.push(why)
+                continue
+            }
+            Err(fs.Error.Changed(_)) =>
+                Unclaimed.Refused(
+                    "stale-source",
+                    "changed while edits were being prepared",
+                )
+            Err(error) => Unclaimed.Failed(manifest.reason(error))
         }
-        done.push(index)
-        if let Err(reason) = installed {
-            let rollback = restore(places, edits, done)
-            return Err(unclaimed(edit.path, Unclaimed.Failed(reason), rollback))
-        }
+        return Err(unclaimed(edit.path, why, restore(places, edits, done)))
+    }
+    if unsynced.len() > 0 {
+        return Err(
+            LoadError(
+                code: "cannot-clean-transaction",
+                path: edits[0].path,
+                message: "edits were committed, but {unsynced.join("; ")}",
+            ),
+        )
     }
     Ok(())
 }
 
-/// Whether the file still is a regular file holding what the edit read.
-fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<(), Unclaimed> uses fs.read {
+/// What the name holds while it is still a writable regular file with what the edit read.
+fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<fs.Metadata, Unclaimed>
+    uses fs.read
+{
     let found = match fs.lstat(dir, name) {
         Ok(found) => found
         Err(error) => return Err(Unclaimed.Failed(manifest.reason(error)))
@@ -82,8 +111,11 @@ fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<(), Unclaimed> uses 
     if found.kind != fs.Kind.File {
         return Err(Unclaimed.Refused("source-not-regular", "is not a regular file"))
     }
+    if found.read_only {
+        return Err(Unclaimed.Refused("source-read-only", "is read-only"))
+    }
     match fs.read_bytes(dir, name) {
-        Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
+        Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(found)
         Ok(_) =>
             Err(
                 Unclaimed.Refused(
@@ -120,24 +152,20 @@ fn commit_failure(path: String, why: String) -> LoadError {
     )
 }
 
-/// Puts back the original of every file in `done` holding the bytes this commit wrote,
-/// newest first, one whose replace failed after renaming included; answers what it could
-/// not restore.
-fn restore(
-    places: List<(fs.Dir, String)>,
-    edits: List<Edit>,
-    done: List<Int>,
-) -> List<String>
+/// Puts back the original of every file in `done`, newest first, while it still holds the
+/// bytes this commit wrote; answers what it could not restore.
+fn restore(places: List<Place>, edits: List<Edit>, done: List<Int>) -> List<String>
     uses fs
 {
     var failures = List<String>()
     for index in done.reversed() {
-        let (dir, name) = places[index]
+        let place = places[index]
         let edit = edits[index]
-        let restored = match fs.read_bytes(dir, name) {
-            Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
+        let original = edit.original.encode_utf8()
+        let restored = match fs.read_bytes(place.dir, place.name) {
+            Ok(bytes) if bytes == original => Ok(())
             Ok(bytes) if bytes == edit.source.encode_utf8() =>
-                reasoned(fs.replace(dir, name, edit.original.encode_utf8()))
+                put_back(place, original)
             Ok(_) => Err("installed file {edit.path} does not hold the bytes written")
             Err(error) => Err(manifest.reason(error))
         }
@@ -148,8 +176,17 @@ fn restore(
     failures
 }
 
+fn put_back(place: Place, original: Bytes) -> Result<(), String> uses fs {
+    let now = try reasoned(fs.lstat(place.dir, place.name))
+    match fs.replace(place.dir, place.name, original, Some(now)) {
+        Ok(()) | Err(fs.Error.Unsynced(_)) => Ok(())
+        Err(fs.Error.Changed(_)) => Err("it changed after this commit wrote it")
+        Err(error) => Err(manifest.reason(error))
+    }
+}
+
 /// Makes the directory `root` holding exactly `files`, each a path below it and its text,
-/// or leaves nothing behind.
+/// or leaves nothing it made behind.
 pub fn scaffold(
     caps: Caps,
     root: String,
@@ -161,18 +198,22 @@ pub fn scaffold(
         Ok(here) => here
         Err(error) => return Err(scaffold_failure(root, manifest.reason(error), []))
     }
-    if fs.lstat(here, root).is_ok() {
-        return Err("`{root}` already exists")
-    }
-    if let Err(error) = fs.mkdir(here, root) {
-        return Err(scaffold_failure(root, manifest.reason(error), []))
+    var unsynced = List<String>()
+    match fs.mkdir(here, root) {
+        Ok(()) => {}
+        Err(fs.Error.Unsynced(why)) => unsynced.push(why)
+        Err(_) if fs.lstat(here, root).is_ok() => return Err("`{root}` already exists")
+        Err(error) => return Err(scaffold_failure(root, manifest.reason(error), []))
     }
     var claims = List<Claim>()
     if let Err(reason) = claim(here, &claims, root, None) {
         return Err(scaffold_failure(root, reason, ["{root} unverified"]))
     }
-    if let Err(reason) = populate(here, &claims, root, files) {
+    if let Err(reason) = populate(here, &claims, &unsynced, root, files) {
         return Err(scaffold_failure(root, reason, abandon(here, claims)))
+    }
+    if unsynced.len() > 0 {
+        return Err("created {root}, but {unsynced.join("; ")}")
     }
     Ok(())
 }
@@ -180,6 +221,7 @@ pub fn scaffold(
 fn populate(
     here: fs.Dir,
     claims: inout List<Claim>,
+    unsynced: inout List<String>,
     root: String,
     files: List<(String, String)>,
 ) -> Result<(), String>
@@ -191,21 +233,41 @@ fn populate(
         for part in parts[0..parts.len() - 1] {
             at = "{at}/{part}"
             if !claims.any(fn(made) { made.path == at }) {
-                try reasoned(fs.mkdir(here, at))
+                match fs.mkdir(here, at) {
+                    Ok(()) => {}
+                    Err(fs.Error.Unsynced(why)) => unsynced.push(why)
+                    Err(error) => return Err(manifest.reason(error))
+                }
                 try claim(here, &claims, at, None)
             }
         }
         let target = "{at}/{parts.last() ?? ""}"
-        if fs.lstat(here, target).is_ok() {
-            return Err("{target} already exists")
-        }
         let bytes = text.encode_utf8()
-        try reasoned(fs.replace(here, target, bytes))
+        try create(here, target, bytes)
         try claim(here, &claims, target, Some(bytes))
     }
     for made in claims {
         try held(here, made)
     }
+    Ok(())
+}
+
+/// Writes `bytes` to a file this call creates, refused if anything holds the name.
+fn create(here: fs.Dir, path: String, bytes: Bytes) -> Result<(), String> uses fs.write {
+    var file = match fs.create_new(here, path) {
+        Ok(file) => file
+        Err(error) => return Err(manifest.reason(error))
+    }
+    var at = 0
+    while at < bytes.len() {
+        let count = try reasoned(fs.write(&file, bytes[at..bytes.len()]))
+        if count <= 0 {
+            return Err("{path} accepted no bytes")
+        }
+        at += count
+    }
+    try reasoned(fs.sync(&file))
+    close(file)
     Ok(())
 }
 

@@ -2,18 +2,26 @@ mkdir made: ok
 mkdir made again: Other
 mkdir over a file: Other
 mkdir outside: Denied
-replace notes: ok
+replace unobserved: Changed
+replace observed: ok
+replace stale: Changed
 notes now: new
+replace after a save: Changed
+notes kept: saved by an editor
 replace fresh: ok
+locked read_only: true
+replace locked: PermissionDenied
 replace a directory: Other
 replace a link: Other
 replace outside: Denied
 remove_dir full: Other
 remove_dir a file: Other
 remove_dir a link: Other
+remove_dir itself: Other
+remove_dir empty name: Other
 remove_dir made: Other
 remove_dir emptied: ok
 made exists: false
 remove_dir missing: NotFound
 remove_dir outside: Denied
-kept: kept
+kept: kept fixed

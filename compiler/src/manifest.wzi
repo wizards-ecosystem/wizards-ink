@@ -35,6 +35,8 @@ pub fn reason(error: fs.Error) -> String {
         fs.Error.PermissionDenied(_) | fs.Error.Denied(_) => "permission denied"
         fs.Error.Unsupported(_) => "unsupported operation"
         fs.Error.Other(_) => "I/O error"
+        fs.Error.Changed(_) => "changed since it was observed"
+        fs.Error.Unsynced(_) => "written, but not confirmed durable"
     }
 }
 

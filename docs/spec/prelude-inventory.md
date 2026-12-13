@@ -702,7 +702,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `remove_dir_all` | `fn remove_dir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `remove_file` | `fn remove_file(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
-| `std.fs` | `replace` | `fn replace(Dir, String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `replace` | `fn replace(Dir, String, Bytes, Option<Metadata>) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `stat` | `fn stat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `stat` | `fn stat(read File) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `sync` | `fn sync(inout File) -> Result<(), Error>` | primitive | fs.write | state, nonportable |

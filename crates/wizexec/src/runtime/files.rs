@@ -212,11 +212,13 @@ pub enum FsRequest {
         path: HostPath,
         what: Removal,
     },
-    /// A reader sees the old file or the new one, never a part of either.
+    /// A reader sees the old file or the new one, never a part of either. The name must still
+    /// hold what `expected` describes, or nothing when it is `None`, just before the rename.
     Replace {
         dir: Handle,
         path: HostPath,
         bytes: Vec<u8>,
+        expected: Option<Metadata>,
     },
     Rename {
         dir: Handle,
@@ -266,7 +268,9 @@ impl FsRequest {
             Self::Remove { dir, path, what } => {
                 format!("fs.remove:#{dir}:{path:?}:{}", what.name())
             }
-            Self::Replace { dir, path, bytes } => {
+            Self::Replace {
+                dir, path, bytes, ..
+            } => {
                 format!("fs.replace:#{dir}:{path:?}:{} bytes", bytes.len())
             }
             Self::Rename { dir, from, to } => format!("fs.rename:#{dir}:{from:?}:{to:?}"),
@@ -278,6 +282,8 @@ impl FsRequest {
 
 /// What an entry is in itself, its last name never followed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum Kind {
     File,
     Dir,
@@ -291,6 +297,17 @@ impl Kind {
         self as u32
     }
 
+    /// The kind whose place in `fs.Kind` is `variant`.
+    pub fn of_variant(variant: u32) -> Self {
+        match variant {
+            0 => Self::File,
+            1 => Self::Dir,
+            2 => Self::Link,
+            3 => Self::Other,
+            _ => unreachable!("fs.Kind has four variants"),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::File => "file",
@@ -302,11 +319,14 @@ impl Kind {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Metadata {
     pub kind: Kind,
     pub size: u64,
     pub modified_ms: i64,
     pub identity: String,
+    pub read_only: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -325,6 +345,10 @@ pub enum FsFailure {
     Io(io::Error),
     Escape(String),
     Unsupported(&'static str),
+    /// A precondition the caller stated no longer held; nothing was changed.
+    Changed(String),
+    /// The change is made, but the host did not confirm it durable.
+    Unsynced(String),
 }
 
 impl From<io::Error> for FsFailure {
@@ -347,16 +371,19 @@ pub fn render(outcome: &FsOutcome) -> String {
         Ok(FsReply::Count(count)) => format!("Ok({count})"),
         Ok(FsReply::Flag(flag)) => format!("Ok({flag})"),
         Ok(FsReply::Metadata(found)) => format!(
-            "Ok({}:{}:{}:{})",
+            "Ok({}:{}:{}:{}{})",
             found.kind.name(),
             found.size,
             found.modified_ms,
-            found.identity
+            found.identity,
+            if found.read_only { ":read-only" } else { "" }
         ),
         Ok(FsReply::Done) => "Ok".to_string(),
         Err(FsFailure::Io(error)) => format!("Err({:?})", error.kind()),
         Err(FsFailure::Escape(message)) => format!("Err(Escape: {message})"),
         Err(FsFailure::Unsupported(what)) => format!("Err(Unsupported: {what})"),
+        Err(FsFailure::Changed(message)) => format!("Err(Changed: {message})"),
+        Err(FsFailure::Unsynced(message)) => format!("Err(Unsynced: {message})"),
     }
 }
 
@@ -436,6 +463,7 @@ fn failure_error(failure: FsFailure) -> io::Error {
         FsFailure::Io(error) => error,
         FsFailure::Escape(message) => io::Error::new(io::ErrorKind::PermissionDenied, message),
         FsFailure::Unsupported(what) => io::Error::new(io::ErrorKind::Unsupported, what),
+        FsFailure::Changed(message) | FsFailure::Unsynced(message) => io::Error::other(message),
     }
 }
 

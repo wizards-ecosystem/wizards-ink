@@ -154,7 +154,7 @@ impl HostFiles {
                     dir.create_dir_all(path)?;
                 } else {
                     dir.create_dir(path)?;
-                    sync_parent(dir, path)?;
+                    sync_parent(dir, path).map_err(|error| unsynced(path, &error))?;
                 }
                 Ok(FsReply::Done)
             }
@@ -168,8 +168,13 @@ impl HostFiles {
                 }
                 Ok(FsReply::Done)
             }
-            FsRequest::Replace { dir, path, bytes } => {
-                replace(self.dir(*dir)?, path.to_path()?, bytes)?;
+            FsRequest::Replace {
+                dir,
+                path,
+                bytes,
+                expected,
+            } => {
+                replace(self.dir(*dir)?, path.to_path()?, bytes, expected.as_ref())?;
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
@@ -254,46 +259,55 @@ impl HostFiles {
     }
 }
 
-/// The bytes are written and synced under a fresh sibling name, which then takes the target's
-/// name in one rename; an existing file's permissions carry over, and a read-only one is refused.
-fn replace(dir: &Dir, path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// The bytes are written and synced under a fresh sibling name, which takes the target's name
+/// in one rename once the name is seen to still hold what `expected` describes. An existing
+/// file's permissions carry over, and the sibling is private to its owner until they do.
+fn replace(
+    dir: &Dir,
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&Metadata>,
+) -> Result<(), FsFailure> {
     static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let Some(name) = path.file_name() else {
-        return Err(io::Error::new(
+    if path.file_name().is_none() {
+        return Err(FsFailure::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} names no file", path.display()),
-        ));
-    };
-    let permissions = match dir.symlink_metadata(path) {
-        Ok(found) if found.is_file() && found.permissions().readonly() => {
-            return Err(io::Error::new(
+        )));
+    }
+    let found = observe(dir, path)?;
+    let permissions = match &found {
+        Some(found) if found.kind == Kind::File && found.read_only => {
+            return Err(FsFailure::Io(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{} is read-only", path.display()),
-            ));
+            )));
         }
-        Ok(found) if found.is_file() => Some(found.permissions()),
-        Ok(_) => {
-            return Err(io::Error::new(
+        Some(found) if found.kind == Kind::File => Some(dir.symlink_metadata(path)?.permissions()),
+        Some(_) => {
+            return Err(FsFailure::Io(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("{} is not a regular file", path.display()),
-            ));
+            )));
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+        None => None,
     };
+    if found.as_ref() != expected {
+        return Err(changed(path));
+    }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() {
+        cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
     let (staged, mut file) = loop {
         let count = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let staged = path.with_file_name(format!(
-            ".{}.wzi-{}-{count}",
-            name.to_string_lossy(),
-            std::process::id()
-        ));
+        let staged = path.with_file_name(format!(".wzi-{}-{count}", std::process::id()));
         match dir.open_with(&staged, &options) {
             Ok(file) => break (staged, file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         }
     };
     let written = file
@@ -304,15 +318,54 @@ fn replace(dir: &Dir, path: &Path, bytes: &[u8]) -> io::Result<()> {
         })
         .and_then(|()| file.sync_all());
     drop(file);
-    match written.and_then(|()| dir.rename(&staged, dir, path)) {
-        Ok(()) => sync_parent(dir, path),
-        Err(error) => match dir.remove_file(&staged) {
-            Ok(()) => Err(error),
-            Err(cleanup) => Err(io::Error::new(
-                error.kind(),
-                format!("{error}; {} remains: {cleanup}", staged.display()),
-            )),
-        },
+    let installed = written.map_err(FsFailure::from).and_then(|()| {
+        if observe(dir, path)?.as_ref() == expected {
+            Ok(dir.rename(&staged, dir, path)?)
+        } else {
+            Err(changed(path))
+        }
+    });
+    if let Err(failure) = installed {
+        return Err(match dir.remove_file(&staged) {
+            Ok(()) => failure,
+            Err(cleanup) => noted(failure, &format!("{} remains: {cleanup}", staged.display())),
+        });
+    }
+    sync_parent(dir, path).map_err(|error| unsynced(path, &error))
+}
+
+/// What the name holds now, its last component never followed; `None` when it holds nothing.
+fn observe(dir: &Dir, path: &Path) -> Result<Option<Metadata>, FsFailure> {
+    match dir.symlink_metadata(path) {
+        Ok(found) => {
+            let identity = identity(dir, path, &found, false)?;
+            Ok(Some(measure(&found, identity)))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn changed(path: &Path) -> FsFailure {
+    FsFailure::Changed(format!("{} changed since it was observed", path.display()))
+}
+
+fn unsynced(path: &Path, error: &io::Error) -> FsFailure {
+    FsFailure::Unsynced(format!(
+        "{} was written, but its directory was not synced: {error}",
+        path.display()
+    ))
+}
+
+fn noted(failure: FsFailure, note: &str) -> FsFailure {
+    match failure {
+        FsFailure::Io(error) => {
+            FsFailure::Io(io::Error::new(error.kind(), format!("{error}; {note}")))
+        }
+        FsFailure::Escape(message) => FsFailure::Escape(format!("{message}; {note}")),
+        FsFailure::Changed(message) => FsFailure::Changed(format!("{message}; {note}")),
+        FsFailure::Unsynced(message) => FsFailure::Unsynced(format!("{message}; {note}")),
+        FsFailure::Unsupported(what) => FsFailure::Unsupported(what),
     }
 }
 
@@ -426,6 +479,7 @@ fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
             .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as i64),
         identity,
+        read_only: found.permissions().readonly(),
     }
 }
 

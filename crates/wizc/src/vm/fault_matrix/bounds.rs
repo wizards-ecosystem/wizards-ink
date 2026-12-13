@@ -5,7 +5,7 @@ use crate::check::Checked;
 use crate::interp::ModuleUnit;
 use wizexec::interp::Panic;
 use wizexec::runtime::ScriptedNetwork;
-use wizexec::runtime::files::{FsRequest, HostPath};
+use wizexec::runtime::files::{FsRequest, HostPath, Metadata};
 use wizexec::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use wizexec::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
 use wizexec::runtime::{
@@ -412,6 +412,7 @@ impl Payload for SimulationWorld {
         self.files.extra(weight)?;
         self.directories.extra(weight)?;
         self.links.extra(weight)?;
+        self.read_only.extra(weight)?;
         self.roots.extra(weight)?;
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
@@ -665,10 +666,18 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             dir,
             path,
             bytes: data,
+            expected,
         } => FsRequest::Replace {
             dir: *dir,
             path: host_path(path)?,
             bytes: bytes(data)?,
+            expected: match expected {
+                Some(found) => Some(Metadata {
+                    identity: text(&found.identity)?,
+                    ..found.clone()
+                }),
+                None => None,
+            },
         },
         FsRequest::Rename { dir, from, to } => FsRequest::Rename {
             dir: *dir,

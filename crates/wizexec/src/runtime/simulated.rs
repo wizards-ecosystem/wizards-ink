@@ -27,6 +27,9 @@ pub(super) struct Handles {
     next: Handle,
     open: BTreeMap<Handle, Open>,
     nodes: BTreeMap<String, u64>,
+    /// The last identity given out; one is never given out twice, as a host's inode is not while
+    /// a name that held it is observed.
+    last_node: u64,
 }
 
 impl Handles {
@@ -287,6 +290,9 @@ impl SimulationDriver {
             FsRequest::Remove { dir, path, what } => {
                 if *what == Removal::Dir {
                     let target = self.entry(*dir, path)?;
+                    if target == self.dir_path(*dir)? {
+                        return Err(failure(io::ErrorKind::InvalidInput, target));
+                    }
                     if self.files.contains_key(&target)
                         || self.links.contains_key(&target)
                         || self.others.contains(&target)
@@ -336,10 +342,31 @@ impl SimulationDriver {
                 self.handles.nodes.remove(&target);
                 Ok(FsReply::Done)
             }
-            FsRequest::Replace { dir, path, bytes } => {
+            FsRequest::Replace {
+                dir,
+                path,
+                bytes,
+                expected,
+            } => {
                 let target = self.entry(*dir, path)?;
-                if self.links.contains_key(&target) || self.others.contains(&target) {
-                    return Err(failure(io::ErrorKind::InvalidInput, target));
+                let found = match self.measure(target.clone()) {
+                    Ok(found) => Some(found),
+                    Err(FsFailure::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(other) => return Err(other),
+                };
+                match &found {
+                    Some(found) if found.kind == Kind::File && found.read_only => {
+                        return Err(failure(io::ErrorKind::PermissionDenied, target));
+                    }
+                    Some(found) if found.kind != Kind::File => {
+                        return Err(failure(io::ErrorKind::InvalidInput, target));
+                    }
+                    _ => {}
+                }
+                if found.as_ref() != expected.as_ref() {
+                    return Err(FsFailure::Changed(format!(
+                        "{target} changed since it was observed"
+                    )));
                 }
                 self.store(target.clone(), bytes)?;
                 self.handles.nodes.remove(&target);
@@ -444,6 +471,10 @@ impl SimulationDriver {
     }
 
     fn describe(&mut self, target: String) -> FsOutcome {
+        self.measure(target).map(FsReply::Metadata)
+    }
+
+    fn measure(&mut self, target: String) -> Result<Metadata, FsFailure> {
         let (kind, size) = if let Some(link) = self.links.get(&target) {
             (Kind::Link, link.len())
         } else if self.others.contains(&target) {
@@ -456,12 +487,13 @@ impl SimulationDriver {
             return Err(failure(io::ErrorKind::NotFound, target));
         };
         let identity = self.node(&target);
-        Ok(FsReply::Metadata(Metadata {
+        Ok(Metadata {
             kind,
             size: size as u64,
             modified_ms: self.now_ms,
             identity: format!("sim:{identity}"),
-        }))
+            read_only: self.read_only.contains(&target),
+        })
     }
 
     fn adopt(&mut self, open: Open) -> Handle {
@@ -498,8 +530,14 @@ impl SimulationDriver {
     }
 
     fn node(&mut self, path: &str) -> u64 {
-        let next = self.handles.nodes.len() as u64 + 1;
-        *self.handles.nodes.entry(path.to_string()).or_insert(next)
+        if let Some(&node) = self.handles.nodes.get(path) {
+            return node;
+        }
+        self.handles.last_node += 1;
+        self.handles
+            .nodes
+            .insert(path.to_string(), self.handles.last_node);
+        self.handles.last_node
     }
 
     fn not_a_directory(&self, path: &str) -> FsFailure {
@@ -617,6 +655,9 @@ impl SimulationDriver {
 
     pub(super) fn store(&mut self, path: String, bytes: &[u8]) -> io::Result<()> {
         self.refuse_non_file(&path)?;
+        if self.read_only.contains(&path) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, path));
+        }
         let parent_missing = path
             .rsplit_once('/')
             .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent));
