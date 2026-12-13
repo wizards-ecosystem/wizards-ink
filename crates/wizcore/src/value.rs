@@ -94,6 +94,8 @@ pub enum Capability {
     Vars(Option<Rc<BTreeSet<String>>>),
     Clock,
     Source,
+    /// `secrets.Source`.
+    Secrets,
 }
 
 #[derive(Debug)]

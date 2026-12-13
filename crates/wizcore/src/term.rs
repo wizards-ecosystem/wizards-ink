@@ -280,10 +280,14 @@ pub enum Prim {
     Panic,
     Exit,
     Args,
+    /// `env.executable()`.
+    Executable,
     /// `env.var(name)`, the ambient read of one variable.
     EnvVar,
     FsRead,
     FsWrite,
+    FsReadBytes,
+    FsWriteBytes,
     FsExists,
     FsList,
     /// `xs[range]` read as a value.
@@ -362,9 +366,11 @@ pub enum Prim {
     BytesNew,
     ReadLine,
     ReadBytes,
+    ReadUntil,
     WriteBytes,
     Flush,
     Monotonic,
+    Now,
     RandomInt,
     /// A capability narrowed from the root.
     Mint(Mint),
@@ -378,6 +384,8 @@ pub enum Prim {
     SecretEqual,
     SecretExpose,
     SecretExposeBytes,
+    /// `secrets.token`, `bytes` or `int`, and whether a `secrets.Source` is its first argument.
+    SecretDraw(Draw, bool),
     /// `delegate(c)`: `ctor(Delegated, c)` of this datatype.
     Delegate(u32),
     Receive,
@@ -459,6 +467,14 @@ pub enum Mint {
     Vars,
     Clock,
     Source,
+    Secrets,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Draw {
+    Token,
+    Bytes,
+    Int,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -470,7 +486,9 @@ pub enum Held {
     Flush,
     ReadLine,
     ReadBytes,
+    ReadUntil,
     Monotonic,
+    Now,
     RandomInt,
 }
 
@@ -484,7 +502,9 @@ impl Held {
             Self::Flush => Prim::Flush,
             Self::ReadLine => Prim::ReadLine,
             Self::ReadBytes => Prim::ReadBytes,
+            Self::ReadUntil => Prim::ReadUntil,
             Self::Monotonic => Prim::Monotonic,
+            Self::Now => Prim::Now,
             Self::RandomInt => Prim::RandomInt,
         }
     }
@@ -492,7 +512,7 @@ impl Held {
     /// The capability that holds the call's effect.
     pub fn holder(self) -> Mint {
         match self {
-            Self::Monotonic => Mint::Clock,
+            Self::Monotonic | Self::Now => Mint::Clock,
             Self::RandomInt => Mint::Source,
             _ => Mint::Console,
         }

@@ -6,7 +6,8 @@ use crate::rule::Rule;
 use crate::seq::Seq;
 use crate::table::Table;
 use crate::term::{
-    Access, Align, BinOp, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program, Radix, UnOp,
+    Access, Align, BinOp, Draw, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program,
+    Radix, UnOp,
 };
 use crate::value::{Capability, Raw, RawWidth, Value, Width, compare, display, domain_name, equal};
 
@@ -78,16 +79,21 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Write
         | Prim::Exit
         | Prim::Args
+        | Prim::Executable
         | Prim::EnvVar
         | Prim::FsRead
         | Prim::FsWrite
+        | Prim::FsReadBytes
+        | Prim::FsWriteBytes
         | Prim::FsExists
         | Prim::FsList
         | Prim::ReadLine
         | Prim::ReadBytes
+        | Prim::ReadUntil
         | Prim::WriteBytes
         | Prim::Flush
         | Prim::Monotonic
+        | Prim::Now
         | Prim::RandomInt => Rule::PHost,
         Prim::Mint(_)
         | Prim::Through(_)
@@ -110,7 +116,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::SecretWrapBytes
         | Prim::SecretEqual
         | Prim::SecretExpose
-        | Prim::SecretExposeBytes => Rule::PSecret,
+        | Prim::SecretExposeBytes
+        | Prim::SecretDraw(..) => Rule::PSecret,
         Prim::ChanNew => Rule::RChannel,
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
@@ -381,6 +388,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 .map(|arg| Value::str(arg))
                 .collect(),
         )),
+        Prim::Executable => {
+            let path = host.driver().executable().map(|path| Value::str(&path));
+            done(option(program, path))
+        }
         Prim::EnvVar => {
             let name = next();
             let found = host
@@ -401,6 +412,24 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let reply = host
                 .driver()
                 .fs_write(path, text(&written))
+                .map(|()| Value::unit());
+            fs_result(program, path, reply)
+        }
+        Prim::FsReadBytes => {
+            let path = next();
+            let path = text(&path);
+            let reply = host
+                .driver()
+                .fs_read_bytes(path)
+                .map(|read| Value::Bytes(Rc::new(read)));
+            fs_result(program, path, reply)
+        }
+        Prim::FsWriteBytes => {
+            let (path, written) = (next(), next());
+            let path = text(&path);
+            let reply = host
+                .driver()
+                .fs_write_bytes(path, octets(&written))
                 .map(|()| Value::unit());
             fs_result(program, path, reply)
         }
@@ -713,6 +742,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         }
         Prim::Flush => emitted(host.driver().flush().is_ok(), STDOUT_FAILED, || {}),
         Prim::Monotonic => done(Value::Int(host.driver().monotonic())),
+        Prim::Now => done(Value::Int(host.driver().now())),
         Prim::RandomInt => {
             let (low, high) = (int(&next()), int(&next()));
             if low > high {
@@ -741,6 +771,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
             (Mint::Source, Value::Capability(Capability::Root(_))) => {
                 done(Value::Capability(Capability::Source))
+            }
+            (Mint::Secrets, Value::Capability(Capability::Root(_))) => {
+                done(Value::Capability(Capability::Secrets))
             }
             _ => Outcome::Undefined("a capability narrowed from no root"),
         },
@@ -806,6 +839,23 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             })
         }
         Prim::SecretExposeBytes => done(Value::Bytes(Rc::new(sealed(&next()).to_vec()))),
+        Prim::SecretDraw(draw, held) => {
+            if held && !matches!(next(), Value::Capability(Capability::Secrets)) {
+                return Outcome::Undefined("a draw through no secrets.Source");
+            }
+            let (first, second) = (int(&next()), int(&next()));
+            match draw {
+                Draw::Token => match drawn(host, "token", first) {
+                    Ok(octets) => done(Value::Secret(Rc::new(base64_url(&octets)))),
+                    Err(outcome) => outcome,
+                },
+                Draw::Bytes => match drawn(host, "bytes", first) {
+                    Ok(octets) => done(Value::Secret(Rc::new(octets))),
+                    Err(outcome) => outcome,
+                },
+                Draw::Int => secret_between(host, first, second),
+            }
+        }
         Prim::Delegate(delegated) => done(Value::datum(delegated, 0, vec![next()])),
         Prim::Receive => match next() {
             Value::Datum(datum) => match Rc::unwrap_or_clone(datum).fields.into_iter().next() {
@@ -828,12 +878,18 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
         }
         Prim::BytesNew => done(Value::Bytes(Rc::new(Vec::new()))),
-        Prim::ReadBytes => {
+        Prim::ReadBytes | Prim::ReadUntil => {
+            let until = (prim == Prim::ReadUntil).then(|| byte(&next()).unwrap_or_default());
             let count = int(&next());
             let Ok(count) = usize::try_from(count) else {
-                return panic(format!("read_bytes count {count} is negative"));
+                let call = if until.is_some() {
+                    "read_until"
+                } else {
+                    "read_bytes"
+                };
+                return panic(format!("{call} count {count} is negative"));
             };
-            match host.driver().stdin_read(count) {
+            match host.driver().stdin_read(count, until) {
                 Ok(read) => done(option(
                     program,
                     read.map(|octets| Value::Bytes(Rc::new(octets))),
@@ -1228,6 +1284,65 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::FaultRestarts
         | Prim::FaultSuppressed
         | Prim::FaultPropagate => unreachable!("the machine runs the concurrency primitives"),
+    }
+}
+
+/// `[P-SECRET]`'s draw of `count` octets, at most 2^20, from the host.
+fn drawn(host: &mut Host<'_>, what: &str, count: i64) -> Result<Vec<u8>, Outcome> {
+    const MOST: i64 = 1 << 20;
+    if !(0..=MOST).contains(&count) {
+        return Err(panic(format!(
+            "secrets.{what} needs 0 <= bytes <= {MOST}, got {count}"
+        )));
+    }
+    host.driver().secret_bytes(count as usize).map_err(|error| {
+        panic(format!(
+            "secrets.{what} could not draw from the host: {}",
+            error.message
+        ))
+    })
+}
+
+/// RFC 4648 section 5 without padding.
+fn base64_url(octets: &[u8]) -> Vec<u8> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = Vec::with_capacity(octets.len().div_ceil(3) * 4);
+    for chunk in octets.chunks(3) {
+        let word = chunk.iter().enumerate().fold(0u32, |word, (index, octet)| {
+            word | u32::from(*octet) << (16 - 8 * index)
+        });
+        for sextet in 0..=chunk.len() {
+            text.push(ALPHABET[(word >> (18 - 6 * sextet) & 0x3f) as usize]);
+        }
+    }
+    text
+}
+
+/// `secrets.int(low, high)`: whole 64-bit draws, a draw past the last whole multiple of the range refused,
+/// so no residue is likelier than another.
+fn secret_between(host: &mut Host<'_>, low: i64, high: i64) -> Outcome {
+    if low > high {
+        return panic(format!(
+            "secrets.int({low}, {high}) has its low bound above its high bound"
+        ));
+    }
+    let width = (i128::from(high) - i128::from(low) + 1) as u128;
+    let space = 1u128 << 64;
+    let accepted = space - space % width;
+    loop {
+        let octets = match drawn(host, "int", 8) {
+            Ok(octets) => octets,
+            Err(outcome) => return outcome,
+        };
+        let mut word = [0u8; 8];
+        let drew = octets.len().min(8);
+        word[..drew].copy_from_slice(&octets[..drew]);
+        let word = u128::from(u64::from_le_bytes(word));
+        if word < accepted {
+            return done(Value::Int(
+                (i128::from(low) + (word % width) as i128) as i64,
+            ));
+        }
     }
 }
 

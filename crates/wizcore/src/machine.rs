@@ -36,20 +36,30 @@ pub trait Driver {
     fn stderr(&mut self, text: &str) -> Result<(), HostError>;
     fn flush(&mut self) -> Result<(), HostError>;
     fn args(&mut self) -> Vec<String>;
+    /// The path of the executable the process runs, where the host has one.
+    fn executable(&mut self) -> Option<String>;
     fn fs_read(&mut self, path: &str) -> Result<String, HostError>;
     fn fs_write(&mut self, path: &str, text: &str) -> Result<(), HostError>;
+    fn fs_read_bytes(&mut self, path: &str) -> Result<Vec<u8>, HostError>;
+    fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), HostError>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
     /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
     fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
-    /// `stdin-read(count)`: at most `count` octets of standard input, `None` once it has ended.
-    fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, HostError>;
+    /// `stdin-read(count, until)`: at most `count` octets of standard input, through the first `until`
+    /// among them when given; `None` once it has ended.
+    fn stdin_read(&mut self, count: usize, until: Option<u8>)
+    -> Result<Option<Vec<u8>>, HostError>;
     /// `env(name)`.
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
     fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String>;
     fn monotonic(&mut self) -> i64;
+    /// The wall clock in milliseconds since the Unix epoch.
+    fn now(&mut self) -> i64;
     fn entropy(&mut self) -> u64;
+    /// `count` octets of secret-grade randomness.
+    fn secret_bytes(&mut self, count: usize) -> Result<Vec<u8>, HostError>;
     /// `exit(code)`, recorded before the run terminates.
     fn exit(&mut self, code: u8);
 }
