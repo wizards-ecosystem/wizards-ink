@@ -4455,7 +4455,8 @@ fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
     if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-/// The type of a field read, or of a field written to when `place`.
+/// The type of a field read, or of a field written to when `place`, where a base whose type is not
+/// known yet has no fields.
 fn field_type(
     c: inout Checker,
     node: NodeId,
@@ -4482,19 +4483,19 @@ fn field_type(
             c.world.types.failed()
         }
         Never | Failed => found
-        Unsolved(_) if through_hole(&c, found) => {
+        Unsolved(_) if !place && through_hole(&c, found) => {
             let message = "the type here isn't known yet: annotate it"
             c
                 .deferred
                 .push(Deferred(site: node, selector: found, check: CallChoice(message)))
             hole_root(&c)
         }
-        Unsolved(_) => {
+        Unsolved(_) if !place => {
             cannot_infer(&c, node, "the type here isn't known yet: annotate it")
             c.world.types.failed()
         }
         _ => {
-            let shown = shown_resolved(&c, found)
+            let shown = shown_resolved(&c, found, failing: true)
             let message = if place {
                 "{shown} has no fields"
             } else {
@@ -7417,9 +7418,11 @@ fn nominal_parts(
     None
 }
 
-fn shown_resolved(c: inout Checker, ty: TypeId) -> String {
+/// A type as a diagnostic shows it: what is still unknown as `_`, or with `failing` as the failed
+/// type.
+fn shown_resolved(c: inout Checker, ty: TypeId, failing: Bool = false) -> String {
     let names = types.Names(..c.world.labels, params: c.generics)
-    let resolved = infer.resolved(c.infer, &c.world.types, ty)
+    let resolved = infer.resolved(c.infer, &c.world.types, ty, failing)
     types.display(c.world.types, names, resolved)
 }
 
