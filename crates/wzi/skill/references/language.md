@@ -15,13 +15,13 @@ Sections, by the line of this file each starts on:
 - 759: Interfaces and generics
 - 817: Effects and `uses`
 - 856: Capabilities and `main(caps: Caps)`
-- 953: Resources and cleanup
-- 1028: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1194: Tests
-- 1235: Modules and packages
-- 1296: The standard library
-- 1363: The command line
-- 1379: Habits from other languages
+- 956: Resources and cleanup
+- 1031: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1197: Tests
+- 1238: Modules and packages
+- 1299: The standard library
+- 1366: The command line
+- 1382: Habits from other languages
 
 # Writing Wizzy
 
@@ -867,7 +867,10 @@ to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside 
 describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
 (a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
 refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an
-open `File`, so what a program checks is what it reads. `env.vars(caps)`, `time.clock(caps)`,
+open `File`, so what a program checks is what it reads. `dir.replace(name, bytes)` writes a whole
+file in one step: a reader sees the old file or the new one, never part of either.
+`mkdir` makes exactly one directory and is refused when the name is taken.
+`remove_dir` removes an empty directory. `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
 and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as
 `delegate(value)`, which the task opens with `receive`.

@@ -285,12 +285,12 @@ impl SimulationDriver {
                 Ok(FsReply::Done)
             }
             FsRequest::Remove { dir, path, what } => {
-                let target = self.beneath(*dir, path)?;
-                if self.links.remove(&target).is_some() || self.others.remove(&target) {
-                    return Ok(FsReply::Done);
-                }
                 if *what == Removal::Dir {
-                    if self.files.contains_key(&target) {
+                    let target = self.entry(*dir, path)?;
+                    if self.files.contains_key(&target)
+                        || self.links.contains_key(&target)
+                        || self.others.contains(&target)
+                    {
                         return Err(failure(io::ErrorKind::NotADirectory, target));
                     }
                     let inside = format!("{target}/");
@@ -306,6 +306,10 @@ impl SimulationDriver {
                     }
                     self.directories.remove(&target);
                     self.handles.nodes.remove(&target);
+                    return Ok(FsReply::Done);
+                }
+                let target = self.beneath(*dir, path)?;
+                if self.links.remove(&target).is_some() || self.others.remove(&target) {
                     return Ok(FsReply::Done);
                 }
                 if *what == Removal::Tree {

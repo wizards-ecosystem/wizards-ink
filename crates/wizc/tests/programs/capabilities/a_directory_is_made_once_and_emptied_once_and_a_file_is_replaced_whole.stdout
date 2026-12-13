@@ -1,0 +1,19 @@
+mkdir made: ok
+mkdir made again: Other
+mkdir over a file: Other
+mkdir outside: Denied
+replace notes: ok
+notes now: new
+replace fresh: ok
+replace a directory: Other
+replace a link: Other
+replace outside: Denied
+remove_dir full: Other
+remove_dir a file: Other
+remove_dir a link: Other
+remove_dir made: Other
+remove_dir emptied: ok
+made exists: false
+remove_dir missing: NotFound
+remove_dir outside: Denied
+kept: kept

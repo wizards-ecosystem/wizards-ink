@@ -1,0 +1,42 @@
+// run
+// file: data/notes.txt old
+// file: data/full/kept.txt kept
+// world: {"links": {"/data/alias": "notes.txt"}}
+import std.fs
+
+fn outcome(result: Result<(), fs.Error>) -> String {
+    match result {
+        Ok(()) => "ok"
+        Err(fs.Error.NotFound(_)) => "NotFound"
+        Err(fs.Error.PermissionDenied(_)) => "PermissionDenied"
+        Err(fs.Error.Denied(_)) => "Denied"
+        Err(fs.Error.Unsupported(_)) => "Unsupported"
+        Err(fs.Error.Other(_)) => "Other"
+    }
+}
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs, io {
+    let dir = try fs.read_write(caps, "data")
+    print("mkdir made: {outcome(fs.mkdir(dir, "made"))}")
+    print("mkdir made again: {outcome(fs.mkdir(dir, "made"))}")
+    print("mkdir over a file: {outcome(fs.mkdir(dir, "notes.txt"))}")
+    print("mkdir outside: {outcome(fs.mkdir(dir, "../escape"))}")
+    print("replace notes: {outcome(fs.replace(dir, "notes.txt", "new".encode_utf8()))}")
+    print("notes now: {try fs.read_text(dir, "notes.txt")}")
+    let fresh = "fresh".encode_utf8()
+    print("replace fresh: {outcome(fs.replace(dir, "made/fresh.txt", fresh))}")
+    print("replace a directory: {outcome(fs.replace(dir, "full", "x".encode_utf8()))}")
+    print("replace a link: {outcome(fs.replace(dir, "alias", "x".encode_utf8()))}")
+    print("replace outside: {outcome(fs.replace(dir, "../x", "x".encode_utf8()))}")
+    print("remove_dir full: {outcome(fs.remove_dir(dir, "full"))}")
+    print("remove_dir a file: {outcome(fs.remove_dir(dir, "notes.txt"))}")
+    print("remove_dir a link: {outcome(fs.remove_dir(dir, "alias"))}")
+    print("remove_dir made: {outcome(fs.remove_dir(dir, "made"))}")
+    try fs.remove_file(dir, "made/fresh.txt")
+    print("remove_dir emptied: {outcome(fs.remove_dir(dir, "made"))}")
+    print("made exists: {try fs.exists(dir, "made")}")
+    print("remove_dir missing: {outcome(fs.remove_dir(dir, "made"))}")
+    print("remove_dir outside: {outcome(fs.remove_dir(dir, ".."))}")
+    print("kept: {try fs.read_text(dir, "full/kept.txt")}")
+    Ok(())
+}
