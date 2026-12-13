@@ -14,7 +14,6 @@ use super::{DeliveryTarget, Site, Trap, Vm};
 use wizexec::interp::builtins::scheduling;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
-const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
 
 impl Vm<'_> {
     /// `Some` when the builtin is a scheduling primitive; `Ok(None)` inside means the task parked
@@ -33,6 +32,10 @@ impl Vm<'_> {
         }
         match kind {
             Builtin::TaskJoin => Some(self.join_task(&args[0], site)),
+            Builtin::TaskCancel => {
+                self.cancel_handle(&args[0], site);
+                Some(Ok(Some(Value::unit())))
+            }
             Builtin::ChanNew => Some(self.new_chan(&args[0], site)),
             Builtin::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
             Builtin::ChanReceive => Some(self.chan_receive(&args[0], site)),
@@ -89,36 +92,23 @@ impl Vm<'_> {
         let Value::Task(handle) = handle else {
             unreachable!("join takes a task")
         };
-        // A linear result moves out to its one joiner; the handle is gone.
-        let linear = self
-            .frames
-            .last()
-            .is_some_and(|frame| self.result_linear(frame.body, frame.pc.wrapping_sub(1)));
-        if linear && matches!(&*handle.borrow(), TaskResult::Done(_)) {
+        let running = match &*handle.borrow() {
+            TaskResult::Running(key) => Some(*key),
+            result => {
+                if let Some(refusal) = result.join_refusal() {
+                    return Err(self.raise_boxed(site.module, site.span, refusal.to_string()));
+                }
+                None
+            }
+        };
+        let Some(running) = running else {
+            // The result moves out to its one joiner, whose handle was moved into this call.
             let TaskResult::Done(value) =
-                std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Cancelled)
+                std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Taken)
             else {
                 unreachable!("a finished result")
             };
             return Ok(Some(value));
-        }
-        let running = match &*handle.borrow() {
-            TaskResult::Done(value) => return Ok(Some(value.clone())),
-            TaskResult::Cancelled => {
-                return Err(self.raise_boxed(
-                    site.module,
-                    site.span,
-                    "joined a task that its scope cancelled".to_string(),
-                ));
-            }
-            TaskResult::Exited => {
-                return Err(self.raise_boxed(
-                    site.module,
-                    site.span,
-                    TASK_SCOPE_EXITED.to_string(),
-                ));
-            }
-            TaskResult::Running(key) => *key,
         };
         let current = self.current_key();
         let target = self

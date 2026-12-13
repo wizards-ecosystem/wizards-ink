@@ -5,23 +5,23 @@ This copy tracks the repository head; `wzi --version` names its toolchain.
 Sections, by the line of this file each starts on:
 
 - 47: A complete program
-- 145: Bindings and values
-- 251: Functions and uniform call syntax
-- 274: Text and interpolation
-- 441: Structs, enums and `match`
-- 546: Collections
-- 669: Errors: `Result`, `Option` and `try`
-- 726: Closures
-- 755: Interfaces and generics
-- 813: Effects and `uses`
-- 852: Capabilities and `main(caps: Caps)`
-- 949: Resources and cleanup
-- 1024: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1188: Tests
-- 1229: Modules and packages
-- 1290: The standard library
-- 1357: The command line
-- 1373: Habits from other languages
+- 149: Bindings and values
+- 255: Functions and uniform call syntax
+- 278: Text and interpolation
+- 445: Structs, enums and `match`
+- 550: Collections
+- 673: Errors: `Result`, `Option` and `try`
+- 730: Closures
+- 759: Interfaces and generics
+- 817: Effects and `uses`
+- 856: Capabilities and `main(caps: Caps)`
+- 953: Resources and cleanup
+- 1028: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1194: Tests
+- 1235: Modules and packages
+- 1296: The standard library
+- 1363: The command line
+- 1379: Habits from other languages
 
 # Writing Wizzy
 
@@ -91,7 +91,11 @@ fn parse_all(entries: List<String>) -> List<Result<Order, StockError>> {
         for entry in entries {
             tasks.push(spawn parse_order(entry))
         }
-        tasks.map(fn(task) { task.join() })
+        var parsed: List<Result<Order, StockError>> = []
+        for task in tasks {
+            parsed.push(task.join())
+        }
+        parsed
     }
 }
 
@@ -1093,19 +1097,18 @@ test "the consumer reads until the producer closes" {
 }
 ```
 
-It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, except by a
-sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
-many items to send.
+It prints `sum of first 10: 55`.
 
-Not built yet ([ADR-0233](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md)):
-the scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
+The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
 can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
 cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
 consumer that has read enough cancels the producer instead. A timeout races the work against a
 `time.sleep_ms` timer in one channel and cancels both.
 
-```wzi title="examples/future/cancellation.wzi"
+```wzi title="examples/v0.2/cancellation.wzi"
+// The consumer decides when to stop. It does not close the channel, which
+// belongs to the sender: it cancels the producer.
 fn sum_first(count: Int) -> Int {
     let numbers: Channel<Int> = channel(4)
     scope {
@@ -1119,10 +1122,13 @@ fn sum_first(count: Int) -> Int {
     }
 }
 
+// A deadline is a race in one channel: the work and a timer each send, the
+// owner takes the first message and cancels both.
 fn answer_within(ms: Int) -> Int? uses time {
     let first: Channel<Int?> = channel(2)
+    let replies: Channel<Int> = channel(0)
     scope {
-        let work = spawn first.send(Some(slow_answer()))
+        let work = spawn first.send(Some(slow_answer(replies)))
         let timer = spawn {
             time.sleep_ms(ms)
             first.send(None)

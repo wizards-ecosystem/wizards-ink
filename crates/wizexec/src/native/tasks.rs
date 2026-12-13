@@ -66,6 +66,7 @@ enum NativeTaskState {
     Running(TaskKey),
     Done(NativeValue),
     Cancelled,
+    Taken,
     Exited,
 }
 
@@ -75,6 +76,7 @@ impl NativeTaskState {
             Self::Running(id) => TaskResult::Running(id),
             Self::Done(value) => TaskResult::Done(NativeValue::into_guest(value)),
             Self::Cancelled => TaskResult::Cancelled,
+            Self::Taken => TaskResult::Taken,
             Self::Exited => TaskResult::Exited,
         }
     }
@@ -168,6 +170,10 @@ impl NativeScalarTask {
         self.set_state(NativeTaskState::Cancelled);
     }
 
+    pub fn set_taken(&self) {
+        self.set_state(NativeTaskState::Taken);
+    }
+
     pub fn set_exited(&self) {
         self.set_state(NativeTaskState::Exited);
     }
@@ -185,6 +191,7 @@ impl NativeScalarTask {
             NativeTaskState::Running(_) => NativeTaskStatus::Running,
             NativeTaskState::Done(value) => NativeTaskStatus::Done(value),
             NativeTaskState::Cancelled => NativeTaskStatus::Cancelled,
+            NativeTaskState::Taken => NativeTaskStatus::Taken,
             NativeTaskState::Exited => NativeTaskStatus::Exited,
         }
     }
@@ -215,5 +222,6 @@ pub enum NativeTaskStatus {
     Running,
     Done(NativeValue),
     Cancelled,
+    Taken,
     Exited,
 }

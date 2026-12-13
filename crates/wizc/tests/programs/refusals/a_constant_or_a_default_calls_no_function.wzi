@@ -1,0 +1,23 @@
+// check-fail
+struct Pair {
+    a: Int
+    b: Int
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+let made = Pair(a: 1, b: 2)
+let called = twice(2) //~ ERROR const-expr
+let read = made.a //~ ERROR const-expr
+let chosen = if true { 1 } else { 2 } //~ ERROR const-expr
+let measured = "word".len() //~ ERROR const-expr
+
+fn first(x: Int = twice(1)) -> Int { //~ ERROR const-expr
+    x
+}
+
+fn second(x: Int, y: Int = x) -> Int { //~ ERROR const-expr
+    x + y
+}

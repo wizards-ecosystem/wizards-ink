@@ -19,7 +19,6 @@ fn main() uses io {
         let late = spawn describe(config, tags[0])
         seen.push(late.join())
         seen.push(early.join())
-        seen.push(early.join())
     }
     for line in seen {
         print(line)

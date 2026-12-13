@@ -1,0 +1,130 @@
+// run
+// rules: R-CONTROL, R-CLEAN, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(a: Channel<Ledger>, b: Channel<Ledger>, n: Int) -> Int {
+    n
+}
+
+fn one(a: Channel<Ledger>, n: Int) -> Int {
+    n
+}
+
+fn mix(a: Channel<Ledger>, b: Res, c: Channel<Ledger>, n: Int) -> Int uses io {
+    n
+}
+
+fn refused() -> Result<Int, String> {
+    Err("refused")
+}
+
+fn counted() -> Result<Int, String> uses io {
+    let _held = filled("try: the binding, the oldest")
+    let n = count(filled("try: first"), filled("try: second, the newest"), try refused())
+    Ok(n)
+}
+
+fn mixed() -> Result<Int, String> uses io {
+    let _held = filled("mixed: the binding, the oldest")
+    let n = mix(
+        filled("mixed: first"),
+        Res(name: "mixed: second"),
+        filled("mixed: third"),
+        try refused(),
+    )
+    Ok(n)
+}
+
+fn nested() -> Result<Int, String> uses io {
+    let n = count(
+        filled("nested: first"),
+        filled("nested: second"),
+        one(filled("nested: inner"), try refused()),
+    )
+    Ok(n)
+}
+
+fn blocked() -> Result<Int, String> uses io {
+    let n = count(
+        filled("block: first"),
+        filled("block: second"),
+        {
+            let _inner = filled("block: the inner binding, the newest")
+            try refused()
+        },
+    )
+    Ok(n)
+}
+
+fn returned(early: Bool) -> Int uses io {
+    let _held = filled("return: the binding, the oldest")
+    count(
+        filled("return: first"),
+        filled("return: second"),
+        if early {
+            return 7
+        } else {
+            1
+        },
+    )
+}
+
+fn looped() uses io {
+    for i in 0..3 {
+        let _kept = filled("for {i}: the binding")
+        let n = count(
+            filled("for {i}: first"),
+            filled("for {i}: second"),
+            if i == 0 {
+                continue
+            } else if i == 1 {
+                break
+            } else {
+                i
+            },
+        )
+        print("not reached {n}")
+    }
+    print("the loop is left")
+}
+
+fn report(outcome: Result<Int, String>) uses io {
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(why) => print("failed: {why}")
+    }
+}
+
+fn main() uses io {
+    report(counted())
+    report(mixed())
+    report(nested())
+    report(blocked())
+    print("returned {returned(true)}")
+    looped()
+    print("main ends")
+}

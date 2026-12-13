@@ -6,6 +6,8 @@ import driver
 import format_check
 import loader
 import manifest
+import query_inputs
+import tool_cli
 import tool_files
 import tool_json
 import tool_paths
@@ -47,10 +49,18 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let found = match discover(caps, paths) {
         Ok(found) => found
         Err(failure) => {
-            fail(machine, failure)
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    var levels = Map<String, String?>()
     var changes = List<Change>()
     var problems = List<json.Value>()
     var out = List<String>()
@@ -81,7 +91,21 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                 continue
             }
         }
-        match driver.canonical(text, format_check.read(text)) {
+        let root = query_inputs.package_root(path)
+        let level = match levels[root] {
+            Some(known) => known
+            None => match level_at(caps, root, tree.running) {
+                Ok(level) => {
+                    levels[root] = level
+                    level
+                }
+                Err(failure) => {
+                    tool_cli.fail(machine, failure.code, failure.message)
+                    exit(1)
+                }
+            }
+        }
+        match driver.canonical(text, format_check.read_at(text, level)) {
             Ok((formatted, _)) if formatted != text =>
                 changes.push(Change(path, original: text, source: formatted))
             Ok(_) => {}
@@ -131,16 +155,6 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
     }
     if !check && !failed && changes.len() > 0 {
-        let tree = match toolchain.locate(caps, named) {
-            Ok(tree) => tree
-            Err(why) => {
-                fail(
-                    machine,
-                    manifest.LoadError(code: "invalid-toolchain", path: "", message: why),
-                )
-                exit(1)
-            }
-        }
         let request = tool_json.object(
             [
                 tool_json.member("version", tool_json.number(1)),
@@ -148,10 +162,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             ],
         )
         if let Err(why) = tool_files.transact(caps, tree, request) {
-            fail(
-                machine,
-                manifest.LoadError(code: "commit-failed", path: "", message: why),
-            )
+            tool_cli.fail(machine, "commit-failed", why)
             exit(1)
         }
     }
@@ -160,6 +171,37 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     if failed || (check && changes.len() > 0) {
         exit(1)
     }
+}
+
+/// The language level of the package rooted at `root`: its package file's, or the current one
+/// where it has none, as stage 0's `level_at` reads it.
+fn level_at(
+    caps: Caps,
+    root: String,
+    running: manifest.Toolchain,
+) -> Result<String?, manifest.LoadError>
+    uses fs.read
+{
+    let unreadable =
+        fn(path: String, error: fs.Error) {
+            manifest.refusal(
+                "cannot-read",
+                path,
+                None,
+                "cannot read: {manifest.reason(error)}",
+            )
+        }
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(unreadable(root, error))
+    }
+    let text = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(unreadable(tool_paths.under(root, "wzi.toml"), error))
+    }
+    Ok(Some((try manifest.read("wzi.toml", text, true, running)).level))
 }
 
 fn replacement(change: Change) -> json.Value {
@@ -184,23 +226,6 @@ fn problem(structured: json.Value) -> json.Value {
 
 fn plural(count: Int) -> String {
     if count == 1 { "" } else { "s" }
-}
-
-fn fail(machine: Bool, error: manifest.LoadError) uses io {
-    if machine {
-        let detail = tool_json.object(
-            [
-                tool_json.member("code", json.Value.Text(error.code)),
-                tool_json.member("message", json.Value.Text(error.message)),
-            ],
-        )
-        io.write(
-            "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
-        )
-        io.flush()
-    } else {
-        io.eprint("error: {error.message}\n")
-    }
 }
 
 /// The `.wzi` files the paths name, each once, by the path that names it: a directory's files

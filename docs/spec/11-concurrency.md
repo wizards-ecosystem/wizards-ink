@@ -129,11 +129,8 @@ error[task-escapes-scope]: `kept` outlives the scope that started this task, so 
 A `let` holds what its value holds, a `var` may hold anything from the scope it is
 declared in, and a closure parameter anything from the scope the closure is written in.
 A value whose type is `Transfer` holds no handle, so a joined result leaves its scope freely.
-The check does not follow a handle through a function value it is passed to: a callback
-that stores a handle in a binding outside the scope is not refused, and joining that
-handle after the scope has exited panics with
-`joined a task after the scope that started it exited` rather than closing its result a
-second time.
+A callback cannot keep a handle past its scope either: a closure that stores one in a
+binding outside the scope captures a linear value (`resource-captured`).
 
 `Task<T>` requires `T: Transfer`. It has none of `Copy`, `Data`, `Transfer`, `Show`, `Eq`,
 `Ord`, or `Hash` ([chapter 10](10-traits.md)), whatever `T` is: it is a handle, moved like a
@@ -181,7 +178,7 @@ and cancels nobody.
 
 ## Cancelling a task
 
-Not built yet ([runtime boundary](#runtime-boundary)); decided by
+Decided by
 [ADR-0233](../decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md). The scope's
 owner stops a task it no longer needs with `cancel`. A consumer that has read enough stops an
 endless producer:
@@ -445,12 +442,6 @@ reads again may copy it; the `large-send` warning names that send.
 - **Cancellation delivery and shielded cleanup are implemented.** Cancellation is
   level-triggered; one re-entrant unwind machine runs every structural cleanup plan under
   a shield and preserves later cleanup failures as suppressed reasons.
-- **Cancelling a task is unbuilt.** `cancel` is decided by
-  [ADR-0233](../decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md) and not yet
-  in the prelude, so `t.cancel()` is `unknown-method` today, and a `Task<T>` of a `Copy` result
-  is still copied and may still be joined twice or captured by a sibling. Its programs are the
-  sketch [examples/future/cancellation.wzi](../../examples/future/cancellation.wzi). Cancellation
-  by a sibling's failure, and its delivery, are implemented as described above.
 - **One runtime driver is implemented.** Production, simulation, replay, seeded and PCT
   scheduling all cross the same driver interface.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors ([chapter 16](16-actors.md), designed) are scheduled for M6, after the

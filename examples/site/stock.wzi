@@ -40,7 +40,11 @@ fn parse_all(entries: List<String>) -> List<Result<Order, StockError>> {
         for entry in entries {
             tasks.push(spawn parse_order(entry))
         }
-        tasks.map(fn(task) { task.join() })
+        var parsed: List<Result<Order, StockError>> = []
+        for task in tasks {
+            parsed.push(task.join())
+        }
+        parsed
     }
 }
 

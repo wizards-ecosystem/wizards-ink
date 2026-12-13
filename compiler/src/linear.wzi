@@ -121,7 +121,6 @@ struct Walk {
     closing: Int?
     diverged: Bool
     diagnostics: List<Diagnostic>
-    not_yet: String?
     linear: Map<Int, Bool>
 }
 
@@ -173,7 +172,6 @@ pub fn check(
             closing,
             diverged: false,
             diagnostics: [],
-            not_yet: None,
             linear: Map<Int, Bool>(),
         )
         let frames = walk_body(&w)
@@ -183,18 +181,8 @@ pub fn check(
         if frames.len() > 0 {
             out.cleanup[body.root.index] = frames
         }
-        if let Some(what) = w.not_yet {
-            out.not_yet = Some(what)
-            return out
-        }
     }
     out
-}
-
-fn not_yet(w: inout Walk, what: String) {
-    if w.not_yet.is_none() {
-        w.not_yet = Some(what)
-    }
 }
 
 fn walk_body(w: inout Walk) -> List<Frame> {
@@ -209,8 +197,7 @@ fn walk_body(w: inout Walk) -> List<Frame> {
     record_frame(&frames, -1, w.abandoned)
     var pending = w.pending.reversed()
     w.pending = []
-    while w.not_yet.is_none() {
-        let next = pending.pop() ?? break
+    while let Some(next) = pending.pop() {
         var child = closure_walk(w, next)
         walk_closure(&child, next)
         w.found.types = child.found.types
@@ -219,7 +206,6 @@ fn walk_body(w: inout Walk) -> List<Frame> {
         record_frame(&frames, row(w, next.node), child.abandoned)
         pending.extend(child.pending.reversed())
         w.diagnostics.extend(child.diagnostics)
-        w.not_yet = child.not_yet
     }
     frames
 }
@@ -950,7 +936,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             run_loop(&w, body, None, None, false)
         }
         ErrorTree | RejectedFunction => {}
-        _ => not_yet(&w, "an unread statement")
+        _ => panic("a block holds only statements, refused functions and error trees")
     }
 }
 
@@ -1447,9 +1433,9 @@ fn index(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
     }
 }
 
-/// A call no dispatch reaches, since its selecting operand never gives a value: its operands are
-/// evaluated in order and nothing is passed.
-fn unreached_call(w: inout Walk, node: NodeId, callee: NodeId) {
+/// A call no dispatch reaches, since its selecting operand never gives a value, or one the body
+/// pass refused: its operands are evaluated in order and nothing is passed.
+fn unfacted_call(w: inout Walk, node: NodeId, callee: NodeId) {
     if view.kind(w.s, callee) == FieldExpr {
         if let Some(base) = view.children(w.s, callee).get(0) {
             expr(&w, base, Value)
@@ -1467,11 +1453,7 @@ fn optional_read(w: Walk, base: NodeId) -> Use {
 
 fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let callee = parts.get(0) ?? return
-    let found = match w.body.calls[row(w, node)] {
-        Some(found) => found
-        None if w.body.unreached[row(w, node)] => return unreached_call(&w, node, callee)
-        None => return not_yet(&w, "a call without its facts")
-    }
+    let found = w.body.calls[row(w, node)] ?? return unfacted_call(&w, node, callee)
     let args = view.arguments(w.s, node)
     if let CallsBuiltin(index) = found.callee {
         if w.found.builtins[index].operation == ChannelSend {
@@ -1523,7 +1505,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                     w.abandoned.add(ty.index)
                 }
             }
-            Missing => not_yet(&w, "a call missing an argument")
+            Missing => {}
         }
     }
     let loans = w.loans.len()

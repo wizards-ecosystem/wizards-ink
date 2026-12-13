@@ -10,7 +10,7 @@ use wizc::service::{QueryError, prepare_json, prepare_query_error, publish_when_
 
 use crate::wire::{
     DetailedLine, INVALID_PARAMS, INVALID_REQUEST, LineEnding, MAX_MESSAGE_BYTES,
-    REQUEST_CANCELLED, REQUEST_FAILED,
+    REQUEST_CANCELLED, REQUEST_FAILED, Unparsable, parse,
 };
 
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
@@ -616,9 +616,12 @@ pub(super) fn read_message_with_limits(
             Frame::Io(error)
         };
     }
-    match serde_json::from_slice(&body) {
+    match parse(&body) {
         Ok(value) => Frame::Message(value, length),
-        Err(_) => Frame::Malformed("the message body is not JSON".to_string()),
+        Err(Unparsable::NotUtf8) => Frame::Malformed("the message body is not UTF-8".to_string()),
+        Err(Unparsable::Malformed(_)) => {
+            Frame::Malformed("the message body is not JSON".to_string())
+        }
     }
 }
 

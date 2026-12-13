@@ -174,6 +174,8 @@ pub struct Conformance {
     implementations: List<Int?>
     /// The conformance's place among its interface's conformances, in declaration order.
     slot: Int?
+    /// A derived codec's, whose functions no name reaches.
+    derived: Bool
 }
 
 /// An effect by its dotted path; the standard library's have owner -1 and are public. A namespace
@@ -487,7 +489,7 @@ pub fn container_traits(name: String) -> ContainerTraits {
     match name {
         "Set" | "Map" => ContainerTraits(lacks: ord, keeps: 0)
         "Heap" => ContainerTraits(lacks: ord | hash, keeps: 0)
-        "Task" => ContainerTraits(lacks: only_copy, keeps: 0)
+        "Task" => ContainerTraits(lacks: only_copy | copy, keeps: 0)
         "Channel" => ContainerTraits(lacks: only_copy, keeps: copy)
         _ => ContainerTraits(lacks: 0, keeps: 0)
     }

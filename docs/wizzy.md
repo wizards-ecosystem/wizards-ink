@@ -345,19 +345,16 @@ reads with `while let` until `None`:
 
 [crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi](../crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi)
 
-It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, except by a
-sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
-many items to send.
+It prints `sum of first 10: 55`.
 
-Not built yet ([ADR-0233](decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md)):
-the scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
+The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
 can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
 cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
 consumer that has read enough cancels the producer instead. A timeout races the work against a
 `time.sleep_ms` timer in one channel and cancels both.
 
-[examples/future/cancellation.wzi](../examples/future/cancellation.wzi#sum_first,answer_within)
+[examples/v0.2/cancellation.wzi](../examples/v0.2/cancellation.wzi#sum_first,answer_within)
 
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the

@@ -122,7 +122,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
         Prim::ChanClose => Rule::RCloseChannel,
-        Prim::TaskJoin(_) => Rule::RJoin,
+        Prim::TaskJoin => Rule::RJoin,
+        Prim::TaskCancel => Rule::RCancelTask,
         Prim::FaultKind
         | Prim::FaultMessage
         | Prim::FaultSummary
@@ -1275,7 +1276,8 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::ChanSend
         | Prim::ChanReceive
         | Prim::ChanClose
-        | Prim::TaskJoin(_)
+        | Prim::TaskJoin
+        | Prim::TaskCancel
         | Prim::FaultKind
         | Prim::FaultMessage
         | Prim::FaultSummary
