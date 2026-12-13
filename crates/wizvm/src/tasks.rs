@@ -664,7 +664,12 @@ impl Vm<'_> {
             site,
             stack: Rc::clone(&self.stack),
         });
-        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle), holds_resource);
+        self.register_task_state(
+            prepared,
+            state,
+            SchedulerTaskHandle::Heap(handle),
+            holds_resource,
+        );
         Ok(())
     }
 

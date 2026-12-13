@@ -241,7 +241,9 @@ impl<E: Extension> Machine<'_, E> {
                     let info = self.program.body(body);
                     let message = match chunk {
                         NativeChunk::VmFallback => "compiled code tried to enter the bytecode VM",
-                        _ => "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn",
+                        _ => {
+                            "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn"
+                        }
                     };
                     let failure = self.raise(info.module, info.spans[pc as usize], message.into());
                     execution.fail(self, failure);
