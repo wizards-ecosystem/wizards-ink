@@ -994,16 +994,17 @@ fn call_result(
             result
         }
         ToStruct(id) => match known(arguments) {
-            Some(fields) =>
-                instance(w, intern(&w, constructor(&w, id.index, Some(fields))))
+            Some(fields) => {
+                let made = constructor(&w, id.index, Some(fields))
+                instance_of(made)
+            }
             None => any
         }
         ToVariant(id, variant) => match known(arguments) {
-            Some(fields) =>
-                instance(
-                    w,
-                    intern(&w, variant_value(&w, id.index, variant, Some(fields))),
-                )
+            Some(fields) => {
+                let made = variant_value(&w, id.index, variant, Some(fields))
+                instance_of(made)
+            }
             None => any
         }
         ToValue(reg) => match held(state, reg.index) {
@@ -1025,7 +1026,11 @@ fn known(arguments: List<Int?>) -> List<Int>? {
 
 /// What a function value of this type returns, or `Any`.
 fn instance(w: Walk, ty: Int) -> Int {
-    match shape_at(w, ty) {
+    instance_of(shape_at(w, ty))
+}
+
+fn instance_of(made: Shape) -> Int {
+    match made {
         ClosureShape(_, result) | CallableShape(_, result) => result.index
         _ => any
     }
