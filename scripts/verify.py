@@ -187,6 +187,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     ),
     "rehearsal-level": (
         (*TEST, "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level"),
+        (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "migration::"),
         (*TEST, "-p", "wzi", "--features", "rehearsal-level"),
     ),
     "actionlint": (("actionlint",),),
@@ -404,6 +405,7 @@ def soak_commands(directory: Path) -> tuple[Command, ...]:
         (PY, "scripts/toolchain.py", str(toolchain)),
         linked_component(toolchain),
         ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
+        (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
     )
 
 
