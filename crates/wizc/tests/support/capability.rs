@@ -146,6 +146,11 @@ impl Op {
         }
     }
 
+    /// Whether `line` is this operation kept from what it asked for: a denial, or a variable the scope hides.
+    fn refused(self, line: &str) -> bool {
+        line.contains("denied") || (matches!(self, Self::Variable(_)) && line == "none")
+    }
+
     fn generate(rng: &mut impl Choices) -> Self {
         match rng.below(4) {
             0 if rng.below(3) == 0 => {
@@ -693,7 +698,7 @@ fn violation(ops: &[Op], grants: &[Grant], seed: u64) -> Option<String> {
             if let Some((op, (before, after))) = ops
                 .iter()
                 .zip(lines.iter().zip(&after))
-                .find(|(_, (before, after))| !before.contains("denied") && before != after)
+                .find(|(op, (before, after))| !op.refused(before) && before != after)
             {
                 return Some(format!(
                     "{op:?} answered `{before}` under {:?} and `{after}` under the wider {:?}",
