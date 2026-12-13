@@ -1223,6 +1223,22 @@ A binding function's `returns` clause does not agree with its signature.
 
 See docs/spec/15-foreign-boundaries.md.
 
+# foreign-clause-name
+
+A binding's `error` or `twin` clause names nothing its wrappers can reach.
+
+`error E` names an enum without type parameters that the module declares or imports, with `from_code(code: Int64) -> E` beside it: the wrappers call it to make an `E` from a native error code. When `E` is imported, the module imports the enum's module too, and its `from_code` is `pub`. `twin` names a module the binding's module imports, or is `none`. Both are checked whether or not a function of the binding uses them yet.
+
+    enum DbError {
+        Failed(Int64)
+    }
+
+    fn from_code(code: Int64) -> DbError {
+        Failed(code)
+    }
+
+See docs/spec/15-foreign-boundaries.md.
+
 # component-world-form
 
 The `world` clause of a `component` declaration is not `package:namespace/world`.

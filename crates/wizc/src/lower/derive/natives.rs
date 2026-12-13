@@ -29,7 +29,13 @@ pub(super) fn build(tree: &mut Tree<'_, '_, '_, '_>) -> Result<(), CompilerError
             continue;
         };
         let item = u32::try_from(item).map_err(|_| tree.meter().overflow_error())?;
-        declarations.push((item, def.clone(), binding, words, from_code(module, def)));
+        declarations.push((
+            item,
+            def.clone(),
+            binding,
+            words,
+            binding::from_code(module, def),
+        ));
     }
     for (item, def, binding, words, failure) in declarations {
         let start = tree.start_wrapper()?;
@@ -487,23 +493,4 @@ fn inner(module: &Module, ty: TypeId) -> Option<TypeId> {
 fn is_path(module: &Module, ty: TypeId, name: &str) -> bool {
     matches!(&module.ty(ty).kind, TypeRefKind::Path { segments, args }
         if args.is_empty() && segments.last().is_some_and(|last| last.text == name))
-}
-
-/// The path of the `error` enum's `from_code`: local to this module, or behind the module an import of the enum names.
-fn from_code(module: &Module, def: &ForeignDef) -> Vec<String> {
-    let error = def.header("error").unwrap_or_default();
-    let imported = module.items.iter().find_map(|item| match item {
-        Item::Import(import) if import.bound_name().is_some_and(|name| name.text == error) => {
-            import
-                .path
-                .len()
-                .checked_sub(2)
-                .map(|at| import.path[at].text.clone())
-        }
-        _ => None,
-    });
-    match imported {
-        Some(qualifier) => vec![qualifier, "from_code".to_string()],
-        None => vec!["from_code".to_string()],
-    }
 }

@@ -84,7 +84,7 @@ fn main() {
     let missing = format!("{source}\nfn add(fake: Int) -> Int {{ fake }}\n");
     let diagnostics = qualified_project_diagnostics(&missing, "");
     let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
-    assert_eq!(codes, ["unknown-name"]);
+    assert_eq!(codes, ["foreign-clause-name", "unknown-name"]);
 
     let imported = format!("import helper as fake\n{source}");
     let helper = "pub fn add(n: Int) -> Int { n + 1 }\n";

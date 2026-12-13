@@ -1136,6 +1136,9 @@ fn declare_modules(
     for (id, table, storage) in slots.each() {
         world.resolve_resource_cleanups_in(budget, id, &mut table.diagnostics, storage)?;
     }
+    for ((_, module), (id, table, storage)) in modules.iter().zip(slots.each()) {
+        world.check_binding_names_in(budget, id, module, &mut table.diagnostics, storage)?;
+    }
     inhabited::check_tables_in(
         budget,
         &world,

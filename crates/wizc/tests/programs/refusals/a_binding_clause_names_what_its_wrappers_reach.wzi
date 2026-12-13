@@ -1,0 +1,106 @@
+// check-fail
+enum CellError {
+    Failed(Int64)
+}
+
+fn from_code(code: Int64) -> CellError {
+    Failed(code)
+}
+
+enum Unmade {
+    Lost
+}
+
+enum Held<T> {
+    Kept(T)
+}
+
+struct Code {
+    value: Int
+}
+
+binding counted from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding unnamed from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error no //~ ERROR foreign-clause-name
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding structured from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error Code //~ ERROR foreign-clause-name
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding generic from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error Held //~ ERROR foreign-clause-name
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding unmade from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error Unmade //~ ERROR foreign-clause-name
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding twinned from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin nowhere //~ ERROR foreign-clause-name
+    error CellError
+    resource Spare cleanup "spare_close"
+}
+
+fn main() {
+    let _ = counted.ticks()
+    let _ = Unmade.Lost
+    let _ = Held.Kept(1)
+    let _ = Code(value: 1).value
+}
