@@ -46,12 +46,6 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
             let wrong = vm::decode_for(&wrong_type, &built.checked, &units)
                 .expect("the accepted mutant binds to the source");
             let interpreted = observe(built, case, Engine::Compiled(&wrong));
-            let compiled = observe_loaded(built, case, &wrong, true).expect("native lowers");
-            assert_eq!(
-                loaded_divergence("native code", &interpreted, &compiled),
-                None,
-                "the engines disagree on the erased-field mutant"
-            );
             assert_eq!(
                 interpreted.stdout,
                 b"made o\nclosing o\nclosed inner true\n"

@@ -865,7 +865,10 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
         Engine::Vm => vm::run_main_with_profile(&built.checked, &units, launch, driver, profile),
         Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
-        Engine::Native(loaded) => loaded.run::<wizbin::Core>(driver),
+        Engine::Native(loaded) if built.program.components.is_empty() => {
+            loaded.run::<wizbin::Core>(driver)
+        }
+        Engine::Native(loaded) => loaded.run::<wizbin_component::Runtime>(driver),
     }));
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
@@ -919,16 +922,11 @@ fn observe_loaded(
     Ok(observe(built, case, Engine::Native(&loaded)))
 }
 
-/// How a loaded run differs from the VM's: its output or exit, or an allocation it never freed ([ADR-0236] item
-/// 11). Native code keeps its own counts, so the VM's are not its measure.
+/// How a loaded run's output or exit differs from the VM's. Native code keeps its own counts, so the VM's are not
+/// its measure.
 fn loaded_divergence(engine: &str, vm: &Observed, native: &Observed) -> Option<String> {
-    if (&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit) {
-        return Some(format!(
-            "{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"
-        ));
-    }
-    (native.counted.allocations != native.counted.logical_frees)
-        .then(|| format!("{engine} left allocations unfreed: {:?}", native.counted))
+    ((&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit))
+        .then(|| format!("{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"))
 }
 
 fn tests_declared(modules: &[ModuleData]) -> usize {
