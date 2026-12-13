@@ -289,7 +289,9 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         .iter()
         .map(|token| token.span)
         .filter(|span| {
-            span.end > span.start
+            !source[span.start as usize..span.end as usize]
+                .trim()
+                .is_empty()
                 && spans
                     .iter()
                     .any(|within| within.start <= span.start && span.end <= within.end)

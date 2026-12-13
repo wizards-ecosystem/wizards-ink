@@ -196,8 +196,9 @@ fn move_once(pieces: &[Piece], expected: Expected, rng: &mut Rng) -> Moved {
     };
     let written = assemble(pieces);
     let draft = project_with(&written, Level::CURRENT);
-    let source = match settled(&draft, &written) {
-        Ok(source) => source,
+    let source = match settled(&draft, &written).map(|fixed| wizc::fmt::format(&fixed)) {
+        Ok(Ok(source)) => source,
+        Ok(Err(why)) => return broken(format!("the generated program does not format: {why:?}")),
         Err(why) => return broken(format!("the generated program does not settle: {why}")),
     };
     let _ = std::fs::remove_dir_all(&draft);
