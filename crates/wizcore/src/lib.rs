@@ -8,6 +8,8 @@ pub mod machine;
 mod prim;
 mod render;
 pub mod rule;
+pub mod seq;
+pub mod table;
 pub mod term;
 pub mod value;
 
