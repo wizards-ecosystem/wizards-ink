@@ -1,6 +1,7 @@
 //! Launch grants over generated programs that exercise the scoped host operations, run under simulation.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::panic::catch_unwind;
 
@@ -56,14 +57,50 @@ const DIRECTORY_GRANTS: &[(&str, &str)] = &[
 ];
 
 const DIRECTORIES: &[&str] = &[
-    "/w/in", "/w/in/", "/w//in", "/w/./in", "/w/in/.", "/w/out/../in", "/w/in/sub/..", "/w/IN",
-    "/w/in.", "/w/in/sub", "/w", "/", "/w/out", "w/in", "/w/in/up", "/w/in/abs", "/w/in/loop",
-    "/w/in/../out", "/w/in/sub/../../out", "//w/in", "/W/in", "/w/in/sub/back",
+    "/w/in",
+    "/w/in/",
+    "/w//in",
+    "/w/./in",
+    "/w/in/.",
+    "/w/out/../in",
+    "/w/in/sub/..",
+    "/w/IN",
+    "/w/in.",
+    "/w/in/sub",
+    "/w",
+    "/",
+    "/w/out",
+    "w/in",
+    "/w/in/up",
+    "/w/in/abs",
+    "/w/in/loop",
+    "/w/in/../out",
+    "/w/in/sub/../../out",
+    "//w/in",
+    "/W/in",
+    "/w/in/sub/back",
 ];
 
 const FILES: &[&str] = &[
-    "a", "sub/b", "./a", "sub//b", "sub/../a", "../out/s", "up/s", "abs/s", "loop/b", "sub/back",
-    "/w/out/s", "../secret", "s", "A", "a.", "../in/a", "b", "..", ".",
+    "a",
+    "sub/b",
+    "./a",
+    "sub//b",
+    "sub/../a",
+    "../out/s",
+    "up/s",
+    "abs/s",
+    "loop/b",
+    "sub/back",
+    "/w/out/s",
+    "../secret",
+    "s",
+    "A",
+    "a.",
+    "../in/a",
+    "b",
+    "..",
+    ".",
 ];
 
 /// The files a plain read beneath each directory finds.
@@ -214,7 +251,7 @@ fn source(ops: &[Op]) -> String {
         ("net.connect", "net", ""),
     ] {
         if effects.contains(effect) {
-            imports.push_str(&format!("import std.{module}\n"));
+            let _ = writeln!(imports, "import std.{module}");
             helpers.push('\n');
             helpers.push_str(helper);
         }
@@ -317,7 +354,8 @@ struct Compiled {
 
 fn compile(source: &str) -> Result<Compiled, String> {
     let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).map_err(|e| e.to_string())?,
+        project::analyze_source("main", "main.wzi", source.to_string())
+            .map_err(|e| e.to_string())?,
     ])
     .map_err(|error| error.to_string())?;
     let checked = project::check_modules(&modules, 0).map_err(|error| error.to_string())?;
@@ -348,10 +386,7 @@ fn compile(source: &str) -> Result<Compiled, String> {
 /// The exit code, the failure and one line per operation of a run under `launch` in the simulated world.
 fn run(compiled: &Compiled, launch: &Launch) -> (u8, String, Vec<String>) {
     let world = SimulationWorld::from_json(WORLD).expect("the simulated world");
-    let mut driver = world.driver(
-        wizc::interp::eval::TEST_SEED,
-        ExecutionProfile::default(),
-    );
+    let mut driver = world.driver(wizc::interp::eval::TEST_SEED, ExecutionProfile::default());
     let units: Vec<_> = compiled.modules.iter().map(ModuleData::unit).collect();
     let result = vm::run_main_with_driver(&compiled.checked, &units, launch, &mut driver);
     (
@@ -363,7 +398,8 @@ fn run(compiled: &Compiled, launch: &Launch) -> (u8, String, Vec<String>) {
 
 fn derive(compiled: &Compiled, flags: &[String]) -> Result<Launch, String> {
     let allowance = Allowance::parse(flags, true).map_err(|error| error.to_string())?;
-    Launch::derive(&compiled.program, &allowance).map_err(|refusal| format!("{:?}", refusal.withheld))
+    Launch::derive(&compiled.program, &allowance)
+        .map_err(|refusal| format!("{:?}", refusal.withheld))
 }
 
 /// What `grants` give `effect`: everything, or only the targets its scoped grants name.
@@ -387,7 +423,10 @@ fn scope_of(grants: &[Grant], effect: &str) -> Option<Vec<&'static str>> {
 fn endpoint(target: &str) -> (&str, Option<u16>) {
     if let Some(rest) = target.strip_prefix('[') {
         let (host, port) = rest.split_once(']').unwrap_or((rest, ""));
-        return (host, port.strip_prefix(':').and_then(|port| port.parse().ok()));
+        return (
+            host,
+            port.strip_prefix(':').and_then(|port| port.parse().ok()),
+        );
     }
     if target.parse::<IpAddr>().is_ok() {
         return (target, None);
@@ -415,7 +454,12 @@ fn same_host(left: &str, right: &str) -> bool {
 /// that was denied.
 fn out_of_scope(op: Op, line: &str, grants: &[Grant]) -> Option<String> {
     let scope = scope_of(grants, op.effect());
-    let outside = |why: &str| Some(format!("{op:?} answered `{line}` under {:?}: {why}", flags(grants)));
+    let outside = |why: &str| {
+        Some(format!(
+            "{op:?} answered `{line}` under {:?}: {why}",
+            flags(grants)
+        ))
+    };
     match op {
         Op::Read { directory, file } => {
             let scope = scope?;
@@ -567,7 +611,11 @@ fn reads_as_written(compiled: &Compiled, flag: &str) -> Result<(), String> {
         return Ok(());
     };
     let root = launch.root();
-    for granted in root.effects().iter().filter(|granted| within(granted, effect)) {
+    for granted in root
+        .effects()
+        .iter()
+        .filter(|granted| within(granted, effect))
+    {
         let bounds: Vec<&str> = root
             .bounds()
             .iter()
@@ -634,7 +682,12 @@ fn violation(ops: &[Op], grants: &[Grant], seed: u64) -> Option<String> {
         .all(|effect| grants.iter().any(|grant| within(effect, grant.effect)));
     let launch = match derive(&compiled, &flags(grants)) {
         Ok(launch) if covered => launch,
-        Ok(_) => return Some(format!("{:?} was admitted without a required grant", flags(grants))),
+        Ok(_) => {
+            return Some(format!(
+                "{:?} was admitted without a required grant",
+                flags(grants)
+            ));
+        }
         Err(_) if !covered => return None,
         Err(why) => return Some(format!("{:?} was refused: {why}", flags(grants))),
     };
@@ -731,7 +784,9 @@ fn assert_scoped(cases: usize) {
         let mut rng = Rng(seed ^ 0x4341_5053);
         let (mut scoped, mut admitted) = (0, 0);
         for case in 0..cases {
-            let ops: Vec<Op> = (0..2 + rng.below(6)).map(|_| Op::generate(&mut rng)).collect();
+            let ops: Vec<Op> = (0..2 + rng.below(6))
+                .map(|_| Op::generate(&mut rng))
+                .collect();
             let grants = generate_grants(&mut rng, &required(&ops));
             let check = seed.wrapping_mul(31).wrapping_add(case as u64);
             if let Some(why) = violation(&ops, &grants, check) {

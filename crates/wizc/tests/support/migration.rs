@@ -207,8 +207,7 @@ fn move_once(pieces: &[Piece], expected: Expected, rng: &mut Rng) -> Moved {
         Err(why) => return broken(format!("the generated program {why}")),
     };
     let lexed = syntax::lex(&source, Level::CURRENT).expect("the program lexes");
-    let edits =
-        level::migration_edits(Level::CURRENT, to, &lexed, &source).unwrap_or_default();
+    let edits = level::migration_edits(Level::CURRENT, to, &lexed, &source).unwrap_or_default();
     let mut spans: Vec<_> = edits.iter().map(|edit| edit.span).collect();
     spans.sort_by_key(|span| (span.start, span.end));
     if spans.windows(2).any(|pair| pair[1].start < pair[0].end) {

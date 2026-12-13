@@ -2,6 +2,7 @@
 //! and every one-token mutation of them.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use wizc::ast::Item;
@@ -23,11 +24,57 @@ const ERROR: &str = "pub enum BindError {\n    Failed(Int64)\n}\n\npub fn from_c
 
 /// Words a mutation writes in place of a token: every clause word, and the punctuation and types around them.
 const VOCABULARY: &[&str] = &[
-    "abi", "trust", "affinity", "twin", "error", "resource", "cleanup", "transfer", "yes", "no",
-    "none", "c", "trusted", "opaque", "native", "any", "loader", "symbol", "returns", "value",
-    "handle", "status", "nullable", "size", "callbacks", "reentrancy", "via", "abort", "fn", "uses",
-    "io", "read", "inout", "Int", "Int32", "Float", "String", "Bytes", "BindError", "\"x\"", "->",
-    "-", "(", ")", ",", ":", "{", "}", "1", "\n", "_",
+    "abi",
+    "trust",
+    "affinity",
+    "twin",
+    "error",
+    "resource",
+    "cleanup",
+    "transfer",
+    "yes",
+    "no",
+    "none",
+    "c",
+    "trusted",
+    "opaque",
+    "native",
+    "any",
+    "loader",
+    "symbol",
+    "returns",
+    "value",
+    "handle",
+    "status",
+    "nullable",
+    "size",
+    "callbacks",
+    "reentrancy",
+    "via",
+    "abort",
+    "fn",
+    "uses",
+    "io",
+    "read",
+    "inout",
+    "Int",
+    "Int32",
+    "Float",
+    "String",
+    "Bytes",
+    "BindError",
+    "\"x\"",
+    "->",
+    "-",
+    "(",
+    ")",
+    ",",
+    ":",
+    "{",
+    "}",
+    "1",
+    "\n",
+    "_",
 ];
 
 /// The parameter types a generated function takes; the first four are what `main` passes a literal for.
@@ -82,18 +129,28 @@ fn generate(rng: &mut impl Choices) -> Generated {
         resources += owned.len();
         let mut header: Vec<String> = vec![
             "abi c".to_string(),
-            format!("trust {}", ["trusted-native", "opaque-native"][rng.below(2)]),
+            format!(
+                "trust {}",
+                ["trusted-native", "opaque-native"][rng.below(2)]
+            ),
             format!("affinity {}", ["any", "loader"][rng.below(2)]),
             "twin none".to_string(),
             "error BindError".to_string(),
         ];
         header.extend(owned.iter().map(|resource| {
-            let transfer = if rng.below(2) == 0 { " transfer yes" } else { "" };
-            format!("resource {resource} cleanup \"{}_close\"{transfer}", resource.to_lowercase())
+            let transfer = if rng.below(2) == 0 {
+                " transfer yes"
+            } else {
+                ""
+            };
+            format!(
+                "resource {resource} cleanup \"{}_close\"{transfer}",
+                resource.to_lowercase()
+            )
         }));
-        source.push_str(&format!("\nbinding {name} from \"lib{name}\" {{\n"));
+        let _ = writeln!(source, "\nbinding {name} from \"lib{name}\" {{");
         for clause in shuffled(rng, header) {
-            source.push_str(&format!("    {clause}\n"));
+            let _ = writeln!(source, "    {clause}");
         }
         let last = rng.below(3);
         let mut fallible = false;
@@ -103,11 +160,18 @@ fn generate(rng: &mut impl Choices) -> Generated {
             let mut params = Vec::new();
             let mut arguments = Vec::new();
             for at in 0..rng.below(4) {
-                let choices = if callable { 4 } else { PARAMS.len() + owned.len() };
+                let choices = if callable {
+                    4
+                } else {
+                    PARAMS.len() + owned.len()
+                };
                 let pick = rng.below(choices);
                 let (ty, argument) = match PARAMS.get(pick) {
                     Some(&(ty, argument)) => (ty.to_string(), argument.to_string()),
-                    None => (format!("read {}", owned[pick - PARAMS.len()]), String::new()),
+                    None => (
+                        format!("read {}", owned[pick - PARAMS.len()]),
+                        String::new(),
+                    ),
                 };
                 if ty == "Float" {
                     if floats == 2 {
@@ -128,15 +192,17 @@ fn generate(rng: &mut impl Choices) -> Generated {
                 .collect();
             let (ty, word, _) = returns[rng.below(returns.len())];
             fallible |= ty.contains("BindError");
-            let ty = ty.replace(
-                "{resource}",
-                owned.first().map_or("", String::as_str),
-            );
-            let uses = if !callable && rng.below(3) == 0 { " uses io" } else { "" };
-            source.push_str(&format!(
-                "\n    fn f{function}({}){ty}{uses}\n",
+            let ty = ty.replace("{resource}", owned.first().map_or("", String::as_str));
+            let uses = if !callable && rng.below(3) == 0 {
+                " uses io"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                source,
+                "\n    fn f{function}({}){ty}{uses}",
                 params.join(", ")
-            ));
+            );
             let clauses = vec![
                 format!("symbol \"{name}_f{function}\""),
                 format!("returns {word}"),
@@ -144,7 +210,7 @@ fn generate(rng: &mut impl Choices) -> Generated {
                 "reentrancy none".to_string(),
             ];
             for clause in shuffled(rng, clauses) {
-                source.push_str(&format!("        {clause}\n"));
+                let _ = writeln!(source, "        {clause}");
             }
             if callable {
                 let call = format!("    let _ = {name}.f0({})\n", arguments.join(", "));
@@ -162,9 +228,10 @@ fn generate(rng: &mut impl Choices) -> Generated {
         }
         source.push_str("}\n");
     }
-    source.push_str(&format!(
-        "\nfn helper() {{\n{helper}}}\n\nfn idle() {{\n{idle}}}\n\nfn main() {{\n{main}    helper()\n}}\n"
-    ));
+    let _ = writeln!(
+        source,
+        "\nfn helper() {{\n{helper}}}\n\nfn idle() {{\n{idle}}}\n\nfn main() {{\n{main}    helper()\n}}"
+    );
     Generated {
         source,
         reached,
@@ -212,10 +279,7 @@ fn meaning(source: &str) -> Result<String, String> {
             let ast = module.ast();
             for item in &ast.items {
                 if let Item::Foreign(def) = item {
-                    meaning.push_str(&format!(
-                        "{:?}\n",
-                        wizc::foreign::binding::read(def, ast)
-                    ));
+                    let _ = writeln!(meaning, "{:?}", wizc::foreign::binding::read(def, ast));
                 }
             }
         }
@@ -234,13 +298,14 @@ fn meaning(source: &str) -> Result<String, String> {
 }
 
 fn formatted(source: &str) -> Result<Option<String>, String> {
-    catch_unwind(|| wizc::fmt::format(source).ok()).map_err(|_| "formatting it panicked".to_string())
+    catch_unwind(|| wizc::fmt::format(source).ok())
+        .map_err(|_| "formatting it panicked".to_string())
 }
 
 /// The spans of the module's binding declarations.
 fn declarations(source: &str) -> Vec<Span> {
-    let module = project::analyze_source("main", "main.wzi", source.to_string())
-        .expect("a module analyzes");
+    let module =
+        project::analyze_source("main", "main.wzi", source.to_string()).expect("a module analyzes");
     module
         .ast()
         .items
@@ -269,7 +334,9 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         Err(why) => return Some(why),
     };
     if formatted(&canonical) != Ok(Some(canonical.clone())) {
-        return Some(format!("formatting is not idempotent\n--- formatted\n{canonical}"));
+        return Some(format!(
+            "formatting is not idempotent\n--- formatted\n{canonical}"
+        ));
     }
     if meaning(&canonical) != meaning(source) {
         return Some(format!(
@@ -312,10 +379,7 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
             .iter()
             .find(|span| span.start as usize <= start && end <= span.end as usize)
             .expect("the token lies in a declaration");
-        let (from, to) = (
-            declaration.start as i64,
-            declaration.end as i64 + shift,
-        );
+        let (from, to) = (declaration.start as i64, declaration.end as i64 + shift);
         let shown = || {
             format!(
                 "`{}` at {start}..{end} written as {replacement:?}\n--- mutant\n{mutant}",
@@ -339,11 +403,14 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         if let Some(text) = &mutant_text
             && formatted(text) != Ok(Some(text.clone()))
         {
-            return Some(format!("formatting the mutant is not idempotent: {}", shown()));
+            return Some(format!(
+                "formatting the mutant is not idempotent: {}",
+                shown()
+            ));
         }
         let read = meaning(&mutant);
-        if read.is_err() {
-            return Some(format!("{}: {}", read.unwrap_err(), shown()));
+        if let Err(why) = &read {
+            return Some(format!("{why}: {}", shown()));
         }
         if read == original && mutant_text.as_ref() != Some(&canonical) {
             return Some(format!(
@@ -354,7 +421,10 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         if let Some(text) = &mutant_text
             && meaning(text) != read
         {
-            return Some(format!("the formatted mutant means something else: {}", shown()));
+            return Some(format!(
+                "the formatted mutant means something else: {}",
+                shown()
+            ));
         }
     }
     None
@@ -375,7 +445,12 @@ fn launch_names_the_reach(generated: &Generated) -> Option<String> {
     };
     let image = match wizir::image::encode(&program).map(|bytes| wizir::image::decode(&bytes)) {
         Ok(Ok(image)) => image,
-        other => return Some(format!("the module's image does not verify: {:?}", other.err())),
+        other => {
+            return Some(format!(
+                "the module's image does not verify: {:?}",
+                other.err()
+            ));
+        }
     };
     let denied = Allowance::parse(&[], true).expect("a deny-all allowance");
     let withheld: BTreeSet<String> = match Launch::derive(&image, &denied) {
@@ -407,9 +482,7 @@ fn launch_names_the_reach(generated: &Generated) -> Option<String> {
                 .map(|reach| reach.binding.clone())
                 .collect();
             if named != generated.reached {
-                return Some(format!(
-                    "a launch granting {flags:?} names {named:?}"
-                ));
+                return Some(format!("a launch granting {flags:?} names {named:?}"));
             }
         }
         Err(refusal) => return Some(format!("granting {flags:?} is refused: {refusal:?}")),
@@ -418,7 +491,9 @@ fn launch_names_the_reach(generated: &Generated) -> Option<String> {
     stray.push("native:main.unreached".to_string());
     let stray_allowance = Allowance::parse(&stray, true).expect("native grants parse");
     if Launch::derive(&image, &stray_allowance).is_ok() {
-        return Some(format!("a launch granting the unreached {stray:?} was admitted"));
+        return Some(format!(
+            "a launch granting the unreached {stray:?} was admitted"
+        ));
     }
     None
 }
