@@ -61,11 +61,11 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
             Err(why) =>
                 return Err(unclaimed(edit.path, why, restore(places, edits, done)))
         }
+        done.push(index)
         if let Err(reason) = installed {
             let rollback = restore(places, edits, done)
             return Err(unclaimed(edit.path, Unclaimed.Failed(reason), rollback))
         }
-        done.push(index)
     }
     Ok(())
 }
@@ -120,8 +120,8 @@ fn commit_failure(path: String, why: String) -> LoadError {
     )
 }
 
-/// Puts back the original of every file in `done`, newest first, unless it no longer holds the
-/// bytes this commit wrote; answers what could not be restored.
+/// Puts back the original of every file in `done` that holds the bytes this commit wrote, newest
+/// first, a replacement that failed after its rename included; answers what could not be restored.
 fn restore(
     places: List<(fs.Dir, String)>,
     edits: List<Edit>,
@@ -134,6 +134,7 @@ fn restore(
         let (dir, name) = places[index]
         let edit = edits[index]
         let restored = match fs.read_bytes(dir, name) {
+            Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
             Ok(bytes) if bytes == edit.source.encode_utf8() =>
                 reasoned(fs.replace(dir, name, edit.original.encode_utf8()))
             Ok(_) => Err("installed file {edit.path} does not hold the bytes written")

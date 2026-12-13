@@ -306,14 +306,19 @@ fn replace(dir: &Dir, path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
-/// Makes a new or renamed entry survive a crash; only Unix can sync a directory.
+/// Makes a new or renamed entry survive a crash; only Unix can sync a directory. A `Dir` may hold
+/// a path-only descriptor, which cannot be synced, so the directory is reopened to read.
 #[cfg(unix)]
 fn sync_parent(dir: &Dir, path: &Path) -> io::Result<()> {
-    let parent = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent)?,
-        _ => dir.try_clone()?,
+    use rustix::fs::{Mode, OFlags, fsync, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            openat(&dir.open_dir(parent)?, ".", flags, Mode::empty())
+        }
+        _ => openat(dir, ".", flags, Mode::empty()),
     };
-    parent.into_std_file().sync_all()
+    Ok(fsync(opened?)?)
 }
 
 #[cfg(not(unix))]
