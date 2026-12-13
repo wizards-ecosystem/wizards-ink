@@ -390,7 +390,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
         ),
         (
             "D: a map key is untyped",
-            "fn main() uses io {\n var m = {1: 10}\n m[2] = 20\n print(\"{m.len()}\")\n}\n",
+            "fn main() uses io {\n var m = [1: 10]\n m[2] = 20\n print(\"{m.len()}\")\n}\n",
             |program| float_for(body_named(program, "main"), 2),
             None,
         ),
