@@ -44,7 +44,13 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     var programs = List<Snapshot>()
     for path in paths {
         let target = query_inputs.target_of(caps, path)
-        match query_inputs.open_checked(caps, input, target, Map<String, String>()) {
+        match query_inputs.open_checked(
+            caps,
+            input,
+            target,
+            Map<String, String>(),
+            false,
+        ) {
             Ok(snapshot) => programs.push(snapshot)
             Err(error) => {
                 let (code, message) = query_inputs.error_detail(error)

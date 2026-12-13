@@ -54,6 +54,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
         input,
         target,
         Map<String, String>(),
+        false,
     ) {
         Ok(snapshot) => snapshot
         Err(error) => {

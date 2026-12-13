@@ -91,6 +91,7 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
         input,
         target,
         Map<String, String>(),
+        false,
     ) {
         Ok(found) => found
         Err(error) => {
