@@ -475,7 +475,7 @@ impl Vm<'_> {
                 span: caller.spans[task.pc as usize],
             };
             let key = self.task_slot();
-            let linear = self.result_linear(task.caller_body, task.pc as usize);
+            let holds_resource = self.result_holds_resource(task.caller_body, task.pc as usize);
             self.register_native_task(
                 PreparedTask {
                     key,
@@ -485,7 +485,7 @@ impl Vm<'_> {
                 task.body,
                 task.captures,
                 task.handle,
-                linear,
+                holds_resource,
                 site,
             );
         }
@@ -554,8 +554,15 @@ impl Vm<'_> {
         let handle = state.publish_spawn(spawn.dst);
         state.resume_spawn(spawn.pc + 1);
         self.keep_native(index, state);
-        let linear = self.result_linear(spawn.caller_body, spawn.pc as usize);
-        self.register_native_task(prepared, spawn.body, spawn.captures, handle, linear, site);
+        let holds_resource = self.result_holds_resource(spawn.caller_body, spawn.pc as usize);
+        self.register_native_task(
+            prepared,
+            spawn.body,
+            spawn.captures,
+            handle,
+            holds_resource,
+            site,
+        );
         Ok(None)
     }
 
@@ -667,7 +674,7 @@ impl Vm<'_> {
         body: BodyId,
         captures: Vec<NativeValue>,
         handle: wizexec::native::NativePendingHandle,
-        linear: bool,
+        holds_resource: bool,
         site: Site,
     ) {
         for capture in &captures {
@@ -689,6 +696,6 @@ impl Vm<'_> {
                 SchedulerTaskHandle::Compact(handle)
             }
         };
-        self.register_task_state(prepared, state, handle, linear, heap);
+        self.register_task_state(prepared, state, handle, holds_resource, heap);
     }
 }

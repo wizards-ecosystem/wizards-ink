@@ -96,9 +96,9 @@ Trap: Rust readers expect `let _ = lease` to leave the lease alive until the end
 | Q | Answer | Evidence |
 | --- | --- | --- |
 | 1 | The values at line 15: `eu`, 1 and `first`. `spawn` copies what it uses when the task is created. | `out 2` |
-| 2 | No. A task works on copies and cannot reach back into its parent; the parent keeps its own changes. | `out 4` |
-| 3 | It returns the same value again. A task whose result is copyable can be joined any number of times. | `out 2`, `out 3` |
-| 4 | The `join` calls on lines 20 to 22, and the end of the scope on line 23, which waits for every task it started. `spawn` itself does not wait, and `describe` cannot suspend. Hover on each `join` shows its `suspend` fact. | `effects main`, `effects describe` |
+| 2 | No. A task works on copies and cannot reach back into its parent; the parent keeps its own changes. | `out 3` |
+| 3 | The program is refused before it runs: `join` consumes the handle, so a second `join` is `use-after-move`. A task is joined once ([ADR-0233](../../docs/decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md)). | `out 2` |
+| 4 | The `join` calls on lines 20 and 21, and the end of the scope on line 22, which waits for every task it started. `spawn` itself does not wait, and `describe` cannot suspend. Hover on each `join` shows its `suspend` fact. | `effects main`, `effects describe` |
 
 Trap: Python readers (threads passing object references) and Go readers who picture a
 closure over the variables expect `early` to see `us x4` or `changed`.
@@ -122,7 +122,7 @@ Trap: Go and Python readers expect `cloth` to vanish without a close; readers ex
 | --- | --- | --- |
 | 1 | No. The channel has room for two messages. | `out 1`, `out 2` |
 | 2 | Only once the `reader` task is waiting to receive: capacity 0 is a rendezvous. | `out 4`, `out 5` |
-| 3 | No. Joining a finished task returns at once, and a copyable result can be joined twice: 5 and 5. | `out 5` |
+| 3 | No. Joining a finished task returns at once: 5. A handle is joined once, so a second `sum.join()` would be `use-after-move`. | `out 5` |
 | 4 | The first two sends fill the empty channel; the third waits for room, and no task can ever receive. The runtime detects that every task is blocked and panics at line 3; `drained` never prints. | `out 6`, `out 7`, `err 1`, `exit` |
 | 5 | `checksum` cannot suspend: it has no `suspend` fact. It can still be preempted at fuel checks (every loop back-edge and call), which is scheduling, not suspension. | `effects checksum` |
 

@@ -191,10 +191,10 @@ impl Table {
                 let lacks = matches!(self.wanted, Trait::Eq | Trait::Ord | Trait::Hash);
                 walk.value(Formula::new(lacks, meter)?, meter)?;
             }
-            Ty::Task(inner) if self.wanted == Trait::Copy => {
-                walk.step(Step::Visit(inner), meter)?;
+            Ty::Task(_) => {
+                walk.value(Formula::new(true, meter)?, meter)?;
             }
-            Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
+            Ty::Fn(..) | Ty::Chan(_) => {
                 walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;
             }
             Ty::Map(_, _) | Ty::Set(_) if self.wanted == Trait::Ord => {

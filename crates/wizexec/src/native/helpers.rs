@@ -957,16 +957,25 @@ pub unsafe extern "C" fn wizzy_native_task_join(
     let Some(handle) = elided_source_handle(state, dst, src) else {
         return HELPER_FALLBACK;
     };
+    // The result moves out to its one joiner, as the scheduler's join moves it.
     let result = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::Task(task))) => match &*task.borrow() {
-            TaskResult::Done(value) => NativeValue::of_guest(value),
-            TaskResult::Running(_) | TaskResult::Cancelled | TaskResult::Exited => None,
-        },
-        Some(NativeObject::ScalarTask(task)) => match task.status() {
-            NativeTaskStatus::Done(value) => Some(value),
-            NativeTaskStatus::Running | NativeTaskStatus::Cancelled | NativeTaskStatus::Exited => {
-                None
+        Some(NativeObject::Guest(GuestValue::Task(task))) => {
+            let mut task = task.borrow_mut();
+            let result = match &*task {
+                TaskResult::Done(value) => NativeValue::of_guest(value),
+                _ => None,
+            };
+            if result.is_some() {
+                *task = TaskResult::Taken;
             }
+            result
+        }
+        Some(NativeObject::ScalarTask(task)) => match task.status() {
+            NativeTaskStatus::Done(value) => {
+                task.set_taken();
+                Some(value)
+            }
+            _ => None,
         },
         _ => None,
     };

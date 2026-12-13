@@ -1,0 +1,38 @@
+// check-fail
+fn work() -> Int {
+    1
+}
+
+fn copied() -> Int {
+    scope {
+        let task = spawn work()
+        let copy = task
+        task.join() + copy.join() //~ ERROR use-after-move
+    }
+}
+
+fn joined_twice() -> Int {
+    scope {
+        let task = spawn work()
+        let first = task.join()
+        first + task.join() //~ ERROR use-after-move
+    }
+}
+
+fn joined_after_cancel() -> Int {
+    scope {
+        let task = spawn work()
+        task.cancel()
+        task.join() //~ ERROR use-after-move
+    }
+}
+
+fn joined_by_a_sibling() -> Int {
+    scope {
+        let task = spawn work()
+        let sibling = spawn task.join() //~ ERROR resource-captured
+        sibling.join()
+    }
+}
+
+fn main() {}

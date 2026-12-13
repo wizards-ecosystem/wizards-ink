@@ -18,8 +18,8 @@ escape analysis cannot stack-allocate what the Wizzy side is being measured on. 
 fails the checksum comparison by construction, so it is a tamper check, not a parameter.
 
 The seven committed workloads cover recursive allocation churn, unique and shared COW,
-100k green-thread fan-out, a one-million-node iterative drop, same-frame reuse, and mixed
-list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
+100k joined and 100k unjoined green-thread fan-out, a one-million-node iterative drop,
+same-frame reuse, and mixed list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
 allocation/free totals, deferred queue peaks and drain batches are evidence from the
 untimed run.
 

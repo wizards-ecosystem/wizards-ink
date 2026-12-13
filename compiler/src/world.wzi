@@ -489,7 +489,7 @@ pub fn container_traits(name: String) -> ContainerTraits {
     match name {
         "Set" | "Map" => ContainerTraits(lacks: ord, keeps: 0)
         "Heap" => ContainerTraits(lacks: ord | hash, keeps: 0)
-        "Task" => ContainerTraits(lacks: only_copy, keeps: 0)
+        "Task" => ContainerTraits(lacks: only_copy | copy, keeps: 0)
         "Channel" => ContainerTraits(lacks: only_copy, keeps: copy)
         _ => ContainerTraits(lacks: 0, keeps: 0)
     }
