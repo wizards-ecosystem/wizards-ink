@@ -145,7 +145,6 @@ fn render(found: Comparison) -> String {
         "Assessment: {found.overall}; public authority-bound compatibility: {found.public_compatibility}",
         "Inferred authority exercise: {exercise}; effective authority bound: {ceiling}",
         "Entry: {sources.entry}; declaration byte offsets: {sources.before_offset} -> {sources.after_offset}; replacement: {sources.replacement.byte_count()} bytes",
-        "Profile: unavailable",
     ]
     for row in sources.context {
         lines.push(
