@@ -17,7 +17,8 @@ use wizexec::execution::{
 use wizexec::foreign::native::dispatch::{self, Natives};
 use wizexec::interp::builtins::{CapabilityState, Host};
 use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
-use wizexec::interp::value::{Value, load_literal};
+use wizexec::interp::heap::orphaned_deferred_remains;
+use wizexec::interp::value::{Value, drain_deferred, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
 use wizexec::native::cleanup::NativeExecution;
 use wizexec::native::{BoundaryEvents, CompiledProgram, NativeHost, NativeState, facts, scheduler};
@@ -29,6 +30,8 @@ use wizir::run_world::RunWorld;
 use wizir::span::Span;
 
 use layout::Embedded;
+
+const DEFERRED_DROP_BUDGET: usize = 256;
 
 /// The executable's process entry, which the program object's C `main` calls.
 ///
@@ -163,7 +166,7 @@ pub fn run_program<E: Extension>(
             RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
     };
-    match run_main::<E>(program, native, record, main, driver) {
+    let outcome = match run_main::<E>(program, native, record, main, driver) {
         Ok(result) => main_outcome(
             result,
             &program.world,
@@ -175,7 +178,12 @@ pub fn run_program<E: Extension>(
             driver,
             RunOutcome::failed(format!("error: native runtime: {error}")),
         ),
+    };
+    // Drops the run deferred past its last task are retired here, not by whatever runs next on this thread.
+    while orphaned_deferred_remains() {
+        drain_deferred(DEFERRED_DROP_BUDGET);
     }
+    outcome
 }
 
 /// The verified program, its compiled code and its launch; an executable does not run an image the verifier refuses.
