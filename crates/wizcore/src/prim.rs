@@ -432,16 +432,19 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let source = next();
             if let Value::Float(float) = source {
                 let truncated = float.trunc();
-                let inside = truncated >= lowest(target) as f64
-                    && truncated < highest(target) as f64 + 1.0
-                    && fits(target, truncated as i128);
-                return match (inside, checked) {
-                    (true, false) => done(Value::of_integer(target, truncated as i128)),
-                    (true, true) => {
-                        done(some(program, Value::of_integer(target, truncated as i128)))
-                    }
-                    (false, true) => done(option(program, None)),
-                    (false, false) => panic(format!(
+                let converted = if target == Some(Width::U128) {
+                    (truncated >= 0.0 && truncated < 2f64.powi(128))
+                        .then(|| Value::Fixed(Width::U128, truncated as u128 as i128))
+                } else {
+                    (truncated >= lowest(target) as f64
+                        && truncated < highest(target) as f64 + 1.0
+                        && fits(target, truncated as i128))
+                    .then(|| Value::of_integer(target, truncated as i128))
+                };
+                return match (converted, checked) {
+                    (Some(converted), false) => done(converted),
+                    (converted, true) => done(option(program, converted)),
+                    (None, false) => panic(format!(
                         "Float value {float:?} does not fit in {}",
                         domain_name(target)
                     )),
@@ -450,7 +453,11 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let Some((width, value)) = source.integer() else {
                 return panic("a conversion of no integer".to_string());
             };
-            if fits(target, value) {
+            let inside = match exact_value(width, value) {
+                Some(value) => fits(target, value),
+                None => target == Some(Width::U128),
+            };
+            if inside {
                 let converted = Value::of_integer(target, value);
                 done(if checked {
                     some(program, converted)
@@ -461,8 +468,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 done(option(program, None))
             } else {
                 panic(format!(
-                    "{} value {value} does not fit in {}",
+                    "{} value {} does not fit in {}",
                     domain_name(width),
+                    shown_integer(width, value),
                     domain_name(target)
                 ))
             }
@@ -485,6 +493,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 }
             }
             other => match other.integer() {
+                Some((Some(Width::U128), bits)) => done(Value::Float(bits as u128 as f64)),
                 Some((_, value)) => done(Value::Float(value as f64)),
                 None => panic("a conversion of no integer".to_string()),
             },
@@ -623,6 +632,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let Some((width, value)) = source.integer() else {
                 return panic("an absolute value of no integer".to_string());
             };
+            if !signed(width) {
+                return done(source);
+            }
             match value.checked_abs().filter(|value| fits(width, *value)) {
                 Some(value) => done(Value::of_integer(width, value)),
                 None => panic(format!("{} overflow in `abs`", domain_name(width))),
@@ -1297,6 +1309,67 @@ fn decoded(encoding: Encoding, endian: Endian, octets: &[u8]) -> Value {
     }
 }
 
+/// An integer's value when an `i128` holds it: a `Uint128` past `i128::MAX` has none.
+fn exact_value(width: Option<Width>, value: i128) -> Option<i128> {
+    (width != Some(Width::U128) || value >= 0).then_some(value)
+}
+
+fn shown_integer(width: Option<Width>, value: i128) -> String {
+    match width {
+        Some(Width::U128) => (value as u128).to_string(),
+        _ => value.to_string(),
+    }
+}
+
+/// `Uint128` arithmetic on its bits, `None` where the exact result leaves the domain.
+fn wide(family: Family, op: IntOp, a: u128, b: u128) -> Option<u128> {
+    let exact = match op {
+        IntOp::Add => a.checked_add(b),
+        IntOp::Sub => a.checked_sub(b),
+        IntOp::Mul => a.checked_mul(b),
+        IntOp::Div => a.checked_div(b),
+        IntOp::Rem => a.checked_rem(b),
+        IntOp::Neg => (a == 0).then_some(0),
+        IntOp::Abs => Some(a),
+        IntOp::Pow => power_by(a, b, u128::checked_mul),
+        IntOp::Shl | IntOp::Shr => None,
+    };
+    match family {
+        Family::Checked => exact,
+        Family::Wrapping => Some(exact.unwrap_or(match op {
+            IntOp::Add => a.wrapping_add(b),
+            IntOp::Sub => a.wrapping_sub(b),
+            IntOp::Mul => a.wrapping_mul(b),
+            IntOp::Neg => a.wrapping_neg(),
+            IntOp::Pow => power_by(a, b, |x, y| Some(x.wrapping_mul(y))).unwrap_or_default(),
+            _ => a,
+        })),
+        Family::Saturating => Some(exact.unwrap_or(match op {
+            IntOp::Sub | IntOp::Neg => 0,
+            _ => u128::MAX,
+        })),
+    }
+}
+
+/// `base` to the power `exponent` by squaring, `None` once `times` overflows.
+fn power_by(
+    mut base: u128,
+    mut exponent: u128,
+    times: impl Fn(u128, u128) -> Option<u128>,
+) -> Option<u128> {
+    let mut product: u128 = 1;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            product = times(product, base)?;
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            base = times(base, base)?;
+        }
+    }
+    Some(product)
+}
+
 fn fits(width: Option<Width>, value: i128) -> bool {
     match width {
         None => i64::try_from(value).is_ok(),
@@ -1419,6 +1492,9 @@ fn family_op(program: &Program, family: Family, op: IntOp, left: &Value, right: 
     let zero = matches!(op, IntOp::Div | IntOp::Rem) && b == 0;
     let answer = match op {
         IntOp::Shl | IntOp::Shr => shifted(width, op, a, int(right)),
+        _ if width == Some(Width::U128) && !zero => {
+            wide(family, op, a as u128, b as u128).map(|value| value as i128)
+        }
         IntOp::Pow => match family {
             Family::Checked => power(width, a, b),
             Family::Wrapping => {
@@ -1459,8 +1535,8 @@ pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
         (UnOp::Neg, Value::Raw(raw)) => Ok(Value::Raw(Raw::of(raw.width(), -raw.value()))),
         (UnOp::Neg, value) => {
             let (width, value) = value.integer().ok_or("a negation of no integer")?;
-            value
-                .checked_neg()
+            exact_value(width, value)
+                .and_then(i128::checked_neg)
                 .filter(|value| fits(width, *value))
                 .map(|value| Value::of_integer(width, value))
                 .ok_or_else(|| format!("{} overflow in negation", domain_name(width)))
@@ -1469,11 +1545,7 @@ pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
             let (width, value) = value.integer().ok_or("a complement of no integer")?;
             Ok(Value::of_integer(
                 width,
-                if signed(width) {
-                    !value
-                } else {
-                    highest(width) - value
-                },
+                from_pattern(width, pattern(width, !value)),
             ))
         }
         (UnOp::Not, _) => Err("a negation of no Bool".to_string()),
@@ -1501,6 +1573,23 @@ pub(crate) fn binary(
             let (width, a) = left.integer().ok_or("arithmetic on no integer")?;
             let b = right.integer().map_or(0, |(_, value)| value);
             let overflow = || format!("{} overflow in `{}`", domain_name(width), op.spelling());
+            let by_zero = b == 0 && matches!(op, BinOp::Div | BinOp::Rem);
+            if width == Some(Width::U128) && !by_zero && !matches!(op, BinOp::Shl | BinOp::Shr) {
+                let (x, y) = (a as u128, b as u128);
+                let value = match op {
+                    BinOp::Add => x.checked_add(y),
+                    BinOp::Sub => x.checked_sub(y),
+                    BinOp::Mul => x.checked_mul(y),
+                    BinOp::Div => x.checked_div(y),
+                    BinOp::Rem => x.checked_rem(y),
+                    BinOp::BitAnd => Some(x & y),
+                    BinOp::BitOr => Some(x | y),
+                    _ => Some(x ^ y),
+                };
+                return value
+                    .map(|value| Value::Fixed(Width::U128, value as i128))
+                    .ok_or_else(overflow);
+            }
             let value = match op {
                 BinOp::Add => exact(IntOp::Add, a, b),
                 BinOp::Sub => exact(IntOp::Sub, a, b),
@@ -1595,8 +1684,11 @@ fn show(program: &Program, value: &Value, format: Format) -> String {
             };
             (digits, float.is_sign_negative(), true)
         }
-        Some((_, number)) => {
-            let magnitude = number.unsigned_abs();
+        Some((width, number)) => {
+            let (magnitude, number) = match width {
+                Some(Width::U128) => (number as u128, 0),
+                _ => (number.unsigned_abs(), number),
+            };
             let digits = match format.radix {
                 Some(Radix::HexLower) => format!("{magnitude:x}"),
                 Some(Radix::HexUpper) => format!("{magnitude:X}"),

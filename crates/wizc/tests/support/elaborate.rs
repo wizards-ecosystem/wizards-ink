@@ -322,9 +322,9 @@ fn position(path: &str, source: &str, start: usize) -> String {
     format!("{path}:{}:{column}", lines + 1)
 }
 
-fn width(kind: IntKind) -> Done<Option<Width>> {
-    Ok(Some(match kind {
-        IntKind::I64 => return Ok(None),
+fn width(kind: IntKind) -> Option<Width> {
+    Some(match kind {
+        IntKind::I64 => return None,
         IntKind::I8 => Width::I8,
         IntKind::I16 => Width::I16,
         IntKind::I32 => Width::I32,
@@ -333,8 +333,8 @@ fn width(kind: IntKind) -> Done<Option<Width>> {
         IntKind::U16 => Width::U16,
         IntKind::U32 => Width::U32,
         IntKind::U64 => Width::U64,
-        IntKind::U128 => return outside("Uint128"),
-    }))
+        IntKind::U128 => Width::U128,
+    })
 }
 
 fn raw(kind: FloatKind) -> RawWidth {
@@ -354,9 +354,14 @@ fn exact(value: numeric::Exact) -> Done<i128> {
 }
 
 fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
+    if let Some(Ty::Fixed(IntKind::U128)) = ty
+        && !value.is_negative()
+    {
+        return Ok(Value::Fixed(Width::U128, value.magnitude() as i128));
+    }
     let value = exact(value)?;
     Ok(match ty {
-        Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind)?, value),
+        Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind), value),
         Some(Ty::Raw(_)) => return outside("a raw float"),
         _ => Value::Int(i64::try_from(value).or_else(|_| outside("an Int literal past Int"))?),
     })
@@ -427,7 +432,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Convert {
             to: Target::Int(kind),
             checked,
-        } => Prim::Convert(width(kind)?, checked),
+        } => Prim::Convert(width(kind), checked),
         Builtin::Convert {
             to: Target::Float,
             checked,
@@ -454,7 +459,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
                 Operation::Push => Access::Push,
             },
             match target {
-                Target::Int(kind) => Encoding::Int(width(kind)?),
+                Target::Int(kind) => Encoding::Int(width(kind)),
                 Target::Raw(kind) => Encoding::Raw(raw(kind)),
                 Target::Float => return outside("a Float at an offset"),
             },

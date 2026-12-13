@@ -12,6 +12,7 @@ use crate::term::{Domains, Program};
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
+    /// A fixed-width integer; a `Uint128` holds its bits, so one past `i128::MAX` reads negative.
     Fixed(Width, i128),
     /// A finite binary64 value.
     Float(f64),
@@ -138,7 +139,7 @@ pub enum Loc {
     Cell(usize),
 }
 
-/// Every fixed-width integer domain but `Int` and `Uint128`.
+/// Every fixed-width integer domain but `Int`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Width {
     I8,
@@ -149,6 +150,7 @@ pub enum Width {
     U16,
     U32,
     U64,
+    U128,
 }
 
 impl Width {
@@ -162,6 +164,7 @@ impl Width {
             Self::U16 => "Uint16",
             Self::U32 => "Uint32",
             Self::U64 => "Uint64",
+            Self::U128 => "Uint128",
         }
     }
 
@@ -171,7 +174,7 @@ impl Width {
             Self::I16 | Self::U16 => 16,
             Self::I32 | Self::U32 => 32,
             Self::U64 => 64,
-            Self::I128 => 128,
+            Self::I128 | Self::U128 => 128,
         }
     }
 
@@ -191,9 +194,10 @@ impl Width {
         }
     }
 
+    /// The largest value of the domain that an `i128` holds.
     pub fn max(self) -> i128 {
         match self {
-            Self::I128 => i128::MAX,
+            Self::I128 | Self::U128 => i128::MAX,
             width if width.signed() => (1i128 << (width.bits() - 1)) - 1,
             width => (1i128 << width.bits()) - 1,
         }
@@ -352,6 +356,7 @@ pub fn equal(left: &Value, right: &Value) -> bool {
 pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Fixed(Width::U128, a), Value::Fixed(_, b)) => (*a as u128).cmp(&(*b as u128)),
         (Value::Fixed(_, a), Value::Fixed(_, b)) => a.cmp(b),
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
@@ -451,6 +456,9 @@ pub fn display(program: &Program, value: &Value) -> String {
 pub fn debug(program: &Program, value: &Value, text: &mut String) {
     match value {
         Value::Int(value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Fixed(Width::U128, bits) => {
+            write!(text, "{}", *bits as u128).expect("a String accepts every write");
+        }
         Value::Fixed(_, value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Float(value) => write!(text, "{value:?}").expect("a String accepts every write"),
         Value::Raw(raw) => raw_shown(*raw, text),
