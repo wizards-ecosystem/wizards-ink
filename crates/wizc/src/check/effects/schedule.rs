@@ -278,6 +278,7 @@ impl<'budget> Walk<'budget> {
         match &statement.kind {
             StmtKind::RejectedFunction(_) => self.effects.unknown = true,
             StmtKind::Let { target, value, .. } => {
+                pending.push(|| Step::Abandon(Site::Pat(*target)))?;
                 pending.push(|| Step::Pattern(*target))?;
                 self.budget.lookup(4)?;
                 let position = match self.tables.pattern_resolutions.get(target) {
