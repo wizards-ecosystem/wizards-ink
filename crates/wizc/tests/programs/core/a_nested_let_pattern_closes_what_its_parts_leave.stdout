@@ -2,14 +2,58 @@ tuple a 1
 close i
 close g
 rest in a tuple h 5
+close m
 close k
 close j
-close m
 rest in a struct l
 close s
 close q
 rest two levels down r 3
+close w.q
+close w.s
+close w.r
+wildcards and a rest w.t
+close w.t
+close d.b
+close d.s
+close d.r
+wildcards at two depths d.t d.c
+close d.c
+close d.t
+close v.x
+close v.t
+close v.r
+an arm v.s
+close v.s
+close g.q
+close g.t
+close g.s
+after a failed guard g.r
+close g.r
+close e.t
+close e.s
+close e.r
+either side
+close l.x
+close l.s
+close l.r
+a loop binder l.t
+close l.t
+close p.x
+close p.s
+close p.r
+a parameter p.t
+close p.t
+close queued
+close c.a
+a channel in the rest c.b
+close f.q
+close fails
+close f.r
+close f.t
+close fails failed
 end
+close c.b
 close r
 close l
 close h
