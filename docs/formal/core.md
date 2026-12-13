@@ -1332,8 +1332,9 @@ before that failure propagates.
 
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
-bindings, abandons by `[R-DROP]` every linear part its wildcards matched, in reverse
-structural order, and evaluates the body. A `bind` statement, a parameter, a loop binder
+bindings, abandons by `[R-DROP]` every linear part its wildcards matched, at any depth and
+including what a `..` leaves, as one sequence in reverse structural order (the order
+`[S-CLEANUP-PLAN]` gives the value with the bound parts removed), and evaluates the body. A `bind` statement, a parameter, a loop binder
 and a closure parameter abandon what their wildcards match in the same way when they
 bind, before the code after them runs. `return`, `break`, and `continue` become their signal.
 `loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,
