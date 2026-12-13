@@ -219,8 +219,8 @@ pub fn shape(
 ) -> wirm.ShapeId {
     let made = match found.types.kind(ty) {
         Scalar(name) => scalar_shape(name)
-        Generic(index) if template => Shape.ParamShape(index)
-        Never | Generic(_) | Failed | Unsolved(_) => Shape.AnyShape
+        Generic(index) => if template { Shape.ParamShape(index) } else { Shape.AnyShape }
+        Never | Failed | Unsolved(_) => Shape.AnyShape
         Tuple(parts) =>
             if parts.count == 0 {
                 Shape.UnitShape
