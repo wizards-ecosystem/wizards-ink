@@ -10,13 +10,13 @@ pub struct Edit {
     source: String
 }
 
-/// Why an edit's file cannot be replaced: refused with a code, or a failed file operation.
+/// Why an edit's file cannot be replaced: refused with a code, or a failed operation.
 enum Unclaimed {
     Refused(String, String)
     Failed(String)
 }
 
-/// An entry a scaffold made: a file with its bytes, or a directory when `contents` is None.
+/// An entry a scaffold made: a file with its bytes, or a directory with no `contents`.
 struct Claim {
     path: String
     identity: String
@@ -120,8 +120,9 @@ fn commit_failure(path: String, why: String) -> LoadError {
     )
 }
 
-/// Puts back the original of every file in `done` that holds the bytes this commit wrote, newest
-/// first, a replacement that failed after its rename included; answers what could not be restored.
+/// Puts back the original of every file in `done` holding the bytes this commit wrote,
+/// newest first, one whose replace failed after renaming included; answers what it could
+/// not restore.
 fn restore(
     places: List<(fs.Dir, String)>,
     edits: List<Edit>,
@@ -147,8 +148,8 @@ fn restore(
     failures
 }
 
-/// Makes the directory `root` holding exactly `files`, each a path below it and its text, or
-/// leaves nothing behind.
+/// Makes the directory `root` holding exactly `files`, each a path below it and its text,
+/// or leaves nothing behind.
 pub fn scaffold(
     caps: Caps,
     root: String,
