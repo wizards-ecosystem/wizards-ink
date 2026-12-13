@@ -210,24 +210,34 @@ impl HostFiles {
                 "the working directory is not UTF-8",
             )
         })?;
+        let mut first = None;
         for bound in bounds {
             let Some(rest) = bound_remainder(text, bound, path) else {
                 continue;
             };
-            if !self.bound_roots.contains_key(bound) {
-                let root = Dir::open_ambient_dir(base.join(bound), ambient_authority())?;
-                self.bound_roots.insert(bound.clone(), root);
+            match self.beneath_bound(&base, bound, &rest) {
+                Ok(dir) => return Ok(dir),
+                Err(failure) => {
+                    first.get_or_insert(failure);
+                }
             }
-            let root = &self.bound_roots[bound];
-            return Ok(if rest.is_empty() {
-                root.try_clone()?
-            } else {
-                root.open_dir(rest)?
-            });
         }
-        Err(FsFailure::Escape(format!(
-            "{path:?} is outside every granted directory"
-        )))
+        Err(first.unwrap_or_else(|| {
+            FsFailure::Escape(format!("{path:?} is outside every granted directory"))
+        }))
+    }
+
+    fn beneath_bound(&mut self, base: &Path, bound: &str, rest: &str) -> Result<Dir, FsFailure> {
+        if !self.bound_roots.contains_key(bound) {
+            let root = Dir::open_ambient_dir(base.join(bound), ambient_authority())?;
+            self.bound_roots.insert(bound.to_string(), root);
+        }
+        let root = &self.bound_roots[bound];
+        Ok(if rest.is_empty() {
+            root.try_clone()?
+        } else {
+            root.open_dir(rest)?
+        })
     }
 }
 
