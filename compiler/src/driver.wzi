@@ -410,7 +410,9 @@ pub fn analyze_partial(
             let held = body_spans(program.world, unit.syntax, module)
             diagnostics = diagnostics.filter(
                 fn(issue) {
-                    !held.any(fn((start, end)) { start <= issue.start && issue.end <= end })
+                    !held.any(
+                        fn((start, end)) { start <= issue.start && issue.end <= end },
+                    )
                 },
             )
         }
@@ -440,9 +442,9 @@ fn body_spans(found: World, s: Syntax, module: Int) -> List<(Int, Int)> {
             }
         }
     }
-    for test in found.tests {
-        if test.module == module {
-            if let Some(body) = view.child(s, test.node, Block) {
+    for written in found.tests {
+        if written.module == module {
+            if let Some(body) = view.child(s, written.node, Block) {
                 spans.push((view.start(s, body), view.end(s, body)))
             }
         }
