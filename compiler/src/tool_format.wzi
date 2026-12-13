@@ -17,9 +17,7 @@ import tool_paths
 import toolchain
 
 /// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
-pub fn run(caps: Caps, named: String?, words: List<String>)
-    uses env, fs, io, proc
-{
+pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs, io, proc {
     let parsed = tool_args.parse(accepted, words) ?? return
     let paths = parsed.positionals
     let check = parsed.flags.contains("--check")
@@ -85,7 +83,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
         match driver.canonical(text, format_check.read_at(text, level)) {
             Ok((formatted, _)) if formatted != text =>
-                changes.push(Change(path, original: text, source: formatted))
+                changes.push(Change(path, original: Some(text), source: formatted))
             Ok(_) => {}
             Err(issues) => {
                 failed = true
@@ -117,8 +115,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         if check || !failed {
             for change in changes {
                 out.push("{change.path}\n")
-                if check {
-                    out.push(diff(change.original, change.source))
+                if let Some(original) = change.original {
+                    if check {
+                        out.push(diff(original, change.source))
+                    }
                 }
             }
         }

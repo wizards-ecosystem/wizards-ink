@@ -3,10 +3,11 @@ import manifest
 import manifest.LoadError
 import tool_paths
 
-/// A source rewritten in place: what it held when it was read and what replaces it.
+/// A file rewritten in place: what it held when it was read, None for a file it creates, and
+/// what replaces it.
 pub struct Edit {
     path: String
-    original: String
+    original: String?
     source: String
 }
 
@@ -70,11 +71,17 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
     Ok(())
 }
 
-/// Whether the file still is a regular file holding what the edit read.
+/// Whether the file still is a regular file holding what the edit read, or still is absent.
 fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<(), Unclaimed> uses fs.read {
-    let found = match fs.lstat(dir, name) {
-        Ok(found) => found
-        Err(error) => return Err(Unclaimed.Failed(manifest.reason(error)))
+    let changed = Unclaimed.Refused(
+        "stale-source",
+        "changed while edits were being prepared",
+    )
+    let found = match (fs.lstat(dir, name), edit.original) {
+        (Err(fs.Error.NotFound(_)), None) => return Ok(())
+        (Ok(_), None) => return Err(changed)
+        (Ok(found), _) => found
+        (Err(error), _) => return Err(Unclaimed.Failed(manifest.reason(error)))
     }
     if found.kind == fs.Kind.Link {
         return Err(Unclaimed.Refused("source-symlink", "is a symbolic link"))
@@ -83,14 +90,9 @@ fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<(), Unclaimed> uses 
         return Err(Unclaimed.Refused("source-not-regular", "is not a regular file"))
     }
     match fs.read_bytes(dir, name) {
-        Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
-        Ok(_) =>
-            Err(
-                Unclaimed.Refused(
-                    "stale-source",
-                    "changed while edits were being prepared",
-                ),
-            )
+        Ok(bytes) if Some(bytes) == edit.original.map(fn(text) { text.encode_utf8() }) =>
+            Ok(())
+        Ok(_) => Err(changed)
         Err(error) => Err(Unclaimed.Failed(manifest.reason(error)))
     }
 }
@@ -134,12 +136,17 @@ fn restore(
     for index in done.reversed() {
         let (dir, name) = places[index]
         let edit = edits[index]
-        let restored = match fs.read_bytes(dir, name) {
-            Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
-            Ok(bytes) if bytes == edit.source.encode_utf8() =>
-                reasoned(fs.replace(dir, name, edit.original.encode_utf8()))
-            Ok(_) => Err("installed file {edit.path} does not hold the bytes written")
-            Err(error) => Err(manifest.reason(error))
+        let original = edit.original.map(fn(text) { text.encode_utf8() })
+        let restored = match (fs.read_bytes(dir, name), original) {
+            (Err(fs.Error.NotFound(_)), None) => Ok(())
+            (Ok(bytes), Some(held)) if bytes == held => Ok(())
+            (Ok(bytes), None) if bytes == edit.source.encode_utf8() =>
+                reasoned(fs.remove_file(dir, name))
+            (Ok(bytes), Some(held)) if bytes == edit.source.encode_utf8() =>
+                reasoned(fs.replace(dir, name, held))
+            (Ok(_), _) =>
+                Err("installed file {edit.path} does not hold the bytes written")
+            (Err(error), _) => Err(manifest.reason(error))
         }
         if let Err(reason) = restored {
             failures.push("restore {edit.path}: {reason}")

@@ -141,8 +141,20 @@ def canonical(answer):
     return text
 
 
-def replay(case, directory, executable, names, environment, framed):
+def prepare(steps, directory, reference, environment):
+    """Build a session's starting tree: each step runs stage 0's wzi, or removes a path."""
+    for step in steps:
+        if "remove" in step:
+            shutil.rmtree(directory / step["remove"])
+            continue
+        result = subprocess.run([reference, *step["args"]], cwd=step["cwd"], env=environment, capture_output=True, timeout=TIMEOUT)
+        if result.returncode != 0:
+            raise SystemExit(f"a setup step {step['args']} failed: {result.stderr.decode(errors='replace')}")
+
+
+def replay(case, directory, executable, names, environment, framed, reference):
     lay_out(directory, fill(case.get("files", {}), names))
+    prepare(fill(case.get("before", []), names), directory, reference, environment)
     env = {**environment, **fill(case.get("env", {}), names)}
     cwd = fill(case.get("cwd", str(COMPILER)), names)
     if "steps" in case:
@@ -181,8 +193,8 @@ def main():
             args = case.get("args")
             mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
             framed = (args or [""])[0] == "lsp"
-            expected = replay(case, directory, [reference, *fill(case.get("reference") or args, names)], names, dict(os.environ), framed)
-            actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed)
+            expected = replay(case, directory, [reference, *fill(case.get("reference") or args, names)], names, dict(os.environ), framed, reference)
+            actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
             if actual != expected:
                 failures.append(case["name"])
                 print(f"--- {case['name']}: the compiler answers differently from stage 0")

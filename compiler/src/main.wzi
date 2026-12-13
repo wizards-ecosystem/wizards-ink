@@ -7,6 +7,7 @@ import tool_cli
 import tool_format
 import tool_interface
 import tool_levels
+import tool_package
 import toolchain
 
 /// The arguments after the program's own path.
@@ -50,6 +51,8 @@ fn main(caps: Caps) uses env, fs, io, proc {
         }
         "internal" => internal.run(caps, named, words)
         "check" => tool_check.run(caps, named, words)
+        "add" => tool_package.add(caps, named, words)
+        "update" => tool_package.update(caps, named, words)
         "fmt" => tool_format.run(caps, named, words)
         "levels" => tool_levels.run(caps, named, words)
         "interface" | "interface-diff" | "diff-certificate" =>

@@ -239,7 +239,7 @@ pub fn reach(
 
 /// `relative` from `shown` as stage 0 reaches it: never absolute, and a `..` leaves a real
 /// directory, never a link, and never climbs above an absolute root.
-fn dependency_folder(
+pub fn dependency_folder(
     shown: String,
     relative: String,
     open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read,
@@ -526,8 +526,18 @@ pub fn read_source(
     }
 }
 
-/// The text of the root's file `name`, or None where there is no such file.
-fn optional_text(root: Root, name: String) -> Result<String?, LoadError> uses fs.read {
+/// The text of the root's file `name`, as an unsaved buffer holds it or as it is saved, or None
+/// where there is no such file.
+fn optional_text(
+    root: Root,
+    sources: Map<String, String>,
+    name: String,
+) -> Result<String?, LoadError>
+    uses fs.read
+{
+    if let Some(text) = sources["./{name}"] {
+        return Ok(Some(text))
+    }
     let path = tool_paths.under(root.shown, name)
     let bytes = match fs.read_bytes(root.folder, name) {
         Ok(bytes) => bytes
@@ -540,7 +550,7 @@ fn optional_text(root: Root, name: String) -> Result<String?, LoadError> uses fs
     }
 }
 
-fn cannot_read(path: String, reason: String) -> LoadError {
+pub fn cannot_read(path: String, reason: String) -> LoadError {
     manifest.refusal("cannot-read", path, None, "cannot read: {reason}")
 }
 
@@ -592,9 +602,9 @@ fn package_graph(
 ) -> Result<Graph?, Unloaded>
     uses fs.read
 {
-    let text = (try optional_text(root, "wzi.toml")) ?? return Ok(None)
+    let text = (try optional_text(root, sources, "wzi.toml")) ?? return Ok(None)
     let package = try manifest.read("wzi.toml", text, true, toolchain)
-    let locked_text = try optional_text(root, "wzi.lock")
+    let locked_text = try optional_text(root, sources, "wzi.lock")
     let held = match locked_text {
         Some(found) => Some(try lock.read("wzi.lock", found))
         None if package.dependencies.len() > 0 =>
@@ -807,16 +817,16 @@ fn locked_member(
                 ),
             )
         }
-        if package.registry_keys[name]
+        if manifest.pinned_key(package, name)
             != row.provenance.map(fn(record) { record.registry }) {
             let why =
                 "the registry key `[registries]` pins for `{name}` is not the one {row.name} {manifest.shown(row.version)} was locked under"
             return Err(Unloaded.Refused(stale(why)))
         }
         if let Some(record) = row.provenance {
-            if !crypto.ed25519_verify(
+            if !manifest.verifies(
                 record.publisher,
-                release_message(row, files),
+                release_message(row.name, row.version, row.tree, manifest_digest(files)),
                 record.signature,
             ) {
                 let why =
@@ -849,38 +859,19 @@ fn locked_member(
         return Err(Unloaded.Refused(stale(why)))
     }
     var modules = List<Module>()
-    var native = Set<String>()
-    var declared = Set<String>()
+    var outlines = List<Outlined>()
     let texts = try sources(files, relative)
     for (name, text) in texts {
-        let key = ModuleKey(package: row.name, name: stem(name))
         let found = outlined_at(text, names, Some(file.level))
-        let items = found.outline.items
-        for index in 0..items.nodes.len() {
-            let kind = items.kinds[index]
-            if kind == outline.ItemKind.BindingDecl
-                || kind == outline.ItemKind.ComponentDecl {
-                let node = items.nodes[index]
-                native.add(foreign.native_fact(found.syntax, node))
-                if kind == outline.ItemKind.ComponentDecl {
-                    declared.add(foreign.artifact(found.syntax, node))
-                }
-            }
-        }
+        outlines.push(found)
         if is_source(name) {
+            let key = ModuleKey(package: row.name, name: stem(name))
             modules.push(
                 Module(key, path: tool_paths.under(shown, name), outlined: found),
             )
         }
     }
-    var components = List<String>()
-    for artifact in declared.to_list().sorted() {
-        for held in files {
-            if held.path == "src/{artifact}" {
-                components.push("{artifact}:{held.sha256}")
-            }
-        }
-    }
+    let (native, components) = foreign_facts(outlines, files)
     Ok(
         Member(
             name: row.name,
@@ -900,10 +891,43 @@ fn locked_member(
                 },
             ),
             modules,
-            native: native.to_list().sorted(),
-            components: components.sorted(),
+            native,
+            components,
         ),
     )
+}
+
+/// What the outlined sources of a tree declare foreign: each declaration's native fact, and each
+/// component artifact the tree ships as `artifact:sha256`, both sorted.
+pub fn foreign_facts(
+    outlines: List<Outlined>,
+    files: List<TreeFile>,
+) -> (List<String>, List<String>) {
+    var native = Set<String>()
+    var declared = Set<String>()
+    for found in outlines {
+        let items = found.outline.items
+        for index in 0..items.nodes.len() {
+            let kind = items.kinds[index]
+            if kind == outline.ItemKind.BindingDecl
+                || kind == outline.ItemKind.ComponentDecl {
+                let node = items.nodes[index]
+                native.add(foreign.native_fact(found.syntax, node))
+                if kind == outline.ItemKind.ComponentDecl {
+                    declared.add(foreign.artifact(found.syntax, node))
+                }
+            }
+        }
+    }
+    var components = List<String>()
+    for artifact in declared.to_list().sorted() {
+        for held in files {
+            if held.path == "src/{artifact}" {
+                components.push("{artifact}:{held.sha256}")
+            }
+        }
+    }
+    (native.to_list().sorted(), components.sorted())
 }
 
 fn absolute_path(path: String) -> Bool {
@@ -1357,13 +1381,13 @@ fn missing_trust(step: String, what: String) -> Unloaded {
 }
 
 /// One file of a package tree, by its path in the package, with its SHA-256 in hex.
-struct TreeFile {
+pub struct TreeFile {
     path: String
     content: Bytes
     sha256: String
 }
 
-fn tree_file(path: String, content: Bytes) -> TreeFile {
+pub fn tree_file(path: String, content: Bytes) -> TreeFile {
     TreeFile(path, content, sha256: hex(crypto.sha256(content)))
 }
 
@@ -1465,7 +1489,7 @@ let max_tree_bytes = 67108864
 /// directory is opened from its parent and each entry's own kind decides it: a link, or anything
 /// that is neither a file nor a directory, is refused, and so is a path that a supported host
 /// cannot hold or that differs from another only in case.
-fn package_tree(
+pub fn package_tree(
     workspace: fs.Dir,
     directory: String,
     label: String,
@@ -1595,7 +1619,7 @@ fn check_names(files: List<TreeFile>, label: String) -> Result<(), LoadError> {
 
 /// A dependency's package file from its tree, read as a dependency's and naming the package the
 /// lock asked for.
-fn member_file(
+pub fn member_file(
     files: List<TreeFile>,
     label: String,
     name: String,
@@ -1625,7 +1649,7 @@ fn member_file(
 }
 
 /// The `.wzi` files directly under a tree's `src/`, by file name, with their text.
-fn sources(
+pub fn sources(
     files: List<TreeFile>,
     label: String,
 ) -> Result<List<(String, String)>, LoadError> {
@@ -1651,22 +1675,34 @@ fn sources(
     Ok(found)
 }
 
-fn release_message(row: lock.Row, files: List<TreeFile>) -> Bytes {
-    let package_file =
-        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
-            ?? tree_file("", Bytes())
+/// What a publisher signs for one release: its name, version and tree, each ended by a zero
+/// byte, then the SHA-256 of its package file.
+pub fn release_message(
+    name: String,
+    version: Version,
+    tree: String,
+    digest: String,
+) -> Bytes {
     var message = Bytes()
-    for field in [row.name, manifest.shown(row.version), row.tree] {
+    for field in [name, manifest.shown(version), tree] {
         message.extend(field.encode_utf8())
         message.push(0)
     }
-    message.extend(package_file.sha256.encode_utf8())
+    message.extend(digest.encode_utf8())
     message
+}
+
+/// The SHA-256 of a tree's package file, or of nothing when it has none.
+pub fn manifest_digest(files: List<TreeFile>) -> String {
+    let package_file =
+        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
+            ?? tree_file("", Bytes())
+    package_file.sha256
 }
 
 /// A package's tree digest: each file as its path, a zero byte, its SHA-256 in hex and a line
 /// break, in path order, hashed again.
-fn tree_digest(files: List<TreeFile>) -> String {
+pub fn tree_digest(files: List<TreeFile>) -> String {
     var listing = Bytes()
     for file in files {
         listing.extend(file.path.encode_utf8())
@@ -1677,7 +1713,7 @@ fn tree_digest(files: List<TreeFile>) -> String {
     hex(crypto.sha256(listing))
 }
 
-fn hex(bytes: Bytes) -> String {
+pub fn hex(bytes: Bytes) -> String {
     var digits = List<String>()
     for byte in bytes {
         digits.push("{Int(byte):02x}")

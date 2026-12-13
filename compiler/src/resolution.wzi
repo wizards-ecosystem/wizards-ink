@@ -1,0 +1,456 @@
+// The build list a package file requires, chosen by minimal version selection (Cox, "Minimal
+// Version Selection", 2018): for each (registry, name, major) the greatest minimum any reached
+// version asks for. There is no search and so no conflict to explain; a requirement nothing can
+// meet is one of the refusals a registry read gives (an unknown, yanked or unread version).
+
+import std.fs
+import loader
+import loader.TreeFile
+import lock
+import manifest
+import manifest.LoadError
+import manifest.PackageFile
+import manifest.Toolchain
+import manifest.Version
+import registry
+import registry.Registry
+import registry.Release
+import tool_paths
+
+/// A registry release's identity: its registry, its name and its major; a path dependency's
+/// registry is empty.
+pub struct Identity {
+    registry: String
+    name: String
+    major: Int
+}
+
+struct Need {
+    identity: Identity
+    version: Version
+}
+
+/// A chosen version with the tree that holds it, read once.
+pub struct Member {
+    identity: Identity
+    version: Version
+    tree: String
+    path: String?
+    provenance: lock.Provenance?
+    yanked: Bool
+    file: PackageFile
+    files: List<TreeFile>
+}
+
+/// What a resolution reads: the project, written to only to cache fetched trees, its root package
+/// file, the lock it replaces, and the registries and path dependencies it has read so far.
+pub struct Resolver {
+    project: fs.Dir
+    root: loader.Root
+    package: PackageFile
+    previous: lock.Lock?
+    offline: Bool
+    toolchain: Toolchain
+    open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read
+    registries: Map<String, Registry>
+    releases: Map<(String, String), List<Release>>
+    paths: Map<String, Member>
+}
+
+pub fn resolver(
+    project: fs.Dir,
+    root: loader.Root,
+    package: PackageFile,
+    previous: lock.Lock?,
+    offline: Bool,
+    toolchain: Toolchain,
+    open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read,
+) -> Resolver {
+    Resolver(
+        project,
+        root,
+        package,
+        previous,
+        offline,
+        toolchain,
+        open,
+        registries: Map<String, Registry>(),
+        releases: Map<(String, String), List<Release>>(),
+        paths: Map<String, Member>(),
+    )
+}
+
+pub fn unknown_registry(name: String) -> LoadError {
+    let why = "no registry is named `{name}`: add it under `[registries]`"
+    manifest.refusal("unknown-registry", "wzi.toml", None, why)
+}
+
+pub fn unread_registry(name: String) -> LoadError {
+    let why = "registry `{name}` is not read under `--offline`"
+    manifest.refusal("not-cached", "wzi.toml", None, why)
+}
+
+/// The registry the root package names `name`, opened at the directory its entry gives.
+pub fn open_registry(
+    root: loader.Root,
+    package: PackageFile,
+    name: String,
+    open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read,
+) -> Result<Registry, LoadError>
+    uses fs.read
+{
+    let named = package.registries[name] ?? return Err(unknown_registry(name))
+    let folder = try loader.dependency_folder(root.shown, named.path, open)
+    registry.open(folder, named.path, named.key)
+}
+
+fn opened(r: inout Resolver, name: String) -> Result<Registry, LoadError> uses fs.read {
+    if let Some(held) = r.registries[name] {
+        return Ok(held)
+    }
+    if r.package.registries[name].is_none() {
+        return Err(unknown_registry(name))
+    }
+    if r.offline {
+        return Err(unread_registry(name))
+    }
+    let held = try open_registry(r.root, r.package, name, r.open)
+    r.registries[name] = held
+    Ok(held)
+}
+
+pub fn releases(
+    r: inout Resolver,
+    from: String,
+    name: String,
+) -> Result<List<Release>, LoadError>
+    uses fs.read
+{
+    if let Some(held) = r.releases[(from, name)] {
+        return Ok(held)
+    }
+    let found = try registry.releases(try opened(&r, from), name)
+    r.releases[(from, name)] = found
+    Ok(found)
+}
+
+fn release(r: inout Resolver, need: Need) -> Result<Release?, LoadError> uses fs.read {
+    let rows = try releases(&r, need.identity.registry, need.identity.name)
+    Ok(rows.filter(fn(row) { row.version == need.version }).get(0))
+}
+
+/// The registry requirements of a package file, each with the identity it selects for.
+fn needs(file: PackageFile) -> List<Need> {
+    var found = List<Need>()
+    for dependency in file.dependencies {
+        if let manifest.Requirement.Registry(version, from, _) = dependency.requirement {
+            found.push(
+                Need(
+                    identity: Identity(
+                        registry: from,
+                        name: dependency.key,
+                        major: version.major,
+                    ),
+                    version,
+                ),
+            )
+        }
+    }
+    found
+}
+
+pub fn cache_path(tree: String) -> String {
+    ".wzi/cache/{tree}"
+}
+
+fn cached(r: Resolver, tree: String) -> Bool uses fs.read {
+    match fs.stat(r.project, cache_path(tree)) {
+        Ok(found) => found.kind == fs.Kind.Dir
+        Err(_) => false
+    }
+}
+
+/// The path dependency `name`, read from the directory the root names for it.
+fn path_member(r: inout Resolver, name: String) -> Result<Member, LoadError>
+    uses fs.read
+{
+    if let Some(held) = r.paths[name] {
+        return Ok(held)
+    }
+    var relative = ""
+    for dependency in r.package.dependencies {
+        if let manifest.Requirement.Path(path) = dependency.requirement {
+            if dependency.key == name {
+                relative = path
+            }
+        }
+    }
+    let folder = try (
+        r.root.paths[relative] ?? Err(loader.cannot_read(relative, "permission denied"))
+    )
+    let files = try loader.package_tree(folder, ".", relative)
+    let file = try loader.member_file(files, relative, name, r.toolchain)
+    let member = Member(
+        identity: Identity(registry: "", name, major: file.version.major),
+        version: file.version,
+        tree: loader.tree_digest(files),
+        path: Some(relative),
+        provenance: None,
+        yanked: false,
+        file,
+        files,
+    )
+    r.paths[name] = member
+    Ok(member)
+}
+
+/// The requirements of a reached version, read from its package file alone; none where its
+/// registry holds no such version.
+fn requirements(r: inout Resolver, need: Need) -> Result<List<Need>, LoadError>
+    uses fs.read
+{
+    if need.identity.registry == "" {
+        return Ok(needs((try path_member(&r, need.identity.name)).file))
+    }
+    let row = (try release(&r, need)) ?? return Ok([])
+    let label = cache_path(row.tree)
+    let files = if cached(r, row.tree) {
+        match fs.read_bytes(r.project, "{label}/wzi.toml") {
+            Ok(content) => [loader.tree_file("wzi.toml", content)]
+            Err(_) => []
+        }
+    } else {
+        try registry.manifest_of(try opened(&r, need.identity.registry), row.tree)
+    }
+    try registry.check_manifest(row, files, label)
+    let file = try identified(files, label, need, r.toolchain)
+    Ok(needs(file))
+}
+
+/// The package file of a tree the dependency `need` reached, naming that package and version.
+fn identified(
+    files: List<TreeFile>,
+    label: String,
+    need: Need,
+    toolchain: Toolchain,
+) -> Result<PackageFile, LoadError> {
+    let file = try loader.member_file(files, label, need.identity.name, toolchain)
+    if file.version != need.version {
+        let why =
+            "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {need.identity.name} {manifest.shown(need.version)}"
+        return Err(
+            manifest.refusal("package-identity-mismatch", "{label}/wzi.toml", None, why),
+        )
+    }
+    Ok(file)
+}
+
+/// The chosen version `need`, refused when its registry lacks it or newly yanked it, and cached.
+fn chosen(r: inout Resolver, need: Need) -> Result<Member, LoadError> uses fs {
+    if need.identity.registry == "" {
+        return path_member(&r, need.identity.name)
+    }
+    let identity = need.identity
+    let version = need.version
+    let row = match try release(&r, need) {
+        Some(row) => row
+        None => {
+            let rows = try releases(&r, identity.registry, identity.name)
+            let listed = if rows.len() == 0 {
+                " (it has no versions)"
+            } else {
+                " (it has {rows.map(fn(held) { manifest.shown(held.version) }).join(", ")})"
+            }
+            let why =
+                "registry `{identity.registry}` has no {identity.name} {manifest.shown(version)}{listed}"
+            return Err(manifest.refusal("unknown-version", "wzi.toml", None, why))
+        }
+    }
+    let locked = match r.previous {
+        Some(held) =>
+            held
+                .packages
+                .any(
+                    fn(row) {
+                        row.name == identity.name && row.version == version
+                            && row.source == lock.Source.Registry(identity.registry)
+                    },
+                )
+        None => false
+    }
+    if row.yanked && !locked {
+        let why =
+            "{identity.name} {manifest.shown(version)} was yanked from `{identity.registry}`: require a later version, or keep the one already locked"
+        return Err(manifest.refusal("yanked-version", "wzi.toml", None, why))
+    }
+    let label = cache_path(row.tree)
+    let files = if cached(r, row.tree) {
+        let held = try loader.package_tree(r.project, label, label)
+        if loader.tree_digest(held) != row.tree {
+            let why =
+                "the cached files do not hash to {row.tree}: delete `.wzi/cache` and fetch again"
+            return Err(manifest.refusal("artifact-mismatch", label, None, why))
+        }
+        held
+    } else {
+        let fetched = try registry.artifact(try opened(&r, identity.registry), row.tree)
+        try place(r.project, row.tree, fetched)
+        fetched
+    }
+    let file = try identified(files, label, need, r.toolchain)
+    let from = try opened(&r, identity.registry)
+    Ok(
+        Member(
+            identity,
+            version,
+            tree: row.tree,
+            path: None,
+            provenance: registry.provenance(from, row),
+            yanked: row.yanked,
+            file,
+            files,
+        ),
+    )
+}
+
+/// Writes `files` to `.wzi/cache/<tree>` through a sibling that never carries that name until it
+/// is whole; a tree another writer placed first is kept.
+pub fn place(
+    project: fs.Dir,
+    tree: String,
+    files: List<TreeFile>,
+) -> Result<(), LoadError>
+    uses fs
+{
+    let cache = ".wzi/cache"
+    let partial = "{cache}/.partial-{tree}"
+    let failed =
+        fn(error: fs.Error) {
+            manifest.refusal(
+                "cannot-write",
+                cache,
+                None,
+                "cannot write: {manifest.reason(error)}",
+            )
+        }
+    if let Err(error) = fs.mkdir_all(project, cache) {
+        return Err(failed(error))
+    }
+    let _ = fs.remove_dir_all(project, partial)
+    let written = write_tree(project, partial, files)
+    let placed = match written {
+        Ok(()) => fs.rename_replace(project, partial, cache_path(tree))
+        Err(error) => Err(error)
+    }
+    match placed {
+        Ok(()) => Ok(())
+        Err(error) => {
+            let _ = fs.remove_dir_all(project, partial)
+            match fs.stat(project, cache_path(tree)) {
+                Ok(found) if found.kind == fs.Kind.Dir && written.is_ok() => Ok(())
+                _ => Err(failed(error))
+            }
+        }
+    }
+}
+
+fn write_tree(project: fs.Dir, at: String, files: List<TreeFile>) -> Result<(), fs.Error>
+    uses fs.write
+{
+    try fs.mkdir(project, at)
+    for file in files {
+        let (parent, _) = tool_paths.split(file.path)
+        if parent != "" {
+            try fs.mkdir_all(project, "{at}/{parent}")
+        }
+        try fs.write_bytes(project, "{at}/{file.path}", file.content)
+    }
+    Ok(())
+}
+
+/// The build list the root package requires: every identity reached through the chosen versions,
+/// at the greatest minimum any reached version asks for, sorted by identity.
+pub fn resolve(r: inout Resolver) -> Result<List<Member>, LoadError> uses fs {
+    var start = needs(r.package)
+    for dependency in r.package.dependencies {
+        if let manifest.Requirement.Path(_) = dependency.requirement {
+            let member = try path_member(&r, dependency.key)
+            start.push(Need(identity: member.identity, version: member.version))
+        }
+    }
+    var best = Map<Identity, Version>()
+    var reached = Map<Need, List<Need>>()
+    var pending = start
+    while let Some(need) = pending.pop() {
+        if reached.contains_key(need) {
+            continue
+        }
+        if (best[need.identity] ?? need.version) <= need.version {
+            best[need.identity] = need.version
+        }
+        let next = try requirements(&r, need)
+        reached[need] = next
+        for found in next {
+            if !reached.contains_key(found) {
+                pending.push(found)
+            }
+        }
+    }
+    var kept = Set<Identity>()
+    var walk = start.map(fn(need) { need.identity })
+    while let Some(identity) = walk.pop() {
+        if let Some(version) = best[identity] {
+            if !kept.contains(identity) {
+                kept.add(identity)
+                for found in reached[Need(identity, version)] ?? [] {
+                    walk.push(found.identity)
+                }
+            }
+        }
+    }
+    var members = List<Member>()
+    for identity in kept.to_list().sorted() {
+        if let Some(version) = best[identity] {
+            members.push(try chosen(&r, Need(identity, version)))
+        }
+    }
+    Ok(members)
+}
+
+/// The members `file` requires, as `name@version`, sorted.
+pub fn imports(members: List<Member>, file: PackageFile) -> List<String> {
+    var named = List<String>()
+    for need in needs(file) {
+        for member in members {
+            if member.identity == need.identity {
+                named.push("{member.identity.name}@{manifest.shown(member.version)}")
+            }
+        }
+    }
+    named.sorted()
+}
+
+/// The members the root requires directly, path dependencies included, as `name@version`, sorted.
+pub fn direct(members: List<Member>, root: PackageFile) -> List<String> {
+    var named = List<String>()
+    for dependency in root.dependencies {
+        for member in members {
+            let wanted = match dependency.requirement {
+                manifest.Requirement.Path(_) =>
+                    member.identity.registry == ""
+                        && member.identity.name == dependency.key
+                manifest.Requirement.Registry(version, from, _) =>
+                    member.identity
+                        == Identity(
+                            registry: from,
+                            name: dependency.key,
+                            major: version.major,
+                        )
+            }
+            if wanted {
+                named.push("{member.identity.name}@{manifest.shown(member.version)}")
+            }
+        }
+    }
+    named.sorted()
+}

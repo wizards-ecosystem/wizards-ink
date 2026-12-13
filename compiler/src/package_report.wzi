@@ -1,0 +1,285 @@
+// What a change of lock does to the six facts of each package, and what the root's policy makes of
+// each change: the report `wzi add`, `wzi update` and `wzi audit` print.
+
+import std.crypto
+import loader
+import lock
+import manifest
+import manifest.Disposition
+import manifest.Policy
+
+/// The six facts in report order; `build` is a fact no policy or acknowledgment covers.
+let report_facts = ["declared", "inferred", "native", "build", "provenance", "artifacts"]
+
+pub struct Delta {
+    fact: String
+    added: List<String>
+    removed: List<String>
+    digest: String
+    disposition: Disposition
+    acknowledged: Bool
+}
+
+pub struct Change {
+    package: String
+    version: String
+    /// The version the lock held before, absent for a package it did not hold.
+    previous: String?
+    /// The packages from the direct dependency down to this one.
+    via: List<String>
+    deltas: List<Delta>
+}
+
+pub struct Report {
+    root: String
+    changes: List<Change>
+    /// Locked versions their registry has since yanked, as `name@version`.
+    yanked: List<String>
+    /// Names the registry holds that read like a dependency `wzi add` was asked for.
+    warnings: List<String>
+}
+
+fn items(row: lock.Row, fact: String) -> List<String> {
+    match fact {
+        "declared" => row.declared
+        "inferred" => row.inferred
+        "native" => row.native
+        "build" => row.plugins
+        "provenance" => {
+            var held = [
+                match row.source {
+                    lock.Source.Registry(name) => "registry {name}"
+                    lock.Source.Path(path) => "path {path}"
+                },
+            ]
+            if let Some(record) = row.provenance {
+                held.push("registry-key {record.registry}")
+                held.push("publisher {record.publisher}")
+            }
+            held
+        }
+        _ => ["tree {row.tree}"]
+    }
+}
+
+/// The digest an acknowledgment binds: one fact of one version, as it stands.
+pub fn fact_digest(row: lock.Row, fact: String) -> String {
+    let lines = [
+        "wizzy.fact-v1",
+        row.name,
+        manifest.shown(row.version),
+        fact,
+        items(row, fact).sorted().join("\n"),
+    ]
+    loader.hex(crypto.sha256(lines.join("\n").encode_utf8()))
+}
+
+/// The acknowledgments of `found` whose digest still names the fact they cover.
+pub fn standing(found: lock.Lock) -> List<lock.Acknowledgment> {
+    found
+        .acknowledgments
+        .filter(
+            fn(held) {
+                found
+                    .packages
+                    .any(
+                        fn(row) {
+                            row.name == held.package && row.version == held.version
+                                && fact_digest(row, manifest.facts[held.fact])
+                                    == held.digest
+                        },
+                    )
+            },
+        )
+}
+
+/// For each row of `after`, the packages from a direct dependency down to it, found breadth
+/// first.
+fn attribution(after: lock.Lock, direct: List<String>) -> List<List<String>> {
+    var index = Map<String, Int>()
+    for at in 0..after.packages.len() {
+        let row = after.packages[at]
+        index["{row.name}@{manifest.shown(row.version)}"] = at
+    }
+    var paths = after.packages.map(fn(_) { List<String>() })
+    var found = after.packages.map(fn(_) { false })
+    var pending = Deque<Int>()
+    for name in direct {
+        if let Some(at) = index[name] {
+            if !found[at] {
+                found[at] = true
+                paths[at] = [after.packages[at].name]
+                pending.push_back(at)
+            }
+        }
+    }
+    while let Some(at) = pending.pop_front() {
+        for dependency in after.packages[at].dependencies {
+            if let Some(next) = index[dependency] {
+                if !found[next] {
+                    found[next] = true
+                    var through = paths[at]
+                    through.push(after.packages[next].name)
+                    paths[next] = through
+                    pending.push_back(next)
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn disposition(policy: Policy, fact: String) -> Disposition {
+    match manifest.facts.index_of(fact) {
+        Some(rank) => policy.dispositions[rank]
+        None => Disposition.Allow
+    }
+}
+
+/// What installing `after` over `before` changes in the six facts of every package, and what
+/// `policy` makes of each change.
+pub fn diff(
+    before: lock.Lock,
+    after: lock.Lock,
+    direct: List<String>,
+    policy: Policy,
+) -> Report {
+    let via = attribution(after, direct)
+    var changes = List<Change>()
+    for at in 0..after.packages.len() {
+        let row = after.packages[at]
+        let held = before
+            .packages
+            .filter(
+                fn(earlier) {
+                    earlier.name == row.name && earlier.version.major == row.version.major
+                },
+            )
+            .get(0)
+        var deltas = List<Delta>()
+        for fact in report_facts {
+            let now = items(row, fact)
+            let was = held.map(fn(earlier) { items(earlier, fact) }) ?? []
+            let added = now.filter(fn(item) { !was.contains(item) })
+            let removed = was.filter(fn(item) { !now.contains(item) })
+            if added.len() == 0 && removed.len() == 0 {
+                continue
+            }
+            let digest = fact_digest(row, fact)
+            let rank = manifest.facts.index_of(fact)
+            let acknowledged = after
+                .acknowledgments
+                .any(
+                    fn(ack) {
+                        ack.package == row.name && ack.version == row.version
+                            && Some(ack.fact) == rank
+                            && ack.digest == digest
+                    },
+                )
+            deltas.push(
+                Delta(
+                    fact,
+                    added,
+                    removed,
+                    digest,
+                    disposition: if added.len() == 0 {
+                        Disposition.Allow
+                    } else {
+                        disposition(policy, fact)
+                    },
+                    acknowledged,
+                ),
+            )
+        }
+        if deltas.len() > 0 {
+            changes.push(
+                Change(
+                    package: row.name,
+                    version: manifest.shown(row.version),
+                    previous: held.map(fn(earlier) { manifest.shown(earlier.version) }),
+                    via: via[at],
+                    deltas,
+                ),
+            )
+        }
+    }
+    let yanked = after
+        .packages
+        .filter(fn(row) { row.yanked })
+        .map(fn(row) { "{row.name}@{manifest.shown(row.version)}" })
+    Report(root: after.root, changes, yanked, warnings: [])
+}
+
+/// Every change a `deny` policy refuses until it is acknowledged.
+pub fn denied(report: Report) -> List<(Change, Delta)> {
+    var found = List<(Change, Delta)>()
+    for change in report.changes {
+        for delta in change.deltas {
+            if delta.disposition == Disposition.Deny && !delta.acknowledged {
+                found.push((change, delta))
+            }
+        }
+    }
+    found
+}
+
+/// The commands that accept each refused change.
+pub fn commands(report: Report) -> List<String> {
+    denied(report).map(
+        fn((change, delta)) {
+            "wzi audit --acknowledge {change.package}@{change.version} {delta.fact} {delta.digest}"
+        },
+    )
+}
+
+pub fn render(report: Report) -> String {
+    var out = List<String>()
+    for warning in report.warnings {
+        out.push("warning[near-name]: {warning}\n")
+    }
+    if report.changes.len() == 0 {
+        out.push("no dependency fact changed\n")
+    }
+    for change in report.changes {
+        let was = match change.previous {
+            None => " (new)"
+            Some(earlier) if earlier != change.version => " (was {earlier})"
+            Some(_) => ""
+        }
+        let through = change.via.map(fn(name) { " -> {name}" }).join("")
+        out.push(
+            "{change.package} {change.version}{was}  required by: {report.root}{through}\n",
+        )
+        if change.previous.is_none() {
+            for fact in report_facts {
+                match change.deltas.filter(fn(delta) { delta.fact == fact }).get(0) {
+                    Some(delta) => out.push(line(delta))
+                    None => out.push("  {fact:<10} none\n")
+                }
+            }
+        } else {
+            for delta in change.deltas {
+                out.push(line(delta))
+            }
+        }
+    }
+    for name in report.yanked {
+        out.push(
+            "yanked {name}: its registry no longer offers it and this lock still builds it\n",
+        )
+    }
+    out.push("unchanged permissions never imply benign behavior\n")
+    out.join("")
+}
+
+fn line(delta: Delta) -> String {
+    var shown = delta.added.map(fn(item) { "+{item}" })
+    shown.extend(delta.removed.map(fn(item) { "-{item}" }))
+    let mark = match (delta.disposition, delta.acknowledged) {
+        (Disposition.Allow, _) => ""
+        (Disposition.Warn, _) => "  WARN"
+        (Disposition.Deny, true) => "  DENY (acknowledged)"
+        (Disposition.Deny, false) => "  DENY"
+    }
+    "  {delta.fact:<10} {shown.join(", ")}{mark}\n"
+}

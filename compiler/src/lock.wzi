@@ -1,23 +1,29 @@
 // A lock read against its closed schema as stage 0 reads it: the header, the toolchain and root
-// it was written for, and its rows, each checked and in the order the toolchain writes them.
+// it was written for, and its rows, each checked and in the order the toolchain writes them. The
+// key lists below are the schema in both directions: a read admits exactly them and a write
+// emits them in their order.
 
 import manifest
 import manifest.Fields
 import manifest.LoadError
 import manifest.Version
+import toml
 import toml.Entry
 import toml.Pos
 import toml.Section
+import toml.Value
 
 pub enum Source {
     Registry(String)
     Path(String)
 }
 
+/// The keys a registry package was verified under, each `ed25519:` and base64, and the
+/// publisher's signature of the release.
 pub struct Provenance {
     registry: String
-    publisher: Bytes
-    signature: Bytes
+    publisher: String
+    signature: String
 }
 
 pub struct Row {
@@ -25,19 +31,25 @@ pub struct Row {
     version: Version
     source: Source
     tree: String
-    provenance: Provenance?
     /// The locked packages it imports, each written `name@version`.
     dependencies: List<String>
-    /// The facts its sources and package file determine: each foreign declaration, each shipped
-    /// component as `artifact:sha256`, and its plugin's declaration.
+    /// The effects its public functions declare and exercise.
+    declared: List<String>
+    inferred: List<String>
+    /// The facts its sources and package file determine: each foreign declaration, its plugin's
+    /// declaration, and each shipped component as `artifact:sha256`.
     native: List<String>
-    components: List<String>
     plugins: List<String>
+    components: List<String>
+    provenance: Provenance?
+    yanked: Bool
 }
 
 pub struct Lock {
+    toolchain: String
     root: String
     packages: List<Row>
+    acknowledgments: List<Acknowledgment>
     trust: List<Trust>
     libraries: List<Library>
 }
@@ -53,6 +65,33 @@ pub struct Trust {
 
 let header = "wizzy.lock-v1"
 
+let top_keys = ["lock", "toolchain", "root"]
+
+let package_keys =
+    [
+        "name",
+        "version",
+        "source",
+        "tree",
+        "dependencies",
+        "authority",
+        "native",
+        "plugins",
+        "components",
+        "provenance",
+        "yanked",
+    ]
+
+let authority_keys = ["declared", "inferred"]
+
+let provenance_keys = ["registry", "publisher", "signature"]
+
+let acknowledgment_keys = ["package", "version", "fact", "digest"]
+
+let trust_keys = ["step", "plugin", "artifact", "inputs", "tools", "outputs"]
+
+let library_keys = ["step", "library", "triple", "sha256", "path"]
+
 let codes =
     manifest.Codes(
         unknown: "invalid-lockfile",
@@ -61,11 +100,9 @@ let codes =
         missing: "invalid-lockfile",
     )
 
-/// The facts an acknowledgment may cover, in the order stage 0 sorts them.
-let facts = ["declared", "inferred", "native", "provenance", "artifacts"]
-
-/// A reviewed fact, ordered as stage 0 sorts acknowledgments: package, version, fact, digest.
-struct Acknowledgment {
+/// A reviewed fact, ordered as stage 0 sorts acknowledgments: package, version, fact (its rank
+/// in `manifest.facts`), digest; the digest binds the fact's value for that version.
+pub struct Acknowledgment {
     package: String
     version: Version
     fact: Int
@@ -83,23 +120,16 @@ pub struct Library {
 pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
     let doc = try manifest.document(path, text)
     let start = Pos(line: 1, column: 1)
-    let top = try manifest.closed(
-        path,
-        codes,
-        "the top level",
-        start,
-        doc.root,
-        ["lock", "toolchain", "root"],
-    )
+    let top = try manifest.closed(path, codes, "the top level", start, doc.root, top_keys)
     let (written, at) = try manifest.required(top, "lock")
     if written != header {
         let why = "`{written}` is not a lock this toolchain reads: it reads `{header}`"
         return Err(manifest.invalid(top, at, why))
     }
-    let _ = try inline_string(top, "toolchain", "version", start)
+    let toolchain = try inline_string(top, "toolchain", "version", start)
     let root = try inline_string(top, "root", "name", start)
     var packages = List<Row>()
-    var acknowledged: Acknowledgment? = None
+    var acknowledgments = List<Acknowledgment>()
     var steps = List<Trust>()
     var libraries = List<Library>()
     for section in doc.sections {
@@ -120,12 +150,12 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
             steps.push(step)
         } else if row_name == "acknowledgment" {
             let held = try read_acknowledgment(path, section)
-            if let Some(last) = acknowledged {
+            if let Some(last) = acknowledgments.last() {
                 if last >= held {
                     return Err(out_of_order(path, section))
                 }
             }
-            acknowledged = Some(held)
+            acknowledgments.push(held)
         } else {
             let row = try read_package(path, section)
             if packages.len() > 0
@@ -137,7 +167,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
     }
     try check_libraries(path, steps.map(fn(row) { row.step }), libraries)
     try check_held(path, packages)
-    Ok(Lock(root, packages, trust: steps, libraries))
+    Ok(Lock(toolchain, root, packages, acknowledgments, trust: steps, libraries))
 }
 
 fn out_of_order(path: String, section: Section) -> LoadError {
@@ -173,7 +203,7 @@ fn version_of(row: Fields) -> Result<Version, LoadError> {
 }
 
 /// Sixty-four lowercase hex digits, as a SHA-256 is written.
-fn is_digest(text: String) -> Bool {
+pub fn is_digest(text: String) -> Bool {
     let bytes = text.encode_utf8()
     if bytes.len() != 64 {
         return false
@@ -210,19 +240,7 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
         "[[package]]",
         section.at,
         section.entries,
-        [
-            "name",
-            "version",
-            "source",
-            "tree",
-            "dependencies",
-            "authority",
-            "native",
-            "plugins",
-            "components",
-            "provenance",
-            "yanked",
-        ],
+        package_keys,
     )
     let (name, _) = try manifest.required(row, "name")
     let version = try version_of(row)
@@ -247,15 +265,15 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
         "`authority`",
         at,
         entries,
-        ["declared", "inferred"],
+        authority_keys,
     )
     let provenance = match try manifest.inline(row, "provenance") {
         Some((entries, at)) => Some(try read_provenance(path, entries, at))
         None => None
     }
     let dependencies = try texts(row, "dependencies")
-    let _ = try texts(authority, "declared")
-    let _ = try texts(authority, "inferred")
+    let declared = try texts(authority, "declared")
+    let inferred = try texts(authority, "inferred")
     let native = try texts(row, "native")
     let plugins = try texts(row, "plugins")
     var components = List<String>()
@@ -280,18 +298,21 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
         }
         components.push(item)
     }
-    let _ = try manifest.flag(row, "yanked")
+    let yanked = (try manifest.flag(row, "yanked")) ?? false
     Ok(
         Row(
             name,
             version,
             source,
             tree,
-            provenance,
             dependencies: dependencies.map(item_text),
+            declared: declared.map(item_text),
+            inferred: inferred.map(item_text),
             native: native.map(item_text),
-            components,
             plugins: plugins.map(item_text),
+            components,
+            provenance,
+            yanked,
         ),
     )
 }
@@ -312,23 +333,21 @@ fn read_provenance(
         "`provenance`",
         at,
         entries,
-        ["registry", "publisher", "signature"],
+        provenance_keys,
     )
-    let (registry, at) = try manifest.required(fields, "registry")
-    if manifest.ed25519_bytes(registry, 32).is_none() {
-        return Err(manifest.invalid(fields, at, "`{registry}` is not a valid registry"))
-    }
-    let publisher = try decoded(fields, "publisher", 32)
-    let signature = try decoded(fields, "signature", 64)
+    let registry = try encoded(fields, "registry", 32)
+    let publisher = try encoded(fields, "publisher", 32)
+    let signature = try encoded(fields, "signature", 64)
     Ok(Provenance(registry, publisher, signature))
 }
 
-fn decoded(fields: Fields, key: String, count: Int) -> Result<Bytes, LoadError> {
+/// The `ed25519:` text of `count` bytes the provenance holds at `key`.
+fn encoded(fields: Fields, key: String, count: Int) -> Result<String, LoadError> {
     let (text, at) = try manifest.required(fields, key)
-    match manifest.ed25519_bytes(text, count) {
-        Some(bytes) => Ok(bytes)
-        None => Err(manifest.invalid(fields, at, "`{text}` is not a valid {key}"))
+    if manifest.ed25519_bytes(text, count).is_none() {
+        return Err(manifest.invalid(fields, at, "`{text}` is not a valid {key}"))
     }
+    Ok(text)
 }
 
 fn read_acknowledgment(
@@ -341,13 +360,13 @@ fn read_acknowledgment(
         "[[acknowledgment]]",
         section.at,
         section.entries,
-        ["package", "version", "fact", "digest"],
+        acknowledgment_keys,
     )
     let (package, _) = try manifest.required(row, "package")
     let version = try version_of(row)
     let (fact, at) = try manifest.required(row, "fact")
     let fact_rank =
-        facts.index_of(fact)
+        manifest.facts.index_of(fact)
             ?? return Err(
                 manifest.invalid(
                     row,
@@ -369,7 +388,7 @@ fn read_trust(path: String, section: Section) -> Result<Trust, LoadError> {
         "[[trust]]",
         section.at,
         section.entries,
-        ["step", "plugin", "artifact", "inputs", "tools", "outputs"],
+        trust_keys,
     )
     var tools = List<String>()
     for (tool, at) in try texts(row, "tools") {
@@ -415,7 +434,7 @@ fn read_library(path: String, section: Section) -> Result<Library, LoadError> {
         "[[library]]",
         section.at,
         section.entries,
-        ["step", "library", "triple", "sha256", "path"],
+        library_keys,
     )
     let (sha256, sha_at) = try manifest.required(row, "sha256")
     let (written, path_at) = try manifest.required(row, "path")
@@ -474,4 +493,141 @@ fn check_held(path: String, packages: List<Row>) -> Result<(), LoadError> {
         }
     }
     Ok(())
+}
+
+/// The lock with its rows in the order a read requires: packages by name, major and source,
+/// acknowledgments sorted and distinct.
+pub fn ordered(found: Lock) -> Lock {
+    var packages = found.packages
+    packages.sort_by_key(row_order)
+    var acknowledgments = List<Acknowledgment>()
+    for held in found.acknowledgments.sorted() {
+        if acknowledgments.last() != Some(held) {
+            acknowledgments.push(held)
+        }
+    }
+    Lock(..found, packages, acknowledgments)
+}
+
+/// The text of `found`, whose rows are `ordered`: what `read` reads back as the same lock.
+pub fn write(found: Lock) -> String {
+    let root = written(
+        top_keys,
+        fn(key) {
+            match key {
+                "lock" => Some(Value.Text(header))
+                "toolchain" => Some(inline([("version", found.toolchain)]))
+                _ => Some(inline([("name", found.root)]))
+            }
+        },
+    )
+    var sections = found
+        .packages
+        .map(
+            fn(row) {
+                toml.section(
+                    "package",
+                    true,
+                    written(package_keys, fn(key) { package_value(row, key) }),
+                )
+            },
+        )
+    for held in found.acknowledgments {
+        let values = [
+            held.package,
+            manifest.shown(held.version),
+            manifest.facts[held.fact],
+            held.digest,
+        ]
+        sections.push(
+            toml.section("acknowledgment", true, texts_of(acknowledgment_keys, values)),
+        )
+    }
+    for step in found.trust {
+        let entries = written(
+            trust_keys,
+            fn(key) {
+                match key {
+                    "step" => Some(Value.Text(step.step))
+                    "plugin" => Some(Value.Text(step.plugin))
+                    "artifact" => Some(Value.Text(step.artifact))
+                    "inputs" => Some(Value.Text(step.inputs))
+                    "tools" => Some(toml.texts(step.tools))
+                    _ => Some(Value.Text(step.outputs))
+                }
+            },
+        )
+        sections.push(toml.section("trust", true, entries))
+    }
+    for library in found.libraries {
+        let values = [
+            library.step,
+            library.library,
+            library.triple,
+            library.sha256,
+            library.path,
+        ]
+        sections.push(toml.section("library", true, texts_of(library_keys, values)))
+    }
+    toml.write(toml.Document(root, sections))
+}
+
+/// The entries `value` gives for `keys`, in their order; a key it answers None for is left out.
+fn written(keys: List<String>, value: fn(String) -> Value?) -> List<Entry> {
+    var entries = List<Entry>()
+    for key in keys {
+        if let Some(found) = value(key) {
+            entries.push(toml.pair(key, found))
+        }
+    }
+    entries
+}
+
+fn texts_of(keys: List<String>, values: List<String>) -> List<Entry> {
+    (0..keys.len()).map(fn(at) { toml.pair(keys[at], Value.Text(values[at])) })
+}
+
+fn inline(pairs: List<(String, String)>) -> Value {
+    Value.Table(pairs.map(fn((key, text)) { toml.pair(key, Value.Text(text)) }))
+}
+
+fn package_value(row: Row, key: String) -> Value? {
+    match key {
+        "name" => Some(Value.Text(row.name))
+        "version" => Some(Value.Text(manifest.shown(row.version)))
+        "source" => Some(Value.Text(source_text(row.source)))
+        "tree" => Some(Value.Text(row.tree))
+        "dependencies" => Some(toml.texts(row.dependencies))
+        "authority" =>
+            Some(Value.Table(texts_entries(authority_keys, [row.declared, row.inferred])))
+        "native" => Some(toml.texts(row.native))
+        "plugins" => Some(toml.texts(row.plugins))
+        "components" if row.components.len() > 0 => Some(toml.texts(row.components))
+        "provenance" =>
+            row
+                .provenance
+                .map(
+                    fn(held) {
+                        Value.Table(
+                            texts_of(
+                                provenance_keys,
+                                [held.registry, held.publisher, held.signature],
+                            ),
+                        )
+                    },
+                )
+        "yanked" if row.yanked => Some(Value.Flag(true))
+        _ => None
+    }
+}
+
+fn texts_entries(keys: List<String>, lists: List<List<String>>) -> List<Entry> {
+    (0..keys.len()).map(fn(at) { toml.pair(keys[at], toml.texts(lists[at])) })
+}
+
+pub fn source_text(source: Source) -> String {
+    match source {
+        Registry(name) => "registry:{name}"
+        Path(path) => "path:{path}"
+    }
 }
