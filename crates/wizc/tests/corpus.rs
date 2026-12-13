@@ -1749,6 +1749,7 @@ fn every_executable_behaves_as_the_vm() {
         .collect();
     let mut ran = 0;
     let mut refused = Vec::new();
+    let mut unlocked = Vec::new();
     let mut failures = Vec::new();
     // A concurrent fork can inherit another worker's writable executable until exec.
     // Keep the link, copy and launch sequence in one process lane.
@@ -1756,6 +1757,7 @@ fn every_executable_behaves_as_the_vm() {
         match catch_unwind(AssertUnwindSafe(|| executable_against_vm(case, &toolchain))) {
             Ok(Ok(())) => ran += 1,
             Ok(Err(ExecutableError::NoMain)) => {}
+            Ok(Err(ExecutableError::Unlocked)) => unlocked.push(case.label.as_str()),
             Ok(Err(ExecutableError::Refused(why))) => {
                 refused.push(format!("{}: {why}", case.label));
             }
@@ -1768,11 +1770,13 @@ fn every_executable_behaves_as_the_vm() {
             )),
         }
     }
-    require_selection(ran + refused.len() + failures.len());
+    require_selection(ran + refused.len() + unlocked.len() + failures.len());
     refused.sort();
     println!(
-        "{ran} built twice and run as executables; {} refused by the object backend",
+        "{ran} built twice and run as executables; {} refused by the object backend; {} open a library no lock          holds: {}",
         refused.len(),
+        unlocked.len(),
+        unlocked.join(", "),
     );
     for refusal in &refused {
         println!("  refused {refusal}");
@@ -1790,6 +1794,8 @@ fn every_executable_behaves_as_the_vm() {
 enum ExecutableError {
     Refused(String),
     NoMain,
+    /// The launch opens a native library the case does not lock, which no executable can link.
+    Unlocked,
     Failed(String),
 }
 
@@ -1813,7 +1819,6 @@ fn executable_against_vm(
         let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
             ExecutableError::Failed(format!("mono image does not compile: {error}"))
         })?;
-        let narrowed;
         let launch = if let StandaloneWorld::Network { listener, .. } = &world {
             let port = listener.local_addr()?.port();
             let allowance = Allowance::parse(
@@ -1825,13 +1830,20 @@ fn executable_against_vm(
                 false,
             )
             .map_err(|error| ExecutableError::Failed(error.to_string()))?;
-            narrowed = Launch::derive(&mono, &allowance)
-                .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?;
-            &narrowed
+            Launch::derive(&mono, &allowance)
+                .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?
         } else {
-            &built.launch
+            derived(&built, &mono)
         };
-        let bytes = link_program(toolchain, launch, &mono)?;
+        if launch.components().is_none()
+            && mono
+                .bindings
+                .iter()
+                .any(|site| launch.opens(site.module.0, site.item))
+        {
+            return Err(ExecutableError::Unlocked);
+        }
+        let bytes = link_program(toolchain, &launch, &mono)?;
         Ok((built, bytes))
     };
     let (_, first) = build()?;
