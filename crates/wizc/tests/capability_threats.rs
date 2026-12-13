@@ -250,7 +250,7 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
 }
 
 #[test]
-fn a_close_written_into_any_struct_is_required_by_the_launch() {
+fn a_close_hung_on_the_root_is_refused_and_would_be_required() {
     let (modules, checked) = clean(
         "fn shout(_: Caps) uses io {\n    print(\"closed\")\n}\n\nfn main(caps: Caps) {}\n\ntest \"keeps shout\" {\n    let _ = shout\n}\n",
     );
@@ -267,9 +267,11 @@ fn a_close_written_into_any_struct_is_required_by_the_launch() {
     program.bodies[body].retires_argument = true;
     let caps = program.world.caps.0 as usize;
     program.world.structs[caps].close = Some(wizir::ids::Close::Fn(wizir::ids::FnId(shout as u32)));
-    let edited = wizir::image::decode(&wizir::image::encode(&program).unwrap())
-        .expect("the verifier admits a close of the root's struct");
-    let refused = Launch::derive(&edited, &deny_all).unwrap_err();
+    assert!(matches!(
+        wizir::image::decode(&wizir::image::encode(&program).unwrap()),
+        Err(wizir::image::ImageError::Unverified(_))
+    ));
+    let refused = Launch::derive(&program, &deny_all).unwrap_err();
     assert_eq!(refused.withheld.effects, ["io"]);
 }
 
