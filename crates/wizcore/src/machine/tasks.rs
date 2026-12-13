@@ -1207,7 +1207,7 @@ impl Machine<'_> {
                     Prim::FaultReport => Value::str(&render::failure(program, failure)),
                     Prim::FaultSite => Value::str(render::site(program, failure.site)),
                     Prim::FaultRestarts => Value::Int(i64::from(fault.restarts)),
-                    Prim::FaultSuppressed => Value::List(Rc::new(
+                    Prim::FaultSuppressed => Value::List(
                         failure
                             .suppressed
                             .iter()
@@ -1222,7 +1222,7 @@ impl Machine<'_> {
                                 }))
                             })
                             .collect(),
-                    )),
+                    ),
                     _ => {
                         let mut raised = Box::new(failure.clone());
                         raised.stack.push((Rc::from("supervise"), fault.site));

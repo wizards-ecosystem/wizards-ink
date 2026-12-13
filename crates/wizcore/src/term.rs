@@ -25,6 +25,21 @@ pub struct Program {
     pub utf8_error: u32,
     /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
     pub root: Rc<[String]>,
+    /// The prelude's graph domains, which spec/03 shows by their slots, where the prelude has them.
+    pub domains: Option<Domains>,
+}
+
+/// The `Arena` and `Graph` datatypes and the positions of the fields their `Show` reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Domains {
+    pub arena: u32,
+    pub graph: u32,
+    pub tag: u32,
+    pub marks: u32,
+    pub values: u32,
+    pub nodes: u32,
+    pub links: u32,
+    pub ends: u32,
 }
 
 #[derive(Debug)]
