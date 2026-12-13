@@ -363,7 +363,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
         ),
         (
             "B: a channel is covariant",
-            "fn feed<T>(c: Channel<T>, v: T) {\n c.send(v)\n}\n\
+            "fn feed<T: Transfer>(c: Channel<T>, v: T) {\n c.send(v)\n}\n\
              fn main() uses io {\n let c: Channel<Int> = channel(1)\n feed(c, 2)\n print(\"{c.receive()}\")\n}\n",
             |program| float_for(body_named(program, "main"), 2),
             None,
