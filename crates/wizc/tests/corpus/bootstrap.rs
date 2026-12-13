@@ -339,10 +339,19 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let tally = Mutex::new(OracleTally::new());
     for case in pinned {
         let failures = compilers.case(case, &tally);
-        assert!(failures.is_empty(), "{}: {}", case.label, failures.join("\n"));
+        assert!(
+            failures.is_empty(),
+            "{}: {}",
+            case.label,
+            failures.join("\n")
+        );
     }
     let image = |case: &Case| {
-        let bytes = probe(&repo().join(&case.label), &["internal", "image", &case.file], 0);
+        let bytes = probe(
+            &repo().join(&case.label),
+            &["internal", "image", &case.file],
+            0,
+        );
         let built = built_of(case, None).expect("stage 0 checks the probe");
         let program = image::decode(&bytes).expect("the probe image verifies");
         (built, program)
