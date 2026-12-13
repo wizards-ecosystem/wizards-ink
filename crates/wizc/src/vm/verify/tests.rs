@@ -383,8 +383,8 @@ fn every_route_to_a_mistyped_register_is_refused() {
         ),
         (
             "D: a capture store is untyped",
-            "fn run(f: fn()) {\n f()\n}\n\
-             fn main() uses io {\n var n = 1\n run(fn() { n = 2 })\n print(\"{n}\")\n}\n",
+            "fn call_now(f: fn()) {\n f()\n}\n\
+             fn main() uses io {\n var n = 1\n call_now(fn() { n = 2 })\n print(\"{n}\")\n}\n",
             |program| float_for(body_named(program, "fn(..)"), 2),
             None,
         ),
