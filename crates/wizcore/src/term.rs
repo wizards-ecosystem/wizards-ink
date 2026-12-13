@@ -169,7 +169,7 @@ pub enum Pat {
 }
 
 /// `[G-PLACE]`: a root and a path whose index expressions are evaluated before the place forms.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Proj>,
@@ -181,7 +181,7 @@ pub enum Root {
     Capture(u32),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Proj {
     Field(u32),
     Index(T, Site),

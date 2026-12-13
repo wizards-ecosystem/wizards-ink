@@ -1219,7 +1219,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
 | field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
-| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)) |
+| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)); a receiver of linear type that is a place `p` is borrowed, not moved: its indices are bound first, then `if(is_some(loan(p)), Some(...), None)` with `p.field(0)` in the receiver's place |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; read arguments follow `[E-PLACE]`; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
 | struct update `T(..b, f: e, ...)` | `block` that binds a fresh `x = E(b)`, then binds each replacement `E(e)` left to right, then builds `ctor` in field order from the replacements and `move(local(x).field(i))` or `read(local(x).field(i))` for each kept field; replaced fields are never linear, so no old value needs cleanup |

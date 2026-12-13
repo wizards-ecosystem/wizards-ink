@@ -114,8 +114,8 @@ struct Body<'checked> {
     default: bool,
     captures: Vec<Option<Ty>>,
     moved: HashMap<u32, u32>,
-    /// The receiver of an optional access or call, bound to the payload of its `Some`.
-    bound: HashMap<ExprId, (u32, Ty)>,
+    /// The receiver of an optional access or call: the place of the payload of its `Some`.
+    bound: HashMap<ExprId, (Place, Ty)>,
 }
 
 impl Body<'_> {
@@ -1220,11 +1220,8 @@ impl<'checked> Elaborator<'checked> {
         let ast = body.ast;
         let expr = ast.expr(id);
         let site = self.site(body.module, expr.span);
-        if let Some((slot, _)) = body.bound.get(&id) {
-            let payload = Place {
-                root: Root::Local(*slot),
-                path: Vec::new(),
-            };
+        if let Some((payload, _)) = body.bound.get(&id) {
+            let payload = payload.clone();
             return Ok(self.read_or_move(body, id, payload));
         }
         Ok(match &expr.kind {
@@ -1333,6 +1330,24 @@ impl<'checked> Elaborator<'checked> {
                                 &self.world.fn_info(function).return_type,
                                 &theta,
                             ))
+                        }
+                        Some(CallTarget::Value) => {
+                            let field = body.tables.field_resolutions.get(&id).copied();
+                            match (
+                                field,
+                                &Self::payload(self.world.option, Self::ty(body, *base).as_ref()),
+                            ) {
+                                (Some(field), Some(Ty::Struct(owner, args))) => self
+                                    .world
+                                    .struct_info(*owner)
+                                    .fields
+                                    .get(field as usize)
+                                    .and_then(|(_, ty)| match &substitute(ty, args) {
+                                        Ty::Fn(_, result, _) => Some((**result).clone()),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            }
                         }
                         _ => None,
                     };
@@ -1486,6 +1501,8 @@ impl<'checked> Elaborator<'checked> {
 
     /// `[E-EXPR]`'s optional field or call: one `match` on the receiver, `None => None` and
     /// `Some(x) => Some(...)` with `x` in the receiver's place, or the member itself when it is an `Option`.
+    /// A linear receiver that is a place is borrowed, as the checker reads it: its `Some` is tested through a
+    /// loan and the member reaches the payload in place, `p.field(0)`, the place's indices evaluated once.
     fn optional(
         &mut self,
         body: &mut Body<'checked>,
@@ -1498,35 +1515,90 @@ impl<'checked> Elaborator<'checked> {
         let Some(payload) = Self::payload(option, Self::ty(body, base).as_ref()) else {
             return outside("an optional receiver that is no Option");
         };
+        let data = self.data_enum(option);
+        let site = self.site(body.module, body.ast.expr(id).span);
+        let some = |value: T| {
+            if flattens {
+                value
+            } else {
+                term(Term::Ctor(data, 0, vec![(0, value)]))
+            }
+        };
+        let none = term(Term::Ctor(data, 1, Vec::new()));
+        if !self.copy(Self::ty(body, base).as_ref())
+            && let Some(place) = self.place(body, base)?
+            && !matches!(place.path.last(), Some(Proj::Key(..)))
+        {
+            let mut indices = Vec::new();
+            let mut place = self.indices_bound(body, place, &mut indices, site);
+            let probe = term(Term::Primitive(
+                Prim::OptIsSome,
+                vec![Arg {
+                    param: 0,
+                    kind: ArgKind::Loan(Rc::new(place.clone())),
+                }],
+                site,
+            ));
+            place.path.push(Proj::Field(0));
+            body.bound.insert(base, (place, payload));
+            let value = inner(self, body);
+            body.bound.remove(&base);
+            let tested = term(Term::If(probe, some(value?), none));
+            return Ok(term(Term::Block(indices, tested, site)));
+        }
         let scrutinee = self.operand(body, base)?;
         let slot = body.fresh();
-        body.bound.insert(base, (slot, payload));
+        let bound = Place {
+            root: Root::Local(slot),
+            path: Vec::new(),
+        };
+        body.bound.insert(base, (bound, payload));
         let value = inner(self, body);
         body.bound.remove(&base);
         let value = value?;
-        let data = self.data_enum(option);
-        let site = self.site(body.module, body.ast.expr(id).span);
         Ok(term(Term::Match(
             scrutinee,
             vec![
                 Arm {
                     pat: Pat::Ctor(data, 0, vec![Pat::Bind(slot)]),
                     guard: None,
-                    body: if flattens {
-                        value
-                    } else {
-                        term(Term::Ctor(data, 0, vec![(0, value)]))
-                    },
+                    body: some(value),
                     site,
                 },
                 Arm {
                     pat: Pat::Ctor(data, 1, Vec::new()),
                     guard: None,
-                    body: term(Term::Ctor(data, 1, Vec::new())),
+                    body: none,
                     site,
                 },
             ],
         )))
+    }
+
+    /// The place with each index and key it evaluates bound first to a fresh local, so the place can be
+    /// formed more than once and evaluates them once.
+    fn indices_bound(
+        &mut self,
+        body: &mut Body<'checked>,
+        mut place: Place,
+        binds: &mut Vec<Stmt>,
+        site: Site,
+    ) -> Place {
+        for proj in &mut place.path {
+            let (Proj::Index(index, _) | Proj::Key(index, _)) = proj else {
+                continue;
+            };
+            let slot = body.fresh();
+            let evaluated = std::mem::replace(
+                index,
+                term(Term::Read(Rc::new(Place {
+                    root: Root::Local(slot),
+                    path: Vec::new(),
+                }))),
+            );
+            binds.push(Stmt::Bind(Pat::Bind(slot), evaluated, site));
+        }
+        place
     }
 
     fn operand(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<T> {
@@ -1695,11 +1767,8 @@ impl<'checked> Elaborator<'checked> {
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
     fn place(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<Option<Place>> {
-        if let Some((slot, _)) = body.bound.get(&id) {
-            return Ok(Some(Place {
-                root: Root::Local(*slot),
-                path: Vec::new(),
-            }));
+        if let Some((payload, _)) = body.bound.get(&id) {
+            return Ok(Some(payload.clone()));
         }
         let expr = body.ast.expr(id);
         Ok(match &expr.kind {
@@ -2661,6 +2730,9 @@ impl<'checked> Elaborator<'checked> {
 
     /// Whether an expression is a binding or a field path through one, which a `read` parameter borrows.
     fn field_path(body: &Body<'checked>, id: ExprId) -> bool {
+        if body.bound.contains_key(&id) {
+            return true;
+        }
         match &body.ast.expr(id).kind {
             ExprKind::Name(_) => matches!(
                 body.tables.name_resolutions.get(&id),
