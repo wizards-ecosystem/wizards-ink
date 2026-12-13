@@ -1550,7 +1550,7 @@ impl<'checked> Elaborator<'checked> {
             && !matches!(place.path.last(), Some(Proj::Key(..)))
         {
             let mut indices = Vec::new();
-            let mut place = self.indices_bound(body, place, &mut indices, site);
+            let mut place = Self::indices_bound(body, place, &mut indices, site);
             let probe = term(Term::Primitive(
                 Prim::OptIsSome,
                 vec![Arg {
@@ -1621,7 +1621,6 @@ impl<'checked> Elaborator<'checked> {
     /// The place with each index and key it evaluates bound first to a fresh local, so the place can be
     /// formed more than once and evaluates them once.
     fn indices_bound(
-        &mut self,
         body: &mut Body<'checked>,
         mut place: Place,
         binds: &mut Vec<Stmt>,
