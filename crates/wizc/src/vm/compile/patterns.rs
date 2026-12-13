@@ -544,6 +544,7 @@ impl<'checked> Compiler<'checked> {
             position.linear
         };
         let slot = slot.expect("a position has a slot for the class it holds");
+        self.note_ownership(slot, held);
         self.emit(Op::Load(slot, source), at)
     }
 
