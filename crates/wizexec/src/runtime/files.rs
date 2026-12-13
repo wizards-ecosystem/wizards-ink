@@ -425,7 +425,7 @@ fn write_private(
         let _ = files.handle(&FsRequest::Remove {
             dir,
             path: leaf.into(),
-            all: false,
+            what: Removal::File,
         });
     }
     result.map_err(failure_error)

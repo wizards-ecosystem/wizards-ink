@@ -375,7 +375,7 @@ impl Payload for FsRequest {
             | Self::Stat { path, .. }
             | Self::Mkdir { path, .. }
             | Self::Remove { path, .. } => path.extra(weight),
-            Self::WriteFile { path, bytes, .. } => {
+            Self::WriteFile { path, bytes, .. } | Self::Replace { path, bytes, .. } => {
                 path.extra(weight)?;
                 bytes.extra(weight)
             }
