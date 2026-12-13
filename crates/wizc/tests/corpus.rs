@@ -936,10 +936,11 @@ fn observe_loaded(
     Ok(observe(built, case, Engine::Native(&loaded)))
 }
 
-/// How a loaded run's output or exit differs from the VM's. Native code keeps its own counts, so the VM's are not
-/// its measure.
+/// How a loaded run's output or exit differs from the VM's, or the run did not free what it allocated. Native code
+/// keeps its own counts, so the VM's are not its measure.
 fn loaded_divergence(engine: &str, vm: &Observed, native: &Observed) -> Option<String> {
-    ((&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit))
+    ((&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit)
+        || native.counted.allocations != native.counted.logical_frees)
         .then(|| format!("{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"))
 }
 

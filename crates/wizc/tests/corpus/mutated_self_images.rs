@@ -41,6 +41,7 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
     match image::decode(&wrong_type) {
         Err(image::ImageError::Unverified(_)) => {}
         Err(error) => panic!("the encoded mutation failed before verification: {error}"),
+        // VM only: native code reads the field at the type the image erases; the typed image's verifier refuses this.
         Ok(_) => {
             let wrong = image::decode(&wrong_type).expect("the accepted mutant verifies");
             let interpreted = observe(built, case, Engine::Compiled(&wrong));
