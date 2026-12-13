@@ -3,6 +3,7 @@
 - Status: accepted; implemented on the tree walker, VM and native tier: `std.json` loads from the embedded standard-source registry and codecs are derived for the structs and enums of a module that imports it ([ADR-0161](0161-json-encodings-are-derived-where-std-json-is-imported.md), [record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0027](0027-serialization.md), its optional encoding and numeric admission
+- Amended on 2026-12-12 by [ADR-0238](0238-a-none-struct-field-is-left-out-of-derived-json.md): a struct field or labeled payload that is `None` is left out, and an absent key and `null` both read as `None`
 - Extends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
 
 ## Problem

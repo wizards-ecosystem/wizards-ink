@@ -601,6 +601,7 @@ impl Scheduler<'_> {
                 return Ok(Progress::Resume);
             }
             NativeSchedule::Join { dst, handle } => return self.join(task, dst, handle),
+            NativeSchedule::Cancel { dst, handle } => return self.cancel_handle(task, dst, handle),
             NativeSchedule::Supervise {
                 dst,
                 closure,
@@ -616,13 +617,14 @@ impl Scheduler<'_> {
 
     fn spawn(&mut self, parent: &mut Task, dst: Reg, src: Reg) -> Result<Progress, String> {
         let (body, pc, _, _) = parent.site(self.host);
-        let linear = self.host.program().body(body).result_ownership[pc as usize].is_linear();
+        let holds_resource =
+            self.host.program().body(body).result_ownership[pc as usize].holds_resource();
         let state = parent.execution.state_mut();
         let Some(Value::Closure(closure)) = state.take_value(src) else {
             return Err("native spawn has no closure".into());
         };
         let spawned = self.native.start_spawned(self.host.program(), closure)?;
-        let handle = self.enter_child(parent, spawned, linear)?;
+        let handle = self.enter_child(parent, spawned, holds_resource)?;
         parent
             .execution
             .state_mut()
@@ -634,7 +636,7 @@ impl Scheduler<'_> {
         &mut self,
         parent: &mut Task,
         spawned: NativeState,
-        linear: bool,
+        holds_resource: bool,
     ) -> Result<TaskCell, String> {
         let scope = parent.scopes.last().ok_or("native spawn has no scope")?.key;
         let key = self.tasks.allocate();
@@ -652,7 +654,7 @@ impl Scheduler<'_> {
         owner.children.insert(child, key);
         owner.results.keep_result(ScopeResult {
             handle: TaskHandle::Heap(handle.clone()),
-            linear,
+            holds_resource,
         });
         self.tasks[key.slot as usize] = Some(Task {
             key,
@@ -795,36 +797,43 @@ impl Scheduler<'_> {
         let Some(Value::Task(cell)) = task.execution.state_mut().copy_value(handle) else {
             return Err("native join has no task handle".into());
         };
-        let (body, pc, _, _) = task.site(self.host);
-        let linear = self.host.program().body(body).result_ownership[pc as usize].is_linear();
-        let value = match &*cell.borrow() {
+        let reason = match &*cell.borrow() {
             TaskResult::Running(key) => return Ok(Progress::Park(Wait::Join(*key))),
-            TaskResult::Done(value) if !linear => Some(value.clone()),
-            TaskResult::Done(_) => None,
-            status => {
-                let reason = if matches!(status, TaskResult::Exited) {
-                    "joined a task after the scope that started it exited"
-                } else {
-                    "joined a task that its scope cancelled"
-                };
-                return Ok(Progress::Fail(task.failure(
-                    self.host,
-                    FailureCause::Panic,
-                    reason,
-                )));
-            }
+            result => result.join_refusal(),
         };
-        let value = value.unwrap_or_else(|| {
-            let TaskResult::Done(value) =
-                std::mem::replace(&mut *cell.borrow_mut(), TaskResult::Cancelled)
-            else {
-                unreachable!("a completed task has a result")
-            };
-            value
-        });
+        if let Some(reason) = reason {
+            return Ok(Progress::Fail(task.failure(
+                self.host,
+                FailureCause::Panic,
+                reason,
+            )));
+        }
+        // The result moves out to its one joiner, whose handle was moved into this call.
+        let TaskResult::Done(value) = std::mem::replace(&mut *cell.borrow_mut(), TaskResult::Taken)
+        else {
+            unreachable!("a completed task has a result")
+        };
         let state = task.execution.state_mut();
         let _ = state.take_value(handle);
         state.write_value(dst, value);
+        Ok(Progress::Continue)
+    }
+
+    /// `[R-CANCEL-TASK]`, past the checkpoint every scheduling request takes.
+    fn cancel_handle(
+        &mut self,
+        task: &mut Task,
+        dst: Reg,
+        handle: Reg,
+    ) -> Result<Progress, String> {
+        let state = task.execution.state_mut();
+        let Some(Value::Task(cell)) = state.take_value(handle) else {
+            return Err("native cancel has no task handle".into());
+        };
+        if let TaskResult::Running(key) = *cell.borrow() {
+            self.cancel(key);
+        }
+        task.execution.state_mut().write_value(dst, Value::unit());
         Ok(Progress::Continue)
     }
 

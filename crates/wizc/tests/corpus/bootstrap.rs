@@ -186,7 +186,7 @@ fn main() {
         source.as_bytes(),
     )
     .expect("Wizzy writes an image with both wrappers");
-    let wizzy = vm::decode_for(&image, &checked, &units).expect("the Wizzy image verifies");
+    let wizzy = image::decode(&image).expect("the Wizzy image verifies");
 
     let root = std::env::temp_dir().join(format!("wizzy-nullable-handles-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -202,7 +202,7 @@ fn main() {
         .expect("compile the native fixture");
     assert!(status.success(), "cc exited with {status}");
     let sha256 = wizexec::sha256::sha256(&fs::read(&library).unwrap());
-    let launch = Launch::unflagged(&checked).with_components(Sources {
+    let launch = Launch::unflagged_for(&wizzy).with_components(Sources {
         root: root.clone(),
         components: Vec::new(),
         libraries: vec![LockedLibrary {
@@ -336,19 +336,32 @@ fn the_compiler_reproduces_its_image_and_executable() {
             .find(|case| case.label == label)
             .unwrap_or_else(|| panic!("missing image case: {label}"))
     });
-    for case in pinned.chain([&hole]) {
-        let label = &case.label;
-        eprintln!("comparing {label}");
-        let bytes = probe(&repo().join(label), &["internal", "image", &case.file], 0);
+    let tally = Mutex::new(OracleTally::new());
+    for case in pinned {
+        let failures = compilers.case(case, &tally);
+        assert!(
+            failures.is_empty(),
+            "{}: {}",
+            case.label,
+            failures.join("\n")
+        );
+    }
+    let image = |case: &Case| {
+        let bytes = probe(
+            &repo().join(&case.label),
+            &["internal", "image", &case.file],
+            0,
+        );
         let built = built_of(case, None).expect("stage 0 checks the probe");
-        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let program =
-            vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
-        let (_, failures) = compare_image(case, &built, &program);
-        assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-        if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
-            continue;
-        }
+        let program = image::decode(&bytes).expect("the probe image verifies");
+        (built, program)
+    };
+    let (built, program) = image(&hole);
+    let (_, failures) = compare_image(&hole, &built, &program);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for label in [INDEX_IMAGE, COMPOUND_IMAGE] {
+        let case = cases.iter().find(|case| case.label == label).unwrap();
+        let (built, program) = image(case);
         let executable = link_program(&toolchain, &built.launch, &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
         compare_executable(
@@ -399,8 +412,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
             )];
         }
         let built = built_of(case, None).expect("stage 0 checks the benchmark");
-        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let program = match vm::decode_for(&output.stdout, &built.checked, &units) {
+        let program = match image::decode(&output.stdout) {
             Ok(program) => program,
             Err(error) => return vec![error.to_string()],
         };
@@ -421,10 +433,8 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
         let label = &case.label;
         let (bytes, expected) = images.remove(label).expect("the verified benchmark image");
         let built = built_of(case, None).expect("stage 0 checks the benchmark");
-        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let program =
-            vm::decode_for(&bytes, &built.checked, &units).expect("verify against source");
-        let executable = link_program(toolchain, &built.launch, &program)
+        let program = image::decode(&bytes).expect("the benchmark image verifies");
+        let executable = link_program(toolchain, &super::derived(&built, &program), &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
         let ran = compare_executable(case, toolchain, &built, &executable, StandaloneWorld::Plain)
             .unwrap_or_else(|error| panic!("{label}: {error:?}"));
@@ -522,16 +532,15 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
     let (modules, entry) = project::load_project(&dir.join("compiler")).expect("load the compiler");
     let checked = project::check_modules(&modules, entry).expect("check the compiler");
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let program = vm::decode_for(&bytes, &checked, &units)
-        .unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
+    let program =
+        image::decode(&bytes).unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
     if stage == "B" {
         let seed = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
         report_lowering("stage 0", &seed);
         report_lowering("Wizzy", &program);
     }
     let record = LaunchRecord {
-        launch: Launch::authorize(&checked, &modules, &Allowance::default())
-            .expect("authorize the compiler"),
+        launch: Launch::unflagged_for(&program),
         profile: ExecutionProfile::default(),
     };
     let path = dir.join(format!("{stage}.wzm"));
@@ -704,13 +713,8 @@ fn retained_generations_compare_corpus() {
             );
         }
     }
-    let (modules, entry) = project::load_project(&first.join("compiler")).expect("load B's source");
-    let checked = project::check_modules(&modules, entry).expect("check B's source");
-    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let b = vm::decode_for(&fs::read(&b_image).unwrap(), &checked, &units)
-        .expect("B's image verifies against its source");
-    let launch = Launch::authorize(&checked, &modules, &Allowance::default())
-        .expect("authorize B from source");
+    let b = image::decode(&fs::read(&b_image).unwrap()).expect("B's image verifies");
+    let launch = Launch::unflagged_for(&b);
     let standard = standard_files();
     let record = LaunchRecord {
         launch,
@@ -723,8 +727,6 @@ fn retained_generations_compare_corpus() {
         record: &record,
         directory: &first,
     };
-    drop(checked);
-    drop(modules);
     let chosen: Vec<_> = cases()
         .into_iter()
         .filter(|case| selected(&case.label))
@@ -736,19 +738,7 @@ fn retained_generations_compare_corpus() {
         &chosen,
         1,
         |case| case.label != "compiler",
-        |case| {
-            eprintln!("comparing {}", case.label);
-            if let Some(root) = &case.project {
-                let disk = materialized(root).expect("a host that supports project fixtures");
-                let failures = generations.project(case, &disk, &tally);
-                if disk != *root {
-                    fs::remove_dir_all(disk).unwrap();
-                }
-                failures
-            } else {
-                generations.single_file(case, &tally)
-            }
-        },
+        |case| generations.case(case, &tally),
     );
     // Give the largest compilation the machine to itself.
     failures.extend(on_workers_where(
@@ -775,6 +765,19 @@ fn retained_generations_compare_corpus() {
 }
 
 impl Generations<'_> {
+    fn case(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
+        eprintln!("comparing {}", case.label);
+        let Some(root) = &case.project else {
+            return self.single_file(case, tally);
+        };
+        let disk = materialized(root).expect("a host that supports project fixtures");
+        let failures = self.project(case, &disk, tally);
+        if disk != *root {
+            fs::remove_dir_all(disk).unwrap();
+        }
+        failures
+    }
+
     fn compiler(
         &self,
         case: &Case,
@@ -906,9 +909,7 @@ fn compare_built(
     bytes: &[u8],
     tally: &Mutex<OracleTally>,
 ) -> Vec<String> {
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-    let program = vm::decode_for(bytes, &built.checked, &units)
-        .expect("the image verifies against the source");
+    let program = image::decode(bytes).expect("the image verifies");
     if built.checked.main_entry().is_none() {
         let judgement = crate::oracle::Judgement::NotJudged("it has no main".to_string());
         return tally

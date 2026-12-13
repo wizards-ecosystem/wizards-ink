@@ -190,6 +190,10 @@ pub enum Kind {
         instance: u64,
     },
     Retired,
+    /// The observed task cancelled `target` through its handle.
+    Cancelled {
+        target: Task,
+    },
     Crossed {
         site: CrossingSite,
         mode: Crossing,
@@ -236,6 +240,7 @@ impl Kind {
             Self::QueueAbandoned => Category::QueueAbandoned,
             Self::Resumed => Category::Resumed,
             Self::Retired => Category::Retired,
+            Self::Cancelled { .. } => Category::Cancelled,
             Self::Crossed { site, mode } => Category::Crossed { site, mode },
             Self::CopyOnWrite { .. } => Category::CopyOnWrite,
             Self::Parked { wait, .. } => Category::Parked {
@@ -407,6 +412,7 @@ pub enum Category {
     QueueAbandoned,
     Resumed,
     Retired,
+    Cancelled,
     Crossed {
         site: CrossingSite,
         mode: Crossing,

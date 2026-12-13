@@ -1,4 +1,0 @@
-panic: joined a task after the scope that started it exited
-  --> a_join_after_its_scope_exits_panics.wzi:14:13
-  in main at a_join_after_its_scope_exits_panics.wzi:10:1
-

@@ -1,12 +1,10 @@
 //! The bytecode backend: compile the typed AST once, then run it.
 
-mod checked_image;
 mod compile;
 pub mod fault_matrix;
 mod seeds;
 mod testing;
 
-pub use checked_image::{CheckedImageError, decode_for};
 pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
 pub use seeds::{compile_source, malformed_image_seeds};
@@ -36,7 +34,8 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
-    let launch = wizexec::authority::Launch::unflagged(checked);
+    let launch = wizexec::authority::Launch::unflagged(checked, units)
+        .map_err(|error| format!("error: {error}"))?;
     let mut driver = wizexec::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);

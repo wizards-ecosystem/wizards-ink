@@ -129,7 +129,7 @@ mod native {
         let image_bytes = wizir::image::encode(&program)
             .map_err(|error| error.to_string())?
             .len();
-        let mut launch = Launch::unflagged(&checked);
+        let mut launch = Launch::unflagged_for(&program);
         if let Some(sources) = sources(&options.libraries)? {
             launch = launch.with_components(sources);
         }
@@ -171,7 +171,7 @@ mod native {
         sources: Option<&Sources>,
         options: &Options,
     ) -> Result<String, String> {
-        let mut launch = Launch::unflagged(checked);
+        let mut launch = Launch::unflagged(checked, units).map_err(|error| error.to_string())?;
         if let Some(sources) = sources {
             launch = launch.with_components(sources.clone());
         }

@@ -1,5 +1,5 @@
 // run
-// rules: R-CONTROL, R-CLEAN, R-CHANNEL
+// rules: R-CALL, R-CONTROL, R-CLEAN, R-CHANNEL
 resource Ledger {
     name: String
 }
@@ -38,7 +38,30 @@ fn mix(a: Channel<Ledger>, b: Res, c: Channel<Ledger>, n: Int) -> Int uses io {
     n
 }
 
+resource Pair {
+    r: Res
+    n: Int
+}
+
+fn close(p: Pair) uses io {
+    match p {
+        Pair(r: r, n: _) => print("closed the pair of {r.name}")
+    }
+}
+
+enum Wrap {
+    Two(Res, Int)
+}
+
+fn hand(r: Res, n: Int) uses io {
+    print("not reached {n}")
+}
+
 fn refused() -> Result<Int, String> {
+    Err("refused")
+}
+
+fn no_res() -> Result<Res, String> {
     Err("refused")
 }
 
@@ -78,6 +101,65 @@ fn blocked() -> Result<Int, String> uses io {
         },
     )
     Ok(n)
+}
+
+fn argument() -> Result<Int, String> uses io {
+    let r = Res(name: "argument: the older binding, moved in, the newest")
+    let _inner = Res(name: "argument: the newer binding")
+    hand(r, try refused())
+    Ok(0)
+}
+
+fn guarded() -> Result<Int, String> uses io {
+    match Res(name: "guarded: the scrutinee, moved in, the newest") {
+        Res(name: name) if name.len() > 100 => print("not reached {name}")
+        r => {
+            let _inner = Res(name: "guarded: the arm's binding")
+            hand(r, try refused())
+        }
+    }
+    Ok(0)
+}
+
+fn receiver() -> Result<Int, String> uses io {
+    let r = Res(name: "receiver: the older binding, moved in, the newest")
+    let _inner = Res(name: "receiver: the newer binding")
+    r.hand(try refused())
+    Ok(0)
+}
+
+fn field() -> Result<Int, String> uses io {
+    let r = Res(name: "field: the older binding, moved in, the newest")
+    let _inner = Res(name: "field: the newer binding")
+    let _p = Pair(r, n: try refused())
+    Ok(0)
+}
+
+fn tuple() -> Result<Int, String> uses io {
+    let r = Res(name: "tuple: the older binding, moved in, the newest")
+    let _inner = Res(name: "tuple: the newer binding")
+    let (_r, _n) = (r, try refused())
+    Ok(0)
+}
+
+fn variant() -> Result<Int, String> uses io {
+    let r = Res(name: "variant: the older binding, moved in, the newest")
+    let _inner = Res(name: "variant: the newer binding")
+    let _w = Two(r, try refused())
+    Ok(0)
+}
+
+fn element() -> Result<Int, String> uses io {
+    let r = Res(name: "element: the older binding, moved in, the newest")
+    let _inner = Res(name: "element: the newer binding")
+    let _rs = [r, try no_res()]
+    Ok(0)
+}
+
+fn given() -> Result<Pair, String> uses io {
+    let r = Res(name: "return: the older binding, moved in, the newest")
+    let _inner = Res(name: "return: the newer binding")
+    return Ok(Pair(r, n: try refused()))
 }
 
 fn returned(early: Bool) -> Int uses io {
@@ -124,6 +206,17 @@ fn main() uses io {
     report(mixed())
     report(nested())
     report(blocked())
+    report(argument())
+    report(guarded())
+    report(receiver())
+    report(field())
+    report(tuple())
+    report(variant())
+    report(element())
+    match given() {
+        Ok(_) => print("not reached")
+        Err(why) => print("failed: {why}")
+    }
     print("returned {returned(true)}")
     looped()
     print("main ends")

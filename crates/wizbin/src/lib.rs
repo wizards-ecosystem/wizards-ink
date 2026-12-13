@@ -16,8 +16,8 @@ use wizexec::execution::{
 };
 use wizexec::foreign::native::dispatch::{self, Natives};
 use wizexec::interp::builtins::{CapabilityState, Host};
-use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
 use wizexec::interp::heap::orphaned_deferred_remains;
+use wizexec::interp::report::{entry_args, finished, main_outcome};
 use wizexec::interp::value::{Value, drain_deferred, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
 use wizexec::native::cleanup::NativeExecution;
@@ -245,7 +245,6 @@ fn run_main<E: Extension>(
         }],
         driver,
         capability_state: CapabilityState::default(),
-        root: root_value(program.world.caps, &record.launch),
         literals: vec![None; program.strings.len()],
         constants: ConstantCache::new(program.consts.len()),
         depth: CallDepth::new(record.profile),
@@ -289,7 +288,6 @@ pub struct Machine<'run, E> {
     stack: Vec<StackEntry>,
     driver: &'run mut dyn RuntimeDriver,
     capability_state: CapabilityState,
-    root: Value,
     literals: Vec<Option<Value>>,
     constants: ConstantCache,
     depth: CallDepth,
@@ -312,8 +310,8 @@ impl<E> Host for Machine<'_, E> {
         &mut self.capability_state
     }
 
-    fn root(&self) -> Value {
-        self.root.clone()
+    fn root(&self) -> Option<Value> {
+        None
     }
 }
 

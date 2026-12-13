@@ -14,7 +14,7 @@ fn launch(program: &wizir::code::Program) -> LaunchRecord {
 
 #[test]
 fn a_scheduled_program_must_fit_the_embedded_image() {
-    let mut program = mono("a_join_after_its_scope_exits_panics");
+    let mut program = mono("concurrency/a_task_list_uses_ordinary_list_storage");
     let target = wizgen::Target::LinuxMusl;
     wizgen::object(&program, &launch(&program), target)
         .expect("spawn and join compile to native code");
@@ -28,7 +28,7 @@ fn a_scheduled_program_must_fit_the_embedded_image() {
 
 fn mono(name: &str) -> wizir::code::Program {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../wizc/tests/programs/core")
+        .join("../wizc/tests/programs")
         .join(format!("{name}.wzi"));
     let source = std::fs::read_to_string(&path).expect("corpus source");
     let modules = vec![project::analyze_source("main", "main.wzi", source).expect("parses")];
@@ -41,7 +41,7 @@ fn mono(name: &str) -> wizir::code::Program {
 #[test]
 fn a_program_builds_to_identical_object_bytes_twice() {
     let emit = || {
-        let program = mono("scalar_loops_and_calls_build_ahead_of_time");
+        let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
         wizgen::object(&program, &launch(&program), wizgen::Target::LinuxMusl)
             .expect("the program compiles")
     };

@@ -1,14 +1,12 @@
-use crate::authority::CheckedLaunch;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
 
 use crate::api::Session;
-use crate::authority::Allowance;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
-use wizexec::authority::Launch;
+use wizexec::authority::{Allowance, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::runtime::ProductionDriver;
 use wizir::ids::MainAbi;
@@ -123,32 +121,37 @@ pub(super) fn run(
             ),
         ));
     }
-    let allowance = Allowance::parse(checked.world(), &decl.grants(), false).map_err(|error| {
+    let allowance = Allowance::parse(&decl.grants(), false).map_err(|error| {
         launch_refused(
             step,
             "declares more than this toolchain provides",
             &error.to_string(),
         )
     })?;
-    let launch = Launch::authorize(checked, &session.modules, &allowance).map_err(|refusal| {
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(checked, &units).map_err(|error| {
+        refuse(
+            "plugin-failed",
+            &step.name,
+            None,
+            format_args!(
+                "the plugin of step `{}` does not compile: {error}",
+                step.name
+            ),
+        )
+    })?;
+    let launch = Launch::derive(&program, &allowance).map_err(|refusal| {
         launch_refused(
             step,
             "exercises more than its `[plugin]` declares",
             &refusal.withheld.explain("the plugin", "uses"),
         )
     })?;
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
     let (mut out, mut err) = (std::io::sink(), std::io::sink());
     let outcome = {
         let mut driver = ProductionDriver::new(vec![step.plugin.clone()], 0, &mut out, &mut err)
             .below(stage.path.clone());
-        crate::vm::run_main_with_profile(
-            checked,
-            &units,
-            &launch,
-            &mut driver,
-            ExecutionProfile::default(),
-        )
+        crate::vm::run_compiled_main(&program, &launch, &mut driver, ExecutionProfile::default())
     };
     if let Some(text) = outcome
         .entry_error

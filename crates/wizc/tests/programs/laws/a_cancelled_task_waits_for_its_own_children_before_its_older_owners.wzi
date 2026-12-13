@@ -1,0 +1,38 @@
+// run
+// rules: R-CANCEL-TASK, R-CANCEL, R-SCOPE
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn hold(l: Ledger, never: Channel<Int>) uses io {
+    let _: Int? = never.receive()
+    print("not reached with {l.name}")
+}
+
+fn parent(ready: Channel<()>, never: Channel<Int>) uses io {
+    let own = Ledger(name: "the parent's own")
+    scope {
+        let captured = Ledger(name: "the child's")
+        let _ = spawn hold(captured, never)
+        ready.send(())
+        let _: Int? = never.receive()
+    }
+    print("not reached")
+}
+
+fn main() uses io {
+    let ready: Channel<()> = channel(0)
+    let never: Channel<Int> = channel(0)
+    scope {
+        let task = spawn parent(ready, never)
+        let _: ()? = ready.receive()
+        task.cancel()
+    }
+    print("scope left")
+}

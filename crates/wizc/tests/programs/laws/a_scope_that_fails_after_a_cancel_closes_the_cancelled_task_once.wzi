@@ -1,0 +1,38 @@
+// run
+// rules: R-CANCEL-TASK, R-CANCEL, R-CHILD-FAIL, R-DOMAIN-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn hold(l: Ledger, never: Channel<Int>) uses io {
+    let _: Int? = never.receive()
+    print("not reached with {l.name}")
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn main() uses io {
+    let never: Channel<Int> = channel(0)
+    let outcome = supervise {
+        scope {
+            let cancelled = Ledger(name: "cancelled")
+            let holder = spawn hold(cancelled, never)
+            let waiting = Ledger(name: "waiting")
+            let _ = spawn hold(waiting, never)
+            holder.cancel()
+            let _ = spawn boom()
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+}

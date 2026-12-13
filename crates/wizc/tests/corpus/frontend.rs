@@ -1008,8 +1008,7 @@ plugins = []
     rooted[2] = "/app";
     let mut driver = frontend_driver(&rooted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
-    assert_eq!(driver.stdout, b"/app: ok
-");
+    assert_eq!(driver.stdout, b"/app: ok\n");
     formatted[2] = "/app";
     let mut driver = frontend_driver(&formatted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
@@ -1852,8 +1851,7 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
             return ImageRun::Compared(vec![error]);
         }
     };
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-    let program = match vm::decode_for(&bytes, &built.checked, &units) {
+    let program = match image::decode(&bytes) {
         Ok(program) => program,
         Err(error) => return ImageRun::Compared(vec![error.to_string()]),
     };
@@ -1893,6 +1891,15 @@ fn compare_image_on(
     if !alike {
         failures.push(format!(
             "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
+        ));
+    }
+    let ours = Launch::derive(program, &built.allowance);
+    let theirs = Launch::derive(&mono, &built.allowance);
+    if ours != theirs {
+        failures.push(format!(
+            "the image's launch differs
+  stage 0 mono: {theirs:?}
+  Wizzy image:  {ours:?}"
         ));
     }
     match observe_loaded(built, case, program, true) {

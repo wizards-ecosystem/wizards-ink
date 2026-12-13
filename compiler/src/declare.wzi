@@ -356,6 +356,7 @@ fn register(d: inout Declarer) {
                             args: [],
                             implementations: [],
                             slot: None,
+                            derived: false,
                         ),
                     )
             }
@@ -2299,6 +2300,7 @@ fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
                     args: [],
                     implementations,
                     slot: None,
+                    derived: true,
                 ),
             )
     }

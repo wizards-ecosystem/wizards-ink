@@ -245,13 +245,14 @@ impl TaskHandle {
 #[derive(Debug)]
 pub struct ScopeResult {
     pub handle: TaskHandle,
-    pub linear: bool,
+    /// The result's type can hold a resource, so a delivered one waits for the scope to close it.
+    pub holds_resource: bool,
 }
 
 impl ScopeResult {
     /// Nothing is left to close and no handle can reach it.
     pub fn settled(&self) -> bool {
-        self.handle.is_unique() && !(self.linear && self.handle.is_done())
+        self.handle.is_unique() && !(self.holds_resource && self.handle.is_done())
     }
 }
 

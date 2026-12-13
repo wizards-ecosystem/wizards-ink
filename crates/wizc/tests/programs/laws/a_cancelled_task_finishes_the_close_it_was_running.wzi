@@ -1,0 +1,33 @@
+// run
+// rules: R-CANCEL-TASK, R-CANCEL, R-CLEAN
+resource Gate {
+    name: String
+    started: Channel<()>
+    open: Channel<()>
+}
+
+fn close(g: Gate) uses io {
+    match g {
+        Gate(name: name, started: started, open: open) => {
+            started.send(())
+            let _: ()? = open.receive()
+            print("closed {name}")
+        }
+    }
+}
+
+fn finish(started: Channel<()>, open: Channel<()>) uses io {
+    let gate = Gate(name: "gate", started, open)
+}
+
+fn main() uses io {
+    let started: Channel<()> = channel(0)
+    let open: Channel<()> = channel(1)
+    scope {
+        let finisher = spawn finish(started, open)
+        let _: ()? = started.receive()
+        finisher.cancel()
+        open.send(())
+    }
+    print("scope left")
+}

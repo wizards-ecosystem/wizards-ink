@@ -387,6 +387,10 @@ pub enum NativeSchedule {
         dst: Reg,
         handle: Reg,
     },
+    Cancel {
+        dst: Reg,
+        handle: Reg,
+    },
     Supervise {
         dst: Reg,
         closure: Reg,
@@ -411,6 +415,7 @@ impl NativeSchedule {
         use wizir::builtin::Builtin;
         let op = match (kind, count) {
             (Builtin::TaskJoin, 1) => return Some(Self::Join { dst, handle: start }),
+            (Builtin::TaskCancel, 1) => return Some(Self::Cancel { dst, handle: start }),
             (Builtin::ChanNew, 1) => Operation::Open,
             (Builtin::ChanSend, 2) => Operation::Send,
             (Builtin::ChanReceive, 1) => Operation::Receive,

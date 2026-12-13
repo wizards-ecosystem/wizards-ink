@@ -212,20 +212,20 @@ impl Vm<'_> {
                 Capture::Cell(_) => self.observe_crossing(CrossingSite::Spawn, &Value::Unit, 0),
             }
         }
-        let linear = self
+        let holds_resource = self
             .frames
             .last()
-            .is_some_and(|frame| self.result_linear(frame.body, frame.pc.wrapping_sub(1)));
-        self.register_task(body, captures, handle.clone(), linear, site)?;
+            .is_some_and(|frame| self.result_holds_resource(frame.body, frame.pc.wrapping_sub(1)));
+        self.register_task(body, captures, handle.clone(), holds_resource, site)?;
         Ok(Value::Task(handle))
     }
 
-    pub(super) fn result_linear(&self, body: BodyId, pc: usize) -> bool {
+    pub(super) fn result_holds_resource(&self, body: BodyId, pc: usize) -> bool {
         self.program
             .body(body)
             .result_ownership
             .get(pc)
-            .is_some_and(|class| class.is_linear())
+            .is_some_and(|class| class.holds_resource())
     }
 
     pub(super) fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
@@ -272,7 +272,7 @@ impl Vm<'_> {
         prepared: PreparedTask,
         state: TaskState,
         handle: SchedulerTaskHandle,
-        linear: bool,
+        holds_resource: bool,
     ) {
         let PreparedTask {
             key,
@@ -306,7 +306,10 @@ impl Vm<'_> {
             stalled: false,
         });
         let entry = self.scope_mut(scope);
-        entry.results.keep_result(ScopeResult { handle, linear });
+        entry.results.keep_result(ScopeResult {
+            handle,
+            holds_resource,
+        });
         entry.children.push(Some(key));
         let slot = entry.children.len() - 1;
         entry.live += 1;
@@ -523,23 +526,29 @@ impl Vm<'_> {
             exit.retire(key, *panic);
         } else {
             let scope = self.task(id).scope.expect("a spawned task has a scope");
-            if panic.cause.is_cancellation() {
-                if let Some(domain) = &mut self.scope_mut(scope).domain {
+            // A cancelled child is no failure of its scope; only what its cleanup raised is.
+            let failed = if panic.cause.is_cancellation() {
+                let failed = !panic.suppressed.is_empty();
+                if failed && let Some(domain) = &mut self.scope_mut(scope).domain {
                     domain.cleanup_failed = true;
                 }
                 for failure in panic.suppressed {
                     Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
                 }
+                failed
             } else {
                 Self::append_failure(&mut self.scope_mut(scope).failure, panic);
-            }
-            for child in self.scope(scope).living_children() {
-                if child != key {
-                    self.cancel_task(child);
+                true
+            };
+            if failed {
+                for child in self.scope(scope).living_children() {
+                    if child != key {
+                        self.cancel_task(child);
+                    }
                 }
+                let owner = self.scope(scope).owner;
+                self.wait_for_failure(owner, scope);
             }
-            let owner = self.scope(scope).owner;
-            self.wait_for_failure(owner, scope);
         }
         self.task(id).handle.set_cancelled();
         self.retire_child();
@@ -574,6 +583,27 @@ impl Vm<'_> {
                 pending.extend(children.into_iter().rev());
             }
         }
+    }
+
+    /// `[R-CANCEL-TASK]`: a handle's task that has not retired is cancelled; any other is left as it is.
+    pub(super) fn cancel_handle(&mut self, handle: &Value, site: Site) {
+        let Value::Task(handle) = handle else {
+            unreachable!("cancel takes a task")
+        };
+        let TaskResult::Running(target) = *handle.borrow() else {
+            return;
+        };
+        self.observe_transition(
+            self.current_key(),
+            wizexec::runtime::observations::Kind::Cancelled {
+                target: wizexec::runtime::observations::Task {
+                    slot: target.slot,
+                    generation: target.generation,
+                },
+            },
+            Some(site),
+        );
+        self.cancel_task(target);
     }
 
     /// A parked task made ready without what it waits for; `false` when it was not parked.
@@ -624,7 +654,7 @@ impl Vm<'_> {
         body: BodyId,
         captures: Vec<Capture>,
         handle: Heap<RefCell<TaskResult>>,
-        linear: bool,
+        holds_resource: bool,
         site: Site,
     ) -> Trap<()> {
         let prepared = self.prepare_task(body, site)?;
@@ -634,7 +664,7 @@ impl Vm<'_> {
             site,
             stack: Rc::clone(&self.stack),
         });
-        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle), linear);
+        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle), holds_resource);
         Ok(())
     }
 

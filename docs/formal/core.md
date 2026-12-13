@@ -1165,7 +1165,8 @@ implementation the conformance names, and must agree with this elaboration.
 `[E-DERIVE]` A derived conformance's functions elaborate as written functions do. For a
 struct `d(f_1: tau_1 .. f_n: tau_n)` with external names `k_1 .. k_n` (a field's
 `as "key"`, or its name), `encode(v, out)` is the sequence `open_object(out)`,
-`member(out, k_i, v.f_i)` for `i` in order, `close_object(out)`, and
+`member(out, k_i, v.f_i)` for `i` in order, `close_object(out)`, where `member` writes
+nothing for a `None`, and
 `decode(doc, at)` reads `fields(doc, at, "d")`, then `field(fields, k_i)` at `tau_i` for
 each `i` in order, and returns `d(f_1: .., f_n: ..)`; any `Err` is returned at once, as
 `try` does. For an enum, `encode` matches the variant and writes `open_variant(out,
@@ -1362,7 +1363,9 @@ the enclosing loop frame.
 caller-owned place live; an evaluated `owned_read` argument or default acquires a caller
 temporary owner outside the callee frame. Failure during any later argument retires those
 temporaries and previously acquired by-value argument owners in reverse acquisition
-order. Read loans themselves have no cleanup owner. After callee, value arguments and
+order. A by-value argument's owner is acquired when the argument is evaluated, also when it
+moves an older binding's value, so it retires before every owner older than the call. Read
+loans themselves have no cleanup owner. After callee, value arguments and
 defaults are values and place indices are fixed:
 
 1. check every inout place left-to-right; then, left-to-right, take each place whose type is
@@ -1550,8 +1553,8 @@ join after `[R-CANCEL-TASK]` consumed the handle, is rejected statically as a us
 move, and only the task that owns the scope ever joins. A result no join takes belongs to the scope that started
 the task, and `[R-SCOPE]` closes it when that scope exits. Joining a handle whose scope
 has exited panics with `joined a task after the scope that started it exited` and closes
-nothing; `[S-SCOPE]` leaves this reachable only through a handle passed to a function
-value. A joiner woken into cancellation, or one whose join fails, owns any result already
+nothing; no checked program reaches it, since a callback that would keep a handle past its scope
+captures a linear value. A joiner woken into cancellation, or one whose join fails, owns any result already
 delivered to it and closes it as it unwinds; one that never took the result leaves it with
 the scope. A cancelled task's result is never guest-observable: `cancel` consumed its handle, or
 the cancellation came from its scope's failure or from a cancellation of the joiner itself, and
@@ -1630,7 +1633,7 @@ its wait included; otherwise nothing changes. A result `i` delivered before the 
 its scope, which `[R-SCOPE]` abandons at exit like any result no join took. Because a handle is
 neither copied nor transferred (section 2.1) and `[S-SCOPE]` keeps it inside its scope, the
 caller is the owner of the scope that started `i`, never `i` or an ancestor of it. A handle
-whose scope has exited, reachable only through a function value as for `[R-JOIN]`, is marked
+whose scope has exited, which no checked program holds, as for `[R-JOIN]`, is marked
 exited, and cancelling it changes nothing. The step asks `D` nothing: it is the caller's transition, and the observation
 trace records it with the caller and `i`.
 

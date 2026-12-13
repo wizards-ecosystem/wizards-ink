@@ -8,6 +8,9 @@ fn main() uses io {
         for task in tasks {
             total += task.join()
         }
+        for i in 0..100000 {
+            let _ = spawn i + 1
+        }
     }
     print("{total}")
 }

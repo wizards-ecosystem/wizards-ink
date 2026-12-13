@@ -526,7 +526,8 @@ fn whole_move_of(program: wirm.Program, operand: wirm.Operand, retiring: Int?) -
 }
 
 /// A register written at `pc`: whatever it held is gone, and it owns the value when that is
-/// linear, carrying a moved owner's acquisition, or when it is a held binding first written.
+/// linear, acquired by its binding or else by this write even when the value moved in from an
+/// older owner ([R-CALL]), or when it is a held binding first written.
 fn wrote(
     state: inout State,
     pass: Pass,
@@ -544,20 +545,14 @@ fn wrote(
     }
     if is_linear(class) && !borrows {
         let owner = match carried {
-            Some(found) => {
-                let stamp = if pass.binding_pc[reg].is_some() {
-                    fresh
-                } else {
-                    found.stamp
-                }
+            Some(found) =>
                 Owner(
                     ..found,
                     reg,
-                    stamp,
+                    stamp: fresh,
                     holds_resource: found.holds_resource && class == Resource,
                     temporary: false,
                 )
-            }
             None =>
                 Owner(
                     reg,

@@ -1,6 +1,6 @@
 use wizc::authority::CheckedLaunch;
-use wizc::authority::{Allowance, LaunchRefusal, Withheld};
 use wizc::project::{self, ModuleData};
+use wizexec::authority::{Allowance, LaunchRefusal, Withheld};
 use wizexec::authority::{Launch, NativeReach};
 use wizexec::runtime::{RuntimeDriver, SimulationDriver};
 use wizir::foreign::evidence::EvidenceClass;
@@ -54,16 +54,15 @@ fn execute(
 fn callbacks_cannot_launder_authority_past_the_launch_filter() {
     for (source, output) in [(DEPUTY, "permitted\n"), (RETAINED, "retained\n")] {
         let (modules, checked) = clean(source);
-        let denied = Allowance::parse(checked.world(), &[], true).unwrap();
+        let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &modules, &denied),
+            Launch::authorize(&checked, &modules, &denied).unwrap(),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
-                    unknown: false,
                 }
             })
         );
@@ -71,8 +70,10 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
             vec!["io".to_string()],
             vec!["io".to_string(), "io".to_string()],
         ] {
-            let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-            let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+            let allowance = Allowance::parse(&flags, false).unwrap();
+            let launch = Launch::authorize(&checked, &modules, &allowance)
+                .unwrap()
+                .unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
             for vm in [false, true] {
                 let result = execute(&checked, &modules, &launch, vm);
@@ -111,8 +112,8 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         };
         let launch = |flags: &[&str], deny_all| {
             let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
-            let allowance = Allowance::parse(checked.world(), &flags, deny_all).unwrap();
-            Launch::authorize(&checked, &modules, &allowance)
+            let allowance = Allowance::parse(&flags, deny_all).unwrap();
+            Launch::authorize(&checked, &modules, &allowance).unwrap()
         };
         assert_eq!(
             launch(&[], true).unwrap_err().withheld,
@@ -140,10 +141,210 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
 
 #[test]
 fn a_target_beyond_the_grammar_is_refused_before_execution() {
-    let (_, checked) = clean(PURE);
-    for flag in ["time:x", "net.listen:api.example.com", "fs.read:"] {
-        assert!(Allowance::parse(checked.world(), &[flag.to_string()], false).is_err());
+    for flag in [
+        "time:x",
+        "net.listen:api.example.com",
+        "fs.read:",
+        "nosuch",
+        "native",
+        "native:x",
+    ] {
+        assert!(Allowance::parse(&[flag.to_string()], false).is_err());
     }
+}
+
+/// An edit of a verified image, by name, and the native reach a --deny-all launch then refuses, or `None` when the decoder refuses the edited image.
+type ImageEdit = (
+    &'static str,
+    fn(&mut wizir::code::Program),
+    Option<Vec<NativeReach>>,
+);
+
+#[test]
+fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    for source in [
+        DEPUTY,
+        RETAINED,
+        "fn speak() uses io {\n    print(\"spoken\")\n}\n\nfn main() uses io {\n    scope {\n        let task = spawn speak()\n        task.join()\n    }\n}\n",
+        "fn speaker() -> fn() uses io {\n    fn() { print(\"spoken\") }\n}\n\nfn call(f: fn() uses io) uses io {\n    f()\n}\n\nfn main() uses io {\n    call(speaker())\n}\n",
+    ] {
+        let (modules, checked) = clean(source);
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        let program = wizc::vm::compile(&checked, &units).unwrap();
+        let refused = Launch::derive(&program, &deny_all).unwrap_err();
+        assert_eq!(refused.withheld.effects, ["io"], "{source}");
+    }
+    let source = include_str!(
+        "fixtures/embedded/programs/capability_threats/native_held_in_a_constant-01.wzi"
+    )
+    .replace(
+        "fn main() {\n    assert again() == 7\n}",
+        "fn main() uses io {\n    print(\"touched {again()}\")\n}",
+    );
+    let (modules, checked) = clean(&source);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let bytes = wizir::image::encode(&program).unwrap();
+    let original = Launch::derive(&program, &deny_all).unwrap_err().withheld;
+    assert_eq!(original.effects, ["io"]);
+    assert_eq!(original.native.len(), 1);
+    let (module, item) = (program.bindings[0].module.0, program.bindings[0].item);
+    let toucher = |class| NativeReach {
+        binding: "main.toucher".to_string(),
+        class,
+    };
+    assert_eq!(original.native, [toucher(EvidenceClass::OpaqueNative)]);
+    let edits: [ImageEdit; 4] = [
+        (
+            "entry effects cleared",
+            |program| program.entry_effects.clear(),
+            Some(vec![toucher(EvidenceClass::OpaqueNative)]),
+        ),
+        (
+            "binding relabelled trusted",
+            |program| {
+                std::sync::Arc::make_mut(&mut program.bindings[0].binding).class =
+                    EvidenceClass::TrustedNative;
+            },
+            Some(vec![toucher(EvidenceClass::TrustedNative)]),
+        ),
+        (
+            "binding table cleared",
+            |program| program.bindings.clear(),
+            Some(vec![NativeReach {
+                binding: format!("main.<item {item}>"),
+                class: EvidenceClass::OpaqueNative,
+            }]),
+        ),
+        (
+            "binding declared twice",
+            |program| {
+                let site = &program.bindings[0];
+                let twin = wizir::code::BindingSite {
+                    module: site.module,
+                    item: site.item,
+                    binding: std::sync::Arc::clone(&site.binding),
+                };
+                program.bindings.push(twin);
+            },
+            None,
+        ),
+    ];
+    for (name, edit, native) in edits {
+        let mut edited = wizir::image::decode(&bytes).unwrap();
+        edit(&mut edited);
+        let decoded = wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes));
+        let Some(native) = native else {
+            assert!(
+                matches!(
+                    decoded,
+                    Err(wizir::image::ImageError::Malformed {
+                        reason: "each binding declaration has its own module and item",
+                        ..
+                    })
+                ),
+                "{name}"
+            );
+            continue;
+        };
+        let decoded = decoded.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let withheld = Launch::derive(&decoded, &deny_all).unwrap_err().withheld;
+        assert_eq!(withheld.effects, original.effects, "{name}");
+        assert_eq!(withheld.native, native, "{name}");
+        let unflagged = Launch::unflagged_for(&decoded);
+        assert!(unflagged.grants("io"), "{name}");
+        assert!(unflagged.opens(module, item), "{name}");
+    }
+}
+
+#[test]
+fn a_close_hung_on_the_root_is_refused_and_would_be_required() {
+    let (modules, checked) = clean(
+        "fn shout(_: Caps) uses io {\n    print(\"closed\")\n}\n\nfn main(caps: Caps) {}\n\ntest \"keeps shout\" {\n    let _ = shout\n}\n",
+    );
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let mut program = wizc::vm::compile(&checked, &units).unwrap();
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    let shout = program
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name.ends_with("shout"))
+        .unwrap();
+    let body = program.fns[shout].0 as usize;
+    program.bodies[body].retires_argument = true;
+    let caps = program.world.caps.0 as usize;
+    program.world.structs[caps].close = Some(wizir::ids::Close::Fn(wizir::ids::FnId(shout as u32)));
+    assert!(matches!(
+        wizir::image::decode(&wizir::image::encode(&program).unwrap()),
+        Err(wizir::image::ImageError::Unverified(_))
+    ));
+    let refused = Launch::derive(&program, &deny_all).unwrap_err();
+    assert_eq!(refused.withheld.effects, ["io"]);
+}
+
+#[test]
+fn a_resource_no_entry_can_make_charges_nothing() {
+    let (modules, checked) = clean(concat!(
+        "enum ClockError {\n    Other(Int)\n}\n\n",
+        "fn from_code(code: Int64) -> ClockError {\n    Other(code)\n}\n\n",
+        "binding clock from \"libclock\" {\n    abi c\n    trust opaque-native\n    affinity any\n",
+        "    twin none\n    error ClockError\n    resource Timer cleanup \"clock_timer_free\"\n\n",
+        "    fn tick() -> Int\n        symbol \"clock_tick\"\n        returns value\n",
+        "        callbacks none\n        reentrancy none\n}\n\n",
+        "resource Ledger {\n    name: String\n}\n\n",
+        "fn close(l: Ledger) uses io {\n    match l {\n        Ledger(name: name) => print(\"closed {name}\")\n    }\n}\n\n",
+        "fn main() uses io {\n    print(\"hi\")\n}\n\n",
+        "test \"pure\" {\n    assert 1 + 1 == 2\n}\n",
+    ));
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let io = Allowance::parse(&["io".to_string()], false).unwrap();
+    let launch = Launch::derive(&program, &io).unwrap();
+    assert_eq!(launch.root().effects(), ["io"]);
+    assert!(launch.natives().is_empty());
+    let site = &program.bindings[0];
+    assert!(!Launch::unflagged_for(&program).opens(site.module.0, site.item));
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    assert!(
+        Launch::derive_test(&program, 0, &deny_all)
+            .root()
+            .effects()
+            .is_empty()
+    );
+    assert_eq!(
+        Launch::admit_tests(&program, &[0], &deny_all),
+        Ok(Vec::new())
+    );
+}
+
+#[test]
+fn a_main_that_runs_a_test_body_fails_where_it_asks_for_the_test_root() {
+    let (modules, checked) = clean(
+        "fn main() {}
+
+test \"holds the root\" (caps: Caps) {
+    let _ = caps
+}
+",
+    );
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let mut program = wizc::vm::compile(&checked, &units).unwrap();
+    let main = program.main_fn().unwrap().0 as usize;
+    program.fns[main] = program.tests[0];
+    let launch = Launch::unflagged_for(&program);
+    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+    let outcome = wizc::vm::run_compiled_main(
+        &program,
+        &launch,
+        &mut driver,
+        wizexec::execution::ExecutionProfile::default(),
+    );
+    assert_ne!(outcome.code, 0);
+    assert!(outcome.failure.is_some_and(|failure| {
+        failure.contains("the test root exists only inside a `test` block")
+    }));
 }
 
 #[test]
@@ -163,8 +364,10 @@ fn capabilities_cannot_cross_a_data_channel() {
         "`Caps` must cross between tasks here: `Channel` needs it, but it does not"
     );
     let (modules, checked) = clean(PURE);
-    let denied = Allowance::parse(checked.world(), &[], true).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &denied).unwrap();
+    let denied = Allowance::parse(&[], true).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &denied)
+        .unwrap()
+        .unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
         execute(&checked, &modules, &launch, true),
@@ -184,7 +387,8 @@ fn capabilities_cannot_cross_a_data_channel() {
 fn substituted_execution_units_are_refused_without_driver_effects() {
     let (modules, checked) = clean(DEPUTY);
     let (other_modules, _) = clean(RETAINED);
-    let launch = Launch::unflagged(&checked);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     for vm in [false, true] {
         let refused = execute(&checked, &other_modules, &launch, vm);
         assert_ne!(refused.0, 0);
@@ -216,21 +420,22 @@ fn cleanup_runs_once_on_success_and_panic() {
         ),
     ] {
         let (modules, checked) = clean(source);
-        let denied = Allowance::parse(checked.world(), &[], true).unwrap();
+        let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &modules, &denied),
+            Launch::authorize(&checked, &modules, &denied).unwrap(),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
-                    unknown: false,
                 }
             })
         );
-        let allowance = Allowance::parse(checked.world(), &["io".to_string()], false).unwrap();
-        let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+        let allowance = Allowance::parse(&["io".to_string()], false).unwrap();
+        let launch = Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .unwrap();
         let walked = execute(&checked, &modules, &launch, false);
         let compiled = execute(&checked, &modules, &launch, true);
         assert_eq!(walked, compiled);
@@ -250,7 +455,8 @@ fn vm_cancellation_shields_suspending_cleanup() {
     let (modules, checked) = clean(include_str!(
         "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
     ));
-    let launch = Launch::unflagged(&checked);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     let result = execute(&checked, &modules, &launch, true);
     assert_ne!(result.0, 0);
     assert_eq!(result.1, "closed sibling\n");
@@ -277,7 +483,7 @@ struct Simulated {
 fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
     let (modules, checked) = clean(source);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let unflagged = Launch::unflagged(&checked);
+    let unflagged = Launch::unflagged(&checked, &units).unwrap();
     let launch = launch.unwrap_or(&unflagged);
     let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
@@ -387,8 +593,10 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
         include_str!("fixtures/embedded/programs/capability_threats/scoped-01.wzi");
     let (modules, checked) = clean(SCOPED);
     let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
-    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+    let allowance = Allowance::parse(&flags, false).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &allowance)
+        .unwrap()
+        .unwrap();
     for vm in [false, true] {
         let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
         assert_eq!(run.failure, "");
@@ -582,12 +790,14 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
         ),
     ] {
         let (modules, checked) = clean(ambient);
-        let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-        let refused = Launch::authorize(&checked, &modules, &allowance).unwrap_err();
+        let allowance = Allowance::parse(&flags, false).unwrap();
+        let refused = Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .unwrap_err();
         assert!(refused.withheld.effects.is_empty(), "{ambient}");
         assert_eq!(
             refused.withheld.ambient,
-            [wizc::authority::AmbientUse {
+            [wizexec::authority::AmbientUse {
                 effect: "fs.read".to_string(),
                 grant: "fs.read:./data".to_string()
             }],
@@ -597,8 +807,12 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
     let (modules, checked) = clean(include_str!(
         "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
     ));
-    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-    assert!(Launch::authorize(&checked, &modules, &allowance).is_ok());
+    let allowance = Allowance::parse(&flags, false).unwrap();
+    assert!(
+        Launch::authorize(&checked, &modules, &allowance)
+            .unwrap()
+            .is_ok()
+    );
 }
 
 #[test]

@@ -5,6 +5,8 @@ fn main() uses io {
         var tasks: List<Task<Int>> = []
         tasks.push(spawn 7)
         print("count {tasks.len()}")
-        print("result {tasks[0].join()}")
+        for task in tasks {
+            print("result {task.join()}")
+        }
     }
 }

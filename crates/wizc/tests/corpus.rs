@@ -46,7 +46,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use wizc::authority::CheckedLaunch;
 
 use serde_json::Value;
 use wizc::api::{FixError, Session};
@@ -55,7 +54,6 @@ use wizc::ast::{
     self, ExprKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind, PatKind, StmtKind,
     StrPart, TypeRefKind, UnOp,
 };
-use wizc::authority::Allowance;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
@@ -66,6 +64,7 @@ use wizc::syntax;
 use wizc::vm;
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizcore::{IMPLEMENTED, Rule};
+use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
@@ -146,6 +145,8 @@ struct Built {
     checked: Checked,
     program: Program,
     launch: Launch,
+    /// The case's grants, under which a program compiled elsewhere derives its own launch.
+    allowance: Allowance,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -796,9 +797,9 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         .collect();
     let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
     drop(units);
-    let allowance = Allowance::parse(checked.world(), &case.allow, false)
-        .map_err(|error| format!("`// allow:` {error}"))?;
-    let launch = Launch::authorize(&checked, &analysis.modules, &allowance).map_err(|refusal| {
+    let allowance =
+        Allowance::parse(&case.allow, false).map_err(|error| format!("`// allow:` {error}"))?;
+    let launch = Launch::derive(&program, &allowance).map_err(|refusal| {
         format!(
             "the launch is refused: {}",
             refusal.withheld.explain("this program", "uses")
@@ -809,6 +810,7 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         checked,
         program,
         launch,
+        allowance,
     })
 }
 
@@ -857,6 +859,16 @@ fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
     )
 }
 
+/// The launch a program compiled elsewhere derives from its own code under the case's grants.
+fn derived(built: &Built, program: &Program) -> Launch {
+    Launch::derive(program, &built.allowance).unwrap_or_else(|refusal| {
+        panic!(
+            "the launch is refused: {}",
+            refusal.withheld.explain("this program", "uses")
+        )
+    })
+}
+
 fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> Observed {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let launch = &built.launch;
@@ -864,7 +876,9 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
         Engine::Vm => vm::run_main_with_profile(&built.checked, &units, launch, driver, profile),
-        Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
+        Engine::Compiled(program) => {
+            vm::run_compiled_main(program, &derived(built, program), driver, profile)
+        }
         Engine::Native(loaded) if built.program.components.is_empty() => {
             loaded.run::<wizbin::Core>(driver)
         }
@@ -910,7 +924,7 @@ fn observe_loaded(
     optimized: bool,
 ) -> Result<Observed, String> {
     let record = LaunchRecord {
-        launch: built.launch.clone(),
+        launch: derived(built, program),
         profile: ExecutionProfile::default(),
     };
     let loaded = if optimized {
@@ -1802,7 +1816,6 @@ fn executable_against_vm(
         let launch = if let StandaloneWorld::Network { listener, .. } = &world {
             let port = listener.local_addr()?.port();
             let allowance = Allowance::parse(
-                built.checked.world(),
                 &[
                     "io".into(),
                     "time".into(),
@@ -1811,7 +1824,7 @@ fn executable_against_vm(
                 false,
             )
             .map_err(|error| ExecutableError::Failed(error.to_string()))?;
-            narrowed = Launch::authorize(&built.checked, &built.modules, &allowance)
+            narrowed = Launch::derive(&mono, &allowance)
                 .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?;
             &narrowed
         } else {
@@ -1998,7 +2011,7 @@ fn standalone_world<'case>(
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
         let mono = vm::compile_mono(&checked, &units)
             .map_err(|error| ExecutableError::Failed(error.to_string()))?;
-        let bytes = link_program(toolchain, &Launch::unflagged(&checked), &mono)?;
+        let bytes = link_program(toolchain, &Launch::unflagged_for(&mono), &mono)?;
         return Ok(StandaloneWorld::Process(file, bytes));
     }
     if let [server] = world.network.servers.as_slice()

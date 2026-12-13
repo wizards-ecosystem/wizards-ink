@@ -638,14 +638,6 @@ pub fn stop<T>(l: inout Lowering, what: String) -> T? {
     None
 }
 
-/// Stops the body at a construct of a valid program no piece lowers yet, which names it.
-pub fn not_yet<T>(l: inout Lowering, what: String) -> T? {
-    if l.missing.is_none() {
-        l.missing = Some(NotYet(what))
-    }
-    None
-}
-
 pub fn first_child(l: Lowering, node: NodeId) -> NodeId? {
     let found = l.s.tree.first_child[node.index]
     if found >= 0 { Some(NodeId(index: found)) } else { None }

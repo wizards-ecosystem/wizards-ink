@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::process::ExitCode;
-use wizc::authority::CheckedLaunch;
 
 use wizexec::authority::audit::{Mode, audited};
 use wizexec::authority::record::LaunchRecord;
-use wizexec::authority::{AuditLog, Launch};
+use wizexec::authority::{Allowance, AuditLog, Launch, LaunchRefusal};
 use wizexec::execution::ExecutionOptions;
 use wizexec::interp::RunOutcome;
 use wizgen::{Target, Toolchain};
+use wizir::code::Program;
 
 use super::console::{self, WriteFailure, eout, eoutln, outln};
 use super::{
@@ -55,7 +55,12 @@ pub(super) fn run(
         Err(error) => return fail(Format::Human, error),
     };
     let analyzed = Analyzed::from(session);
-    let (launch, mode) = match permitted(&analyzed, allow, deny_all) {
+    let units = units(&analyzed.modules);
+    let program = match wizc::vm::compile(&analyzed.checked, &units) {
+        Ok(program) => program,
+        Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
+    };
+    let (launch, mode) = match permitted(&program, allow, deny_all) {
         Ok(Ok(permitted)) => permitted,
         Ok(Err(message)) => return console::exit(eoutln!("{message}"), ExitCode::FAILURE),
         Err(failure) => return failure.exit_code(),
@@ -80,7 +85,6 @@ pub(super) fn run(
     }
     let mut program_args = vec![what];
     program_args.extend(args);
-    let units = units(&analyzed.modules);
     let destination = match observation_directory
         .map(observations::Destination::prepare)
         .transpose()
@@ -124,14 +128,14 @@ pub(super) fn run(
             );
             let mut observed = ObservedDriver::new(&mut driver, collector);
             let outcome = audited(&mut observed, log.as_mut(), |driver| {
-                wizc::vm::run_main_with_profile(&analyzed.checked, &units, &launch, driver, profile)
+                wizc::vm::run_compiled_main(&program, &launch, driver, profile)
             });
             observed.collector.finish(&outcome);
             observation_error = destination.publish(&observed.collector).err();
             outcome
         } else {
             audited(&mut driver, log.as_mut(), |driver| {
-                wizc::vm::run_main_with_profile(&analyzed.checked, &units, &launch, driver, profile)
+                wizc::vm::run_compiled_main(&program, &launch, driver, profile)
             })
         }
     };
@@ -142,7 +146,7 @@ pub(super) fn run(
     if let Some(closed) = stdout.closed().or(stderr.closed()) {
         return closed;
     }
-    let code = match report_outcome(&analyzed, &outcome, seed, observation_error.as_ref()) {
+    let code = match report_outcome(&launch, &outcome, seed, observation_error.as_ref()) {
         Ok(code) => code,
         Err(failure) => return failure.exit_code(),
     };
@@ -240,7 +244,15 @@ fn executable(
     .validate()
     .map_err(|error| fail(Format::Human, error))?;
     let analyzed = Analyzed::from(session);
-    let (launch, _) = match permitted(&analyzed, allow, deny_all) {
+    if analyzed.checked.main_fn().is_none() {
+        let what = file.map_or_else(|| ".".to_string(), |file| file.display().to_string());
+        return Err(refuse(format!(
+            "`{what}` has no `fn main()`: an executable starts at `main`"
+        )));
+    }
+    let mono = wizc::vm::compile_mono(&analyzed.checked, &units(&analyzed.modules))
+        .map_err(|error| refuse(error.to_string()))?;
+    let (launch, _) = match permitted(&mono, allow, deny_all) {
         Ok(Ok(permitted)) => permitted,
         Ok(Err(message)) => return Err(console::exit(eoutln!("{message}"), ExitCode::FAILURE)),
         Err(failure) => return Err(failure.exit_code()),
@@ -252,14 +264,6 @@ fn executable(
         None => launch,
     };
     let record = LaunchRecord { launch, profile };
-    if analyzed.checked.main_fn().is_none() {
-        let what = file.map_or_else(|| ".".to_string(), |file| file.display().to_string());
-        return Err(refuse(format!(
-            "`{what}` has no `fn main()`: an executable starts at `main`"
-        )));
-    }
-    let mono = wizc::vm::compile_mono(&analyzed.checked, &units(&analyzed.modules))
-        .map_err(|error| refuse(error.to_string()))?;
     let target = Target::host().map_err(refuse)?;
     let object = wizgen::object(&mono, &record, target).map_err(refuse)?;
     let toolchain = toolchain(target).map_err(refuse)?;
@@ -284,8 +288,8 @@ fn toolchain(target: Target) -> Result<Toolchain, String> {
 }
 
 /// Why a `--allow` flag could not be read, in the words every frontend uses.
-pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
-    use wizc::authority::AllowanceError;
+pub(super) fn allowance_error(error: &wizexec::authority::AllowanceError) -> String {
+    use wizexec::authority::AllowanceError;
     match error {
         AllowanceError::Unknown(grant) => {
             format!("no effect named `{grant}`: `wzi effects` lists what this program declares")
@@ -296,21 +300,17 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
 
 /// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]), or why it receives none.
 fn permitted(
-    analyzed: &Analyzed,
+    program: &Program,
     allow: &[String],
     deny_all: bool,
 ) -> Result<Result<(Launch, Mode), String>, WriteFailure> {
-    use wizc::authority::{Allowance, LaunchRefusal};
-    let allowance = match Allowance::parse(analyzed.checked.world(), allow, deny_all) {
+    let allowance = match Allowance::parse(allow, deny_all) {
         Ok(allowance) => allowance,
         Err(error) => return Ok(Err(format!("error: {}", allowance_error(&error)))),
     };
-    match Launch::authorize(&analyzed.checked, &analyzed.modules, &allowance) {
+    match Launch::derive(program, &allowance) {
         Ok(launch) => {
-            warn_unconfined_child(
-                allowance.mode(),
-                allowance.permits(analyzed.checked.world(), "process"),
-            )?;
+            warn_unconfined_child(allowance.mode(), allowance.permits("process"))?;
             warn_unconfined_native(launch.natives())?;
             Ok(Ok((launch, allowance.mode())))
         }
@@ -343,7 +343,7 @@ pub(super) fn warn_unconfined_native(
 }
 
 fn report_outcome(
-    analyzed: &Analyzed,
+    launch: &Launch,
     outcome: &RunOutcome,
     seed: u64,
     observation_error: Option<&observations::Error>,
@@ -353,7 +353,7 @@ fn report_outcome(
     }
     if let Some(failure) = &outcome.failure {
         eout!("{failure}")?;
-        if uses_random(analyzed) {
+        if launch.grants("random") {
             eoutln!("  reproduce with --seed {seed}")?;
         }
     }
@@ -370,17 +370,4 @@ fn report_outcome(
             outcome.code
         },
     ))
-}
-
-/// Whether anything this program can reach draws from `std.random`.
-fn uses_random(analyzed: &Analyzed) -> bool {
-    let world = analyzed.checked.world();
-    let Some(random) = world.effects.lookup("random") else {
-        return false;
-    };
-    analyzed.checked.main_fn().is_some_and(|id| {
-        analyzed.checked.effects().fns[id.0 as usize]
-            .ground
-            .contains(random)
-    })
 }

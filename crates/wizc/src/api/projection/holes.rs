@@ -14,10 +14,7 @@ use wizir::ids::FnId;
 
 use super::callables::copy_callable_facts;
 use super::texts::{copy_selected_texts, fit_name, insert_text, retire_string_set};
-use super::{
-    Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
-    retire_scalar_collection, retire_ty, type_retirement_work,
-};
+use super::{Projection, copy_owned_ty, retire_scalar_collection, retire_ty, type_retirement_work};
 
 impl Projection<'_, '_> {
     pub(super) fn describe_hole(
@@ -228,7 +225,8 @@ impl Projection<'_, '_> {
             }
         };
         meter.work(1)?;
-        let found = match functions.and_then(|functions| functions.first()) {
+        let sole = functions.filter(|functions| functions.len() == 1);
+        let found = match sole.and_then(|functions| functions.first()) {
             Some(id) => {
                 let function = world.fn_info(*id);
                 Some(self.function_ty(
@@ -274,15 +272,7 @@ impl Projection<'_, '_> {
             return Ok(None);
         };
         let info = world.enum_info(id);
-        let mut args = Vec::new();
-        let mut args_capacity = 0;
-        for parameter in 0..info.generics {
-            meter.work(1)?;
-            admit_ty_container_owner(meter, 0)?;
-            push_admitting_shell(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
-        }
-        admit_ty_vector_owner(meter, &args)?;
-        let result = Ty::Enum(id, args);
+        let result = self.enum_ty(id, true)?;
         meter.work(1)?;
         let Some((_, payload)) = info.variants.get(variant as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));

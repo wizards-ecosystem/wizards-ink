@@ -187,6 +187,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     ),
     "rehearsal-level": (
         (*TEST, "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level"),
+        (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "migration::"),
         (*TEST, "-p", "wzi", "--features", "rehearsal-level"),
     ),
     "actionlint": (("actionlint",),),
@@ -394,12 +395,30 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
-NIGHT: dict[str, tuple[Command, ...]] = {
+def soak_commands(directory: Path) -> tuple[Command, ...]:
+    toolchain = directory / "toolchain"
+    return (
+        (
+            *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
+            "--skip", BOOTSTRAP, "--skip", GENERATIONS,
+        ),
+        (PY, "scripts/toolchain.py", str(toolchain)),
+        linked_component(toolchain),
+        ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
+        (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
+    )
+
+
+def bootstrap_commands(directory: Path) -> tuple[Command, ...]:
+    out = str(directory / "bootstrap")
+    return (PY, "scripts/verify.py", "bootstrap", "--out", out), (PY, "scripts/verify.py", "generations", out)
+
+
+# A job given as a function runs its commands in a temporary directory it is handed.
+NIGHT: dict[str, tuple[Command, ...] | Callable[[Path], tuple[Command, ...]]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"),),
-    "soak": ((
-        *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
-        "--skip", BOOTSTRAP, "--skip", GENERATIONS,
-    ),),
+    "soak": soak_commands,
+    "bootstrap": bootstrap_commands,
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -793,21 +812,12 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
     (out / "findings.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
-def soak_commands(toolchain: Path) -> tuple[Command, ...]:
-    return (
-        *NIGHT["soak"],
-        (PY, "scripts/toolchain.py", str(toolchain)),
-        linked_component(toolchain),
-        ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
-    )
-
-
 def night(args: argparse.Namespace) -> int:
     jobs = {name: NIGHT[name] for name in args.job} if args.job else NIGHT
     if args.dry:
         for name, commands in jobs.items():
-            if name == "soak":
-                commands = soak_commands(Path("<temporary>") / "toolchain")
+            if callable(commands):
+                commands = commands(Path("<temporary>"))
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
@@ -846,9 +856,9 @@ def night(args: argparse.Namespace) -> int:
     resources = ExitStack()
     try:
         for job, commands in jobs.items():
-            if job == "soak":
-                directory = resources.enter_context(TemporaryDirectory(prefix="wizzy-soak-"))
-                commands = soak_commands(Path(directory) / "toolchain")
+            if callable(commands):
+                directory = resources.enter_context(TemporaryDirectory(prefix=f"wizzy-{job}-"))
+                commands = commands(Path(directory))
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
             for path in retained(job):

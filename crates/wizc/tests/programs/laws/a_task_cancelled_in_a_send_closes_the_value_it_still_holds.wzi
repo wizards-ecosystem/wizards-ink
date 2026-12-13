@@ -1,0 +1,29 @@
+// run
+// rules: R-CANCEL-TASK, R-CANCEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn send_one(ready: Channel<()>, out: Channel<Ledger>) uses io {
+    let kept = Ledger(name: "kept")
+    ready.send(())
+    out.send(Ledger(name: "unsent"))
+    print("not reached")
+}
+
+fn main() uses io {
+    let ready: Channel<()> = channel(0)
+    let out: Channel<Ledger> = channel(0)
+    scope {
+        let sender = spawn send_one(ready, out)
+        let _: ()? = ready.receive()
+        sender.cancel()
+    }
+    print("scope left")
+}

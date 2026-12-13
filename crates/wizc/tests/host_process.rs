@@ -125,7 +125,7 @@ fn host(program: &str, profile: ExecutionProfile) -> Run {
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = Launch::unflagged(&checked);
+        let launch = Launch::unflagged(&checked, &units).unwrap();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
@@ -512,7 +512,7 @@ fn simulate(world: &str) -> (SimulationDriver, wizexec::interp::RunOutcome) {
     let world = SimulationWorld::from_json(world).unwrap();
     let (modules, checked) = checked(EMIT);
     let units = units(&modules);
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     let mut driver = world.driver(11, ExecutionProfile::default());
     let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
     (driver, outcome)
@@ -537,7 +537,7 @@ fn scripted_children_replay_exactly_under_a_seed() {
     let mut replay = world.replay(recording);
     let (modules, checked) = checked(EMIT);
     let units = units(&modules);
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     let again = vm::run_main_with_driver(&checked, &units, &launch, &mut replay);
     assert_eq!(again.failure, None);
     assert_eq!(replay.divergence(), None);

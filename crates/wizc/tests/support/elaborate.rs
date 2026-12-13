@@ -558,7 +558,8 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::ChanSend => Prim::ChanSend,
         Builtin::ChanReceive => Prim::ChanReceive,
         Builtin::ChanClose => Prim::ChanClose,
-        Builtin::TaskJoin => Prim::TaskJoin(false),
+        Builtin::TaskJoin => Prim::TaskJoin,
+        Builtin::TaskCancel => Prim::TaskCancel,
         Builtin::FaultKind => Prim::FaultKind,
         Builtin::FaultMessage => Prim::FaultMessage,
         Builtin::FaultSummary => Prim::FaultSummary,
@@ -725,9 +726,8 @@ impl<'checked> Elaborator<'checked> {
     fn linear_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
         match ty {
             Ty::Tuple(items) => items.iter().any(|item| self.linear_in(item, seen)),
-            Ty::List(item) | Ty::Deque(item) | Ty::Task(item) | Ty::Map(_, item) => {
-                self.linear_in(item, seen)
-            }
+            Ty::Task(_) => true,
+            Ty::List(item) | Ty::Deque(item) | Ty::Map(_, item) => self.linear_in(item, seen),
             Ty::Struct(id, args) => {
                 let info = self.world.struct_info(*id);
                 if info.resource {
@@ -1590,7 +1590,7 @@ impl<'checked> Elaborator<'checked> {
             NameRes::Builtin(builtin) => {
                 let row = self.world.builtin(builtin);
                 let prim = match row.written.kind {
-                    Builtin::TaskJoin | Builtin::Cap(CapOp::Delegate) => {
+                    Builtin::Cap(CapOp::Delegate) => {
                         return outside("a builtin whose step reads its types as a value");
                     }
                     kind => primitive(kind)?,
@@ -2511,18 +2511,10 @@ impl<'checked> Elaborator<'checked> {
             }
             CallTarget::Builtin(builtin) => {
                 let kind = self.world.builtin(*builtin).written.kind;
-                let mut prim = match kind {
+                let prim = match kind {
                     Builtin::Cap(CapOp::Delegate) => Prim::Delegate(self.data_struct(DELEGATED)?),
                     _ => primitive(kind)?,
                 };
-                if let Prim::TaskJoin(_) = prim {
-                    let handle = receiver.or_else(|| args.first().map(|arg| arg.value));
-                    let result = match &handle.and_then(|handle| Self::ty(body, handle)) {
-                        Some(Ty::Task(result)) => (**result).clone(),
-                        _ => return outside("a join of an untyped handle"),
-                    };
-                    prim = Prim::TaskJoin(self.linear(&result));
-                }
                 term(Term::Primitive(prim, elaborated, site))
             }
             _ => {

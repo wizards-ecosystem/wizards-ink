@@ -1,9 +1,7 @@
-use crate::authority::Allowance;
-use crate::authority::CheckedLaunch;
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome, TestRun};
 use wizexec::authority::audit::audited;
-use wizexec::authority::{AuditLog, Launch};
+use wizexec::authority::{Allowance, AuditLog, Launch};
 
 use super::compile;
 use super::fault_matrix::{self, MatrixProgram, SimulationWorld, bounds};
@@ -76,7 +74,7 @@ pub fn run_tests_launched(
         let mut stderr = Vec::new();
         let mut driver =
             wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::for_test(checked, units, index, allowance);
+        let launch = Launch::derive_test(&program, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let prepared = audited(&mut driver, audit.as_deref_mut(), |driver| {
             super::machine(&program, checked, driver, profile).map(|mut vm| {
@@ -125,7 +123,7 @@ pub fn run_tests_observed_launched(
         let mut stderr = Vec::new();
         let mut driver =
             wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::for_test(checked, units, index, allowance);
+        let launch = Launch::derive_test(&program, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let (failure_detail, report) = audited(&mut driver, audit.as_deref_mut(), |driver| {
             let mut vm = super::machine(&program, checked, driver, profile)

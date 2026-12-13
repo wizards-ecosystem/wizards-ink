@@ -248,7 +248,12 @@ struct ForeignSites<'program> {
 impl<'program> ForeignSites<'program> {
     fn new(launch: &Launch, program: &'program Program) -> Result<Self, RecordError> {
         let root = &launch.root;
-        if root.effects != program.entry_effects
+        let reached = wizir::reach::reach(program, wizir::reach::Entry::Main);
+        if !root
+            .effects
+            .iter()
+            .map(String::as_str)
+            .eq(reached.effects.iter().copied())
             || !root.effects.windows(2).all(|pair| pair[0] < pair[1])
             || !root.bounds.windows(2).all(|pair| pair[0] < pair[1])
             || root
@@ -257,7 +262,7 @@ impl<'program> ForeignSites<'program> {
                 .any(|bound| root.effects.binary_search(&bound.effect).is_err())
         {
             return Err(RecordError::Foreign(
-                "root grants do not match the image's effects",
+                "root grants are not the effects the image's code reaches",
             ));
         }
         let mut sites = BTreeSet::new();

@@ -41,7 +41,8 @@ pub trait Host {
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
     fn capability_state(&mut self) -> &mut CapabilityState;
-    fn root(&self) -> Value;
+    /// The root a `test` block's launch minted; `None` outside a test.
+    fn root(&self) -> Option<Value>;
 }
 
 /// Whether a builtin takes a failure checkpoint and may park; waking re-runs the instruction, so
@@ -50,6 +51,7 @@ pub fn scheduling(kind: Builtin) -> bool {
     matches!(
         kind,
         Builtin::TaskJoin
+            | Builtin::TaskCancel
             | Builtin::ChanNew
             | Builtin::ChanSend
             | Builtin::ChanReceive
@@ -877,9 +879,12 @@ impl dyn Host + '_ {
             B::TimeSleepMs => self.sleep_blocking(args.int(0), module, span),
             B::RandomInt => self.random_int(args, module, span),
             // Only the VM can park the caller.
-            B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
-                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
-            }
+            B::TaskJoin
+            | B::TaskCancel
+            | B::ChanNew
+            | B::ChanSend
+            | B::ChanReceive
+            | B::ChanClose => Err(self.panic_at(module, span, crate::interp::VM_ONLY)),
             B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
                 Err(self.panic_at(module, span, crate::interp::COMPONENT_VM_ONLY))
             }

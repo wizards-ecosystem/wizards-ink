@@ -4,7 +4,7 @@ queued 1
 queued 2
 Some(1) Some(2)
 handed over
-Some(7) 5 5
+Some(7) 5
 queued 1
 queued 2
 --- stderr

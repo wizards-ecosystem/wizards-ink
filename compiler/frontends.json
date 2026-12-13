@@ -427,5 +427,83 @@
 {"name": "diff certificate json", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["diff-certificate", "{dir}/surface.wzi", "{dir}/later/surface.wzi", "--json"]},
 {"name": "diff certificate help", "args": ["diff-certificate", "--help"]},
 {"name": "levels", "args": ["levels"]},
-{"name": "levels json", "args": ["levels", "--json"]}
+{"name": "levels json", "args": ["levels", "--json"]},
+{
+  "name": "mcp unparsable lines",
+  "args": ["mcp", "--root", "{dir}"],
+  "files": {
+    "main.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"raw": [123, 255, 125, 10]},
+    {"raw": "{not json\n"}
+  ]
+},
+{
+  "name": "serve unparsable lines",
+  "args": ["serve"],
+  "steps": [
+    {"raw": [123, 255, 125, 10]},
+    {"raw": "{\"id\": 1, \"id\": 2}\n"}
+  ]
+},
+{
+  "name": "lsp unparsable body",
+  "args": ["lsp"],
+  "steps": [
+    {"raw": [67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 51, 13, 10, 13, 10, 34, 255, 34]}
+  ]
+},
+{
+  "name": "query fits brief",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["query", "fits", "--file", "{dir}/work/gaps.wzi", "--line", "4", "--column", "26", "--brief"]
+},
+{
+  "name": "lsp session",
+  "args": ["lsp"],
+  "files": {
+    "loose/importer.wzi": "import imported\nfn entry() -> Int { imported.answer() }\n",
+    "loose/imported.wzi": "pub fn answer() -> Int {\n    let value = 7\n    value\n}\n"
+  },
+  "steps": [
+    {"raw": "Content-Length: 2\n\n{}"},
+    {"send": {"method": "initialize", "params": {"capabilities": {"general": {"positionEncodings": ["utf-16"]}, "textDocument": {"completion": {"completionItem": {"preselectSupport": true}}, "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["quickfix"]}}}}}}, "id": 1, "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1, "text": "fn main() {\n    let x = 1\n    let _ = \"🌿{x}\"\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1, "languageId": "wizzy", "text": "fn main() {\n    let x = 1\n    let _ = \"🌿{x}\"\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/definition", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": 2, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1}, "contentChanges": [{"text": "unrelated"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": 3, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/completion", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": "complete", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 2}, "contentChanges": [{"text": "fn main() {\n    let x = 1\n    let y: Int = ???\n    let _ = (x, y)\n}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/completion", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 17}}, "id": "ranked", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 3}, "contentChanges": [{"text": "fn main(){\nprint(\"hi\")\n}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": []}}, "id": "quickfix", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": [], "only": ["refactor"]}}, "id": "filtered", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": "invalid"}}, "id": "invalid", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/formatting", "params": {"textDocument": {"uri": "untitled:🌿"}, "options": {"tabSize": 4, "insertSpaces": true}}, "id": "formatted", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}, "text": "fn main() {\n    let x = true\n    let _ = x\n}\n"}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 12}}, "id": "saved", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}, "text": null}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 12}}, "id": "retained", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "untitled:🌿"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/importer.wzi", "languageId": "wizzy", "version": 1, "text": "import imported\nfn entry() -> Int { imported.answer() }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi", "languageId": "wizzy", "version": 9, "text": "pub fn answer() -> Int {\n    let value = 7\n    value\n}\npub fn broken() -> Bool { 7 }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}, "position": {"line": 2, "character": 5}}, "id": "before-close", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/importer.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}, "position": {"line": 2, "character": 5}}, "id": "after-close", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "id": 4, "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
+}
 ]

@@ -219,7 +219,9 @@ impl Ran {
 
 fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String]) -> Ran {
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&session.checked).with_components(sources);
+    let launch = Launch::unflagged(&session.checked, &units)
+        .unwrap()
+        .with_components(sources);
     let (database, out) = match &host {
         Host::Real(dir) => (
             dir.join("notes.db").display().to_string(),

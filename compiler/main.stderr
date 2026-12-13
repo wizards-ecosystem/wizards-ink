@@ -1,0 +1,42 @@
+The Wizzy language toolchain
+
+Usage: wzi <COMMAND>
+
+Commands:
+  check                 Check a file and its imports: lexical, syntax, and type checks
+  capabilities          Show what a program is allowed to do, computed from its effects
+  run                   Run a program's `fn main()`
+  build                 Build a clean program into a native executable, or into the portable bytecode image
+  test                  Run test blocks: of one file, or of the whole project
+  new                   Scaffold a new Wizzy project
+  skill                 The agent skill for writing Wizzy, as this toolchain carries it
+  add                   Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock`
+  update                Resolve `wzi.toml` again and rewrite `wzi.lock`; a name raises that dependency's minimum
+  publish               Publish this package to a directory registry
+  yank                  Stop new resolutions from choosing a published version; a locked one still builds
+  key                   Write a new Ed25519 signing key to a file that does not exist yet and print its public key
+  audit                 Show the six facts of every locked package under the project's policy
+  fix                   Apply the compiler's machine-applicable fixes: above all, `uses` clauses
+  effects               Show the effect tree of a program: what every function can do
+  authority-transition  Compare declaration authority with a replacement source that is never published
+  interface             Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash
+  interface-diff        Compare two programs' public interfaces: one verdict and which clause moved
+  diff-certificate      Bound what a change between two programs can do
+  def-hash              Show the content hash of every declaration
+  doc                   Render `///` documentation to one self-contained HTML page
+  explain-memory        Show what the memory engine decided: what is moved rather than copied
+  merge                 Resolve a merge conflict that is only about `uses` clauses
+  levels                Show the language levels this toolchain reads, the current one first
+  explain               Explain a diagnostic code at length
+  repl                  An interactive session on the bytecode VM
+  serve                 Answer compiler queries over stdio: one JSON object per line
+  query                 Ask the compiler about types, members, definitions or typed holes
+  lsp                   Speak the Language Server Protocol over stdio
+  mcp                   Speak the Model Context Protocol over stdio, for agents
+  fmt                   Format source files in the one canonical style
+  reduce                Shrink a program to the smallest one a test still finds interesting
+  help                  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
