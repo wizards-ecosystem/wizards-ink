@@ -322,7 +322,7 @@ pub fn analyze_partial(
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
-        if !checking || module.not_yet.is_some() {
+        if !checking {
             cleanup.push(Map<Int, List<linear.Frame>>())
             escaped.push([])
             continue
@@ -335,14 +335,6 @@ pub fn analyze_partial(
             hosts + index,
             module.bodies,
         )
-        if let Some(what) = walked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-            cleanup.push(Map<Int, List<linear.Frame>>())
-            escaped.push(walked.diagnostics)
-            continue
-        }
         cleanup.push(walked.cleanup)
         var refusals = walked.diagnostics
         refusals.extend(
@@ -358,8 +350,7 @@ pub fn analyze_partial(
         escaped.push(refusals)
     }
     let reporting =
-        checking && pending.is_none()
-            && program.modules.all(fn(module) { module.not_yet.is_none() })
+        checking
             && escaped.all(
                 fn(found_in) { found_in.all(fn(diagnostic) { diagnostic.warning }) },
             )
@@ -375,11 +366,6 @@ pub fn analyze_partial(
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]
-        if let Some(what) = checked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-        }
         let unit = d.units[index]
         let module = hosts + index
         if let Some(what) = effects.pending_in(

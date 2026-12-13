@@ -197,7 +197,6 @@ struct Program {
     tests: List<Int?>
     constants: List<Held>
     defaults: Map<(Int, Int), Held>
-    untyped: Map<Int, String>
     cleanup: List<Map<Int, List<linear.Frame>>>
     held: holds.Holds
 }
@@ -246,15 +245,11 @@ fn program(
         tests: found.tests.map(fn(_) { None }),
         constants: found.consts.map(fn(_) { empty_held() }),
         defaults: Map<(Int, Int), Held>(),
-        untyped: Map<Int, String>(),
         cleanup,
         held,
     )
     var references = found.consts.map(fn(_) { List<Int>() })
     for index in 0..modules.len() {
-        if let Some(what) = modules[index].not_yet {
-            p.untyped[found.hosts + index] = what
-        }
         for body in modules[index].bodies {
             let at = p.bodies.len()
             match body.owner {
@@ -1063,9 +1058,6 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
 fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
     let declared = p.found.fns[function]
     let block = declared.body ?? return unknown("effects of a generated function")
-    if let Some(what) = p.untyped[declared.module] {
-        return unknown("effects through an untyped body: {what}")
-    }
     let at = p.functions[function] ?? return unknown("effects through an untyped body")
     let forwarded = forwarded_params(p.found, declared.signature)
     let site = site_of(p, at, block, forwarded)
@@ -1166,9 +1158,6 @@ fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<I
 
 fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
     let declared = p.found.tests[index]
-    if let Some(what) = p.untyped[declared.module] {
-        return unknown("effects through an untyped body: {what}")
-    }
     let at = p.tests[index] ?? return unknown("effects through an untyped body")
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return nothing()
@@ -1811,9 +1800,6 @@ fn stored_values(
     var erased = false
     for index in 0..p.bodies.len() {
         let body = p.bodies[index]
-        if p.untyped[body.module].is_some() {
-            continue
-        }
         var flows = List<(Int, List<Int>?)>()
         for (source, rows) in body.row_flows {
             for row in rows {

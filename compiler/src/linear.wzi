@@ -36,10 +36,9 @@ import world.DefKind
 import world.Passing
 import world.World
 
-/// A module's linearity refusals, or the first construct this pass does not check yet.
+/// A module's linearity refusals and the cleanup each exit runs.
 pub struct Linear {
     diagnostics: List<Diagnostic>
-    not_yet: String?
     cleanup: Map<Int, List<Frame>>
 }
 
@@ -134,7 +133,7 @@ pub fn check(
 ) -> Linear {
     let copy = traits.table(solved, world.Trait.Copy, module)
     let transfer = traits.table(solved, world.Trait.Transfer, module)
-    var out = Linear(diagnostics: [], not_yet: None, cleanup: Map<Int, List<Frame>>())
+    var out = Linear(diagnostics: [], cleanup: Map<Int, List<Frame>>())
     var unbounded: List<Reach>? = None
     for body in bodies {
         let (bounds, closing) = match body.owner {

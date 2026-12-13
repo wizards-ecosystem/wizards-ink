@@ -62,12 +62,10 @@ pub struct Program {
     nonescaping: Map<Int, List<Bool>>
 }
 
-/// A module's typed nodes as the dump writes them and its bodies' diagnostics, or the first
-/// construct not typed yet.
+/// A module's typed nodes as the dump writes them and its bodies' diagnostics.
 pub struct Checked {
     lines: List<String>
     diagnostics: List<Diagnostic>
-    not_yet: String?
     bodies: List<typed.Body>
 }
 
@@ -138,7 +136,6 @@ struct Checker {
     const_mode: Bool
     dump_count: Int
     lines: List<(Int, Int, String, String)>
-    not_yet: String?
     failures: Int
     /// The interface bounds of the function being checked.
     witnesses: List<world.Witness>
@@ -351,9 +348,7 @@ pub fn check_program(
         known,
         nonescaping,
     )
-    var written = units.map(
-        fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
-    )
+    var written = units.map(fn(_) { Written(lines: [], diagnostics: [], bodies: []) })
     var entered: Int? = None
     for id in order {
         let index = c.world.consts[id].module - hosts
@@ -527,7 +522,6 @@ fn checker(
         const_mode: false,
         dump_count,
         lines: [],
-        not_yet: None,
         failures: 0,
         witnesses: [],
         cases: table(),
@@ -573,17 +567,11 @@ fn checker(
 struct Written {
     lines: List<(Int, Int, String, String)>
     diagnostics: List<Diagnostic>
-    not_yet: String?
     bodies: List<typed.Body>
 }
 
 fn kept(c: Checker) -> Written {
-    Written(
-        lines: c.lines,
-        diagnostics: c.diagnostics,
-        not_yet: c.not_yet,
-        bodies: c.bodies,
-    )
+    Written(lines: c.lines, diagnostics: c.diagnostics, bodies: c.bodies)
 }
 
 /// Enters a module again with what it wrote before.
@@ -591,7 +579,6 @@ fn resume(c: inout Checker, unit: Unit, module: Int, from: Written) {
     enter(&c, unit, module)
     c.lines = from.lines
     c.diagnostics = from.diagnostics
-    c.not_yet = from.not_yet
     c.bodies = from.bodies
 }
 
@@ -617,7 +604,6 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
     c.bodies = []
     c.lines = []
     c.diagnostics = []
-    c.not_yet = None
     c.failures = 0
     c.type_size_reported = false
     c.variants = Map<String, List<(Int, Int)>>()
@@ -660,12 +646,7 @@ fn finished(from: Written) -> Checked {
         }
         last = line
     }
-    Checked(
-        lines,
-        diagnostics: from.diagnostics,
-        not_yet: from.not_yet,
-        bodies: from.bodies,
-    )
+    Checked(lines, diagnostics: from.diagnostics, bodies: from.bodies)
 }
 
 fn catalog(found: World) -> Catalog {
@@ -693,12 +674,6 @@ fn catalog(found: World) -> Catalog {
         consts[(found.consts[at].module, found.consts[at].name)] = at
     }
     Catalog(fns, builtins, consts)
-}
-
-fn not_yet(c: inout Checker, what: String) {
-    if c.not_yet.is_none() {
-        c.not_yet = Some(what)
-    }
 }
 
 /// Starts a body: a fresh inference, no locals, and the type parameter names its types show by.
@@ -2261,10 +2236,8 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             type_holes(&c, node)
             c.world.types.failed()
         }
-        LetCondition => {
-            not_yet(&c, "an unread expression")
-            c.world.types.failed()
-        }
+        LetCondition =>
+            panic("a `let` condition stands only where `if` and `while` read it")
         _ => c.world.types.failed()
     }
 }
@@ -2772,10 +2745,7 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
             false
         }
         ErrorTree => false
-        _ => {
-            not_yet(&c, "an unread statement: {view.kind(c.s, statement)}")
-            false
-        }
+        _ => panic("a block holds only statements, refused functions and error trees")
     }
 }
 
@@ -4803,7 +4773,35 @@ fn arguments(c: inout Checker, list: NodeId?) -> List<Argument> {
             found.push(Argument(value, at, label, by_ref: false, update))
         }
     }
-    found
+    based_first(found)
+}
+
+/// The arguments with a misplaced `..base` read as stage 0 reads them once `update-base` is
+/// reported: only the first argument updates, and when it does not, the first misplaced base
+/// moves ahead of the others.
+fn based_first(written: List<Argument>) -> List<Argument> {
+    var found = written
+    var misplaced: Int? = None
+    for at in 1..found.len() {
+        if found[at].update {
+            found[at].update = false
+            if misplaced.is_none() {
+                misplaced = Some(at)
+            }
+        }
+    }
+    if updates(found) {
+        return found
+    }
+    let from = misplaced ?? return found
+    var base = found.remove(from)
+    base.update = true
+    var ordered = [base]
+    ordered.extend(found)
+    for at in 0..ordered.len() {
+        ordered[at].at = at
+    }
+    ordered
 }
 
 /// A call, its facts recorded under its node for the target its typing chooses.
@@ -4885,8 +4883,7 @@ fn call_at(
                         return finish_call(&c, Provided(id), args, None, expected)
                     }
                 }
-                not_yet(&c, "a boundary primitive absent from the prelude")
-                return c.world.types.failed()
+                panic("generated code names `{word.text}`, which the prelude wraps")
             }
             if c.s.protected[callee] == Some(OwnType) {
                 let def =
@@ -5685,16 +5682,13 @@ fn call_typed(
     for at in 0..args.len() {
         let arg = args[at]
         if arg.update {
-            if at == 0 {
-                if let Construct(def) = target {
-                    arg_types.push(infer_expr(&c, arg.value, Some(result)))
-                    sources = sources.map(fn(_) { typed.Source.Given(arg.at) })
-                    callee = typed.Callee.Updates(def)
-                    continue
-                }
+            if let Construct(def) = target {
+                arg_types.push(infer_expr(&c, arg.value, Some(result)))
+                sources = sources.map(fn(_) { typed.Source.Given(arg.at) })
+                callee = typed.Callee.Updates(def)
+                continue
             }
-            not_yet(&c, "an update of no constructed struct")
-            continue
+            panic("only a construction's first argument updates")
         }
         if let Some(given) = first {
             if let Some(chosen) = given.written {
@@ -6308,7 +6302,7 @@ fn method(
                 if targets.len() == 0 {
                     return unknown_method(&c, written, place_ty, args, Derived(place_ty))
                 }
-                return method_call(&c, targets, args, base, place_ty, expected)
+                return method_call(&c, written, targets, args, base, place_ty, expected)
             }
             Direct(place_ty, read_ty) => {
                 let read = dot_targets(&c, member, read_ty)
@@ -6323,9 +6317,17 @@ fn method(
                             Direct(place_ty, read_ty),
                         )
                     }
-                    return method_call(&c, targets, args, base, place_ty, expected)
+                    return method_call(
+                        &c,
+                        written,
+                        targets,
+                        args,
+                        base,
+                        place_ty,
+                        expected,
+                    )
                 }
-                return method_call(&c, read, args, base, read_ty, expected)
+                return method_call(&c, written, read, args, base, read_ty, expected)
             }
             Plain(read_ty) =>
                 return dot_call(
@@ -6345,6 +6347,7 @@ fn method(
             let base_ty = infer_expr(&c, base, Some(param))
             return method_call(
                 &c,
+                written,
                 dot_targets(&c, member, base_ty),
                 args,
                 base,
@@ -6461,7 +6464,7 @@ fn dot_call(
         None if tiers.all(fn(tier) { tier.len() == 0 })
             && !infer.unsolved(c.infer, &c.world.types, receiver) =>
             return unknown_method(&c, member, receiver, args, Unmapped)
-        _ => tiered_call(&c, tiers, args, base, receiver, expected)
+        _ => tiered_call(&c, member, tiers, args, base, receiver, expected)
     }
     if !optional {
         return result
@@ -6595,23 +6598,30 @@ fn held_function(
     None
 }
 
+/// A dot call of the one target it reaches; with none it is an unknown method, and with several
+/// it is ambiguous, its arguments left untyped as stage 0 leaves them.
 fn method_call(
     c: inout Checker,
+    member: view.Word,
     targets: List<Target>,
     args: List<Argument>,
     base: NodeId,
     receiver: TypeId,
     expected: TypeId?,
 ) -> TypeId {
-    if targets.len() != 1 {
-        not_yet(
-            &c,
-            if targets.len() == 0 {
-                "a method stage 0 reads otherwise"
-            } else {
-                "a method call more than one function takes"
-            },
-        )
+    if targets.len() == 0 {
+        return unknown_method(&c, member, receiver, args, Unmapped)
+    }
+    if targets.len() > 1 {
+        let message = match targets[0] {
+            Required(_, _, _, _) =>
+                "`{member.text}` is required by more than one interface bound on this type parameter"
+            _ =>
+                "`{member.text}` matches more than one in-scope function: qualify the call"
+        }
+        c
+            .diagnostics
+            .push(report.error("ambiguous-call", member.start, member.end, message))
         return c.world.types.failed()
     }
     let first = First(
@@ -6661,9 +6671,7 @@ fn map_place(c: inout Checker, base: NodeId) -> MapPlace {
         return Plain(ty)
     }
     let found = infer.resolved(c.infer, &c.world.types, ty)
-    let clean =
-        c.failures == before.failures && c.diagnostics.len() == before.diagnostics
-            && c.not_yet == before.not_yet
+    let clean = c.failures == before.failures && c.diagnostics.len() == before.diagnostics
     if !clean || infer.unsolved(c.infer, &c.world.types, found) || is_failed(&c, found) {
         undo(&c, before)
         return Unmapped
@@ -6979,7 +6987,6 @@ struct Mark {
     typed: Int
     failures: Int
     diagnostics: Int
-    not_yet: String?
     local_uses: Int
     used: Int
     discarded: Int
@@ -7011,7 +7018,6 @@ fn mark(c: Checker) -> Mark {
         typed: c.typed.len(),
         failures: c.failures,
         diagnostics: c.diagnostics.len(),
-        not_yet: c.not_yet,
         local_uses: c.local_uses.len(),
         used: c.used.len(),
         discarded: c.discarded.len(),
@@ -7048,7 +7054,6 @@ fn undo(c: inout Checker, to: Mark) {
     c.typed.truncate(to.typed)
     c.failures = to.failures
     c.diagnostics.truncate(to.diagnostics)
-    c.not_yet = to.not_yet
     while c.used.len() > to.used {
         let index = c.used.pop() ?? break
         c.local_uses[index].used = false
@@ -7066,6 +7071,7 @@ fn undo(c: inout Checker, to: Mark) {
 
 fn tiered_call(
     c: inout Checker,
+    member: view.Word,
     tiers: List<List<Target>>,
     args: List<Argument>,
     base: NodeId,
@@ -7074,9 +7080,9 @@ fn tiered_call(
 ) -> TypeId {
     let winner =
         first_matching_tier(tiers)
-            ?? return method_call(&c, [], args, base, receiver, expected)
+            ?? return method_call(&c, member, [], args, base, receiver, expected)
     if tiers[winner].len() != 1 {
-        return method_call(&c, tiers[winner], args, base, receiver, expected)
+        return method_call(&c, member, tiers[winner], args, base, receiver, expected)
     }
     let first = First(
         ty: receiver,
@@ -7400,7 +7406,18 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             let written = words.last() ?? return
             match pattern_enum(&c, written.text, ty) {
                 Some(def) => variant_pattern(&c, node, def, written, ty, arguments)
-                None => struct_pattern(&c, node, [written.text], ty, arguments ?? [])
+                None => match struct_named(&c, written.text, ty) {
+                    Some(def) => struct_pattern(&c, node, def, None, ty, arguments ?? [])
+                    None => {
+                        error_word(
+                            &c,
+                            "pattern-type",
+                            written,
+                            "`{written.text}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
+                        )
+                        mark_names(&c, node)
+                    }
+                }
             }
         }
         TuplePat => {
@@ -7481,7 +7498,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             expect(&c, node, found, ty, "a range pattern")
         }
         ErrorTree => {}
-        _ => not_yet(&c, "an unread pattern")
+        _ => panic("a pattern holds only pattern forms and error trees")
     }
 }
 
@@ -7773,8 +7790,8 @@ fn qualified_pattern(
         if let Some(module) = imported {
             if let Some(def) = module_type(c, module, words[1].text) {
                 if c.world.defs[def].kind != DefKind.EnumDef {
-                    let path = [words[0].text, words[1].text]
-                    return struct_pattern(&c, node, path, ty, arguments ?? [])
+                    let path = "{words[0].text}.{words[1].text}"
+                    return struct_pattern(&c, node, def, Some(path), ty, arguments ?? [])
                 }
             }
         }
@@ -8007,58 +8024,40 @@ fn field_patterns(
     slots
 }
 
+/// The struct a one-word pattern names: the matched struct when it has that name and no type in
+/// scope does, else the type in scope.
+fn struct_named(c: inout Checker, written: String, ty: TypeId) -> Int? {
+    let named = type_named(c, written)
+    let base = shallow(&c, ty)
+    match c.world.types.kind(base) {
+        Nominal(def, _) if named.is_none() && c.world.defs[def].kind != DefKind.EnumDef
+            && c.world.defs[def].name == written => Some(def)
+        _ => named
+    }
+}
+
+/// A pattern of struct `declared`, written `module.Struct` when `qualified` holds that path.
 fn struct_pattern(
     c: inout Checker,
     node: NodeId,
-    path: List<String>,
+    declared: Int,
+    qualified: String?,
     ty: TypeId,
     arguments: List<NodeId>,
 ) {
-    let def = match path.len() {
-        1 => {
-            let named = type_named(c, path[0])
-            let base = shallow(&c, ty)
-            match c.world.types.kind(base) {
-                Nominal(def, _) if named.is_none()
-                    && c.world.defs[def].kind != DefKind.EnumDef
-                    && c.world.defs[def].name == path[0] => Some(def)
-                _ => named
-            }
-        }
-        2 => match c.world.modules[c.module].imports[path[0]] {
-            Some(module) => module_type(c, module, path[1])
-            None => None
-        }
-        _ => None
-    }
-    let declared = match def {
-        Some(found) => found
-        None if path.len() == 1 => {
-            let word = view.words(c.s, node)[0]
-            error_word(
-                &c,
-                "pattern-type",
-                word,
-                "`{path[0]}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
-            )
-            return mark_names(&c, node)
-        }
-        None => {
-            not_yet(&c, "a pattern stage 0 reads otherwise")
-            return
-        }
-    }
     if sealed_representation(&c, declared, node) {
         return mark_names(&c, node)
     }
-    if path.len() == 2 && view.child(c.s, node, PatArgList).is_none() {
-        error_at(
-            &c,
-            "pattern-type",
-            node,
-            "`{path[0]}.{path[1]}` is a struct pattern and needs `(...)`",
-        )
-        return
+    if let Some(path) = qualified {
+        if view.child(c.s, node, PatArgList).is_none() {
+            error_at(
+                &c,
+                "pattern-type",
+                node,
+                "`{path}` is a struct pattern and needs `(...)`",
+            )
+            return
+        }
     }
     let name = c.world.defs[declared].name
     let wanted = "`{name}(...)` matches `{name}`"
