@@ -484,11 +484,17 @@ fn head_for(
                 lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
             }
             None => {
-                if !ignored
-                    && !lower_patterns.bind(&l, pattern, into, lower.span(l, body)) {
+                if ignored {
+                    lower_cleanup.discard(&l, into, ty, pattern)
+                } else if !lower_patterns.bind(
+                    &l,
+                    pattern,
+                    into,
+                    lower.span(l, body),
+                    true,
+                ) {
                     return None
                 }
-                lower_cleanup.discard(&l, into, ty, pattern)
             }
         }
         l.b.free_to(mark)

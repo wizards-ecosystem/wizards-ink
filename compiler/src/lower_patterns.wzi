@@ -126,9 +126,9 @@ fn let_statement(l: inout Lowering, node: NodeId) -> Value? {
             let mark = l.b.mark()
             let found = lower.expr(&l, value, Anywhere) ?? return None
             let from = lower.read(l, found)
-            let bound =
-                take_apart(&l, pattern, from, Kept, lower.span(l, node)) ?? return None
-            abandon(&l, from, value)
+            let at = lower.span(l, node)
+            let rest = from.index >= l.b.slots
+            let bound = take_apart(&l, pattern, from, Kept, at, rest) ?? return None
             l.b.free_to(mark)
             bound
         }
@@ -160,7 +160,7 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     let ty = lower.type_of(l, value) ?? return lower.broken(&l, "an untyped scrutinee")
     if from.index < l.b.slots || !lower_cleanup.needs_release(&l, ty) {
         let mark = tests(&l, pattern, from, fail)
-        let _ = bind(&l, pattern, from, lower.span(l, pattern))
+        let _ = bind(&l, pattern, from, lower.span(l, pattern), false)
         l.b.free_to(mark)
         return
     }
@@ -168,11 +168,10 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     let failed = l.b.label()
     let passed = l.b.label()
     let mark = tests(&l, pattern, from, failed)
-    if !bind(&l, pattern, from, lower.span(l, pattern)) {
+    if !bind(&l, pattern, from, lower.span(l, pattern), true) {
         return
     }
     l.b.free_to(mark)
-    abandon(&l, from, value)
     let _ = l.b.jump(passed, at)
     l.b.bind(failed)
     abandon(&l, from, value)
@@ -180,8 +179,8 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     l.b.bind(passed)
 }
 
-/// Releases what a pattern's bindings left of the value a temporary `from`
-/// holds; a binding's slot keeps its residue to its scope's end.
+/// Releases the value a temporary `from` holds when no pattern took it; a binding's slot keeps
+/// its value to its scope's end.
 fn abandon(l: inout Lowering, from: Register, value: NodeId) {
     if from.index < l.b.slots {
         return
@@ -191,10 +190,16 @@ fn abandon(l: inout Lowering, from: Register, value: NodeId) {
 }
 
 /// Takes a value already in `from` apart into the slots an irrefutable or already tested pattern
-/// binds, each settled and owned in the innermost scope, releasing what it abandons at `at`; false
-/// once the lowering stopped.
-pub fn bind(l: inout Lowering, pattern: NodeId, from: Register, at: wirm.Span) -> Bool {
-    let slots = match take_apart(&l, pattern, from, Kept, at) {
+/// binds, each settled and owned in the innermost scope, releasing at `at` what it abandons and,
+/// when `rest`, first what is left of `from`; false once the lowering stopped.
+pub fn bind(
+    l: inout Lowering,
+    pattern: NodeId,
+    from: Register,
+    at: wirm.Span,
+    rest: Bool,
+) -> Bool {
+    let slots = match take_apart(&l, pattern, from, Kept, at, rest) {
         Some(slots) => slots
         None => return false
     }
@@ -301,19 +306,26 @@ fn match_arm(
             }
             pending.extend(view.children(l.s, part))
         }
-        let _ = take_apart(&l, pattern, from, Lent, lower.span(l, pattern)) ?? return None
+        let _ =
+            take_apart(&l, pattern, from, Lent, lower.span(l, pattern), false)
+                ?? return None
         let holds = lower.expr(&l, condition, Anywhere) ?? return None
         l.guard_cells.truncate(guard_cells)
         let _ = l.b.branch("JumpIfFalse", lower.read(l, holds), next, lower.span(l, arm))
         l.b.free_to(guard_mark)
     }
-    if !bind(&l, pattern, from, lower.span(l, pattern)) {
+    let owner = match_owner(&l, node, from)
+    let linear = match owner {
+        Some(ty) => lower.class(&l, ty) != Ownership.Counted
+        None => false
+    }
+    if !bind(&l, pattern, from, lower.span(l, pattern), linear) {
         return None
     }
-    if let Some(ty) = match_owner(&l, node, from) {
-        // The bindings own their copies now. A linear residue stays with the arm.
-        if lower.class(&l, ty) == Ownership.Counted {
-            lower_cleanup.let_go(&l, from)
+    if owner.is_some() {
+        // The bindings own their copies now, and the pattern released a linear residue.
+        lower_cleanup.let_go(&l, from)
+        if !linear {
             lower_cleanup.release(&l, [from.index], lower.span(l, node))
         }
     }
@@ -600,13 +612,15 @@ fn refuse(l: inout Lowering, what: String) -> Bool {
 /// Takes a matched value apart into the slots its pattern binds, each by one load along its path
 /// from `from`, and gives each named slot with its load. A resource is decomposed first. Wildcards
 /// leave copyable parts in place; the linear parts they match and a `..` leaves are moved out in
-/// structural order and released together at `at` once the pattern has bound, newest first.
+/// structural order and released together at `at` once the pattern has bound, newest first; when
+/// `rest`, what is left of `from` goes first, as the whole value would have closed.
 pub fn take_apart(
     l: inout Lowering,
     pattern: NodeId,
     from: Register,
     taking: Taking,
     at: wirm.Span,
+    rest: Bool,
 ) -> List<(Int, Int)>? {
     let mark = l.b.mark()
     let discards = discard_layout(&l, pattern, taking) ?? return None
@@ -623,6 +637,10 @@ pub fn take_apart(
         if let Some(reg) = pos.with_close {
             dropping.push(reg.index)
         }
+    }
+    if rest {
+        let ty = lower.type_of(l, pattern) ?? return lower.stop(&l, "an untyped pattern")
+        lower_cleanup.discard(&l, from, ty, pattern)
     }
     lower_cleanup.release(&l, dropping, at)
     l.b.free_to(mark)

@@ -550,19 +550,15 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                     }
                 }
                 _ => {
+                    let by_value = (passing.get(index) ?? ByValue) == ByValue
                     if !lower_patterns.bind(
                         &l,
                         pattern,
                         Register(index),
                         span(l, pattern),
+                        by_value,
                     ) {
                         return
-                    }
-                    if (passing.get(index) ?? ByValue) == ByValue {
-                        let ty =
-                            type_of(l, pattern)
-                                ?? return broken(&l, "an untyped parameter pattern")
-                        lower_cleanup.discard(&l, Register(index), ty, pattern)
                     }
                 }
             }
