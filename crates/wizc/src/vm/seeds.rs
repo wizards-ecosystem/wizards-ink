@@ -27,7 +27,7 @@ pub(super) fn compile_source(source: &str) -> Program {
     super::compile(&checked, &units).expect("checked source has structural bytecode")
 }
 
-const BOUND: &str = "interface Area {\n fn area(value: Self) -> Int\n}\n\
+pub(super) const BOUND: &str = "interface Area {\n fn area(value: Self) -> Int\n}\n\
      struct Square {\n side: Int\n}\n\
      struct Rect {\n width: Int\n height: Int\n}\n\
      conform Square to Area {\n fn area(value: Square) -> Int {\n value.side * value.side\n }\n}\n\

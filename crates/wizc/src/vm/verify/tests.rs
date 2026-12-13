@@ -330,6 +330,122 @@ fn inout_representation_must_match_on_entry_and_return() {
     );
 }
 
+fn body_named<'program>(program: &'program mut Program, name: &str) -> &'program mut Body {
+    program
+        .bodies
+        .iter_mut()
+        .find(|body| body.name == name)
+        .unwrap_or_else(|| panic!("no body {name}"))
+}
+
+/// The integer literal `value` becomes a Float: a value of another type in the same register.
+fn float_for(body: &mut Body, value: i64) {
+    let op = body
+        .code
+        .iter_mut()
+        .find(|op| matches!(op, Op::Int(_, written) if *written == value))
+        .unwrap_or_else(|| panic!("no literal {value}"));
+    let Op::Int(reg, _) = *op else { unreachable!() };
+    *op = Op::Float(reg, 0.5);
+}
+
+type Mutation = fn(&mut Program);
+
+#[test]
+fn every_route_to_a_mistyped_register_is_refused() {
+    let rows: &[(&str, &str, Mutation, Option<&str>)] = &[
+        (
+            "A: a function value's parameter is covariant",
+            "fn apply<T>(f: fn(T) -> Int, x: T) -> Int {\n f(x)\n}\n\
+             fn main() uses io {\n let k = 2\n print(\"{apply(fn(n: Int) -> Int { n + k }, 3)}\")\n}\n",
+            |program| float_for(body_named(program, "main"), 3),
+            None,
+        ),
+        (
+            "B: a channel is covariant",
+            "fn feed<T>(c: Channel<T>, v: T) {\n c.send(v)\n}\n\
+             fn main() uses io {\n let c: Channel<Int> = channel(1)\n feed(c, 2)\n print(\"{c.receive()}\")\n}\n",
+            |program| float_for(body_named(program, "main"), 2),
+            None,
+        ),
+        (
+            "C: an inout place takes back another type",
+            "fn reset<T>(x: inout T, y: T) {\n x = y\n}\n\
+             fn main() uses io {\n var n = 1\n reset(&n, 5)\n print(\"{n}\")\n}\n",
+            |program| float_for(body_named(program, "main"), 5),
+            None,
+        ),
+        (
+            "D: a path write is untyped",
+            "fn main() uses io {\n var xs = [1, 2]\n xs[0] = 5\n print(\"{xs[0]}\")\n}\n",
+            |program| float_for(body_named(program, "main"), 5),
+            None,
+        ),
+        (
+            "D: a capture store is untyped",
+            "fn main() uses io {\n var n = 1\n let set = fn() { n = 2 }\n set()\n print(\"{n}\")\n}\n",
+            |program| float_for(body_named(program, "fn(..)"), 2),
+            None,
+        ),
+        (
+            "D: a map key is untyped",
+            "fn main() uses io {\n var m = {1: 10}\n m[2] = 20\n print(\"{m.len()}\")\n}\n",
+            |program| float_for(body_named(program, "main"), 2),
+            None,
+        ),
+        (
+            "E: a narrowing is a downcast",
+            "fn id<T>(x: T) -> T {\n x\n}\n\
+             fn main() uses io {\n let s = id(5)\n print(\"{s}\")\n}\n",
+            |program| {
+                let float = program.types.intern(wizir::code::Shape::Float);
+                let main = body_named(program, "main");
+                let call = main
+                    .code
+                    .iter()
+                    .position(|op| matches!(op, Op::Call(_, Callee::Fn(_), ..)))
+                    .expect("the call of id");
+                main.narrowings[call] = Some(float);
+            },
+            None,
+        ),
+        (
+            "F: a bound call's arm takes another conformance's type",
+            crate::vm::seeds::BOUND,
+            |program| {
+                let main = body_named(program, "main");
+                let conformances: Vec<usize> = main
+                    .code
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pc, op)| match op {
+                        Op::Tuple(_, start, 1) => main.code[..pc]
+                            .iter()
+                            .rposition(|op| matches!(op, Op::Int(reg, _) if reg == start)),
+                        _ => None,
+                    })
+                    .collect();
+                let [square, rect] = conformances[..] else {
+                    panic!("two dictionaries")
+                };
+                let (Op::Int(reg, _), Op::Int(_, other)) = (main.code[square], main.code[rect])
+                else {
+                    unreachable!()
+                };
+                main.code[square] = Op::Int(reg, other);
+            },
+            None,
+        ),
+    ];
+    for &(name, source, mutate, refusal) in rows {
+        let mut program = crate::vm::seeds::compile_source(source);
+        assert_eq!(verify_program(&program), Ok(()), "{name} before");
+        mutate(&mut program);
+        let outcome = verify_program(&program).err().map(|error| error.invariant);
+        assert_eq!(outcome, refusal, "{name}");
+    }
+}
+
 #[test]
 fn refuses_what_an_engine_would_trust() {
     const SOURCE: &str = "struct P {\n    a: Int\n    b: Int\n}\n\nfn main() uses io {\n    let p = P(a: 1, b: 2)\n    var x = 1.5\n    while x < 3.0 {\n        x = x + 1.0\n    }\n    print(\"{p.a} {x}\")\n}\n";
