@@ -550,7 +550,12 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                     }
                 }
                 _ => {
-                    if !lower_patterns.bind(&l, pattern, Register(index)) {
+                    if !lower_patterns.bind(
+                        &l,
+                        pattern,
+                        Register(index),
+                        span(l, pattern),
+                    ) {
                         return
                     }
                     if (passing.get(index) ?? ByValue) == ByValue {

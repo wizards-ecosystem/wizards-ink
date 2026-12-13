@@ -567,7 +567,8 @@ impl Compiler<'_> {
             {
                 continue;
             }
-            self.bind(pattern, index as Reg, at);
+            let span = self.ast(self.module()).pat(pattern).span;
+            self.bind(pattern, index as Reg, At { span, ..at });
         }
     }
 

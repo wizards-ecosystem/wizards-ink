@@ -9,7 +9,7 @@ use wizir::code::{
     Root,
 };
 use wizir::ids::{EnumId, StructId};
-use wizir::ids::{PatId, Site};
+use wizir::ids::PatId;
 use wizir::numeric::Exact;
 
 use super::{At, Compiler, moved_or_copied};
@@ -168,7 +168,7 @@ impl<'checked> Compiler<'checked> {
                     reg.map(|reg| CleanupDrop::intact(reg, class == OwnershipClass::Resource))
                 })
                 .collect();
-            self.emit_cleanup(entries, self.at(Site::Pat(pat)));
+            self.emit_cleanup(entries, at);
         }
         self.release(mark);
     }

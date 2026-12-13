@@ -149,7 +149,8 @@ impl Compiler<'_> {
         let guard_cells = self.frame().guard_cells.len();
         self.pattern(arm.pat, value, &mut fails, at, arm.guard.is_some());
         let body = move |this: &mut Self, fails: Vec<usize>| {
-            this.bind(arm.pat, value, at);
+            let span = this.ast(this.module()).pat(arm.pat).span;
+            this.bind(arm.pat, value, At { span, ..at });
             this.after_expr(arm.body, dst, move |this| {
                 if !matches!(
                     this.ast(this.module()).expr(arm.body).kind,
