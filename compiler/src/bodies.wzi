@@ -1677,6 +1677,7 @@ fn definition(
         for (ty, _) in params {
             let _ = new_slot(&c, ty)
         }
+        var defaults = List<(NodeId, TypeId)>()
         for at in 0..written.len() {
             if let Some((ty, passing)) = params.get(at) {
                 let sides = view.children(c.s, written[at])
@@ -1719,11 +1720,15 @@ fn definition(
                 // unreadable pattern itself.
                 for side in sides {
                     if view.is_expression(view.kind(c.s, side)) {
-                        let _ = const_expression(&c, side, Some(ty))
+                        defaults.push((side, ty))
                         break
                     }
                 }
             }
+        }
+        // Every parameter is bound first, so a default that reads one is refused by name.
+        for (default, ty) in defaults {
+            let _ = const_expression(&c, default, Some(ty))
         }
     }
     // As stage 0 does: only a result naming a numeric domain is the body's context, else it is met after.
@@ -1832,6 +1837,38 @@ fn const_expression(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId
     ty
 }
 
+/// The expression forms a module constant or a default argument may be written in; a call or a
+/// field read among them is refused where it reaches more than a constructor, a variant or a
+/// module's constant.
+fn const_allowed(kind: NodeKind) -> Bool {
+    match kind {
+        LiteralExpr |
+            StringExpr |
+            RejectedStringExpr |
+            NameExpr |
+            UnaryExpr |
+            BinaryExpr |
+            RangeExpr |
+            TupleExpr |
+            ListExpr |
+            MapExpr |
+            CallExpr |
+            FieldExpr |
+            ErrorTree => true
+        _ => false
+    }
+}
+
+fn const_call(c: inout Checker, node: NodeId) -> TypeId {
+    error_at(
+        &c,
+        "const-expr",
+        node,
+        "a module constant or a default argument is evaluated before anything runs, so it holds literals, constants, constructors, arithmetic and collections of those, and calls no function (ADR-0021)",
+    )
+    c.world.types.failed()
+}
+
 /// The expression's type, checked against `expected` where one is given, and written down
 /// where stage 0 writes it; parentheses are transparent.
 fn infer_expr(
@@ -1846,7 +1883,7 @@ fn infer_expr(
             None => c.world.types.failed()
         }
     }
-    if c.const_mode && view.kind(c.s, node) == ClosureExpr {
+    if c.const_mode && !const_allowed(view.kind(c.s, node)) {
         error_at(
             &c,
             "const-expr",
@@ -3488,6 +3525,15 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         return variant_value(&c, def, variant)
     }
     if let Some(held) = local_held(c, word.text) {
+        if c.const_mode {
+            error_at(
+                &c,
+                "const-expr",
+                node,
+                "`{word.text}` is not in scope here: a default argument is evaluated before the call, so it cannot read a parameter or a local",
+            )
+            return c.world.types.failed()
+        }
         resolve_local(&c, node, held)
         return held.ty
     }
@@ -4349,6 +4395,15 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
             NoQualifier => {}
         }
     }
+    if c.const_mode {
+        error_at(
+            &c,
+            "const-expr",
+            node,
+            "compile-time expressions cannot read fields of runtime values",
+        )
+        return c.world.types.failed()
+    }
     let base_ty = infer_expr(&c, base, None)
     if optional {
         if is_failed(&c, base_ty) {
@@ -4778,12 +4833,20 @@ fn call_at(
                         ?? return c.world.types.failed()
                 return finish_call(&c, Variant(def, variant), args, None, expected)
             }
+            if c.const_mode && local(c, word.text).is_none()
+                && calls_function(c, word.text) {
+                return const_call(&c, node)
+            }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
                 let ty = infer_expr(&c, callee, None)
                 return call_value(&c, ty, args, expected)
             }
-            let required = receiverless_requirements(&c, word.text)
+            let required = if c.const_mode {
+                List<Target>()
+            } else {
+                receiverless_requirements(&c, word.text)
+            }
             if required.len() == 1 {
                 return finish_call(&c, required[0], args, None, expected)
             }
@@ -4820,6 +4883,9 @@ fn call_at(
             if updates(args) {
                 return refuse_update(&c, node, args)
             }
+            if c.const_mode {
+                return const_call(&c, node)
+            }
             let ty = infer_expr(&c, callee, None)
             call_value(&c, ty, args, expected)
         }
@@ -4842,6 +4908,24 @@ fn names_struct(c: Checker, written: String) -> Bool {
         Some(def) => c.world.defs[def].kind != DefKind.EnumDef
         None => false
     }
+}
+
+/// Whether a call's bare name, read past the locals, reaches a function or a constant: the module's
+/// own, or the prelude's where no import or variant takes the name first.
+fn calls_function(c: Checker, written: String) -> Bool {
+    if c.catalog.fns.contains_key((c.module, written))
+        || c.catalog.consts.contains_key((c.module, written)) {
+        return true
+    }
+    if c.world.modules[c.module].imports.contains_key(written)
+        || c.world.modules[c.module].failed.contains(written)
+        || bare_variants(c, written).len() > 0 {
+        return false
+    }
+    c.catalog.builtins.contains_key((c.world.prelude, written))
+        || (c.catalog.fns[(c.world.prelude, written)] ?? []).any(
+            fn(id) { c.world.fns[id].public },
+        )
 }
 
 /// `update-target` over a call that copies `..base` into what is not a struct: its arguments are
@@ -6067,6 +6151,9 @@ fn method(
     if updates(args) {
         return refuse_update(&c, node, args)
     }
+    if c.const_mode {
+        return const_call(&c, node)
+    }
     let before = mark(c)
     if !optional {
         match map_place(&c, base) {
@@ -6140,6 +6227,8 @@ fn module_call(
             check_type_visibility(&c, def, name, node)
             return finish_call(&c, constructor(c, def, args), args, None, expected)
         }
+    } else if c.const_mode && !updates(args) {
+        return const_call(&c, node)
     }
     match reached {
         Functions(ids) =>
