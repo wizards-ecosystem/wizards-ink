@@ -430,9 +430,10 @@ fn assert_bindings(cases: usize, mutations: usize) {
                     choices: &smallest,
                     at: 0,
                 });
-                panic!("seed {seed}, case {case}: {why}
---- module
-{}", module.source);
+                panic!(
+                    "seed {seed}, case {case}: {why}\n--- module\n{}",
+                    module.source
+                );
             }
             resources += usize::from(generated.resources > 0);
             reached += usize::from(!generated.reached.is_empty());

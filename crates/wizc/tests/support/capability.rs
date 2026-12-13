@@ -209,25 +209,20 @@ fn source(ops: &[Op]) -> String {
         ("net.connect", "net", ""),
     ] {
         if effects.contains(effect) {
-            imports.push_str(&format!("import std.{module}
-"));
-            helpers.push('
-');
+            imports.push_str(&format!("import std.{module}\n"));
+            helpers.push('\n');
             helpers.push_str(helper);
         }
     }
     let uses: Vec<&str> = effects.iter().copied().collect();
     let mut text = format!(
-        "{imports}{helpers}
-fn main(caps: Caps) uses {} {{
-",
+        "{imports}{helpers}\nfn main(caps: Caps) uses {} {{\n",
         uses.join(", ")
     );
     for op in ops {
         text.push_str(&op.statement());
     }
-    text.push_str("}
-");
+    text.push_str("}\n");
     text
 }
 
