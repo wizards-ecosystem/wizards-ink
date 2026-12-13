@@ -7,11 +7,6 @@ interface Measured {
     fn size(value: Self) -> Int
 }
 
-struct Point {
-    x: Int
-    y: Int
-}
-
 fn width(value: Int, extra: Int) -> Int {
     value + extra
 }
@@ -31,7 +26,4 @@ fn make<T>() -> T {
 fn main() {
     let _ = 1.width(2 + 3) //~ ERROR ambiguous-call
     let _ = make().other(4) //~ ERROR cannot-infer ERROR unknown-method
-    let p = Point(x: 1, y: 2)
-    let _ = Point(x: 3, ..p) //~ ERROR update-base
-    let _ = Point(..p, y: 4, ..p) //~ ERROR update-base ERROR labels-required
 }

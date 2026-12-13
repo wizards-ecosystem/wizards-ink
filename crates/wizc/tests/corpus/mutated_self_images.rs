@@ -1,10 +1,30 @@
 use super::*;
 use wizir::code::Op;
 
-pub(super) const CASE: &str =
+/// The program whose Wizzy-built image is mutated: its `main` closes a resource with one payload literal.
+const CASE: &str =
     "crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi";
 
-pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
+#[test]
+fn a_mutated_wizzy_image_is_refused_or_runs_as_the_mutation_says() {
+    let cases = cases();
+    for (label, mutate) in [
+        (CASE, check as fn(&Case, &Built, &[u8])),
+        ("examples/v0.1/hello.wzi", terminal),
+    ] {
+        let case = cases
+            .iter()
+            .find(|case| case.label == label)
+            .unwrap_or_else(|| panic!("missing {label}"));
+        let built = built_of(case, None).expect("stage 0 builds the program");
+        match wizzy_image(case) {
+            Ok(bytes) => mutate(case, &built, &bytes),
+            Err(ImageFailure::Refused(why) | ImageFailure::Failed(why)) => panic!("{label}: {why}"),
+        }
+    }
+}
+
+fn check(case: &Case, built: &Built, bytes: &[u8]) {
     let mut changed = image::decode(bytes).expect("the self-hosted image verifies");
     let closer = changed
         .bodies
@@ -79,7 +99,7 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
     assert!(interpreted.stderr.contains("panic: before"));
 }
 
-pub(super) fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
+fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
     let mut changed = image::decode(bytes).expect("the original image verifies");
     let index = changed
         .bodies

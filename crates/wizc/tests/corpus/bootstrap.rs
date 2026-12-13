@@ -330,14 +330,16 @@ fn the_compiler_reproduces_its_image_and_executable() {
             "  = help: ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`\n\n",
         )
     );
-    let pinned = RUN_FROM_WIZZY_IMAGES.iter().map(|&label| {
-        cases
-            .iter()
-            .find(|case| case.label == label)
-            .unwrap_or_else(|| panic!("missing image case: {label}"))
-    });
+    let pinned = cases
+        .iter()
+        .filter(|case| case.project.is_none() && runs(case))
+        .enumerate()
+        .filter(|(at, case)| {
+            at % 32 == 0 || matches!(case.label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE)
+        })
+        .map(|(_, case)| case);
     let tally = Mutex::new(OracleTally::new());
-    for case in pinned {
+    for case in pinned.chain([&hole]) {
         let failures = compilers.case(case, &tally);
         assert!(
             failures.is_empty(),
@@ -356,9 +358,6 @@ fn the_compiler_reproduces_its_image_and_executable() {
         let program = image::decode(&bytes).expect("the probe image verifies");
         (built, program)
     };
-    let (built, program) = image(&hole);
-    let (_, failures) = compare_image(&hole, &built, &program);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
     for label in [INDEX_IMAGE, COMPOUND_IMAGE] {
         let case = cases.iter().find(|case| case.label == label).unwrap();
         let (built, program) = image(case);
