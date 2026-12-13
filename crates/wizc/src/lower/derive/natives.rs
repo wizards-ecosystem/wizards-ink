@@ -202,7 +202,7 @@ fn function(
     };
     let primitive = tree.primitive("native_call", operands, Some(reach))?;
     let real = real_call(tree, (member, contract), primitive, &raw, &views)?;
-    let mapped = result(tree, (words, member, failure), &contract.returns, &raw)?;
+    let mapped = result(tree, (member, failure), &contract.returns, &raw)?;
     let body = match (&words.twin, simulated) {
         (Some(twin), _) => {
             let mut passed = Vec::new();
@@ -222,7 +222,7 @@ fn function(
                 let target = tree.binder(&raw)?;
                 let int = tree.path_type(&["Int"], Vec::new())?;
                 let bound = tree.let_(target, Some(int), simulated);
-                let made = result(tree, (words, member, failure), &contract.returns, &raw)?;
+                let made = result(tree, (member, failure), &contract.returns, &raw)?;
                 tree.block(vec![bound], Some(made))?
             } else {
                 simulated
@@ -385,7 +385,7 @@ impl Call<'_> {
 /// The expression that makes the function's result from `raw`, the C result, where `failure` makes an error.
 fn result(
     tree: &mut Tree<'_, '_, '_, '_>,
-    (words, member, failure): (&Spliced, &ForeignMember, &[String]),
+    (member, failure): (&ForeignMember, &[String]),
     returns: &Returns,
     raw: &str,
 ) -> Result<ExprId, CompilerError> {
@@ -422,8 +422,7 @@ fn result(
             let path = member
                 .return_type
                 .and_then(|ty| inner(tree.module(), ty))
-                .and_then(|ty| type_path(tree.module(), ty))
-                .or_else(|| words.resources.first().map(|name| vec![name.to_string()]));
+                .and_then(|ty| type_path(tree.module(), ty));
             let Some(path) = path else {
                 return Err(tree.meter().stop_error(CompilerError::Invalidated));
             };
