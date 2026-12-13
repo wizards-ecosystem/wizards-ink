@@ -43,10 +43,11 @@ image and no source is read to authorize it, and every launch, stage 0's include
 1. **Reach.** From the entry body (`fn main()` or one `test` block), every body an operand of a reached
    body names is reached: a call's callee, each arm of a bound requirement call, a function or builtin
    value, a closure's body (and the body its site maps to), a constant's initializer and a default
-   argument's body. The `close` of every struct in the image is reached, whether or not a reached body
-   constructs one, because the runtime makes values of structs no body constructs (the root `Caps`, a
-   delegated capability) and cleanup takes the close from the struct, not from the code that made the
-   value. Every instruction is classified by an exhaustive match, so one added to the table cannot be
+   argument's body. A struct's `close` is reached exactly when a value of the struct can exist in the
+   run: a reached instruction constructs it (a binding's or component's wrapper constructs the resource
+   it returns), it is the root `Caps`, or a reached builtin's row can produce it, by the types its result
+   names and through the fields of the language's own types; cleanup takes the close from the struct, so
+   a value the runtime makes is charged by the builtin that makes it. Every instruction is classified by an exhaustive match, so one added to the table cannot be
    skipped, and a reference outside the program's tables stops the derivation. A builtin instruction's row in
    [language.toml](../../crates/wizir/src/language.toml) gives the effects it carries and whether it reaches
    the host without a capability (an ambient use). A native call names its binding by the constant its
@@ -132,7 +133,8 @@ changed outcome.
 A differential over every program the recorded-behaviour corpus runs compared the derived launch with the
 source-computed one, open, under `--deny-all`, under exactly the required grants, without each required
 effect, with each one scoped, with an unmatched `native:` grant, and for every `test` block: on
-2026-12-12 all 494 programs gave equal launches and equal refusals, with no difference.
+2026-12-12, with the reach as it landed (the close rule of item 1 included), all 494 programs gave equal
+launches and equal refusals, with no difference.
 The restricted-launch tests in [capability_threats.rs](../../crates/wizc/tests/capability_threats.rs),
 [native_binding.rs](../../crates/wizc/tests/native_binding.rs) and
 [secrets.rs](../../crates/wizc/tests/secrets.rs) pass on the derived launch.
