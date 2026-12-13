@@ -144,8 +144,6 @@ struct Checker {
     /// What each pattern of the body being checked resolved to, by node.
     cases: Table<Case>
     diagnostics: List<Diagnostic>
-    /// Every name the module's imports bind, failed ones too.
-    bound: Set<String>
     /// The enum variants a bare name in the module may mean, by name, each once.
     variants: Map<String, List<(Int, Int)>>
     /// The definition being typed.
@@ -401,7 +399,6 @@ fn checker(
         witnesses: [],
         cases: table(),
         diagnostics: [],
-        bound: Set<String>(),
         variants: Map<String, List<(Int, Int)>>(),
         current: None,
         bodies: [],
@@ -480,14 +477,10 @@ fn constant_node(units: List<Unit>, index: Int, declared: world.Constant) -> Nod
     None
 }
 
-/// Starts a module: its syntax, its imports' names, its variants in reach, and nothing written.
+/// Starts a module: its syntax, its variants in reach, and nothing written.
 fn enter(c: inout Checker, unit: Unit, module: Int) {
     c.module = module
     c.s = unit.syntax
-    c.bound = Set<String>()
-    for (name, _) in unit.bound {
-        c.bound.add(name)
-    }
     c.bodies = []
     c.lines = []
     c.diagnostics = []
@@ -3616,21 +3609,15 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 return function_value(&c, Construct(def))
             }
         }
-        let named = match c.world.modules[c.module].types[word.text] {
-            Some(def) => Some(def)
-            None => world.owned_type(c.world, word.text)
-        }
-        if let Some(def) = named {
-            if c.world.defs[def].kind == DefKind.EnumDef {
-                let shown = c.world.defs[def].name
-                error_at(
-                    &c,
-                    "type-as-value",
-                    node,
-                    "`{shown}` is a type: construct a value with `{shown}.Variant(...)`",
-                )
-                return c.world.types.failed()
-            }
+        if let Some(def) = enum_named(c, word.text) {
+            let shown = c.world.defs[def].name
+            error_at(
+                &c,
+                "type-as-value",
+                node,
+                "`{shown}` is a type: construct a value with `{shown}.Variant(...)`",
+            )
+            return c.world.types.failed()
         }
     }
     if declared.len() == 0 && c.world.modules[c.module].imports.contains_key(word.text) {
@@ -3708,36 +3695,6 @@ fn value_candidate_fits(c: inout Checker, target: Target, wanted: TypeId) -> Boo
 fn constant_read(c: inout Checker, node: NodeId, id: Int) -> TypeId {
     put(&c.resolutions, &c.writes, node.index, typed.Resolution.ConstantRef(id))
     c.consts[id] ?? c.world.types.failed()
-}
-
-/// Whether no scope a body reads holds `written`: no item, import, variant, built-in or type.
-fn names_nothing(c: Checker, written: String) -> Bool {
-    let declared =
-        c.catalog.fns.contains_key((c.module, written))
-            || c.catalog.consts.contains_key((c.module, written))
-            || c.bound.contains(written)
-            || c.world.modules[c.module].imports.contains_key(written)
-    let provided =
-        c.catalog.builtins.contains_key((c.world.prelude, written))
-            || c.catalog.fns.contains_key((c.world.prelude, written))
-    !declared && !provided && value_type(c, written).is_none() && !owned_enum(c, written)
-        && !c.variants.contains_key(written)
-}
-
-/// The type a bare name in a body constructs: the module's own or imported one, or the prelude's;
-/// a compiler-owned struct has no constructor.
-fn value_type(c: Checker, written: String) -> Int? {
-    match c.world.modules[c.module].types[written] {
-        Some(def) => Some(def)
-        None => declare.prelude_type(c.world, written)
-    }
-}
-
-fn owned_enum(c: Checker, written: String) -> Bool {
-    match world.owned_type(c.world, written) {
-        Some(def) => c.world.defs[def].kind == DefKind.EnumDef
-        None => false
-    }
 }
 
 /// `unknown-name`, with stage 0's hint: Wizzy has no null, the enum a variant belongs to, or the
@@ -3917,6 +3874,24 @@ fn bare_variants(c: Checker, written: String) -> List<(Int, Int)> {
         return []
     }
     c.variants[written] ?? []
+}
+
+/// The type a bare name in a body constructs: the module's own or imported one, or the prelude's;
+/// a compiler-owned struct has no constructor.
+fn value_type(c: Checker, written: String) -> Int? {
+    match c.world.modules[c.module].types[written] {
+        Some(def) => Some(def)
+        None => declare.prelude_type(c.world, written)
+    }
+}
+
+/// The enum a bare name means as a type: the module's own or imported one, or a compiler-owned one.
+fn enum_named(c: Checker, written: String) -> Int? {
+    let def = match c.world.modules[c.module].types[written] {
+        Some(def) => def
+        None => world.owned_type(c.world, written) ?? return None
+    }
+    if c.world.defs[def].kind == DefKind.EnumDef { Some(def) } else { None }
 }
 
 /// A bare name several enums in scope declare a variant by, each shown by the first name this
@@ -4116,10 +4091,7 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId, List<Type
                         )
                     (slots, result, [])
                 }
-                _ => {
-                    not_yet(&c, "calling a value whose type is not yet known")
-                    ([], c.world.types.failed(), [])
-                }
+                _ => panic("a value is called only once its type is a function's")
             }
         }
     }
@@ -4840,7 +4812,7 @@ fn call_at(
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {
                 let ty = infer_expr(&c, callee, None)
-                return call_value(&c, ty, args, expected)
+                return call_value(&c, node, ty, args, expected)
             }
             let required = if c.const_mode {
                 List<Target>()
@@ -4865,19 +4837,28 @@ fn call_at(
                 return c.world.types.failed()
             }
             let tiers = named_tiers(c, word.text, args)
-            let reaches_nothing =
-                c.world.modules[c.module].failed.contains(word.text)
-                    || names_nothing(c, word.text)
-            if tiers.len() == 0 && reaches_nothing {
-                let failed = infer_expr(&c, callee, None)
-                ignored(&c, args)
-                return failed
+            if tiers.len() > 0 {
+                return choose(&c, node, word.text, false, tiers, args, expected)
             }
-            if tiers.len() == 0 {
-                not_yet(&c, "a call stage 0 reads otherwise")
+            let variants = bare_variants(c, word.text)
+            if variants.len() > 1 {
+                ambiguous_variant(&c, node, word.text, variants)
+                ignored(&c, args)
                 return c.world.types.failed()
             }
-            choose(&c, node, word.text, false, tiers, args, expected)
+            if let Some(def) = enum_named(c, word.text) {
+                let shown = c.world.defs[def].name
+                error_at(
+                    &c,
+                    "type-as-value",
+                    node,
+                    "`{shown}` is constructed with `{shown}.Variant(...)`",
+                )
+                ignored(&c, args)
+                return c.world.types.failed()
+            }
+            let ty = infer_expr(&c, callee, None)
+            call_value(&c, node, ty, args, expected)
         }
         _ => {
             if updates(args) {
@@ -4887,7 +4868,7 @@ fn call_at(
                 return const_call(&c, node)
             }
             let ty = infer_expr(&c, callee, None)
-            call_value(&c, ty, args, expected)
+            call_value(&c, node, ty, args, expected)
         }
     }
 }
@@ -4941,9 +4922,11 @@ fn refuse_update(c: inout Checker, node: NodeId, args: List<Argument>) -> TypeId
     c.world.types.failed()
 }
 
-/// A callable whose type is open through a hole gets its signature from this call.
+/// A call of a value: one whose type is open through a hole gets its signature from this call, and
+/// one of a type that is no function's is refused.
 fn call_value(
     c: inout Checker,
+    node: NodeId,
     ty: TypeId,
     args: List<Argument>,
     expected: TypeId?,
@@ -4958,7 +4941,24 @@ fn call_value(
         let callable = c.world.types.function(params, result, Row.Uses([]))
         let _ = infer.unify(&c.infer, &c.world.types, ty, callable)
     }
-    finish_call(&c, Value(ty), args, None, expected)
+    match c.world.types.kind(shallow(&c, ty)) {
+        Callable(_, _, _) => finish_call(&c, Value(ty), args, None, expected)
+        Never => {
+            ignored(&c, args)
+            never(&c)
+        }
+        _ => {
+            let shown = shown_resolved(&c, ty)
+            error_at(
+                &c,
+                "not-callable",
+                node,
+                "this has type {shown}, which is not callable",
+            )
+            ignored(&c, args)
+            c.world.types.failed()
+        }
+    }
 }
 
 fn through_hole(c: inout Checker, ty: TypeId) -> Bool {
@@ -5288,7 +5288,22 @@ fn choose(
             if fitting.len() == 1 {
                 return finish_call(&c, fitting[0], args, None, expected)
             }
-            not_yet(&c, "an overloaded call no argument picks")
+            if qualified {
+                error_at(
+                    &c,
+                    "ambiguous-call",
+                    node,
+                    "`{name}` is several functions here, and they are told apart by their first argument",
+                )
+            } else {
+                error_at(
+                    &c,
+                    "ambiguous-name",
+                    node,
+                    "`{name}` is several functions, and which one this is depends on its first argument",
+                )
+            }
+            ignored(&c, args)
             return c.world.types.failed()
         }
     }
@@ -5352,11 +5367,31 @@ fn choose(
     } else if first_matching_tier(matching).is_none() {
         let shown = shown_resolved(&c, ty)
         error_at(&c, "no-overload", node, "`{name}` does not accept {shown}")
+    } else if matching.all(fn(tier) { tier.all(provided) }) {
+        error_at(
+            &c,
+            "ambiguous-call",
+            node,
+            "`{name}` is ambiguous here: qualify or annotate the argument",
+        )
     } else {
-        not_yet(&c, "an overloaded call its first argument does not pick")
+        let shown = shown_resolved(&c, ty)
+        error_at(
+            &c,
+            "ambiguous-call",
+            node,
+            "`{name}` is several functions here, and more than one takes {shown} first",
+        )
     }
     ignored(&c, rest)
     c.world.types.failed()
+}
+
+fn provided(target: Target) -> Bool {
+    match target {
+        Provided(_) => true
+        _ => false
+    }
 }
 
 fn hole_root(c: inout Checker) -> TypeId {
