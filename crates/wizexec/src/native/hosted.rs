@@ -452,6 +452,7 @@ pub(super) fn place_steps(
 fn place_step(state: &mut NativeState, program: &Program, projection: Proj) -> Option<PlaceStep> {
     match projection {
         Proj::Field(field) => Some(PlaceStep::Field(field)),
+        Proj::Payload(variant, field) => Some(PlaceStep::Payload(variant, field)),
         Proj::Index(reg) => match state.read(reg)? {
             super::NativeValue::Int(index) => Some(PlaceStep::Index(index)),
             _ => None,

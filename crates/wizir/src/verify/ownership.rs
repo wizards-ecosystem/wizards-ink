@@ -938,7 +938,9 @@ fn step(
             state.run_cleanup(program, body, scratch, plan, body.unwind[pc], site)?;
         }
         Op::Return(reg) => state.returned(program, body, reg, site)?,
-        Op::List(_, start, count) | Op::Tuple(_, start, count) => {
+        Op::List(_, start, count)
+        | Op::Tuple(_, start, count)
+        | Op::Dictionary(_, _, start, count) => {
             let product = state.take_product(program, start, count, site)?;
             site.require(compatible(product, class), CLASS)?;
         }

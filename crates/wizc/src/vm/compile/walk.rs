@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::ast::ExprKind;
 use crate::check::world::CleanupHold;
-use wizir::code::{Access, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Rep, TypeId};
+use wizir::code::{Access, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, TypeId};
 use wizir::ids::ExprId;
 use wizir::types::{branch_target, falls_through};
 
@@ -89,9 +89,6 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn narrow_final_writes(&mut self, start: usize, dst: Reg, ty: TypeId) {
-        if self.program.types.rep(ty) == Rep::Any {
-            return;
-        }
         let tables = self.program.tables();
         let code = &self.frame().code;
         let mut jumps = HashMap::<usize, Vec<usize>>::new();

@@ -170,7 +170,8 @@ impl Compiler<'_> {
         self.after_read(base, move |this, base_reg| {
             let index = this.tables(module).field_resolutions[&expr];
             if !optional {
-                let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, at);
+                let load =
+                    this.emit_field(dst, base_reg, OperandMode::Copy, Proj::Field(index), at);
                 this.note_expr_field(load, expr);
                 this.complete_expr(expr, dst, Site::Expr(expr), false);
                 this.release(mark);
@@ -178,7 +179,7 @@ impl Compiler<'_> {
             }
             let to_none = this.jump_unless_some(base_reg, at);
             let payload = this.borrow_payload(base, base_reg, at);
-            this.emit_field(dst, payload, OperandMode::Copy, index, at);
+            this.emit_field(dst, payload, OperandMode::Copy, Proj::Field(index), at);
             this.join_optional(expr, dst, to_none, at);
             this.complete_expr(expr, dst, Site::Expr(expr), false);
             this.release(mark);
@@ -578,7 +579,7 @@ impl Compiler<'_> {
             let ok_at = this.here();
             this.patch(skip, ok_at);
             let moved = this.frame_tables().linear_expr(expr);
-            this.emit_field(dst, value, moved_or_copied(moved), 0, at);
+            this.emit_field(dst, value, moved_or_copied(moved), Proj::Payload(0, 0), at);
             if this.frame_tables().linear_expr(inner) && this.owns_residue(value) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                     moved: if moved { vec![vec![0]] } else { Vec::new() },

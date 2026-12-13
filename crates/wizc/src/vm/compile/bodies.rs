@@ -224,19 +224,21 @@ impl Compiler<'_> {
             module,
             span,
             site: None,
+            generics: 0,
             params: Vec::new(),
             captures: Vec::new(),
             registers: 0,
             persistent: 0,
             entry: Vec::new(),
-            result: self.program.types.any(),
+            result: self.program.types.never(),
             result_ownership: Vec::new(),
             unwind: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
+            cell_types: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
-            narrowings: Vec::new(),
+            annotations: Vec::new(),
             frames: Vec::new(),
             typing: Typing::default(),
             retires_argument: false,
@@ -302,13 +304,14 @@ impl Compiler<'_> {
         } else {
             0
         };
-        let any = self.program.types.any();
-        let param_types = info
+        let mut param_types: Vec<TypeId> = info
             .params
             .iter()
             .map(|param| self.type_of(&param.ty))
-            .chain(std::iter::repeat_n(any, dictionaries))
             .collect();
+        if dictionaries > 0 {
+            param_types.extend(self.dictionary_types(fn_id));
+        }
         let result = self.type_of(&info.return_type);
         BodyPlan {
             module,
@@ -509,9 +512,19 @@ impl Compiler<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let slot_types = info
+        let mut slot_types: Vec<TypeId> = info
             .map(|info| info.slot_tys.iter().map(|ty| self.type_of(ty)).collect())
             .unwrap_or_default();
+        let erased = self.instancing.theta.is_none();
+        if let (Some(first), Some(function), None, true) =
+            (dictionaries, lexical_fn, plan.closure, erased)
+        {
+            for (slot, ty) in (first as usize..).zip(self.dictionary_types(function)) {
+                if let Some(held) = slot_types.get_mut(slot) {
+                    *held = ty;
+                }
+            }
+        }
         FrameBuilder {
             failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
@@ -533,7 +546,7 @@ impl Compiler<'_> {
                 .unwrap_or_default(),
             scalar_hints: Vec::new(),
             boxed_hints: Vec::new(),
-            narrowings: Vec::new(),
+            annotations: Vec::new(),
             result_ownership: Vec::new(),
             ownership: info
                 .map(|body| {
@@ -633,7 +646,14 @@ impl Compiler<'_> {
         cells.sort_unstable();
         let frame = self.frames.pop().expect("frame");
         let closure_site = closure.map(|expr| self.ast(module).closure_id(expr));
+        let generics = self.scope_generics(lexical_fn);
+        let cell_types = cells
+            .iter()
+            .map(|&slot| frame.slot_types[slot as usize])
+            .collect();
         let target = &mut self.program.bodies[id.0 as usize];
+        target.generics = generics;
+        target.cell_types = cell_types;
         target.failure_metadata = Some(frame.failure_metadata);
         target.registers = frame.max_reg.max(slots);
         target.entry = params
@@ -651,7 +671,7 @@ impl Compiler<'_> {
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
-        target.narrowings = frame.narrowings;
+        target.annotations = frame.annotations;
         target.holds_copies = frame.holds_copies;
         target.holds_channels = frame.holds_channels;
         if frame.shadows.iter().any(Option::is_some) {
@@ -690,6 +710,32 @@ impl Compiler<'_> {
             &mut self.plans,
         );
         self.note_shadow_cleanups(id);
+    }
+
+    /// How many type parameters the body being lowered may name: none in an instance, its lexical
+    /// function's in erased code.
+    fn scope_generics(&self, lexical_fn: Option<FnId>) -> u32 {
+        match (&self.instancing.theta, lexical_fn) {
+            (None, Some(function)) => self.checked.world.fn_info(function).generics,
+            _ => 0,
+        }
+    }
+
+    /// The dictionary each bound of a function takes, over its type parameters.
+    pub(super) fn dictionary_types(&mut self, function: FnId) -> Vec<TypeId> {
+        let checked = self.checked;
+        checked
+            .world
+            .fn_info(function)
+            .witnesses
+            .iter()
+            .map(|witness| {
+                let (interface, args) = super::witness_type(&mut self.program.types, witness);
+                self.program
+                    .types
+                    .intern(wizir::code::Shape::Dict(interface, args))
+            })
+            .collect()
     }
 
     /// The cleanup plans whose every owner is a shadow, which have nothing to do while none is filled.

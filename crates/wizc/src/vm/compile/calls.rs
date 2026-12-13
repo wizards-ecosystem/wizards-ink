@@ -4,13 +4,14 @@ use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use wizir::code::{
     BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, TypeId,
+    Writeback,
 };
 use wizir::ids::{ExprId, Site};
 use wizir::ids::{FnId, ModuleId};
 use wizir::span::Span;
 
-use super::{At, Compiler, moved_or_copied, param_mode, scalar_type};
+use super::{At, Compiler, intern_type, moved_or_copied, param_mode, scalar_type};
 
 struct CallState {
     expr: ExprId,
@@ -58,6 +59,9 @@ struct BoundCall {
 
 struct ErasedRequirement {
     params: Vec<ParamDecl>,
+    /// The requirement's parameter types and result over its interface's arguments then Self.
+    types: Vec<TypeId>,
+    result: TypeId,
     returns: Option<ScalarType>,
     return_ownership: OwnershipClass,
 }
@@ -84,6 +88,7 @@ struct DefaultSeat {
 /// A dictionary being built: its conformance's index at `start`, then its own bounds' dictionaries.
 struct OpenDictionary {
     dst: Reg,
+    conformance: u32,
     start: Reg,
     size: u32,
     filled: u32,
@@ -167,7 +172,7 @@ impl<'checked> Compiler<'checked> {
             let field = this.tables(module).field_resolutions[&expr];
             let function = this.temp();
             this.note_ownership(function, OwnershipClass::Counted);
-            let pc = this.emit_field(function, callee, OperandMode::Copy, field, at);
+            let pc = this.emit_field(function, callee, OperandMode::Copy, Proj::Field(field), at);
             let holder = if optional {
                 this.optional_receiver_ty(base).clone()
             } else {
@@ -321,7 +326,13 @@ impl<'checked> Compiler<'checked> {
         let module = self.module();
         let moved = self.frame_tables().linear_expr(operand);
         self.declare_value(window, module, error_ty);
-        self.emit_field(window, value, moved_or_copied(moved), 0, at);
+        self.emit_field(
+            window,
+            value,
+            moved_or_copied(moved),
+            Proj::Payload(1, 0),
+            at,
+        );
         if moved && self.owns_residue(value) {
             let plan = self.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                 moved: vec![vec![0]],
@@ -536,7 +547,7 @@ impl<'checked> Compiler<'checked> {
         let mut passed = 0;
         for step in steps {
             let dst = match open.last() {
-                Some(parent) => parent.start + 1 + parent.filled,
+                Some(parent) => parent.start + parent.filled,
                 None => first + passed,
             };
             self.note_ownership(dst, OwnershipClass::Counted);
@@ -551,18 +562,18 @@ impl<'checked> Compiler<'checked> {
                 }
                 Evidence::Conformance(id) => {
                     let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
-                    let start = self.temps(1 + size);
-                    self.emit_pending(Op::Int(start, i64::from(id.0)), at, pending);
                     if size > 0 {
+                        let start = self.temps(size);
                         open.push(OpenDictionary {
                             dst,
+                            conformance: id.0,
                             start,
                             size,
                             filled: 0,
                         });
                         continue;
                     }
-                    self.emit_pending(Op::Tuple(dst, start, 1), at, pending);
+                    self.emit_pending(Op::Dictionary(dst, id.0, dst, 0), at, pending);
                 }
             }
             loop {
@@ -575,7 +586,11 @@ impl<'checked> Compiler<'checked> {
                     break;
                 }
                 let done = open.pop().expect("an open dictionary");
-                self.emit_pending(Op::Tuple(done.dst, done.start, 1 + done.size), at, pending);
+                self.emit_pending(
+                    Op::Dictionary(done.dst, done.conformance, done.start, done.size),
+                    at,
+                    pending,
+                );
             }
         }
         passed
@@ -682,6 +697,9 @@ impl<'checked> Compiler<'checked> {
         let site = self.program.bound_calls.len() as u32;
         self.program.bound_calls.push(BoundCallDecl {
             params: erased.params,
+            interface: interface.0,
+            types: erased.types,
+            result: erased.result,
             arms,
         });
         let BoundCall {
@@ -816,7 +834,7 @@ impl<'checked> Compiler<'checked> {
         let payload = self.temp();
         let ty = self.optional_receiver_ty(base);
         let ownership = self.declare_value(payload, module, ty);
-        let pc = self.emit_field(payload, reg, mode, 0, at);
+        let pc = self.emit_field(payload, reg, mode, Proj::Payload(0, 0), at);
         if mode == OperandMode::Copy
             && !ownership.is_linear()
             && self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
@@ -837,7 +855,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn erased_requirement(
-        &self,
+        &mut self,
         interface: InterfaceId,
         requirement: u32,
         bound: u32,
@@ -870,8 +888,17 @@ impl<'checked> Compiler<'checked> {
             .instantiate(&substitution);
         let returns = scalar_type(&erased_return);
         let return_ownership = self.ownership_class(self.module(), &erased_return, bounds);
+        let requirement = &world.interface_info(interface).requirements[requirement as usize];
+        let types = requirement
+            .params
+            .iter()
+            .map(|param| intern_type(&mut self.program.types, &param.ty))
+            .collect();
+        let result = intern_type(&mut self.program.types, &requirement.return_type);
         ErasedRequirement {
             params,
+            types,
+            result,
             returns,
             return_ownership,
         }
@@ -1172,7 +1199,23 @@ impl<'checked> Compiler<'checked> {
         let owner = if read { self.temp() } else { slot };
         self.note_ownership(owner, ownership);
         self.set_scalar_hint(owner, scalar);
-        self.emit_pending(Op::CallDefault(owner, body), at, pending);
+        let pc = self.emit_pending(Op::CallDefault(owner, body), at, pending);
+        // A generic default's result is the callee's parameter type at this call's arguments.
+        if let Some(ty) = &default_ty {
+            let args = self
+                .frame_tables()
+                .call_type_args
+                .get(&call)
+                .cloned()
+                .unwrap_or_default();
+            let instance = if args.is_empty() {
+                ty.clone()
+            } else {
+                ty.instantiate(&args)
+            };
+            let instance = self.type_of(&instance);
+            self.narrow(pc, instance);
+        }
         if ownership.is_linear() {
             pending.insert(0, self.owner(owner));
         }

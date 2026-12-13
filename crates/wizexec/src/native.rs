@@ -522,7 +522,7 @@ impl LocalWriteback {
         program.paths[self.path as usize]
             .iter()
             .filter_map(|projection| match *projection {
-                wizir::code::Proj::Field(_) => None,
+                wizir::code::Proj::Field(_) | wizir::code::Proj::Payload(..) => None,
                 wizir::code::Proj::Index(reg)
                 | wizir::code::Proj::Key(reg)
                 | wizir::code::Proj::Slice(reg) => Some(reg),

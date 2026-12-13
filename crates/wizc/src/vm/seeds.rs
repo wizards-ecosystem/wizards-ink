@@ -49,20 +49,13 @@ type Change = fn(&mut Program);
 /// Malformed images, by name: each is refused by the
 /// verifier, or verifies and traps with the named message where the verifier cannot see a register's type.
 pub(super) fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
-    const DICTIONARY: Option<&str> = Some("invalid WIR dictionary for a bound call");
     const SUPERVISE: Option<&str> = Some("invalid WIR operand for `supervise`");
-    let changes: [(&str, &str, Change, Option<&str>); 12] = [
+    let changes: [(&str, &str, Change, Option<&str>); 11] = [
         (
-            "bound_conformance_negative",
+            "bound_conformance_out_of_range",
             BOUND,
-            |program| dictionary_ints(program, -1),
-            DICTIONARY,
-        ),
-        (
-            "bound_slots_out_of_range",
-            BOUND,
-            |program| program.conformance_slots.fill(99),
-            DICTIONARY,
+            |program| dictionary_conformances(program, 99),
+            None,
         ),
         ("bound_dictionary_int", BOUND, dictionary_int, None),
         (
@@ -126,22 +119,10 @@ pub(super) fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'st
         .collect()
 }
 
-fn dictionary_ints(program: &mut Program, value: i64) {
-    for body in &mut program.bodies {
-        let tuples: Vec<Reg> = body
-            .code
-            .iter()
-            .filter_map(|op| match op {
-                Op::Tuple(_, start, 1) => Some(*start),
-                _ => None,
-            })
-            .collect();
-        for op in &mut body.code {
-            if let Op::Int(reg, _) = *op
-                && tuples.contains(&reg)
-            {
-                *op = Op::Int(reg, value);
-            }
+fn dictionary_conformances(program: &mut Program, conformance: u32) {
+    for op in program.bodies.iter_mut().flat_map(|body| &mut body.code) {
+        if let Op::Dictionary(dst, _, start, count) = *op {
+            *op = Op::Dictionary(dst, conformance, start, count);
         }
     }
 }

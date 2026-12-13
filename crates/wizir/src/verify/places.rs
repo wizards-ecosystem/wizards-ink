@@ -365,7 +365,7 @@ impl Places {
     ) -> Result<(), InvalidBytecode> {
         for &proj in &program.paths[path as usize] {
             match proj {
-                Proj::Field(_) => {}
+                Proj::Field(_) | Proj::Payload(..) => {}
                 Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => {
                     self.read(Owner::Local(reg), site)?;
                 }
@@ -614,7 +614,7 @@ fn opens_hole(op: Op) -> bool {
 fn steps(path: &[Proj]) -> Vec<Step> {
     path.iter()
         .map(|proj| match *proj {
-            Proj::Field(field) => Step::Field(field),
+            Proj::Field(field) | Proj::Payload(_, field) => Step::Field(field),
             Proj::Index(reg) | Proj::Key(reg) => Step::Element(Some(reg)),
             Proj::Slice(reg) => Step::Window(reg),
         })

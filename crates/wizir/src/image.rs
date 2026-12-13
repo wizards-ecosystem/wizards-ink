@@ -24,6 +24,8 @@ pub const MAX_BODY_INSTRUCTIONS: u32 = 1 << 20;
 /// instructions and frame entries the type pass reads once each.
 pub const MAX_VERIFIER_CELLS: u64 = 1 << 30;
 pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
+/// How many type parameters a declaration, body or conformance may have.
+pub const MAX_GENERICS: u32 = 256;
 
 /// Charge the same verifier dimensions before writing an object and before decoding its tables.
 #[derive(Default)]
@@ -141,7 +143,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
 /// A type table entry's tag, in the order the format lists them.
 const fn shape_tag(shape: &Shape) -> u8 {
     match shape {
-        Shape::Any => 0,
+        Shape::Never => 0,
         Shape::Int => 1,
         Shape::Float => 2,
         Shape::Fixed(_) => 3,
@@ -163,6 +165,7 @@ const fn shape_tag(shape: &Shape) -> u8 {
         Shape::Task(_) => 19,
         Shape::Chan(_) => 20,
         Shape::Param(_) => 21,
+        Shape::Dict(..) => 22,
     }
 }
 /// The nominal types the substrate's runtime knows by position, which an image's type tables begin with.

@@ -1,18 +1,19 @@
 # The WIR-M instructions, read by both compilers: a row's place is its opcode (ADR-0226, ADR-0228).
 # `result` is the type the instruction's write gives its register, owned unless an operand is lent
-# (ADR-0236 item 2): `none` when it writes none; `int`, `float`, `bool`, `unit`, `str`, `any`;
-# `set` or `deque` of Any; `option`, an Option of Any; or a rule on named operands:
-# `domain(x)`, a `number`'s or `numeric`'s domain; `operand(x)`, the type an `operand` reads as a
-# place; `path(x)`, as a value, where a map key reads as an Option of the value; `store(p, x)`, that
-# type for a whole local `place`, the root's own under a path, none for a capture; `function(f)`,
-# `builtin(b)` or `constructor(s)`, a function value of that signature (a type variable and a
-# struct's type parameters Any); `variant(e, v)`, the enum at Any arguments, or a function value to
-# it when the variant has fields; `list(s, n)`, `tuple(s, n)`, `map(s, n)`, of the run's types (a
-# list or map of their join, Any when empty); `closure(b)`, a closure of the body's parameters and
-# result; `element(t, p)`, the part of tuple `t` at path `p`; `item(x)`, the element a `for` visits;
-# `some(x)`, an Option of `x`; `task(c)` or `supervised(c)`, a Task of, or a Result of and Fault,
-# the closure's result; `fields(x, d)`, a tuple of the fields of the struct `x` holds; `returns(x)`,
-# the result of a `const`, a `body` or a `callee`.
+# (ADR-0236 item 2): `none` when it writes none; `int`, `float`, `bool`, `unit`, `str`; `set`,
+# `deque` or `option` of a type variable; or a rule on named operands: `domain(x)`, a `number`'s
+# or `numeric`'s domain; `operand(x)`, the type an `operand` reads as a place; `path(x)`, as a
+# value, where a map key reads as an Option of the value; `store(p, x)`, that type for a whole
+# local `place` (a cell keeps its own), the root's own under a path, none for a capture;
+# `function(f)`, `builtin(b)` or `constructor(s)`, a function value of that signature over its type
+# variables; `variant(e, v)`, the enum over its type variables, or a function value to it when the
+# variant has fields; `list(s, n)`, `tuple(s, n)`, `map(s, n)`, of the run's types; `closure(b)`, a
+# closure of the body's parameters and result; `dictionary(c, s, n)`, the conformance's dictionary
+# at what its bounds' dictionaries bind; `element(t, p)`, the part of tuple `t` at path `p`;
+# `item(x)`, the element a `for` visits; `some(x)`, an Option of `x`; `task(c)` or `supervised(c)`,
+# a Task of, or a Result of and Fault, the closure's result; `fields(x, d)`, a tuple of the fields
+# of the struct `x` holds; `returns(x)`, the result of a `const`, a `body` or a `callee`. A type
+# variable the operands leave unbound is given by the instruction's annotation.
 [[instruction]]
 name = "Int"
 operands = ["dst: reg", "value: int"]
@@ -497,3 +498,10 @@ docs = "A loop's one fuel checkpoint per iteration ([R-SCHEDULE])."
 operands = ["target: target"]
 effects = []
 result = "none"
+
+[[instruction]]
+name = "Dictionary"
+docs = "`dst`, conformance, first register of its bounds' dictionaries, how many."
+operands = ["dst: reg", "conformance: conformance", "start: reg", "count: count"]
+effects = ["take-run(start, count)", "dst: write"]
+result = "dictionary(conformance, start, count)"

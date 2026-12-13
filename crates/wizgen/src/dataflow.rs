@@ -242,6 +242,7 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::Cleanup(..)
         | Op::List(..)
         | Op::Tuple(..)
+        | Op::Dictionary(..)
         | Op::MapLit(..)
         | Op::Closure(..)
         | Op::ReadPath(..)
@@ -287,7 +288,7 @@ pub(super) fn abnormal_cleanup_publication(
             for projection in path {
                 let reg = match *projection {
                     Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
-                    Proj::Field(_) => continue,
+                    Proj::Field(_) | Proj::Payload(..) => continue,
                 };
                 if state.get(reg) != Some(&true) {
                     return Err(format!(

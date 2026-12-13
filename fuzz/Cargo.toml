@@ -11,6 +11,12 @@ wizexec = { path = "../crates/wizexec" }
 wizir = { path = "../crates/wizir" }
 wizrt = { path = "../crates/wizrt" }
 
+[features]
+type-oracle = ["wizc/type-oracle"]
+
+[dev-dependencies]
+wizc = { path = "../crates/wizc", features = ["type-oracle"] }
+
 [lints]
 workspace = true
 

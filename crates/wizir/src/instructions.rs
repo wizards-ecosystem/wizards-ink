@@ -106,6 +106,8 @@ macro_rules! instructions {
             74 ScopeExit,
             #[doc = "A loop's one fuel checkpoint per iteration ([R-SCHEDULE])."]
             75 BackEdge(target: u32),
+            #[doc = "`dst`, conformance, first register of its bounds' dictionaries, how many."]
+            76 Dictionary(dst: Reg, conformance: u32, start: Reg, count: u32),
         }
     };
 }
@@ -410,6 +412,10 @@ impl Op {
             }
             Self::BackEdge(_) => {
             }
+            Self::Dictionary(dst, _, start, count) => {
+                effects.take_run(tables, start, count);
+                effects.add(dst, Access::Write);
+            }
         }
         effects
     }
@@ -494,6 +500,7 @@ impl Op {
             Self::ScopeEnter => ResultRule::Nothing,
             Self::ScopeExit => ResultRule::Nothing,
             Self::BackEdge(_) => ResultRule::Nothing,
+            Self::Dictionary(_, conformance, start, count) => ResultRule::Dictionary(conformance, start, count),
         }
     }
 }

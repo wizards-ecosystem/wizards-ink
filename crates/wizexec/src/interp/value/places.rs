@@ -8,6 +8,8 @@ use super::{MapKey, SliceRequest, Value, ValueProjection, WzBytes, WzList};
 #[derive(Debug)]
 pub enum PlaceStep {
     Field(u32),
+    /// A payload field of an enum value of that variant.
+    Payload(u32, u32),
     Index(i64),
     Key(MapKey),
     Slice(SliceRequest),
@@ -38,6 +40,10 @@ impl fmt::Display for PlaceError {
     }
 }
 
+/// A payload projected from an enum value of another variant: a malformed image, which the verifier
+/// cannot refuse since a value's variant is known only as it runs.
+pub const INVALID_VARIANT: &str = "invalid WIR variant";
+
 fn checked_index(at: i64, len: usize) -> Result<usize, PlaceError> {
     usize::try_from(at)
         .ok()
@@ -51,9 +57,18 @@ impl Value {
         path: &mut Vec<ValueProjection>,
         step: PlaceStep,
     ) -> Result<(), PlaceError> {
-        let field = matches!(step, PlaceStep::Field(_));
+        let field = matches!(step, PlaceStep::Field(_) | PlaceStep::Payload(..));
         let projection = match step {
             PlaceStep::Field(field) => ValueProjection::Field(field as usize),
+            PlaceStep::Payload(variant, field) => {
+                let selected = self
+                    .select_value(path)
+                    .is_some_and(|value| value.is_variant(variant));
+                if !selected {
+                    return Err(PlaceError::InvalidProjection(INVALID_VARIANT));
+                }
+                ValueProjection::Field(field as usize)
+            }
             PlaceStep::Index(at) => {
                 let len = self
                     .selected_len(path)
@@ -87,7 +102,9 @@ impl Value {
         let mut resolved = Vec::with_capacity(steps.len());
         for step in steps {
             resolved.push(match step {
-                PlaceStep::Field(field) => ValueProjection::Field(*field as usize),
+                PlaceStep::Field(field) | PlaceStep::Payload(_, field) => {
+                    ValueProjection::Field(*field as usize)
+                }
                 PlaceStep::Index(index) => ValueProjection::Index(
                     usize::try_from(*index).map_err(|_| PlaceError::Vacancy)?,
                 ),
@@ -129,6 +146,10 @@ impl Value {
                 .field(*field)
                 .ok_or(PlaceError::Invalid)?
                 .visit_projection(rest, option, visit),
+            (PlaceStep::Payload(variant, field), value) => value
+                .payload(*variant, *field)
+                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
+                .visit_projection(rest, option, visit),
             (PlaceStep::Index(at), value @ (Self::List(_) | Self::Bytes(_))) => {
                 let len = value.selected_len(&[]).ok_or(PlaceError::Invalid)?;
                 checked_index(*at, len)?;
@@ -165,6 +186,10 @@ impl Value {
             (PlaceStep::Field(field), target) => target
                 .field_mut(*field)
                 .ok_or(PlaceError::Invalid)?
+                .take_place(rest),
+            (PlaceStep::Payload(variant, field), target) => target
+                .payload_mut(*variant, *field)
+                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
                 .take_place(rest),
             (PlaceStep::Index(at), Self::List(items)) => {
                 let index = checked_index(*at, items.len())?;
@@ -216,6 +241,10 @@ impl Value {
             (PlaceStep::Field(field), target) => target
                 .field_mut(*field)
                 .ok_or(PlaceError::Invalid)?
+                .write_place(rest, new),
+            (PlaceStep::Payload(variant, field), target) => target
+                .payload_mut(*variant, *field)
+                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
                 .write_place(rest, new),
             (PlaceStep::Index(at), Self::List(items)) => {
                 let index = checked_index(*at, items.len())?;

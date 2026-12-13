@@ -725,7 +725,7 @@ pub(super) fn hosted_place_is_native(op: Op, body: &Body, program: &Program) -> 
 
 fn selectors_are_local(parts: &[Proj], local: impl Fn(Reg) -> bool) -> bool {
     parts.iter().all(|part| match *part {
-        Proj::Field(_) => true,
+        Proj::Field(_) | Proj::Payload(..) => true,
         Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => local(reg),
     })
 }

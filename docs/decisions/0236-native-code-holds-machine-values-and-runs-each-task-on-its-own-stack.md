@@ -205,15 +205,48 @@ executable reads no image at start.** The contract is `crates/wizexec/src/compil
     Once executables come from this design, the tests that run the Wizzy compiler on the VM run its
     executable.
 
-**Amended 2026-12-12 (item 2, as built).** A struct or enum entry names its declaration and type
-arguments, and the image's world gives each declaration's field and payload types over its type
-parameters, so the table has no cycles, an instance cannot state fields its declaration lacks, and the
-verifier instantiates a builtin's `Option<T>` or `Result<T, E>` by its arguments; a function type has
-no parameter modes, as source function types have none. The type order is erasure's: a type is within
-Any, a closure within a function value of the same signature, and one constructor within another when
-each part is. A frame may say no path reaches it; the verifier checks every other instruction, so
-"unreachable" means one thing to it and to every consumer. The format version is 12, since version 11
-had already shipped component wrappers; it precedes the compiler-of-record freeze and needs no hop.
+**Amended 2026-12-12 (item 2, as built).** The image is a trust boundary and its typing is sound by
+construction: if the verifier accepts an image, every register at every reachable instruction holds a
+value of exactly the type the typing gives it, whoever wrote the image.
+
+- *Types.* `Int`, `Float`, fixed and raw domains, `Bool`, `Unit`, `String`, `Bytes`, `List`, `Map`,
+  `Set`, `Deque`, `Heap`, `Task`, `Chan`, `Tuple`, a struct or enum instance named by its declaration
+  and type arguments (the world gives each declaration's field and payload types over its
+  parameters), `Callable` and `Closure` of parameter types and a result, `Param(i)`, `Dict(interface,
+  arguments then Self)`, and `Never`, which no value has. There is no `Any`. A closure type is only
+  ever a register's own type, never part of another.
+- *Order.* `t <= u` when they are equal, `t` is `Never`, or `t` is the closure of `u`'s signature,
+  which every engine represents as `u`; nothing is covariant. Frames join by the same rule and make
+  anything else `Void`. An inout place's type equals its parameter's.
+- *Generic code is typed once* (Kennedy and Syme, "Design and Implementation of Generics for the .NET
+  CLR", PLDI 2001; Morrisett, Walker, Crary and Glew, "From System F to Typed Assembly Language",
+  1999): a body declares how many type parameters its types name (a closure's and default's are its
+  function's), and inside it `Param(i)` is abstract, equal only to itself. A call into it, a builtin
+  call and a constructor call are checked by instantiation: one first-order matcher binds the callee's
+  variables from the argument types and gives the result at that binding.
+- *Annotations instantiate and never downcast.* Where the operands leave a result's variable unbound
+  (`None`, empty collections, `Err(e)`'s success type, a generic function, builtin, constructor or
+  variant used as a value, a default argument, a call whose variable is only in its result, a
+  dictionary whose conformance generic no bound fixes), the image's annotation names the instance and
+  the verifier checks that it is one; anywhere else an annotation is refused. Each of these values is
+  built without reading anything of the variable's type, so by parametricity it is a value of every
+  instance.
+- *Every write is typed.* A path write, a tuple leaf, a store into a capture, a closure's captures
+  (a shared cell exactly, a copy within), a map key, an argument and a writeback; a cell register has
+  one declared type for the frame's life.
+- *What remains dynamic.* A dictionary is a typed value: `Dictionary(conformance, bounds...)` builds
+  `Dict(interface, the conformance's arguments)` from the conformance table, a bound call takes the
+  requirement's types at the dictionary's arguments, and each arm is checked once against its
+  conformance. An enum payload is projected as `Payload(variant, field)` and every engine checks the
+  value's variant there, since a value's variant is known only as it runs; that check is the one
+  thing an engine still checks. Native code emits it as one compare on the header's tag.
+- *Bounds.* Type nesting is at most 128, type parameter counts at most 256, instantiation and matching
+  visit each table entry once, so verification is linear in the image.
+
+The verifier proves this in one forward pass per body; in test and fuzz builds the VM checks every
+register an instruction writes against its type, as WebAssembly engines fuzz validators against
+interpreters. A frame may say no path reaches it; the verifier checks every other instruction. The
+format version is 12; it precedes the compiler-of-record freeze and needs no hop.
 
 ## Rejected
 

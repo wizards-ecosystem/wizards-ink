@@ -1,6 +1,6 @@
 use crate::ast::{self, ExprKind, StrPart};
 use crate::check::types::Ty;
-use wizir::code::{Mode as OperandMode, Numeric, Op, Reg};
+use wizir::code::{Mode as OperandMode, Numeric, Op, Proj, Reg};
 use wizir::expr::BinOp;
 use wizir::ids::{ExprId, Site};
 
@@ -195,7 +195,7 @@ impl Compiler<'_> {
         let mode = self.source_mode(lhs);
         self.after_temp(lhs, move |this, left| {
             let to_default = this.jump_unless_some(left, at);
-            this.emit_field(dst, left, mode, 0, at);
+            this.emit_field(dst, left, mode, Proj::Payload(0, 0), at);
             if mode == OperandMode::Move {
                 this.dispose_residue(left, vec![vec![0]], at);
             }

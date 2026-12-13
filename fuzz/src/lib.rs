@@ -43,15 +43,23 @@ pub fn image_seeds() -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             let source = std::fs::read_to_string(examples.join(format!("{name}.wzi")))
                 .expect("a v0.1 example");
-            let module = project::analyze_source("main", "main.wzi", source).expect("it parses");
-            let modules = project::with_prelude(vec![module]).expect("the prelude loads");
-            let checked = project::check_modules(&modules, 0).expect("it checks");
-            let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-            let program = wizc::vm::compile(&checked, &units).expect("it compiles");
-            let image = wizir::image::encode(&program).expect("it encodes");
+            let image = image_of(source).expect("a v0.1 example compiles");
             (format!("{name}.wzm"), image)
         })
         .collect()
+}
+
+/// The image this toolchain makes of a one-module program, if it checks and compiles.
+pub fn image_of(source: String) -> Option<Vec<u8>> {
+    let module = project::analyze_source("main", "main.wzi", source).ok()?;
+    let modules = project::with_prelude(vec![module]).ok()?;
+    let checked = project::check_modules(&modules, 0).ok()?;
+    if checked.has_errors() {
+        return None;
+    }
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = wizc::vm::compile(&checked, &units).ok()?;
+    wizir::image::encode(&program).ok()
 }
 
 pub fn input() -> Vec<u8> {
@@ -110,14 +118,24 @@ pub fn check_formatting(data: &[u8]) {
     assert_eq!(once, twice);
 }
 
-/// Decoding an image never panics or overreaches, and an image that decodes and verifies is the one encoding of its program.
+/// Decoding an image never panics or overreaches, an image that decodes and verifies is the one
+/// encoding of its program, and its run never panics: with the VM's type oracle on, never holds a
+/// register at another type than the verifier proved.
 pub fn check_image(data: &[u8]) {
-    if let Ok(program) = wizir::image::decode(data) {
-        let encoded = wizir::image::encode(&program).expect("a decoded program encodes");
-        assert_eq!(
-            encoded, data,
-            "an accepted image re-encodes to the same bytes"
-        );
+    const STEPS: u64 = 200_000;
+    let Ok(program) = wizir::image::decode(data) else {
+        return;
+    };
+    let encoded = wizir::image::encode(&program).expect("a decoded program encodes");
+    assert_eq!(
+        encoded, data,
+        "an accepted image re-encodes to the same bytes"
+    );
+    if program.main.is_some() {
+        let profile = wizexec::execution::ExecutionProfile::default();
+        let launch = wizexec::authority::Launch::unflagged_for(&program);
+        let mut driver = wizexec::runtime::SimulationDriver::with_profile(1, profile);
+        let _ = wizc::vm::run_compiled_main_within(&program, &launch, &mut driver, profile, STEPS);
     }
 }
 

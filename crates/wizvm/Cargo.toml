@@ -17,6 +17,8 @@ workspace = true
 
 [features]
 serde = ["dep:serde", "wizexec/serde"]
+# Checks every written register against its verified type: for test and fuzz builds.
+type-oracle = []
 
 [dependencies]
 wizexec.workspace = true
