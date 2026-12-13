@@ -555,8 +555,12 @@ fn record(w: inout Walk, f: Flow, b: Body, entry: List<Int>) -> Body {
         }
         loop {
             let row = b.ops[pc]
-            if step(&w, b, f.known[pc], pc, &state) {
+            let (result, narrows) = step(&w, b, f.known[pc], pc, &state)
+            if narrows {
                 out.narrow(pc, ShapeId(index: f.known[pc]))
+            }
+            if result > 0 && scalar(shape_at(w, result / 4)) {
+                out.set_class(pc, wirm.Ownership.Plain)
             }
             pc += 1
             if !w.falls[row] || pc >= count || f.points[pc] >= 0 {
@@ -567,9 +571,15 @@ fn record(w: inout Walk, f: Flow, b: Body, entry: List<Int>) -> Body {
     out
 }
 
-/// Applies instruction `pc` to `state`; answers whether the type the lowering knows it writes
-/// narrows what its operands give.
-fn step(w: inout Walk, b: Body, known: Int, pc: Int, state: inout List<Int>) -> Bool {
+/// Applies instruction `pc` to `state`; answers the type it writes, or -1, and whether the type
+/// the lowering knows it writes narrows what its operands give.
+fn step(
+    w: inout Walk,
+    b: Body,
+    known: Int,
+    pc: Int,
+    state: inout List<Int>,
+) -> (Int, Bool) {
     let row = b.ops[pc]
     let at = b.starts[pc]
     var result = derive(&w, b, at, row, state)
@@ -588,7 +598,16 @@ fn step(w: inout Walk, b: Body, known: Int, pc: Int, state: inout List<Int>) -> 
             write(w, b, at, touch, result, &state)
         }
     }
-    narrows
+    (result, narrows)
+}
+
+/// A scalar owns nothing, whether a narrowing or its operands gave the result its type.
+fn scalar(made: Shape) -> Bool {
+    match made {
+        IntShape | FloatShape | FixedShape(_) | RawShape(_) | BoolShape | UnitShape =>
+            true
+        _ => false
+    }
 }
 
 fn set(state: inout List<Int>, reg: Int, ty: Int) {
