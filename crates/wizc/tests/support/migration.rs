@@ -262,7 +262,8 @@ fn move_once(pieces: &[Piece], expected: Expected, rng: &mut Rng) -> Moved {
     };
     if count == 0 && moved != source {
         return outcome(format!(
-            "a program with nothing to move changed\n--- moved\n{moved}"
+            "a program with nothing to move changed: {}",
+            first_difference(&source, &moved)
         ));
     }
     let formatted = applied
@@ -295,6 +296,20 @@ fn move_once(pieces: &[Piece], expected: Expected, rng: &mut Rng) -> Moved {
         )),
         Err(why) => outcome(format!("the moved program does not settle: {why}")),
     }
+}
+
+fn first_difference(before: &str, after: &str) -> String {
+    let at = before
+        .lines()
+        .zip(after.lines())
+        .position(|(left, right)| left != right)
+        .unwrap_or_else(|| before.lines().count().min(after.lines().count()));
+    format!(
+        "line {}\n  before: {:?}\n  after:  {:?}",
+        at + 1,
+        before.lines().nth(at),
+        after.lines().nth(at)
+    )
 }
 
 fn assert_moves(cases: usize) {

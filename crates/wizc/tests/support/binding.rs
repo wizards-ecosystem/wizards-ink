@@ -95,7 +95,9 @@ fn generate(rng: &mut impl Choices) -> Generated {
         for clause in shuffled(rng, header) {
             source.push_str(&format!("    {clause}\n"));
         }
-        for function in 0..=rng.below(3) {
+        let last = rng.below(3);
+        let mut fallible = false;
+        for function in 0..=last {
             let callable = function == 0;
             let mut floats = 0;
             let mut params = Vec::new();
@@ -118,9 +120,14 @@ fn generate(rng: &mut impl Choices) -> Generated {
             }
             let returns: Vec<&(&str, &str, bool)> = RETURNS
                 .iter()
-                .filter(|(ty, _, plain)| (*plain || !callable) && (!ty.contains("{resource}") || !owned.is_empty()))
+                .filter(|(ty, _, plain)| {
+                    (*plain || !callable)
+                        && (!ty.contains("{resource}") || !owned.is_empty())
+                        && (function < last || fallible || ty.contains("BindError"))
+                })
                 .collect();
             let (ty, word, _) = returns[rng.below(returns.len())];
+            fallible |= ty.contains("BindError");
             let ty = ty.replace(
                 "{resource}",
                 owned.first().map_or("", String::as_str),
@@ -212,7 +219,15 @@ fn meaning(source: &str) -> Result<String, String> {
                 }
             }
         }
-        meaning.push_str(&dump::signatures(&modules).expect("the signatures resolve"));
+        let signatures = dump::signatures(&modules).expect("the signatures resolve");
+        for line in signatures.lines() {
+            let words: Vec<&str> = line
+                .split(' ')
+                .filter(|word| word.parse::<u32>().is_err())
+                .collect();
+            meaning.push_str(&words.join(" "));
+            meaning.push('\n');
+        }
         meaning
     }))
     .map_err(|_| "reading its meaning panicked".to_string())
