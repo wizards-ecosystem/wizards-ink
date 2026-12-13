@@ -1773,13 +1773,15 @@ fn every_executable_behaves_as_the_vm() {
     require_selection(ran + refused.len() + unlocked.len() + failures.len());
     refused.sort();
     println!(
-        "{ran} built twice and run as executables; {} refused by the object backend; {} open a library no lock          holds: {}",
+        "{ran} built twice and run as executables; {} refused by the object backend; {} open a library no lock holds",
         refused.len(),
         unlocked.len(),
-        unlocked.join(", "),
     );
     for refusal in &refused {
         println!("  refused {refusal}");
+    }
+    for case in &unlocked {
+        println!("  unlocked {case}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
