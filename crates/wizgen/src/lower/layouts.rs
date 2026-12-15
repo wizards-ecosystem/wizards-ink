@@ -125,12 +125,12 @@ impl Layouts {
             .cloned()
             .ok_or_else(|| format!("native layout names unknown type {}", ty.0))?;
         match shape {
-            Shape::Int => Ok(self.scalar(ty, Scalar::Int)),
-            Shape::Float => Ok(self.scalar(ty, Scalar::Float)),
-            Shape::Fixed(kind) => Ok(self.scalar(ty, Scalar::Fixed(kind))),
-            Shape::Raw(kind) => Ok(self.scalar(ty, Scalar::Raw(kind))),
-            Shape::Bool => Ok(self.scalar(ty, Scalar::Bool)),
-            Shape::Unit => Ok(self.scalar(ty, Scalar::Unit)),
+            Shape::Int => Ok(Self::scalar(ty, Scalar::Int)),
+            Shape::Float => Ok(Self::scalar(ty, Scalar::Float)),
+            Shape::Fixed(kind) => Ok(Self::scalar(ty, Scalar::Fixed(kind))),
+            Shape::Raw(kind) => Ok(Self::scalar(ty, Scalar::Raw(kind))),
+            Shape::Bool => Ok(Self::scalar(ty, Scalar::Bool)),
+            Shape::Unit => Ok(Self::scalar(ty, Scalar::Unit)),
             Shape::Str => Ok(Layout {
                 ty,
                 form: Form::Text,
@@ -144,9 +144,9 @@ impl Layouts {
             }),
             Shape::Bytes => {
                 let byte = self.types.intern(Shape::Fixed(IntKind::U8));
-                Ok(self.sequence(ty, byte))
+                Ok(Self::sequence(ty, byte))
             }
-            Shape::List(element) => Ok(self.sequence(ty, element)),
+            Shape::List(element) => Ok(Self::sequence(ty, element)),
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -246,7 +246,7 @@ impl Layouts {
         }
     }
 
-    fn scalar(&self, ty: TypeId, scalar: Scalar) -> Layout {
+    fn scalar(ty: TypeId, scalar: Scalar) -> Layout {
         let (value_size, value_align) = scalar_size(scalar);
         Layout {
             ty,
@@ -261,7 +261,7 @@ impl Layouts {
         }
     }
 
-    fn sequence(&self, ty: TypeId, element: TypeId) -> Layout {
+    fn sequence(ty: TypeId, element: TypeId) -> Layout {
         Layout {
             ty,
             form: Form::Sequence { element },
@@ -323,11 +323,9 @@ impl Layouts {
             .get(ty)
             .ok_or_else(|| format!("native layout names unknown type {}", ty.0))?;
         match shape {
-            Shape::Int => Ok((8, 8, false)),
-            Shape::Float => Ok((8, 8, false)),
+            Shape::Int | Shape::Float | Shape::Raw(FloatKind::F64) => Ok((8, 8, false)),
             Shape::Fixed(kind) => Ok(integer_size(*kind)),
             Shape::Raw(FloatKind::F32) => Ok((4, 4, false)),
-            Shape::Raw(FloatKind::F64) => Ok((8, 8, false)),
             Shape::Bool => Ok((1, 1, false)),
             Shape::Unit => Ok((0, 1, false)),
             Shape::Tuple(fields) if fields.is_empty() => {
@@ -363,13 +361,12 @@ impl Layouts {
 
 fn scalar_size(scalar: Scalar) -> (u32, u32) {
     match scalar {
-        Scalar::Int | Scalar::Float => (8, 8),
+        Scalar::Int | Scalar::Float | Scalar::Raw(FloatKind::F64) => (8, 8),
         Scalar::Fixed(kind) => {
             let (size, align, _) = integer_size(kind);
             (size, align)
         }
         Scalar::Raw(FloatKind::F32) => (4, 4),
-        Scalar::Raw(FloatKind::F64) => (8, 8),
         Scalar::Bool => (1, 1),
         Scalar::Unit => (0, 1),
     }
