@@ -358,17 +358,18 @@ fn operand(fields: &[Value], at: usize) -> Option<i64> {
     }
 }
 
-pub enum DigestArg<'a> {
-    Text(&'a str),
-    Bytes(&'a [u8]),
+#[derive(Debug)]
+pub enum DigestArg<'argument> {
+    Text(&'argument str),
+    Bytes(&'argument [u8]),
     Callable,
     Fixed(FixedInt),
     Raw(RawFloat),
-    Other(&'a dyn std::fmt::Debug),
+    Other(&'argument dyn std::fmt::Debug),
 }
 
 /// A stable name for the arguments a call was made with: the trace holds this, never the bytes.
-pub fn digest_args<'a>(args: impl IntoIterator<Item = DigestArg<'a>>) -> String {
+pub fn digest_args<'argument>(args: impl IntoIterator<Item = DigestArg<'argument>>) -> String {
     let mut text = String::new();
     for arg in args {
         match arg {
