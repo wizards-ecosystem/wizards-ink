@@ -2,11 +2,9 @@
 //! (Sun et al., ICSE 2018). Each tree level costs ddmin's O(n^2) test runs at worst, O(k log n) when k elements matter.
 
 use std::collections::HashSet;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use wizc::level::Level;
 use wizc::syntax::kind::NodeKind as N;
@@ -15,12 +13,13 @@ use wizc::syntax::parser::Parsed;
 use wizc::syntax::token::{Token, TokenKind as T};
 use wizc::syntax::tree::{NodeId, SyntaxTree};
 use wizexec::io::io_reason;
+use wizexec::runtime::host::{ExitStatus, HostIo, HostOp, Reply, SpawnSpec, Stdio};
 use wizir::span::Span;
 
 use super::console::{self, eoutln, outln};
+use super::transaction::scaffold::ClaimedPath;
 use super::{Format, edit, fail, plural};
 
-const POLL: Duration = Duration::from_millis(5);
 const LITERALS: [&str; 3] = ["0", "false", "\"\""];
 
 #[derive(clap::Args)]
@@ -79,7 +78,6 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
         Err(Stop::Ceiling) => Some("--max-runs allows no run".to_owned()),
     };
     if let Some(message) = refusal {
-        test.remove();
         return refuse(&message);
     }
     let mut search = Search {
@@ -88,7 +86,6 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
         test,
     };
     let stopped = search.fixed_point();
-    search.test.remove();
     let target = if args.in_place {
         args.file.clone()
     } else {
@@ -639,11 +636,10 @@ fn apply(text: &str, mut edits: Vec<Edit>) -> String {
 }
 
 struct Test {
-    program: OsString,
-    args: Vec<String>,
-    directory: PathBuf,
+    command: SpawnSpec,
+    directory: ClaimedPath,
     candidate: PathBuf,
-    timeout: Duration,
+    timeout: u64,
     ceiling: u32,
     runs: u32,
     timeouts: u32,
@@ -659,21 +655,41 @@ impl Test {
         let Some(name) = args.file.file_name() else {
             return Err(format!("{} names no file", args.file.display()));
         };
-        let program = Path::new(program);
-        let program = if program.components().count() > 1 && program.is_relative() {
-            std::path::absolute(program)
-                .map_err(|error| format!("{}: {}", program.display(), io_reason(&error)))?
-                .into_os_string()
-        } else {
-            program.as_os_str().to_owned()
+        let name = name.to_str().ok_or("the file name is not UTF-8")?;
+        let (cwd, directory) = scratch_directory()?;
+        let candidate = Path::new(&cwd).join(name);
+        let path = candidate.to_str().expect("both path components are UTF-8");
+        let mut argv = vec![program.clone()];
+        let mut inserted = false;
+        for arg in rest {
+            if arg == "{}" {
+                argv.push(path.to_owned());
+                inserted = true;
+            } else {
+                argv.push(arg.clone());
+            }
+        }
+        if !inserted {
+            argv.push(path.to_owned());
+        }
+        let command = SpawnSpec {
+            exe: program.clone(),
+            argv,
+            cwd,
+            env: std::env::vars_os()
+                .filter_map(|(key, value)| {
+                    Some((key.into_string().ok()?, value.into_string().ok()?))
+                })
+                .collect(),
+            stdin: Stdio::Null,
+            stdout: Stdio::Null,
+            stderr: Stdio::Null,
         };
-        let directory = scratch_directory()?;
         Ok(Self {
-            program,
-            args: rest.to_vec(),
-            candidate: directory.join(name),
+            command,
             directory,
-            timeout: Duration::from_secs(args.timeout),
+            candidate,
+            timeout: args.timeout,
             ceiling: args.max_runs,
             runs: 0,
             timeouts: 0,
@@ -690,22 +706,23 @@ impl Test {
         if self.runs == self.ceiling {
             return Err(Stop::Ceiling);
         }
+        self.directory
+            .verify_directory("reducer directory")
+            .map_err(|error| Stop::Failed(error.to_string()))?;
         self.runs += 1;
-        std::fs::write(&self.candidate, text).map_err(|error| {
-            Stop::Failed(format!(
-                "{}: {}",
-                self.candidate.display(),
-                io_reason(&error)
-            ))
-        })?;
-        self.last = self.run().map_err(|error| {
+        crate::transaction::publish(&self.candidate, text.as_bytes(), None)
+            .map_err(|failure| Stop::Failed(failure.message))?;
+        let mut host = HostIo::default();
+        let result = self.run(&mut host);
+        host.finish();
+        self.last = result.map_err(|error| {
             Stop::Failed(format!(
                 "the test {}: {}",
-                self.program.display(),
+                self.command.exe,
                 io_reason(&error)
             ))
         })?;
-        let interesting = self.last.is_some_and(|status| status.success());
+        let interesting = self.last == Some(ExitStatus::Exited(0));
         if self.last.is_none() {
             self.timeouts += 1;
         }
@@ -715,77 +732,69 @@ impl Test {
         Ok(interesting)
     }
 
-    fn run(&self) -> std::io::Result<Option<ExitStatus>> {
-        let mut command = Command::new(&self.program);
-        if self.args.iter().any(|arg| arg == "{}") {
-            for arg in &self.args {
-                if arg == "{}" {
-                    command.arg(&self.candidate);
-                } else {
-                    command.arg(arg);
+    fn run(&self, host: &mut HostIo) -> std::io::Result<Option<ExitStatus>> {
+        let child = host.spawn(&self.command)?.child;
+        host.submit(&HostOp::Wait { child });
+        let mut left = self.timeout;
+        while left > 0 {
+            let seconds = left.min(86_400);
+            host.submit(&HostOp::Sleep { ms: seconds * 1000 });
+            let completions = host.complete(true);
+            if completions.is_empty() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            for completion in completions {
+                match completion.result? {
+                    Reply::Exit(status) => return Ok(Some(status)),
+                    Reply::Done => {}
+                    _ => unreachable!("only a process wait and a timer were submitted"),
                 }
             }
-        } else {
-            command.args(&self.args).arg(&self.candidate);
+            left -= seconds;
         }
-        command
-            .current_dir(&self.directory)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn()?;
-        let deadline = Instant::now() + self.timeout;
-        let waited = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(Some(status)),
-                Ok(None) if Instant::now() >= deadline => break Ok(None),
-                Ok(None) => std::thread::sleep(POLL),
-                Err(error) => break Err(error),
-            }
-        };
-        end(&mut child);
-        waited
+        Ok(None)
     }
 
     fn verdict(&self) -> String {
         match self.last {
-            None => format!("it ran past the {}-second timeout", self.timeout.as_secs()),
-            Some(status) => format!("it must exit 0 on the original, and it {status}"),
+            None => format!("it ran past the {}-second timeout", self.timeout),
+            Some(ExitStatus::Exited(code)) => {
+                format!("it must exit 0 on the original, and it exit status: {code}")
+            }
+            Some(ExitStatus::Signaled(signal)) => {
+                format!("it must exit 0 on the original, and it received signal {signal}")
+            }
         }
     }
+}
 
-    fn remove(&self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.directory) {
+impl Drop for Test {
+    fn drop(&mut self) {
+        if let Err(error) = self
+            .directory
+            .verify_directory("reducer directory")
+            .and_then(|()| std::fs::remove_dir_all(&self.command.cwd))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
             let _ = eoutln!(
                 "warning: {} is left behind: {}",
-                self.directory.display(),
+                self.command.cwd,
                 io_reason(&error)
             );
         }
     }
 }
 
-// Whatever the test started in its process group goes with it; on other hosts only the test itself is killed.
-fn end(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(pid) = i32::try_from(child.id())
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn scratch_directory() -> Result<PathBuf, String> {
+fn scratch_directory() -> Result<(String, ClaimedPath), String> {
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).map_err(|_| "the system's random source failed".to_owned())?;
-    let directory =
-        std::env::temp_dir().join(format!("wzi-reduce-{:016x}", u64::from_le_bytes(random)));
-    std::fs::create_dir(&directory)
-        .map_err(|error| format!("{}: {}", directory.display(), io_reason(&error)))?;
-    Ok(directory)
+    let path = std::env::temp_dir().join(format!("wzi-reduce-{:016x}", u64::from_le_bytes(random)));
+    let directory = std::path::absolute(&path)
+        .map_err(|error| format!("{}: {}", path.display(), io_reason(&error)))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "the temporary directory name is not UTF-8")?;
+    let claimed = ClaimedPath::directory(Path::new(&directory))
+        .map_err(|error| format!("{directory}: {}", io_reason(&error)))?;
+    Ok((directory, claimed))
 }

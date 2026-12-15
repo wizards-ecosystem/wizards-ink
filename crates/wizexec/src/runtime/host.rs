@@ -375,37 +375,37 @@ impl HostIo {
         }
     }
 
+    pub fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
+        if self.closed_stdin && spec.stdout == Stdio::Inherit {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a session child must pipe or discard stdout",
+            ));
+        }
+        let malformed = spec.env.iter().any(|(name, value)| {
+            name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
+        });
+        if malformed {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an environment entry needs a name without `=` and no NUL",
+            ));
+        }
+        let mut placed = std::borrow::Cow::Borrowed(spec);
+        if self.closed_stdin && spec.stdin == Stdio::Inherit {
+            placed.to_mut().stdin = Stdio::Null;
+        }
+        if let Some(base) = &self.base
+            && std::path::Path::new(&spec.cwd).is_relative()
+        {
+            placed.to_mut().cwd = base.join(&spec.cwd).to_string_lossy().into_owned();
+        }
+        self.os.spawn(&placed, self.base.as_deref())
+    }
+
     pub fn process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
-            ProcRequest::Spawn(spec) => {
-                if self.closed_stdin && spec.stdout == Stdio::Inherit {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "a session child must pipe or discard stdout",
-                    ));
-                }
-                let malformed = spec.env.iter().any(|(name, value)| {
-                    name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
-                });
-                if malformed {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "an environment entry needs a name without `=` and no NUL",
-                    ));
-                }
-                let mut placed = spec.clone();
-                if self.closed_stdin && placed.stdin == Stdio::Inherit {
-                    placed.stdin = Stdio::Null;
-                }
-                if let Some(base) = &self.base
-                    && std::path::Path::new(&spec.cwd).is_relative()
-                {
-                    placed.cwd = base.join(&spec.cwd).to_string_lossy().into_owned();
-                }
-                self.os
-                    .spawn(&placed, self.base.as_deref())
-                    .map(ProcReply::Spawned)
-            }
+            ProcRequest::Spawn(spec) => self.spawn(spec).map(ProcReply::Spawned),
             ProcRequest::Close { handle } => {
                 self.os.close(*handle);
                 Ok(ProcReply::Done)

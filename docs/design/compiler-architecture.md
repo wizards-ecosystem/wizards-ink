@@ -1486,9 +1486,10 @@ strictly smaller candidates that the formatter can read back. It tries
 deletions one tree level at a time and replacements in source order.
 It can drop a local binding and keep its initializer as a statement when a
 call or spawn matters to the result. Exit status zero accepts a candidate.
-The command runs with host authority
-in its own working directory. A timeout cancels the wait and rejects the
-candidate. The run limit preserves the smallest accepted program so far.
+Both compilers run the command with host authority in a temporary working
+directory. They use the runtime's process driver to wait for the command or
+its timeout. The driver closes the Unix process group or Windows job when
+the trial ends. A timeout rejects the candidate. The run limit preserves the smallest accepted program so far.
 `reduce` and `merge` use the same file transaction as stage 0 to publish
 the result. An in-place edit checks the original contents again at commit.
 

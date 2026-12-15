@@ -10,7 +10,7 @@ pub struct File {
     pub contents: Vec<u8>,
 }
 
-struct ClaimedPath {
+pub(crate) struct ClaimedPath {
     path: PathBuf,
     identity: same_file::Handle,
 }
@@ -27,8 +27,8 @@ struct Scaffold {
     settled: bool,
 }
 
-impl Scaffold {
-    fn claim(root: &Path) -> std::io::Result<Self> {
+impl ClaimedPath {
+    pub(crate) fn directory(root: &Path) -> std::io::Result<Self> {
         std::fs::create_dir(root)?;
         let identity = match same_file::Handle::from_path(root) {
             Ok(identity) => identity,
@@ -38,10 +38,20 @@ impl Scaffold {
             }
         };
         Ok(Self {
-            root: Some(ClaimedPath {
-                path: root.to_path_buf(),
-                identity,
-            }),
+            path: root.to_path_buf(),
+            identity,
+        })
+    }
+
+    pub(crate) fn verify_directory(&self, kind: &str) -> std::io::Result<()> {
+        verify_claimed(self, kind, true)
+    }
+}
+
+impl Scaffold {
+    fn claim(root: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            root: Some(ClaimedPath::directory(root)?),
             directories: Vec::new(),
             files: Vec::new(),
             settled: false,
@@ -50,9 +60,7 @@ impl Scaffold {
 
     fn directory(&mut self, path: PathBuf) -> std::io::Result<()> {
         self.verify_all()?;
-        std::fs::create_dir(&path)?;
-        let identity = same_file::Handle::from_path(&path)?;
-        self.directories.push(ClaimedPath { path, identity });
+        self.directories.push(ClaimedPath::directory(&path)?);
         Ok(())
     }
 
@@ -99,13 +107,13 @@ impl Scaffold {
 
     fn verify_root(&self) -> std::io::Result<()> {
         let root = self.root.as_ref().expect("a live scaffold has a root");
-        verify_claimed(root, "project root", true)
+        root.verify_directory("project root")
     }
 
     fn verify_all(&self) -> std::io::Result<()> {
         self.verify_root()?;
         for directory in &self.directories {
-            verify_claimed(directory, "project directory", true)?;
+            directory.verify_directory("project directory")?;
         }
         for file in &self.files {
             verify_claimed(&file.claimed, "project file", false)?;
@@ -150,10 +158,7 @@ fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io
     if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
         return Err(raised(
             std::io::ErrorKind::AlreadyExists,
-            format!(
-                "{kind} {} changed kind while it was being scaffolded",
-                claimed.path.display()
-            ),
+            format!("{kind} {} changed kind", claimed.path.display()),
         ));
     }
     let current = same_file::Handle::from_path(&claimed.path)?;
@@ -162,10 +167,7 @@ fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io
     } else {
         Err(raised(
             std::io::ErrorKind::AlreadyExists,
-            format!(
-                "{kind} {} changed identity while it was being scaffolded",
-                claimed.path.display()
-            ),
+            format!("{kind} {} changed identity", claimed.path.display()),
         ))
     }
 }
@@ -177,7 +179,7 @@ fn verify_contents(file: &PendingFile) -> std::io::Result<()> {
         Err(raised(
             std::io::ErrorKind::InvalidData,
             format!(
-                "project file {} changed contents while it was being scaffolded",
+                "project file {} changed contents",
                 file.claimed.path.display()
             ),
         ))
