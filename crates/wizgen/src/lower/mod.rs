@@ -2,9 +2,11 @@ mod arithmetic;
 mod body;
 mod builtins;
 mod calls;
+mod constant;
 mod format;
 pub mod layouts;
 pub mod metadata;
+mod numeric;
 mod places;
 mod signatures;
 mod standalone;
@@ -38,6 +40,7 @@ use abi::Entry;
 pub struct Executable {
     entry: Entry,
     frame: usize,
+    constants: usize,
     metadata: Metadata,
     sites: Vec<(BodyId, u32)>,
     _code: JitCode,
@@ -66,6 +69,7 @@ impl Executable {
                 self.metadata.table(),
                 profile,
                 self.frame,
+                self.constants,
                 limit,
             )
         }
@@ -91,6 +95,7 @@ pub fn load(program: &Program, optimized: bool) -> Result<Executable, String> {
     Ok(Executable {
         entry,
         frame: code.frame,
+        constants: program.consts.len(),
         metadata,
         sites: code.sites,
         _code: module,

@@ -1,7 +1,7 @@
 use super::abi::{SiteId, Status, TrapKind, UNWINDING};
 use super::alloc::Refused;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
     Interrupted,
     Panic(String),
@@ -10,7 +10,7 @@ pub enum Cause {
     Memory(Refused),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
@@ -32,6 +32,20 @@ impl Unwind {
             suppressed: Vec::new(),
         });
         UNWINDING
+    }
+
+    pub(super) fn permanent(&self) -> Option<Failure> {
+        let top = self.0.last()?;
+        if !matches!(top.cause, Cause::Panic(_) | Cause::Trap(_)) {
+            return None;
+        }
+        let mut failure = top.clone();
+        failure.trace.truncate(1);
+        Some(failure)
+    }
+
+    pub(super) fn replay(&mut self, failure: &Failure) {
+        self.0.push(failure.clone());
     }
 
     pub(super) fn trace(&mut self, site: SiteId) {

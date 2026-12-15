@@ -28,7 +28,16 @@ pub unsafe extern "C" fn wizbin_compiled_main(
     .validate()
     .expect("a build validated the launch profile");
     // SAFETY: All code and data came from the same verified program.
-    let result = unsafe { start::run(launch.entry, table, profile, launch.frame, u64::MAX) };
+    let result = unsafe {
+        start::run(
+            launch.entry,
+            table,
+            profile,
+            launch.frame,
+            launch.constants,
+            u64::MAX,
+        )
+    };
     match result {
         Ok(()) => 0,
         Err(failure) => {

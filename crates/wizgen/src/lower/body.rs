@@ -211,6 +211,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let value = self.b.ins().f64const(Ieee64::with_bits(value.to_bits()));
                 self.write(dst, &[value])
             }
+            Op::ConstRef(dst, id) => self.constant(dst, id),
+            Op::Numeric(dst, left, right, op) => self.numeric(dst, left, Some(right), op),
+            Op::NumericUnary(dst, left, op) => self.numeric(dst, left, None, op),
             Op::Number(dst, index) => {
                 let number = self.compiler.program.numbers[index as usize];
                 self.number(dst, number)
@@ -329,6 +332,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let Form::Scalar(scalar) = form else {
             return Err(format!("unsupported native operands {form:?}"));
         };
+        if let Scalar::Fixed(kind) = scalar
+            && kind.bits() == 128
+        {
+            return self.wide_compare(
+                op,
+                dst,
+                a,
+                b.ok_or("missing integer operand")?,
+                kind.is_signed(),
+            );
+        }
         let (left, right) = if scalar == Scalar::Unit {
             let unit = self.b.ins().iconst(types::I8, 0);
             (unit, Some(unit))

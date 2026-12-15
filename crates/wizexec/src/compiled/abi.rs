@@ -70,6 +70,7 @@ pub struct Context {
     pub floor: usize,
     /// The runtime's task, opaque to compiled code.
     pub task: *mut (),
+    pub constants: *mut Constant,
 }
 
 impl Context {
@@ -81,6 +82,7 @@ impl Context {
             fuel: 0,
             floor: usize::MAX,
             task: std::ptr::null_mut(),
+            constants: std::ptr::null_mut(),
         }
     }
 }
@@ -118,8 +120,6 @@ const _: () = assert!(size_of::<Header>() == 16);
 const _: () = assert!(size_of::<Sequence>() == 24);
 const _: () = assert!(BUFFER_ELEMENTS % 16 == 0 && TEXT_BYTES % 8 == 0);
 
-/// A new object of `bytes` bytes, header included, with count one; null when the memory budget refuses it,
-/// with the failure set.
 pub type Entry = unsafe extern "C" fn(*mut Context) -> Status;
 
 #[repr(C)]
@@ -127,16 +127,34 @@ pub type Entry = unsafe extern "C" fn(*mut Context) -> Status;
 pub struct Launch {
     pub entry: Entry,
     pub frame: usize,
+    pub constants: usize,
     pub name_bytes: usize,
     pub site_count: usize,
     pub depth_limit: u32,
 }
 
+#[repr(C)]
+#[derive(Default, Debug)]
+pub struct Constant {
+    pub state: u32,
+    pub owner: *mut Header,
+    pub words: [std::mem::MaybeUninit<u64>; 3],
+    pub(super) failure: Option<Box<super::failure::Failure>>,
+}
+
+pub const READY: u32 = 1;
+pub const RAISED: u32 = 2;
+pub const CONTEXT_CONSTANTS: i32 = offset_of!(Context, constants) as i32;
+pub const CONSTANT_STATE: i32 = offset_of!(Constant, state) as i32;
+pub const CONSTANT_OWNER: i32 = offset_of!(Constant, owner) as i32;
+pub const CONSTANT_WORDS: i32 = offset_of!(Constant, words) as i32;
+
+/// A new object including its header, or null with the failure pending.
 pub type Alloc = unsafe extern "C" fn(*mut Context, LayoutId, u64) -> *mut Header;
 /// The object whose count reached zero: its children released by its layout and its memory reused.
 pub type Free = unsafe extern "C" fn(*mut Context, *mut Header);
-/// A copy of a shared object for writing, its children retained, replacing one count of the original.
 pub type Close = unsafe extern "C" fn(*mut Context, *mut Header) -> Status;
+/// A copy of a shared object for writing, its children retained, replacing one count of the original.
 pub type Separate = unsafe extern "C" fn(*mut Context, *mut Header) -> *mut Header;
 /// Room for `additional` elements after the window of a sequence its caller owns, the buffer made unique.
 pub type Reserve = unsafe extern "C" fn(*mut Context, *mut Sequence, LayoutId, u64) -> Status;

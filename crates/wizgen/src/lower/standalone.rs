@@ -31,6 +31,7 @@ pub fn object(
     description.write_function_addr(offset_of!(Launch, entry) as u32, entry);
     for (at, value) in [
         (offset_of!(Launch, frame), code.frame),
+        (offset_of!(Launch, constants), program.consts.len()),
         (offset_of!(Launch, site_count), code.sites.len()),
         (offset_of!(Launch, name_bytes), names.len()),
     ] {

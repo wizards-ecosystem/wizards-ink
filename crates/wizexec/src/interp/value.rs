@@ -993,74 +993,89 @@ pub fn checked_float(value: f64) -> Result<f64, ()> {
 /// `Err` is the panic message.
 pub fn numeric_binary(op: NumOp, a: &Value, b: &Value) -> Result<Value, String> {
     if let (Value::Raw(a), Value::Raw(b)) = (a, b) {
-        let op = match op {
-            NumOp::Add => FloatOp::Add,
-            NumOp::Sub => FloatOp::Sub,
-            NumOp::Mul => FloatOp::Mul,
-            NumOp::Div => FloatOp::Div,
-            NumOp::Rem => FloatOp::Rem,
-            _ => unreachable!("only arithmetic reaches a raw float"),
-        };
-        return Ok(Value::Raw(a.binary(op, *b)));
+        return Ok(Value::Raw(raw_binary(op, *a, *b)));
     }
     let left = a
         .as_integer()
         .expect("an integer operand survived checking");
-    let kind = left.kind();
-    let answer = match op {
-        NumOp::Shl | NumOp::Shr => {
-            let Value::Int(count) = b else {
-                unreachable!("a shift count is an Int")
-            };
-            let shifted = if op == NumOp::Shl {
-                left.shift_left(*count)
-            } else {
-                left.shift_right(*count)
-            };
-            shifted.ok_or_else(|| shift_message(kind, *count))?
-        }
-        _ => {
-            let right = b
-                .as_integer()
-                .expect("an integer operand survived checking");
-            let overflow = || overflow_message(kind, &format!("`{}`", op.spelling()));
-            match op {
-                NumOp::Add => left.checked_add(right).ok_or_else(overflow)?,
-                NumOp::Sub => left.checked_sub(right).ok_or_else(overflow)?,
-                NumOp::Mul => left.checked_mul(right).ok_or_else(overflow)?,
-                NumOp::Div => left.divide(right).map_err(|fault| match fault {
-                    IntFault::DivideByZero => "division by zero".to_string(),
-                    IntFault::Overflow => overflow(),
-                })?,
-                NumOp::Rem => left
-                    .remainder(right)
-                    .map_err(|_| "modulo by zero".to_string())?,
-                NumOp::BitAnd => left.bit_and(right),
-                NumOp::BitOr => left.bit_or(right),
-                NumOp::BitXor => left.bit_xor(right),
-                _ => unreachable!("a binary operator"),
-            }
-        }
+    let right = if matches!(op, NumOp::Shl | NumOp::Shr) {
+        let Value::Int(count) = b else {
+            unreachable!("a shift count is an Int")
+        };
+        FixedInt::from_i64(*count)
+    } else {
+        b.as_integer()
+            .expect("an integer operand survived checking")
     };
-    Ok(Value::integer(answer))
+    fixed_binary(op, left, right).map(Value::integer)
 }
 
 /// `-` on a fixed-width or raw value, and `~` on any integer.
 pub fn numeric_unary(op: NumOp, value: &Value) -> Result<Value, String> {
     if let Value::Raw(value) = value {
-        debug_assert_eq!(op, NumOp::Neg);
-        return Ok(Value::Raw(value.negated()));
+        return Ok(Value::Raw(raw_unary(op, *value)));
     }
     let value = value
         .as_integer()
         .expect("an integer operand survived checking");
-    Ok(Value::integer(match op {
+    fixed_unary(op, value).map(Value::integer)
+}
+
+pub(crate) fn fixed_binary(op: NumOp, left: FixedInt, right: FixedInt) -> Result<FixedInt, String> {
+    let kind = left.kind();
+    let overflow = || overflow_message(kind, &format!("`{}`", op.spelling()));
+    match op {
+        NumOp::Shl | NumOp::Shr => {
+            let count = right.as_i64();
+            let shifted = if op == NumOp::Shl {
+                left.shift_left(count)
+            } else {
+                left.shift_right(count)
+            };
+            shifted.ok_or_else(|| shift_message(kind, count))
+        }
+        NumOp::Add => left.checked_add(right).ok_or_else(overflow),
+        NumOp::Sub => left.checked_sub(right).ok_or_else(overflow),
+        NumOp::Mul => left.checked_mul(right).ok_or_else(overflow),
+        NumOp::Div => left.divide(right).map_err(|fault| match fault {
+            IntFault::DivideByZero => "division by zero".to_string(),
+            IntFault::Overflow => overflow(),
+        }),
+        NumOp::Rem => left
+            .remainder(right)
+            .map_err(|_| "modulo by zero".to_string()),
+        NumOp::BitAnd => Ok(left.bit_and(right)),
+        NumOp::BitOr => Ok(left.bit_or(right)),
+        NumOp::BitXor => Ok(left.bit_xor(right)),
+        _ => unreachable!("a binary operator"),
+    }
+}
+
+pub(crate) fn fixed_unary(op: NumOp, value: FixedInt) -> Result<FixedInt, String> {
+    Ok(match op {
         NumOp::Neg => value
             .checked_neg()
             .ok_or_else(|| overflow_message(value.kind(), "negation"))?,
         NumOp::BitNot => value.bit_not(),
         _ => unreachable!("a unary operator"),
-    }))
+    })
+}
+
+pub(crate) fn raw_binary(op: NumOp, left: RawFloat, right: RawFloat) -> RawFloat {
+    let op = match op {
+        NumOp::Add => FloatOp::Add,
+        NumOp::Sub => FloatOp::Sub,
+        NumOp::Mul => FloatOp::Mul,
+        NumOp::Div => FloatOp::Div,
+        NumOp::Rem => FloatOp::Rem,
+        _ => unreachable!("only arithmetic reaches a raw float"),
+    };
+    left.binary(op, right)
+}
+
+pub(crate) fn raw_unary(op: NumOp, value: RawFloat) -> RawFloat {
+    debug_assert_eq!(op, NumOp::Neg);
+    value.negated()
 }
 
 /// A machine's literal load. The slot keeps the first load's rooted handle, so a later load

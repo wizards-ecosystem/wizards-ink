@@ -95,7 +95,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(())
     }
 
-    fn word(&mut self, value: Value) -> Value {
+    pub(super) fn word(&mut self, value: Value) -> Value {
         let bits = match self.b.func.dfg.value_type(value) {
             types::F32 => self.b.ins().bitcast(types::I32, MemFlagsData::new(), value),
             types::F64 => return self.b.ins().bitcast(types::I64, MemFlagsData::new(), value),

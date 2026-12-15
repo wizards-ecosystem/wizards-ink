@@ -32,13 +32,33 @@ pub unsafe fn run(
     table: super::layouts::Table<'_>,
     profile: ExecutionProfile,
     frame: usize,
+    constants: usize,
     limit: u64,
 ) -> Result<(), Failure> {
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(constants)
+        .map_err(|_| super::fiber::exhausted())?;
+    slots.resize_with(constants, abi::Constant::default);
     let memory = RefCell::new(Objects::new(table, limit));
     let status = super::fiber::run(profile, frame, |floor| {
         enter(&memory, profile, floor, |context| {
-            // SAFETY: Entry is the verified function for this module and this stack.
-            unsafe { entry(context) }
+            context.constants = slots.as_mut_ptr();
+            // SAFETY: The entry owns this stack and has a slot for each of its constants.
+            let status = unsafe { entry(context) };
+            for slot in slots {
+                if let Some(object) = NonNull::new(slot.owner) {
+                    // SAFETY: Each initialized slot holds one count until this run ends.
+                    unsafe {
+                        let count = &object.as_ref().count;
+                        count.set(count.get() - 1);
+                        if count.get() == 0 {
+                            wizzy_free(context, object.as_ptr());
+                        }
+                    }
+                }
+            }
+            status
         })
     });
     let stats = memory.borrow().stats();
@@ -72,6 +92,45 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     // SAFETY: enter keeps the task at this address until the last return. Runtime entries
     // borrow it only while compiled code is stopped and release it before invoking guest code.
     unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
+}
+
+pub(super) unsafe fn numeric_failure(
+    context: *mut Context,
+    site: SiteId,
+    message: String,
+) -> Status {
+    // SAFETY: A numeric entry is called on the running task.
+    unsafe {
+        active(context, |task| {
+            task.unwind.raise(Cause::Panic(message), Some(site))
+        })
+    }
+}
+
+/// # Safety
+/// The current constant's body failed. Its slot is live and uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_remember(context: *mut Context, slot: *mut abi::Constant) {
+    // SAFETY: The caller owns the slot until publication and a failure is pending.
+    unsafe {
+        if let Some(failure) = active(context, |task| task.unwind.permanent()) {
+            (*slot).failure = Some(Box::new(failure));
+            (*slot).state = abi::RAISED;
+        }
+    }
+}
+
+/// # Safety
+/// The slot holds the failure of this constant in the active run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::Constant) {
+    // SAFETY: The state was checked by the generated constant reference.
+    unsafe {
+        active(context, |task| {
+            task.unwind
+                .replay((*slot).failure.as_deref().expect("a remembered failure"))
+        });
+    }
 }
 
 pub(super) unsafe fn exhausted(context: *mut Context) -> *mut Header {

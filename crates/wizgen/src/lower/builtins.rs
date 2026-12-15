@@ -6,10 +6,11 @@ use cranelift::prelude::{
     types::{F64, I32, I64},
 };
 use wizexec::compiled::{
+    numeric::wizzy_numeric,
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
-        wizzy_free, wizzy_panic, wizzy_retire, wizzy_separate, wizzy_suppress, wizzy_trace,
-        wizzy_trap,
+        wizzy_free, wizzy_panic, wizzy_remember, wizzy_replay, wizzy_retire, wizzy_separate,
+        wizzy_suppress, wizzy_trace, wizzy_trap,
     },
     text::{wizzy_render, wizzy_text_compare},
 };
@@ -51,6 +52,9 @@ runtime! {
     depth: wizzy_depth_exceeded(I64, I32) -> I32;
     checkpoint: wizzy_checkpoint(I64, I32) -> I32;
     trace: wizzy_trace(I64, I32);
+    numeric: wizzy_numeric(I64, I32, I64, I64, I64, I64, I64, I32) -> I32;
+    remember: wizzy_remember(I64, I64);
+    replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     separate: wizzy_separate(I64, I64) -> I64;

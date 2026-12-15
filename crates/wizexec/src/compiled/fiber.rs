@@ -35,7 +35,7 @@ pub(super) fn run(
     })
 }
 
-fn exhausted() -> Failure {
+pub(super) fn exhausted() -> Failure {
     Failure {
         cause: Cause::Memory(Refused::Exhausted),
         trace: Vec::new(),
