@@ -32,20 +32,82 @@ import tool_locations.Position
 import tool_locations.Units
 import tool_paths
 
+pub struct ProgramKey {
+    serial: Int
+}
+
 pub struct Program {
     target: Target
     snapshot: Snapshot
+    by_path: Map<String, Int>
 }
 
 pub struct Service {
     input: Input
-    programs: List<Program>
+    programs: Map<ProgramKey, Program>
+    by_file: Map<String, List<ProgramKey>>
+    next_serial: Int
+    current: ProgramKey?
     buffers: Map<String, String>
     explanations: Map<String, String>?
 }
 
 pub fn new(input: Input) -> Service {
-    Service(input, programs: [], buffers: Map<String, String>(), explanations: None)
+    Service(
+        input,
+        programs: Map<ProgramKey, Program>(),
+        by_file: Map<String, List<ProgramKey>>(),
+        next_serial: 0,
+        current: None,
+        buffers: Map<String, String>(),
+        explanations: None,
+    )
+}
+
+fn indexed(target: Target, snapshot: Snapshot) -> Program uses env {
+    var by_path = Map<String, Int>()
+    for index in 0..snapshot.count {
+        let path = tool_paths.absolute(snapshot.modules[index].path)
+        if !by_path.contains_key(path) {
+            by_path[path] = index
+        }
+    }
+    Program(target, snapshot, by_path)
+}
+
+fn insert(service: inout Service, program: Program) -> ProgramKey {
+    let key = ProgramKey(serial: service.next_serial)
+    service.next_serial += 1
+    service.programs[key] = program
+    key
+}
+
+fn publish(service: inout Service, candidate: Service) -> Result<(), String> {
+    try admit(candidate.programs, candidate.buffers)
+    var by_file = Map<String, List<ProgramKey>>()
+    for (key, program) in candidate.programs {
+        for (path, _) in program.by_path {
+            var keys = by_file.remove(path) ?? []
+            keys.push(key)
+            by_file[path] = keys
+        }
+    }
+    service = Service(..candidate, by_file)
+    Ok(())
+}
+
+fn selected(service: Service, path: String) -> ProgramKey? {
+    let keys = service.by_file[path] ?? return None
+    if let Some(key) = service.current {
+        if keys.contains(key) {
+            return Some(key)
+        }
+    }
+    keys.last()
+}
+
+fn program_at(service: Service, key: ProgramKey) -> Program {
+    service.programs[key] ?? panic("a file names an unpublished program")
 }
 
 pub fn call(
@@ -107,7 +169,7 @@ pub fn call(
                 return Err("no program is open: call `open` first")
             }
             var holes = List<json.Value>()
-            for program in service.programs {
+            for (_, program) in service.programs {
                 holes.extend(query_holes.all(program.snapshot))
             }
             Ok(json.Value.Array(holes))
@@ -117,7 +179,7 @@ pub fn call(
                 return Err("no program is open: call `open` first")
             }
             var rows = List<query_authority.EffectRow>()
-            for program in service.programs {
+            for (_, program) in service.programs {
                 rows.extend(query_authority.effects(program.snapshot))
             }
             Ok(query_authority.effects_json(rows))
@@ -211,7 +273,7 @@ pub fn call(
                 return Err("no program is open: call `open` first")
             }
             var rows = List<diagnostics.Located>()
-            for program in service.programs {
+            for (_, program) in service.programs {
                 rows.extend(try tool_sarif.checked_rows(program.snapshot))
             }
             let found = if rows.len() > 0 {
@@ -428,25 +490,21 @@ pub fn rename(
 ) -> Result<(Snapshot, query_rename.Change), String>
     uses env, fs.read
 {
-    let _ = try file_of(service, file)
-    let path = tool_paths.lexical(file)
-    for program in service.programs {
-        if let Target.Project(root) = program.target {
-            let index = module_index(program.snapshot, path) ?? continue
-            let snapshot = program.snapshot
-            let cursor = try cursor_of(snapshot, index, file, at, units)
-            let change = try query_rename.at(
-                caps,
-                service.input,
-                root,
-                snapshot,
-                service.buffers,
-                cursor,
-                name,
-                &request,
-            )
-            return Ok((snapshot, change))
-        }
+    let (program, index) = try program_of(service, file)
+    if let Target.Project(root) = program.target {
+        let snapshot = program.snapshot
+        let cursor = try cursor_of(snapshot, index, file, at, units)
+        let change = try query_rename.at(
+            caps,
+            service.input,
+            root,
+            snapshot,
+            service.buffers,
+            cursor,
+            name,
+            &request,
+        )
+        return Ok((snapshot, change))
     }
     Err(
         "incomplete-project: semantic rename needs the complete project, including files that may contain reverse uses",
@@ -481,19 +539,23 @@ fn cursor_of(
     Ok(Cursor(index, offset))
 }
 
-pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String>
-    uses env
-{
+fn program_of(service: Service, file: String) -> Result<(Program, Int), String> uses env {
     if service.programs.len() == 0 {
         return Err("no program is open: call `open` first")
     }
-    let file = tool_paths.lexical(file)
-    for program in service.programs {
-        if let Some(index) = module_index(program.snapshot, file) {
-            return Ok((program.snapshot, index))
-        }
-    }
-    Err("`{file}` is not open")
+    let path = tool_paths.absolute(file)
+    let key =
+        selected(service, path) ?? return Err("`{tool_paths.lexical(file)}` is not open")
+    let program = program_at(service, key)
+    let index = program.by_path[path] ?? panic("a file is missing from its program")
+    Ok((program, index))
+}
+
+pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String>
+    uses env
+{
+    let (program, index) = try program_of(service, file)
+    Ok((program.snapshot, index))
 }
 
 fn transition_coordinate(params: json.Value, name: String) -> Result<Int, String> {
@@ -518,17 +580,12 @@ pub fn transition(
 ) -> Result<query_transition.Comparison, String>
     uses env, fs.read
 {
-    let path = tool_paths.lexical(file)
-    var selected: (Snapshot, Int)? = None
-    for program in service.programs {
-        if let Some(index) = module_index(program.snapshot, path) {
-            if selected.is_some() {
-                return Err("`{file}` belongs to more than one published program")
-            }
-            selected = Some((program.snapshot, index))
-        }
+    let path = tool_paths.absolute(file)
+    let keys = service.by_file[path] ?? return Err("`{file}` is not open")
+    if keys.len() > 1 {
+        return Err("`{file}` belongs to more than one published program")
     }
-    let (snapshot, index) = selected ?? return Err("`{file}` is not open")
+    let (snapshot, index) = try file_of(service, file)
     query_transition.compare(
         caps,
         service.input,
@@ -568,14 +625,16 @@ pub fn open(
 ) -> Result<Snapshot, String>
     uses env, fs.read
 {
-    for program in service.programs {
-        if same(program.target, target) {
-            return Ok(program.snapshot)
+    if let Target.File(file) = target {
+        if let Some(key) = selected(service, tool_paths.absolute(file)) {
+            service.current = Some(key)
+            return Ok(program_at(service, key).snapshot)
         }
-        if let Target.File(file) = target {
-            if module_index(program.snapshot, file).is_some() {
-                return Ok(program.snapshot)
-            }
+    }
+    for (key, program) in service.programs {
+        if same(program.target, target) {
+            service.current = Some(key)
+            return Ok(program.snapshot)
         }
     }
     let snapshot = try query_inputs.opened_for(
@@ -585,24 +644,20 @@ pub fn open(
         service.buffers,
         &request,
     )
-    var programs = match target {
-        Target.Project(_) => {
-            var kept = List<Program>()
-            for program in service.programs {
-                if let Target.File(file) = program.target {
-                    if module_index(snapshot, file).is_some() {
-                        continue
-                    }
+    let opened = indexed(target, snapshot)
+    var next = service
+    if let Target.Project(_) = target {
+        for (key, program) in service.programs {
+            if let Target.File(file) = program.target {
+                if opened.by_path.contains_key(tool_paths.absolute(file)) {
+                    let _ = next.programs.remove(key)
                 }
-                kept.push(program)
             }
-            kept
         }
-        _ => service.programs
     }
-    programs.push(Program(target, snapshot))
-    try admit(programs, service.buffers)
-    service.programs = programs
+    let key = insert(&next, opened)
+    next.current = Some(key)
+    try publish(&service, next)
     Ok(snapshot)
 }
 
@@ -625,21 +680,29 @@ pub fn change(
     } else {
         let _ = next.buffers.remove(key)
     }
-    var programs = List<Program>()
     var anchored = false
-    var covering: Snapshot? = None
-    for program in next.programs {
-        let touches =
-            module_index(program.snapshot, file).is_some()
-                || includes_directory(program.target, file)
-        if !touches {
-            programs.push(program)
+    var covering: Program? = None
+    var retained: ProgramKey? = None
+    var affected: ProgramKey? = None
+    for (id, program) in service.programs {
+        let entry = anchoring(program.target, file)
+        if source.is_none() && entry {
+            let _ = next.programs.remove(id)
             continue
         }
-        if source.is_none() && anchoring(program.target, file) {
+        retained = Some(id)
+        let index = program.by_path[key]
+        if index.is_none() && !includes_directory(program.target, file) {
             continue
         }
-        let kept = match (source, module_index(program.snapshot, file)) {
+        if affected.is_none() || affected != service.current {
+            affected = Some(id)
+        }
+        if let Target.Project(_) = program.target {
+            anchored = true
+        }
+        anchored = anchored || entry
+        let kept = match (source, index) {
             (Some(text), Some(at)) =>
                 try query_inputs.revised(program.snapshot, at, text, &request)
             _ => None
@@ -653,27 +716,22 @@ pub fn change(
                     next.buffers,
                     &request,
                 )
-        let advanced = revisions(program.snapshot, snapshot)
-        let next_snapshot = Snapshot(..snapshot, revisions: advanced)
-        if module_index(snapshot, file).is_some() {
-            if covering.is_none() {
-                covering = Some(next_snapshot)
-            }
-            let project = match program.target {
-                Target.Project(_) => true
-                _ => false
-            }
-            anchored = anchored || project || anchoring(program.target, file)
+        let advanced = revisions(program, snapshot)
+        let updated = indexed(program.target, Snapshot(..snapshot, revisions: advanced))
+        next.programs[id] = updated
+        if add && updated.by_path.contains_key(key)
+            && (covering.is_none() || Some(id) == service.current) {
+            covering = Some(updated)
         }
-        programs.push(Program(target: program.target, snapshot: next_snapshot))
     }
-    if add && !anchored && source.is_some() {
+    if source.is_none() {
+        next.current = retained
+    } else if add && !anchored {
         let target = if tool_paths.virtual(file) {
             Target.Virtual(file)
         } else {
             Target.File(file)
         }
-        // An importing loose program does not own the lifetime of this editor tab.
         let snapshot = try query_inputs.opened_for(
             caps,
             next.input,
@@ -684,18 +742,19 @@ pub fn change(
         let stamps =
             covering.map(fn(previous) { revisions(previous, snapshot) })
                 ?? snapshot.revisions
-        programs.push(Program(target, snapshot: Snapshot(..snapshot, revisions: stamps)))
+        let anchor = indexed(target, Snapshot(..snapshot, revisions: stamps))
+        let id = insert(&next, anchor)
+        next.current = Some(affected ?? id)
+    } else {
+        next.current = Some(affected ?? return Err("`{file}` is not open"))
     }
-    next.programs = programs
-    try admit(next.programs, next.buffers)
-    service = next
-    Ok(())
+    publish(&service, next)
 }
 
 pub fn workspace_diagnostics(service: Service) -> List<diagnostics.Located> uses env {
     var seen = Set<(String, (Int, Int), (Int, Int), Diagnostic)>()
     var found = List<diagnostics.Located>()
-    for program in service.programs {
+    for (_, program) in service.programs {
         let snapshot = program.snapshot
         for row in diagnostics.located(
             snapshot.units,
@@ -715,13 +774,15 @@ pub fn workspace_diagnostics(service: Service) -> List<diagnostics.Located> uses
     found
 }
 
-fn revisions(previous: Snapshot, candidate: Snapshot) -> List<Int> uses env {
+fn revisions(previous: Program, candidate: Snapshot) -> List<Int> uses env {
     var next = List<Int>()
     for index in 0..candidate.count {
         let module = candidate.modules[index]
-        let revision = if let Some(before) = module_index(previous, module.path) {
-            let same_text = previous.modules[before].outlined.text == module.outlined.text
-            previous.revisions[before] + if same_text { 0 } else { 1 }
+        let revision = if let Some(before) =
+            previous.by_path[tool_paths.absolute(module.path)] {
+            let same_text =
+                previous.snapshot.modules[before].outlined.text == module.outlined.text
+            previous.snapshot.revisions[before] + if same_text { 0 } else { 1 }
         } else {
             0
         }
@@ -758,10 +819,13 @@ fn includes_directory(target: Target, file: String) -> Bool uses env {
     }
 }
 
-fn admit(programs: List<Program>, buffers: Map<String, String>) -> Result<(), String> {
+fn admit(
+    programs: Map<ProgramKey, Program>,
+    buffers: Map<String, String>,
+) -> Result<(), String> {
     var modules = 0
     var text = 0
-    for program in programs {
+    for (_, program) in programs {
         let target = match program.target {
             Target.File(path) | Target.Project(path) | Target.Virtual(path) => path
         }

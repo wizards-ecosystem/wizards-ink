@@ -1241,7 +1241,7 @@ fn publish(server: inout Server) uses env {
     }
     var current = Map<String, String>()
     var fresh = List<(String, Int?, List<json.Value>)>()
-    for program in server.service.programs {
+    for (_, program) in server.service.programs {
         let snapshot = program.snapshot
         for index in 0..snapshot.count {
             let source = snapshot.units[index]

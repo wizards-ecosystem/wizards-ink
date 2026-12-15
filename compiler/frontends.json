@@ -137,6 +137,9 @@
     "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
     "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
     "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "shared/src/left.wzi": "import terms\n\npub fn left() -> Int { terms.value() }\n",
+    "shared/src/right.wzi": "import terms\n\npub fn right() -> Int { terms.value() }\n",
+    "shared/src/terms.wzi": "pub fn value() -> Int { 42 }\n",
     "candidate.wzi": "fn main() {\n    let _ = 1 +",
     "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
     "outside.wzi": "fn main() {}\n"
@@ -732,6 +735,14 @@
     {"send": {"method": "expectedType", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-type"}},
     {"send": {"method": "fits", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-fits"}},
     {"send": {"method": "diagnostics", "id": "recovered-diagnostics"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/left.wzi"}, "id": "left"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/right.wzi"}, "id": "right"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-right"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/left.wzi"}, "id": "select-left"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-left"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/shared/src/terms.wzi", "source": "pub fn value() -> Int { 1 }\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "ambiguous"}},
+    {"send": {"method": "open", "params": {"root": "{dir}/shared"}, "id": "promote"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-project"}},
     {"send": {"method": "shutdown", "id": 10}}
   ]
 },

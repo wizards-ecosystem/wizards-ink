@@ -1730,6 +1730,13 @@ which lists declarations, visibility, source positions, imports and diagnostics.
 File and virtual document names identify source inputs. A revision number belongs
 to a file in a checked snapshot.
 
+The service assigns each open program a serial key that it never reuses. A file
+can belong to several programs. A query prefers the current program if it covers
+the file, then the newest program that covers it. An authority transition requires
+a single program. The service publishes the file index with the programs and buffers.
+Only the program's own snapshot supplies module positions. Opening a project retires
+the loose entries it covers. Closing a document preserves programs that import it.
+
 When the editor replaces one source in a [snapshot](../../compiler/src/query_inputs.wzi),
 it keeps the other modules' syntax. An identical replacement also keeps the edited
 module's outline. The edited module resolves its imports again so aliases and
