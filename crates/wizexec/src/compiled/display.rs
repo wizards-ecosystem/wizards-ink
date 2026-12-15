@@ -160,8 +160,9 @@ impl<'data> Renderer<'data> {
                     }
                     Kind::Denial => {
                         let slots = self.table.slots(header.layout, header.tag);
-                        let required = unsafe { text_field(object, slots[1]) };
-                        let granted = unsafe { text_field(object, slots[2]) };
+                        // SAFETY: The two grant descriptions are initialized text slots.
+                        let (required, granted) =
+                            unsafe { (text_field(object, slots[1]), text_field(object, slots[2])) };
                         emit!(
                             self.out,
                             "the capability you hold does not include {required}; it holds {granted}"
@@ -169,7 +170,7 @@ impl<'data> Renderer<'data> {
                     }
                     Kind::Arena => {
                         // SAFETY: The domain's named fields carry its tag and two valid windows.
-                        let Some(arena) = (unsafe { arena(self.table, object) }?) else {
+                        let Some(arena) = unsafe { arena(self.table, object) }? else {
                             return self.object_fields(object, Kind::Block, payload.name);
                         };
                         emit!(self.out, "Arena(tag: ");
@@ -188,7 +189,7 @@ impl<'data> Renderer<'data> {
                     }
                     Kind::Graph => {
                         // SAFETY: The graph's named fields contain two arenas and endpoint pairs.
-                        let Some((nodes, links, ends)) = (unsafe { graph(self.table, object) }?)
+                        let Some((nodes, links, ends)) = unsafe { graph(self.table, object) }?
                         else {
                             return self.object_fields(object, Kind::Block, payload.name);
                         };
@@ -342,17 +343,21 @@ impl<'data> Renderer<'data> {
         // SAFETY: A domain value slot contains a live Option object.
         let option = unsafe { read::<*const Header>(values.element(next)?) };
         // SAFETY: The Option object has a valid variant and initialized payload.
-        let variant = unsafe { (*option).tag };
+        let (variant, layout) = unsafe { ((*option).tag, (*option).layout) };
         assert_eq!(mark > 0, variant == 0);
         if variant == 0 {
             emit!(self.out, "{next}@{mark}: ");
             if let Some(ends) = ends {
                 // SAFETY: A graph has two endpoints per link slot.
-                let source = unsafe { read::<i64>(ends.element(next * 2)?) };
-                let target = unsafe { read::<i64>(ends.element(next * 2 + 1)?) };
+                let (source, target) = unsafe {
+                    (
+                        read::<i64>(ends.element(next * 2)?),
+                        read::<i64>(ends.element(next * 2 + 1)?),
+                    )
+                };
                 emit!(self.out, "{source} -> {target}: ");
             }
-            let [slot] = self.table.slots(unsafe { (*option).layout }, 0) else {
+            let [slot] = self.table.slots(layout, 0) else {
                 unreachable!("a live domain slot has one Option payload")
             };
             self.push(Step::Domain {
@@ -447,14 +452,14 @@ unsafe fn window(table: Table<'_>, address: *const u8) -> Result<Window, Refused
         )
     };
     // SAFETY: The live buffer has initialized layout metadata.
-    let id = unsafe { (*buffer).header.layout };
+    let (id, initialized) = unsafe { ((*buffer).header.layout, (*buffer).len) };
     let (kind, stride, _) = table.payload(id, 0);
     assert!(matches!(kind, Kind::Buffer | Kind::Bytes));
     let [slot] = table.slots(id, 0) else {
         unreachable!("a sequence buffer has one element slot")
     };
     let end = start.checked_add(len).ok_or(Refused::Exhausted)?;
-    assert!(end <= unsafe { (*buffer).len });
+    assert!(end <= initialized);
     Ok(Window {
         buffer,
         start,
@@ -473,9 +478,7 @@ unsafe fn text_field<'value>(object: *const Header, slot: Slot) -> &'value str {
     unsafe { text(pointer) }
 }
 
-fn named(table: Table<'_>, object: *const Header, label: &str) -> Option<Slot> {
-    // SAFETY: The caller passes a live typed domain object.
-    let header = unsafe { &*object };
+fn named(table: Table<'_>, header: &Header, label: &str) -> Option<Slot> {
     table
         .slots(header.layout, header.tag)
         .iter()
@@ -484,16 +487,16 @@ fn named(table: Table<'_>, object: *const Header, label: &str) -> Option<Slot> {
 }
 
 unsafe fn arena(table: Table<'_>, object: *const Header) -> Result<Option<Arena>, Refused> {
-    let kind = table
-        .variant(unsafe { (*object).layout }, unsafe { (*object).tag })
-        .0;
+    // SAFETY: The caller passes a live typed domain object.
+    let header = unsafe { &*object };
+    let kind = table.variant(header.layout, header.tag).0;
     if kind != Kind::Arena {
         return Ok(None);
     }
     let (Some(tag), Some(marks), Some(values)) = (
-        named(table, object, "tag"),
-        named(table, object, "marks"),
-        named(table, object, "values"),
+        named(table, header, "tag"),
+        named(table, header, "marks"),
+        named(table, header, "values"),
     ) else {
         return Ok(None);
     };
@@ -520,11 +523,11 @@ unsafe fn arena(table: Table<'_>, object: *const Header) -> Result<Option<Arena>
             )
         };
         // SAFETY: The domain's options are initialized objects.
-        let variant = unsafe { (*option).tag };
+        let (variant, layout) = unsafe { ((*option).tag, (*option).layout) };
         if (mark > 0) != (variant == 0) || variant > 1 {
             return Ok(None);
         }
-        if variant == 0 && table.slots(unsafe { (*option).layout }, 0).len() != 1 {
+        if variant == 0 && table.slots(layout, 0).len() != 1 {
             return Ok(None);
         }
     }
@@ -541,10 +544,12 @@ unsafe fn graph(
     table: Table<'_>,
     object: *const Header,
 ) -> Result<Option<(Arena, Arena, Window)>, Refused> {
+    // SAFETY: The caller passes a live graph.
+    let header = unsafe { &*object };
     let (Some(nodes), Some(links), Some(ends)) = (
-        named(table, object, "nodes"),
-        named(table, object, "links"),
-        named(table, object, "ends"),
+        named(table, header, "nodes"),
+        named(table, header, "links"),
+        named(table, header, "ends"),
     ) else {
         return Ok(None);
     };
