@@ -1,10 +1,11 @@
-// `wzi add` and `wzi update`, and the fetch `wzi check` makes before it loads: a project's
+// `wzi add`, `wzi update`, `wzi audit` and the fetch before a check: a project's
 // requirements resolved against its registries, pinned in `wzi.lock` with the facts of every
 // package, and held to the root's policy before anything is written.
 
 import std.fs
 import std.io
 import driver
+import language
 import loader
 import lock
 import manifest
@@ -26,7 +27,6 @@ import tool_cli
 import tool_files
 import tool_paths
 import toolchain
-import world
 
 /// What a lock run did: it locked, or a `deny` policy stopped it before anything was written.
 enum Outcome {
@@ -38,8 +38,8 @@ enum Outcome {
 struct Project {
     folder: fs.Dir
     root: loader.Root
-    input: Input
-    names: world.Names
+    standard: fs.Dir
+    language: language.Language
     tree: toolchain.Tree
 }
 
@@ -116,17 +116,21 @@ fn report(outcome: Result<Outcome, LoadError>) uses io, proc {
         Ok(Outcome.Denied(shown)) => {
             io.write(package_report.render(shown))
             io.flush()
-            let commands = package_report.commands(shown).join("\n  ")
-            let message =
-                "policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:\n  {commands}"
-            tool_cli.fail(false, "policy-denied", message)
-            exit(1)
+            deny(shown)
         }
         Err(error) => refuse(error)
     }
 }
 
-fn refuse(error: LoadError) uses io, proc {
+pub fn deny(shown: Report) uses io, proc {
+    let commands = package_report.commands(shown).join("\n  ")
+    let message =
+        "policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:\n  {commands}"
+    tool_cli.fail(false, "policy-denied", message)
+    exit(1)
+}
+
+pub fn refuse(error: LoadError) uses io, proc {
     tool_cli.fail(false, error.code, error.message)
     exit(1)
 }
@@ -139,9 +143,9 @@ fn open_project(caps: Caps, named: String?) -> Result<Project, LoadError>
         Err(why) =>
             return Err(LoadError(code: "invalid-toolchain", path: "", message: why))
     }
-    let names = match fs.read_only(caps, tree.standard) {
+    let (standard, language) = match fs.read_only(caps, tree.standard) {
         Ok(sources) => match driver.language_of(sources) {
-            Ok(Ok(language)) => language.names
+            Ok(Ok(language)) => (sources, language)
             Ok(Err(why)) =>
                 return Err(LoadError(code: "invalid-language", path: "", message: why))
             Err(error) =>
@@ -160,13 +164,7 @@ fn open_project(caps: Caps, named: String?) -> Result<Project, LoadError>
         tree.running,
         fn(path) { fs.read_only(caps, path) },
     )
-    let input = Input(
-        standard: tree.standard,
-        skill: tree.skill,
-        root: None,
-        toolchain: tree.running,
-    )
-    Ok(Project(folder, root, input, names, tree))
+    Ok(Project(folder, root, standard, language, tree))
 }
 
 fn root_text(project: Project) -> Result<(String, PackageFile), LoadError> uses fs.read {
@@ -181,7 +179,7 @@ fn root_text(project: Project) -> Result<(String, PackageFile), LoadError> uses 
         }
         Err(error) => return Err(loader.cannot_read("./wzi.toml", manifest.reason(error)))
     }
-    let file = try manifest.read("wzi.toml", text, true, project.input.toolchain)
+    let file = try manifest.read("wzi.toml", text, true, project.tree.running)
     Ok((text, file))
 }
 
@@ -198,6 +196,123 @@ fn held_lock(project: Project) -> Result<(lock.Lock, String)?, LoadError> uses f
     Ok(Some((try lock.read("wzi.lock", text), text)))
 }
 
+fn empty_lock(project: Project, file: PackageFile) -> lock.Lock {
+    lock.Lock(
+        toolchain: project.tree.running.named,
+        root: file.name,
+        packages: [],
+        acknowledgments: [],
+        trust: [],
+        libraries: [],
+    )
+}
+
+fn declared_trust(file: PackageFile, found: lock.Lock) -> lock.Lock {
+    let trust = found
+        .trust
+        .filter(fn(row) { file.steps.any(fn(step) { step.name == row.step }) })
+    let libraries = found
+        .libraries
+        .filter(fn(row) { trust.any(fn(step) { step.step == row.step }) })
+    lock.Lock(..found, trust, libraries)
+}
+
+pub fn audit(
+    caps: Caps,
+    named: String?,
+    offline: Bool,
+) -> Result<(String, Report), LoadError>
+    uses env, fs.read, process
+{
+    let project = try open_project(caps, named)
+    if !offline {
+        try prepare(caps, project.tree, ".")
+    }
+    let (_, file) = try root_text(project)
+    let previous = try held_lock(project)
+    let held = previous.map(fn((found, _)) { found })
+    let text = previous.map(fn((_, raw)) { raw })
+    let (checked, active, direct) = try assessed(project, file, held, text)
+    let empty = empty_lock(project, file)
+    let found = held ?? empty
+    for at in 0..found.packages.len() {
+        let row = found.packages[at]
+        let facts = checked.packages[at]
+        if row.declared != facts.declared || row.inferred != facts.inferred {
+            let why =
+                "the facts it records for {row.name} {manifest.shown(row.version)} are not what its source declares and exercises"
+            return Err(loader.stale(why))
+        }
+    }
+    let identity = try loader.program_identity(
+        project.folder,
+        ".",
+        project.tree.running.named,
+        active,
+    )
+    Ok((identity, package_report.diff(empty, found, direct, file.policy)))
+}
+
+fn acknowledgment(
+    package: String,
+    fact: String,
+    digest: String,
+    levels: List<String>,
+) -> Result<lock.Acknowledgment, LoadError> {
+    let invalid =
+        fn(why: String) {
+            manifest.refusal("invalid-acknowledgment", "wzi.lock", None, why)
+        }
+    let parts = package.split("@")
+    let malformed = "`{package}` is not `package@major.minor.patch`"
+    if parts.len() != 2 {
+        return Err(invalid(malformed))
+    }
+    let name = parts[0]
+    let version = manifest.parse_version(parts[1]) ?? return Err(invalid(malformed))
+    if let Some(why) = manifest.name_problem(name, levels) {
+        return Err(invalid("`{name}` is not a package name: {why}"))
+    }
+    let unsupported =
+        "`{fact}` is not a fact an acknowledgment covers: write `declared`, `inferred`, `native`, `provenance` or `artifacts`"
+    let rank = manifest.facts.index_of(fact) ?? return Err(invalid(unsupported))
+    if !lock.is_digest(digest) {
+        return Err(invalid("`{digest}` is not a fact digest"))
+    }
+    Ok(lock.Acknowledgment(package: name, version, fact: rank, digest))
+}
+
+pub fn acknowledge(
+    caps: Caps,
+    named: String?,
+    package: String,
+    fact: String,
+    digest: String,
+) -> Result<Bool, LoadError>
+    uses env, fs.read, process
+{
+    let project = try open_project(caps, named)
+    let row = try acknowledgment(package, fact, digest, project.tree.running.levels)
+    let (_, file) = try root_text(project)
+    let previous = try held_lock(project)
+    let held = previous.map(fn((found, _)) { found }) ?? empty_lock(project, file)
+    for found in held.packages {
+        if found.name == row.package && found.version == row.version {
+            let actual = package_report.fact_digest(found, fact)
+            if actual != digest {
+                let why =
+                    "{row.package} {manifest.shown(row.version)} holds {fact} as {actual}, not {digest}"
+                return Err(
+                    manifest.refusal("acknowledgment-mismatch", "wzi.lock", None, why),
+                )
+            }
+        }
+    }
+    var updated = declared_trust(file, held)
+    updated.acknowledgments.push(row)
+    publish(caps, project, previous, lock.ordered(updated), [])
+}
+
 /// `wzi add`: require `key` at `wanted`, or at the latest its registry has, then lock.
 fn added(
     caps: Caps,
@@ -210,7 +325,7 @@ fn added(
     uses env, fs.read, io, process
 {
     let (text, file) = try root_text(project)
-    if let Some(why) = manifest.name_problem(key, project.input.toolchain.levels) {
+    if let Some(why) = manifest.name_problem(key, project.tree.running.levels) {
         let message = "`{key}` is not a package name: {why}"
         return Err(manifest.refusal("invalid-package-field", "wzi.toml", None, message))
     }
@@ -256,7 +371,7 @@ fn added(
         (None, None) => return Err(resolution.unknown_registry(name))
     }
     let edited = try with_dependency(text, key, version, name, targets)
-    let edited_file = try manifest.read("wzi.toml", edited, true, project.input.toolchain)
+    let edited_file = try manifest.read("wzi.toml", edited, true, project.tree.running)
     let warnings = match opened {
         Some(found) if existing.is_none() =>
             registry
@@ -421,7 +536,7 @@ fn lock_project(
         file,
         before,
         offline,
-        project.input.toolchain,
+        project.tree.running,
         fn(path) { fs.read_only(caps, path) },
     )
     let members = try resolution.resolve(&r)
@@ -432,53 +547,20 @@ fn lock_project(
         }
         rows.push(try row_of(project, members, member))
     }
-    let trust = match before {
-        Some(found) =>
-            found
-                .trust
-                .filter(fn(row) { file.steps.any(fn(step) { step.name == row.step }) })
-        None => []
-    }
-    let libraries = match before {
-        Some(found) =>
-            found
-                .libraries
-                .filter(fn(row) { trust.any(fn(step) { step.step == row.step }) })
-        None => []
-    }
-    var acknowledgments = before.map(fn(found) { found.acknowledgments }) ?? []
-    let release = project.input.toolchain.named
-    var candidate = lock.ordered(
-        lock.Lock(
-            toolchain: release,
-            root: file.name,
-            packages: rows,
-            acknowledgments,
-            trust,
-            libraries,
-        ),
+    let empty = empty_lock(project, file)
+    let base = declared_trust(file, before ?? empty)
+    let proposed = lock.ordered(
+        lock.Lock(..base, toolchain: empty.toolchain, root: file.name, packages: rows),
     )
-    candidate = try assessed(caps, project, candidate, edited)
-    let empty = lock.Lock(
-        toolchain: release,
-        root: file.name,
-        packages: [],
-        acknowledgments: [],
-        trust: [],
-        libraries: [],
-    )
-    let report = package_report.diff(
-        before ?? empty,
-        candidate,
-        resolution.direct(members, file),
-        file.policy,
-    )
+    let (checked, _, direct) = try assessed(project, file, Some(proposed), None)
+    let report = package_report.diff(before ?? empty, checked, direct, file.policy)
     if package_report.denied(report).len() > 0 {
         return Ok(Outcome.Denied(report))
     }
-    candidate.acknowledgments = package_report.standing(candidate)
-    let emitted = lock.write(candidate)
-    let relock = previous.map(fn((_, text)) { text }) != Some(emitted)
+    let candidate = lock.Lock(
+        ..checked,
+        acknowledgments: package_report.standing(checked),
+    )
     var edits = List<tool_files.InstallFile>()
     if let Some(text) = edited {
         edits.push(
@@ -489,6 +571,23 @@ fn lock_project(
             ),
         )
     }
+    let relock = try publish(caps, project, previous, candidate, edits)
+    let locked = members.map(fn(member) { (member.identity.name, member.version) })
+    Ok(Outcome.Locked(locked, relock || edited.is_some(), report))
+}
+
+fn publish(
+    caps: Caps,
+    project: Project,
+    previous: (lock.Lock, String)?,
+    candidate: lock.Lock,
+    changes: List<tool_files.InstallFile>,
+) -> Result<Bool, LoadError>
+    uses env, process
+{
+    let emitted = lock.write(candidate)
+    let relock = previous.map(fn((_, text)) { text }) != Some(emitted)
+    var edits = changes
     if relock {
         let held = previous.map(fn((_, text)) { text.encode_utf8() })
         edits.push(
@@ -498,8 +597,7 @@ fn lock_project(
     if let Err(why) = tool_files.install(caps, project.tree, edits) {
         return Err(manifest.refusal("cannot-write", "wzi.lock", None, why))
     }
-    let locked = members.map(fn(member) { (member.identity.name, member.version) })
-    Ok(Outcome.Locked(locked, relock || edited.is_some(), report))
+    Ok(relock)
 }
 
 /// The lock row of `member`, with the facts its tree and package file determine; the authority
@@ -512,7 +610,7 @@ fn row_of(
     let label = member.path ?? resolution.cache_path(member.tree)
     let outlines = (try loader.sources(member.files, label)).map(
         fn((_, text)) {
-            loader.outlined_at(text, project.names, Some(member.file.level))
+            loader.outlined_at(text, project.language.names, Some(member.file.level))
         },
     )
     let (native, components) = loader.foreign_facts(outlines, member.files)
@@ -541,65 +639,59 @@ fn row_of(
 /// `candidate` with the effects each package's public functions declare and exercise, read from
 /// the project checked with the candidate lock and package file in place of the saved ones.
 fn assessed(
-    caps: Caps,
     project: Project,
-    candidate: lock.Lock,
-    edited: String?,
-) -> Result<lock.Lock, LoadError>
-    uses env, fs.read
+    file: PackageFile,
+    held: lock.Lock?,
+    text: String?,
+) -> Result<(lock.Lock, loader.Package, List<String>), LoadError>
+    uses fs.read
 {
-    if candidate.packages.len() == 0 {
-        return Ok(candidate)
+    let (active, direct, loaded) = match loader.assessment(
+        project.root,
+        project.standard,
+        project.tree.running,
+        project.language.names,
+        file,
+        held,
+        text,
+    ) {
+        Ok(found) => found
+        Err(loader.Unloaded.Refused(error)) => return Err(error)
+        Err(loader.Unloaded.NotYet(what)) =>
+            return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
     }
-    let here = tool_paths.absolute(".")
-    var buffers = ["{here}/wzi.lock": lock.write(candidate)]
-    if let Some(text) = edited {
-        buffers["{here}/wzi.toml"] = text
-    }
-    let target = query_inputs.Target.Project(".")
-    let snapshot = match query_inputs.open_checked(
-        caps,
-        project.input,
-        target,
-        buffers,
+    let candidate = held ?? empty_lock(project, file)
+    let modules = loaded ?? return Ok((candidate, active, direct))
+    let snapshot = match query_inputs.snapshot(
+        project.standard,
+        modules,
+        project.language,
         true,
     ) {
         Ok(snapshot) => snapshot
-        Err(query_inputs.OpenError.Load(error)) => return Err(error)
-        Err(query_inputs.OpenError.Refused(code, why)) =>
-            return Err(LoadError(code, path: ".", message: why))
-        Err(query_inputs.OpenError.Pending(what)) =>
-            return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
+        Err(why) =>
+            return Err(LoadError(code: "analysis-failed", path: ".", message: why))
     }
-    let active = snapshot.package.map(fn(found) { found.members }) ?? []
     var counts = Map<String, Int>()
-    for member in active {
+    for member in candidate.packages {
         counts[member.name] = (counts[member.name] ?? 0) + 1
     }
     var declared = Map<String, Set<String>>()
     var inferred = Map<String, Set<String>>()
     let found = snapshot.analysis.program.world
-    for index in 0..found.fns.len() {
-        let def = found.fns[index]
-        let derived = match def.conformance {
-            Some(id) => found.conformances[id].derived
-            None => false
+    var owners = Map<String, String>()
+    for unit in 0..snapshot.count {
+        let label = snapshot.modules[unit].key.package
+        if label != "" {
+            owners[found.modules[unit + found.hosts].name] = label
         }
-        if def.module < found.hosts || !def.public || derived {
-            continue
-        }
-        let label = match snapshot.modules.get(def.module - found.hosts) {
-            Some(module) => module.key.package
-            None => ""
-        }
-        if label == "" {
-            continue
-        }
-        let facts = query_authority.function_facts(snapshot, index)
+    }
+    for def in query_authority.capabilities(snapshot).package.declarations {
+        let label = owners[def.module] ?? continue
+        let facts = def.callable
         if facts.unknown {
-            let module = found.modules[def.module].name
             let why =
-                "the authority of `{module}.{def.name}` cannot be read: it reaches code that does not resolve"
+                "the authority of `{def.module}.{def.name}` cannot be read: it reaches code that does not resolve"
             return Err(manifest.refusal("unassessable-authority", ".", None, why))
         }
         var held = declared[label] ?? Set<String>()
@@ -628,7 +720,7 @@ fn assessed(
             .to_list()
             .sorted()
     }
-    Ok(assessed)
+    Ok((assessed, active, direct))
 }
 
 fn place(

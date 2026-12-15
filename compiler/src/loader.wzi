@@ -352,6 +352,19 @@ pub fn load_project_with_sources(
     uses fs.read
 {
     let graph = try package_graph(root, toolchain, names, sources)
+    project_modules(root, standard, toolchain, names, sources, graph)
+}
+
+fn project_modules(
+    root: Root,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+    sources: Map<String, String>,
+    graph: Graph?,
+) -> Result<Loaded, Unloaded>
+    uses fs.read
+{
     let level = graph.map(fn(found) { found.package.level })
     var modules = List<Module>()
     for directory in ["src", "tests"] {
@@ -626,13 +639,66 @@ fn package_graph(
     let locked_text = try optional_text(root, sources, "wzi.lock")
     let held = match locked_text {
         Some(found) => Some(try lock.read("wzi.lock", found))
+        None => None
+    }
+    let (resolved, direct) = try verified(root, toolchain, names, sources, package, held)
+    try check_trust(root.folder, package, resolved.members, direct, held)
+    Ok(Some(describe(package, resolved, locked_text, Some(toolchain.target))))
+}
+
+pub fn assessment(
+    root: Root,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+    package: PackageFile,
+    held: lock.Lock?,
+    locked_text: String?,
+) -> Result<(Package, List<String>, Loaded?), Unloaded>
+    uses fs.read
+{
+    let sources = Map<String, String>()
+    let (resolved, _) = try verified(root, toolchain, names, sources, package, held)
+    try check_declared_steps(package, held)
+    let active = describe(package, resolved, locked_text, Some(toolchain.target))
+    let direct = resolved
+        .roots
+        .map(
+            fn(at) {
+                let member = resolved.members[at]
+                "{member.name}@{manifest.shown(member.version)}"
+            },
+        )
+    if resolved.members.len() == 0 {
+        return Ok((active.package, direct, None))
+    }
+    let graph = describe(package, resolved, None, None)
+    let loaded = try project_modules(
+        root,
+        standard,
+        toolchain,
+        names,
+        sources,
+        Some(graph),
+    )
+    Ok((active.package, direct.sorted(), Some(loaded)))
+}
+
+fn verified(
+    root: Root,
+    toolchain: Toolchain,
+    names: world.Names,
+    sources: Map<String, String>,
+    package: PackageFile,
+    held: lock.Lock?,
+) -> Result<(Resolution, Map<String, Int>), Unloaded>
+    uses fs.read
+{
+    let resolved = match held {
         None if package.dependencies.len() > 0 =>
             return Err(
                 Unloaded.Refused(stale("the package has dependencies and no `wzi.lock`")),
             )
-        None => None
-    }
-    let resolved = match held {
         Some(found) => try locked(root, package, found, toolchain, names)
         None => Resolution(members: [], roots: [], edges: [])
     }
@@ -646,8 +712,16 @@ fn package_graph(
         direct[resolved.members[at].name] = at
     }
     try check_plugins(package, resolved.members, direct)
-    try check_trust(root.folder, package, resolved.members, direct, held)
-    let (members, imports) = activate(package, resolved, toolchain.target)
+    Ok((resolved, direct))
+}
+
+fn describe(
+    package: PackageFile,
+    resolved: Resolution,
+    locked_text: String?,
+    target: String?,
+) -> Graph {
+    let (members, imports) = activate(package, resolved, target)
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
@@ -668,7 +742,7 @@ fn package_graph(
         lock_digest: locked_text.map(fn(text) { hex(crypto.sha256(text.encode_utf8())) }),
         members: locked_members,
     )
-    Ok(Some(Graph(package: described, imports, members, levels)))
+    Graph(package: described, imports, members, levels)
 }
 
 /// The complete verified lock. Every edge points into the canonical member list,
@@ -726,7 +800,7 @@ fn locked(
 fn activate(
     package: PackageFile,
     resolved: Resolution,
-    target: String,
+    target: String?,
 ) -> (List<Member>, Map<String, String>) {
     let roots = active_dependencies(package, resolved.roots, target)
     var pending = roots
@@ -776,12 +850,13 @@ fn activate(
     (members, imports_for(roots))
 }
 
-fn active_dependencies(file: PackageFile, all: List<Int>, target: String) -> List<Int> {
+fn active_dependencies(file: PackageFile, all: List<Int>, target: String?) -> List<Int> {
+    let wanted = target ?? return all
     var active = List<Int>()
     for at in 0..file.dependencies.len() {
         match file.dependencies[at].requirement {
             manifest.Requirement.Registry(_, _, targets) if targets.len() > 0
-                && !targets.contains(target) => {}
+                && !targets.contains(wanted) => {}
             _ => active.push(all[at])
         }
     }
@@ -975,7 +1050,7 @@ fn path_of(package: PackageFile, name: String) -> String? {
     None
 }
 
-fn stale(why: String) -> LoadError {
+pub fn stale(why: String) -> LoadError {
     manifest.refusal(
         "lockfile-stale",
         "wzi.lock",
@@ -1328,6 +1403,18 @@ fn plugin_of(
     Ok(index)
 }
 
+fn check_declared_steps(package: PackageFile, held: lock.Lock?) -> Result<(), Unloaded> {
+    let trusted = held.map(fn(found) { found.trust }) ?? []
+    for row in trusted {
+        if !package.steps.any(fn(declared) { declared.name == row.step }) {
+            let why =
+                "`[[trust]]` holds the step `{row.step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
+            return Err(Unloaded.Refused(stale(why)))
+        }
+    }
+    Ok(())
+}
+
 /// Every step is covered by a lock row for the files the project still holds.
 fn check_trust(
     project: fs.Dir,
@@ -1338,15 +1425,9 @@ fn check_trust(
 ) -> Result<(), Unloaded>
     uses fs.read
 {
+    try check_declared_steps(package, held)
     let trusted = held.map(fn(found) { found.trust }) ?? []
     let libraries = held.map(fn(found) { found.libraries }) ?? []
-    for row in trusted {
-        if !package.steps.any(fn(declared) { declared.name == row.step }) {
-            let why =
-                "`[[trust]]` holds the step `{row.step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
-            return Err(Unloaded.Refused(stale(why)))
-        }
-    }
     for step in package.steps {
         let index = try plugin_of(package, members, imports, step)
         let member = members[index]

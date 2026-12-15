@@ -453,7 +453,7 @@ fn complete(
     }
 }
 
-fn snapshot(
+pub fn snapshot(
     sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,

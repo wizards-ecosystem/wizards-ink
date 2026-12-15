@@ -2,11 +2,13 @@
 // each change: the report `wzi add`, `wzi update` and `wzi audit` print.
 
 import std.crypto
+import std.json
 import loader
 import lock
 import manifest
 import manifest.Disposition
 import manifest.Policy
+import tool_json
 
 /// The six facts in report order; `build` is a fact no policy or acknowledgment covers.
 let report_facts = ["declared", "inferred", "native", "build", "provenance", "artifacts"]
@@ -230,6 +232,51 @@ pub fn commands(report: Report) -> List<String> {
             "wzi audit --acknowledge {change.package}@{change.version} {delta.fact} {delta.digest}"
         },
     )
+}
+
+fn delta_json(delta: Delta) -> json.Value {
+    let policy = match delta.disposition {
+        Disposition.Allow => "allow"
+        Disposition.Warn => "warn"
+        Disposition.Deny => "deny"
+    }
+    tool_json.object(
+        [
+            tool_json.member("fact", json.Value.Text(delta.fact)),
+            tool_json.member("added", tool_json.strings(delta.added)),
+            tool_json.member("removed", tool_json.strings(delta.removed)),
+            tool_json.member("digest", json.Value.Text(delta.digest)),
+            tool_json.member("disposition", json.Value.Text(policy)),
+            tool_json.member("acknowledged", json.Value.Bool(delta.acknowledged)),
+        ],
+    )
+}
+
+fn change_json(change: Change) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("package", json.Value.Text(change.package)),
+            tool_json.member("version", json.Value.Text(change.version)),
+            tool_json.member(
+                "previous",
+                change.previous.map(json.Value.Text) ?? json.Value.Null,
+            ),
+            tool_json.member("via", tool_json.strings(change.via)),
+            tool_json.member("deltas", json.Value.Array(change.deltas.map(delta_json))),
+        ],
+    )
+}
+
+pub fn document(report: Report) -> json.Value {
+    var fields = [
+        tool_json.member("root", json.Value.Text(report.root)),
+        tool_json.member("changes", json.Value.Array(report.changes.map(change_json))),
+        tool_json.member("yanked", tool_json.strings(report.yanked)),
+    ]
+    if report.warnings.len() > 0 {
+        fields.push(tool_json.member("warnings", tool_json.strings(report.warnings)))
+    }
+    tool_json.object(fields)
 }
 
 pub fn render(report: Report) -> String {
