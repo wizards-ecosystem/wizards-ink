@@ -62,25 +62,31 @@ def tree_fingerprint(root, *, exclude_file=None):
     return {"files": count, "sha256": digest.hexdigest()}
 
 
-def artifacts(out):
-    """Input and output digests that must survive a rebuild in another directory."""
+def link_inputs(toolchain: Path):
     target = TARGETS[(platform.system(), platform.machine())]
-    first = out / "builds" / "first"
-    second = out / "builds" / "second"
-    substrate = out / "toolchain" / "lib" / "wizzy" / target
+    substrate = toolchain / "lib" / "wizzy" / target
     linker = substrate.parent / "bin" / f"rust-lld{EXE}"
-    items = {
+    return {
         "target": target,
-        "Cargo.lock": fingerprint(out / "inputs" / "Cargo.lock"),
-        "rust-toolchain.toml": fingerprint(out / "inputs" / "rust-toolchain.toml"),
-        "compiler": tree_fingerprint(first / "compiler"),
-        "toolchain": tree_fingerprint(first / "toolchain"),
         "rust-lld": fingerprint(linker),
-        "linker-bin": tree_fingerprint(substrate.parent / "bin", exclude_file=out / "toolchain" / IMAGE_HOST),
+        "linker-bin": tree_fingerprint(substrate.parent / "bin", exclude_file=toolchain / IMAGE_HOST),
         "linker-libraries": tree_fingerprint(substrate.parent / "lib"),
         **{f"link/{path.name}": fingerprint(path) for path in sorted(substrate.iterdir())
            if path.name not in RUNTIME_ARCHIVES.values()},
         **{name: fingerprint(substrate / name) for name in RUNTIME_ARCHIVES.values()},
+    }
+
+
+def artifacts(out):
+    """Input and output digests that must survive a rebuild in another directory."""
+    first = out / "builds" / "first"
+    second = out / "builds" / "second"
+    items = {
+        **link_inputs(out / "toolchain"),
+        "Cargo.lock": fingerprint(out / "inputs" / "Cargo.lock"),
+        "rust-toolchain.toml": fingerprint(out / "inputs" / "rust-toolchain.toml"),
+        "compiler": tree_fingerprint(first / "compiler"),
+        "toolchain": tree_fingerprint(first / "toolchain"),
         "first/A": fingerprint(first / f"A{EXE}"),
         "second/A": fingerprint(second / f"A{EXE}"),
         "B": fingerprint(first / f"B{EXE}"),

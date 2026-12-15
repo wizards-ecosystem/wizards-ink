@@ -6,6 +6,7 @@ Provision the host C toolchain and a musl C compiler before isolating the networ
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ import tempfile
 import tomllib
 
 from bootstrap_artifacts import read_manifest
+import seed_hop
 
 
 RUST_RELEASE = "1.97.1"
@@ -65,8 +67,31 @@ def extract(path: Path, destination: Path) -> None:
             bundle.extract(member, destination, filter="data")
 
 
-def inputs(manifest_path: Path, reference: Path) -> tuple[Path, Path, list[Path]]:
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+@dataclass(frozen=True)
+class Inputs:
+    path: Path
+    sha256: str
+    identity: dict
+    source: Path
+    vendor: Path
+    rust: tuple[Path, ...]
+
+    def materialize(self, root: Path) -> None:
+        extract(self.source, root / "source")
+        pin = root / "source" / "rust-toolchain.toml"
+        release = tomllib.loads(pin.read_text(encoding="utf-8"))["toolchain"]["channel"]
+        if release != RUST_RELEASE:
+            raise ValueError(f"no archive pins for Rust {release}")
+        extract(self.vendor, root / "vendor")
+        home = root / "cargo-home"
+        home.mkdir()
+        configure_cargo(home, root / "vendor")
+
+
+def inputs(manifest_path: Path) -> Inputs:
+    manifest_path = manifest_path.resolve(strict=True)
+    raw = manifest_path.read_bytes()
+    manifest = json.loads(raw)
     fields = {"kind", "revision", "tree", "source", "vendor", "rust"}
     if not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != "wizzy-seed-inputs-v2":
         raise ValueError("invalid seed inputs manifest")
@@ -77,15 +102,13 @@ def inputs(manifest_path: Path, reference: Path) -> tuple[Path, Path, list[Path]
             raise ValueError(f"invalid Git {key}")
     base = manifest_path.parent
     source = archive(manifest["source"], base)
-    expected = {
+    identity = {
         "revision": manifest["revision"], "tree": manifest["tree"],
         "sha256": manifest["source"]["sha256"], "dirty": False,
     }
-    if read_manifest(reference).get("source") != expected:
-        raise ValueError("seed source differs from the clean bootstrap reference")
     vendor = archive(manifest["vendor"], base)
-    rust = [archive({"path": name, "sha256": sha}, base) for name, sha in RUST.items()]
-    return source, vendor, rust
+    rust = tuple(archive({"path": name, "sha256": sha}, base) for name, sha in RUST.items())
+    return Inputs(manifest_path, hashlib.sha256(raw).hexdigest(), identity, source, vendor, rust)
 
 
 def configure_cargo(home: Path, vendor: Path) -> None:
@@ -95,11 +118,81 @@ def configure_cargo(home: Path, vendor: Path) -> None:
         '[net]\noffline = true\n', encoding="utf-8")
 
 
-def replay(manifest_path: Path, out: Path, reference: Path) -> None:
-    manifest_path = manifest_path.resolve(strict=True)
+def install_rust(root: Path, rust: tuple[Path, ...]) -> dict[str, str]:
+    prefix = root / "rust"
+    for index, component in enumerate(rust):
+        unpack = root / f"component-{index}"
+        extract(component, unpack)
+        entries = list(unpack.iterdir())
+        if len(entries) != 1 or not entries[0].is_dir() or not (entries[0] / "install.sh").is_file():
+            raise ValueError(f"expected one Rust component installer: {component}")
+        subprocess.run(["sh", str(entries[0] / "install.sh"), f"--prefix={prefix}", "--disable-ldconfig"], check=True)
+        shutil.rmtree(unpack)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUST"))}
+    env.update({"PATH": str(prefix / "bin") + os.pathsep + env.get("PATH", ""),
+                "CARGO_HOME": str(root / "cargo-home"), "CARGO_NET_OFFLINE": "true"})
+    version = subprocess.check_output([str(prefix / "bin" / "rustc"), "-vV"], text=True, env=env)
+    releases = [line.removeprefix("release: ") for line in version.splitlines() if line.startswith("release: ")]
+    if releases != [RUST_RELEASE]:
+        raise ValueError(f"installed rustc release {releases} does not match pin {RUST_RELEASE}")
+    if not (prefix / "bin" / "cargo").is_file():
+        raise ValueError("Rust archives did not install cargo")
+    return env
+
+
+@dataclass(frozen=True)
+class Hop:
+    inputs: Inputs
+    header: dict
+    expected: dict | None
+    reference_sha256: str | None
+
+
+def successors(seed: Inputs, reference: Path, hops: list[tuple[Path, Path]], record: Path | None) -> list[Hop]:
+    previous = read_manifest(reference)
+    if previous.get("source") != seed.identity:
+        raise ValueError("seed source differs from the clean bootstrap reference")
+    parent_hash = digest(reference)
+    parent_inputs = seed.sha256
+    revisions = {seed.identity["revision"]}
+    plan = []
+    steps = [*hops, (record, None)] if record else hops
+    for path, baseline in steps:
+        bundle = inputs(path)
+        revision = bundle.identity["revision"]
+        if revision in revisions:
+            raise ValueError(f"repeated compiler revision in the seed chain: {revision}")
+        revisions.add(revision)
+        parent = {
+            "revision": previous["source"]["revision"],
+            "reference_sha256": parent_hash,
+            "inputs_sha256": parent_inputs,
+            "compiler": previous["artifacts"]["B"],
+            "toolchain": previous["artifacts"]["toolchain"],
+        }
+        header = {"kind": "wizzy-compiler-hop-v1", "parent": parent, "source": bundle.identity,
+                  "inputs_sha256": bundle.sha256}
+        if baseline is None:
+            plan.append(Hop(bundle, header, None, None))
+            break
+        raw = baseline.read_bytes()
+        previous = json.loads(raw)
+        if not isinstance(previous, dict) or not isinstance(previous.get("artifacts"), dict):
+            raise ValueError(f"missing hop artifacts: {baseline}")
+        if previous != {**header, "artifacts": previous["artifacts"]}:
+            raise ValueError(f"hop does not match its inputs and predecessor: {baseline}")
+        parent_hash = hashlib.sha256(raw).hexdigest()
+        parent_inputs = bundle.sha256
+        plan.append(Hop(bundle, header, previous["artifacts"], parent_hash))
+    return plan
+
+
+def replay(manifest_path: Path, out: Path, reference: Path, *,
+           hops: list[tuple[Path, Path]], record: Path | None) -> None:
     reference = reference.resolve(strict=True)
-    manifest_digest, reference_digest = digest(manifest_path), digest(reference)
-    source, vendor, rust = inputs(manifest_path, reference)
+    reference_digest = digest(reference)
+    seed = inputs(manifest_path)
+    plan = successors(seed, reference, hops, record)
     out = out.absolute()
     if out.exists() or out.is_symlink():
         raise ValueError(f"output already exists: {out}")
@@ -107,57 +200,63 @@ def replay(manifest_path: Path, out: Path, reference: Path) -> None:
     with tempfile.TemporaryDirectory(prefix=f".{out.name}-", dir=out.parent) as temporary:
         root = Path(temporary) / "replay"
         root.mkdir()
-        extract(source, root / "source")
-        pin = tomllib.loads((root / "source" / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
-        if pin != RUST_RELEASE:
-            raise ValueError(f"no archive pins for Rust {pin}")
-        extract(vendor, root / "vendor")
-        prefix = root / "rust"
-        for index, component in enumerate(rust):
-            unpack = root / f"component-{index}"
-            extract(component, unpack)
-            entries = list(unpack.iterdir())
-            if len(entries) != 1 or not entries[0].is_dir() or not (entries[0] / "install.sh").is_file():
-                raise ValueError(f"expected one Rust component installer: {component}")
-            subprocess.run(["sh", str(entries[0] / "install.sh"), f"--prefix={prefix}", "--disable-ldconfig"], check=True)
-            shutil.rmtree(unpack)
-        cargo_home = root / "cargo-home"
-        cargo_home.mkdir()
-        configure_cargo(cargo_home, root / "vendor")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUST"))}
-        env.update({"PATH": str(prefix / "bin") + os.pathsep + env.get("PATH", ""),
-                    "CARGO_HOME": str(cargo_home), "CARGO_NET_OFFLINE": "true"})
-        version = subprocess.check_output([str(prefix / "bin" / "rustc"), "-vV"], text=True, env=env)
-        releases = [line.removeprefix("release: ") for line in version.splitlines() if line.startswith("release: ")]
-        if releases != [pin]:
-            raise ValueError(f"installed rustc release {releases} does not match pin {pin}")
-        if not (prefix / "bin" / "cargo").is_file():
-            raise ValueError("Rust archives did not install cargo")
-        subprocess.run([sys.executable, "scripts/verify.py", "bootstrap", "--out", str(root / "bootstrap"),
+        seed.materialize(root)
+        env = install_rust(root, seed.rust)
+        previous = root / "bootstrap"
+        subprocess.run([sys.executable, "scripts/verify.py", "bootstrap", "--out", str(previous),
                         "--against", str(reference)], cwd=root / "source", env=env, check=True)
-        if (manifest_digest, reference_digest) != (digest(manifest_path), digest(reference)):
-            raise ValueError("the seed or reference manifest changed during replay")
         receipt = {
-            "kind": "wizzy-seed-replay-v1",
-            "source": read_manifest(reference)["source"],
-            "seed_sha256": manifest_digest,
+            "kind": "wizzy-seed-replay-v2",
+            "source": seed.identity,
+            "seed_sha256": seed.sha256,
             "reference_sha256": reference_digest,
-            "bootstrap_sha256": digest(root / "bootstrap" / "manifest.json"),
+            "bootstrap_sha256": digest(previous / "manifest.json"),
+            "hops": [],
         }
+        for index, hop in enumerate(plan, 1):
+            directory = root / f"hop-{index}"
+            directory.mkdir()
+            hop.inputs.materialize(directory)
+            home = directory / "cargo-home"
+            artifacts, host = seed_hop.rebuild(
+                previous, directory, {**env, "CARGO_HOME": str(home)}, hop.header["parent"], hop.expected,
+            )
+            manifest = directory / "hop.json"
+            data = {**hop.header, "artifacts": artifacts}
+            manifest.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            receipt["hops"].append({
+                "source": hop.inputs.identity, "reference_sha256": hop.reference_sha256,
+                "rebuilt_sha256": digest(manifest), **host,
+            })
+            configure_cargo(home, out / directory.name / "vendor")
+            previous = directory
+        if digest(seed.path) != seed.sha256 or digest(reference) != reference_digest:
+            raise ValueError("the seed or reference manifest changed during replay")
+        if any(digest(hop.inputs.path) != hop.inputs.sha256 for hop in plan):
+            raise ValueError("a successor manifest changed during replay")
+        for (_, baseline), hop in zip(hops, plan):
+            if digest(baseline) != hop.reference_sha256:
+                raise ValueError("a hop reference changed during replay")
         (root / "replay.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-        configure_cargo(cargo_home, out / "vendor")
+        configure_cargo(root / "cargo-home", out / "vendor")
         root.rename(out)
     print(f"offline bootstrap replay: {out}")
+    if record:
+        print(f"new hop reference: {out / f'hop-{len(plan)}' / 'hop.json'}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True, help="trusted archive paths and SHA-256 values")
     parser.add_argument("--against", type=Path, required=True, help="trusted bootstrap artifact manifest")
+    parser.add_argument("--hop", nargs=2, type=Path, action="append", default=[], metavar=("INPUTS", "REFERENCE"),
+                        help="rebuild a verified successor in order, using its inputs and reference record")
+    parser.add_argument("--record-hop", type=Path, metavar="INPUTS",
+                        help="after replay, build one new successor and write its candidate reference")
     parser.add_argument("--out", type=Path, required=True, help="new replay directory")
     args = parser.parse_args()
     try:
-        replay(args.manifest, args.out, args.against)
+        replay(args.manifest, args.out, args.against, hops=args.hop, record=args.record_hop)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"seed replay failed: {error}", file=sys.stderr)
         return 1
