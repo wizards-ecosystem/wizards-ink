@@ -80,19 +80,13 @@ pub fn add_retained_standard(
 {
     var wanted = List<String>()
     for (_, found) in program.outlines {
-        for entry in found.imports {
-            if entry.path.len() >= 2 && entry.path[0].text == "std" {
-                let name = entry.path[1].text
-                let key = ModuleKey(package: "std", name)
-                if program.written.contains(name) && !program.outlines.contains_key(key)
-                    && !wanted.contains(name) {
-                    wanted.push(name)
-                }
-            }
-        }
+        standard_imports(found, program.written, &wanted)
     }
     var added = List<Module>()
     for name in wanted {
+        if program.outlines.contains_key(ModuleKey(package: "std", name)) {
+            continue
+        }
         if let Some(module) = retained[name] {
             program.outlines[module.key] = module.outlined.outline
             added.push(module)
@@ -101,6 +95,21 @@ pub fn add_retained_standard(
         }
     }
     Ok(added)
+}
+
+pub fn standard_imports(
+    found: Outline,
+    written: List<String>,
+    wanted: inout List<String>,
+) {
+    for entry in found.imports {
+        if entry.path.len() >= 2 && entry.path[0].text == "std" {
+            let name = entry.path[1].text
+            if written.contains(name) && !wanted.contains(name) {
+                wanted.push(name)
+            }
+        }
+    }
 }
 
 /// The standard modules written in Wizzy: every source in `standard` but the prelude, by the name
@@ -154,10 +163,33 @@ fn standard_module(
     uses fs.read
 {
     let text = try fs.read_text(standard, standard_filename(name))
+    Ok(insert_standard(name, path, text, &program))
+}
+
+pub fn read_standard(
+    standard: fs.Dir,
+    name: String,
+    program: inout Program,
+    request: inout Request,
+) -> Result<Module, LoadError>
+    uses fs.read
+{
+    let path = if name == "prelude" { "<prelude>" } else { "<std.{name}>" }
+    let text = try readable(fs.read_text(standard, standard_filename(name)))
+    try admit_source(&request, path, text)
+    Ok(insert_standard(name, path, text, &program))
+}
+
+fn insert_standard(
+    name: String,
+    path: String,
+    text: String,
+    program: inout Program,
+) -> Module {
     let key = ModuleKey(package: "std", name)
     let found = outlined(text, program.names)
     program.outlines[key] = found.outline
-    Ok(Module(key, path, outlined: found))
+    Module(key, path, outlined: found)
 }
 
 /// One loaded program module: its key, its path in the workspace and its outline.
@@ -405,7 +437,9 @@ fn project_modules(
     if modules.len() == 0 {
         return Err(no_sources(root.shown))
     }
-    finish_program(modules, graph, standard, names)
+    var loaded = try ordinary_modules(modules, graph, standard, names)
+    try complete_standard(standard, &loaded)
+    Ok(loaded)
 }
 
 /// A project with no module, which is also what a root that does not exist holds.
@@ -414,7 +448,7 @@ pub fn no_sources(shown: String) -> LoadError {
     LoadError(code: "no-sources", path: shown, message)
 }
 
-pub fn finish_program(
+pub fn ordinary_modules(
     ordinary: List<Module>,
     graph: Graph?,
     standard: fs.Dir,
@@ -436,15 +470,22 @@ pub fn finish_program(
     for module in modules {
         program.outlines[module.key] = module.outlined.outline
     }
-    let added = try readable(add_standard(standard, &program))
     Ok(
         Loaded(
             modules,
-            standard: added,
+            standard: [],
             program,
             package: graph.map(fn(found) { found.package }),
         ),
     )
+}
+
+pub fn complete_standard(standard: fs.Dir, loaded: inout Loaded) -> Result<(), LoadError>
+    uses fs.read
+{
+    let added = try readable(add_standard(standard, &loaded.program))
+    loaded.standard.extend(added)
+    Ok(())
 }
 
 fn readable<T>(found: Result<T, fs.Error>) -> Result<T, LoadError> {

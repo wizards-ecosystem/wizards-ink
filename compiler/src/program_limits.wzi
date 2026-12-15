@@ -1,7 +1,9 @@
+import loader
 import loader.Module
 import names
 import names.NameClass
 import outline.Import
+import outline.Outline
 import query_accounting
 import query_accounting.ModuleVersion
 import query_accounting.Request
@@ -15,14 +17,14 @@ pub struct Size {
 
 pub fn count(
     size: inout Size,
-    module: Module,
+    found: Outline,
     request: inout Request,
 ) -> Result<(), String> {
     size.modules += 1
     if size.modules > request.limits.modules {
         return query_accounting.stop_field(&request, "modules")
     }
-    size.import_edges += module.outlined.outline.imports.len()
+    size.import_edges += found.imports.len()
     if size.import_edges > request.limits.import_edges {
         return query_accounting.stop_field(&request, "import_edges")
     }
@@ -51,73 +53,62 @@ pub fn admit(
             ),
         )
     }
-    try check_program(modules, program, entry, &request)
+    let root = modules.get(entry).map(fn(module) { module.key })
+    var reach = try reached(program, root, &request)
+    var cursor = 0
+    while let Some(name) = reach.standard.get(cursor) {
+        cursor += 1
+        if let Some(found) = program.outlines[ModuleKey(package: "std", name)] {
+            try include(&reach, found, program.written, &request)
+        }
+    }
     query_accounting.target(&request, entry, sources)
 }
 
-fn check_program(
-    modules: List<Module>,
-    program: Program,
-    entry: Int,
-    request: inout Request,
-) -> Result<(), String> {
-    var positions = Map<ModuleKey, Int>()
-    for index in 0..modules.len() {
-        positions[modules[index].key] = index
-    }
-    var seen = Set<Int>()
-    var queue = List<Int>()
-    if entry >= 0 && entry < modules.len() && modules[entry].key.package != "std" {
-        seen.add(entry)
-        queue.push(entry)
-    }
-    var wanted = List<String>()
-    var cursor = 0
-    var wanted_cursor = 0
-    var prelude = true
-    var size = Size(modules: 0, import_edges: 0)
-    loop {
-        if let Some(index) = queue.get(cursor) {
-            cursor += 1
-            let module = modules[index]
-            try count(&size, module, &request)
-            for written in module.outlined.outline.imports {
-                if module.key.package != "std" {
-                    if let Some(key) = local(program, module.key, written) {
-                        enqueue(positions, key, &seen, &queue)
-                    }
-                }
-                if let Some(name) = standard(program, written) {
-                    wanted.push(name)
-                }
-            }
-            continue
-        }
-        let name = if prelude {
-            prelude = false
-            "prelude"
-        } else {
-            let next = wanted.get(wanted_cursor) ?? break
-            wanted_cursor += 1
-            next
-        }
-        enqueue(positions, ModuleKey(package: "std", name), &seen, &queue)
-    }
-    Ok(())
+pub struct Reach {
+    size: Size
+    standard: List<String>
 }
 
-fn enqueue(
-    positions: Map<ModuleKey, Int>,
-    key: ModuleKey,
-    seen: inout Set<Int>,
-    queue: inout List<Int>,
-) {
-    if let Some(index) = positions[key] {
-        if !seen.contains(index) {
-            seen.add(index)
-            queue.push(index)
+pub fn reached(
+    program: Program,
+    entry: ModuleKey?,
+    request: inout Request,
+) -> Result<Reach, String> {
+    var queue = List<ModuleKey>()
+    if let Some(key) = entry {
+        if key.package != "std" {
+            queue.push(key)
         }
     }
+    var seen = queue.to_set()
+    var reach = Reach(size: Size(modules: 0, import_edges: 0), standard: ["prelude"])
+    var cursor = 0
+    while let Some(key) = queue.get(cursor) {
+        cursor += 1
+        let found = program.outlines[key] ?? continue
+        try include(&reach, found, program.written, &request)
+        for written in found.imports {
+            if let Some(next) = local(program, key, written) {
+                if !seen.contains(next) {
+                    seen.add(next)
+                    queue.push(next)
+                }
+            }
+        }
+    }
+    Ok(reach)
+}
+
+pub fn include(
+    reach: inout Reach,
+    found: Outline,
+    written: List<String>,
+    request: inout Request,
+) -> Result<(), String> {
+    try count(&reach.size, found, &request)
+    loader.standard_imports(found, written, &reach.standard)
+    Ok(())
 }
 
 fn local(program: Program, owner: ModuleKey, written: Import) -> ModuleKey? {
@@ -142,18 +133,4 @@ fn local(program: Program, owner: ModuleKey, written: Import) -> ModuleKey? {
         return None
     }
     if program.outlines.contains_key(key) { Some(key) } else { None }
-}
-
-fn standard(program: Program, written: Import) -> String? {
-    let path = written.path
-    if path.len() < 2 || path[0].text != "std" {
-        return None
-    }
-    let name = path[1].text
-    let key = ModuleKey(package: "std", name)
-    if program.written.contains(name) && program.outlines.contains_key(key) {
-        Some(name)
-    } else {
-        None
-    }
 }

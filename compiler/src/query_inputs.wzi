@@ -388,10 +388,29 @@ fn load_file(
             }
         }
     }
-    match loader.finish_program(modules, graph, standard, language.names) {
-        Ok(loaded) => Ok(loaded)
-        Err(error) => Err(OpenError.Load(error))
+    var loaded = try loader.ordinary_modules(modules, graph, standard, language.names)
+    var reach = match program_limits.reached(loaded.program, Some(first.key), &request) {
+        Ok(found) => found
+        Err(why) => return Err(OpenError.Refused("analysis-failed", why))
     }
+    var index = 0
+    while let Some(name) = reach.standard.get(index) {
+        index += 1
+        let module = try loader.read_standard(standard, name, &loaded.program, &request)
+        if let Err(why) = program_limits.include(
+            &reach,
+            module.outlined.outline,
+            loaded.program.written,
+            &request,
+        ) {
+            return Err(OpenError.Refused("analysis-failed", why))
+        }
+        loaded.standard.push(module)
+    }
+    if loaded.modules.len() > modules.len() {
+        try loader.complete_standard(standard, &loaded)
+    }
+    Ok(loaded)
 }
 
 fn find_module(
@@ -430,7 +449,7 @@ fn file_module(
 ) -> Result<Module, OpenError> {
     let key = ModuleKey(package: "", name)
     let module = Module(key, path, outlined: loader.outlined_at(text, names, level))
-    if let Err(why) = program_limits.count(&size, module, &request) {
+    if let Err(why) = program_limits.count(&size, module.outlined.outline, &request) {
         return Err(OpenError.Refused("analysis-failed", why))
     }
     Ok(module)
@@ -796,14 +815,7 @@ pub fn recheck_standard(
 
 fn standard_imports(module: Module, written: List<String>) -> List<String> {
     var names = List<String>()
-    for entry in module.outlined.outline.imports {
-        if entry.path.len() >= 2 && entry.path[0].text == "std" {
-            let name = entry.path[1].text
-            if written.contains(name) {
-                names.push(name)
-            }
-        }
-    }
+    loader.standard_imports(module.outlined.outline, written, &names)
     names
 }
 
