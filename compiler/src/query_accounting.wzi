@@ -1,3 +1,6 @@
+import tool_paths
+import tool_paths.SourceKey
+
 pub struct Limits {
     source_bytes: Int
     operation_source_bytes: Int
@@ -63,12 +66,12 @@ pub struct ModuleVersion {
     package: String
     name: String
     path: String
-    source: String
+    version: Int
 }
 
 pub struct Request {
     limits: Limits
-    admitted: Set<(String, String)>
+    admitted: Map<SourceKey, List<String>>
     operation_source_bytes: Int
     targets: List<(Int, List<ModuleVersion>)>
     stopped: String?
@@ -77,7 +80,7 @@ pub struct Request {
 pub fn new(limits: Limits) -> Request {
     Request(
         limits,
-        admitted: Set<(String, String)>(),
+        admitted: Map<SourceKey, List<String>>(),
         operation_source_bytes: 0,
         targets: [],
         stopped: None,
@@ -85,8 +88,17 @@ pub fn new(limits: Limits) -> Request {
 }
 
 pub fn admit(request: inout Request, file: String, source: String) -> Result<(), String> {
+    let _ = try source_version(&request, file, source)
+    Ok(())
+}
+
+pub fn source_version(
+    request: inout Request,
+    file: String,
+    source: String,
+) -> Result<Int, String> {
     match admit_source(&request, file, source) {
-        Ok(()) => Ok(())
+        Ok(index) => Ok(index)
         Err((code, message)) => Err("{code}: {message}")
     }
 }
@@ -95,7 +107,7 @@ pub fn admit_source(
     request: inout Request,
     file: String,
     source: String,
-) -> Result<(), (String, String)> {
+) -> Result<Int, (String, String)> {
     if let Some(field) = request.stopped {
         return Err(failure(request.limits, field))
     }
@@ -104,17 +116,20 @@ pub fn admit_source(
     if bytes > source_limit {
         return Err(stop(&request, "source_bytes"))
     }
-    let version = (file, source)
-    if request.admitted.contains(version) {
-        return Ok(())
+    let key = tool_paths.source_key(file)
+    var versions = request.admitted[key] ?? List<String>()
+    if let Some(index) = versions.index_of(source) {
+        return Ok(index)
     }
     let operation_limit = request.limits.operation_source_bytes
     if bytes > operation_limit - request.operation_source_bytes {
         return Err(stop(&request, "operation_source_bytes"))
     }
-    request.admitted.add(version)
+    let index = versions.len()
+    versions.push(source)
+    request.admitted[key] = versions
     request.operation_source_bytes += bytes
-    Ok(())
+    Ok(index)
 }
 
 /// Counts a single published version's diagnostics. Speculations do not call this.

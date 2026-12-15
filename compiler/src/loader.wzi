@@ -465,7 +465,7 @@ pub fn admit_source(
     text: String,
 ) -> Result<(), LoadError> {
     match query_accounting.admit_source(&request, path, text) {
-        Ok(()) => Ok(())
+        Ok(_) => Ok(())
         Err((code, message)) => Err(LoadError(code, path, message))
     }
 }

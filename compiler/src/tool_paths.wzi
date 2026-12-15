@@ -52,6 +52,27 @@ pub fn virtual(path: String) -> Bool {
         && parts[0].to_lower() != "file"
 }
 
+pub enum SourceKey {
+    File(String)
+    Document(String)
+}
+
+/// A parent component can traverse a link. Only separators and single dots are redundant.
+pub fn source_key(path: String) -> SourceKey {
+    if virtual(path) {
+        return SourceKey.Document(path)
+    }
+    let root = if path.starts_with("//") {
+        "//"
+    } else if path.starts_with("/") {
+        "/"
+    } else {
+        ""
+    }
+    let parts = path.split("/").filter(fn(part) { part != "" && part != "." })
+    SourceKey.File("{root}{parts.join("/")}")
+}
+
 pub fn lexical(path: String) -> String {
     if virtual(path) {
         return path
