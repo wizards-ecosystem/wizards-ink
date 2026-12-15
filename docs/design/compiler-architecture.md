@@ -1341,8 +1341,9 @@ wizhost test app.wzm --project . --filter parser --json
 wizhost build app-mono.wzm --project . --output app
 ```
 
-`run` and `test` use the VM. `build` requires a monomorphized image and links
-the executable with the installed native runtime. Each command derives the
+`run` and `test` use the VM. The frontend prepares the instances for `build`,
+including the erased bodies that polymorphic recursion needs. The host compiles
+each body and links with the installed native runtime. Each command derives the
 launch from the verified code. Only an explicit `--project` supplies a lock.
 Source audits still run through the source CLI, which can supply the manifest
 of declared and inferred effects.

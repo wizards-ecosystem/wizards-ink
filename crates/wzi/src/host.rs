@@ -198,11 +198,6 @@ fn executable(program: &Program, launch: &LaunchArgs) -> Result<Vec<u8>, ExitCod
             },
         )
     };
-    if program.bodies.iter().any(|body| body.generics != 0) {
-        return Err(refuse(
-            "building an executable requires a monomorphized image".to_string(),
-        ));
-    }
     let profile = launch
         .execution
         .profile()
