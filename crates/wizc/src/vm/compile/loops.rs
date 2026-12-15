@@ -197,7 +197,8 @@ impl Compiler<'_> {
                 at,
             );
         }
-        self.bind(pat, item, at);
+        let span = self.ast(module).expr(body).span;
+        self.bind(pat, item, At { span, ..at });
         self.enter_loop();
         let scratch = self.temp();
         self.after_expr(body, scratch, move |this| {
@@ -414,8 +415,10 @@ impl Compiler<'_> {
 
     fn enter_loop(&mut self) {
         let scopes = self.frame_mut().scopes.len() as u32;
+        let temps = self.mark();
         self.frame_mut().loops.push(LoopContext {
             scopes,
+            temps,
             breaks: Vec::new(),
             continues: Vec::new(),
         });

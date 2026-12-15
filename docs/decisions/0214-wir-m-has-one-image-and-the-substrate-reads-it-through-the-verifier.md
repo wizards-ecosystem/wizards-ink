@@ -15,6 +15,7 @@
   one past the version it replaced: a module's location is its path and source, with no table
   mapping generated text to a declaration),
   [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (the second Revisit-if is answered; an image never authorizes its own launch)
+  [ADR-0237](0237-a-launch-is-derived-from-the-verified-image-it-runs.md) (a launch is derived from the image's code, not its entry effects)
 - Amended 2026-11-30 (format version 3): each cleanup owner records whether its type can hold a
   resource, and the ownership class `resource` tells such a linear value from one whose type cannot
   hold one, so the verifier refuses an owner released unsearched that may hold one

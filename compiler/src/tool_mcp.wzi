@@ -59,6 +59,28 @@ struct Connection {
     workspaces: Map<String, Service>
 }
 
+struct InitializeResult {
+    protocol_version: String as "protocolVersion"
+    capabilities: ServerCapabilities
+    server_info: Implementation as "serverInfo"
+    instructions: String
+}
+
+struct ServerCapabilities {
+    tools: Listing
+    resources: Listing
+}
+
+struct Listing {
+    list_changed: Bool as "listChanged"
+}
+
+struct Implementation {
+    name: String
+    title: String
+    version: String
+}
+
 pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
     var connection = Connection(
         input,
@@ -225,26 +247,13 @@ fn initialize(connection: inout Connection, message: Message) -> json.Value? {
     let speaking = if legacy.contains(asked) { asked } else { legacy[0] }
     connection.phase = Phase.Initialized
     connection.era = Era.Legacy
-    Some(
-        tool_rpc.result(
-            id,
-            tool_json.object(
-                [
-                    tool_json.member("protocolVersion", json.Value.Text(speaking)),
-                    tool_json.member("capabilities", server_capabilities()),
-                    tool_json.member("serverInfo", server(connection.release)),
-                    tool_json.member(
-                        "instructions",
-                        json
-                            .Value
-                            .Text(
-                                "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file` before asking about source. Use `members` after a dot, `holes` to find `???`, and `contextFor` at a hole.",
-                            ),
-                    ),
-                ],
-            ),
-        ),
+    let answer = InitializeResult(
+        protocol_version: speaking,
+        capabilities: server_capabilities(),
+        server_info: server(connection.release),
+        instructions: "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file` before asking about source. Use `members` after a dot, `holes` to find `???`, and `contextFor` at a hole.",
     )
+    Some(tool_rpc.result(id, tool_json.document(answer)))
 }
 
 fn initialize_version(params: json.Value) -> Result<String, String> {
@@ -334,7 +343,10 @@ fn modern_request(
         "server/discover" => {
             var fields = [
                 tool_json.member("supportedVersions", tool_json.strings([modern])),
-                tool_json.member("capabilities", server_capabilities()),
+                tool_json.member(
+                    "capabilities",
+                    tool_json.document(server_capabilities()),
+                ),
                 tool_json.member(
                     "instructions",
                     json
@@ -584,26 +596,13 @@ fn icon(value: json.Value) -> Bool {
     }
 }
 
-fn server_capabilities() -> json.Value {
-    let unchanging = tool_json.object(
-        [tool_json.member("listChanged", json.Value.Bool(false))],
-    )
-    tool_json.object(
-        [
-            tool_json.member("tools", unchanging),
-            tool_json.member("resources", unchanging),
-        ],
-    )
+fn server_capabilities() -> ServerCapabilities {
+    let unchanging = Listing(list_changed: false)
+    ServerCapabilities(tools: unchanging, resources: unchanging)
 }
 
-fn server(release: String) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("name", json.Value.Text("wzi")),
-            tool_json.member("title", json.Value.Text("Wizzy compiler")),
-            tool_json.member("version", json.Value.Text(release)),
-        ],
-    )
+fn server(release: String) -> Implementation {
+    Implementation(name: "wzi", title: "Wizzy compiler", version: release)
 }
 
 fn modern_reply(
@@ -616,7 +615,9 @@ fn modern_reply(
     result.push(
         tool_json.member(
             "_meta",
-            tool_json.object([tool_json.member(server_key, server(release))]),
+            tool_json.object(
+                [tool_json.member(server_key, tool_json.document(server(release)))],
+            ),
         ),
     )
     tool_rpc.result(id, tool_json.object(result))

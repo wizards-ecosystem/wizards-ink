@@ -8,6 +8,7 @@ use wizc::authority::CheckedLaunch;
 use wizc::interp;
 use wizc::vm;
 use wizexec::authority::Launch;
+use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::RunOutcome;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
@@ -64,7 +65,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
     std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
-        let launch = Launch::unflagged(&checked);
+        let launch = Launch::unflagged(&checked, &units).unwrap();
         let mut runs = Vec::new();
         if !source.contains("spawn ") {
             let mut tree = SimulationDriver::new(seed);
@@ -74,20 +75,14 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         let mut bytecode = SimulationDriver::new(seed);
         let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
         runs.push(finished("VM", &bytecode, outcome));
-        let program = vm::compile(&checked, &units).expect("an executable program");
-        let native = wizgen::compile(&program).expect("a native program");
+        let mono = vm::compile_mono(&checked, &units).expect("a mono image");
+        let record = LaunchRecord {
+            launch: Launch::unflagged_for(&mono),
+            profile: ExecutionProfile::default(),
+        };
+        let loaded = wizgen::load(&mono, &record).expect("the executable's lowering");
         let mut machine = SimulationDriver::new(seed);
-        let outcome = vm::run_main_on(
-            &checked,
-            &units,
-            &launch,
-            &mut machine,
-            ExecutionProfile::default(),
-            Some(vm::NativeTier {
-                program: &program,
-                native: &native,
-            }),
-        );
+        let outcome = wizbin::run_loaded::<wizbin::Core>(&loaded, &mut machine);
         runs.push(finished("native", &machine, outcome));
         runs
     })
@@ -119,7 +114,7 @@ fn production(source: &str, tree_walk: bool) -> Vec<String> {
     std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
-        let launch = Launch::unflagged(&checked);
+        let launch = Launch::unflagged(&checked, &units).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
         let outcome = if tree_walk {
@@ -197,8 +192,12 @@ fn a_fault_report_leaves_secret_text_out() {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
         let mut driver = SimulationDriver::new(7);
-        let outcome =
-            vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut driver);
+        let outcome = vm::run_main_with_driver(
+            &checked,
+            &units,
+            &Launch::unflagged(&checked, &units).unwrap(),
+            &mut driver,
+        );
         finished("VM", &driver, outcome)
     })
     .join()

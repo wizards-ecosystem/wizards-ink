@@ -9,18 +9,35 @@ use wizir::ids::ModuleId;
 use wizir::numeric::{Exact, FixedInt, FloatKind, IntKind, RawFloat};
 use wizir::span::Span;
 
-use super::{At, Compiler};
+use super::{At, Compiler, HeldTemp};
 
 impl Compiler<'_> {
     pub(super) fn emit(&mut self, op: Op, at: At) -> usize {
         let resume = self.scope_plan(at.site);
+        // A cleanup may release an owner older than one it leaves, as a pattern's residue: its
+        // plan keeps the one newest-first order every plan of the body shares.
         let plan = if let Op::Cleanup(_, cleanup) = op {
-            let mut entries = self.program.cleanups[cleanup as usize].entries.clone();
-            for entry in &self.program.cleanups[resume as usize].entries {
-                if !entries.iter().any(|owned| owned.slot == entry.slot) {
-                    entries.push(entry.clone());
+            let cleaned = &self.program.cleanups[cleanup as usize].entries;
+            let mut owned = self.program.cleanups[resume as usize].entries.clone();
+            for entry in &mut owned {
+                if let Some(cleaned) = cleaned.iter().find(|drop| drop.slot == entry.slot) {
+                    *entry = cleaned.clone();
                 }
             }
+            let temps_start = self.frame().temps_start();
+            let newer = cleaned
+                .iter()
+                .filter(|drop| owned.iter().all(|entry| entry.slot != drop.slot))
+                .map(|drop| {
+                    let fresh = if drop.slot < temps_start {
+                        0
+                    } else {
+                        usize::MAX
+                    };
+                    (drop.clone(), self.acquired(drop.slot).unwrap_or(fresh))
+                })
+                .collect();
+            let entries = self.by_age(owned, newer);
             self.intern_plan(CleanupPlan::pending_call(entries, resume))
         } else {
             resume
@@ -64,6 +81,12 @@ impl Compiler<'_> {
         frame.unwind.push(plan);
         frame.annotations.push(narrowing);
         frame.result_ownership.push(ownership);
+        if let Some(reg) = assigned {
+            frame
+                .first_writes
+                .entry(reg)
+                .or_insert(frame.code.len() - 1);
+        }
         if !ownership.is_linear()
             && let Some(reg) = assigned
             && frame.held_results.contains_key(&reg)
@@ -74,7 +97,7 @@ impl Compiler<'_> {
             && let Some(reg) = assigned
             && frame.result_contexts.contains_key(&reg)
         {
-            frame.acquisitions.push(wizir::memory::Acquisition {
+            frame.acquire(wizir::memory::Acquisition {
                 pc: frame.code.len() - 1,
                 reg,
                 binding: false,
@@ -147,7 +170,39 @@ impl Compiler<'_> {
     }
 
     pub(super) fn release(&mut self, mark: u32) {
-        self.frame_mut().next_temp = mark;
+        let frame = self.frame_mut();
+        frame.next_temp = mark;
+        frame.evaluated.retain(|temp| temp.reg < mark);
+    }
+
+    /// The held temporary in `reg` is evaluated, and an exit before its consumer releases it.
+    pub(super) fn evaluated_temp(&mut self, reg: Reg, lexical: bool) {
+        if self
+            .frame()
+            .ownership
+            .get(reg as usize)
+            .copied()
+            .flatten()
+            .is_some_and(OwnershipClass::is_linear)
+        {
+            return;
+        }
+        let frame = self.frame_mut();
+        let temp = HeldTemp {
+            reg,
+            stamp: frame.code.len(),
+            scopes: frame.scopes.len() as u32,
+            lexical,
+        };
+        frame.evaluated.retain(|evaluated| evaluated.reg != reg);
+        frame.evaluated.push(temp);
+    }
+
+    /// The exit at hand takes the held temporary in `reg` itself.
+    pub(super) fn consume_temp(&mut self, reg: Reg) {
+        self.frame_mut()
+            .evaluated
+            .retain(|evaluated| evaluated.reg != reg);
     }
 
     pub(super) fn temp(&mut self) -> Reg {

@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use crate::prim::{Fail, Outcome, binary};
 use crate::render;
 use crate::rule::Rule;
+use crate::seq::{Holds, Seq};
+use crate::table::Table;
 use crate::term::{
     ArgKind, BinOp, Callee, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site, Stmt, T,
     Term, UnOp,
@@ -34,20 +36,30 @@ pub trait Driver {
     fn stderr(&mut self, text: &str) -> Result<(), HostError>;
     fn flush(&mut self) -> Result<(), HostError>;
     fn args(&mut self) -> Vec<String>;
+    /// The path of the executable the process runs, where the host has one.
+    fn executable(&mut self) -> Option<String>;
     fn fs_read(&mut self, path: &str) -> Result<String, HostError>;
     fn fs_write(&mut self, path: &str, text: &str) -> Result<(), HostError>;
+    fn fs_read_bytes(&mut self, path: &str) -> Result<Vec<u8>, HostError>;
+    fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), HostError>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
     /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
     fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
-    /// `stdin-read(count)`: at most `count` octets of standard input, `None` once it has ended.
-    fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, HostError>;
+    /// `stdin-read(count, until)`: at most `count` octets of standard input, through the first `until`
+    /// among them when given; `None` once it has ended.
+    fn stdin_read(&mut self, count: usize, until: Option<u8>)
+    -> Result<Option<Vec<u8>>, HostError>;
     /// `env(name)`.
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
     fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String>;
     fn monotonic(&mut self) -> i64;
+    /// The wall clock in milliseconds since the Unix epoch.
+    fn now(&mut self) -> i64;
     fn entropy(&mut self) -> u64;
+    /// `count` octets of secret-grade randomness.
+    fn secret_bytes(&mut self, count: usize) -> Result<Vec<u8>, HostError>;
     /// `exit(code)`, recorded before the run terminates.
     fn exit(&mut self, code: u8);
 }
@@ -370,7 +382,7 @@ struct Return {
 #[derive(Debug)]
 enum Iter {
     List {
-        items: Rc<Vec<Value>>,
+        items: Seq<Value>,
         next: usize,
     },
     Range {
@@ -411,7 +423,7 @@ enum Pending {
 
 #[derive(Default, Debug)]
 struct Matched {
-    binds: Vec<(u32, Value)>,
+    binds: BTreeMap<(u32, u32), Value>,
     drops: Vec<Value>,
     retired: Vec<Tag>,
 }
@@ -908,7 +920,7 @@ impl<'program> Machine<'program> {
         self.fire(Rule::RLocal);
         let value = match &**term {
             Term::Tuple(_) => Value::Tuple(Rc::new(done)),
-            Term::List(_) => Value::List(Rc::new(done)),
+            Term::List(_) => Value::List(Seq::from(done)),
             Term::Ctor(data, ctor, items) => {
                 let mut fields = vec![Value::Hole; items.len()];
                 for ((field, _), value) in items.iter().zip(done) {
@@ -925,19 +937,13 @@ impl<'program> Machine<'program> {
                 }))
             }
             Term::Map(_, site) => {
-                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(done.len() / 2);
+                let mut entries = Table::default();
                 let mut displaced = Vec::new();
                 let mut done = done.into_iter();
                 while let (Some(key), Some(item)) = (done.next(), done.next()) {
-                    match entries.iter().position(|(stored, _)| equal(stored, &key)) {
-                        Some(at) => {
-                            let (_, old) = std::mem::replace(&mut entries[at], (key, item));
-                            displaced.push(old);
-                        }
-                        None => entries.push((key, item)),
-                    }
+                    displaced.extend(entries.insert(key, item));
                 }
-                let map = Value::Map(Rc::new(entries));
+                let map = Value::Map(entries);
                 self.fire(Rule::RMap);
                 if displaced.iter().any(owns_leaf) {
                     self.fire(Rule::RDrop);
@@ -1129,7 +1135,7 @@ impl<'program> Machine<'program> {
                     self.commit_arm(&term, arm, matched)?;
                 } else {
                     let base = self.act().base;
-                    for (slot, _) in &matched.binds {
+                    for (_, slot) in matched.binds.keys() {
                         self.store[base + *slot as usize] = Slot::Empty;
                     }
                     self.select(&term, arm + 1, scrutinee)?;
@@ -1207,25 +1213,25 @@ impl<'program> Machine<'program> {
             }
             Frame::IterStart(term) => {
                 let iter = match value {
-                    Value::List(items) | Value::Set(items) | Value::Deque(items) => {
-                        Iter::List { items, next: 0 }
-                    }
+                    Value::List(items) | Value::Deque(items) => Iter::List { items, next: 0 },
+                    Value::Set(members) => Iter::List {
+                        items: members.keys().cloned().collect(),
+                        next: 0,
+                    },
                     Value::Bytes(octets) => Iter::List {
-                        items: Rc::new(
-                            octets
-                                .iter()
-                                .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)))
-                                .collect(),
-                        ),
+                        items: octets
+                            .iter()
+                            .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)))
+                            .collect(),
                         next: 0,
                     },
                     Value::Map(entries) => Iter::List {
-                        items: Rc::new(
-                            Rc::unwrap_or_clone(entries)
-                                .into_iter()
-                                .map(|(key, item)| Value::Tuple(Rc::new(vec![key, item])))
-                                .collect(),
-                        ),
+                        items: entries
+                            .iter()
+                            .map(|(key, item)| {
+                                Value::Tuple(Rc::new(vec![key.clone(), item.clone()]))
+                            })
+                            .collect(),
                         next: 0,
                     },
                     Value::Datum(datum) if datum.data == self.program.range => {
@@ -1393,7 +1399,7 @@ impl<'program> Machine<'program> {
                 scrutinee, matched, ..
             } => {
                 let base = self.act().base;
-                for (slot, _) in &matched.binds {
+                for (_, slot) in matched.binds.keys() {
                     self.store[base + *slot as usize] = Slot::Empty;
                 }
                 self.unwind_held(vec![scrutinee], signal);
@@ -1744,16 +1750,12 @@ impl<'program> Machine<'program> {
             }
             (range @ Step::Range { .. }, Value::List(items)) => {
                 let (from, to) = selected(range, items.len())?;
-                return Ok(Value::List(Rc::new(items[from..to].to_vec())));
+                return Ok(Value::List(items.slice(from, to)));
             }
             _ => {}
         }
         if let (Step::Key(key, _), Value::Map(entries)) = (last, current) {
-            let found = entries
-                .iter()
-                .find(|(stored, _)| equal(stored, key))
-                .map(|(_, item)| item.clone());
-            return Ok(match found {
+            return Ok(match entries.get(key).cloned() {
                 Some(item) => Value::datum(self.program.option, 0, vec![item]),
                 None => Value::datum(self.program.option, 1, Vec::new()),
             });
@@ -1838,10 +1840,9 @@ impl<'program> Machine<'program> {
                 let Value::List(more) = value else {
                     return Err(Fault::NoRule("a write of no list into a list's range"));
                 };
-                let items = Rc::make_mut(items);
                 let (from, to) = selected(last, items.len())?;
-                let removed: Vec<Value> = items.splice(from..to, more.iter().cloned()).collect();
-                return if removed.iter().any(owns_leaf) {
+                let removed = items.splice(from, to, more);
+                return if owns_leaf(&Value::List(removed)) {
                     Err(Fault::Overwritten)
                 } else {
                     Ok(())
@@ -1856,14 +1857,8 @@ impl<'program> Machine<'program> {
             let Value::Map(entries) = self.at_mut(&prefix)? else {
                 return Err(Fault::NoRule("a key of a value that is no map"));
             };
-            let entries = Rc::make_mut(entries);
-            let mut old = Value::Hole;
-            if let Some(at) = entries.iter().position(|(stored, _)| equal(stored, key)) {
-                old = std::mem::replace(&mut entries[at], (key.clone(), value)).1;
-            } else {
-                entries.push((key.clone(), value));
-            }
-            return if owns_leaf(&old) {
+            let old = entries.insert(key.clone(), value);
+            return if old.as_ref().is_some_and(owns_leaf) {
                 Err(Fault::Overwritten)
             } else {
                 Ok(())
@@ -2246,7 +2241,7 @@ impl<'program> Machine<'program> {
             self.fire(Rule::GPattern);
             if let Some(guard) = &arm.guard {
                 let base = self.act().base;
-                for (slot, value) in &matched.binds {
+                for ((_, slot), value) in &matched.binds {
                     self.store[base + *slot as usize] = Slot::Loan(value.clone());
                 }
                 let guard = Rc::clone(guard);
@@ -2273,7 +2268,7 @@ impl<'program> Machine<'program> {
         let arm = &arms[index];
         let base = self.act().base;
         let mut declared = Vec::with_capacity(matched.binds.len());
-        for (slot, value) in matched.binds {
+        for ((_, slot), value) in matched.binds {
             self.store[base + slot as usize] = Slot::Val(value);
             declared.push(slot);
         }
@@ -2300,7 +2295,7 @@ impl<'program> Machine<'program> {
         let Some(Frame::Scope(scope)) = self.frames.last_mut() else {
             return Err(self.no_rule(Rule::RControl, "a binding outside a scope"));
         };
-        for (slot, value) in matched.binds {
+        for ((_, slot), value) in matched.binds {
             self.store[base + slot as usize] = Slot::Val(value);
             scope.declared.push(slot);
         }
@@ -2329,12 +2324,13 @@ impl<'program> Machine<'program> {
             Iter::List { items, next } if *next < items.len() => {
                 let at = *next;
                 *next += 1;
-                Some(match Rc::get_mut(items) {
-                    Some(owned) if owns_leaf(&owned[at]) => {
-                        std::mem::replace(&mut owned[at], Value::Hole)
-                    }
-                    _ => items[at].clone(),
-                })
+                if items.get(at).is_some_and(owns_leaf) {
+                    items
+                        .get_mut(at)
+                        .map(|item| std::mem::replace(item, Value::Hole))
+                } else {
+                    items.get(at).cloned()
+                }
             }
             Iter::Range {
                 next,
@@ -2526,6 +2522,9 @@ fn registers_tags(control: &Control, frames: &[Frame], store: &[Slot], found: &m
 /// `[S-CLEANUP-PLAN]` as entries, in the order `leaves` closes them: each resource leaf's close, and the
 /// release of each channel handle outside the leaves at its own position.
 fn plan_of(value: Value, plan: &mut Vec<Entry>) {
+    if !value.holds() {
+        return;
+    }
     match value {
         Value::Channel(chan) => plan.push(Entry::Release(vec![chan])),
         Value::Datum(datum) if datum.tag.is_some() => plan.push(Entry::Close(Value::Datum(datum))),
@@ -2534,14 +2533,19 @@ fn plan_of(value: Value, plan: &mut Vec<Entry>) {
                 plan_of(field, plan);
             }
         }
-        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
+        Value::Tuple(items) => {
             for item in Rc::unwrap_or_clone(items).into_iter().rev() {
                 plan_of(item, plan);
             }
         }
+        Value::List(items) | Value::Deque(items) => {
+            for item in items.held().into_iter().rev() {
+                plan_of(item.clone(), plan);
+            }
+        }
         Value::Map(entries) => {
-            for (_, item) in Rc::unwrap_or_clone(entries).into_iter().rev() {
-                plan_of(item, plan);
+            for item in entries.held().into_iter().rev() {
+                plan_of(item.clone(), plan);
             }
         }
         Value::Closure(closure) => {
@@ -2587,7 +2591,7 @@ fn frame_tags(frame: &Frame, found: &mut Vec<Tag>) {
             }
         }
         Frame::Iterate(_, Iter::List { items, .. }) => {
-            for value in items.iter() {
+            for value in items.held() {
                 tags(value, found);
             }
         }
@@ -2646,9 +2650,7 @@ fn project<'value>(value: &'value Value, step: &Step) -> Result<&'value Value, F
             .and_then(|at| items.get(at))
             .ok_or_else(|| Fault::Panic(index_outside(*at, items.len()), *site)),
         (Value::Map(entries), Step::Key(key, site)) => entries
-            .iter()
-            .find(|(stored, _)| equal(stored, key))
-            .map(|(_, item)| item)
+            .get(key)
             .ok_or_else(|| Fault::Panic("no value for this key".to_string(), *site)),
         _ => Err(Fault::NoRule("a path through a value without it")),
     }
@@ -2666,17 +2668,14 @@ fn project_mut<'value>(value: &'value mut Value, step: &Step) -> Result<&'value 
             .ok_or(Fault::NoRule("a field the value lacks")),
         (Value::List(items), Step::Index(at, site)) => {
             let len = items.len();
-            match usize::try_from(*at).ok().filter(|at| *at < len) {
-                Some(at) => Ok(&mut Rc::make_mut(items)[at]),
-                None => Err(Fault::Panic(index_outside(*at, len), *site)),
-            }
+            usize::try_from(*at)
+                .ok()
+                .and_then(|at| items.get_mut(at))
+                .ok_or_else(|| Fault::Panic(index_outside(*at, len), *site))
         }
-        (Value::Map(entries), Step::Key(key, site)) => {
-            match entries.iter().position(|(stored, _)| equal(stored, key)) {
-                Some(at) => Ok(&mut Rc::make_mut(entries)[at].1),
-                None => Err(Fault::Panic("no value for this key".to_string(), *site)),
-            }
-        }
+        (Value::Map(entries), Step::Key(key, site)) => entries
+            .get_mut(key)
+            .ok_or_else(|| Fault::Panic("no value for this key".to_string(), *site)),
         _ => Err(Fault::NoRule("a path through a value without it")),
     }
 }
@@ -2690,8 +2689,8 @@ fn matches(pat: &Pat, value: &Value, matched: &mut Matched) -> bool {
             }
             true
         }
-        Pat::Bind(slot) => {
-            matched.binds.push((*slot, value.clone()));
+        Pat::Bind { slot, position } => {
+            matched.binds.insert((*position, *slot), value.clone());
             true
         }
         Pat::Literal(literal) => equal(literal, value),
@@ -2746,8 +2745,8 @@ fn loop_site(term: &T) -> Site {
 /// What the loop still holds: a linear list's unvisited items, or the whole of a non-linear one.
 fn remainder(iter: Iter) -> Vec<Value> {
     match iter {
-        Iter::List { items, next } if items.iter().any(owns_leaf) => {
-            Rc::unwrap_or_clone(items).split_off(next)
+        Iter::List { items, next } if owns_leaf(&Value::List(items.clone())) => {
+            items.split_at(next).1.to_vec()
         }
         Iter::List { items, .. } => vec![Value::List(items)],
         Iter::Range { .. } | Iter::Down { .. } | Iter::Done => Vec::new(),

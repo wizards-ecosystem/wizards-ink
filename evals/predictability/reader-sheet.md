@@ -132,7 +132,7 @@ Every snippet starts with the same question:
 
 - **Q1.** Which values of `config` and `tags[0]` does the task started on line 15 see?
 - **Q2.** Can a task change the parent's `config`?
-- **Q3.** What does the second `early.join()` on line 22 do?
+- **Q3.** What would a second `early.join()` after line 21 do?
 - **Q4.** Which lines can suspend the main task?
 
 ### S08 (`s08_crates.wzi`)
@@ -147,7 +147,7 @@ Every snippet starts with the same question:
 
 - **Q1.** Does `fill(roomy, 2)` on line 18 suspend?
 - **Q2.** On line 25, when does `tight.send(7)` complete?
-- **Q3.** Does either `sum.join()` on line 27 suspend, and what does each return?
+- **Q3.** Does `sum.join()` on line 27 suspend, and what does it return?
 - **Q4.** What happens on line 30?
 - **Q5.** Can `checksum` suspend? Can it be interrupted by the scheduler?
 

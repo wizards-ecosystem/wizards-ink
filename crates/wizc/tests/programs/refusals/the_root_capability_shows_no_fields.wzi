@@ -1,4 +1,6 @@
 // check-fail
 fn main(caps: Caps) uses io {
     print("{caps.granted}") //~ ERROR sealed-representation
+    let held: Caps? = Some(caps)
+    print("{held?.granted}") //~ ERROR sealed-representation
 }

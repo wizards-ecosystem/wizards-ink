@@ -90,12 +90,16 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
                 "deleting the unreached `{deleted}` at byte {start} changed the VM's run\n  recorded: {recorded:?}\n  variant:  {vm:?}"
             ));
         }
-        match wizgen::compile(&variant.program) {
+        let units: Vec<_> = variant.modules.iter().map(ModuleData::unit).collect();
+        let native = vm::compile_mono(&variant.checked, &units)
+            .map_err(|error| error.to_string())
+            .and_then(|mono| observe_loaded(&variant, case, &mono, true));
+        drop(units);
+        match native {
             Ok(native) => {
-                let native = observe(&variant, case, Engine::Native(&variant.program, &native));
-                if native != recorded {
+                if let Some(divergence) = loaded_divergence("the native run", &recorded, &native) {
                     failures.push(format!(
-                        "deleting the unreached `{deleted}` at byte {start} changed the native run\n  recorded: {recorded:?}\n  variant:  {native:?}"
+                        "deleting the unreached `{deleted}` at byte {start}: {divergence}"
                     ));
                 }
             }

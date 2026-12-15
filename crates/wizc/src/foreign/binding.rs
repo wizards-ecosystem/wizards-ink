@@ -1,5 +1,5 @@
 use crate::ast::{
-    ClauseWord, ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind,
+    ClauseWord, ForeignDef, ForeignKind, Item, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
 use crate::check::types::Ty;
 use crate::check::world::{BuiltinType, builtin_type};
@@ -44,6 +44,39 @@ impl ForeignDef {
                 }
             })
     }
+}
+
+/// The path the wrappers call to make the `error` enum from a native code.
+pub fn from_code(module: &Module, def: &ForeignDef) -> Vec<String> {
+    let error = def.header("error").unwrap_or_default();
+    let Some(imported) = module.written_items().iter().find_map(|item| match item {
+        Item::Import(import) if import.bound_name().is_some_and(|name| name.text == error) => {
+            Some(import)
+        }
+        _ => None,
+    }) else {
+        return vec!["from_code".to_string()];
+    };
+    if imported.path.len() < 2 {
+        return vec!["from_code".to_string()];
+    }
+    let qualifier = module.written_items().iter().find_map(|item| match item {
+        Item::Import(import)
+            if import.path.len() + 1 == imported.path.len()
+                && import
+                    .path
+                    .iter()
+                    .zip(&imported.path)
+                    .all(|(module, ty)| module.text == ty.text) =>
+        {
+            import.bound_name().map(|name| name.text.clone())
+        }
+        _ => None,
+    });
+    vec![
+        qualifier.unwrap_or_else(|| imported.path[imported.path.len() - 2].text.clone()),
+        "from_code".to_string(),
+    ]
 }
 
 fn word(words: &[ClauseWord], at: usize) -> &str {

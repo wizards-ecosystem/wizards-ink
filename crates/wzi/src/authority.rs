@@ -253,13 +253,11 @@ fn render_transition(
         transition.ceiling.change
     ))?;
     output.push_format(format_args!(
-        "Entry: {}; declaration byte offsets: {} -> {}; replacement: {} bytes\nProfile: accounting version {}; limits {:?}\n",
+        "Entry: {}; declaration byte offsets: {} -> {}; replacement: {} bytes\n",
         transition.source_pair.entry,
         transition.source_pair.before_offset,
         transition.source_pair.after_offset,
-        transition.source_pair.replacement.len(),
-        transition.profile.accounting_version,
-        transition.profile.limits
+        transition.source_pair.replacement.len()
     ))?;
     for source in &transition.source_pair.context {
         request.work(1)?;

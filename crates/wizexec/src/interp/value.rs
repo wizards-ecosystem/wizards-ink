@@ -823,8 +823,22 @@ pub enum TaskResult {
     Running(TaskKey),
     Done(Value),
     Cancelled,
+    /// A join moved the result out.
+    Taken,
     /// The scope that started the task has exited and closed what no join took.
     Exited,
+}
+
+impl TaskResult {
+    /// Why a join of a handle in this state fails; a checked program joins only a running or done one.
+    pub fn join_refusal(&self) -> Option<&'static str> {
+        match self {
+            Self::Running(_) | Self::Done(_) => None,
+            Self::Cancelled => Some("joined a task that its scope cancelled"),
+            Self::Taken => Some("joined a task whose result was already taken"),
+            Self::Exited => Some("joined a task after the scope that started it exited"),
+        }
+    }
 }
 
 impl HeapPayload for TaskResult {

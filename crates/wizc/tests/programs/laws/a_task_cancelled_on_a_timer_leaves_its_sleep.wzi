@@ -1,0 +1,30 @@
+// run
+// rules: R-CANCEL-TASK, R-CANCEL
+import std.time
+
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn sleeper(ready: Channel<()>) uses io, time {
+    let held = Ledger(name: "sleeper")
+    ready.send(())
+    time.sleep_ms(60000)
+    print("not reached")
+}
+
+fn main() uses io, time {
+    let ready: Channel<()> = channel(0)
+    scope {
+        let timer = spawn sleeper(ready)
+        let _: ()? = ready.receive()
+        timer.cancel()
+    }
+    print("scope left")
+}

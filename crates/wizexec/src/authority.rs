@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use wizir::foreign::evidence::EvidenceClass;
 
+mod allowance;
 pub mod audit;
 pub mod record;
+pub use allowance::{Allowance, AllowanceError, AmbientUse, LaunchRefusal, Withheld, within};
 pub use audit::{AuditDriver, AuditLog, AuditReport, Enforcer};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -31,7 +33,7 @@ pub struct Bound {
     pub target: String,
 }
 
-/// The ground effects the checked entry needs and the allowance covered, in canonical form ([ADR-0123]).
+/// The effects the entry's code reaches and the bounds the allowance put on them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RootGrant {
     effects: Vec<String>,
@@ -83,20 +85,6 @@ impl Launch {
     /// Whether this launch opens the library of the binding declared as `item` of `module`.
     pub fn opens(&self, module: u32, item: u32) -> bool {
         self.opens.contains(&(module, item))
-    }
-
-    /// The unflagged launch of a compiled program, from what its image carries; an image carries no native reaches, so it opens no library.
-    pub fn unflagged_for(program: &wizir::code::Program) -> Self {
-        Self {
-            root: RootGrant {
-                effects: program.entry_effects.clone(),
-                bounds: Vec::new(),
-            },
-            natives: Vec::new(),
-            opens: BTreeSet::new(),
-            #[cfg(not(target_family = "wasm"))]
-            components: None,
-        }
     }
 
     /// Where the program's components are read from and the digest the lock holds for each.

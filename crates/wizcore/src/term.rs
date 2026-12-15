@@ -25,6 +25,21 @@ pub struct Program {
     pub utf8_error: u32,
     /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
     pub root: Rc<[String]>,
+    /// The prelude's graph domains, which spec/03 shows by their slots, where the prelude has them.
+    pub domains: Option<Domains>,
+}
+
+/// The `Arena` and `Graph` datatypes and the positions of the fields their `Show` reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Domains {
+    pub arena: u32,
+    pub graph: u32,
+    pub tag: u32,
+    pub marks: u32,
+    pub values: u32,
+    pub nodes: u32,
+    pub links: u32,
+    pub ends: u32,
 }
 
 #[derive(Debug)]
@@ -145,7 +160,7 @@ pub enum Loop {
 #[derive(Clone, Debug)]
 pub enum Pat {
     Wild,
-    Bind(u32),
+    Bind { slot: u32, position: u32 },
     Literal(Value),
     Tuple(Vec<Self>),
     Ctor(u32, u32, Vec<Self>),
@@ -153,8 +168,17 @@ pub enum Pat {
     Or(Vec<Self>),
 }
 
+impl Pat {
+    pub fn temporary(slot: u32) -> Self {
+        Self::Bind {
+            slot,
+            position: slot,
+        }
+    }
+}
+
 /// `[G-PLACE]`: a root and a path whose index expressions are evaluated before the place forms.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Proj>,
@@ -166,7 +190,7 @@ pub enum Root {
     Capture(u32),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Proj {
     Field(u32),
     Index(T, Site),
@@ -265,10 +289,14 @@ pub enum Prim {
     Panic,
     Exit,
     Args,
+    /// `env.executable()`.
+    Executable,
     /// `env.var(name)`, the ambient read of one variable.
     EnvVar,
     FsRead,
     FsWrite,
+    FsReadBytes,
+    FsWriteBytes,
     FsExists,
     FsList,
     /// `xs[range]` read as a value.
@@ -347,9 +375,11 @@ pub enum Prim {
     BytesNew,
     ReadLine,
     ReadBytes,
+    ReadUntil,
     WriteBytes,
     Flush,
     Monotonic,
+    Now,
     RandomInt,
     /// A capability narrowed from the root.
     Mint(Mint),
@@ -363,6 +393,8 @@ pub enum Prim {
     SecretEqual,
     SecretExpose,
     SecretExposeBytes,
+    /// `secrets.token`, `bytes` or `int`, and whether a `secrets.Source` is its first argument.
+    SecretDraw(Draw, bool),
     /// `delegate(c)`: `ctor(Delegated, c)` of this datatype.
     Delegate(u32),
     Receive,
@@ -406,8 +438,9 @@ pub enum Prim {
     ChanSend,
     ChanReceive,
     ChanClose,
-    /// `join`, and whether the result type is linear, so the result moves out rather than being copied.
-    TaskJoin(bool),
+    /// `join`, which moves the result out of the handle.
+    TaskJoin,
+    TaskCancel,
     FaultKind,
     FaultMessage,
     FaultSummary,
@@ -444,6 +477,14 @@ pub enum Mint {
     Vars,
     Clock,
     Source,
+    Secrets,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Draw {
+    Token,
+    Bytes,
+    Int,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -455,7 +496,9 @@ pub enum Held {
     Flush,
     ReadLine,
     ReadBytes,
+    ReadUntil,
     Monotonic,
+    Now,
     RandomInt,
 }
 
@@ -469,7 +512,9 @@ impl Held {
             Self::Flush => Prim::Flush,
             Self::ReadLine => Prim::ReadLine,
             Self::ReadBytes => Prim::ReadBytes,
+            Self::ReadUntil => Prim::ReadUntil,
             Self::Monotonic => Prim::Monotonic,
+            Self::Now => Prim::Now,
             Self::RandomInt => Prim::RandomInt,
         }
     }
@@ -477,7 +522,7 @@ impl Held {
     /// The capability that holds the call's effect.
     pub fn holder(self) -> Mint {
         match self {
-            Self::Monotonic => Mint::Clock,
+            Self::Monotonic | Self::Now => Mint::Clock,
             Self::RandomInt => Mint::Source,
             _ => Mint::Console,
         }

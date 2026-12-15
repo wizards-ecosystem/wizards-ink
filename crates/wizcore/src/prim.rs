@@ -3,8 +3,11 @@ use std::rc::Rc;
 
 use crate::machine::{Driver, HostError, HostErrorKind};
 use crate::rule::Rule;
+use crate::seq::Seq;
+use crate::table::Table;
 use crate::term::{
-    Access, Align, BinOp, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program, Radix, UnOp,
+    Access, Align, BinOp, Draw, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program,
+    Radix, UnOp,
 };
 use crate::value::{Capability, Raw, RawWidth, Value, Width, compare, display, domain_name, equal};
 
@@ -76,16 +79,21 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Write
         | Prim::Exit
         | Prim::Args
+        | Prim::Executable
         | Prim::EnvVar
         | Prim::FsRead
         | Prim::FsWrite
+        | Prim::FsReadBytes
+        | Prim::FsWriteBytes
         | Prim::FsExists
         | Prim::FsList
         | Prim::ReadLine
         | Prim::ReadBytes
+        | Prim::ReadUntil
         | Prim::WriteBytes
         | Prim::Flush
         | Prim::Monotonic
+        | Prim::Now
         | Prim::RandomInt => Rule::PHost,
         Prim::Mint(_)
         | Prim::Through(_)
@@ -108,12 +116,14 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::SecretWrapBytes
         | Prim::SecretEqual
         | Prim::SecretExpose
-        | Prim::SecretExposeBytes => Rule::PSecret,
+        | Prim::SecretExposeBytes
+        | Prim::SecretDraw(..) => Rule::PSecret,
         Prim::ChanNew => Rule::RChannel,
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
         Prim::ChanClose => Rule::RCloseChannel,
-        Prim::TaskJoin(_) => Rule::RJoin,
+        Prim::TaskJoin => Rule::RJoin,
+        Prim::TaskCancel => Rule::RCancelTask,
         Prim::FaultKind
         | Prim::FaultMessage
         | Prim::FaultSummary
@@ -166,10 +176,10 @@ fn int(value: &Value) -> i64 {
     }
 }
 
-fn list(value: Value) -> Vec<Value> {
+fn list(value: Value) -> Seq<Value> {
     match value {
-        Value::List(items) => Rc::unwrap_or_clone(items),
-        _ => Vec::new(),
+        Value::List(items) | Value::Deque(items) | Value::Heap(items) => items,
+        _ => Seq::new(),
     }
 }
 
@@ -180,6 +190,14 @@ fn octets(value: &Value) -> &[u8] {
     }
 }
 
+/// The octets of a `Bytes` argument the primitive owns, copied only when another value shares them.
+fn owned_octets(value: Value) -> Vec<u8> {
+    match value {
+        Value::Bytes(octets) => Rc::unwrap_or_clone(octets),
+        _ => Vec::new(),
+    }
+}
+
 fn byte(value: &Value) -> Option<u8> {
     match value {
         Value::Fixed(_, octet) => u8::try_from(*octet).ok(),
@@ -187,40 +205,17 @@ fn byte(value: &Value) -> Option<u8> {
     }
 }
 
-fn items(value: &Value) -> &[Value] {
-    match value {
-        Value::List(items) => items,
-        _ => &[],
-    }
-}
-
-fn members(value: Value) -> Vec<Value> {
-    match value {
-        Value::List(items) | Value::Set(items) | Value::Deque(items) | Value::Heap(items) => {
-            Rc::unwrap_or_clone(items)
-        }
-        _ => Vec::new(),
-    }
-}
-
-fn entries(value: Value) -> Vec<(Value, Value)> {
-    match value {
-        Value::Map(entries) => Rc::unwrap_or_clone(entries),
-        _ => Vec::new(),
-    }
-}
-
-fn entries_of(value: &Value) -> &[(Value, Value)] {
+fn entries(value: Value) -> Table<Value> {
     match value {
         Value::Map(entries) => entries,
-        _ => &[],
+        _ => Table::default(),
     }
 }
 
-fn members_of(value: &Value) -> &[Value] {
+fn members(value: Value) -> Table<()> {
     match value {
-        Value::Set(items) | Value::Deque(items) | Value::Heap(items) => items,
-        _ => &[],
+        Value::Set(members) => members,
+        _ => Table::default(),
     }
 }
 
@@ -387,13 +382,17 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 Err(_) => panic(format!("invalid exit code {code}")),
             }
         }
-        Prim::Args => done(Value::List(Rc::new(
+        Prim::Args => done(Value::List(
             host.driver()
                 .args()
                 .iter()
                 .map(|arg| Value::str(arg))
                 .collect(),
-        ))),
+        )),
+        Prim::Executable => {
+            let path = host.driver().executable().map(|path| Value::str(&path));
+            done(option(program, path))
+        }
         Prim::EnvVar => {
             let name = next();
             let found = host
@@ -417,13 +416,31 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 .map(|()| Value::unit());
             fs_result(program, path, reply)
         }
+        Prim::FsReadBytes => {
+            let path = next();
+            let path = text(&path);
+            let reply = host
+                .driver()
+                .fs_read_bytes(path)
+                .map(|read| Value::Bytes(Rc::new(read)));
+            fs_result(program, path, reply)
+        }
+        Prim::FsWriteBytes => {
+            let (path, written) = (next(), next());
+            let path = text(&path);
+            let reply = host
+                .driver()
+                .fs_write_bytes(path, octets(&written))
+                .map(|()| Value::unit());
+            fs_result(program, path, reply)
+        }
         Prim::FsExists => done(Value::Bool(host.driver().fs_exists(text(&next())))),
         Prim::FsList => {
             let path = next();
             let path = text(&path);
             let reply = host.driver().fs_list(path).map(|mut names| {
                 names.sort();
-                Value::List(Rc::new(names.iter().map(|name| Value::str(name)).collect()))
+                Value::List(names.iter().map(|name| Value::str(name)).collect())
             });
             fs_result(program, path, reply)
         }
@@ -445,16 +462,19 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let source = next();
             if let Value::Float(float) = source {
                 let truncated = float.trunc();
-                let inside = truncated >= lowest(target) as f64
-                    && truncated < highest(target) as f64 + 1.0
-                    && fits(target, truncated as i128);
-                return match (inside, checked) {
-                    (true, false) => done(Value::of_integer(target, truncated as i128)),
-                    (true, true) => {
-                        done(some(program, Value::of_integer(target, truncated as i128)))
-                    }
-                    (false, true) => done(option(program, None)),
-                    (false, false) => panic(format!(
+                let converted = if target == Some(Width::U128) {
+                    (truncated >= 0.0 && truncated < 2f64.powi(128))
+                        .then_some(Value::Fixed(Width::U128, truncated as u128 as i128))
+                } else {
+                    (truncated >= lowest(target) as f64
+                        && truncated < highest(target) as f64 + 1.0
+                        && fits(target, truncated as i128))
+                    .then(|| Value::of_integer(target, truncated as i128))
+                };
+                return match (converted, checked) {
+                    (Some(converted), false) => done(converted),
+                    (converted, true) => done(option(program, converted)),
+                    (None, false) => panic(format!(
                         "Float value {float:?} does not fit in {}",
                         domain_name(target)
                     )),
@@ -463,7 +483,11 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let Some((width, value)) = source.integer() else {
                 return panic("a conversion of no integer".to_string());
             };
-            if fits(target, value) {
+            let inside = match exact_value(width, value) {
+                Some(value) => fits(target, value),
+                None => target == Some(Width::U128),
+            };
+            if inside {
                 let converted = Value::of_integer(target, value);
                 done(if checked {
                     some(program, converted)
@@ -474,8 +498,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 done(option(program, None))
             } else {
                 panic(format!(
-                    "{} value {value} does not fit in {}",
+                    "{} value {} does not fit in {}",
                     domain_name(width),
+                    shown_integer(width, value),
                     domain_name(target)
                 ))
             }
@@ -498,6 +523,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 }
             }
             other => match other.integer() {
+                Some((Some(Width::U128), bits)) => done(Value::Float(bits as u128 as f64)),
                 Some((_, value)) => done(Value::Float(value as f64)),
                 None => panic("a conversion of no integer".to_string()),
             },
@@ -603,7 +629,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                             rest: vec![data],
                         };
                     };
-                    let mut octets = octets(&data).to_vec();
+                    let mut octets = owned_octets(data);
                     octets[from..to].copy_from_slice(&encoded);
                     written(Value::Bytes(Rc::new(octets)))
                 }
@@ -611,7 +637,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                     let Some(encoded) = encoded(encoding, endian, &next()) else {
                         return Outcome::Undefined("a push of a value of no number domain");
                     };
-                    let mut octets = octets(&data).to_vec();
+                    let mut octets = owned_octets(data);
                     octets.extend_from_slice(&encoded);
                     written(Value::Bytes(Rc::new(octets)))
                 }
@@ -636,6 +662,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let Some((width, value)) = source.integer() else {
                 return panic("an absolute value of no integer".to_string());
             };
+            if !signed(width) {
+                return done(source);
+            }
             match value.checked_abs().filter(|value| fits(width, *value)) {
                 Some(value) => done(Value::of_integer(width, value)),
                 None => panic(format!("{} overflow in `abs`", domain_name(width))),
@@ -657,46 +686,34 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             };
             done(Value::Int(i64::from(pattern(width, value).count_ones())))
         }
-        Prim::ListNew => done(Value::List(Rc::new(Vec::new()))),
+        Prim::ListNew => done(Value::List(Seq::new())),
         Prim::ListPush => {
             let mut items = list(next());
             items.push(next());
-            Outcome::Done {
-                value: Value::unit(),
-                inout: vec![Value::List(Rc::new(items))],
-                rest: Vec::new(),
-            }
+            written(Value::List(items))
         }
         Prim::ListPop => {
             let mut items = list(next());
             let popped = items.pop();
-            Outcome::Done {
-                value: option(program, popped),
-                inout: vec![Value::List(Rc::new(items))],
-                rest: Vec::new(),
-            }
+            answered(option(program, popped), Value::List(items))
         }
-        Prim::ListLen => done(Value::Int(items(&next()).len() as i64)),
+        Prim::ListLen | Prim::DequeLen | Prim::HeapLen => {
+            done(Value::Int(list(next()).len() as i64))
+        }
         Prim::ListContains => {
-            let (xs, wanted) = (next(), next());
-            done(Value::Bool(
-                items(&xs).iter().any(|item| equal(item, &wanted)),
-            ))
+            let (xs, wanted) = (list(next()), next());
+            done(Value::Bool(xs.iter().any(|item| equal(item, &wanted))))
         }
         Prim::ListSwap => {
             let xs = next();
             let (first, second) = (int(&next()), int(&next()));
-            let len = items(&xs).len();
+            let len = list(xs.clone()).len();
             let valid = |at: i64| usize::try_from(at).ok().filter(|at| *at < len);
             match (valid(first), valid(second)) {
                 (Some(left), Some(right)) => {
                     let mut items = list(xs);
                     items.swap(left, right);
-                    Outcome::Done {
-                        value: Value::unit(),
-                        inout: vec![Value::List(Rc::new(items))],
-                        rest: Vec::new(),
-                    }
+                    written(Value::List(items))
                 }
                 _ => Outcome::Failed {
                     fail: Fail::Panic(format!(
@@ -706,19 +723,15 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 },
             }
         }
-        Prim::ListSort => {
-            let mut items = list(next());
+        Prim::ListSort | Prim::ListSorted => {
+            let mut items = list(next()).to_vec();
             items.sort_by(|left, right| compare(program, left, right));
-            Outcome::Done {
-                value: Value::unit(),
-                inout: vec![Value::List(Rc::new(items))],
-                rest: Vec::new(),
+            let sorted = Value::List(Seq::from(items));
+            if prim == Prim::ListSort {
+                written(sorted)
+            } else {
+                done(sorted)
             }
-        }
-        Prim::ListSorted => {
-            let mut items = list(next());
-            items.sort_by(|left, right| compare(program, left, right));
-            done(Value::List(Rc::new(items)))
         }
         Prim::ReadLine => line(program, host.driver().stdin_line()),
         Prim::WriteBytes => {
@@ -730,6 +743,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         }
         Prim::Flush => emitted(host.driver().flush().is_ok(), STDOUT_FAILED, || {}),
         Prim::Monotonic => done(Value::Int(host.driver().monotonic())),
+        Prim::Now => done(Value::Int(host.driver().now())),
         Prim::RandomInt => {
             let (low, high) = (int(&next()), int(&next()));
             if low > high {
@@ -758,6 +772,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
             (Mint::Source, Value::Capability(Capability::Root(_))) => {
                 done(Value::Capability(Capability::Source))
+            }
+            (Mint::Secrets, Value::Capability(Capability::Root(_))) => {
+                done(Value::Capability(Capability::Secrets))
             }
             _ => Outcome::Undefined("a capability narrowed from no root"),
         },
@@ -794,9 +811,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let admits = |name: &str| seen.as_ref().is_none_or(|seen| seen.contains(name));
             let mut names = host.driver().env_names(&admits);
             names.sort();
-            done(Value::List(Rc::new(
+            done(Value::List(
                 names.iter().map(|name| Value::str(name)).collect(),
-            )))
+            ))
         }
         Prim::SecretWrap => {
             let wrapped = next();
@@ -823,6 +840,23 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             })
         }
         Prim::SecretExposeBytes => done(Value::Bytes(Rc::new(sealed(&next()).to_vec()))),
+        Prim::SecretDraw(draw, held) => {
+            if held && !matches!(next(), Value::Capability(Capability::Secrets)) {
+                return Outcome::Undefined("a draw through no secrets.Source");
+            }
+            let (first, second) = (int(&next()), int(&next()));
+            match draw {
+                Draw::Token => match drawn(host, "token", first) {
+                    Ok(octets) => done(Value::Secret(Rc::new(base64_url(&octets)))),
+                    Err(outcome) => outcome,
+                },
+                Draw::Bytes => match drawn(host, "bytes", first) {
+                    Ok(octets) => done(Value::Secret(Rc::new(octets))),
+                    Err(outcome) => outcome,
+                },
+                Draw::Int => secret_between(host, first, second),
+            }
+        }
         Prim::Delegate(delegated) => done(Value::datum(delegated, 0, vec![next()])),
         Prim::Receive => match next() {
             Value::Datum(datum) => match Rc::unwrap_or_clone(datum).fields.into_iter().next() {
@@ -845,12 +879,18 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
         }
         Prim::BytesNew => done(Value::Bytes(Rc::new(Vec::new()))),
-        Prim::ReadBytes => {
+        Prim::ReadBytes | Prim::ReadUntil => {
+            let until = (prim == Prim::ReadUntil).then(|| byte(&next()).unwrap_or_default());
             let count = int(&next());
             let Ok(count) = usize::try_from(count) else {
-                return panic(format!("read_bytes count {count} is negative"));
+                let call = if until.is_some() {
+                    "read_until"
+                } else {
+                    "read_bytes"
+                };
+                return panic(format!("{call} count {count} is negative"));
             };
-            match host.driver().stdin_read(count) {
+            match host.driver().stdin_read(count, until) {
                 Ok(read) => done(option(
                     program,
                     read.map(|octets| Value::Bytes(Rc::new(octets))),
@@ -872,19 +912,19 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let Some(octet) = byte(&octet) else {
                 return Outcome::Undefined("a push of no octet");
             };
-            let mut data = octets(&data).to_vec();
+            let mut data = owned_octets(data);
             data.push(octet);
             written(Value::Bytes(Rc::new(data)))
         }
         Prim::BytesConcat => {
             let (left, right) = (next(), next());
-            let mut joined = octets(&left).to_vec();
+            let mut joined = owned_octets(left);
             joined.extend_from_slice(octets(&right));
             done(Value::Bytes(Rc::new(joined)))
         }
         Prim::ListToBytes => {
-            let xs = next();
-            let Some(data) = items(&xs).iter().map(byte).collect::<Option<Vec<u8>>>() else {
+            let xs = list(next());
+            let Some(data) = xs.iter().map(byte).collect::<Option<Vec<u8>>>() else {
                 return Outcome::Undefined("a list of something other than octets");
             };
             done(Value::Bytes(Rc::new(data)))
@@ -917,56 +957,53 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                     None => panic(slice_outside(*start, *end, *inclusive, data.len())),
                 };
             }
-            let items = items(&xs);
+            let items = list(xs);
             match selection(*start, *end, *inclusive, items.len()) {
-                Some((from, to)) => done(Value::List(Rc::new(items[from..to].to_vec()))),
+                Some((from, to)) => done(Value::List(items.slice(from, to))),
                 None => panic(slice_outside(*start, *end, *inclusive, items.len())),
             }
         }
         Prim::ListGet => {
-            let (xs, at) = (next(), int(&next()));
-            let found = usize::try_from(at)
-                .ok()
-                .and_then(|at| items(&xs).get(at).cloned());
+            let (xs, at) = (list(next()), int(&next()));
+            let found = usize::try_from(at).ok().and_then(|at| xs.get(at).cloned());
             done(option(program, found))
         }
         Prim::ListJoin => {
-            let (xs, separator) = (next(), next());
-            let parts: Vec<&str> = items(&xs).iter().map(text).collect();
+            let (xs, separator) = (list(next()), next());
+            let parts: Vec<&str> = xs.iter().map(text).collect();
             done(Value::str(&parts.join(text(&separator))))
         }
         Prim::ListConcat => {
-            let mut left = list(next());
-            left.extend(list(next()));
-            done(Value::List(Rc::new(left)))
+            let left = list(next());
+            done(Value::List(left.append(list(next()))))
         }
         Prim::ListIndexOf => {
-            let (xs, wanted) = (next(), next());
-            let found = items(&xs).iter().position(|item| equal(item, &wanted));
+            let (xs, wanted) = (list(next()), next());
+            let found = xs.iter().position(|item| equal(item, &wanted));
             done(option(program, found.map(|at| Value::Int(at as i64))))
         }
         Prim::ListMin | Prim::ListMax => {
-            let xs = next();
+            let xs = list(next());
             let wanted = if prim == Prim::ListMin {
                 Ordering::Less
             } else {
                 Ordering::Greater
             };
-            let found = items(&xs)
-                .iter()
-                .fold(None::<&Value>, |best, item| match best {
-                    Some(best) if compare(program, item, best) != wanted => Some(best),
-                    _ => Some(item),
-                });
+            let found = xs.iter().fold(None::<&Value>, |best, item| match best {
+                Some(best) if compare(program, item, best) != wanted => Some(best),
+                _ => Some(item),
+            });
             done(option(program, found.cloned()))
         }
         Prim::ListInsertionPoint => {
-            let (xs, wanted) = (next(), next());
-            let items = items(&xs);
-            let (mut low, mut high) = (0, items.len());
+            let (xs, wanted) = (list(next()), next());
+            let (mut low, mut high) = (0, xs.len());
             while low < high {
                 let middle = low + (high - low) / 2;
-                if compare(program, &items[middle], &wanted) == Ordering::Less {
+                let below = xs
+                    .get(middle)
+                    .is_some_and(|item| compare(program, item, &wanted) == Ordering::Less);
+                if below {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -974,119 +1011,97 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
             done(Value::Int(low as i64))
         }
-        Prim::MapNew => done(Value::Map(Rc::new(Vec::new()))),
-        Prim::MapLen => done(Value::Int(entries_of(&next()).len() as i64)),
+        Prim::MapNew => done(Value::Map(Table::default())),
+        Prim::MapLen => done(Value::Int(entries(next()).len() as i64)),
         Prim::MapContainsKey => {
-            let (map, key) = (next(), next());
-            done(Value::Bool(
-                entries_of(&map)
-                    .iter()
-                    .any(|(stored, _)| equal(stored, &key)),
-            ))
+            let (map, key) = (entries(next()), next());
+            done(Value::Bool(map.contains(&key)))
         }
         Prim::MapRemove => {
-            let (map, key) = (next(), next());
-            let mut entries = entries(map);
-            let removed = entries
-                .iter()
-                .position(|(stored, _)| equal(stored, &key))
-                .map(|at| entries.remove(at).1);
-            answered(option(program, removed), Value::Map(Rc::new(entries)))
+            let (mut map, key) = (entries(next()), next());
+            let removed = map.remove(&key).map(|(_, item)| item);
+            answered(option(program, removed), Value::Map(map))
         }
-        Prim::MapKeys => done(Value::List(Rc::new(
-            entries_of(&next())
-                .iter()
-                .map(|(key, _)| key.clone())
-                .collect(),
-        ))),
-        Prim::MapValues => done(Value::List(Rc::new(
-            entries_of(&next())
+        Prim::MapKeys => done(Value::List(entries(next()).keys().cloned().collect())),
+        Prim::MapValues => done(Value::List(
+            entries(next())
                 .iter()
                 .map(|(_, item)| item.clone())
                 .collect(),
-        ))),
+        )),
         Prim::MapFirst => {
-            let found = entries_of(&next())
-                .first()
+            let map = entries(next());
+            let found = map
+                .iter()
+                .next()
                 .map(|(key, item)| Value::Tuple(Rc::new(vec![key.clone(), item.clone()])));
             done(option(program, found))
         }
-        Prim::SetNew => done(Value::Set(Rc::new(Vec::new()))),
+        Prim::SetNew => done(Value::Set(Table::default())),
         Prim::SetAdd => {
-            let (set, member) = (next(), next());
-            let mut members = members(set);
-            if !members.iter().any(|stored| equal(stored, &member)) {
-                members.push(member);
+            let (mut set, member) = (members(next()), next());
+            if !set.contains(&member) {
+                set.insert(member, ());
             }
-            written(Value::Set(Rc::new(members)))
+            written(Value::Set(set))
         }
         Prim::SetRemove => {
-            let (set, member) = (next(), next());
-            let mut members = members(set);
-            let found = members.iter().position(|stored| equal(stored, &member));
-            if let Some(at) = found {
-                members.remove(at);
-            }
-            answered(Value::Bool(found.is_some()), Value::Set(Rc::new(members)))
+            let (mut set, member) = (members(next()), next());
+            let found = set.remove(&member).is_some();
+            answered(Value::Bool(found), Value::Set(set))
         }
-        Prim::SetLen | Prim::DequeLen | Prim::HeapLen => {
-            done(Value::Int(members_of(&next()).len() as i64))
-        }
+        Prim::SetLen => done(Value::Int(members(next()).len() as i64)),
         Prim::SetContains => {
-            let (set, member) = (next(), next());
-            done(Value::Bool(
-                members_of(&set).iter().any(|stored| equal(stored, &member)),
-            ))
+            let (set, member) = (members(next()), next());
+            done(Value::Bool(set.contains(&member)))
         }
         Prim::SetUnion | Prim::SetIntersect | Prim::SetDifference => {
-            let (left, right) = (next(), next());
-            let (left, right) = (members_of(&left), members_of(&right));
-            let inside = |member: &Value| right.iter().any(|other| equal(member, other));
-            let mut result: Vec<Value> = match prim {
-                Prim::SetUnion => left.to_vec(),
+            let (left, right) = (members(next()), members(next()));
+            let result = match prim {
+                Prim::SetUnion => {
+                    let mut result = left;
+                    for member in right.keys() {
+                        if !result.contains(member) {
+                            result.insert(member.clone(), ());
+                        }
+                    }
+                    result
+                }
                 Prim::SetIntersect => left
-                    .iter()
-                    .filter(|member| inside(member))
-                    .cloned()
+                    .keys()
+                    .filter(|member| right.contains(member))
+                    .map(|member| (member.clone(), ()))
                     .collect(),
                 _ => left
-                    .iter()
-                    .filter(|member| !inside(member))
-                    .cloned()
+                    .keys()
+                    .filter(|member| !right.contains(member))
+                    .map(|member| (member.clone(), ()))
                     .collect(),
             };
-            if prim == Prim::SetUnion {
-                for member in right {
-                    if !result.iter().any(|stored| equal(stored, member)) {
-                        result.push(member.clone());
-                    }
-                }
-            }
-            done(Value::Set(Rc::new(result)))
+            done(Value::Set(result))
         }
-        Prim::DequeNew => done(Value::Deque(Rc::new(Vec::new()))),
+        Prim::DequeNew => done(Value::Deque(Seq::new())),
         Prim::DequePushFront | Prim::DequePushBack => {
-            let mut items = members(next());
+            let mut items = list(next());
             let item = next();
             if prim == Prim::DequePushFront {
                 items.insert(0, item);
             } else {
                 items.push(item);
             }
-            written(Value::Deque(Rc::new(items)))
+            written(Value::Deque(items))
         }
         Prim::DequePopFront | Prim::DequePopBack => {
-            let mut items = members(next());
+            let mut items = list(next());
             let popped = if prim == Prim::DequePopFront {
-                (!items.is_empty()).then(|| items.remove(0))
+                items.remove(0)
             } else {
                 items.pop()
             };
-            answered(option(program, popped), Value::Deque(Rc::new(items)))
+            answered(option(program, popped), Value::Deque(items))
         }
         Prim::DequeFront | Prim::DequeBack => {
-            let deque = next();
-            let items = members_of(&deque);
+            let items = list(next());
             let found = if prim == Prim::DequeFront {
                 items.first()
             } else {
@@ -1094,20 +1109,20 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             };
             done(option(program, found.cloned()))
         }
-        Prim::HeapNew => done(Value::Heap(Rc::new(Vec::new()))),
+        Prim::HeapNew => done(Value::Heap(Seq::new())),
         Prim::HeapPush => {
-            let mut items = members(next());
+            let mut items = list(next());
             let item = next();
-            let at = items.partition_point(|stored| compare(program, stored, &item).is_le());
+            let at = items.rank(|stored| compare(program, stored, &item).is_le());
             items.insert(at, item);
-            written(Value::Heap(Rc::new(items)))
+            written(Value::Heap(items))
         }
         Prim::HeapPop => {
-            let mut items = members(next());
-            let popped = (!items.is_empty()).then(|| items.remove(0));
-            answered(option(program, popped), Value::Heap(Rc::new(items)))
+            let mut items = list(next());
+            let popped = items.remove(0);
+            answered(option(program, popped), Value::Heap(items))
         }
-        Prim::HeapPeek => done(option(program, members_of(&next()).first().cloned())),
+        Prim::HeapPeek => done(option(program, list(next()).first().cloned())),
         Prim::StrSlice => {
             let (whole, range) = (next(), next());
             slice(text(&whole), &range)
@@ -1140,26 +1155,24 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         }
         Prim::StrLen => done(Value::Int(text(&next()).chars().count() as i64)),
         Prim::StrByteCount => done(Value::Int(text(&next()).len() as i64)),
-        Prim::StrChars => done(Value::List(Rc::new(
+        Prim::StrChars => done(Value::List(
             text(&next())
                 .chars()
                 .map(|character| Value::str(character.encode_utf8(&mut [0; 4])))
                 .collect(),
-        ))),
-        Prim::StrLines => done(Value::List(Rc::new(
-            text(&next()).lines().map(Value::str).collect(),
-        ))),
+        )),
+        Prim::StrLines => done(Value::List(text(&next()).lines().map(Value::str).collect())),
         Prim::StrSplit => {
             let (whole, separator) = (next(), next());
             if text(&separator).is_empty() {
                 return panic("split separator must not be empty".to_string());
             }
-            done(Value::List(Rc::new(
+            done(Value::List(
                 text(&whole)
                     .split(text(&separator))
                     .map(Value::str)
                     .collect(),
-            )))
+            ))
         }
         Prim::StrTrim => done(Value::str(text(&next()).trim())),
         Prim::StrContains | Prim::StrStartsWith | Prim::StrEndsWith => {
@@ -1263,7 +1276,8 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::ChanSend
         | Prim::ChanReceive
         | Prim::ChanClose
-        | Prim::TaskJoin(_)
+        | Prim::TaskJoin
+        | Prim::TaskCancel
         | Prim::FaultKind
         | Prim::FaultMessage
         | Prim::FaultSummary
@@ -1272,6 +1286,65 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::FaultRestarts
         | Prim::FaultSuppressed
         | Prim::FaultPropagate => unreachable!("the machine runs the concurrency primitives"),
+    }
+}
+
+/// `[P-SECRET]`'s draw of `count` octets, at most 2^20, from the host.
+fn drawn(host: &mut Host<'_>, what: &str, count: i64) -> Result<Vec<u8>, Outcome> {
+    const MOST: i64 = 1 << 20;
+    if !(0..=MOST).contains(&count) {
+        return Err(panic(format!(
+            "secrets.{what} needs 0 <= bytes <= {MOST}, got {count}"
+        )));
+    }
+    host.driver().secret_bytes(count as usize).map_err(|error| {
+        panic(format!(
+            "secrets.{what} could not draw from the host: {}",
+            error.message
+        ))
+    })
+}
+
+/// RFC 4648 section 5 without padding.
+fn base64_url(octets: &[u8]) -> Vec<u8> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = Vec::with_capacity(octets.len().div_ceil(3) * 4);
+    for chunk in octets.chunks(3) {
+        let word = chunk.iter().enumerate().fold(0u32, |word, (index, octet)| {
+            word | u32::from(*octet) << (16 - 8 * index)
+        });
+        for sextet in 0..=chunk.len() {
+            text.push(ALPHABET[(word >> (18 - 6 * sextet) & 0x3f) as usize]);
+        }
+    }
+    text
+}
+
+/// `secrets.int(low, high)`: whole 64-bit draws, a draw past the last whole multiple of the range refused,
+/// so no residue is likelier than another.
+fn secret_between(host: &mut Host<'_>, low: i64, high: i64) -> Outcome {
+    if low > high {
+        return panic(format!(
+            "secrets.int({low}, {high}) has its low bound above its high bound"
+        ));
+    }
+    let width = (i128::from(high) - i128::from(low) + 1) as u128;
+    let space = 1u128 << 64;
+    let accepted = space - space % width;
+    loop {
+        let octets = match drawn(host, "int", 8) {
+            Ok(octets) => octets,
+            Err(outcome) => return outcome,
+        };
+        let mut word = [0u8; 8];
+        let drew = octets.len().min(8);
+        word[..drew].copy_from_slice(&octets[..drew]);
+        let word = u128::from(u64::from_le_bytes(word));
+        if word < accepted {
+            return done(Value::Int(
+                (i128::from(low) + (word % width) as i128) as i64,
+            ));
+        }
     }
 }
 
@@ -1351,6 +1424,67 @@ fn decoded(encoding: Encoding, endian: Endian, octets: &[u8]) -> Value {
         Encoding::Raw(RawWidth::F32) => Value::Raw(Raw::F32(raw as u32)),
         Encoding::Raw(RawWidth::F64) => Value::Raw(Raw::F64(raw as u64)),
     }
+}
+
+/// An integer's value when an `i128` holds it: a `Uint128` past `i128::MAX` has none.
+fn exact_value(width: Option<Width>, value: i128) -> Option<i128> {
+    (width != Some(Width::U128) || value >= 0).then_some(value)
+}
+
+fn shown_integer(width: Option<Width>, value: i128) -> String {
+    match width {
+        Some(Width::U128) => (value as u128).to_string(),
+        _ => value.to_string(),
+    }
+}
+
+/// `Uint128` arithmetic on its bits, `None` where the exact result leaves the domain.
+fn wide(family: Family, op: IntOp, a: u128, b: u128) -> Option<u128> {
+    let exact = match op {
+        IntOp::Add => a.checked_add(b),
+        IntOp::Sub => a.checked_sub(b),
+        IntOp::Mul => a.checked_mul(b),
+        IntOp::Div => a.checked_div(b),
+        IntOp::Rem => a.checked_rem(b),
+        IntOp::Neg => (a == 0).then_some(0),
+        IntOp::Abs => Some(a),
+        IntOp::Pow => power_by(a, b, u128::checked_mul),
+        IntOp::Shl | IntOp::Shr => None,
+    };
+    match family {
+        Family::Checked => exact,
+        Family::Wrapping => Some(exact.unwrap_or(match op {
+            IntOp::Add => a.wrapping_add(b),
+            IntOp::Sub => a.wrapping_sub(b),
+            IntOp::Mul => a.wrapping_mul(b),
+            IntOp::Neg => a.wrapping_neg(),
+            IntOp::Pow => power_by(a, b, |x, y| Some(x.wrapping_mul(y))).unwrap_or_default(),
+            _ => a,
+        })),
+        Family::Saturating => Some(exact.unwrap_or(match op {
+            IntOp::Sub | IntOp::Neg => 0,
+            _ => u128::MAX,
+        })),
+    }
+}
+
+/// `base` to the power `exponent` by squaring, `None` once `times` overflows.
+fn power_by(
+    mut base: u128,
+    mut exponent: u128,
+    times: impl Fn(u128, u128) -> Option<u128>,
+) -> Option<u128> {
+    let mut product: u128 = 1;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            product = times(product, base)?;
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            base = times(base, base)?;
+        }
+    }
+    Some(product)
 }
 
 fn fits(width: Option<Width>, value: i128) -> bool {
@@ -1475,6 +1609,9 @@ fn family_op(program: &Program, family: Family, op: IntOp, left: &Value, right: 
     let zero = matches!(op, IntOp::Div | IntOp::Rem) && b == 0;
     let answer = match op {
         IntOp::Shl | IntOp::Shr => shifted(width, op, a, int(right)),
+        _ if width == Some(Width::U128) && !zero => {
+            wide(family, op, a as u128, b as u128).map(|value| value as i128)
+        }
         IntOp::Pow => match family {
             Family::Checked => power(width, a, b),
             Family::Wrapping => {
@@ -1515,8 +1652,8 @@ pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
         (UnOp::Neg, Value::Raw(raw)) => Ok(Value::Raw(Raw::of(raw.width(), -raw.value()))),
         (UnOp::Neg, value) => {
             let (width, value) = value.integer().ok_or("a negation of no integer")?;
-            value
-                .checked_neg()
+            exact_value(width, value)
+                .and_then(i128::checked_neg)
                 .filter(|value| fits(width, *value))
                 .map(|value| Value::of_integer(width, value))
                 .ok_or_else(|| format!("{} overflow in negation", domain_name(width)))
@@ -1525,11 +1662,7 @@ pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
             let (width, value) = value.integer().ok_or("a complement of no integer")?;
             Ok(Value::of_integer(
                 width,
-                if signed(width) {
-                    !value
-                } else {
-                    highest(width) - value
-                },
+                from_pattern(width, pattern(width, !value)),
             ))
         }
         (UnOp::Not, _) => Err("a negation of no Bool".to_string()),
@@ -1557,6 +1690,23 @@ pub(crate) fn binary(
             let (width, a) = left.integer().ok_or("arithmetic on no integer")?;
             let b = right.integer().map_or(0, |(_, value)| value);
             let overflow = || format!("{} overflow in `{}`", domain_name(width), op.spelling());
+            let by_zero = b == 0 && matches!(op, BinOp::Div | BinOp::Rem);
+            if width == Some(Width::U128) && !by_zero && !matches!(op, BinOp::Shl | BinOp::Shr) {
+                let (x, y) = (a as u128, b as u128);
+                let value = match op {
+                    BinOp::Add => x.checked_add(y),
+                    BinOp::Sub => x.checked_sub(y),
+                    BinOp::Mul => x.checked_mul(y),
+                    BinOp::Div => x.checked_div(y),
+                    BinOp::Rem => x.checked_rem(y),
+                    BinOp::BitAnd => Some(x & y),
+                    BinOp::BitOr => Some(x | y),
+                    _ => Some(x ^ y),
+                };
+                return value
+                    .map(|value| Value::Fixed(Width::U128, value as i128))
+                    .ok_or_else(overflow);
+            }
             let value = match op {
                 BinOp::Add => exact(IntOp::Add, a, b),
                 BinOp::Sub => exact(IntOp::Sub, a, b),
@@ -1651,8 +1801,11 @@ fn show(program: &Program, value: &Value, format: Format) -> String {
             };
             (digits, float.is_sign_negative(), true)
         }
-        Some((_, number)) => {
-            let magnitude = number.unsigned_abs();
+        Some((width, number)) => {
+            let (magnitude, number) = match width {
+                Some(Width::U128) => (number as u128, 0),
+                _ => (number.unsigned_abs(), number),
+            };
             let digits = match format.radix {
                 Some(Radix::HexLower) => format!("{magnitude:x}"),
                 Some(Radix::HexUpper) => format!("{magnitude:X}"),

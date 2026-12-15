@@ -100,6 +100,7 @@ pub struct Lowering {
     bounds: List<Int>
     copies: traits.Table
     pattern_selectors: Map<Int, Register>
+    pattern_cleanups: Set<Int>
     /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
     steady: List<Bool>
     /// Cell slots' loan registers while their match guard is evaluated.
@@ -169,6 +170,7 @@ pub fn lower(
         bounds: [],
         copies: traits.table(solved, Copy, found.hosts),
         pattern_selectors: Map<Int, Register>(),
+        pattern_cleanups: Set<Int>(),
         steady: [],
         guard_cells: [],
         scopes: [],
@@ -512,7 +514,7 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
         return
     }
     seating.seat(&l.program, &l.b, l.pinned)
-    disposition.annotate(&l.program, &l.b)
+    disposition.annotate(&l.program, &l.b, l.pattern_cleanups)
     releases.last_uses(l.program, &l.b)
     wirm.complete(&l.program, id, l.b)
 }
@@ -533,6 +535,7 @@ fn begin(
     l.bounds = bounds
     l.copies = traits.table(l.solved, Copy, module)
     l.pattern_selectors = Map<Int, Register>()
+    l.pattern_cleanups = Set<Int>()
     l.steady = t.slots.map(fn(_) { false })
     l.guard_cells = []
     l.scopes = []
@@ -563,14 +566,15 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                     }
                 }
                 _ => {
-                    if !lower_patterns.bind(&l, pattern, Register(index)) {
+                    let by_value = (passing.get(index) ?? ByValue) == ByValue
+                    if !lower_patterns.bind(
+                        &l,
+                        pattern,
+                        Register(index),
+                        span(l, pattern),
+                        by_value,
+                    ) {
                         return
-                    }
-                    if (passing.get(index) ?? ByValue) == ByValue {
-                        let ty =
-                            type_of(l, pattern)
-                                ?? return broken(&l, "an untyped parameter pattern")
-                        lower_cleanup.discard(&l, Register(index), ty, pattern)
                     }
                 }
             }
@@ -648,14 +652,6 @@ pub fn broken(l: inout Lowering, what: String) {
 /// Stops the body as `broken` does, where a result is expected.
 pub fn stop<T>(l: inout Lowering, what: String) -> T? {
     broken(&l, what)
-    None
-}
-
-/// Stops the body at a construct of a valid program no piece lowers yet, which names it.
-pub fn not_yet<T>(l: inout Lowering, what: String) -> T? {
-    if l.missing.is_none() {
-        l.missing = Some(NotYet(what))
-    }
     None
 }
 

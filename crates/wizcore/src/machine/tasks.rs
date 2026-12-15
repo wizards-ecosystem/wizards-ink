@@ -132,7 +132,6 @@ pub(super) enum Op {
     },
     Join {
         handle: u32,
-        linear: bool,
         held: Vec<Value>,
         site: Site,
     },
@@ -179,7 +178,8 @@ pub(super) fn concurrent(prim: Prim) -> bool {
             | Prim::ChanSend
             | Prim::ChanReceive
             | Prim::ChanClose
-            | Prim::TaskJoin(_)
+            | Prim::TaskJoin
+            | Prim::TaskCancel
             | Prim::FaultKind
             | Prim::FaultMessage
             | Prim::FaultSummary
@@ -958,16 +958,20 @@ impl Machine<'_> {
         if global {
             let initiator = self.initiator == Some(me);
             self.terminated_with(*failure, initiator);
-        } else if failure.kind == Kind::Cancel {
-            if let Some(scope) = scope {
+        } else if let Some(scope) = scope {
+            let first = self.scope(scope).failure.is_none();
+            // `[R-CANCEL]`: the scope swallows a cancellation; only what its cleanup raised is a child failure.
+            let failed = if failure.kind == Kind::Cancel {
+                let failed = !failure.suppressed.is_empty();
                 for cause in failure.suppressed {
                     self.store_failure(scope, Box::new(cause));
                 }
-            }
-        } else if let Some(scope) = scope {
-            let first = self.scope(scope).failure.is_none();
-            self.store_failure(scope, failure);
-            if first {
+                failed
+            } else {
+                self.store_failure(scope, failure);
+                true
+            };
+            if first && failed {
                 self.fire(Rule::RChildFail);
                 for child in self.live_children(scope) {
                     if child != me {
@@ -1077,13 +1081,8 @@ impl Machine<'_> {
                 site,
             } => self.send(chan, value, held, site),
             Op::Receive { chan, held, site } => self.receive(chan, held, site),
-            Op::Join {
-                handle,
-                linear,
-                held,
-                site,
-            } => {
-                self.join(handle, linear, held, site);
+            Op::Join { handle, held, site } => {
+                self.join(handle, held, site);
                 Ok(())
             }
             Op::Leave {
@@ -1167,12 +1166,25 @@ impl Machine<'_> {
                     }
                 }
             }
-            Prim::TaskJoin(linear) => {
+            Prim::TaskJoin => {
                 let Value::Task(handle) = first else {
                     return Err(self.no_rule(Rule::RJoin, "a join of no task"));
                 };
-                self.join(handle, linear, held, site);
+                self.join(handle, held, site);
                 Ok(())
+            }
+            Prim::TaskCancel => {
+                let Value::Task(handle) = first else {
+                    return Err(self.no_rule(Rule::RCancelTask, "a cancel of no task"));
+                };
+                if let Some(failure) = self.checkpoint(site) {
+                    self.raise_holding(held, failure, site);
+                    return Ok(());
+                }
+                if let Handle::Live(task) = self.handles[handle as usize] {
+                    self.cancel(task);
+                }
+                done(self, Value::unit(), held)
             }
             _ => {
                 let Value::Fault(fault) = &first else {
@@ -1207,7 +1219,7 @@ impl Machine<'_> {
                     Prim::FaultReport => Value::str(&render::failure(program, failure)),
                     Prim::FaultSite => Value::str(render::site(program, failure.site)),
                     Prim::FaultRestarts => Value::Int(i64::from(fault.restarts)),
-                    Prim::FaultSuppressed => Value::List(Rc::new(
+                    Prim::FaultSuppressed => Value::List(
                         failure
                             .suppressed
                             .iter()
@@ -1222,7 +1234,7 @@ impl Machine<'_> {
                                 }))
                             })
                             .collect(),
-                    )),
+                    ),
                     _ => {
                         let mut raised = Box::new(failure.clone());
                         raised.stack.push((Rc::from("supervise"), fault.site));
@@ -1357,22 +1369,17 @@ impl Machine<'_> {
     }
 
     /// `[R-JOIN]`, a suspension point.
-    fn join(&mut self, handle: u32, linear: bool, held: Vec<Value>, site: Site) {
+    fn join(&mut self, handle: u32, held: Vec<Value>, site: Site) {
         if let Some(failure) = self.checkpoint(site) {
             self.raise_holding(held, failure, site);
             return;
         }
         let message = match &self.handles[handle as usize] {
-            Handle::Done(result) => {
-                let result = if linear {
-                    let Handle::Done(result) =
-                        std::mem::replace(&mut self.handles[handle as usize], Handle::Taken)
-                    else {
-                        unreachable!("a finished handle")
-                    };
-                    result
-                } else {
-                    result.clone()
+            Handle::Done(_) => {
+                let Handle::Done(result) =
+                    std::mem::replace(&mut self.handles[handle as usize], Handle::Taken)
+                else {
+                    unreachable!("a finished handle")
                 };
                 self.unwind_values(held, site, Pending::Value(result));
                 return;
@@ -1384,17 +1391,13 @@ impl Machine<'_> {
                 if !target.joiners.contains(&me) {
                     target.joiners.push_back(me);
                 }
-                let op = Op::Join {
-                    handle,
-                    linear,
-                    held,
-                    site,
-                };
+                let op = Op::Join { handle, held, site };
                 self.block(op, Wait::Join(task));
                 return;
             }
             Handle::Exited => "joined a task after the scope that started it exited",
-            Handle::Taken | Handle::Cancelled => "joined a task that its scope cancelled",
+            Handle::Cancelled => "joined a task that its scope cancelled",
+            Handle::Taken => "joined a task whose result was already taken",
         };
         let failure = Box::new(self.failure(Kind::Panic, message.to_string(), site));
         self.raise_holding(held, failure, site);

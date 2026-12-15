@@ -38,6 +38,7 @@ pub mod language;
 pub mod memory;
 pub mod numeric;
 pub mod prelude;
+pub mod reach;
 pub mod run_world;
 pub mod span;
 pub mod toml;

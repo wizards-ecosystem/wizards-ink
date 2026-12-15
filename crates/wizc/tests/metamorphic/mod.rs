@@ -8,7 +8,7 @@ use std::fmt::Debug;
 #[cfg(target_family = "wasm")]
 use crate::generated::outcome;
 #[cfg(not(target_family = "wasm"))]
-use crate::generated::{Admission, NativeObserved, NativeRan, every_outcome};
+use crate::generated::{NativeObserved, NativeRan, every_outcome};
 use crate::generated::{Piece, Ran, Rng, SEEDS, assemble, first_line, per_seed, program};
 use crate::shrink;
 
@@ -44,22 +44,6 @@ impl Relation {
         }
     }
 
-    /// Half the native-enabled runs measured to run wholly as compiled code when this floor was set.
-    #[cfg(not(target_family = "wasm"))]
-    #[expect(
-        clippy::match_same_arms,
-        reason = "each relation's floor is its own measurement"
-    )]
-    fn complete_floor(self) -> usize {
-        match self {
-            Self::Rename => 50,
-            Self::Reorder => 51,
-            Self::Inline => 45,
-            Self::Extract => 46,
-            Self::DeadBranch => 50,
-        }
-    }
-
     /// Mixed into a seed for this relation's choices, so each relation rewrites the backend differential's programs its own way.
     fn salt(self) -> u64 {
         match self {
@@ -77,8 +61,6 @@ pub(super) struct Observed {
     ran: Ran,
     #[cfg(not(target_family = "wasm"))]
     native: NativeRan,
-    #[cfg(not(target_family = "wasm"))]
-    admission: Admission,
 }
 
 /// The panic compares by message because a rewrite moves the code it names; a generated program never calls `exit`, so exit status is 0 exactly when it does not panic.
@@ -100,12 +82,8 @@ fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
 fn observation(source: &str) -> Result<Observed, String> {
     #[cfg(not(target_family = "wasm"))]
     {
-        let (ran, native, admission) = every_outcome(source)?;
-        Ok(Observed {
-            ran,
-            native,
-            admission,
-        })
+        let (ran, native) = every_outcome(source)?;
+        Ok(Observed { ran, native })
     }
     #[cfg(target_family = "wasm")]
     outcome(source).map(|ran| Observed { ran })
@@ -200,29 +178,6 @@ pub(super) fn holds(relation: Relation, cases: usize) {
          a rewrite most easily moves",
         observed.len()
     );
-    #[cfg(not(target_family = "wasm"))]
-    admitted(relation, &observed);
-}
-
-/// How many native-enabled runs ran wholly as compiled code; the rest fell back to the VM in part or whole.
-#[cfg(not(target_family = "wasm"))]
-fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
-    let runs = 2 * observed.len();
-    let count = |admission| {
-        observed
-            .iter()
-            .flatten()
-            .filter(|run| run.admission == admission)
-            .count()
-    };
-    let (complete, regional) = (count(Admission::Complete), count(Admission::Regional));
-    let shares = format!(
-        "{relation:?}: of {runs} native-enabled runs, {complete} ran wholly as compiled code, \
-         {regional} in native regions with the VM running the rest, and {} on the VM alone",
-        runs - complete - regional
-    );
-    println!("{shares}");
-    assert!(complete >= relation.complete_floor(), "{shares}");
 }
 
 /// The smallest part of the program on which `rewrite` still changes what `ran` observes: a broken relation arrives as a bug report.

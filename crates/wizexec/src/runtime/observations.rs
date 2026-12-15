@@ -150,19 +150,6 @@ pub enum CrossingSite {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-pub enum NativeTransition {
-    Yielded,
-    Fallback,
-    GuardFailed,
-    Returned,
-    Trapped,
-    ResourceLimit,
-    Spawn,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum Boundary {
     /// A foreign call entering a Wizzy callable without a scheduler turn.
     Dirty,
@@ -203,14 +190,17 @@ pub enum Kind {
         instance: u64,
     },
     Retired,
+    /// The observed task cancelled `target` through its handle.
+    Cancelled {
+        target: Task,
+    },
     Crossed {
         site: CrossingSite,
         mode: Crossing,
     },
-    /// Shared storage copied by a write or a native read; `native` carries its chunk's site.
+    /// Shared storage copied by a write.
     CopyOnWrite {
         elements: u64,
-        native: bool,
     },
     CancellationCheckpoint {
         outcome: Checkpoint,
@@ -222,9 +212,6 @@ pub enum Kind {
         outcome: Supervision,
         incarnation: u32,
         restarts: u32,
-    },
-    Native {
-        transition: NativeTransition,
     },
     HostBegin {
         operation: HostOperation,
@@ -253,8 +240,9 @@ impl Kind {
             Self::QueueAbandoned => Category::QueueAbandoned,
             Self::Resumed => Category::Resumed,
             Self::Retired => Category::Retired,
+            Self::Cancelled { .. } => Category::Cancelled,
             Self::Crossed { site, mode } => Category::Crossed { site, mode },
-            Self::CopyOnWrite { native, .. } => Category::CopyOnWrite { native },
+            Self::CopyOnWrite { .. } => Category::CopyOnWrite,
             Self::Parked { wait, .. } => Category::Parked {
                 cause: wait.cause(),
             },
@@ -271,7 +259,6 @@ impl Kind {
                 Category::ScopeFailureCheckpoint { outcome }
             }
             Self::Supervised { outcome, .. } => Category::Supervised { outcome },
-            Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
             Self::ForeignBegin { boundary } => Category::ForeignBegin { boundary },
@@ -425,13 +412,12 @@ pub enum Category {
     QueueAbandoned,
     Resumed,
     Retired,
+    Cancelled,
     Crossed {
         site: CrossingSite,
         mode: Crossing,
     },
-    CopyOnWrite {
-        native: bool,
-    },
+    CopyOnWrite,
     Parked {
         cause: WaitCause,
     },
@@ -449,9 +435,6 @@ pub enum Category {
     },
     Supervised {
         outcome: Supervision,
-    },
-    Native {
-        transition: NativeTransition,
     },
     HostBegin {
         operation: HostOperation,

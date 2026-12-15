@@ -1134,8 +1134,8 @@ impl wizexec::interp::builtins::Host for Interp<'_> {
         &mut self.capability_state
     }
 
-    fn root(&self) -> Value {
-        self.root.clone().expect("a test run mints its root first")
+    fn root(&self) -> Option<Value> {
+        self.root.clone()
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {

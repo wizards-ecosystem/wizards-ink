@@ -1,14 +1,18 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use crate::term::Program;
+use crate::seq::{Holds, Seq};
+use crate::table::Table;
+use crate::term::{Domains, Program};
 
 /// `[G-VALUE]` for the sequential fragment, with the internal hole marker `move` writes.
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
+    /// A fixed-width integer; a `Uint128` holds its bits, so one past `i128::MAX` reads negative.
     Fixed(Width, i128),
     /// A finite binary64 value.
     Float(f64),
@@ -19,15 +23,13 @@ pub enum Value {
     /// `()` is the empty tuple.
     Tuple(Rc<Vec<Self>>),
     Datum(Rc<Datum>),
-    List(Rc<Vec<Self>>),
-    /// Entries in insertion order; keys are unique under structural equality.
-    Map(Rc<Vec<(Self, Self)>>),
-    /// Members in insertion order.
-    Set(Rc<Vec<Self>>),
+    List(Seq<Self>),
+    Map(Table<Self>),
+    Set(Table<()>),
     /// Front to back.
-    Deque(Rc<Vec<Self>>),
+    Deque(Seq<Self>),
     /// Its canonical pop order, smallest first.
-    Heap(Rc<Vec<Self>>),
+    Heap(Seq<Self>),
     /// `bytes(o*)` of `[P-BYTES]`: octets, a whole value like a list.
     Bytes(Rc<Vec<u8>>),
     Closure(Rc<Closure>),
@@ -92,6 +94,8 @@ pub enum Capability {
     Vars(Option<Rc<BTreeSet<String>>>),
     Clock,
     Source,
+    /// `secrets.Source`.
+    Secrets,
 }
 
 #[derive(Debug)]
@@ -137,7 +141,7 @@ pub enum Loc {
     Cell(usize),
 }
 
-/// Every fixed-width integer domain but `Int` and `Uint128`.
+/// Every fixed-width integer domain but `Int`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Width {
     I8,
@@ -148,6 +152,7 @@ pub enum Width {
     U16,
     U32,
     U64,
+    U128,
 }
 
 impl Width {
@@ -161,6 +166,7 @@ impl Width {
             Self::U16 => "Uint16",
             Self::U32 => "Uint32",
             Self::U64 => "Uint64",
+            Self::U128 => "Uint128",
         }
     }
 
@@ -170,7 +176,7 @@ impl Width {
             Self::I16 | Self::U16 => 16,
             Self::I32 | Self::U32 => 32,
             Self::U64 => 64,
-            Self::I128 => 128,
+            Self::I128 | Self::U128 => 128,
         }
     }
 
@@ -190,9 +196,10 @@ impl Width {
         }
     }
 
+    /// The largest value of the domain that an `i128` holds.
     pub fn max(self) -> i128 {
         match self {
-            Self::I128 => i128::MAX,
+            Self::I128 | Self::U128 => i128::MAX,
             width if width.signed() => (1i128 << (width.bits() - 1)) - 1,
             width => (1i128 << width.bits()) - 1,
         }
@@ -242,14 +249,31 @@ pub fn domain_name(width: Option<Width>) -> &'static str {
     width.map_or("Int", Width::name)
 }
 
+/// A resource leaf or a channel handle: what a cleanup plan or an owner count looks for.
+impl Holds for Value {
+    fn holds(&self) -> bool {
+        match self {
+            Self::Datum(datum) => datum.tag.is_some() || datum.fields.iter().any(Holds::holds),
+            Self::Tuple(items) => items.iter().any(Holds::holds),
+            Self::List(items) | Self::Deque(items) => items.holds(),
+            Self::Map(entries) => entries.holds(),
+            Self::Channel(_) => true,
+            Self::Closure(closure) => closure.captures.iter().any(|captured| match captured {
+                Captured::Value(value) => value.holds(),
+                Captured::Cell(_) => false,
+            }),
+            _ => false,
+        }
+    }
+}
+
 /// Whether the value holds a resource leaf, so abandoning it is a plan rather than nothing.
 pub fn owns_leaf(value: &Value) -> bool {
     match value {
         Value::Datum(datum) => datum.tag.is_some() || datum.fields.iter().any(owns_leaf),
-        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
-            items.iter().any(owns_leaf)
-        }
-        Value::Map(entries) => entries.iter().any(|(_, item)| owns_leaf(item)),
+        Value::Tuple(items) => items.iter().any(owns_leaf),
+        Value::List(items) | Value::Deque(items) => items.held().into_iter().any(owns_leaf),
+        Value::Map(entries) => entries.held().into_iter().any(owns_leaf),
         Value::Closure(closure) => closure.captures.iter().any(|captured| match captured {
             Captured::Value(value) => owns_leaf(value),
             Captured::Cell(_) => false,
@@ -267,13 +291,18 @@ pub fn tags(value: &Value, found: &mut Vec<Tag>) {
                 tags(field, found);
             }
         }
-        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
+        Value::Tuple(items) => {
             for item in items.iter() {
                 tags(item, found);
             }
         }
+        Value::List(items) | Value::Deque(items) => {
+            for item in items.held() {
+                tags(item, found);
+            }
+        }
         Value::Map(entries) => {
-            for (_, item) in entries.iter() {
+            for item in entries.held() {
                 tags(item, found);
             }
         }
@@ -297,23 +326,21 @@ pub fn equal(left: &Value, right: &Value) -> bool {
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
-        (Value::Tuple(a), Value::Tuple(b))
-        | (Value::List(a), Value::List(b))
-        | (Value::Deque(a), Value::Deque(b))
-        | (Value::Heap(a), Value::Heap(b)) => {
+        (Value::Tuple(a), Value::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
         }
+        (Value::List(a), Value::List(b))
+        | (Value::Deque(a), Value::Deque(b))
+        | (Value::Heap(a), Value::Heap(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal(a, b))
+        }
         (Value::Set(a), Value::Set(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|item| b.iter().any(|other| equal(item, other)))
+            a.len() == b.len() && a.keys().all(|item| b.contains(item))
         }
         (Value::Map(a), Value::Map(b)) => {
             a.len() == b.len()
-                && a.iter().all(|(key, item)| {
-                    b.iter()
-                        .any(|(other, value)| equal(key, other) && equal(item, value))
-                })
+                && a.iter()
+                    .all(|(key, item)| b.get(key).is_some_and(|other| equal(item, other)))
         }
         (Value::Datum(a), Value::Datum(b)) => {
             a.data == b.data
@@ -331,19 +358,21 @@ pub fn equal(left: &Value, right: &Value) -> bool {
 pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Fixed(Width::U128, a), Value::Fixed(_, b)) => (*a as u128).cmp(&(*b as u128)),
         (Value::Fixed(_, a), Value::Fixed(_, b)) => a.cmp(b),
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
-        (Value::Tuple(a), Value::Tuple(b))
-        | (Value::List(a), Value::List(b))
-        | (Value::Deque(a), Value::Deque(b)) => sequence(program, a, b),
+        (Value::Tuple(a), Value::Tuple(b)) => sequence(program, a.iter(), b.iter()),
+        (Value::List(a), Value::List(b)) | (Value::Deque(a), Value::Deque(b)) => {
+            sequence(program, a.iter(), b.iter())
+        }
         (Value::Datum(a), Value::Datum(b)) => {
             let order = a
                 .ctor
                 .cmp(&b.ctor)
-                .then_with(|| sequence(program, &a.fields, &b.fields));
+                .then_with(|| sequence(program, a.fields.iter(), b.fields.iter()));
             if a.data == program.desc {
                 order.reverse()
             } else {
@@ -354,14 +383,65 @@ pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
     }
 }
 
-fn sequence(program: &Program, left: &[Value], right: &[Value]) -> Ordering {
-    for (a, b) in left.iter().zip(right) {
+fn sequence<'value>(
+    program: &Program,
+    left: impl ExactSizeIterator<Item = &'value Value>,
+    right: impl ExactSizeIterator<Item = &'value Value>,
+) -> Ordering {
+    let lengths = left.len().cmp(&right.len());
+    for (a, b) in left.zip(right) {
         let order = compare(program, a, b);
         if order != Ordering::Equal {
             return order;
         }
     }
-    left.len().cmp(&right.len())
+    lengths
+}
+
+/// A hash that agrees with `equal`: a set or a map hashes its entries in any order.
+pub fn hashed(value: &Value) -> u64 {
+    let mut state = DefaultHasher::new();
+    hash(value, &mut state);
+    state.finish()
+}
+
+fn hash(value: &Value, state: &mut DefaultHasher) {
+    std::mem::discriminant(value).hash(state);
+    match value {
+        Value::Int(value) => value.hash(state),
+        Value::Fixed(_, value) => value.hash(state),
+        Value::Float(value) => (value + 0.0).to_bits().hash(state),
+        Value::Bool(value) => value.hash(state),
+        Value::Str(text) => text.hash(state),
+        Value::Bytes(octets) => octets.hash(state),
+        Value::Tuple(items) => {
+            for item in items.iter() {
+                hash(item, state);
+            }
+        }
+        Value::List(items) | Value::Deque(items) | Value::Heap(items) => {
+            for item in items {
+                hash(item, state);
+            }
+        }
+        Value::Datum(datum) => {
+            (datum.data, datum.ctor).hash(state);
+            for field in &datum.fields {
+                hash(field, state);
+            }
+        }
+        Value::Set(members) => members
+            .keys()
+            .fold(0u64, |sum, member| sum.wrapping_add(hashed(member)))
+            .hash(state),
+        Value::Map(entries) => entries
+            .iter()
+            .fold(0u64, |sum, (key, item)| {
+                sum.wrapping_add(hashed(key) ^ hashed(item).rotate_left(1))
+            })
+            .hash(state),
+        _ => {}
+    }
 }
 
 /// `Show` at the top of a hole: a string is its own text.
@@ -378,16 +458,19 @@ pub fn display(program: &Program, value: &Value) -> String {
 pub fn debug(program: &Program, value: &Value, text: &mut String) {
     match value {
         Value::Int(value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Fixed(Width::U128, bits) => {
+            write!(text, "{}", *bits as u128).expect("a String accepts every write");
+        }
         Value::Fixed(_, value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Float(value) => write!(text, "{value:?}").expect("a String accepts every write"),
         Value::Raw(raw) => raw_shown(*raw, text),
         Value::Bool(value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Str(value) => write!(text, "{value:?}").expect("a String accepts every write"),
-        Value::Tuple(items) => delimited(program, "(", ")", items, &[], text),
-        Value::List(items) => delimited(program, "[", "]", items, &[], text),
-        Value::Set(items) => delimited(program, "Set([", "])", items, &[], text),
-        Value::Deque(items) => delimited(program, "Deque([", "])", items, &[], text),
-        Value::Heap(items) => delimited(program, "Heap([", "])", items, &[], text),
+        Value::Tuple(items) => delimited(program, "(", ")", items.iter(), &[], text),
+        Value::List(items) => delimited(program, "[", "]", items.iter(), &[], text),
+        Value::Set(items) => delimited(program, "Set([", "])", items.keys(), &[], text),
+        Value::Deque(items) => delimited(program, "Deque([", "])", items.iter(), &[], text),
+        Value::Heap(items) => delimited(program, "Heap([", "])", items.iter(), &[], text),
         Value::Bytes(octets) => {
             text.push_str("Bytes[");
             for (index, octet) in octets.iter().enumerate() {
@@ -412,6 +495,11 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
             text.push(']');
         }
         Value::Datum(datum) => {
+            if let Some(domains) = program.domains
+                && domain(program, domains, datum, text)
+            {
+                return;
+            }
             let data = &program.data[datum.data as usize];
             let ctor = &data.ctors[datum.ctor as usize];
             if datum.fields.is_empty() && !data.structure {
@@ -419,7 +507,7 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
                 return;
             }
             let open = format!("{}(", ctor.name);
-            delimited(program, &open, ")", &datum.fields, &ctor.labels, text);
+            delimited(program, &open, ")", datum.fields.iter(), &ctor.labels, text);
         }
         Value::Closure(_) => text.push_str("fn(..)"),
         Value::Fn(code) => {
@@ -435,6 +523,109 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
     }
 }
 
+/// An arena's tag, and per slot its mark with a live slot's payload.
+type Slots<'value> = (i128, Vec<(i64, Option<&'value Value>)>);
+
+/// An arena's tag and slots, when the value reads as one.
+fn slots(domains: Domains, arena: &Datum) -> Option<Slots<'_>> {
+    if arena.data != domains.arena {
+        return None;
+    }
+    let field = |at: u32| arena.fields.get(at as usize);
+    let (Some(Value::Fixed(_, tag)), Some(Value::List(marks)), Some(Value::List(values))) = (
+        field(domains.tag),
+        field(domains.marks),
+        field(domains.values),
+    ) else {
+        return None;
+    };
+    let mut slots = Vec::with_capacity(marks.len());
+    for (mark, value) in marks.iter().zip(values) {
+        let (Value::Int(mark), Value::Datum(option)) = (mark, value) else {
+            return None;
+        };
+        let payload = option.fields.first();
+        if (*mark > 0) != payload.is_some() {
+            return None;
+        }
+        slots.push((*mark, payload));
+    }
+    (marks.len() == values.len()).then_some((*tag, slots))
+}
+
+/// `0@2: "next"`, `1@3: vacant` or `2: retired` per slot, and a live link's ends after its generation.
+fn shown_slots(
+    program: &Program,
+    slots: Vec<(i64, Option<&Value>)>,
+    ends: Option<&[i64]>,
+    text: &mut String,
+) {
+    for (slot, (mark, payload)) in slots.into_iter().enumerate() {
+        if slot > 0 {
+            text.push_str(", ");
+        }
+        let written = match (payload, ends) {
+            (Some(payload), ends) => {
+                write!(text, "{slot}@{mark}: ").expect("a String accepts every write");
+                if let Some(ends) = ends {
+                    write!(text, "{} -> {}: ", ends[2 * slot], ends[2 * slot + 1])
+                        .expect("a String accepts every write");
+                }
+                debug(program, payload, text);
+                Ok(())
+            }
+            (None, _) if mark < 0 => write!(text, "{slot}@{}: vacant", mark.unsigned_abs()),
+            (None, _) => write!(text, "{slot}: retired"),
+        };
+        written.expect("a String accepts every write");
+    }
+}
+
+/// spec/03's `Show` of an `Arena` or a `Graph` (ADR-0206): its tag and slots; false for any other value
+/// or one whose representation does not read as a domain, which then shows as a struct.
+fn domain(program: &Program, domains: Domains, datum: &Datum, text: &mut String) -> bool {
+    if let Some((tag, slots)) = slots(domains, datum) {
+        write!(text, "Arena(tag: {tag}, [").expect("a String accepts every write");
+        shown_slots(program, slots, None, text);
+        text.push_str("])");
+        return true;
+    }
+    if datum.data != domains.graph {
+        return false;
+    }
+    let field = |at: u32| datum.fields.get(at as usize);
+    let (Some(Value::Datum(nodes)), Some(Value::Datum(links)), Some(Value::List(ends))) = (
+        field(domains.nodes),
+        field(domains.links),
+        field(domains.ends),
+    ) else {
+        return false;
+    };
+    let Some(ends) = ends
+        .iter()
+        .map(|end| match end {
+            Value::Int(end) => Some(*end),
+            _ => None,
+        })
+        .collect::<Option<Vec<i64>>>()
+    else {
+        return false;
+    };
+    let (Some((tag, nodes)), Some((_, links))) = (slots(domains, nodes), slots(domains, links))
+    else {
+        return false;
+    };
+    if ends.len() != 2 * links.len() {
+        return false;
+    }
+    write!(text, "Graph(tag: {tag}, nodes: [").expect("a String accepts every write");
+    shown_slots(program, nodes, None, text);
+    text.push_str("], links: [");
+    shown_slots(program, links, Some(&ends), text);
+    text.push_str("])");
+    true
+}
+
 /// spec/03's `Show` of a raw float: the shortest decimal that reads back in its own width, `inf`, or `nan(bits)`.
 fn raw_shown(raw: Raw, text: &mut String) {
     let value = raw.value();
@@ -448,16 +639,16 @@ fn raw_shown(raw: Raw, text: &mut String) {
     written.expect("a String accepts every write");
 }
 
-fn delimited(
+fn delimited<'value>(
     program: &Program,
     open: &str,
     close: &str,
-    items: &[Value],
+    items: impl Iterator<Item = &'value Value>,
     labels: &[Rc<str>],
     text: &mut String,
 ) {
     text.push_str(open);
-    for (index, item) in items.iter().enumerate() {
+    for (index, item) in items.enumerate() {
         if index > 0 {
             text.push_str(", ");
         }

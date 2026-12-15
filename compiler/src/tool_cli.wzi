@@ -44,6 +44,25 @@ pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
     }
 }
 
+/// A command that could not answer, as stage 0 reports one: on standard error, or as
+/// `{"error": {"code", "message"}}` on standard output for `--json`.
+pub fn fail(machine: Bool, code: String, message: String) uses io {
+    if machine {
+        let detail = tool_json.object(
+            [
+                tool_json.member("code", json.Value.Text(code)),
+                tool_json.member("message", json.Value.Text(message)),
+            ],
+        )
+        io.write(
+            "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
+        )
+        io.flush()
+    } else {
+        io.eprint("error: {message}\n")
+    }
+}
+
 fn run(
     caps: Caps,
     named: String?,

@@ -11,7 +11,7 @@ use wizir::ids::{ExprId, Site};
 use wizir::numeric::NumOp;
 
 use super::values::Chain;
-use super::{At, Compiler, moved_or_copied};
+use super::{At, Compiler, LoopContext, moved_or_copied};
 
 impl Compiler<'_> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
@@ -109,8 +109,17 @@ impl Compiler<'_> {
     fn diverging_operands(&mut self, expr: ExprId, operands: Vec<ExprId>, dst: Reg) {
         let at = self.at_expr(expr);
         self.end_diverging(dst, at, true);
-        for operand in operands.into_iter().rev() {
-            let reg = self.frame_tables().linear_temp(operand).unwrap_or(dst);
+        let mark = self.mark();
+        self.defer(move |this| this.release(mark));
+        let registers: Vec<Reg> = operands
+            .iter()
+            .map(|&operand| {
+                self.frame_tables()
+                    .linear_temp(operand)
+                    .unwrap_or_else(|| self.temp())
+            })
+            .collect();
+        for (operand, reg) in operands.into_iter().zip(registers).rev() {
             self.schedule_expr(operand, reg);
         }
     }
@@ -513,15 +522,16 @@ impl Compiler<'_> {
     }
 
     fn leave_loop_scopes(&mut self, site: Site) -> usize {
-        let depth = self.frame_mut().loops.last().expect("a loop").scopes;
-        self.leave_scopes(site, depth);
+        let LoopContext { scopes, temps, .. } = *self.frame().loops.last().expect("a loop");
+        self.leave_scopes(site, scopes, self.left_temps(temps));
         let at = self.at(site);
         self.emit(Op::Jump(0), at)
     }
 
     fn return_expr(&mut self, expr: ExprId, value: Option<ExprId>, at: At) {
         let finish = move |this: &mut Self, reg| {
-            this.leave_scopes(Site::Expr(expr), 0);
+            this.consume_temp(reg);
+            this.leave_scopes(Site::Expr(expr), 0, this.left_temps(0));
             this.emit(Op::Return(reg), at);
         };
         if let Some(value) = value {
@@ -537,6 +547,7 @@ impl Compiler<'_> {
         let module = self.module();
         let mark = self.mark();
         self.after_temp(inner, move |this, value| {
+            this.consume_temp(value);
             let result = this.checked.world.result;
             let is_err = this.temp();
             this.emit(Op::IsVariant(is_err, value, result, 1), at);
@@ -573,7 +584,7 @@ impl Compiler<'_> {
                 let pc = this.frame().code.len() - 1;
                 this.narrow(pc, result_type);
             }
-            this.leave_scopes(Site::Expr(expr), 0);
+            this.leave_scopes(Site::Expr(expr), 0, this.left_temps(0));
             let signal = this.emit(Op::Return(returned), at);
             this.failure_probe(signal, site, FailureProbePhase::Signal);
             let ok_at = this.here();

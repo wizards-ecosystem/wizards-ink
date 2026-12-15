@@ -8,7 +8,6 @@ import query_explanations
 import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
-import query_inputs.Target
 import report.FixIt
 import tool_json
 import utf8
@@ -29,14 +28,13 @@ pub fn checked_rows(snapshot: Snapshot) -> Result<List<Located>, String> {
 pub fn check(
     caps: Caps,
     input: Input,
-    target: Target,
-    buffers: Map<String, String>,
+    opened: Result<Snapshot, query_inputs.OpenError>,
     deny: Bool,
 ) -> Bool
-    uses env, fs.read, io
+    uses fs.read, io
 {
     let release = manifest.shown(input.toolchain.release)
-    let snapshot = match query_inputs.open_checked(caps, input, target, buffers) {
+    let snapshot = match opened {
         Ok(found) => found
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)

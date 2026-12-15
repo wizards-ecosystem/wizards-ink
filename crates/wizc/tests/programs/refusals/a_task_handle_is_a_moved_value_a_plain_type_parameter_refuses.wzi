@@ -1,0 +1,17 @@
+// check-fail
+fn copied<T>(value: T) -> T {
+    value
+}
+
+fn work() -> Int {
+    1
+}
+
+fn main() {
+    scope {
+        let alone = spawn work()
+        let _ = copied(alone) //~ ERROR copyable-type-argument
+        let listed = spawn work()
+        let _ = copied([listed]) //~ ERROR copyable-type-argument
+    }
+}

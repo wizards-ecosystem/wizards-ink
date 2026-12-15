@@ -6,10 +6,9 @@ use crate::check::PatRes;
 use crate::check::types::Ty;
 use wizir::code::{
     CleanupDrop, Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Proj, Reg,
-    Root, local_place,
+    Root,
 };
-use wizir::ids::{EnumId, StructId};
-use wizir::ids::{PatId, Site};
+use wizir::ids::{EnumId, PatId, StructId};
 use wizir::numeric::Exact;
 
 use super::{At, Compiler, moved_or_copied};
@@ -87,9 +86,27 @@ impl DiscardPosition {
     }
 }
 
+/// What a pattern abandons, one position per linear part a wildcard matches or a `..` leaves, in
+/// its value's structural order ([R-CONTROL]).
 struct Wildcards {
     positions: Vec<DiscardPosition>,
     ranges: HashMap<PatId, Range<usize>>,
+    left: HashMap<PatId, Vec<Left>>,
+}
+
+/// A field a struct or variant pattern's `..` leaves, and its position.
+struct Left {
+    field: u32,
+    position: usize,
+    ty: Ty,
+    class: OwnershipClass,
+}
+
+/// A part of a pattern in its value's structural order: a written sub-pattern, or a linear field
+/// a `..` leaves.
+enum Part {
+    Written(PatId),
+    Left(u32, Ty, OwnershipClass),
 }
 
 impl<'checked> Compiler<'checked> {
@@ -135,29 +152,11 @@ impl<'checked> Compiler<'checked> {
         self.walk_pattern(pat, value, fails, at, Mode::Test { bindings }, None);
     }
 
+    /// Binds what the pattern names, then abandons the rest as one sequence once it has bound.
     pub(super) fn bind(&mut self, pat: PatId, value: Reg, at: At) {
         let mark = self.mark();
         let discarded = self.wildcard_layout(pat);
-        let start = self.here() as usize;
         let discarded = self.walk_pattern(pat, value, &mut Vec::new(), at, Mode::Bind, discarded);
-        let end = self.here() as usize;
-        for pc in start..end {
-            if let Op::Store(local_place!(reg), source) = self.frame().code[pc]
-                && source.place
-                    != (Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    })
-            {
-                self.frame_mut()
-                    .acquisitions
-                    .push(wizir::memory::Acquisition {
-                        pc,
-                        reg,
-                        binding: true,
-                    });
-            }
-        }
         if let Some(discarded) = discarded {
             let entries = discarded
                 .positions
@@ -168,20 +167,26 @@ impl<'checked> Compiler<'checked> {
                     reg.map(|reg| CleanupDrop::intact(reg, class == OwnershipClass::Resource))
                 })
                 .collect();
-            self.emit_cleanup(entries, self.at(Site::Pat(pat)));
-            self.release(mark);
-        } else {
-            self.abandon(Site::Pat(pat));
+            self.emit_cleanup(entries, at);
         }
+        self.release(mark);
     }
 
-    /// Whether binding this pattern names a binding or takes a resource apart.
+    /// Whether binding this pattern names a binding, takes a resource apart or leaves a linear part.
     fn pattern_binds(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
             match self.tables(self.module()).pattern_resolutions.get(&pat) {
                 Some(PatRes::Binding(_)) => return true,
                 Some(PatRes::Struct { id, .. }) if self.checked.world.struct_info(*id).resource => {
+                    return true;
+                }
+                Some(PatRes::Struct { .. } | PatRes::Variant { .. })
+                    if self
+                        .pattern_parts(pat)
+                        .iter()
+                        .any(|part| matches!(part, Part::Left(..))) =>
+                {
                     return true;
                 }
                 _ => {}
@@ -239,7 +244,7 @@ impl<'checked> Compiler<'checked> {
         match kind {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             // A copyable part a wildcard matches stays with the value it was read from ([ADR-0209]).
-            ast::PatKind::Wildcard(_) if matches!(mode, Mode::Bind) && self.wildcard_owns(pat) => {
+            ast::PatKind::Wildcard(_) if matches!(mode, Mode::Bind) => {
                 self.bind_wildcard(walk, pat, value);
             }
             ast::PatKind::Wildcard(_) => {}
@@ -475,18 +480,81 @@ impl<'checked> Compiler<'checked> {
                 .map(|range| discarded.positions[range.start])
         });
         if let Some(position) = found {
-            let held = self.wildcard_class(pat);
-            for (slot, class) in position.slots() {
-                if class == held {
-                    let slot = slot.expect("a wildcard has a position for its class");
-                    self.emit(Op::Load(slot, value.operand(OperandMode::Move)), walk.at);
-                } else {
-                    self.empty_discard(slot, class, walk.at);
-                }
-            }
-        } else {
-            self.store_pattern_binding(pat, value, walk.at, walk.mode);
+            let class = self.wildcard_class(pat);
+            self.discard_into(position, class, value.operand(OperandMode::Move), walk.at);
         }
+    }
+
+    /// Moves each linear field a struct or variant pattern's `..` leaves into its position.
+    fn leave_parts(
+        &mut self,
+        walk: &PatternWalk<'_, 'checked>,
+        pat: PatId,
+        value: Reg,
+        variant: Option<u32>,
+    ) {
+        let Some(discarded) = &walk.discarded else {
+            return;
+        };
+        for left in discarded.left.get(&pat).into_iter().flatten() {
+            let part = match variant {
+                Some(tag) => Proj::Payload(tag, left.field),
+                None => Proj::Field(left.field),
+            };
+            let source = self.part_operand(value, OperandMode::Move, part);
+            let pc = self.discard_into(
+                discarded.positions[left.position],
+                left.class,
+                source,
+                walk.at,
+            );
+            self.note_field(pc, &left.ty);
+        }
+    }
+
+    /// The fields a struct or variant pattern moves out of its value: those its linear
+    /// sub-patterns take and those its `..` leaves.
+    fn taken(
+        &self,
+        walk: &PatternWalk<'_, 'checked>,
+        pat: PatId,
+        fields: &[(u32, PatId)],
+    ) -> Vec<Vec<u32>> {
+        let written = fields
+            .iter()
+            .filter(|(_, sub)| self.frame_tables().linear_pat(*sub))
+            .map(|(index, _)| *index);
+        let left = walk
+            .discarded
+            .iter()
+            .filter_map(|discarded| discarded.left.get(&pat))
+            .flatten()
+            .map(|left| left.field);
+        written.chain(left).map(|index| vec![index]).collect()
+    }
+
+    /// Moves an abandoned part into the slot of its class at its position and empties the
+    /// other; the move's instruction.
+    fn discard_into(
+        &mut self,
+        position: DiscardPosition,
+        held: OwnershipClass,
+        source: Operand,
+        at: At,
+    ) -> usize {
+        for (slot, class) in position.slots() {
+            if class != held {
+                self.empty_discard(slot, class, at);
+            }
+        }
+        let slot = if held == OwnershipClass::Resource {
+            position.resource
+        } else {
+            position.linear
+        };
+        let slot = slot.expect("a position has a slot for the class it holds");
+        self.note_ownership(slot, held);
+        self.emit(Op::Load(slot, source), at)
     }
 
     fn empty_discard(&mut self, reg: Option<Reg>, class: OwnershipClass, at: At) {
@@ -503,96 +571,160 @@ impl<'checked> Compiler<'checked> {
         })
     }
 
-    fn pattern_children(&self, pat: PatId) -> Vec<PatId> {
+    /// A pattern's parts in its value's structural order: a struct's or variant's in declaration
+    /// order, each field its `..` leaves among them.
+    fn pattern_parts(&self, pat: PatId) -> Vec<Part> {
         let module = self.module();
-        match &self.ast(module).pat(pat).kind {
-            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => parts.clone(),
+        let fields = match &self.ast(module).pat(pat).kind {
+            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                return parts.iter().copied().map(Part::Written).collect();
+            }
             ast::PatKind::Path { .. } => match self.tables(module).pattern_resolutions.get(&pat) {
-                Some(PatRes::Struct { fields, .. } | PatRes::Variant { fields, .. }) => {
-                    fields.iter().map(|&(_, pat)| pat).collect()
-                }
-                _ => Vec::new(),
+                Some(PatRes::Struct { fields, .. } | PatRes::Variant { fields, .. }) => fields,
+                _ => return Vec::new(),
             },
-            _ => Vec::new(),
-        }
+            _ => return Vec::new(),
+        };
+        self.declared_fields(pat)
+            .into_iter()
+            .zip(0..)
+            .filter_map(|(ty, index)| {
+                if let Some(&(_, sub)) = fields.iter().find(|(field, _)| *field == index) {
+                    return Some(Part::Written(sub));
+                }
+                let class = self.ownership_class(module, &ty, &self.frame().param_bounds);
+                class.is_linear().then_some(Part::Left(index, ty, class))
+            })
+            .collect()
     }
 
-    /// Each alternative writes the same disposal positions. Absent owners use an empty option.
+    /// The field types, in declaration order, of the value a struct or variant pattern matches.
+    fn declared_fields(&self, pat: PatId) -> Vec<Ty> {
+        let world = &self.checked.world;
+        let (declared, args): (Vec<&Ty>, _) = match (
+            self.tables(self.module()).pattern_resolutions.get(&pat),
+            self.pat_ty(pat),
+        ) {
+            (Some(PatRes::Struct { id, .. }), Some(Ty::Struct(_, args))) => (
+                world
+                    .struct_info(*id)
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| ty)
+                    .collect(),
+                args,
+            ),
+            (
+                Some(PatRes::Variant {
+                    enumeration,
+                    variant,
+                    ..
+                }),
+                Some(Ty::Enum(_, args)),
+            ) => (
+                world.enum_info(*enumeration).variants[*variant as usize]
+                    .1
+                    .iter()
+                    .collect(),
+                args,
+            ),
+            _ => unreachable!("a checked struct or variant pattern has its nominal type"),
+        };
+        declared
+            .into_iter()
+            .map(|ty| ty.instantiate(args))
+            .collect()
+    }
+
+    /// Positions for what a pattern abandons, in structural order. Alternatives share them, and
+    /// an alternative that leaves one unused writes it an empty option.
     fn wildcard_layout(&mut self, pat: PatId) -> Option<Wildcards> {
         let module = self.module();
-        let mut nodes = vec![pat];
+        let mut nodes = vec![(pat, self.pattern_parts(pat))];
         let mut index = 0;
-        let mut has_choice = false;
-        while let Some(&node) = nodes.get(index) {
-            has_choice |= matches!(self.ast(module).pat(node).kind, ast::PatKind::Or(_));
-            nodes.extend(self.pattern_children(node));
+        while let Some((_, parts)) = nodes.get(index) {
+            let children: Vec<PatId> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Written(child) => Some(*child),
+                    Part::Left(..) => None,
+                })
+                .collect();
+            nodes.extend(
+                children
+                    .into_iter()
+                    .map(|child| (child, self.pattern_parts(child))),
+            );
             index += 1;
         }
-        if !has_choice {
-            return None;
-        }
         let mut widths = HashMap::new();
-        let mut choices = false;
-        for node in nodes.into_iter().rev() {
-            let parts = self.pattern_children(node);
-            let children = parts.iter().filter_map(|part| widths.get(part).copied());
-            let width = match &self.ast(module).pat(node).kind {
-                ast::PatKind::Wildcard(_) => usize::from(self.wildcard_class(node).is_linear()),
-                ast::PatKind::Or(_) => {
-                    let width = children.max().unwrap_or(0);
-                    choices |= width > 0;
-                    width
-                }
-                _ => children.sum(),
+        for (node, parts) in nodes.iter().rev() {
+            let width_of = |part: &Part| match part {
+                Part::Written(child) => widths.get(child).copied().unwrap_or(0),
+                Part::Left(..) => 1,
+            };
+            let width = match &self.ast(module).pat(*node).kind {
+                ast::PatKind::Wildcard(_) => usize::from(self.wildcard_class(*node).is_linear()),
+                ast::PatKind::Or(_) => parts.iter().map(width_of).max().unwrap_or(0),
+                _ => parts.iter().map(width_of).sum(),
             };
             if width > 0 {
-                widths.insert(node, width);
+                widths.insert(*node, width);
             }
         }
-        if !choices {
-            return None;
-        }
-        let mut positions = vec![DiscardPosition::default(); widths[&pat]];
+        let mut positions = vec![DiscardPosition::default(); *widths.get(&pat)?];
+        let mut parts: HashMap<PatId, Vec<Part>> = nodes.into_iter().collect();
         let mut ranges = HashMap::new();
+        let mut left = HashMap::new();
         let mut pending = vec![(pat, 0)];
         while let Some((node, start)) = pending.pop() {
             let Some(&width) = widths.get(&node) else {
                 continue;
             };
             ranges.insert(node, start..start + width);
-            let same_start = matches!(self.ast(module).pat(node).kind, ast::PatKind::Or(_));
-            if matches!(self.ast(module).pat(node).kind, ast::PatKind::Wildcard(_)) {
-                let slot = if self.wildcard_class(node) == OwnershipClass::Resource {
-                    &mut positions[start].resource
-                } else {
-                    &mut positions[start].linear
-                };
-                slot.get_or_insert_with(|| self.temp());
+            let kind = &self.ast(module).pat(node).kind;
+            if matches!(kind, ast::PatKind::Wildcard(_)) {
+                let class = self.wildcard_class(node);
+                self.reserve_position(&mut positions[start], class);
             }
+            let same_start = matches!(kind, ast::PatKind::Or(_));
             let mut next = start;
-            for child in self.pattern_children(node) {
-                pending.push((child, next));
-                if !same_start {
-                    next += widths.get(&child).copied().unwrap_or(0);
+            for part in parts.remove(&node).unwrap_or_default() {
+                match part {
+                    Part::Written(child) => {
+                        pending.push((child, next));
+                        if !same_start {
+                            next += widths.get(&child).copied().unwrap_or(0);
+                        }
+                    }
+                    Part::Left(field, ty, class) => {
+                        self.reserve_position(&mut positions[next], class);
+                        left.entry(node).or_insert_with(Vec::new).push(Left {
+                            field,
+                            position: next,
+                            ty,
+                            class,
+                        });
+                        next += 1;
+                    }
                 }
             }
         }
-        Some(Wildcards { positions, ranges })
+        Some(Wildcards {
+            positions,
+            ranges,
+            left,
+        })
     }
 
-    /// Whether a wildcard's slot owns a value its cleanup closes: a linear one, or one of a
-    /// `resource` type parameter.
-    fn wildcard_owns(&self, pat: PatId) -> bool {
-        match self.tables(self.module()).pattern_resolutions.get(&pat) {
-            Some(PatRes::Binding(slot)) => {
-                self.frame_tables().linear_pat(pat)
-                    || self
-                        .frame()
-                        .slot_ownership
-                        .get(*slot as usize)
-                        .is_some_and(|class| class.is_linear())
-            }
-            _ => false,
+    fn reserve_position(&mut self, position: &mut DiscardPosition, class: OwnershipClass) {
+        let slot = if class == OwnershipClass::Resource {
+            &mut position.resource
+        } else {
+            &mut position.linear
+        };
+        if slot.is_none() {
+            *slot = Some(self.temp());
         }
     }
 
@@ -609,16 +741,19 @@ impl<'checked> Compiler<'checked> {
                 self.load_pattern_part(pat, view, value.operand(OperandMode::Borrow), at);
             } else {
                 let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
-                self.emit(
-                    Op::Store(
-                        Place {
-                            root: Root::Local(slot),
-                            path: 0,
-                        },
-                        value.operand(operand_mode),
-                    ),
-                    at,
-                );
+                let target = Place {
+                    root: Root::Local(slot),
+                    path: 0,
+                };
+                let source = value.operand(operand_mode);
+                let pc = self.emit(Op::Store(target, source), at);
+                if source.place != target {
+                    self.frame_mut().acquire(wizir::memory::Acquisition {
+                        pc,
+                        reg: slot,
+                        binding: true,
+                    });
+                }
             }
         }
     }
@@ -665,13 +800,12 @@ impl<'checked> Compiler<'checked> {
             let test = self.temp();
             self.emit(Op::IsVariant(test, value, enumeration, variant), at);
             walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), at));
-        } else if self.frame_tables().linear_pat(pat) {
-            let moved = fields
-                .iter()
-                .filter(|(_, sub)| self.frame_tables().linear_pat(*sub))
-                .map(|(index, _)| vec![*index])
-                .collect();
-            walk.pending.push(Step::Dispose(value.root, moved));
+        } else {
+            self.leave_parts(walk, pat, value.root, Some(variant));
+            if self.frame_tables().linear_pat(pat) {
+                let moved = self.taken(walk, pat, fields);
+                walk.pending.push(Step::Dispose(value.root, moved));
+            }
         }
         walk.pending.extend(
             fields
@@ -685,7 +819,7 @@ impl<'checked> Compiler<'checked> {
         &mut self,
         walk: &mut PatternWalk<'_, 'checked>,
         pat: PatId,
-        value: Subject,
+        mut value: Subject,
         id: StructId,
         fields: &[(u32, PatId)],
     ) {
@@ -693,14 +827,11 @@ impl<'checked> Compiler<'checked> {
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Bind) {
             if self.checked.world.struct_info(id).resource {
-                self.decompose_resource(pat, value.root, id, at);
+                value = Subject::whole(self.decompose_resource(pat, value.root, id, at));
             }
+            self.leave_parts(walk, pat, value.root, None);
             if self.frame().ownership[value.root as usize].is_some_and(OwnershipClass::is_linear) {
-                let moved = fields
-                    .iter()
-                    .filter(|(_, pat)| self.frame_tables().linear_pat(*pat))
-                    .map(|(index, _)| vec![*index])
-                    .collect();
+                let moved = self.taken(walk, pat, fields);
                 walk.pending.push(Step::Dispose(value.root, moved));
             }
         }
@@ -810,7 +941,8 @@ impl<'checked> Compiler<'checked> {
         self.emit(Op::JumpIfFalse(equal, 0), at)
     }
 
-    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, at: At) {
+    /// Into a register of its own, so the matched one keeps its class on a later arm's path.
+    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, at: At) -> Reg {
         let module = self.module();
         let Some(Ty::Struct(_, args)) = self.tables(module).pat_tys.get(&pat) else {
             unreachable!("a checked struct pattern has its nominal type")
@@ -838,14 +970,16 @@ impl<'checked> Compiler<'checked> {
                 self.program.decompositions.push(declaration);
                 self.program.decompositions.len() - 1
             });
-        self.note_ownership(value, product);
+        let fields = self.temp();
+        self.note_ownership(fields, product);
         self.emit(
             Op::Decompose(
-                value,
+                fields,
                 Operand::local(value, OperandMode::Move),
                 index as u32,
             ),
             at,
         );
+        fields
     }
 }

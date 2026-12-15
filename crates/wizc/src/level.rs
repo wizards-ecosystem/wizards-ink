@@ -102,7 +102,7 @@ impl fmt::Display for Level {
 
 /// The edits that carry a module read at `from` to `to`, computed on its tokens at `from`, or the first
 /// place no edit can carry and why.
-pub(crate) fn migration_edits(
+pub fn migration_edits(
     from: Level,
     to: Level,
     lexed: &Lexed,

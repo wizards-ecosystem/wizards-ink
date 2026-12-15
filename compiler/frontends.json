@@ -403,10 +403,198 @@
 {"name": "check error and warning json", "files": {"flawed.wzi": "fn main() {\n    let _: Int = true\n}\n\nfn later() -> Int { ??? }\n"}, "args": ["check", "{dir}/flawed.wzi", "--format", "json"]},
 {"name": "check project denying warnings", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "import helper\n\nfn main() {\n    let _ = helper.number()\n}\n", "proj/src/helper.wzi": "pub fn number() -> Int { ??? }\n"}, "args": ["check", "{dir}/proj", "--deny-warnings", "--format=json"]},
 {"name": "check sibling dependency", "files": {"app/wzi.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../helper\" }\n", "app/src/main.wzi": "import helper.tools\n\nfn main() {\n    assert tools.answer() == 42\n}\n", "helper/wzi.toml": "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n", "helper/src/tools.wzi": "pub fn answer() -> Int { 42 }\n"}, "cwd": "{dir}", "args": ["check", "app"]},
+{"name": "check project", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "import helper\n\nfn main() {\n    let _ = helper.number()\n}\n", "proj/src/helper.wzi": "pub fn number() -> Int { ??? }\n"}, "cwd": "{dir}/proj", "args": ["check"]},
+{"name": "check locked sibling dependency", "files": {"app/wzi.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../helper\" }\n", "app/wzi.lock": "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n\n[[package]]\nname = \"helper\"\nversion = \"0.1.0\"\nsource = \"path:../helper\"\ntree = \"b411e91e237005070010521b3b293976a316ed13da3d70bd1c67a74265b31031\"\ndependencies = []\nauthority = { declared = [], inferred = [] }\nnative = []\nplugins = []\n", "app/src/main.wzi": "import helper.tools\n\nfn main() {\n    assert tools.answer() == 42\n}\n\nfn later() -> Int { ??? }\n", "helper/wzi.toml": "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n", "helper/src/tools.wzi": "pub fn answer() -> Int { 42 }\n"}, "cwd": "{dir}", "args": ["check", "app"]},
+{"name": "check locked sibling dependency from its root", "files": {"app/wzi.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../helper\" }\n", "app/wzi.lock": "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n\n[[package]]\nname = \"helper\"\nversion = \"0.1.0\"\nsource = \"path:../helper\"\ntree = \"b411e91e237005070010521b3b293976a316ed13da3d70bd1c67a74265b31031\"\ndependencies = []\nauthority = { declared = [], inferred = [] }\nnative = []\nplugins = []\n", "app/src/main.wzi": "import helper.tools\n\nfn main() {\n    assert tools.answer() == 42\n}\n\nfn later() -> Int { ??? }\n", "helper/wzi.toml": "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n", "helper/src/tools.wzi": "pub fn answer() -> Int { 42 }\n"}, "cwd": "{dir}/app", "args": ["check"]},
+{"name": "check locked sibling dependency of an absolute root", "files": {"app/wzi.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = { path = \"../helper\" }\n", "app/wzi.lock": "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n\n[[package]]\nname = \"helper\"\nversion = \"0.1.0\"\nsource = \"path:../helper\"\ntree = \"b411e91e237005070010521b3b293976a316ed13da3d70bd1c67a74265b31031\"\ndependencies = []\nauthority = { declared = [], inferred = [] }\nnative = []\nplugins = []\n", "app/src/main.wzi": "import helper.tools\n\nfn main() {\n    assert tools.answer() == 42\n}\n\nfn later() -> Int { ??? }\n", "helper/wzi.toml": "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n", "helper/src/tools.wzi": "pub fn answer() -> Int { 42 }\n"}, "args": ["check", "{dir}/app"]},
+{"name": "sarif no sources", "files": {"empty/.keep": ""}, "args": ["check", "{dir}/empty", "--format", "sarif"]},
+{"name": "check no sources", "files": {"empty/.keep": ""}, "args": ["check", "{dir}/empty"]},
 {"name": "check bad format", "args": ["check", "--format", "xml"]},
 {"name": "fmt rewrites two files", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "fn main(){print(1)}\n", "proj/src/other.wzi": "fn other( ) {}\n", "proj/src/tidy.wzi": "fn tidy() {}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt"]},
 {"name": "fmt check", "files": {"ugly.wzi": "fn main(){print(1)}\n"}, "tree": true, "args": ["fmt", "--check", "{dir}/ugly.wzi"]},
 {"name": "fmt check json", "files": {"ugly.wzi": "fn main(){print(1)}\n", "broken.wzi": "fn main() { let x = ; }\n"}, "tree": true, "args": ["fmt", "--check", "--json", "{dir}/ugly.wzi", "{dir}/broken.wzi"]},
+{"name": "fmt at the package's level", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"rehearsal\"\n", "proj/src/main.wzi": "fn main() uses io {\ncell total = 0\nprint(\"{total}\")\n}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt", "--check"]},
+{"name": "fmt under a malformed package file", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\n", "proj/src/main.wzi": "fn main(){}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt", "--json"]},
+{"name": "interface", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface", "{dir}/surface.wzi"]},
+{"name": "interface json", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface", "{dir}/surface.wzi", "--json"]},
+{"name": "interface without public items", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface", "{dir}/plain.wzi"]},
+{"name": "interface of a program with errors", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface", "{dir}/broken.wzi", "--json"]},
+{"name": "interface twice json", "args": ["interface", "--json", "--json"]},
+{"name": "interface diff", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface-diff", "{dir}/surface.wzi", "{dir}/later/surface.wzi"]},
+{"name": "interface diff json", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["interface-diff", "{dir}/surface.wzi", "{dir}/later/surface.wzi", "--json"]},
+{"name": "interface diff missing file", "args": ["interface-diff", "{dir}/a.wzi"]},
+{"name": "diff certificate", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["diff-certificate", "{dir}/surface.wzi", "{dir}/later/surface.wzi"]},
+{"name": "diff certificate json", "files": {"surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n", "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n", "plain.wzi": "fn main() {}\n", "broken.wzi": "pub fn f() -> Int { true }\n"}, "args": ["diff-certificate", "{dir}/surface.wzi", "{dir}/later/surface.wzi", "--json"]},
+{"name": "diff certificate help", "args": ["diff-certificate", "--help"]},
 {"name": "levels", "args": ["levels"]},
-{"name": "levels json", "args": ["levels", "--json"]}
+{"name": "levels json", "args": ["levels", "--json"]},
+{
+  "name": "mcp unparsable lines",
+  "args": ["mcp", "--root", "{dir}"],
+  "files": {
+    "main.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"raw": [123, 255, 125, 10]},
+    {"raw": "{not json\n"}
+  ]
+},
+{
+  "name": "serve unparsable lines",
+  "args": ["serve"],
+  "steps": [
+    {"raw": [123, 255, 125, 10]},
+    {"raw": "{\"id\": 1, \"id\": 2}\n"}
+  ]
+},
+{
+  "name": "lsp unparsable body",
+  "args": ["lsp"],
+  "steps": [
+    {"raw": [67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 51, 13, 10, 13, 10, 34, 255, 34]}
+  ]
+},
+{
+  "name": "query fits brief",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["query", "fits", "--file", "{dir}/work/gaps.wzi", "--line", "4", "--column", "26", "--brief"]
+},
+{
+  "name": "lsp session",
+  "args": ["lsp"],
+  "files": {
+    "loose/importer.wzi": "import imported\nfn entry() -> Int { imported.answer() }\n",
+    "loose/imported.wzi": "pub fn answer() -> Int {\n    let value = 7\n    value\n}\n"
+  },
+  "steps": [
+    {"raw": "Content-Length: 2\n\n{}"},
+    {"send": {"method": "initialize", "params": {"capabilities": {"general": {"positionEncodings": ["utf-16"]}, "textDocument": {"completion": {"completionItem": {"preselectSupport": true}}, "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["quickfix"]}}}}}}, "id": 1, "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1, "text": "fn main() {\n    let x = 1\n    let _ = \"🌿{x}\"\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1, "languageId": "wizzy", "text": "fn main() {\n    let x = 1\n    let _ = \"🌿{x}\"\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/definition", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": 2, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 1}, "contentChanges": [{"text": "unrelated"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": 3, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/completion", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 16}}, "id": "complete", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 2}, "contentChanges": [{"text": "fn main() {\n    let x = 1\n    let y: Int = ???\n    let _ = (x, y)\n}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/completion", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 17}}, "id": "ranked", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "untitled:🌿", "version": 3}, "contentChanges": [{"text": "fn main(){\nprint(\"hi\")\n}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": []}}, "id": "quickfix", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": [], "only": ["refactor"]}}, "id": "filtered", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/codeAction", "params": {"textDocument": {"uri": "untitled:🌿"}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}}, "context": {"diagnostics": "invalid"}}, "id": "invalid", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/formatting", "params": {"textDocument": {"uri": "untitled:🌿"}, "options": {"tabSize": 4, "insertSpaces": true}}, "id": "formatted", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}, "text": "fn main() {\n    let x = true\n    let _ = x\n}\n"}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 12}}, "id": "saved", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}, "text": null}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didSave", "params": {"textDocument": {"uri": "untitled:🌿"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:🌿"}, "position": {"line": 2, "character": 12}}, "id": "retained", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "untitled:🌿"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/importer.wzi", "languageId": "wizzy", "version": 1, "text": "import imported\nfn entry() -> Int { imported.answer() }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi", "languageId": "wizzy", "version": 9, "text": "pub fn answer() -> Int {\n    let value = 7\n    value\n}\npub fn broken() -> Bool { 7 }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}, "position": {"line": 2, "character": 5}}, "id": "before-close", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/importer.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}, "position": {"line": 2, "character": 5}}, "id": "after-close", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "id": 4, "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
+},
+{"name": "check refuses a repeated flag", "args": ["check", "--deny-warnings", "--deny-warnings"]},
+{"name": "check refuses a repeated option", "args": ["check", "--format", "json", "--format=human"]},
+{"name": "check reads a path after --", "cwd": "{dir}", "files": {"-dash.wzi": "fn main() {}\n"}, "args": ["check", "--", "-dash.wzi"]},
+{"name": "check format without a value", "args": ["check", "--format"]},
+{"name": "check flag with a value", "args": ["check", "--deny-warnings=yes"]},
+{"name": "fmt refuses a repeated flag", "args": ["fmt", "--json", "--json"]},
+{"name": "levels refuses a path", "args": ["levels", "x"]},
+{"name": "check standard library", "args": ["check", "--std", "--deny-warnings"]},
+{"name": "check standard library json", "args": ["check", "--std", "--format", "json"]},
+{"name": "check standard library sarif", "args": ["check", "--std", "--format=sarif"]},
+{"name": "check standard library beside a file", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "--deny-warnings", "--std", "{dir}/clean.wzi"]},
+{"name": "check file beside the standard library", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "{dir}/clean.wzi", "--format", "json", "--std"]},
+{
+  "name": "query session",
+  "args": ["serve"],
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"raw": "{invalid\n"},
+    {"send": {"method": "open", "params": {"file": "{dir}/work/src/main.wzi", "root": "{dir}/work"}, "id": 1}},
+    {"send": {"method": "open", "params": {"file": "{dir}/work/src/main.wzi"}, "id": 1}},
+    {"send": {"method": "defHash", "params": {"file": "{dir}/work/src/main.wzi"}, "id": "hashes"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/src/terms.wzi", "source": "/// The <strong>answer</strong>.\npub fn answer( ) -> Int {42}\n\nfn secret() {}\n"}, "id": "reformat"}},
+    {"send": {"method": "defHash", "params": {"file": "{dir}/work/src/main.wzi"}, "id": "reformatted-hashes"}},
+    {"send": {"method": "typeAt", "params": {"file": "{dir}/work/src/main.wzi", "line": 4, "column": 12}, "id": 2}},
+    {"send": {"method": "symbols", "params": {"file": "{dir}/work/src/main.wzi", "line": 4, "column": 12}, "id": "scope"}},
+    {"send": {"method": "members", "params": {"file": "{dir}/work/src/main.wzi", "line": 3, "column": 23}, "id": "members"}},
+    {"send": {"method": "definition", "params": {"file": "{dir}/work/src/main.wzi", "line": 3, "column": 23}, "id": 3}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/work/src/main.wzi", "line": 3, "column": 23}, "id": "hover"}},
+    {"send": {"method": "allowedEffects", "params": {"file": "{dir}/work/src/main.wzi", "line": 4, "column": 12}, "id": "allowed"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/src/main.wzi", "source": "\n\nfn main() {\n    let number = true\n    let _ = number\n}\n"}, "id": 4}},
+    {"send": {"method": "typeAt", "params": {"file": "{dir}/work/src/main.wzi", "line": 4, "column": 12}, "id": 5}},
+    {"send": {"method": "open", "params": {"file": "{dir}/work/src/main.wzi"}, "id": 6}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/src/main.wzi", "source": "fn main() {\n    let value: Int = \n    let _ = value\n}\n"}, "id": 7}},
+    {"send": {"method": "expectedType", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": 8}},
+    {"send": {"method": "diagnostics", "id": 9}},
+    {"send": {"method": "format", "params": {"file": "{dir}/work/src/main.wzi"}, "id": "format"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/work/gaps.wzi"}, "id": "open-gaps"}},
+    {"send": {"method": "holes", "id": "holes"}},
+    {"send": {"method": "fits", "params": {"file": "{dir}/work/gaps.wzi", "line": 3, "column": 25}, "id": "fits"}},
+    {"send": {"method": "contextFor", "params": {"file": "{dir}/work/gaps.wzi", "line": 3, "column": 25}, "id": "before"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/gaps.wzi", "source": "fn make() -> Int { 2 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n"}, "id": "change-gaps"}},
+    {"send": {"method": "contextFor", "params": {"file": "{dir}/work/gaps.wzi", "line": 3, "column": 25}, "id": "after"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/candidate.wzi"}, "id": "open-prefix"}},
+    {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 0, "file": "{dir}/candidate.wzi"}, "id": "possible"}},
+    {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 1, "file": "{dir}/candidate.wzi"}, "id": "stale"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/candidate_1.wzi"}, "id": "open-invalid"}},
+    {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 0, "file": "{dir}/candidate_1.wzi"}, "id": "invalid"}},
+    {"send": {"method": "noSuchQuery", "params": {}, "id": "unknown"}},
+    {"send": {"method": "shutdown", "id": 10}}
+  ]
+},
+{
+  "name": "authority transition serve",
+  "args": ["serve"],
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "tree": true,
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/transition.wzi"}, "id": "open"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/transition.wzi", "source": "pub fn chosen() uses io { print(\"new\") }\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "audit"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/transition.wzi", "source": "pub fn chosen(_n: Int) uses io { print(\"new\") }\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "header"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/transition.wzi", "source": "pub fn chosen() { print(\"new\") }\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "invalid"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/transition.wzi", "source": "pub fn chosen() uses io { print(\"new\") }\n", "expectedRevision": 18446744073709551615, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "stale"}},
+    {"send": {"method": "authorityTransition", "params": {"file": "{dir}/transition.wzi", "source": "pub fn chosen() uses io {}\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "unpublished"}}
+  ]
+},
+{
+  "name": "authority transition",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["authority-transition", "{dir}/transition.wzi", "{dir}/transition.txt", "--before-line", "1", "--before-column", "8", "--after-line", "1", "--after-column", "8", "--json"]
+}
 ]

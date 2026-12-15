@@ -14,7 +14,7 @@ command in these tables runs today unless its row says otherwise;
 | --- | --- |
 | `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` + the project instruction files |
 | `wzi run [file]` | Type-check and execute on the bytecode VM. |
-| `wzi check` | Type-check only; structured diagnostics |
+| `wzi check` | Type-check with structured diagnostics. The Wizzy frontend checks the standard-library bodies a project reaches. An error in one fails the check. Toolchain staging runs `wzi check --std --deny-warnings` on the entire standard library. |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
 
@@ -205,8 +205,7 @@ approve the edit or establish that the candidate checks. Invalid and unassessed
 candidates remain explicit in that report.
 
 The compiler binds the answer to the entry, edited file, exact base revision,
-replacement text, both byte offsets, other loaded sources and their revisions, and
-the compiler profile and accounting version. The shared serve/MCP operation is
+replacement text, both byte offsets, and other loaded sources and their revisions. The shared serve/MCP operation is
 `authorityTransition`; its positions use zero-based UTF-16 coordinates. These clients
 consume the same compiler result. Its required `expectedRevision` is an unsigned
 64-bit revision; a stale revision fails before candidate preparation. There is no
@@ -317,10 +316,9 @@ it lands nothing refuses a mislabelled bump but the query. The check is `wizc::a
 `prefixTypability` answers whether the bytes of a file before a position can still
 extend to a program the batch checker accepts, when a completion may only append a
 suffix. The prefix is immutable; every other source, the import graph, the session
-revision and the declared compiler profile stay fixed, and the answer names them: its
+revision and the declared compiler profile stay fixed, and the answer names the sources: its
 `scope` carries the entry, the file, the byte offset, the file's revision and every
-loaded source with its revision, and its `profile` carries the accounting version and
-limits. The serve and MCP operation takes `file`, a zero-based `line` and Unicode scalar `column`, and
+loaded source with its revision. The serve and MCP operation takes `file`, a zero-based `line` and Unicode scalar `column`, and
 a required `expectedRevision`; a revision the session has moved past fails with
 `compiler-invalidated` before any candidate is prepared. An editor client that sets
 `capabilities.experimental.wizzyPrefixTypability` to `true` in `initialize` receives the

@@ -1,18 +1,15 @@
-//! The runtime half of an executable without a linker: each program's mono image is compiled by the JIT, laid
-//! out in the three symbols an object carries, and run by `wizbin` with no VM; stdout, stderr and the exit status
-//! must be the VM's.
+//! The runtime half of an executable without a linker: each program's mono image is lowered as an executable's is,
+//! loaded in process, and run by `wizbin` with no VM; stdout, stderr and the exit status must be the VM's.
 
 use std::io::Write;
 use std::path::Path;
 
-use wizbin::layout::Embedded;
 use wizc::authority::CheckedLaunch;
 use wizc::interp::ModuleUnit;
 use wizc::project;
 use wizexec::authority::Launch;
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
-use wizexec::native::{CompiledProgram, facts};
 use wizexec::runtime::ProductionDriver;
 
 const SEED: u64 = 1;
@@ -70,7 +67,7 @@ fn both(path: &str, source: String) -> (Ran, Ran) {
     .expect("the prelude loads");
     let checked = project::check_modules(&modules, 0).expect("the program checks");
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     let profile = ExecutionProfile::default();
     let args = vec![path.to_string()];
 
@@ -82,25 +79,16 @@ fn both(path: &str, source: String) -> (Ran, Ran) {
     });
 
     let mono = wizc::vm::compile_mono(&checked, &units).expect("the mono image compiles");
-    let native = wizgen::compile(&mono).expect("the mono image lowers");
-    let image = wizir::image::encode(&mono).expect("the mono image encodes");
-    let record = LaunchRecord { launch, profile }
-        .encode()
-        .expect("the launch has a record");
-    let (table, image, record) = (entry_table(&native), prefixed(&image), prefixed(&record));
-    // SAFETY: the three buffers are laid out as the symbols are, 8-byte aligned, and outlive the run; every
-    // entry is `native`'s code for the image's bodies, which stays executable while `native` lives.
-    let embedded = unsafe { Embedded::read(table.as_ptr(), image.as_ptr(), record.as_ptr()) }
-        .expect("the symbols read");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let code = wizbin::run(&embedded, args, &mut stdout, &mut stderr);
-    drop(native);
-    let executable = Ran {
-        stdout: String::from_utf8(stdout).expect("UTF-8 stdout"),
-        stderr: String::from_utf8(stderr).expect("UTF-8 stderr"),
-        code,
+    let record = LaunchRecord {
+        launch: Launch::unflagged_for(&mono),
+        profile,
     };
+    let native = wizgen::load(&mono, &record).expect("the mono image lowers");
+    let executable = reported(|stdout, stderr| {
+        let mut driver = ProductionDriver::new(args, SEED, stdout, stderr);
+        let outcome = wizbin::run_loaded::<wizbin::Core>(&native, &mut driver);
+        (outcome.code, outcome.entry_error, outcome.failure)
+    });
     (vm, executable)
 }
 
@@ -122,32 +110,4 @@ fn reported(
         stderr: String::from_utf8(stderr).expect("UTF-8 stderr"),
         code,
     }
-}
-
-/// `wizzy_entries` as an object lays it out: the body count, one code address per body, the facts.
-fn entry_table(native: &CompiledProgram) -> Vec<u64> {
-    let (entries, parts) = native.table();
-    let mut words = vec![entries.len() as u64];
-    words.extend(
-        entries
-            .iter()
-            .map(|entry| entry.map_or(0, |entry| entry as usize as u64)),
-    );
-    words.extend(prefixed(&facts::encode(&parts).expect("the facts encode")));
-    words
-}
-
-/// A length-prefixed symbol.
-fn prefixed(bytes: &[u8]) -> Vec<u64> {
-    let mut words = vec![bytes.len() as u64];
-    words.extend(words_of(bytes));
-    words
-}
-
-fn words_of(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
-    bytes.chunks(8).map(|chunk| {
-        let mut word = [0; 8];
-        word[..chunk.len()].copy_from_slice(chunk);
-        u64::from_le_bytes(word)
-    })
 }

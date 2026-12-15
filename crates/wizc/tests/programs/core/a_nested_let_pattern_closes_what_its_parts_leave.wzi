@@ -1,0 +1,140 @@
+// run
+// rules: R-CONTROL, R-DROP, R-CLEAN
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => {
+            print("close {name}")
+            if name == "fails" {
+                panic("close {name} failed")
+            }
+        }
+    }
+}
+
+fn res(name: String) -> Res {
+    Res(name: name)
+}
+
+struct Pair {
+    r: Res
+    s: Res
+    t: Res
+    n: String
+}
+
+struct Outer {
+    p: Pair
+    q: Res
+}
+
+enum Shape {
+    Two(Pair, Res)
+    Bare
+}
+
+enum Side {
+    East(Pair)
+    West(Pair)
+}
+
+struct Held {
+    a: Res
+    c: Channel<Res>
+    b: Res
+}
+
+fn pair(tag: String) -> Pair uses io {
+    Pair(r: res("{tag}.r"), s: res("{tag}.s"), t: res("{tag}.t"), n: tag)
+}
+
+fn filled(name: String) -> Channel<Res> uses io {
+    let ch: Channel<Res> = channel(1)
+    ch.send(res(name))
+    ch
+}
+
+fn wildcards_out_of_order() uses io {
+    let Outer(q: _, p: Pair(t: kept, r: _, ..)) = Outer(p: pair("w"), q: res("w.q"))
+    print("wildcards and a rest {kept.name}")
+    let Pair(t: third, r: first, ..) = pair("named")
+    print("named {third.name} {first.name}")
+}
+
+fn wildcards_at_depths() uses io {
+    let (Pair(r: _, t: kept, ..), _, last) = (pair("d"), res("d.b"), res("d.c"))
+    print("wildcards at two depths {kept.name} {last.name}")
+}
+
+fn an_arm(shape: Shape) uses io {
+    match shape {
+        Two(Pair(s: kept, ..), _) => print("an arm {kept.name}")
+        Bare => print("bare")
+    }
+}
+
+fn a_failed_guard() uses io {
+    match Outer(p: pair("g"), q: res("g.q")) {
+        Outer(p: Pair(t: kept, ..), ..) if kept.name.len() > 100 => print("not reached")
+        Outer(p: Pair(r: kept, ..), ..) => print("after a failed guard {kept.name}")
+    }
+}
+
+fn either_side(side: Side) uses io {
+    match side {
+        East(Pair(..)) | West(Pair(..)) => print("either side")
+    }
+}
+
+fn a_parameter((Pair(t: kept, ..), _): (Pair, Res)) uses io {
+    print("a parameter {kept.name}")
+}
+
+fn a_close_fails() uses io {
+    let Outer(p: Pair(t: kept, ..), ..) = Outer(
+        p: Pair(r: res("f.r"), s: res("fails"), t: res("f.t"), n: ""),
+        q: res("f.q"),
+    )
+    print("not reached {kept.name}")
+}
+
+fn main() uses io {
+    let (p, k) = (Res(name: "a"), 1)
+    print("tuple {p.name} {k}")
+    let w = (Pair(r: Res(name: "g"), s: Res(name: "h"), t: Res(name: "i"), n: "z"), 5)
+    let (Pair(s: s2, ..), j) = w
+    print("rest in a tuple {s2.name} {j}")
+    let o = Outer(
+        p: Pair(r: Res(name: "j"), s: Res(name: "k"), t: Res(name: "l"), n: "y"),
+        q: Res(name: "m"),
+    )
+    let Outer(p: Pair(t: t2, ..), ..) = o
+    print("rest in a struct {t2.name}")
+    let ((Pair(s: s3, ..), _), m) = (
+        (Pair(r: Res(name: "q"), s: Res(name: "r"), t: Res(name: "s"), n: "w"), 2),
+        3,
+    )
+    print("rest two levels down {s3.name} {m}")
+    wildcards_out_of_order()
+    wildcards_at_depths()
+    an_arm(Two(pair("v"), res("v.x")))
+    a_failed_guard()
+    either_side(West(pair("e")))
+    for (Pair(t: kept, ..), _) in [(pair("l"), res("l.x"))] {
+        print("a loop binder {kept.name}")
+    }
+    a_parameter((pair("p"), res("p.x")))
+    let Held(b: held, ..) = Held(a: res("c.a"), c: filled("queued"), b: res("c.b"))
+    print("a channel in the rest {held.name}")
+    let failed: Result<(), Fault> = supervise {
+        a_close_fails()
+    }
+    match failed {
+        Ok(_) => print("not reached")
+        Err(fault) => print("{fault.message()}")
+    }
+    print("end")
+}

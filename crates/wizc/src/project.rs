@@ -34,8 +34,8 @@ pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with
 pub(super) use loading::{
     ModuleImports, ModuleOrigin, ProgramModule, append_prelude_with_analyzer,
     append_prelude_with_analyzer_capacity, count_in_program_order, load_program_with_analyzer,
-    load_project_recoverable_with_analyzer, load_project_with_analyzer, local_imports,
-    same_standard_imports, standard_imports,
+    load_project_recoverable_with_analyzer, load_project_with_analyzer,
+    load_standard_with_analyzer, local_imports, same_standard_imports, standard_imports,
 };
 pub(crate) use loading::{
     admit_module_data_collection_owner, admit_module_data_owner,

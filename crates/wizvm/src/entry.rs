@@ -28,31 +28,11 @@ impl<'program> Vm<'program> {
         Ok(Self::new_validated_with_profile(program, driver, profile))
     }
 
-    /// [`Self::start`] on the native tier lowered from the same program.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn start_native(
-        program: &'program Program,
-        driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
-        native: &'program wizexec::native::CompiledProgram,
-        profile: ExecutionProfile,
-    ) -> Result<Self, wizexec::interp::ExecutionError> {
-        if !native.belongs_to(program) {
-            return Err(wizexec::interp::ExecutionError::ProgramMismatch);
-        }
-        let mut vm = Self::start(program, driver, profile)?;
-        vm.native = Some(native);
-        Ok(vm)
-    }
-
     pub fn program(&self) -> &'program Program {
         self.program
     }
 
     pub fn bound_matrix(&mut self, options: crate::matrix::MatrixOptions) -> Result<(), String> {
-        #[cfg(not(target_family = "wasm"))]
-        if self.native.is_some() {
-            return Err("native execution does not provide matrix step accounting".to_string());
-        }
         if self.matrix_control.is_some() {
             return Err("matrix quota is already configured".to_string());
         }
@@ -87,10 +67,6 @@ impl<'program> Vm<'program> {
     }
 
     pub fn enable_coverage(&mut self) -> Result<(), String> {
-        #[cfg(not(target_family = "wasm"))]
-        if self.native.is_some() {
-            return Err("native execution does not provide bytecode coverage".to_string());
-        }
         if !self.program.has_failure_metadata() {
             return Err("compiler failure metadata is unavailable for coverage".to_string());
         }
@@ -209,16 +185,6 @@ impl<'program> Vm<'program> {
             plan: 0,
             taken: Vec::new(),
             call_site: Site { module, span },
-            #[cfg(not(target_family = "wasm"))]
-            native: None,
-            #[cfg(not(target_family = "wasm"))]
-            native_resident: false,
-            #[cfg(not(target_family = "wasm"))]
-            native_suppressed_pc: None,
-            #[cfg(not(target_family = "wasm"))]
-            native_refused: Vec::new(),
-            #[cfg(not(target_family = "wasm"))]
-            native_chunk: None,
         });
         let result = self.run_scheduled(Site { module, span });
         Rc::make_mut(&mut self.stack).pop();
@@ -274,8 +240,6 @@ impl<'program> Vm<'program> {
                     bodies.extend(saved.frames.iter().map(|frame| frame.body.0));
                 }
                 TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
-                #[cfg(not(target_family = "wasm"))]
-                TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
                 TaskState::Running => {}
             }
         }
@@ -323,7 +287,7 @@ impl<'program> Vm<'program> {
                     slot: 0,
                     generation: 0,
                 },
-                heap: Some(root_heap),
+                heap: root_heap,
                 state: TaskState::Running,
                 scope: None,
                 open: Vec::new(),
@@ -360,8 +324,6 @@ impl<'program> Vm<'program> {
             #[cfg(not(target_family = "wasm"))]
             natives: super::binding::Natives::default(),
             global_exit: None,
-            #[cfg(not(target_family = "wasm"))]
-            native: None,
             teardown: Teardown(TaskContext::new(TaskActivation::Inactive)),
         }
     }
@@ -386,8 +348,6 @@ fn session_cell(held: Slot) -> Slot {
         Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
         Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
         Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
-        #[cfg(not(target_family = "wasm"))]
-        Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
         Slot::Uninit => Slot::Uninit,
         Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
         Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {

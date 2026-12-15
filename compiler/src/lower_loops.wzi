@@ -295,7 +295,8 @@ fn for_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let base = l.b.mark()
     let _ = l.b.window(registers(walk))
     let (slot, evaluated) = walked(&l, node, iterable, walk, base) ?? return None
-    let found = head_for(&l, node, pattern, walk, base, slot, evaluated) ?? return None
+    let found =
+        head_for(&l, node, pattern, body, walk, base, slot, evaluated) ?? return None
     let done = passes(&l, body, found) ?? return None
     lower_cleanup.close(&l, pattern)
     pass(&l, done, at)
@@ -358,6 +359,7 @@ fn head_for(
     l: inout Lowering,
     node: NodeId,
     pattern: NodeId,
+    body: NodeId,
     walk: Walk,
     base: Int,
     slot: Int,
@@ -482,10 +484,17 @@ fn head_for(
                 lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
             }
             None => {
-                if !ignored && !lower_patterns.bind(&l, pattern, into) {
+                if ignored {
+                    lower_cleanup.discard(&l, into, ty, pattern)
+                } else if !lower_patterns.bind(
+                    &l,
+                    pattern,
+                    into,
+                    lower.span(l, body),
+                    true,
+                ) {
                     return None
                 }
-                lower_cleanup.discard(&l, into, ty, pattern)
             }
         }
         l.b.free_to(mark)

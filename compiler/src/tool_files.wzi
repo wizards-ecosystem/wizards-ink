@@ -10,7 +10,7 @@ pub fn transact(
 ) -> Result<(), String>
     uses env, process
 {
-    let suffix = if tree.running.target == Some("windows") { ".exe" } else { "" }
+    let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let named = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
     let host = if absolute_host(named) { named } else { tool_paths.absolute(named) }
     let command = process.Command(

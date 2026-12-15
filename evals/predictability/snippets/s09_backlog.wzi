@@ -24,7 +24,7 @@ fn main() uses io {
         let sum = spawn checksum([4, 5, 6])
         tight.send(7)
         print("handed over")
-        print("{reader.join()} {sum.join()} {sum.join()}")
+        print("{reader.join()} {sum.join()}")
     }
 
     fill(roomy, 3)

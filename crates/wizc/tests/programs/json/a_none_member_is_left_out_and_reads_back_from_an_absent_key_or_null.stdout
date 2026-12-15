@@ -1,0 +1,7 @@
+{"title":"a","marks":[null,1],"counts":{"gone":null},"boxed":{},"events":[{"Moved":null},{"Named":{}},{"Both":[null,true]}]}
+{"title":"a","body":"b","layers":{"Some":null},"marks":[null,1],"counts":{"gone":null},"boxed":{"item":2},"events":[{"Named":{"label":"c"}}]}
+{"title":"a","body":"b","layers":{"Some":3},"marks":[null,1],"counts":{"gone":null},"boxed":{"item":2},"events":[{"Named":{"label":"c"}}]}
+null
+None None None [Named(label: None)]
+None None None [Named(label: None)]
+refused: events: missing

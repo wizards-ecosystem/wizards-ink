@@ -1,10 +1,30 @@
 use super::*;
 use wizir::code::Op;
 
-pub(super) const CASE: &str =
+/// The program whose Wizzy-built image is mutated: its `main` closes a resource with one payload literal.
+const CASE: &str =
     "crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi";
 
-pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
+#[test]
+fn a_mutated_wizzy_image_is_refused_or_runs_as_the_mutation_says() {
+    let cases = cases();
+    for (label, mutate) in [
+        (CASE, check as fn(&Case, &Built, &[u8])),
+        ("examples/v0.1/hello.wzi", terminal),
+    ] {
+        let case = cases
+            .iter()
+            .find(|case| case.label == label)
+            .unwrap_or_else(|| panic!("missing {label}"));
+        let built = built_of(case, None).expect("stage 0 builds the program");
+        match wizzy_image(case) {
+            Ok(bytes) => mutate(case, &built, &bytes),
+            Err(ImageFailure::Refused(why) | ImageFailure::Failed(why)) => panic!("{label}: {why}"),
+        }
+    }
+}
+
+fn check(case: &Case, built: &Built, bytes: &[u8]) {
     let mut changed = image::decode(bytes).expect("the self-hosted image verifies");
     let closer = changed
         .bodies
@@ -20,7 +40,6 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
     );
 
     let mut changed = image::decode(bytes).expect("the original image verifies");
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let body = changed
         .bodies
         .iter_mut()
@@ -43,14 +62,14 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
         Err(image::ImageError::Unverified(_)) => {}
         Err(error) => panic!("the encoded mutation failed before verification: {error}"),
         Ok(_) => {
-            let wrong = vm::decode_for(&wrong_type, &built.checked, &units)
-                .expect("the accepted mutant binds to the source");
+            let wrong = image::decode(&wrong_type).expect("the accepted mutant verifies");
             let interpreted = observe(built, case, Engine::Compiled(&wrong));
-            let native = wizgen::compile(&wrong).expect("native lowers");
-            let compiled = observe(built, case, Engine::CompiledNative(&wrong, &native));
+            let compiled = observe_loaded(built, case, &wrong, true)
+                .expect("the accepted mutant lowers to native code");
             assert_eq!(
-                interpreted, compiled,
-                "the engines disagree on the erased-field mutant"
+                loaded_divergence("native code", &interpreted, &compiled),
+                None,
+                "the engines disagree on the accepted type mutant"
             );
             assert_eq!(
                 interpreted.stdout,
@@ -68,13 +87,13 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
         .unwrap();
     body.code[pc] = Op::Int(dst, 2);
     let changed = image::encode(&changed).expect("the value mutation encodes");
-    let program = vm::decode_for(&changed, &built.checked, &units)
-        .expect("a value-only mutation verifies against the source");
+    let program = image::decode(&changed).expect("a value-only mutation verifies");
     let interpreted = observe(built, case, Engine::Compiled(&program));
-    let native = wizgen::compile(&program).expect("the mutated image lowers to native code");
-    let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
+    let compiled = observe_loaded(built, case, &program, true)
+        .expect("the mutated image lowers to native code");
     assert_eq!(
-        interpreted, compiled,
+        loaded_divergence("native code", &interpreted, &compiled),
+        None,
         "the engines disagree on the accepted mutant"
     );
     assert_eq!(interpreted.stdout, b"made o\nclosing o\nclosed inner 2\n");
@@ -82,7 +101,7 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
     assert!(interpreted.stderr.contains("panic: before"));
 }
 
-pub(super) fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
+fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
     let mut changed = image::decode(bytes).expect("the original image verifies");
     let index = changed
         .bodies
@@ -98,7 +117,6 @@ pub(super) fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
     let Op::Return(result) = body.code[pc] else {
         unreachable!()
     };
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     for (terminal, expected) in [
         (Op::Unreachable, "panic: invalid WIR control flow"),
         (
@@ -108,12 +126,14 @@ pub(super) fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
     ] {
         changed.bodies[index].code[pc] = terminal;
         let encoded = image::encode(&changed).expect("a terminal instruction encodes");
-        let program = vm::decode_for(&encoded, &built.checked, &units)
+        let program = image::decode(&encoded)
             .expect("a terminal instruction with no successors is structurally valid");
         let interpreted = observe(built, case, Engine::Compiled(&program));
-        let native = wizgen::compile(&program).expect("the terminal lowers");
-        let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
-        assert_eq!(interpreted, compiled);
+        let compiled = observe_loaded(built, case, &program, true).expect("the terminal lowers");
+        assert_eq!(
+            loaded_divergence("native code", &interpreted, &compiled),
+            None
+        );
         assert_eq!(interpreted.stdout, b"Hello, Wizzy!\n");
         assert_eq!(interpreted.exit, 1);
         assert!(

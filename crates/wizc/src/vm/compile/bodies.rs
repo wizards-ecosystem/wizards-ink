@@ -559,9 +559,12 @@ impl Compiler<'_> {
             unwind: Vec::new(),
             site_plans: HashMap::new(),
             acquisitions: Vec::new(),
+            acquired: HashMap::new(),
+            first_writes: HashMap::new(),
             result_contexts: HashMap::new(),
             held_results: HashMap::new(),
             held_temps: Vec::new(),
+            evaluated: Vec::new(),
             closed_places: Vec::new(),
             channel_places: Vec::new(),
             pattern_alternatives: HashMap::new(),
@@ -586,7 +589,8 @@ impl Compiler<'_> {
             {
                 continue;
             }
-            self.bind(pattern, index as Reg, at);
+            let span = self.ast(self.module()).pat(pattern).span;
+            self.bind(pattern, index as Reg, At { span, ..at });
         }
     }
 

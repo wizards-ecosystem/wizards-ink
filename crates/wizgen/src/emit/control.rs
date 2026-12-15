@@ -4,8 +4,8 @@ use crate::SlotTag;
 use crate::calls::emit_tag_in;
 use crate::registers::{ExitKind, NativeRegisters};
 use crate::{
-    EXIT_DST, EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, OWNED_TAGS,
-    SLOT_BLOCK_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
+    EXIT_PC, EXIT_RESULT, EXIT_STATUS, EXIT_TRAP, OWNED_TAGS, SLOT_BLOCK_OBJECT, STATUS_FINISHED,
+    STATUS_YIELDED, ScalarType,
 };
 use wizir::code::Reg;
 
@@ -111,56 +111,6 @@ pub(super) fn emit_finish_return(
     regs.return_control(builder);
 }
 
-pub(super) fn emit_spawn(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-) {
-    let EmitContext {
-        state,
-        regs,
-        exit,
-        helpers,
-        ..
-    } = context;
-    regs.spill(builder, [dst, src]);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, i64::from(dst)),
-        builder.ins().iconst(types::I32, i64::from(src)),
-        builder.ins().iconst(types::I32, pc as i64),
-    ];
-    let call = builder.ins().call(helpers.spawn, &args);
-    let status = builder.inst_results(call)[0];
-    let refused = builder
-        .ins()
-        .icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_SUCCESS));
-    let handed = builder.create_block();
-    let started = builder.create_block();
-    builder.set_cold_block(handed);
-    builder.ins().brif(refused, handed, &[], started, &[]);
-
-    builder.switch_to_block(handed);
-    regs.spill_live(builder, &context.regs.published[pc]);
-    regs.spill_fuel(builder, exit);
-    for (offset, value) in [
-        (EXIT_PC, pc as i64),
-        (EXIT_DST, i64::from(dst)),
-        (EXIT_START, i64::from(src)),
-        (EXIT_STATUS, i64::from(STATUS_SPAWN)),
-    ] {
-        let value = builder.ins().iconst(types::I32, value);
-        store_exit(builder, exit, offset, value);
-    }
-    regs.return_control(builder);
-
-    builder.switch_to_block(started);
-    regs.reload(builder, [dst, src]);
-}
-
-/// Frees the frame's other registers lowest first, as the VM's frame exit does.
 pub(super) fn emit_direct_return(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,

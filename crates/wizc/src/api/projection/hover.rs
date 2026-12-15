@@ -1,5 +1,5 @@
 use crate::api::{CallableFacts, Hover, Location};
-use crate::check::types::{InterfaceId, Ty};
+use crate::check::types::{InterfaceId, Ty, WithParams};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -92,11 +92,12 @@ impl Projection<'_, '_> {
         admit_ty_container_owner(meter, 1)?;
         let result = Ty::Struct(id, Vec::new());
         let what = format_prepaid_text(meter, format_args!("struct {}", info.name))?;
-        let ty = Some(self.show_signature(
-            info.fields.iter().map(|(_, ty)| ty),
-            &result,
-            &self.view.checked.world,
-        )?);
+        let names = WithParams {
+            names: &self.view.checked.world,
+            params: &info.generic_names,
+        };
+        let ty =
+            Some(self.show_signature(info.fields.iter().map(|(_, ty)| ty), &result, &names)?);
         retire_ty(meter, &result)?;
         let docs = copy_prepaid_text(meter, &info.docs)?;
         let span = self.openable(info.module, info.name_span)?;

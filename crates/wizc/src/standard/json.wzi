@@ -53,7 +53,7 @@ pub fn parse<T: Json>(text: String) -> Result<T, Error> {
 
 /// The JSON encoding of `value`.
 pub fn write<T: Json>(value: T) -> String {
-    var out = Writer(parts: List<String>(), first: true)
+    var out = Writer(parts: List<String>(), first: true, pending: None)
     value.encode(&out)
     out.parts.join("")
 }
@@ -107,10 +107,23 @@ pub opaque struct Writer {
     parts: List<String>
     /// Whether the innermost open array or object has no entry yet.
     first: Bool
+    /// A member's key, written when its value starts: a `None` writes nothing, so the
+    /// member is left out.
+    pending: String?
 }
 
 fn emit(out: inout Writer, part: String) {
+    if let Some(name) = out.pending {
+        out.pending = None
+        out.open_member(name)
+    }
     out.parts.push(part)
+}
+
+fn open_member(out: inout Writer, name: String) {
+    out.separate()
+    out.emit(quoted(name))
+    out.emit(":")
 }
 
 fn separate(out: inout Writer) {
@@ -135,10 +148,9 @@ pub fn close_object(out: inout Writer) {
 }
 
 pub fn member<T: Json>(out: inout Writer, name: String, item: T) {
-    out.separate()
-    out.emit(quoted(name))
-    out.emit(":")
+    out.pending = Some(name)
     item.encode(&out)
+    out.pending = None
 }
 
 pub fn open_array(out: inout Writer) {
@@ -159,9 +171,7 @@ pub fn element<T: Json>(out: inout Writer, item: T) {
 /// Opens `{"name":`, the one-key object a variant is written as.
 pub fn open_variant(out: inout Writer, name: String) {
     out.open_object()
-    out.separate()
-    out.emit(quoted(name))
-    out.emit(":")
+    out.open_member(name)
 }
 
 /// The payload of a variant that has none.
@@ -538,11 +548,6 @@ pub fn fields(document: Value, at: Path, wanted: String) -> Result<Fields, Error
     }
 }
 
-/// The struct or labeled variant read from `fields`.
-pub fn done<T>(fields: Fields, value: T) -> Result<T, Error> {
-    Ok(value)
-}
-
 /// The field written under `name`, or what its type reads when the object
 /// has no such key.
 pub fn field<T: Json>(fields: Fields, name: String) -> Result<T, Error> {
@@ -593,11 +598,6 @@ pub fn refuse<T>(tagged: Tagged) -> Result<T, Error> {
             problem: "`{tagged.name}` is not a variant of {tagged.wanted}",
         ),
     )
-}
-
-/// The variant read from `tagged`.
-pub fn done<T>(tagged: Tagged, value: T) -> Result<T, Error> {
-    Ok(value)
 }
 
 /// A variant without a payload, written with `null`.
@@ -1176,7 +1176,8 @@ conform Map<K: Key + Hash, V: Json> to Json {
     fn encode(value: Map<K, V>, out: inout Writer) {
         out.open_object()
         for (name, item) in value {
-            out.member(name.key_text(), item)
+            out.open_member(name.key_text())
+            item.encode(&out)
         }
         out.close_object()
     }
@@ -1208,7 +1209,11 @@ conform Map<K: Key + Hash, V: Json> to Json {
 conform Option<T: Json> to Json {
     fn encode(value: T?, out: inout Writer) {
         match value {
-            None => out.null()
+            None => {
+                if out.pending.is_none() {
+                    out.null()
+                }
+            }
             Some(inner) => {
                 if emits_null() {
                     out.open_variant("Some")
@@ -1257,7 +1262,7 @@ conform SlotSnapshot<T: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<SlotSnapshot<T>, Error> {
         let fields = try document.fields(at, "SlotSnapshot")
-        fields.done(
+        Ok(
             SlotSnapshot(
                 generation: try fields.field("generation"),
                 value: try fields.field("value"),
@@ -1284,9 +1289,7 @@ conform ArenaSnapshot<T: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<ArenaSnapshot<T>, Error> {
         let fields = try document.fields(at, "ArenaSnapshot")
-        fields.done(
-            ArenaSnapshot(tag: try fields.field("tag"), slots: try fields.field("slots")),
-        )
+        Ok(ArenaSnapshot(tag: try fields.field("tag"), slots: try fields.field("slots")))
     }
 
     fn absent(at: Path) -> Result<ArenaSnapshot<T>, Error> {
@@ -1310,7 +1313,7 @@ conform LinkSnapshot<E: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<LinkSnapshot<E>, Error> {
         let fields = try document.fields(at, "LinkSnapshot")
-        fields.done(
+        Ok(
             LinkSnapshot(
                 generation: try fields.field("generation"),
                 value: try fields.field("value"),
@@ -1340,7 +1343,7 @@ conform GraphSnapshot<N: Json, E: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<GraphSnapshot<N, E>, Error> {
         let fields = try document.fields(at, "GraphSnapshot")
-        fields.done(
+        Ok(
             GraphSnapshot(
                 tag: try fields.field("tag"),
                 nodes: try fields.field("nodes"),

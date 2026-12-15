@@ -263,10 +263,8 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(hole.stderr.contains("wzi query fits"));
 
     let case = typed_hole_example();
-    match runs_alike_from_its_image(&case) {
-        ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
-        ImageRun::Outside(reason) => panic!("typed hole: {reason}"),
-    }
+    let errors = runs_alike_from_its_image(&case);
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 
     for (source, message) in [
         (
@@ -300,10 +298,8 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
 
         let mut case = typed_hole_example();
         case.source = source.to_owned();
-        match runs_alike_from_its_image(&case) {
-            ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
-            ImageRun::Outside(reason) => panic!("{source}: {reason}"),
-        }
+        let errors = runs_alike_from_its_image(&case);
+        assert!(errors.is_empty(), "{source}: {}", errors.join("\n"));
     }
 
     let source = b"fn main() { let _: fn() uses io = ??? }\n";
@@ -530,18 +526,35 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
         .files
         .get_mut(&format!("{STANDARD}/json.wzi"))
         .expect("the Wizzy source of std.json");
-    json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
+    json.extend_from_slice(
+        b"\npub fn bad_probe() { let _ = 1.never_existing_method() }\ntest \"local\" { assert true }\n",
+    );
     let (code, stdout, stderr) = run(&standard_error, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    assert!(
-        stderr.contains("std/json.wzi: error[unknown-method]"),
-        "{stderr}"
-    );
+    assert!(!stdout.contains("std/json.wzi"), "{stdout}");
     assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
+    let (code, stdout, stderr) = run(&standard_error, &["check", "--std"]);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[unknown-method]"), "{stdout}");
+    assert!(stdout.contains("std/json.wzi"), "{stdout}");
+    assert!(!stdout.contains("std: ok"), "{stdout}");
+
+    standard_error.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import std.json\nfn main() { json.bad_probe() }\n".to_vec(),
+    );
+    for command in [&args[..], &["check", "project"]] {
+        let (code, stdout, stderr) = run(&standard_error, command);
+        assert_eq!(code, 1, "{stdout} {stderr}");
+        assert!(
+            format!("{stdout}{stderr}").contains("unknown-method"),
+            "{stdout} {stderr}"
+        );
+    }
 
     let mut missing = args;
     missing[2] = "missing";
@@ -637,12 +650,8 @@ fn project_checks_use_the_declared_language_level() {
             .find(|case| case.label == label)
             .unwrap_or_else(|| panic!("missing cross-level project: {label}"));
         assert!(case.project.is_some(), "{label}");
-        match runs_alike_from_its_image(case) {
-            ImageRun::Compared(failures) => {
-                assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-            }
-            ImageRun::Outside(reason) => panic!("{label}: {reason}"),
-        }
+        let failures = runs_alike_from_its_image(case);
+        assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
     }
 }
 
@@ -818,11 +827,11 @@ fn a_foreign_callback_must_finish_without_parking() {
     let source = r#"
 import std.time
 
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 
@@ -1004,26 +1013,16 @@ plugins = []
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
     assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
 
-    let mut confined = args;
-    confined[2] = "/app";
-    let mut driver = frontend_driver(&confined, &host, b"");
-    assert_eq!(run_frontend(&mut driver).code, 1);
-    assert!(
-        driver.stderr.contains("permission denied"),
-        "{}",
-        driver.stderr
-    );
+    let mut rooted = args;
+    rooted[2] = "/app";
+    let mut driver = frontend_driver(&rooted, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
+    assert_eq!(driver.stdout, b"/app: ok\n");
     formatted[2] = "/app";
     let mut driver = frontend_driver(&formatted, &host, b"");
-    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
-    let failure = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
-    assert_eq!(failure["descriptor"]["id"], "cannot-read");
-    let message = failure["message"]["text"].as_str().unwrap();
-    assert!(
-        message.contains("../helper") && message.contains("permission denied"),
-        "{message}"
-    );
+    assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
 
     let mut absolute = host.clone();
     absolute.files.insert(
@@ -1075,6 +1074,11 @@ fn main() uses io {
     for (source, code, occurrences) in [
         (source.to_string(), "unused-result", 2),
         (
+            read_case("two_conversions_do_not_both_apply.wzi"),
+            "ambiguous-conversion",
+            1,
+        ),
+        (
             read_case("a_live_resource_is_not_overwritten.wzi"),
             "resource-overwritten",
             2,
@@ -1100,18 +1104,27 @@ fn main() uses io {
             1,
         ),
     ] {
-        let mut driver = frontend_driver(&["internal", "check"], &host, source.as_bytes());
+        let module = analyzed_at("main", "stdin.wzi", source.clone(), Level::CURRENT);
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let mut expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+        for row in &mut expected {
+            if row.file == "stdin.wzi" {
+                row.file = "<stdin>".to_string();
+            }
+        }
+        let found = expected.iter().filter(|row| row.diagnostic.code == code);
+        assert_eq!(found.count(), occurrences, "{expected:?}");
+        let args = ["internal", "check", "--format", "json"];
+        let mut driver = frontend_driver(&args, &host, source.as_bytes());
         let outcome = run_frontend(&mut driver);
         assert_eq!(outcome.code, 1, "{}", driver.stderr);
         assert!(outcome.failure.is_none() && outcome.entry_error.is_none());
-        assert!(driver.stdout.is_empty());
+        assert!(driver.stderr.is_empty(), "{}", driver.stderr);
         assert_eq!(
-            driver.stderr.matches(&format!("error[{code}]")).count(),
-            occurrences,
-            "{}",
-            driver.stderr
+            serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
+            serde_json::to_value(&expected).unwrap()
         );
-        assert!(driver.stderr.contains("<stdin>:"), "{}", driver.stderr);
     }
 }
 
@@ -1266,38 +1279,11 @@ impl Stage {
             Self::Bodies => "project-bodies",
         }
     }
-
-    /// Why an input is outside the subset this stage compares: stage 0's dump carries every diagnostic
-    /// of its whole check, so a program is compared once the Wizzy passes emit each code stage 0
-    /// reports for it, and until then it is counted by the first code they do not.
-    fn outside(self, expected: &str, emitted: &BTreeSet<&str>) -> Option<String> {
-        match self {
-            Self::Outline | Self::Signatures => None,
-            Self::Bodies => codes(expected)
-                .find(|code| !emitted.contains(code))
-                .map(|code| format!("stage 0 reports {code}")),
-        }
-    }
-}
-
-/// The code of every diagnostic a dump shows.
-fn codes(dump: &str) -> impl Iterator<Item = &str> {
-    dump.lines()
-        .filter_map(|line| line.strip_prefix("diagnostic "))
-        .filter_map(|line| line.split(' ').nth(1))
-}
-
-/// The construct a Wizzy dump says its pass does not handle yet.
-fn not_yet(actual: &Result<String, String>) -> Option<String> {
-    let text = actual.as_ref().ok()?;
-    let what = text.strip_prefix("not-yet ")?;
-    Some(format!("not yet: {}", what.trim_end()))
 }
 
 /// Every `sample`th input's `stage` dump from the Wizzy compiler is stage 0's, each input read as
 /// module `main` of a program of its own with the standard modules it imports, and so is every
-/// `sample`th project's; an input outside the stage's subset is counted by why. The codes the Wizzy
-/// passes emit are the ones their dumps of these inputs show.
+/// `sample`th project's.
 fn declarations_agree(sample: usize, stage: Stage) {
     let inputs: Vec<_> = frontend_inputs()
         .into_iter()
@@ -1352,27 +1338,14 @@ fn declarations_agree(sample: usize, stage: Stage) {
             .map(|stdout| String::from_utf8_lossy(&stdout).into_owned());
         runs.push((label, expected, actual, read, true));
     }
-    let emitted: BTreeSet<&str> = runs
-        .iter()
-        .filter_map(|(_, _, actual, _, _)| actual.as_deref().ok())
-        .flat_map(codes)
-        .collect();
-    let (mut compared, mut projects, mut items, mut tokens) = (0, 0, 0, 0);
+    let compared = runs.len();
+    let (mut projects, mut items, mut tokens) = (0, 0, 0);
     let mut failures = Vec::new();
-    let mut outside = BTreeMap::<String, usize>::new();
-    for (label, expected, actual, read, project) in &runs {
-        if let Some(why) = stage
-            .outside(expected, &emitted)
-            .or_else(|| not_yet(actual))
-        {
-            *outside.entry(why).or_default() += 1;
-            continue;
-        }
+    for (label, expected, actual, read, project) in runs {
         tokens += read;
-        items += declared_lines(expected);
-        compared += 1;
-        projects += usize::from(*project);
-        compare_dumps(label, expected, actual.clone(), &mut failures);
+        items += declared_lines(&expected);
+        projects += usize::from(project);
+        compare_dumps(&label, &expected, actual, &mut failures);
     }
     let elapsed = started.elapsed();
     eprintln!(
@@ -1382,11 +1355,6 @@ fn declarations_agree(sample: usize, stage: Stage) {
         elapsed.as_secs_f64(),
         elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
     );
-    let mut reasons: Vec<_> = outside.into_iter().collect();
-    reasons.sort_by(|(one, many), (other, more)| more.cmp(many).then(one.cmp(other)));
-    for (why, count) in reasons {
-        eprintln!("  outside the subset: {count} {why}");
-    }
     assert!(
         failures.is_empty(),
         "{} of {compared} differ:\n{}",
@@ -1563,6 +1531,39 @@ fn every_input_declares_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Signatures);
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
+    let files = standard_files();
+    let sources = super::binding::sources(seeds, cases, mutations);
+    assert!(!sources.is_empty());
+    let mut failures = Vec::new();
+    for (label, source) in &sources {
+        let module = project::analyze_source("main", "main.wzi", source.clone())
+            .expect("stage 0 analyzes the input");
+        let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
+        for stage in [Stage::Signatures, Stage::Bodies] {
+            let expected = stage.stage_0(&modules, "", 0);
+            let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
+            let label = format!("{label}, {}", stage.source_mode());
+            compare_dumps(&label, &expected, actual, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_bindings_declare_and_type_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(&[1, 2], 1, 3);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "every seed, run by the nightly soak"]
+fn every_generated_binding_declares_and_types_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(super::generated::SEEDS, 4, 12);
+}
+
 #[test]
 fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(64, Stage::Bodies);
@@ -1637,17 +1638,20 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
                 .join("crates/wizc/tests/programs/refusals")
                 .join(file),
         );
+        let module = analyzed_at("main", file, source.clone(), Level::CURRENT);
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let expected = first_error(&modules, 0).expect("stage 0 refuses the program");
+        assert!(
+            expected.starts_with(&format!("error[{code}]:")),
+            "{expected}"
+        );
         let mut driver =
             frontend_driver(&["internal", "image", file], &standard, source.as_bytes());
         let outcome = run_frontend(&mut driver);
         assert_eq!(outcome.code, 1, "{file}: {outcome:?}");
         assert!(outcome.failure.is_none(), "{file}: {outcome:?}");
         assert!(driver.stdout.is_empty(), "{file}: emitted an image");
-        assert!(
-            driver.stderr.starts_with(&format!("error[{code}]:")),
-            "{file}: {}",
-            driver.stderr
-        );
+        assert_eq!(driver.stderr.trim_end(), expected, "{file}");
     }
 
     let source = b"fn main() { let _ = ??? }\n";
@@ -1663,11 +1667,9 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
     for driver in [stdin, project] {
         match image_output(driver) {
             Ok(image) => assert!(!image.is_empty()),
-            Err(
-                ImageFailure::Failed(why)
-                | ImageFailure::Refused(why)
-                | ImageFailure::Unsupported(why),
-            ) => panic!("hole image: {why}"),
+            Err(ImageFailure::Failed(why) | ImageFailure::Refused(why)) => {
+                panic!("hole image: {why}")
+            }
         }
     }
 
@@ -1712,8 +1714,8 @@ fn the_wirm_self_test_image_decodes_and_verifies() {
     }
 }
 
-/// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
-/// whose every program is outside the compared subset would otherwise pass comparing nothing.
+/// The site example whose typed hole the Wizzy compiler explains, a run program that panics at its hole with the
+/// output recorded beside it. It is no corpus case: the corpus runs only programs that check without a warning.
 fn typed_hole_example() -> Case {
     let source = repo().join("examples/site/diagnostics/typed_hole.wzi");
     program_case(
@@ -1724,63 +1726,24 @@ fn typed_hole_example() -> Case {
     )
 }
 
+/// The programs the bootstrap also links from B's image into standalone executables: a list read that panics at
+/// its index and compound reads through maps, whose native code an executable runs outside the VM.
 const INDEX_IMAGE: &str = "crates/wizc/tests/programs/core/a_list_read_raises_at_the_index.wzi";
 const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
-const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
-    "crates/wizc/tests/programs/core/a_while_let_binding_in_a_spawned_argument_ends_with_its_round.wzi",
-    "benchmarks/are-we-fast-yet/nbody.wzi",
-    "benchmarks/benchmarks-game/fannkuchredux.wzi",
-    "benchmarks/benchmarks-game/nbody.wzi",
-    INDEX_IMAGE,
-    COMPOUND_IMAGE,
-    mutated_self_images::CASE,
-    "crates/wizc/tests/programs/core/a_failed_default_leaves_pending_arguments_with_its_caller.wzi",
-    "crates/wizc/tests/programs/laws/a_pending_channel_retires_before_older_bindings.wzi",
-    "crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi",
-    "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
-    "crates/wizc/tests/programs/core/a_timer_wakes_and_can_be_abandoned_at_its_wait.wzi",
-    "crates/wizc/tests/programs/core/an_inout_function_slot_keeps_its_row.wzi",
-    "crates/wizc/tests/programs/core/polymorphic_recursion_that_grows_its_type_argument_runs.wzi",
-    "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
-    "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
-    "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
-    "crates/wizc/tests/programs/laws/a_constant_callee_frees_its_arguments_in_the_callee_order.wzi",
-    "crates/wizc/tests/programs/laws/a_temporary_goes_with_what_consumes_it.wzi",
-    "crates/wizc/tests/programs/laws/a_guard_and_index_unwind_their_temporary_owners.wzi",
-    "crates/wizc/tests/programs/laws/a_callable_in_an_indexed_resource_borrows_its_receiver.wzi",
-    "crates/wizc/tests/programs/laws/a_lent_closure_captures_guard_bindings.wzi",
-    "crates/wizc/tests/programs/strings/parse_float32_rounds_once.wzi",
-    "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
-    "crates/wizc/tests/programs/laws/a_linear_loop_moves_each_element_and_releases_its_remainder.wzi",
-    "crates/wizc/tests/programs/laws/an_or_pattern_discards_only_the_selected_resources.wzi",
-    "evals/exercism/house.wzi",
-    "examples/site/query_target.wzi",
-    "examples/v0.1/errors.wzi",
-    "examples/v0.1/hello.wzi",
-    "examples/v0.1/structs.wzi",
-    "examples/v0.2/resources.wzi",
-    "examples/v0.3/config_loader.wzi",
-    "examples/v0.3/pipeline.wzi",
-    "examples/v0.3/router.wzi",
-    "examples/v0.3/session_token.wzi",
-    "examples/v0.3/root_capability.wzi",
-    "crates/wizc/tests/programs/projects/wrapper_names",
-    "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks",
-    "crates/wizc/tests/programs/laws/every_exit_releases_one_sequence.wzi",
-    "crates/wizc/tests/programs/core/a_constructor_and_a_builtin_are_function_values.wzi",
-    "crates/wizc/tests/programs/graph/a_removed_node_hands_back_its_linear_link_payloads.wzi",
-    "crates/wizc/tests/programs/laws/a_cancelled_close_retries_its_channel_receive_in_fifo_order.wzi",
-    "crates/wizc/tests/programs/capabilities/a_task_closes_over_its_own_locals_in_nested_closures.wzi",
-    "generated/problems/valid_parentheses.wzi",
-];
 
-fn required_image(label: &str) -> bool {
-    RUN_FROM_WIZZY_IMAGES.contains(&label)
+fn image_probe(case: &Case) -> bool {
+    matches!(
+        case.label.as_str(),
+        INDEX_IMAGE
+            | COMPOUND_IMAGE
+            | "crates/wizc/tests/programs/projects/wrapper_names"
+            | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
+            | "crates/wizc/tests/programs/core/a_nested_let_pattern_closes_what_its_parts_leave.wzi"
+    )
 }
 
 enum ImageFailure {
-    Unsupported(String),
     Refused(String),
     Failed(String),
 }
@@ -1814,65 +1777,63 @@ fn image_output(mut driver: SimulationDriver) -> Result<Vec<u8>, ImageFailure> {
             driver.stdout.len()
         )));
     }
-    if let Some(what) = message.strip_prefix("not-yet ") {
-        return Err(ImageFailure::Unsupported(what.to_string()));
-    }
     if message.starts_with("error[") || message.starts_with("error ") {
         return Err(ImageFailure::Refused(message.to_string()));
     }
     Err(ImageFailure::Failed(message.to_string()))
 }
 
-/// How a case's run from the Wizzy compiler's image went: compared, with what differed, or outside the subset and why.
-enum ImageRun {
-    Compared(Vec<String>),
-    Outside(String),
-}
-
-/// A case stage 0 refuses to build has no image to run: the Wizzy compiler refuses it too.
-fn refused_alike(case: &Case, refusal: &str) -> ImageRun {
-    match wizzy_image(case) {
-        Err(ImageFailure::Refused(_)) => ImageRun::Compared(Vec::new()),
-        Err(ImageFailure::Unsupported(what)) => ImageRun::Outside(format!("not yet: {what}")),
-        Err(ImageFailure::Failed(error)) => ImageRun::Compared(vec![error]),
-        Ok(_) => ImageRun::Compared(vec![format!(
+/// A case stage 0 refuses to build has no image to run: the Wizzy compiler refuses it too, with stage 0's first error.
+fn refused_alike(case: &Case, refusal: &str) -> Vec<String> {
+    let expected = if let Some(root) = &case.project {
+        load_materialized(root)
+            .and_then(Result::ok)
+            .and_then(|(modules, entry)| first_error(&modules, entry))
+    } else {
+        let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
+        project::with_prelude(vec![module])
+            .ok()
+            .and_then(|modules| first_error(&modules, 0))
+    };
+    match (wizzy_image(case), expected) {
+        (Err(ImageFailure::Refused(actual)), Some(expected)) if actual == expected => Vec::new(),
+        (Err(ImageFailure::Refused(actual)), expected) => vec![format!(
+            "the Wizzy compiler refuses with {actual:?}, stage 0 with {expected:?} ({refusal})"
+        )],
+        (Err(ImageFailure::Failed(error)), _) => vec![error],
+        (Ok(_), _) => vec![format!(
             "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
-        )]),
+        )],
     }
 }
 
-/// A case's image from the Wizzy compiler, presented with its checked source and run under the launch computed from
-/// that source, runs as the VM runs the source: the same output and exit code, and the counter laws optimisation
-/// does not change.
-fn runs_alike_from_its_image(case: &Case) -> ImageRun {
+/// Stage 0's first error in the order its check reports them, as the Wizzy image command writes a refusal.
+fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
+    let checked = project::check_modules(modules, entry).ok()?;
+    wizc::api::diagnostics_of(modules, &checked)
+        .ok()?
+        .into_iter()
+        .find(|row| row.diagnostic.severity == Severity::Error)
+        .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
+}
+
+fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
         Err(refusal) => return refused_alike(case, &refusal),
     };
-    if built.checked.main_entry().is_none() {
-        return ImageRun::Outside("no main".to_string());
-    }
     let bytes = match wizzy_image(case) {
         Ok(bytes) => bytes,
-        Err(ImageFailure::Unsupported(what)) => {
-            return ImageRun::Outside(format!("not yet: {what}"));
-        }
-        Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => {
-            return ImageRun::Compared(vec![error]);
-        }
+        Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => return vec![error],
     };
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-    let program = match vm::decode_for(&bytes, &built.checked, &units) {
+    let program = match image::decode(&bytes) {
         Ok(program) => program,
-        Err(error) => return ImageRun::Compared(vec![error.to_string()]),
+        Err(error) => return vec![error.to_string()],
     };
-    if case.label == mutated_self_images::CASE {
-        mutated_self_images::check(case, &built, &bytes);
-    } else if case.label == "examples/v0.1/hello.wzi" {
-        mutated_self_images::terminal(case, &built, &bytes);
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
     }
-    let (_, failures) = compare_image(case, &built, &program);
-    ImageRun::Compared(failures)
+    compare_image(case, &built, &program).1
 }
 
 fn compare_image(case: &Case, built: &Built, program: &Program) -> (Observed, Vec<String>) {
@@ -1904,15 +1865,21 @@ fn compare_image_on(
             "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
         ));
     }
-    match wizgen::compile(program) {
-        Ok(native) => {
-            let run = observe(built, case, Engine::CompiledNative(program, &native));
-            if run != image {
-                failures.push(format!(
-                    "the Wizzy image diverged on the native tier\n  VM: {image:?}\n  native: {run:?}"
-                ));
-            }
-        }
+    let ours = Launch::derive(program, &built.allowance);
+    let theirs = Launch::derive(&mono, &built.allowance);
+    if ours != theirs {
+        failures.push(format!(
+            "the image's launch differs
+  stage 0 mono: {theirs:?}
+  Wizzy image:  {ours:?}"
+        ));
+    }
+    match observe_loaded(built, case, program, true) {
+        Ok(native) => failures.extend(loaded_divergence(
+            "the Wizzy image's native code",
+            &image,
+            &native,
+        )),
         Err(error) => failures.push(format!(
             "native lowering of the Wizzy image failed: {error}"
         )),
@@ -1920,53 +1887,17 @@ fn compare_image_on(
     (image, failures)
 }
 
-/// Every `sample`th run program and project, and each of `RUN_FROM_WIZZY_IMAGES`, among those `WIZZY_CASES` selects,
-/// runs alike from the Wizzy compiler's image; a case outside the subset is counted by why, and a named one never is.
 fn images_run_alike(sample: usize) {
-    let cases = cases();
-    let eligible: Vec<&Case> = cases
-        .iter()
+    let chosen: Vec<_> = cases()
+        .into_iter()
         .filter(|case| selected(&case.label) && runs(case))
-        .collect();
-    require_selection(eligible.len());
-    let chosen: BTreeSet<&str> = eligible
-        .iter()
         .enumerate()
-        .filter(|(at, case)| at % sample == 0 || required_image(&case.label))
-        .map(|(_, case)| case.label.as_str())
+        .filter(|(at, case)| at % sample == 0 || image_probe(case))
+        .map(|(_, case)| case)
         .collect();
-    let compared = AtomicUsize::new(0);
-    let outside = Mutex::new(BTreeMap::<String, Vec<String>>::new());
-    let mut failures = on_workers_where(
-        &cases,
-        1,
-        |case| chosen.contains(case.label.as_str()),
-        |case| match runs_alike_from_its_image(case) {
-            ImageRun::Compared(failures) => {
-                compared.fetch_add(1, Ordering::Relaxed);
-                failures
-            }
-            ImageRun::Outside(why) => {
-                let mut outside = outside.lock().expect("the outside counts");
-                outside.entry(why).or_default().push(case.label.clone());
-                Vec::new()
-            }
-        },
-    );
-    let outside = outside.into_inner().expect("the outside counts");
-    eprintln!(
-        "images: {} of {} programs and projects compared",
-        compared.into_inner(),
-        chosen.len()
-    );
-    let mut reasons: Vec<_> = outside.iter().collect();
-    reasons.sort_by(|(one, many), (other, more)| more.len().cmp(&many.len()).then(one.cmp(other)));
-    for (why, labels) in reasons {
-        eprintln!("  outside the subset: {} {why}", labels.len());
-        for label in labels.iter().filter(|label| required_image(label)) {
-            failures.push(format!("{label}: must run from the Wizzy compiler's image, but is outside the subset: {why}"));
-        }
-    }
+    require_selection(chosen.len());
+    let failures = on_workers_where(&chosen, 1, |_| true, runs_alike_from_its_image);
+    eprintln!("images: {} programs and projects compared", chosen.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

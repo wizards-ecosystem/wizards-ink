@@ -7,7 +7,7 @@ use wizc::interp;
 use wizc::interp::{ModuleUnit, TestOutcome};
 use wizc::vm::fault_matrix::{AggregatePhase, AggregateRefusal, CaseReport, SimulationWorld};
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
-use wizexec::authority::AuditLog;
+use wizexec::authority::{Allowance, AuditLog, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizvm::matrix::MatrixOptions;
 
@@ -124,7 +124,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         });
     }
     let launched = locked_sources(run.file.as_deref(), &analyzed.modules)?;
-    let allowance = tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?
+    let allowance = tests_permitted(&analyzed, &units, &selected, &run.allow, run.deny_all)?
         .with_locked(launched.sources);
     if !run.json {
         outln!("running {running} test{}", plural(running))?;
@@ -244,39 +244,32 @@ fn report_refusing_diagnostics(session: &Session, json: bool) -> Result<bool, Fa
 
 fn tests_permitted(
     analyzed: &Analyzed,
+    units: &[wizc::interp::ModuleUnit<'_>],
     selected: &[usize],
     allow: &[String],
     deny_all: bool,
-) -> Result<wizc::authority::Allowance, Failure> {
-    use wizc::authority::Allowance;
-    let world = analyzed.checked.world();
-    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
+) -> Result<Allowance, Failure> {
+    let allowance = Allowance::parse(allow, deny_all).map_err(|error| Failure::Message {
         code: "bad-allowance",
         message: allowance_error(&error),
     })?;
-    let tests = &analyzed.checked.effects().tests;
-    let mut withheld = wizc::authority::Withheld::default();
-    for index in selected {
-        withheld.absorb(allowance.missing(world, &analyzed.modules, &tests[*index]));
+    let program = wizc::vm::compile(&analyzed.checked, units)
+        .map_err(|error| execution_preparation(error.to_string()))?;
+    match Launch::admit_tests(&program, selected, &allowance) {
+        Ok(natives) => {
+            super::run::warn_unconfined_child(allowance.mode(), allowance.permits("process"))?;
+            super::run::warn_unconfined_native(&natives)?;
+            Ok(allowance)
+        }
+        Err(refusal) => Err(Failure::Message {
+            code: "authority-withheld",
+            message: refusal
+                .withheld
+                .explain("these tests", "use")
+                .trim_start_matches("error: ")
+                .to_string(),
+        }),
     }
-    let (natives, unmatched) = allowance.native_grants(
-        world,
-        &analyzed.modules,
-        selected.iter().map(|index| &tests[*index]),
-    );
-    withheld.unmatched = unmatched;
-    if withheld.is_empty() {
-        super::run::warn_unconfined_child(allowance.mode(), allowance.permits(world, "process"))?;
-        super::run::warn_unconfined_native(&natives)?;
-        return Ok(allowance);
-    }
-    Err(Failure::Message {
-        code: "authority-withheld",
-        message: withheld
-            .explain("these tests", "use")
-            .trim_start_matches("error: ")
-            .to_string(),
-    })
 }
 
 fn execution_preparation(message: String) -> Failure {

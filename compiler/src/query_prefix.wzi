@@ -87,8 +87,6 @@ pub fn at(
                 tool_json.member("argument", argument),
                 tool_json.member("reason", reason),
                 tool_json.member("scope", query_scope(snapshot, cursor, current)),
-                // This service has no declared request-accounting profile.
-                tool_json.member("profile", json.Value.Null),
             ],
         ),
     )

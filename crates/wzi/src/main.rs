@@ -247,6 +247,9 @@ enum Command {
         deny_warnings: bool,
         #[arg(long, help = OFFLINE)]
         offline: bool,
+        /// Check the toolchain's standard library itself, every body included
+        #[arg(long, conflicts_with = "file")]
+        std: bool,
     },
     /// Show what a program is allowed to do, computed from its effects
     Capabilities {
@@ -534,12 +537,19 @@ fn main() -> ExitCode {
             format,
             deny_warnings,
             offline,
+            std,
         } => check(
             compiler.profile(),
-            file.as_deref(),
+            if std {
+                check::Target::Standard
+            } else {
+                check::Target::Project {
+                    file: file.as_deref(),
+                    offline,
+                }
+            },
             format,
             deny_warnings,
-            offline,
         ),
         Command::Run {
             file,
@@ -713,6 +723,16 @@ fn levels(json: bool) -> ExitCode {
         })
     };
     console::exit(written, ExitCode::SUCCESS)
+}
+
+fn toolchain_root() -> Result<PathBuf, String> {
+    let wzi = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|error| format!("cannot locate this wzi: {}", wizexec::io::io_reason(&error)))?;
+    wzi.parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("{} is not inside a toolchain", wzi.display()))
 }
 
 fn parse_call_depth(text: &str) -> Result<u32, String> {

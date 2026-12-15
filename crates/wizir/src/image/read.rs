@@ -222,6 +222,14 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     let bindings = reader.seq(8, |reader| {
         Ok((ModuleId(reader.u32()?), reader.u32()?, reader.binding()?))
     })?;
+    let mut sites: Vec<(u32, u32)> = bindings
+        .iter()
+        .map(|(module, item, _)| (module.0, *item))
+        .collect();
+    sites.sort_unstable();
+    if sites.windows(2).any(|pair| pair[0] == pair[1]) {
+        return reader.fail("each binding declaration has its own module and item");
+    }
     #[cfg(target_family = "wasm")]
     if !components.is_empty() || !bindings.is_empty() {
         return reader.fail("a component or binding declaration needs a host that loads them");

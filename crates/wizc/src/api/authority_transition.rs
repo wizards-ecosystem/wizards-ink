@@ -7,9 +7,7 @@ use crate::compiler_control::materialize::{
     admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
     push_admitting_shell, reserve_vec, text_eq, u64_len,
 };
-use crate::compiler_control::{
-    ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
-};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use wizir::ids::FnId;
 
 use super::interface::Verdict;
@@ -83,12 +81,6 @@ pub enum TransitionOverall {
 pub enum TransitionOutcome {
     Checked,
     Invalid,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct TransitionProfile {
-    pub accounting_version: u32,
-    pub limits: CompilerLimits,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -171,7 +163,6 @@ pub struct OriginDelta {
 #[derive(Debug, serde::Serialize)]
 pub struct AuthorityTransition {
     pub source_pair: TransitionSourcePair,
-    pub profile: TransitionProfile,
     pub before: TransitionSnapshot,
     pub after: TransitionSnapshot,
     pub assessed: bool,
@@ -448,17 +439,11 @@ fn analyze_transition(
         || delta_changed(&provenance.added, &provenance.removed);
     let overall = transition_overall(complete, exercise.change, ceiling.change, other_changed);
     admit_aggregate_owner(meter)?;
-    let profile = TransitionProfile {
-        accounting_version: ACCOUNTING_VERSION,
-        limits: meter.limits(),
-    };
-    admit_aggregate_owner(meter)?;
     meter.admit_retirement(1)?;
     meter.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
     let owner = crate::compiler_control::allocation::prepare_box(meter)?;
     Ok(owner.write(AuthorityTransition {
         source_pair,
-        profile,
         before,
         after,
         assessed: complete,

@@ -5,6 +5,16 @@
 mod generated;
 mod shrink;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/binding.rs"]
+mod binding;
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/capability.rs"]
+mod capability;
+#[cfg(all(feature = "rehearsal-level", not(target_family = "wasm")))]
+#[path = "support/migration.rs"]
+mod migration;
+
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project::{self, ModuleData};
@@ -171,6 +181,19 @@ fn assert_parties_agree(cases: usize) {
         "parties: the reference oracle joined {joined} of {} generated programs",
         SEEDS.len() * 2 * cases
     );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_bindings_format_check_launch_and_refuse_their_mutants() {
+    binding::assert_bindings(binding::SAMPLE_CASES, binding::SAMPLE_MUTATIONS);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "long binding soak"]
+fn generated_bindings_format_check_launch_and_refuse_their_mutants_in_a_larger_corpus() {
+    binding::assert_bindings(40, 60);
 }
 
 #[cfg(not(target_family = "wasm"))]

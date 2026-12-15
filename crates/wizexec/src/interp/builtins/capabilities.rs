@@ -543,7 +543,14 @@ impl dyn Host + '_ {
                 let revoker = Value::new_struct(REVOKER, [Value::Int(id)]);
                 plain(Value::new_tuple([narrowed, revoker]))
             }
-            C::TestRoot => plain(self.root()),
+            C::TestRoot => match self.root() {
+                Some(root) => plain(root),
+                None => Err(self.panic_at(
+                    module,
+                    span,
+                    "the test root exists only inside a `test` block",
+                )),
+            },
             C::Revoke => {
                 let id = int(field(&args[0], 0));
                 args.swap_remove(0);

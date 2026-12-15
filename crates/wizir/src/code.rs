@@ -764,6 +764,10 @@ impl OwnershipClass {
     pub const fn is_linear(self) -> bool {
         matches!(self, Self::Linear | Self::Resource)
     }
+
+    pub const fn holds_resource(self) -> bool {
+        matches!(self, Self::Resource)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

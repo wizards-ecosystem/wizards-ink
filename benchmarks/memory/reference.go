@@ -91,6 +91,15 @@ func greenFanout() int64 {
 	for range values {
 		<-ready
 	}
+	for i := range values {
+		go func() {
+			_ = i + 1
+			ready <- struct{}{}
+		}()
+	}
+	for range values {
+		<-ready
+	}
 	var total int64
 	for _, value := range values {
 		total += value

@@ -70,9 +70,6 @@ pub fn object(
     record: &LaunchRecord,
     target: Target,
 ) -> Result<NativeObject, String> {
-    program
-        .validate_enum_variant_arities()
-        .map_err(|error| error.to_string())?;
     let image = wizir::image::encode(program).map_err(|error| error.to_string())?;
     let opens_native = program
         .bindings
@@ -81,8 +78,7 @@ pub fn object(
     let launch = record
         .encode_for_image(&image, ForeignPolicy::BindingsAndComponents)
         .map_err(|error| format!("cannot build an executable: {error}"))?;
-    let (mut module, lowered) =
-        lower_fitting(program, || object_module(target).map(Box::new), true)?;
+    let (mut module, lowered) = lower_fitting(program, || object_module(target).map(Box::new))?;
     let facts = wizexec::native::facts::encode(&lowered.parts)?;
     let entries = define_entries(&mut module, &lowered.functions, &facts)?;
     drop(facts);
@@ -118,10 +114,10 @@ fn object_module(target: Target) -> Result<ObjectModule, String> {
     Ok(ObjectModule::new(builder))
 }
 
-/// The body count, each body's resumable entry or zero, then the facts with their length.
+/// The body count, each body's resumable entry, then the facts with their length.
 fn define_entries(
     module: &mut ObjectModule,
-    functions: &[Option<FuncId>],
+    functions: &[FuncId],
     facts: &[u8],
 ) -> Result<DataId, String> {
     let table = WORD * (1 + functions.len());
@@ -131,13 +127,11 @@ fn define_entries(
     contents.extend_from_slice(&(facts.len() as u64).to_le_bytes());
     contents.extend_from_slice(facts);
     let mut description = DataDescription::new();
-    for (index, function) in functions.iter().enumerate() {
-        if let Some(function) = *function {
-            let offset = u32::try_from(WORD * (1 + index))
-                .map_err(|_| "the entry table exceeds 4 GiB".to_string())?;
-            let reference = module.declare_func_in_data(function, &mut description);
-            description.write_function_addr(offset, reference);
-        }
+    for (index, &function) in functions.iter().enumerate() {
+        let offset = u32::try_from(WORD * (1 + index))
+            .map_err(|_| "the entry table exceeds 4 GiB".to_string())?;
+        let reference = module.declare_func_in_data(function, &mut description);
+        description.write_function_addr(offset, reference);
     }
     define(module, ENTRIES_SYMBOL, description, contents)
 }

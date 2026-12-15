@@ -361,6 +361,9 @@ pub fn name(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 /// arguments its signature takes on to have the value's type.
 fn referred(l: inout Lowering, node: NodeId, index: Int) -> wirm.FunctionId? {
     let f = l.world.fns[index]
+    if f.generics.witnesses.len() > 0 {
+        return lower.stop(&l, "a bounded function as a value, which the check refuses")
+    }
     if f.generics.names.len() == 0 {
         return Some(lower.function_id(&l, index, []))
     }
@@ -384,15 +387,7 @@ fn referred(l: inout Lowering, node: NodeId, index: Int) -> wirm.FunctionId? {
                 ),
         )
     }
-    let id = lower.function_id(&l, index, args)
-    let body = l.program.functions[id.index].body
-    if l.program.requests[body.index].types.is_none() && f.generics.witnesses.len() > 0 {
-        return lower.not_yet(
-            &l,
-            "a bounded generic function as a value of an erased body",
-        )
-    }
-    Some(id)
+    Some(lower.function_id(&l, index, args))
 }
 
 /// Each type parameter of `declared`, a signature's type, that `actual` fixes, as `actual` has it.

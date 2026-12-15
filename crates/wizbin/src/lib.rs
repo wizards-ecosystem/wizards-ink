@@ -1,13 +1,11 @@
 //! The start of every Wizzy executable ([ADR-0230] items 4 and 8): the object's `main` hands over its embedded
 //! image, launch record and entry table, and `main` runs as compiled code on the wizexec runtime. No bytecode VM
-//! is linked, so an operation compiled code leaves to the VM ends the run with a failure that says so. Builtins
-//! reach the host only through what the launch record grants.
+//! is linked. Builtins reach the host only through what the launch record grants.
 
 mod boundary;
 pub mod layout;
 
-use boundary::Core;
-pub use boundary::Extension;
+pub use boundary::{Core, Extension};
 
 use std::ffi::{c_char, c_int};
 use std::io::Write;
@@ -18,8 +16,9 @@ use wizexec::execution::{
 };
 use wizexec::foreign::native::dispatch::{self, Natives};
 use wizexec::interp::builtins::{CapabilityState, Host};
-use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
-use wizexec::interp::value::{Value, load_literal};
+use wizexec::interp::heap::orphaned_deferred_remains;
+use wizexec::interp::report::{entry_args, finished, main_outcome};
+use wizexec::interp::value::{Value, drain_deferred, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
 use wizexec::native::cleanup::NativeExecution;
 use wizexec::native::{BoundaryEvents, CompiledProgram, NativeHost, NativeState, facts, scheduler};
@@ -32,7 +31,7 @@ use wizir::span::Span;
 
 use layout::Embedded;
 
-const NEEDS_VM: &str = "this executable cannot run this operation: compiled code hands it to the bytecode VM, which an executable does not contain";
+const DEFERRED_DROP_BUDGET: usize = 256;
 
 /// The executable's process entry, which the program object's C `main` calls.
 ///
@@ -120,17 +119,6 @@ fn refused(stderr: &mut dyn Write, error: &str) -> c_int {
     1
 }
 
-/// Runs the embedded program's `main` with `args`, writing its output and its failure as `wzi run` does; the
-/// process exit status.
-pub fn run(
-    embedded: &Embedded<'_>,
-    args: Vec<String>,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> u8 {
-    run_with::<Core>(embedded, args, stdout, stderr)
-}
-
 fn run_with<E: Extension>(
     embedded: &Embedded<'_>,
     args: Vec<String>,
@@ -151,18 +139,41 @@ fn run_with<E: Extension>(
 }
 
 fn launched<E: Extension>(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDriver) -> RunOutcome {
-    let loaded = load::<E>(embedded);
-    let (program, native, record) = match loaded {
-        Ok(loaded) => loaded,
-        Err(error) => return finished(driver, RunOutcome::failed(format!("error: {error}"))),
-    };
+    match load(embedded) {
+        Ok((program, native, record)) => run_program::<E>(&program, &native, &record, driver),
+        Err(error) => finished(driver, RunOutcome::failed(format!("error: {error}"))),
+    }
+}
+
+pub fn run_loaded<E: Extension>(
+    loaded: &wizexec::native::Loaded<'_>,
+    driver: &mut dyn RuntimeDriver,
+) -> RunOutcome {
+    let (program, native, record) = loaded.run_inputs();
+    run_program::<E>(program, native, record, driver)
+}
+
+fn run_program<E: Extension>(
+    program: &Program,
+    native: &CompiledProgram,
+    record: &LaunchRecord,
+    driver: &mut dyn RuntimeDriver,
+) -> RunOutcome {
+    if E::COMPONENTS == program.components.is_empty() {
+        return finished(
+            driver,
+            RunOutcome::failed(
+                "error: the selected runtime does not match the component declarations".to_string(),
+            ),
+        );
+    }
     let Some(main) = program.main else {
         return finished(
             driver,
             RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
     };
-    match run_main::<E>(&program, &native, &record, main, driver) {
+    let outcome = match run_main::<E>(program, native, record, main, driver) {
         Ok(result) => main_outcome(
             result,
             &program.world,
@@ -174,17 +185,17 @@ fn launched<E: Extension>(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDrive
             driver,
             RunOutcome::failed(format!("error: native runtime: {error}")),
         ),
+    };
+    // Drops the run deferred past its last task are retired here, not by whatever runs next on this thread.
+    while orphaned_deferred_remains() {
+        drain_deferred(DEFERRED_DROP_BUDGET);
     }
+    outcome
 }
 
 /// The verified program, its compiled code and its launch; an executable does not run an image the verifier refuses.
-fn load<E: Extension>(
-    embedded: &Embedded<'_>,
-) -> Result<(Program, CompiledProgram, LaunchRecord), String> {
+fn load(embedded: &Embedded<'_>) -> Result<(Program, CompiledProgram, LaunchRecord), String> {
     let program = wizir::image::decode(embedded.image).map_err(|error| error.to_string())?;
-    if E::COMPONENTS == program.components.is_empty() {
-        return Err("the selected runtime does not match the component declarations".into());
-    }
     let record = if program.bindings.is_empty() && program.components.is_empty() {
         LaunchRecord::decode(embedded.launch)
     } else {
@@ -241,7 +252,6 @@ fn run_main<E: Extension>(
         }],
         driver,
         capability_state: CapabilityState::default(),
-        root: root_value(program.world.caps, &record.launch),
         literals: vec![None; program.strings.len()],
         constants: ConstantCache::new(program.consts.len()),
         depth: CallDepth::new(record.profile),
@@ -254,30 +264,22 @@ fn run_main<E: Extension>(
         }
     };
     let args = entry_args(program.world.caps, main, &record.launch);
-    let Some(mut state) = start(native, body, args) else {
-        let info = program.body(body);
-        return Ok(Err(root.panic(
-            info.module,
-            info.span,
-            NEEDS_VM.to_string(),
-        )));
-    };
+    let mut state = start(native, body, args)?;
     let body = program.body(body);
     state.box_parameters(&body.cells, body.param_count());
     let execution = NativeExecution::new(state, std::mem::take(&mut root.stack));
     scheduler::run(native, &mut root, execution, admission)
 }
 
-/// `main`'s native state with its arguments in its first registers, when compiled code enters the body at its start.
-fn start(native: &CompiledProgram, body: BodyId, args: Vec<Value>) -> Option<NativeState> {
-    if !native.supports_region(body, 0) {
-        return None;
-    }
-    let mut state = native.start_region(body).ok()?;
+/// The body's native state with its arguments in its first registers.
+fn start(native: &CompiledProgram, body: BodyId, args: Vec<Value>) -> Result<NativeState, String> {
+    let mut state = native.start_region(body)?;
     for (reg, value) in args.into_iter().enumerate() {
-        state.write_value(Reg::try_from(reg).ok()?, value);
+        let reg =
+            Reg::try_from(reg).map_err(|_| format!("body {} has too many arguments", body.0))?;
+        state.write_value(reg, value);
     }
-    Some(state)
+    Ok(state)
 }
 
 /// The root task's machine: its stack, which a failure carries as the VM's does, and what its
@@ -293,7 +295,6 @@ pub struct Machine<'run, E> {
     stack: Vec<StackEntry>,
     driver: &'run mut dyn RuntimeDriver,
     capability_state: CapabilityState,
-    root: Value,
     literals: Vec<Option<Value>>,
     constants: ConstantCache,
     depth: CallDepth,
@@ -316,8 +317,8 @@ impl<E> Host for Machine<'_, E> {
         &mut self.capability_state
     }
 
-    fn root(&self) -> Value {
-        self.root.clone()
+    fn root(&self) -> Option<Value> {
+        None
     }
 }
 
