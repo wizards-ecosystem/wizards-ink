@@ -28,11 +28,7 @@ pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
 {
     let result = if let Some(accepted) = service_spec(command) {
         let parsed = tool_args.parse(accepted, words) ?? return
-        let limits = tool_limits.profile(parsed)
-        var request = query_accounting.new(limits)
-        let answered = service(caps, named, command, parsed, &request)
-        tool_limits.check(command == "query", request)
-        answered
+        service(caps, named, command, parsed)
     } else {
         run(caps, named, command, words)
     }
@@ -119,13 +115,13 @@ fn service(
     named: String?,
     command: String,
     parsed: tool_args.Parsed,
-    request: inout query_accounting.Request,
 ) -> Result<Bool, String>
-    uses env, fs.read, io, process
+    uses env, fs.read, io, proc, process
 {
+    let limits = tool_limits.profile(parsed)
     let tree = try toolchain.locate(caps, named)
     let input = Input(
-        limits: request.limits,
+        limits,
         standard: tree.standard,
         skill: tree.skill,
         root: None,
@@ -135,7 +131,7 @@ fn service(
     match command {
         "serve" => query_stdio.serve(caps, input, release)
         "lsp" => try tool_lsp.serve(caps, input, tree)
-        "query" => try ask(caps, input, parsed, &request)
+        "query" => try ask(caps, input, parsed)
         "mcp" => try mcp(caps, input, parsed.values["--root"] ?? ".", release)
         _ => return Err("unknown service `{command}`")
     }
@@ -233,13 +229,8 @@ let questions =
         "contextFor",
     ]
 
-fn ask(
-    caps: Caps,
-    input: Input,
-    parsed: tool_args.Parsed,
-    request: inout query_accounting.Request,
-) -> Result<(), String>
-    uses env, fs.read, io
+fn ask(caps: Caps, input: Input, parsed: tool_args.Parsed) -> Result<(), String>
+    uses env, fs.read, io, proc
 {
     let question = parsed.positionals[0]
     if !questions.contains(question) {
@@ -276,28 +267,28 @@ fn ask(
         _ => tool_json.member("root", json.Value.Text("."))
     }
     var service = query_service.new(input)
-    let _ = try query_service.call(
-        caps,
-        &service,
-        "open",
-        tool_json.object([target]),
-        &request,
-    )
-    let answer = try query_service.call(
-        caps,
-        &service,
-        question,
-        tool_json.object(params),
-        &request,
-    )
+    let _ = try request_answer(caps, &service, "open", tool_json.object([target]))
+    let answer = try request_answer(caps, &service, question, tool_json.object(params))
     let shown = if brief { concise(answer) } else { answer }
     let output = "{json.write(shown)}\n"
-    if output.byte_count() > input.limits.answer_bytes {
-        return query_accounting.stop_field(&request, "answer_bytes")
-    }
+    tool_limits.answer(true, input.limits, output, "")
     io.write(output)
     io.flush()
     Ok(())
+}
+
+fn request_answer(
+    caps: Caps,
+    service: inout query_service.Service,
+    method: String,
+    params: json.Value,
+) -> Result<json.Value, String>
+    uses env, fs.read, io, proc
+{
+    var request = query_accounting.new(service.input.limits)
+    let answer = query_service.call(caps, &service, method, params, &request)
+    tool_limits.check(true, request)
+    answer
 }
 
 fn concise(answer: json.Value) -> json.Value {

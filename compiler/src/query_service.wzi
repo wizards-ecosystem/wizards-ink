@@ -759,45 +759,37 @@ fn includes_directory(target: Target, file: String) -> Bool uses env {
 }
 
 fn admit(programs: List<Program>, buffers: Map<String, String>) -> Result<(), String> {
-    if programs.len() > 128 {
-        return Err("resident service state exceeds the 128 program targets limit")
+    var modules = 0
+    var text = 0
+    for program in programs {
+        let target = match program.target {
+            Target.File(path) | Target.Project(path) | Target.Virtual(path) => path
+        }
+        text += target.byte_count()
+        modules += program.snapshot.modules.len()
+        for module in program.snapshot.modules {
+            text += module.key.name.byte_count()
+            text += module.path.byte_count()
+            text += module.outlined.text.byte_count()
+        }
     }
-    if buffers.len() > 4096 {
-        return Err("resident service state exceeds the 4096 buffers limit")
+    var buffer_text = 0
+    for (path, source) in buffers {
+        buffer_text += path.byte_count() + source.byte_count()
     }
     let limits = [
-        (
-            "program modules",
-            programs.map(fn(program) { program.snapshot.modules.len() }).sum(),
-            4096,
-        ),
-        (
-            "program text bytes",
-            programs.map(fn(program) { source_bytes(program.snapshot) }).sum(),
-            268435456,
-        ),
-        ("buffer text bytes", buffer_bytes(buffers), 268435456),
+        ("program targets", programs.len(), 128),
+        ("program modules", modules, 4096),
+        ("program text bytes", text, 268435456),
+        ("buffers", buffers.len(), 4096),
+        ("buffer text bytes", buffer_text, 268435456),
     ]
     for (kind, count, ceiling) in limits {
         if count > ceiling {
-            return Err("resident service state exceeds the {ceiling} {kind} limit")
+            return Err(
+                "resident service state exceeds the {ceiling} {kind} limit; close a document or restart the service",
+            )
         }
     }
     Ok(())
-}
-
-fn source_bytes(snapshot: Snapshot) -> Int {
-    var bytes = 0
-    for module in snapshot.modules {
-        bytes += module.path.byte_count() + module.outlined.text.byte_count()
-    }
-    bytes
-}
-
-fn buffer_bytes(buffers: Map<String, String>) -> Int {
-    var bytes = 0
-    for (path, text) in buffers {
-        bytes += path.byte_count() + text.byte_count()
-    }
-    bytes
 }

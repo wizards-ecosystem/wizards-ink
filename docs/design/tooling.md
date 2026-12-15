@@ -125,8 +125,8 @@ source and answering the question. Only the latter prepares an answer for output
 
 Fresh request budgets are not lifetime storage budgets. Every shared query service also
 admits its complete prospective resident state before publication: at most 128 program
-targets, 4,096 module occurrences across active and spare versions, 256 MiB of aggregate
-program target and active/spare module text, 4,096 buffers, and 256 MiB of aggregate
+targets, 4,096 module occurrences across active and spare versions, 256 MiB for the
+target paths and each retained module's name, path and source, 4,096 buffers, and 256 MiB of aggregate
 buffer identity/source text. These fixed protocol limits do not vary with
 `--compiler-limits`. Refusal discards the staged service spare and preserves the published
 workspace; closing a document or replacing both retained versions with smaller snapshots
