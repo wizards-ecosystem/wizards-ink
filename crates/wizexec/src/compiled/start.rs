@@ -618,7 +618,7 @@ pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
     // SAFETY: The current frame owns the active unwinding context.
     unsafe {
         active(context, |task| {
-            task.state.unwind.trace(site, (*context).depth);
+            task.state.unwind.trace(site);
         });
     }
 }

@@ -17,7 +17,7 @@ pub struct Failure {
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
     pub(super) supervisors: Box<[SiteId]>,
-    parents: Vec<(usize, SiteId, u32)>,
+    parents: Vec<(usize, SiteId)>,
 }
 
 impl Failure {
@@ -31,18 +31,22 @@ impl Failure {
         }
     }
 
-    pub(super) fn inherit(&mut self, site: SiteId, depth: u32) {
-        if !self.supervisors.is_empty() {
+    pub(super) fn inherit<'a>(&mut self, ancestors: impl Iterator<Item = &'a [SiteId]>) {
+        if !self.supervisors.is_empty() || !self.parents.is_empty() {
             return;
         }
-        if self.trace.is_empty() {
-            self.trace.push(site);
+        for frames in ancestors {
+            let (&site, callers) = frames.split_first().expect("a child has an origin");
+            if self.trace.is_empty() {
+                self.trace.push(site);
+            }
+            let index = self.trace.len() - 1;
+            if self.parents.last().is_some_and(|p| p.0 == index) {
+                self.parents.pop();
+            }
+            self.parents.push((index, site));
+            self.trace.extend_from_slice(callers);
         }
-        let index = self.trace.len() - 1;
-        if self.parents.last().is_some_and(|p| p.0 == index) {
-            self.parents.pop();
-        }
-        self.parents.push((index, site, depth));
     }
 
     pub(super) fn frame(&self, index: usize) -> SiteId {
@@ -95,17 +99,12 @@ impl Unwind {
         self.0.push(failure.clone());
     }
 
-    pub(super) fn trace(&mut self, site: SiteId, depth: u32) {
+    pub(super) fn trace(&mut self, site: SiteId) {
         if site == SiteId::CALLER {
             return;
         }
         let error = self.0.last_mut().expect("a failure is unwinding");
-        if !error.supervisors.is_empty()
-            || error
-                .parents
-                .last()
-                .is_some_and(|&(_, _, parent)| depth >= parent)
-        {
+        if !error.supervisors.is_empty() || !error.parents.is_empty() {
             return;
         }
         error.trace.push(site);

@@ -205,7 +205,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 abi::INDIRECT_SOURCE + 4 * i as i32,
             );
         }
+        let previous = self.link_caller();
         let call = self.b.ins().call_indirect(signature, code, &args);
+        self.unlink_caller(previous);
         let returned = self.b.inst_results(call).to_vec();
         self.status(returned[0]);
         let Some(layout) = layout else {

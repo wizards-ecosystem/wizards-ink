@@ -261,7 +261,7 @@ pub unsafe extern "C" fn wizzy_supervise(
             entry,
             layout,
             site,
-            depth: (*context).depth,
+            caller: (*context).caller,
         };
         let mut restarts = 0;
         loop {

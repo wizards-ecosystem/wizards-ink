@@ -187,6 +187,7 @@ struct Compiler<'module, M> {
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
     task_entries: BTreeMap<TypeId, FuncId>,
     channels: bool,
+    tasks: bool,
     adapter_frame: usize,
 }
 
@@ -213,6 +214,14 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         program,
         module,
         runtime,
+        tasks: program.bodies.iter().any(|body| {
+            body.code.iter().any(|op| {
+                matches!(
+                    op,
+                    wizir::code::Op::Spawn(..) | wizir::code::Op::Supervise(..)
+                )
+            })
+        }),
         channels: types
             .shapes()
             .iter()

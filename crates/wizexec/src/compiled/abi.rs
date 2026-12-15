@@ -127,6 +127,13 @@ pub enum Admission {
     Synthetic,
 }
 
+#[repr(C)]
+#[derive(Debug)]
+pub struct Caller {
+    pub previous: *const Self,
+    pub site: SiteId,
+}
+
 /// What a task's compiled code reads and writes of its task; one per task, at a fixed address while it lives.
 #[repr(C)]
 #[derive(Debug)]
@@ -145,6 +152,7 @@ pub struct Context {
     pub floor: usize,
     /// The runtime's task, opaque to compiled code.
     pub task: *mut (),
+    pub(super) caller: *const Caller,
     pub(super) yielder: *const (),
     pub constants: *mut Constant,
     /// Module, span start and span end for an indirect call to a host builtin.
@@ -162,6 +170,7 @@ impl Context {
             fuel: 0,
             floor: usize::MAX,
             task: std::ptr::null_mut(),
+            caller: std::ptr::null(),
             yielder: std::ptr::null(),
             constants: std::ptr::null_mut(),
             indirect_source: [0; 3],
@@ -195,6 +204,7 @@ pub const BUFFER_ELEMENTS: i32 = size_of::<Buffer>() as i32;
 pub const TEXT_LEN: i32 = offset_of!(Text, len) as i32;
 pub const TEXT_BYTES: i32 = size_of::<Text>() as i32;
 pub const INDIRECT_SOURCE: i32 = offset_of!(Context, indirect_source) as i32;
+pub const CONTEXT_CALLER: i32 = offset_of!(Context, caller) as i32;
 pub const CONTEXT_DEPTH: i32 = offset_of!(Context, depth) as i32;
 pub const CONTEXT_DEPTH_LIMIT: i32 = offset_of!(Context, depth_limit) as i32;
 pub const CONTEXT_ADMISSION: i32 = offset_of!(Context, admission) as i32;

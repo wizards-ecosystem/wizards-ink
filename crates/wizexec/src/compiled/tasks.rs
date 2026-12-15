@@ -102,7 +102,7 @@ pub unsafe extern "C" fn wizzy_spawn(
                 entry,
                 layout,
                 site,
-                depth: (*context).depth,
+                caller: (*context).caller,
             }),
         ) {
             Reply::Spawned(handle) => handle.as_ptr(),

@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::MemFlagsData;
+use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
@@ -12,6 +12,53 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b
             .ins()
             .load(types::I32, MemFlagsData::trusted(), self.ctx, offset)
+    }
+
+    pub(super) fn link_caller(&mut self) -> Option<Value> {
+        if !self.compiler.tasks || self.guest.is_none() {
+            return None;
+        }
+        let slot = *self.caller.get_or_insert_with(|| {
+            self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                size_of::<abi::Caller>() as u32,
+                3,
+            ))
+        });
+        let previous = self.b.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            self.ctx,
+            abi::CONTEXT_CALLER,
+        );
+        let site = self.site();
+        self.b.ins().stack_store(
+            previous,
+            slot,
+            std::mem::offset_of!(abi::Caller, previous) as i32,
+        );
+        self.b
+            .ins()
+            .stack_store(site, slot, std::mem::offset_of!(abi::Caller, site) as i32);
+        let frame = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            frame,
+            self.ctx,
+            abi::CONTEXT_CALLER,
+        );
+        Some(previous)
+    }
+
+    pub(super) fn unlink_caller(&mut self, previous: Option<Value>) {
+        if let Some(previous) = previous {
+            self.b.ins().store(
+                MemFlagsData::trusted(),
+                previous,
+                self.ctx,
+                abi::CONTEXT_CALLER,
+            );
+        }
     }
 
     fn admission(&mut self, mode: abi::Admission) {
@@ -200,7 +247,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }) {
             self.synthetic();
         }
+        let previous = self.link_caller();
         let call = self.b.ins().call(function, &args);
+        self.unlink_caller(previous);
         let returned = self.b.inst_results(call).to_vec();
         for pointer in borrowed {
             self.release_pointer(pointer);

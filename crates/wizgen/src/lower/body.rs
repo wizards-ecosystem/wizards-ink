@@ -29,6 +29,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) runtime: Runtime<FuncRef>,
     pub(super) ctx: Value,
     pub(super) caller_depth: Value,
+    pub(super) caller: Option<cranelift::codegen::ir::StackSlot>,
     pub(super) closure: Option<Value>,
     pub(super) cells: BTreeMap<Reg, super::cells::Cell>,
     pub(super) guest: Option<Guest<'program>>,
@@ -71,6 +72,7 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
         (
             Self {
                 closure,
+                caller: None,
                 cells: BTreeMap::new(),
                 b,
                 compiler,

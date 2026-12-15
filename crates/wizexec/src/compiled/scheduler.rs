@@ -26,7 +26,7 @@ pub(super) struct Spawn {
     pub entry: SpawnEntry,
     pub layout: LayoutId,
     pub site: SiteId,
-    pub depth: u32,
+    pub caller: *const abi::Caller,
 }
 
 #[derive(Clone, Copy)]
@@ -143,14 +143,12 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Parent {
     owner: TaskKey,
     scope: usize,
     child: usize,
     handle: Handle,
-    site: SiteId,
-    depth: u32,
+    frames: Vec<SiteId>,
 }
 
 struct Runnable {
@@ -296,9 +294,16 @@ impl Scheduler<'_, '_> {
             entry,
             layout,
             site,
-            depth,
+            mut caller,
         }: Spawn,
     ) -> Result<Handle, Failure> {
+        let mut frames = vec![site];
+        // SAFETY: The caller stays suspended until admission has copied its live call sites.
+        while let Some(frame) = unsafe { caller.as_ref() } {
+            frames.try_reserve(1).map_err(|_| fiber::exhausted())?;
+            frames.push(frame.site);
+            caller = frame.previous;
+        }
         let index = task.scopes.len().checked_sub(1).expect("spawn has a scope");
         let scope = &mut task.scopes[index];
         scope
@@ -355,8 +360,7 @@ impl Scheduler<'_, '_> {
             scope: index,
             child: scope.handles.len(),
             handle,
-            site,
-            depth,
+            frames,
         };
         scope.children.insert(parent.child, key);
         scope.handles.push(handle);
@@ -522,6 +526,13 @@ impl Scheduler<'_, '_> {
     }
 
     fn retire(&mut self, parent: Parent, key: TaskKey, outcome: Result<(), Failure>) {
+        let mut outcome = outcome;
+        if let Err(error) = &mut outcome {
+            let ancestors = std::iter::successors(Some(&parent), |p| {
+                self.tasks.get_task(p.owner)?.parent.as_ref()
+            });
+            error.inherit(ancestors.map(|p| p.frames.as_slice()));
+        }
         let owner = self
             .tasks
             .get_task_mut(parent.owner)
@@ -536,13 +547,12 @@ impl Scheduler<'_, '_> {
                 TaskState::Cancelled
             };
         }
-        if let Err(mut error) = outcome {
+        if let Err(error) = outcome {
             if matches!(error.cause, Cause::Interrupted) {
                 for cleanup in error.suppressed {
                     scope.record(cleanup);
                 }
             } else {
-                error.inherit(parent.site, parent.depth);
                 scope.record(error);
             }
         }
