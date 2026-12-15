@@ -115,21 +115,9 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         wizc::vm::compile(&analyzed.checked, &units)
     }
     .map_err(|error| execution_preparation(error.to_string()))?;
-    let tests = wizvm::testing::Tests::select(&program, filter);
+    let tests = selected_tests(&program, filter)?;
     let total = tests.total();
     let running = tests.indices().len();
-    // A filter nothing matches must not report a clean run of no tests.
-    if let Some(text) = filter
-        && running == 0
-    {
-        return Err(Failure::Message {
-            code: "no-test-matches",
-            message: format!(
-                "no test matches `{text}`: there {} {total} here",
-                if total == 1 { "is" } else { "are" }
-            ),
-        });
-    }
     let launched = locked_sources(run.file.as_deref(), &analyzed.modules)?;
     let allowance = Allowance::parse(&run.allow, run.deny_all)
         .map_err(|error| Failure::Message {
@@ -243,6 +231,26 @@ fn report_refusing_diagnostics(session: &Session, json: bool) -> Result<bool, Fa
         report_diagnostics(session, &found, Format::of(json))?;
     }
     Ok(refusing)
+}
+
+fn selected_tests<'program>(
+    program: &'program wizir::code::Program,
+    filter: Option<&str>,
+) -> Result<wizvm::testing::Tests<'program>, Failure> {
+    let tests = wizvm::testing::Tests::select(program, filter);
+    if let Some(text) = filter
+        && tests.indices().is_empty()
+    {
+        let total = tests.total();
+        return Err(Failure::Message {
+            code: "no-test-matches",
+            message: format!(
+                "no test matches `{text}`: there {} {total} here",
+                if total == 1 { "is" } else { "are" }
+            ),
+        });
+    }
+    Ok(tests)
 }
 
 fn tests_permitted(
