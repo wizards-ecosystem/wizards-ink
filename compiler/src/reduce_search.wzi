@@ -42,9 +42,9 @@ pub fn shrink(
     let reason = match try reduce_trial.run(trial, original.encode_utf8()) {
         Some(process.Status.Exited(0)) => ""
         Some(process.Status.Exited(code)) =>
-            "it must exit 0 on the original, and it exit status: {code}"
+            "expected exit status 0 for the original, got {code}"
         Some(process.Status.Signaled(signal)) =>
-            "it must exit 0 on the original, and it received signal {signal}"
+            "expected exit status 0 for the original, received signal {signal}"
         None => "it ran past the {trial.timeout}-second timeout"
     }
     if reason != "" {

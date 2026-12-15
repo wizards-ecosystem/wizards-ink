@@ -179,7 +179,7 @@ fn verify_contents(file: &PendingFile) -> std::io::Result<()> {
         Err(raised(
             std::io::ErrorKind::InvalidData,
             format!(
-                "project file {} changed contents",
+                "project file {} changed contents while it was being scaffolded",
                 file.claimed.path.display()
             ),
         ))

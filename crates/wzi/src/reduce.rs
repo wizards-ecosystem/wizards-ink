@@ -759,10 +759,10 @@ impl Test {
         match self.last {
             None => format!("it ran past the {}-second timeout", self.timeout),
             Some(ExitStatus::Exited(code)) => {
-                format!("it must exit 0 on the original, and it exit status: {code}")
+                format!("expected exit status 0 for the original, got {code}")
             }
             Some(ExitStatus::Signaled(signal)) => {
-                format!("it must exit 0 on the original, and it received signal {signal}")
+                format!("expected exit status 0 for the original, received signal {signal}")
             }
         }
     }
