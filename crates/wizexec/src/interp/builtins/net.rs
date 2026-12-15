@@ -268,7 +268,7 @@ impl dyn Host + '_ {
 
     fn narrow_host(&mut self, host: &Value, port: i64) -> Value {
         let held = host_parts(host);
-        let name = held.name.to_string();
+        let name = held.name.clone();
         if port_of(port).is_none() {
             return self.net_invalid(format!("{port} is not a port"));
         }
@@ -320,7 +320,7 @@ impl dyn Host + '_ {
         self.ok_value(Value::hold(HostValue::Net(NetHost {
             name,
             rights,
-            chain: held.chain.to_vec(),
+            chain: held.chain.clone(),
             connect: narrowed(CONNECT),
             listen: narrowed(LISTEN),
         })))
@@ -346,7 +346,7 @@ impl dyn Host + '_ {
                 }
                 match port_of(requested).filter(|port| *port != 0) {
                     Some(port) => Prepared::Submit(HostOp::Connect {
-                        host: host_parts(host).name.to_string(),
+                        host: host_parts(host).name.clone(),
                         port,
                     }),
                     None => Prepared::Done(Err(io::Error::new(
@@ -367,7 +367,7 @@ impl dyn Host + '_ {
                 }
                 match port_of(requested) {
                     Some(port) => Prepared::Submit(HostOp::Listen {
-                        host: host_parts(host).name.to_string(),
+                        host: host_parts(host).name.clone(),
                         port,
                     }),
                     None => Prepared::Done(Err(io::Error::new(
@@ -441,7 +441,7 @@ impl dyn Host + '_ {
             _ => "net.write".to_string(),
         };
         let chain = match op {
-            CapOp::NetConnect | CapOp::NetListen => host_parts(&args[0]).chain.to_vec(),
+            CapOp::NetConnect | CapOp::NetListen => host_parts(&args[0]).chain.clone(),
             CapOp::NetAccept => net_listener(&args[0]).2.to_vec(),
             _ => Vec::new(),
         };
