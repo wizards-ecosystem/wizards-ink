@@ -202,10 +202,24 @@ pub fn declared_units(
     program: Program,
     source: language.Language,
 ) -> Declaration {
+    declare_with_imports(
+        modules,
+        program,
+        source,
+        Map<resolve.ModuleKey, resolve.Resolution>(),
+    )
+}
+
+pub fn declare_with_imports(
+    modules: List<Module>,
+    program: Program,
+    source: language.Language,
+    retained: Map<resolve.ModuleKey, resolve.Resolution>,
+) -> Declaration {
     var units = List<Unit>()
     var resolutions = List<resolve.Resolution>()
     for module in modules {
-        let resolution = resolve.resolve(program, module.key)
+        let resolution = retained[module.key] ?? resolve.resolve(program, module.key)
         resolutions.push(resolution)
         units.push(
             Unit(

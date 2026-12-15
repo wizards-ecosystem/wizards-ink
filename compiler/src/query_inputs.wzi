@@ -48,6 +48,7 @@ pub struct Snapshot {
     analysis: driver.Analysis
     selection: Selection
     declarations: List<declare.Unit>
+    resolutions: List<resolve.Resolution>
     language: language.Language
     program: Program
     solved: traits.Solved
@@ -631,6 +632,7 @@ fn analyze_loaded(
         selection,
         every_body,
         published,
+        Map<ModuleKey, resolve.Resolution>(),
         &request,
     )
 }
@@ -644,6 +646,7 @@ fn checked(
     selection: Selection,
     every_body: Bool,
     published: Bool,
+    retained: Map<ModuleKey, resolve.Resolution>,
     request: inout Request,
 ) -> Result<Snapshot, String> {
     var entry = 0
@@ -656,7 +659,7 @@ fn checked(
         }
     }
     try program_limits.admit(&request, modules, program, entry)
-    let declaration = driver.declared_units(modules, program, language)
+    let declaration = driver.declare_with_imports(modules, program, language, retained)
     let analysis = match driver.analyze_partial(
         declaration,
         selection,
@@ -687,6 +690,7 @@ fn checked(
             analysis,
             selection,
             declarations: declaration.units,
+            resolutions: declaration.resolutions,
             language,
             program,
             solved: declaration.declared.solved,
@@ -717,7 +721,7 @@ pub fn recheck(
     request: inout Request,
 ) -> Result<Snapshot, String> {
     let (modules, program) = replacement(snapshot, index, text)
-    checked_replacement(snapshot, modules, program, false, &request)
+    checked_replacement(snapshot, modules, program, Some(index), false, &request)
 }
 
 /// The snapshot with one module's text replaced, or `None` when the edit changes what it imports.
@@ -731,7 +735,15 @@ pub fn revised(
     if imported(modules[index]) != imported(snapshot.modules[index]) {
         return Ok(None)
     }
-    Ok(Some(try checked_replacement(snapshot, modules, program, true, &request)))
+    let next = try checked_replacement(
+        snapshot,
+        modules,
+        program,
+        Some(index),
+        true,
+        &request,
+    )
+    Ok(Some(next))
 }
 
 fn imported(module: Module) -> List<(List<String>, String?)> {
@@ -765,7 +777,14 @@ pub fn recheck_standard(
     let before = standard_imports(snapshot.modules[index], program.written)
     let after = standard_imports(modules[index], program.written)
     if before == after {
-        return checked_replacement(snapshot, modules, program, false, &request)
+        return checked_replacement(
+            snapshot,
+            modules,
+            program,
+            Some(index),
+            false,
+            &request,
+        )
     }
     let standard = match fs.read_only(caps, input.standard) {
         Ok(opened) => opened
@@ -782,7 +801,7 @@ pub fn recheck_standard(
         Ok(loaded) => modules.extend(loaded)
         Err(error) => return Err(error.message)
     }
-    checked_replacement(snapshot, modules, program, false, &request)
+    checked_replacement(snapshot, modules, program, None, false, &request)
 }
 
 fn standard_imports(module: Module, written: List<String>) -> List<String> {
@@ -805,9 +824,27 @@ fn checked_replacement(
     snapshot: Snapshot,
     modules: List<Module>,
     program: Program,
+    single_edit: Int?,
     published: Bool,
     request: inout Request,
 ) -> Result<Snapshot, String> {
+    var retained = Map<ModuleKey, resolve.Resolution>()
+    if let Some(index) = single_edit {
+        let before = snapshot.modules[index]
+        let stable = resolve.same_exports(
+            before.outlined.outline,
+            modules[index].outlined.outline,
+        )
+        for at in 0..snapshot.modules.len() {
+            if at == index {
+                continue
+            }
+            let found = snapshot.resolutions[at]
+            if stable || !resolve.reads_exports(found, before.key) {
+                retained[snapshot.modules[at].key] = found
+            }
+        }
+    }
     let candidate = try checked(
         modules,
         snapshot.count,
@@ -817,6 +854,7 @@ fn checked_replacement(
         snapshot.selection,
         snapshot.every_body,
         published,
+        retained,
         &request,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
@@ -850,7 +888,7 @@ pub fn recheck_workspace(
         modules[at] = Module(key, path, outlined)
         program.outlines[key] = outlined.outline
     }
-    checked_replacement(snapshot, modules, program, true, &request)
+    checked_replacement(snapshot, modules, program, None, true, &request)
 }
 
 fn load_outline(
@@ -859,6 +897,7 @@ fn load_outline(
     text: String?,
 ) -> loader.Outlined {
     match text {
+        Some(source) if source == previous.text => previous
         Some(source) =>
             loader.outlined_at(source, snapshot.language.names, previous.syntax.level)
         None => previous

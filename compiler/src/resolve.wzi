@@ -47,6 +47,28 @@ pub struct Resolution {
     diagnostics: List<Diagnostic>
 }
 
+pub fn same_exports(before: Outline, after: Outline) -> Bool {
+    before.declared.types == after.declared.types
+        && before.declared.interfaces == after.declared.interfaces
+        && before.items.kinds == after.items.kinds
+        && before.items.public == after.items.public
+}
+
+/// A failed lookup can start succeeding even when it kept no binding.
+pub fn reads_exports(found: Resolution, key: ModuleKey) -> Bool {
+    if found.diagnostics.len() > 0 {
+        return true
+    }
+    for (_, target) in found.bound {
+        if let Item(module, _) = target {
+            if module == key {
+                return true
+            }
+        }
+    }
+    false
+}
+
 pub fn resolve(program: Program, module: ModuleKey) -> Resolution {
     var found = Resolution(bound: Map<String, Bound>(), diagnostics: [])
     let own = match program.outlines[module] {
