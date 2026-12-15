@@ -285,19 +285,13 @@ fn builds(
 ) -> Result<List<loader.Build>, LoadError>
     uses fs.read
 {
-    match loader.build_steps(
+    loader.build_steps(
         project.root,
         project.tree.running,
         project.language.names,
         file,
         held,
-    ) {
-        Ok(found) => Ok(found)
-        Err(loader.Unloaded.Refused(error)) => Err(error)
-        Err(loader.Unloaded.NotYet(what)) =>
-            Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
-        Err(loader.Unloaded.Tools(_)) => panic("a build plan precedes tool verification")
-    }
+    )
 }
 
 pub fn trust(
@@ -777,21 +771,14 @@ fn assessed(
 ) -> Result<(lock.Lock, loader.Package, List<String>), LoadError>
     uses fs.read
 {
-    let assessment = match loader.assessment(
+    let assessment = try loader.assessment(
         project.root,
         project.standard,
         project.tree.running,
         project.language.names,
         file,
         plan,
-    ) {
-        Ok(found) => found
-        Err(loader.Unloaded.Refused(error)) => return Err(error)
-        Err(loader.Unloaded.Tools(_)) =>
-            panic("package assessment only verifies declarations")
-        Err(loader.Unloaded.NotYet(what)) =>
-            return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
-    }
+    )
     let candidate = assessment.held ?? empty_lock(project, file)
     let active = assessment.active
     let direct = assessment.direct

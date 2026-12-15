@@ -213,11 +213,8 @@ pub fn program_identity(
     Ok(hex(crypto.sha256(text.encode_utf8())))
 }
 
-/// Why a project did not load: a refusal stage 0 makes too, or a case this loader does not check
-/// yet, named so that nothing goes unchecked.
 pub enum Unloaded {
     Refused(LoadError)
-    NotYet(String)
     Tools(List<String>)
 }
 
@@ -359,7 +356,7 @@ pub fn load_project_with_sources(
     uses fs.read
 {
     let graph = try package_graph(root, toolchain, names, sources)
-    project_modules(root, standard, names, sources, graph)
+    Ok(try project_modules(root, standard, names, sources, graph))
 }
 
 fn project_modules(
@@ -368,7 +365,7 @@ fn project_modules(
     names: world.Names,
     sources: Map<String, String>,
     graph: Graph?,
-) -> Result<Loaded, Unloaded>
+) -> Result<Loaded, LoadError>
     uses fs.read
 {
     let level = graph.map(fn(found) { found.package.level })
@@ -385,7 +382,7 @@ fn project_modules(
         )
     }
     if modules.len() == 0 {
-        return Err(Unloaded.Refused(no_sources(root.shown)))
+        return Err(no_sources(root.shown))
     }
     finish_program(modules, graph, standard, names)
 }
@@ -420,7 +417,7 @@ pub fn load_entry(
     } else {
         modules
     }
-    finish_program(modules, graph, standard, names)
+    Ok(try finish_program(modules, graph, standard, names))
 }
 
 fn finish_program(
@@ -428,7 +425,7 @@ fn finish_program(
     graph: Graph?,
     standard: fs.Dir,
     names: world.Names,
-) -> Result<Loaded, Unloaded>
+) -> Result<Loaded, LoadError>
     uses fs.read
 {
     var modules = ordinary
@@ -673,7 +670,7 @@ pub fn assessment(
     names: world.Names,
     package: PackageFile,
     plan: Plan,
-) -> Result<Assessment, Unloaded>
+) -> Result<Assessment, LoadError>
     uses fs.read
 {
     let sources = Map<String, String>()
@@ -736,14 +733,12 @@ fn verified(
     sources: Map<String, String>,
     package: PackageFile,
     held: lock.Lock?,
-) -> Result<(Resolution, Map<String, Int>), Unloaded>
+) -> Result<(Resolution, Map<String, Int>), LoadError>
     uses fs.read
 {
     let resolved = match held {
         None if package.dependencies.len() > 0 =>
-            return Err(
-                Unloaded.Refused(stale("the package has dependencies and no `wzi.lock`")),
-            )
+            return Err(stale("the package has dependencies and no `wzi.lock`"))
         Some(found) => try locked(root, package, found, toolchain, names)
         None => Resolution(members: [], roots: [], edges: [])
     }
@@ -755,7 +750,7 @@ fn check_scope(
     sources: Map<String, String>,
     package: PackageFile,
     resolved: Resolution,
-) -> Result<Map<String, Int>, Unloaded>
+) -> Result<Map<String, Int>, LoadError>
     uses fs.read
 {
     try check_shadows(package.name, package, try root_stems(root.folder, sources))
@@ -814,7 +809,7 @@ fn proposed(
     pins: List<Pin>,
     toolchain: Toolchain,
     names: world.Names,
-) -> Result<(lock.Lock, Resolution), Unloaded>
+) -> Result<(lock.Lock, Resolution), LoadError>
     uses fs.read
 {
     var entries = List<(lock.Row, Member)>()
@@ -857,12 +852,12 @@ fn locked(
     held: lock.Lock,
     toolchain: Toolchain,
     names: world.Names,
-) -> Result<Resolution, Unloaded>
+) -> Result<Resolution, LoadError>
     uses fs.read
 {
     if held.root != package.name {
         let why = "it locks `{held.root}` and the package is `{package.name}`"
-        return Err(Unloaded.Refused(stale(why)))
+        return Err(stale(why))
     }
     var members = List<Member>()
     for row in held.packages {
@@ -886,7 +881,7 @@ fn check_graph(
     package: PackageFile,
     members: List<Member>,
     rows: List<lock.Row>,
-) -> Result<Resolution, Unloaded> {
+) -> Result<Resolution, LoadError> {
     let (roots, edges) = try verify(package, members)
     for at in 0..members.len() {
         var recorded = List<String>()
@@ -898,7 +893,7 @@ fn check_graph(
         if row.dependencies != recorded.sorted() {
             let why =
                 "the imports it records for {row.name} {manifest.shown(row.version)} are not the package's own"
-            return Err(Unloaded.Refused(stale(why)))
+            return Err(stale(why))
         }
     }
     for member in members {
@@ -983,29 +978,27 @@ fn locked_member(
     row: Pin,
     toolchain: Toolchain,
     names: world.Names,
-) -> Result<Member, Unloaded>
+) -> Result<Member, LoadError>
     uses fs.read
 {
     let (relative, source, registry, folder, directory) = match row.source {
         lock.Source.Path(path) => {
             if path_of(package, row.name) != Some(path) {
                 let why = "the path dependency `{row.name}` changed since it was locked"
-                return Err(Unloaded.Refused(stale(why)))
+                return Err(stale(why))
             }
             let opened = root.paths[path] ?? Err(cannot_read(path, "permission denied"))
             (path, "path:{path}", "", try opened, ".")
         }
         lock.Source.Registry(name) => {
             if name == "" {
-                return Err(Unloaded.Refused(stale("a registry source has no name")))
+                return Err(stale("a registry source has no name"))
             }
             let cache = ".wzi/cache/{row.tree}"
             if !(try exists(root.folder, cache)) {
                 let why =
                     "the artifact is not cached: run without `--offline` once, with its registry reachable"
-                return Err(
-                    Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)),
-                )
+                return Err(manifest.refusal("not-cached", cache, None, why))
             }
             (cache, "registry:{name}", name, root.folder, cache)
         }
@@ -1017,17 +1010,13 @@ fn locked_member(
         if !matches {
             let why =
                 "the cached files do not hash to {row.tree}: delete `.wzi/cache` and fetch again"
-            return Err(
-                Unloaded.Refused(
-                    manifest.refusal("artifact-mismatch", relative, None, why),
-                ),
-            )
+            return Err(manifest.refusal("artifact-mismatch", relative, None, why))
         }
         if manifest.pinned_key(package, name)
             != row.provenance.map(fn(record) { record.registry }) {
             let why =
                 "the registry key `[registries]` pins for `{name}` is not the one {row.name} {manifest.shown(row.version)} was locked under"
-            return Err(Unloaded.Refused(stale(why)))
+            return Err(stale(why))
         }
         if let Some(record) = row.provenance {
             if !manifest.verifies(
@@ -1037,11 +1026,7 @@ fn locked_member(
             ) {
                 let why =
                     "the signature the lock records for {row.name} {manifest.shown(row.version)} does not verify for its tree"
-                return Err(
-                    Unloaded.Refused(
-                        manifest.refusal("signature-invalid", "wzi.lock", None, why),
-                    ),
-                )
+                return Err(manifest.refusal("signature-invalid", "wzi.lock", None, why))
             }
         }
     }
@@ -1051,18 +1036,16 @@ fn locked_member(
             let why =
                 "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {row.name} {manifest.shown(row.version)}"
             return Err(
-                Unloaded.Refused(
-                    manifest.refusal(
-                        "package-identity-mismatch",
-                        "{relative}/wzi.toml",
-                        None,
-                        why,
-                    ),
+                manifest.refusal(
+                    "package-identity-mismatch",
+                    "{relative}/wzi.toml",
+                    None,
+                    why,
                 ),
             )
         }
         let why = "the path dependency `{row.name}` changed since it was locked"
-        return Err(Unloaded.Refused(stale(why)))
+        return Err(stale(why))
     }
     var modules = List<Module>()
     var outlines = List<Outlined>()
@@ -1218,25 +1201,25 @@ fn dependencies(
     file: PackageFile,
     index: BuildList,
     members: List<Member>,
-) -> Result<List<Int>, Unloaded> {
+) -> Result<List<Int>, LoadError> {
     var edges = List<Int>()
     for dependency in file.dependencies {
         let name = dependency.key
         match dependency.requirement {
             manifest.Requirement.Path(_) => {
                 let why = "the path dependency `{name}` is not locked"
-                edges.push(index.paths[name] ?? return Err(Unloaded.Refused(stale(why))))
+                edges.push(index.paths[name] ?? return Err(stale(why)))
             }
             manifest.Requirement.Registry(needed, registry, _) => {
                 let why = "{name} {manifest.shown(needed)} is required but not locked"
                 let at =
                     index.releases[(registry, name, needed.major)]
-                        ?? return Err(Unloaded.Refused(stale(why)))
+                        ?? return Err(stale(why))
                 let held = members[at].version
                 if held < needed {
                     let reason =
                         "{name} {manifest.shown(needed)} is required but {manifest.shown(held)} is locked"
-                    return Err(Unloaded.Refused(stale(reason)))
+                    return Err(stale(reason))
                 }
                 edges.push(at)
             }
@@ -1341,7 +1324,7 @@ fn check_cycles(edges: List<List<Int>>, members: List<Member>) -> Result<(), Loa
 fn verify(
     package: PackageFile,
     members: List<Member>,
-) -> Result<(List<Int>, List<List<Int>>), Unloaded> {
+) -> Result<(List<Int>, List<List<Int>>), LoadError> {
     let index = index_members(members)
     let roots = try dependencies(package, index, members)
     var pending = roots
@@ -1360,7 +1343,7 @@ fn verify(
             let member = members[at]
             let why =
                 "it pins {member.name} {manifest.shown(member.version)} which nothing requires"
-            return Err(Unloaded.Refused(stale(why)))
+            return Err(stale(why))
         }
     }
     try check_members(package, members)
@@ -1515,13 +1498,13 @@ fn plugin_of(
     Ok(index)
 }
 
-fn check_declared_steps(package: PackageFile, held: lock.Lock?) -> Result<(), Unloaded> {
+fn check_declared_steps(package: PackageFile, held: lock.Lock?) -> Result<(), LoadError> {
     let trusted = held.map(fn(found) { found.trust }) ?? []
     for row in trusted {
         if !package.steps.any(fn(declared) { declared.name == row.step }) {
             let why =
                 "`[[trust]]` holds the step `{row.step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
-            return Err(Unloaded.Refused(stale(why)))
+            return Err(stale(why))
         }
     }
     Ok(())
@@ -1542,7 +1525,7 @@ pub fn build_steps(
     names: world.Names,
     package: PackageFile,
     held: lock.Lock?,
-) -> Result<List<Build>, Unloaded>
+) -> Result<List<Build>, LoadError>
     uses fs.read
 {
     let (resolved, imports) = try verified(

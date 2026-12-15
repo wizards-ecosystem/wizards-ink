@@ -63,7 +63,6 @@ pub struct Snapshot {
 pub enum OpenError {
     Load(manifest.LoadError)
     Refused(String, String)
-    Pending(String)
     Tools(List<String>)
 }
 
@@ -91,7 +90,6 @@ pub fn error_detail(error: OpenError) -> (String, String) {
     match error {
         Load(found) => (found.code, found.message)
         Refused(code, message) => (code, message)
-        Pending(what) => ("not-yet", "not-yet {what}")
         Tools(_) => ("missing-trust", "this load cannot verify build tool digests")
     }
 }
@@ -297,7 +295,6 @@ fn unloaded(
     match result {
         Ok(loaded) => Ok(loaded)
         Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
-        Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
         Err(loader.Unloaded.Tools(names)) => Err(OpenError.Tools(names))
     }
 }

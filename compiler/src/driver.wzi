@@ -178,17 +178,6 @@ pub fn read_project(
                 ),
             )
         }
-        Err(loader.Unloaded.NotYet(what)) => {
-            return Ok(
-                Err(
-                    ProjectFailure(
-                        code: "not-yet",
-                        message: "not-yet {what}",
-                        path: None,
-                    ),
-                ),
-            )
-        }
     }
     var program = loaded.program
     var modules = loaded.modules
