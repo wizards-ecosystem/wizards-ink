@@ -127,8 +127,7 @@ impl Session {
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
 
-    /// Opens the standard package itself, whose bodies a check of any other program reports nothing
-    /// inside.
+    /// Opens the entire standard package, including bodies no application reaches.
     pub fn open_standard_with_request(request: &CompilerRequest) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_role_with_request(request, project::PRELUDE)?;

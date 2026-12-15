@@ -131,19 +131,18 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = Launch::unflagged(&checked, &units)
             .unwrap()
-            .with_components(sources);
+            .with_components(sources.clone());
         let mut printed = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
         let outcome = if native {
             let mono = vm::compile_mono(&checked, &units).unwrap();
             let record = wizexec::authority::record::LaunchRecord {
-                launch,
+                launch: Launch::unflagged_for(&mono).with_components(sources.clone()),
                 profile: ExecutionProfile::default(),
             };
-            wizgen::load(&mono, &record)
-                .unwrap()
-                .run::<wizbin_component::Runtime>(&mut driver)
+            let loaded = wizgen::load(&mono, &record).unwrap();
+            wizbin::run_loaded::<wizbin_component::Runtime>(&loaded, &mut driver)
         } else {
             vm::run_main_with_profile(
                 &checked,
@@ -205,22 +204,20 @@ fn build_standalone(source: String, files: &Artifacts) -> String {
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&checked, &units)
-        .unwrap()
-        .with_components(Sources {
-            root: files.root.clone(),
-            components: vec![LockedComponent {
-                package: String::new(),
-                major: 0,
-                artifact: "formatter.wasm".into(),
-                sha256: files.digests["formatter.wasm"],
-                path: "formatter.wasm".into(),
-            }],
-            libraries: Vec::new(),
-        });
+    let sources = Sources {
+        root: files.root.clone(),
+        components: vec![LockedComponent {
+            package: String::new(),
+            major: 0,
+            artifact: "formatter.wasm".into(),
+            sha256: files.digests["formatter.wasm"],
+            path: "formatter.wasm".into(),
+        }],
+        libraries: Vec::new(),
+    };
     let mono = vm::compile_mono(&checked, &units).expect("the source compiles");
     let record = LaunchRecord {
-        launch,
+        launch: Launch::unflagged_for(&mono).with_components(sources),
         profile: ExecutionProfile::default(),
     };
     let target = wizgen::Target::host().expect("a supported standalone host");

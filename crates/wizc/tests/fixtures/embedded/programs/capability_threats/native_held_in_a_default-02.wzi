@@ -1,4 +1,4 @@
-enum TouchError {
+pub enum TouchError {
     Other(Int)
 }
 

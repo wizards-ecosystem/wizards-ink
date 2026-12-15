@@ -1,14 +1,14 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use wizc::api::Session;
+use wizc::api::{RetireWithRequest, Session};
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::interp::ModuleUnit;
-use wizc::project::ModuleData;
+use wizc::project::{self, FormatSource, ModuleData};
 
 use super::{
-    Format, compiler, console, exit_code, fail, fail_request, open_session,
+    Failure, Format, compiler, console, exit_code, fail, fail_request, open_session,
     open_session_with_request,
 };
 
@@ -45,19 +45,79 @@ pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Target<'input> {
+    Standard,
+    Project {
+        file: Option<&'input Path>,
+        offline: bool,
+    },
+}
+
+fn open_standard(request: &CompilerRequest) -> Result<Session, Failure> {
+    let session = Session::open_standard_with_request(request)?;
+    let invalid = |message| Failure::Message {
+        code: "invalid-toolchain",
+        message,
+    };
+    let library = super::toolchain_root().map_err(invalid)?.join("lib/wizzy");
+    if !library
+        .try_exists()
+        .map_err(|error| invalid(error.to_string()))?
+    {
+        return Ok(session);
+    }
+    let standard = library.join("std");
+    let files =
+        project::discover_format_sources_with_request(request, std::slice::from_ref(&standard))?;
+    let files = FormatSource::transfer_collection_with_request(request, files)?;
+    if files.len() != session.modules.len() {
+        return Err(invalid(
+            "the installed standard library has a different set of sources".into(),
+        ));
+    }
+    for module in &session.modules {
+        let name = module.name.strip_prefix("std.").unwrap_or("prelude");
+        let expected = standard.join(format!("{name}.wzi"));
+        let Some(file) = files.iter().find_map(|source| {
+            source
+                .file
+                .as_ref()
+                .ok()
+                .filter(|file| file.target == expected)
+        }) else {
+            return Err(invalid(format!("cannot read {}", expected.display())));
+        };
+        if !request.text_eq(&file.text, &module.source)? {
+            return Err(invalid(format!(
+                "{} differs from the compiler's source",
+                expected.display()
+            )));
+        }
+    }
+    for source in files {
+        let (display, file) = source.into_parts_with_request(request)?;
+        let (path, text) = file?.into_parts_with_request(request)?;
+        display.retire_with_request(request)?;
+        path.retire_with_request(request)?;
+        text.retire_with_request(request)?;
+    }
+    Ok(session)
+}
+
 pub(super) fn check(
     profile: CompilerProfile,
-    file: Option<&Path>,
-    standard: bool,
+    target: Target<'_>,
     format: Format,
     deny_warnings: bool,
-    offline: bool,
 ) -> ExitCode {
     let request = CompilerRequest::new(profile);
-    let opened = if standard {
-        Session::open_standard_with_request(&request)
-    } else {
-        open_session_with_request(&request, file, offline)
+    let (name, opened) = match target {
+        Target::Standard => (Path::new("std"), open_standard(&request)),
+        Target::Project { file, offline } => (
+            file.unwrap_or(Path::new(".")),
+            open_session_with_request(&request, file, offline).map_err(Failure::from),
+        ),
     };
     let session = match opened {
         Ok(session) => session,
@@ -87,15 +147,9 @@ pub(super) fn check(
             Format::Human => {
                 render_diagnostics_into_with_request(&request, &session, &found, output.stdout())?;
                 if clean {
-                    output.stdout().push_format(format_args!(
-                        "{}: ok\n",
-                        if standard {
-                            Path::new("std")
-                        } else {
-                            file.unwrap_or(Path::new("."))
-                        }
-                        .display()
-                    ))?;
+                    output
+                        .stdout()
+                        .push_format(format_args!("{}: ok\n", name.display()))?;
                 }
             }
         }

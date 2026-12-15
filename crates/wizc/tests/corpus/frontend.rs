@@ -827,7 +827,7 @@ fn a_foreign_callback_must_finish_without_parking() {
     let source = r#"
 import std.time
 
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 

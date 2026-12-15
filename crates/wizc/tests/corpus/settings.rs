@@ -21,6 +21,14 @@ fn settings_agree(case: &Case) -> Vec<String> {
         Ok(program) => program,
         Err(error) => return vec![format!("mono image does not compile: {error}")],
     };
+    let mono_unpropagated = match vm::compile_mono_unpropagated(&built.checked, &units) {
+        Ok(program) => program,
+        Err(error) => {
+            return vec![format!(
+                "mono image does not compile without propagation: {error}"
+            )];
+        }
+    };
     drop(units);
     unpooled.without_frame_reuse();
     let vm = observe(&built, case, Engine::Vm);
@@ -41,10 +49,12 @@ fn settings_agree(case: &Case) -> Vec<String> {
     })
     .collect();
     let unoptimized = observe_loaded(&built, case, &mono, false);
+    let unpropagated = observe_loaded(&built, case, &mono_unpropagated, true);
     mono.without_frame_reuse();
     let unpooled = observe_loaded(&built, case, &mono, true);
     for (setting, run) in [
         ("unoptimized native code", unoptimized),
+        ("native code without scalar propagation", unpropagated),
         ("native code without frame reuse", unpooled),
     ] {
         match run {

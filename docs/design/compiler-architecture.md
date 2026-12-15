@@ -1316,7 +1316,10 @@ The compiler image must also match the retained `B.wzm`.
 The [Wizzy compiler](../../compiler) finds its toolchain tree beside its own executable,
 `<exe dir>/../lib/wizzy`: the standard sources in `std/`, the agent skill in `skill/`, and
 `toolchain.toml` stating `release`, `target`, `current`, an optional `previous` and the
-supported `levels`. `scripts/toolchain.py` writes the tree. A leading `--toolchain DIR`
+supported `levels`. `scripts/toolchain.py` writes the tree. Before publishing it, the
+installed stage 0 runs `check --std --deny-warnings`, checks every standard body and
+requires the installed Wizzy sources to match its embedded package byte for byte.
+A leading `--toolchain DIR`
 names another tree, as the corpus harness does on the VM. The stage dumps the harness
 compares are a test interface under `internal`: `syntax`, `lex`, `fmt`, `check`,
 `outline`, `signatures`, `bodies`, `wirm-sample` and `image <path>` read one source on

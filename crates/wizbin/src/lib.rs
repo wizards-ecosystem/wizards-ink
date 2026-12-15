@@ -145,8 +145,15 @@ fn launched<E: Extension>(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDrive
     }
 }
 
-/// `main` of `program` run as its compiled code `native` under `record`: what an executable does after it loads.
-pub fn run_program<E: Extension>(
+pub fn run_loaded<E: Extension>(
+    loaded: &wizexec::native::Loaded<'_>,
+    driver: &mut dyn RuntimeDriver,
+) -> RunOutcome {
+    let (program, native, record) = loaded.run_inputs();
+    run_program::<E>(program, native, record, driver)
+}
+
+fn run_program<E: Extension>(
     program: &Program,
     native: &CompiledProgram,
     record: &LaunchRecord,

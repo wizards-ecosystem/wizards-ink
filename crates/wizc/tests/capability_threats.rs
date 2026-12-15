@@ -287,7 +287,7 @@ fn a_close_hung_on_the_root_is_refused_and_would_be_required() {
 #[test]
 fn a_resource_no_entry_can_make_charges_nothing() {
     let (modules, checked) = clean(concat!(
-        "enum ClockError {\n    Other(Int)\n}\n\n",
+        "pub enum ClockError {\n    Other(Int)\n}\n\n",
         "pub fn from_code(code: Int64) -> ClockError {\n    Other(code)\n}\n\n",
         "binding clock from \"libclock\" {\n    abi c\n    trust opaque-native\n    affinity any\n",
         "    twin none\n    error ClockError\n    resource Timer cleanup \"clock_timer_free\"\n\n",

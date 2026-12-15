@@ -77,12 +77,12 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         runs.push(finished("VM", &bytecode, outcome));
         let mono = vm::compile_mono(&checked, &units).expect("a mono image");
         let record = LaunchRecord {
-            launch,
+            launch: Launch::unflagged_for(&mono),
             profile: ExecutionProfile::default(),
         };
         let loaded = wizgen::load(&mono, &record).expect("the executable's lowering");
         let mut machine = SimulationDriver::new(seed);
-        let outcome = loaded.run::<wizbin::Core>(&mut machine);
+        let outcome = wizbin::run_loaded::<wizbin::Core>(&loaded, &mut machine);
         runs.push(finished("native", &machine, outcome));
         runs
     })
