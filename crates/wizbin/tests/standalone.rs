@@ -86,8 +86,7 @@ fn both(path: &str, source: String) -> (Ran, Ran) {
     let native = wizgen::load(&mono, &record).expect("the mono image lowers");
     let executable = reported(|stdout, stderr| {
         let mut driver = ProductionDriver::new(args, SEED, stdout, stderr);
-        let (program, code, record) = native.run_inputs();
-        let outcome = wizbin::run_program::<wizbin::Core>(program, code, record, &mut driver);
+        let outcome = wizbin::run_loaded::<wizbin::Core>(&native, &mut driver);
         (outcome.code, outcome.entry_error, outcome.failure)
     });
     (vm, executable)

@@ -26,6 +26,7 @@ use std::rc::Rc;
 use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
+use crate::authority::record::LaunchRecord;
 use crate::execution::{CallDepth, ResourceLimit};
 use crate::interp::builtins::Host;
 use crate::interp::value::Value as GuestValue;
@@ -600,6 +601,38 @@ pub struct CompiledParts {
     pub machine_stride: usize,
     /// The guard, the helper headroom and the largest direct frame emitted.
     pub stack_reserve: usize,
+}
+
+#[derive(Debug)]
+pub struct Loaded<'program> {
+    program: &'program Program,
+    record: &'program LaunchRecord,
+    native: CompiledProgram,
+}
+
+impl<'program> Loaded<'program> {
+    /// # Safety
+    ///
+    /// The entries, parts and code must meet [`CompiledProgram::new`]'s contract for `program`.
+    pub unsafe fn new(
+        program: &'program Program,
+        record: &'program LaunchRecord,
+        parts: CompiledParts,
+        entries: Vec<NativeFn>,
+        code: Box<dyn Any>,
+    ) -> Result<Self, String> {
+        // SAFETY: The caller supplies the code for this program. They stay together for every run.
+        let native = unsafe { CompiledProgram::new(program, parts, entries, code) }?;
+        Ok(Self {
+            program,
+            record,
+            native,
+        })
+    }
+
+    pub fn run_inputs(&self) -> (&Program, &CompiledProgram, &LaunchRecord) {
+        (self.program, &self.native, self.record)
+    }
 }
 
 pub struct CompiledProgram {

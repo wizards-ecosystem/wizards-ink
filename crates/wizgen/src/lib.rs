@@ -13,6 +13,7 @@ mod sign;
 
 pub use link::{Target, Toolchain, link};
 pub use object::{NativeObject, object};
+pub use wizexec::native::Loaded;
 
 use std::collections::HashMap;
 use std::mem;
@@ -25,16 +26,16 @@ use cranelift::prelude::{AbiParam, Configurable, settings};
 use wizexec::authority::record::LaunchRecord;
 use wizexec::native::tasks::ScalarClosurePlan;
 use wizexec::native::{
-    BORROWED_TAGS, CLEARED_TAGS, CompiledParts, CompiledProgram, EXIT_COUNT, EXIT_DST, EXIT_FUEL,
-    EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, EXIT_TRAP_BODY,
-    HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS, NativeFn, NativeTrapKind, NativeValue,
-    OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED, SLOT_FLOAT,
-    SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
-    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP, STATUS_FINISHED, STATUS_HANDOFF,
-    STATUS_INVALID_PC, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
-    SlotTag, TRAP_RAISED, aggregates, continuation, helpers, hosted, state, tasks,
+    BORROWED_TAGS, CLEARED_TAGS, CompiledParts, EXIT_COUNT, EXIT_DST, EXIT_FUEL, EXIT_PC,
+    EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, EXIT_TRAP_BODY, HELPER_DELIVERY,
+    HELPER_RAISED, HELPER_SUCCESS, NativeFn, NativeTrapKind, NativeValue, OWNED_TAGS,
+    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED, SLOT_FLOAT, SLOT_INT,
+    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
+    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
+    STATUS_CLEANUP, STATUS_FINISHED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SYNTHETIC,
+    STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates,
+    continuation, helpers, hosted, state, tasks,
 };
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, ScalarType};
@@ -83,20 +84,6 @@ impl DerefMut for JitCode {
     }
 }
 
-/// A program's executable lowering placed in this process, which the executable's runtime runs.
-#[derive(Debug)]
-pub struct Loaded<'program> {
-    program: &'program Program,
-    record: &'program LaunchRecord,
-    native: CompiledProgram,
-}
-
-impl Loaded<'_> {
-    pub fn run_inputs(&self) -> (&Program, &CompiledProgram, &LaunchRecord) {
-        (self.program, &self.native, self.record)
-    }
-}
-
 /// The lowering `object` emits for an executable, in Cranelift's JIT instead of an object.
 pub fn load<'program>(
     program: &'program Program,
@@ -137,13 +124,7 @@ fn load_at<'program>(
         .collect();
     // SAFETY: Every entry was just taken from this module's finalized code, emitted from
     // `program` with these parts; the module moves into the program, and only its drop frees it.
-    let native =
-        unsafe { CompiledProgram::new(program, lowered.parts, entries, Box::new(module)) }?;
-    Ok(Loaded {
-        program,
-        record,
-        native,
-    })
+    unsafe { Loaded::new(program, record, lowered.parts, entries, Box::new(module)) }
 }
 
 /// The facts of a lowering and the function emitted for each body.

@@ -15,8 +15,8 @@ use crate::{
 use wizir::code::{Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place};
 
 use super::blocks::{
-    direct_scalar_kind_at, emit_block_field_load, emit_block_retain, emit_field_path_helper,
-    emit_is_block, emit_release_held, field_path_args,
+    emit_block_field_load, emit_block_retain, emit_field_path_helper, emit_is_block,
+    emit_release_held, field_path_args,
 };
 use super::collections::{
     emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
@@ -68,7 +68,7 @@ pub(super) fn emit_place_op(
     }
     match op {
         Op::Load(dst, local_operand!(src, OperandMode::Borrow)) => {
-            emit_borrow_load(builder, context, pc, dst, src);
+            emit_borrow_reg(builder, context, pc, dst, src);
         }
         Op::CheckPlace(Root::Local(_), path) if path_is_empty(program, path) => {}
         Op::CheckPlace(Root::Local(root), path) if field_path(program, path).is_some() => {
@@ -185,22 +185,9 @@ fn copy_reg(
 
     // The destination's old block is given back only after the source is read and retained,
     // as the VM reads the operand first: the source may borrow that block.
-    let releases_dst = dst != src && direct_scalar_kind_at(context, pc, dst).is_none();
-    let kind = direct_scalar_kind_at(context, pc, src);
-    if kind.is_none() && !take {
+    let releases_dst = dst != src && context.owners[pc][dst as usize];
+    if !take {
         emit_cloning_copy(builder, context, pc, dst, src, releases_dst);
-        return;
-    }
-    if kind.is_some() {
-        let value = regs.value(builder, src);
-        let tag = regs.raw_tag(builder, src);
-        if take {
-            regs.clear(builder, src);
-        }
-        if releases_dst {
-            emit_release_held(builder, context, pc, dst);
-        }
-        regs.set(builder, dst, value, tag);
         return;
     }
     let tag = regs.tag(builder, src);
@@ -230,20 +217,6 @@ fn copy_reg(
         emit_release_held(builder, context, pc, dst);
     }
     regs.set(builder, dst, value, tag);
-}
-
-fn emit_borrow_load(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-) {
-    if context.kinds[src as usize].is_some() {
-        copy_reg(builder, context, pc, dst, src, false);
-    } else {
-        emit_borrow_reg(builder, context, pc, dst, src);
-    }
 }
 
 fn emit_read_path(

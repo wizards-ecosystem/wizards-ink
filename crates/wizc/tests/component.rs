@@ -142,8 +142,7 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
                 profile: ExecutionProfile::default(),
             };
             let loaded = wizgen::load(&mono, &record).unwrap();
-            let (program, code, record) = loaded.run_inputs();
-            wizbin::run_program::<wizbin_component::Runtime>(program, code, record, &mut driver)
+            wizbin::run_loaded::<wizbin_component::Runtime>(&loaded, &mut driver)
         } else {
             vm::run_main_with_profile(
                 &checked,

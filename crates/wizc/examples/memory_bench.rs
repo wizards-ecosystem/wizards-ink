@@ -104,8 +104,7 @@ fn run(native: &wizgen::Loaded<'_>) -> Result<String, String> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
-    let (program, code, record) = native.run_inputs();
-    let outcome = wizbin::run_program::<wizbin::Core>(program, code, record, &mut driver);
+    let outcome = wizbin::run_loaded::<wizbin::Core>(native, &mut driver);
     drop(driver);
     if let Some(failure) = outcome.failure.or(outcome.entry_error) {
         return Err(format!("benchmark program failed: {failure}"));
