@@ -30,7 +30,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.read_number(dst, start, number, endian)?;
             }
             (_, [receiver]) if receiver.param == 0 => {
-                self.update_sequence(dst, kind, start, receiver)?
+                self.update_sequence(dst, kind, start, receiver)?;
             }
             (B::ListConcat | B::BytesConcat, []) if count == 2 => {
                 let left = self.borrowed(start)?;
