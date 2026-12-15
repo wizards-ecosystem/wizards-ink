@@ -1,6 +1,5 @@
 import std.io
 import std.json
-import diagnostics
 import package_report
 import tool_args
 import tool_cli
@@ -10,39 +9,25 @@ import tool_package
 pub fn run(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
-    let parsed = tool_args.parse(accepted, words) ?? return
+    let parsed =
+        tool_args.parse_many(
+            accepted,
+            words,
+            ["--acknowledge": tool_args.Multiplicity.Group(3)],
+        )
+            ?? return
     let machine = parsed.flags.contains("--json")
-    if let Some(package) = parsed.values["--acknowledge"] {
-        let values = parsed.positionals
-        let adjacent = match words.index_of("--acknowledge") {
-            Some(at) =>
-                words.get(at + 2) == values.get(0) && words.get(at + 3) == values.get(1)
-            None => false
-        }
-        if values.len() != 2 || !adjacent {
-            tool_args.refuse(
-                accepted,
-                "3 values required for '{acknowledge_option}'\n",
-                accepted.usage,
-            )
-        }
-        match tool_package.acknowledge(caps, named, package, values[0], values[1]) {
-            Ok(recorded) =>
-                show_acknowledgment(machine, package, values[0], values[1], recorded)
+    if let Some(values) = parsed.groups["--acknowledge"] {
+        let (package, fact, digest) = (values[0], values[1], values[2])
+        match tool_package.acknowledge(caps, named, package, fact, digest) {
+            Ok(recorded) => show_acknowledgment(machine, package, fact, digest, recorded)
             Err(error) => tool_package.refuse(error)
         }
         return
     }
-    if let Some(word) = parsed.positionals.get(0) {
-        tool_args.refuse(
-            accepted,
-            "unexpected argument '{diagnostics.visible(word)}' found\n",
-            accepted.usage,
-        )
-    }
     if parsed.flags.contains("--trust") {
         tool_cli.fail(
-            false,
+            machine,
             "not-yet",
             "audit --trust requires running the build steps and recording their outputs, which this compiler does not yet support",
         )
@@ -112,7 +97,7 @@ let accepted =
             ),
         ],
         required: [],
-        optional: Some(2),
+        optional: Some(0),
         usage: "[OPTIONS]",
         conflicts: [("--acknowledge", "--trust")],
     )

@@ -25,23 +25,28 @@ pub struct Choice {
     values: List<String>
 }
 
+pub enum Multiplicity {
+    Repeat
+    Group(Int)
+}
+
 pub struct Parsed {
     flags: Set<String>
     values: Map<String, String>
-    repeated: Map<String, List<String>>
+    groups: Map<String, List<String>>
     positionals: List<String>
 }
 
 /// The words read against `accepted`, or None once help is printed. A command line it does
 /// not take is refused in stage 0's words, and the process exits with status 2.
 pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
-    parse_repeated(accepted, words, [])
+    parse_many(accepted, words, Map<String, Multiplicity>())
 }
 
-pub fn parse_repeated(
+pub fn parse_many(
     accepted: Spec,
     words: List<String>,
-    repeatable: List<String>,
+    multiple: Map<String, Multiplicity>,
 ) -> Parsed?
     uses io, proc
 {
@@ -91,7 +96,8 @@ pub fn parse_repeated(
             .options
             .filter(fn(choice) { choice.name == name })
             .get(0) {
-            if values.contains_key(name) && !repeatable.contains(name) {
+            let mode = multiple[name]
+            if given.contains(name) && mode != Some(Repeat) {
                 repeated(accepted, choice.shown)
             }
             let value = match attached {
@@ -113,11 +119,31 @@ pub fn parse_repeated(
                 let shown = diagnostics.visible(value)
                 invalid(choice, "invalid value '{shown}' for '{choice.shown}'")
             }
-            values[name] = value
-            if repeatable.contains(name) {
-                var all = many[name] ?? []
-                all.push(value)
-                many[name] = all
+            match mode {
+                None => {
+                    values[name] = value
+                }
+                Some(Repeat) => {
+                    var all = many[name] ?? []
+                    all.push(value)
+                    many[name] = all
+                }
+                Some(Group(count)) => {
+                    var group = [value]
+                    while group.len() < count {
+                        if at >= words.len()
+                            || (words[at] != "-" && words[at].starts_with("-")) {
+                            refuse(
+                                accepted,
+                                "{count} values required for '{choice.shown}'\n",
+                                accepted.usage,
+                            )
+                        }
+                        group.push(words[at])
+                        at += 1
+                    }
+                    many[name] = group
+                }
             }
             given.push(name)
         } else if accepted.flags.contains(name) {
@@ -179,7 +205,7 @@ pub fn parse_repeated(
             accepted.required.join(" "),
         )
     }
-    Some(Parsed(flags: flags, values: values, repeated: many, positionals: positionals))
+    Some(Parsed(flags: flags, values: values, groups: many, positionals: positionals))
 }
 
 /// Whether `given` holds the argument `name` names: a flag or option by its name, the

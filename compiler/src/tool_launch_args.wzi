@@ -44,7 +44,12 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
     }
     let normalized = if command == "build" { output_aliases(source) } else { source }
     let parsed =
-        tool_args.parse_repeated(accepted, normalized, ["--allow"]) ?? return None
+        tool_args.parse_many(
+            accepted,
+            normalized,
+            ["--allow": tool_args.Multiplicity.Repeat],
+        )
+            ?? return None
     if command == "build" && parsed.values["--output"].is_none() {
         tool_args.refuse(
             accepted,
@@ -105,7 +110,7 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
             host.push("{name}={value}")
         }
     }
-    for grant in parsed.repeated["--allow"] ?? [] {
+    for grant in parsed.groups["--allow"] ?? [] {
         host.push("--allow={grant}")
     }
     for name in ["--deny-all", "--nocapture", "--json", "--coverage", "--fault-matrix"] {
