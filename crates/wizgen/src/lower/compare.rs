@@ -109,7 +109,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     self.write(dst, &[present])
                 } else {
                     self.option_if(dst, present, |emit, option| {
-                        let (some, payload) = emit.some_storage(option)?;
+                        let (some, payload) = emit.some_storage(option);
                         emit.b
                             .ins()
                             .store(MemFlagsData::trusted(), index, payload, 0);
