@@ -21,7 +21,7 @@ unsafe fn field_layout(context: *mut Context, layout: LayoutId, tag: u32) -> Lay
 }
 
 /// # Safety
-/// The task is active and `layout` is Result<Option<String>, Utf8Error>.
+/// The task is active and `layout` is `Result<Option<String>, Utf8Error>`.
 pub(super) unsafe fn line(
     context: *mut Context,
     layout: LayoutId,

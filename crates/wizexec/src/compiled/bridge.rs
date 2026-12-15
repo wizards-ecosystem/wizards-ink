@@ -52,7 +52,7 @@ pub unsafe extern "C" fn wizzy_host_call(
     context: *mut Context,
     operation: Operation,
     arguments: *const Arguments,
-    result: *mut u8,
+    result: *mut u64,
     site: SiteId,
 ) -> Status {
     // SAFETY: The caller lends the argument storage until its task resumes and this returns.
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn wizzy_host_call(
         let header = match value {
             Answer::Unit => return abi::RETURNED,
             Answer::Bits(bits) => {
-                result.cast::<u64>().write(bits);
+                result.write(bits);
                 return abi::RETURNED;
             }
             Answer::Args(values) => ambient::strings(context, args.layout, &values).cast(),

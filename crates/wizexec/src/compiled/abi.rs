@@ -271,7 +271,7 @@ pub type HostCall = unsafe extern "C" fn(
     *mut Context,
     super::bridge::Operation,
     *const super::bridge::Arguments,
-    *mut u8,
+    *mut u64,
     SiteId,
 ) -> Status;
 
