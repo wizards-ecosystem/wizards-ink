@@ -7,6 +7,7 @@ import loader
 import lower
 import lower_world
 import lower_world.Unlowered
+import portable_domains
 import traits
 import typed
 import wirm
@@ -28,6 +29,7 @@ pub fn encode(
     table: wirm.Instructions,
     root: String?,
     every: Bool,
+    portable: Bool,
 ) -> Result<Bytes, Unlowered> {
     let program = analysis.program
     var bodies = List<typed.Body>()
@@ -45,5 +47,15 @@ pub fn encode(
         bodies,
     )
     frames.settle(&lowered)
+    if portable {
+        if let Some(why) = portable_domains.refusal(
+            lowered,
+            program.world,
+            units,
+            bodies,
+        ) {
+            return Err(NotYet(why))
+        }
+    }
     Ok(image.encode(lowered))
 }

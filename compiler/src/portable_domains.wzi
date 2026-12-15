@@ -1,0 +1,116 @@
+import declare
+import tree.NodeId
+import typed
+import types
+import types.Type
+import types.TypeId
+import view
+import wirm
+import wirm.Callee
+import wirm.Definition
+import world
+
+pub fn refusal(
+    lowered: wirm.Program,
+    found: world.World,
+    units: List<declare.Unit>,
+    checked: List<typed.Body>,
+) -> String? {
+    let entry = lowered.main ?? return None
+    var reached = Set<Int>()
+    var pending = [lowered.functions[entry.function.index].body.index]
+    while let Some(index) = pending.pop() {
+        if reached.contains(index) {
+            continue
+        }
+        reached.add(index)
+        let body = lowered.bodies[index]
+        for pc in 0..body.ops.len() {
+            if body.table.rows[body.ops[pc]].name != "Call" {
+                continue
+            }
+            if let Callee.ToFunction(id) = wirm.callee_at(
+                body.words,
+                body.starts[pc] + 1,
+            ) {
+                pending.push(lowered.functions[id.index].body.index)
+            }
+        }
+    }
+    var functions = Map<Int, typed.Body>()
+    for body in checked {
+        if let typed.Owner.OfFunction(index) = body.owner {
+            functions[index] = body
+        }
+    }
+    for function in lowered.functions {
+        if !reached.contains(function.body.index) {
+            continue
+        }
+        let request = lowered.requests[function.body.index]
+        let index = match request.definition {
+            Definition.FunctionDef(index) => index
+            _ => continue
+        }
+        let typed_body = functions[index] ?? panic("a lowered function has no typed body")
+        if typed_body.module < found.hosts {
+            continue
+        }
+        let syntax = units[typed_body.module - found.hosts].syntax
+        var earliest: (Int, Int, Int, String)? = None
+        for row in 0..typed_body.types.len() {
+            let ty = typed_body.types[row] ?? continue
+            let node = NodeId(index: typed_body.first + row)
+            if !view.is_expression(view.kind(syntax, node)) {
+                continue
+            }
+            let domain = uncarried(found.types, ty) ?? continue
+            let start = view.start(syntax, node)
+            let end = view.end(syntax, node)
+            if let Some((old_start, old_end, old_node, _)) = earliest {
+                if start > old_start || start == old_start && end > old_end
+                    || start == old_start && end == old_end && node.index >= old_node {
+                    continue
+                }
+            }
+            earliest = Some((start, end, node.index, domain))
+        }
+        if let Some((_, _, _, domain)) = earliest {
+            let name = lowered.bodies[function.body.index].name
+            return Some(
+                "body `{name}` computes in {domain}, which portable bytecode v1 does not carry",
+            )
+        }
+    }
+    None
+}
+
+fn uncarried(known: types.Types, root: TypeId) -> String? {
+    var pending = [root]
+    while let Some(ty) = pending.pop() {
+        match known.kind(ty) {
+            Type.Scalar(name) if [
+                "Int8",
+                "Int16",
+                "Int32",
+                "Int128",
+                "Uint8",
+                "Uint16",
+                "Uint32",
+                "Uint64",
+                "Uint128",
+                "Float32",
+                "Float64",
+                "Bytes",
+            ].contains(name) => return Some(name)
+            Type.Tuple(parts) | Type.Container(_, parts) | Type.Nominal(_, parts) =>
+                pending.extend(known.items(parts))
+            Type.Callable(parts, result, _) => {
+                pending.push(result)
+                pending.extend(known.items(parts))
+            }
+            _ => {}
+        }
+    }
+    None
+}

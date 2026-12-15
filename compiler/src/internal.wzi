@@ -789,6 +789,7 @@ fn image_of(
         table,
         root,
         false,
+        false,
     ) {
         Ok(bytes) => Encoded(bytes)
         Err(Broken(why)) => Refused("defect {why}")
