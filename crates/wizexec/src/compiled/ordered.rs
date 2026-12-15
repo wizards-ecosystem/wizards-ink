@@ -9,7 +9,7 @@ use super::{Refused, order, start};
 pub const FAILED: i32 = i32::MIN;
 
 #[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Search {
     First,
     LowerBound,
@@ -128,8 +128,8 @@ impl<'data> Elements<'data> {
                     self.at(a).cast::<MaybeUninit<u8>>(),
                     self.at(b).cast(),
                     self.stride,
-                )
-            };
+                );
+            }
         }
     }
 

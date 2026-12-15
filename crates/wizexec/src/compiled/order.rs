@@ -167,105 +167,102 @@ unsafe fn pair<'data>(
     reverse: bool,
     work: &mut Vec<Step<'data>>,
 ) -> Result<Ordering, Refused> {
-    let order = match repr {
-        Repr::Unit => Ordering::Equal,
-        Repr::Bool | Repr::U8 => unsafe { read::<u8>(left).cmp(&read::<u8>(right)) },
-        Repr::I8 => unsafe { read::<i8>(left).cmp(&read::<i8>(right)) },
-        Repr::I16 => unsafe { read::<i16>(left).cmp(&read::<i16>(right)) },
-        Repr::U16 => unsafe { read::<u16>(left).cmp(&read::<u16>(right)) },
-        Repr::I32 => unsafe { read::<i32>(left).cmp(&read::<i32>(right)) },
-        Repr::U32 => unsafe { read::<u32>(left).cmp(&read::<u32>(right)) },
-        Repr::I64 => unsafe { read::<i64>(left).cmp(&read::<i64>(right)) },
-        Repr::U64 => unsafe { read::<u64>(left).cmp(&read::<u64>(right)) },
-        Repr::I128 => unsafe { (wide(left) as i128).cmp(&(wide(right) as i128)) },
-        Repr::U128 => unsafe { wide(left).cmp(&wide(right)) },
-        Repr::Float => unsafe {
-            read::<f64>(left)
+    // SAFETY: Both slots have the verified representation. Their buffers, blocks and all
+    // referenced fields remain live for the entire comparison. Scalar slots can be unaligned.
+    let order = unsafe {
+        match repr {
+            Repr::Unit => Ordering::Equal,
+            Repr::Bool | Repr::U8 => read::<u8>(left).cmp(&read::<u8>(right)),
+            Repr::I8 => read::<i8>(left).cmp(&read::<i8>(right)),
+            Repr::I16 => read::<i16>(left).cmp(&read::<i16>(right)),
+            Repr::U16 => read::<u16>(left).cmp(&read::<u16>(right)),
+            Repr::I32 => read::<i32>(left).cmp(&read::<i32>(right)),
+            Repr::U32 => read::<u32>(left).cmp(&read::<u32>(right)),
+            Repr::I64 => read::<i64>(left).cmp(&read::<i64>(right)),
+            Repr::U64 => read::<u64>(left).cmp(&read::<u64>(right)),
+            Repr::I128 => (wide(left) as i128).cmp(&(wide(right) as i128)),
+            Repr::U128 => wide(left).cmp(&wide(right)),
+            Repr::Float => read::<f64>(left)
                 .partial_cmp(&read::<f64>(right))
-                .expect("a finite Float survived checking")
-        },
-        Repr::F32 => unsafe {
-            raw(
+                .expect("a finite Float survived checking"),
+            Repr::F32 => raw(
                 FloatKind::F32,
                 u64::from(read::<u32>(left)),
                 u64::from(read::<u32>(right)),
-            )
-        },
-        Repr::F64 => unsafe { raw(FloatKind::F64, read::<u64>(left), read::<u64>(right)) },
-        Repr::Pointer => {
-            // SAFETY: Pointer slots hold live counted object addresses.
-            let (left_object, right_object) =
-                unsafe { (read::<*const Header>(left), read::<*const Header>(right)) };
-            if left_object == right_object {
-                return Ok(Ordering::Equal);
-            }
-            // SAFETY: Both object addresses are live and correctly initialized.
-            let (left_header, right_header) = unsafe { (&*left_object, &*right_object) };
-            let id = left_header.layout;
-            debug_assert_eq!(id, right_header.layout);
-            let tag_order = left_header.tag.cmp(&right_header.tag);
-            if tag_order != Ordering::Equal {
-                return Ok(ordered(tag_order, reverse));
-            }
-            let (kind, _, _) = table.payload(id, left_header.tag);
-            match kind {
-                Kind::Text => {
-                    // SAFETY: Text objects hold initialized UTF-8 bytes after their headers.
-                    let left = unsafe { text_bytes(left_object.cast::<Text>()) };
-                    let right = unsafe { text_bytes(right_object.cast::<Text>()) };
-                    left.cmp(right)
+            ),
+            Repr::F64 => raw(FloatKind::F64, read::<u64>(left), read::<u64>(right)),
+            Repr::Pointer => {
+                let (left_object, right_object) =
+                    (read::<*const Header>(left), read::<*const Header>(right));
+                if left_object == right_object {
+                    return Ok(Ordering::Equal);
                 }
-                Kind::Block | Kind::Desc => {
-                    let slots = table.slots(id, left_header.tag);
-                    if !slots.is_empty() {
-                        pending(
-                            work,
-                            Step::Fields {
-                                slots,
-                                next: 0,
-                                left: left_object.cast(),
-                                right: right_object.cast(),
-                                reverse: reverse ^ (kind == Kind::Desc),
-                            },
-                        )?;
+                let (left_header, right_header) = (&*left_object, &*right_object);
+                let id = left_header.layout;
+                debug_assert_eq!(id, right_header.layout);
+                let tag_order = left_header.tag.cmp(&right_header.tag);
+                if tag_order != Ordering::Equal {
+                    return Ok(ordered(tag_order, reverse));
+                }
+                let (kind, _, _) = table.payload(id, left_header.tag);
+                match kind {
+                    Kind::Text => {
+                        let left = text_bytes(left_object.cast::<Text>());
+                        let right = text_bytes(right_object.cast::<Text>());
+                        left.cmp(right)
                     }
-                    Ordering::Equal
+                    Kind::Block | Kind::Desc => {
+                        let slots = table.slots(id, left_header.tag);
+                        if !slots.is_empty() {
+                            pending(
+                                work,
+                                Step::Fields {
+                                    slots,
+                                    next: 0,
+                                    left: left_object.cast(),
+                                    right: right_object.cast(),
+                                    reverse: reverse ^ (kind == Kind::Desc),
+                                },
+                            )?;
+                        }
+                        Ordering::Equal
+                    }
+                    Kind::Scalar | Kind::Buffer => unreachable!("ordered pointers name values"),
                 }
-                Kind::Scalar | Kind::Buffer => unreachable!("ordered pointers name values"),
             }
-        }
-        Repr::Sequence => {
-            // SAFETY: Sequence values are initialized in-place at their typed addresses.
-            let (left, right) = unsafe { (&*left.cast::<Sequence>(), &*right.cast::<Sequence>()) };
-            let left_buffer = left.buffer;
-            let right_buffer = right.buffer;
-            // SAFETY: Verified sequence values keep their buffers live.
-            let (left_header, right_header) =
-                unsafe { (&(*left_buffer).header, &(*right_buffer).header) };
-            let id: LayoutId = left_header.layout;
-            debug_assert_eq!(id, right_header.layout);
-            let (kind, stride, _) = table.payload(id, 0);
-            debug_assert_eq!(kind, Kind::Buffer);
-            let [slot] = table.slots(id, 0) else {
-                unreachable!("a buffer has one typed element slot")
-            };
-            debug_assert_eq!(slot.offset, 0);
-            pending(
-                work,
-                Step::Elements {
-                    repr: slot.repr,
-                    stride,
-                    left: left_buffer,
-                    right: right_buffer,
-                    left_start: left.start,
-                    right_start: right.start,
-                    left_len: left.len,
-                    right_len: right.len,
-                    next: 0,
-                    reverse,
-                },
-            )?;
-            Ordering::Equal
+            Repr::Sequence => {
+                let (left, right) = (
+                    ptr::read_unaligned(left.cast::<Sequence>()),
+                    ptr::read_unaligned(right.cast::<Sequence>()),
+                );
+                let left_buffer = left.buffer;
+                let right_buffer = right.buffer;
+                let (left_header, right_header) = (&(*left_buffer).header, &(*right_buffer).header);
+                let id: LayoutId = left_header.layout;
+                debug_assert_eq!(id, right_header.layout);
+                let (kind, stride, _) = table.payload(id, 0);
+                debug_assert_eq!(kind, Kind::Buffer);
+                let [slot] = table.slots(id, 0) else {
+                    unreachable!("a buffer has one typed element slot")
+                };
+                debug_assert_eq!(slot.offset, 0);
+                pending(
+                    work,
+                    Step::Elements {
+                        repr: slot.repr,
+                        stride,
+                        left: left_buffer,
+                        right: right_buffer,
+                        left_start: left.start,
+                        right_start: right.start,
+                        left_len: left.len,
+                        right_len: right.len,
+                        next: 0,
+                        reverse,
+                    },
+                )?;
+                Ordering::Equal
+            }
         }
     };
     Ok(ordered(order, reverse))
