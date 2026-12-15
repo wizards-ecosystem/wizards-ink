@@ -1330,6 +1330,23 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
+The private host at `lib/wizzy/bin/wizhost` reads a WIR-M image from a file or
+from standard input (`-`). It verifies the image before selecting an entry or
+opening the project's locked artifacts. Standard input remains available to
+the guest when the image comes from a file.
+
+```sh
+wizhost run app.wzm --project . --allow io --entry app.wzi -- argument
+wizhost test app.wzm --project . --filter parser --json
+wizhost build app-mono.wzm --project . --output app
+```
+
+`run` and `test` use the VM. `build` requires a monomorphized image and links
+the executable with the installed native runtime. Each command derives the
+launch from the verified code. Only an explicit `--project` supplies a lock.
+Source audits still run through the source CLI, which can supply the manifest
+of declared and inferred effects.
+
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.

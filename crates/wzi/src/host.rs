@@ -216,10 +216,10 @@ fn executable(program: &Program, launch: &LaunchArgs) -> Result<Vec<u8>, ExitCod
     admitted.link(profile, root).map_err(refuse)
 }
 
-struct Module<'a> {
-    name: &'a str,
-    path: &'a str,
-    source: &'a str,
+struct Module<'image> {
+    name: &'image str,
+    path: &'image str,
+    source: &'image str,
 }
 
 impl LoadedModule for Module<'_> {
