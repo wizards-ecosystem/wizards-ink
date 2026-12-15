@@ -239,6 +239,7 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
         | Op::Decompose(..)
         | Op::List(..)
         | Op::Tuple(..)
+        | Op::Dictionary(..)
         | Op::MapLit(..)
         | Op::Some(_, local_operand!(_, OperandMode::Move))
         | Op::Closure(..)
@@ -429,6 +430,7 @@ pub(super) fn op_is_native(
         Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0)
         | Op::List(dst, start, count)
         | Op::Tuple(dst, start, count)
+        | Op::Dictionary(dst, _, start, count)
         | Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
         Op::MapLit(dst, start, pairs, _) => local(dst) && window_is_local(body, start, pairs * 2),
         Op::Call(

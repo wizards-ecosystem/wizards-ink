@@ -1,4 +1,4 @@
-use crate::interp::value::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE, Heap, WzMap};
+use crate::interp::value::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE, Block, Heap, Value, WzMap};
 use wizir::ids::{EnumId, StructId};
 
 use super::objects::NativeObject;
@@ -83,20 +83,42 @@ impl NativeIntMap {
     }
 }
 
-/// What a construction builds: its block's kind, identity and variant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
     Struct(StructId),
     Enum(EnumId, u32),
     Tuple,
+    Dictionary(u32),
 }
 
 impl Shape {
+    const DICTIONARY: u8 = 3;
+
     pub fn parts(self) -> (u8, u32, u32) {
         match self {
             Self::Struct(id) => (BLOCK_STRUCT, id.0, 0),
             Self::Enum(id, variant) => (BLOCK_ENUM, id.0, variant),
             Self::Tuple => (BLOCK_TUPLE, 0, 0),
+            Self::Dictionary(conformance) => (Self::DICTIONARY, conformance, 0),
+        }
+    }
+
+    pub(super) fn from_parts(kind: u8, id: u32, variant: u32) -> Option<Self> {
+        match (kind, id, variant) {
+            (BLOCK_STRUCT, id, 0) => Some(Self::Struct(StructId(id))),
+            (BLOCK_ENUM, id, variant) => Some(Self::Enum(EnumId(id), variant)),
+            (BLOCK_TUPLE, 0, 0) => Some(Self::Tuple),
+            (Self::DICTIONARY, conformance, 0) => Some(Self::Dictionary(conformance)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn construct(self, fields: impl ExactSizeIterator<Item = Value>) -> Block {
+        if let Self::Dictionary(conformance) = self {
+            Block::dictionary(conformance, fields)
+        } else {
+            let (kind, id, variant) = self.parts();
+            Block::new(kind, id, variant, fields)
         }
     }
 }

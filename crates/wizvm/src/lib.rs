@@ -959,10 +959,8 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::Tuple(items));
             }
             Op::Dictionary(dst, conformance, start, count) => {
-                let fields: Vec<Value> = std::iter::once(Value::Int(i64::from(conformance)))
-                    .chain((0..count).map(|offset| self.take_reg(base, start + offset)))
-                    .collect();
-                let dictionary = Block::new(BLOCK_TUPLE, 0, 0, fields.into_iter());
+                let witnesses = (0..count).map(|offset| self.take_reg(base, start + offset));
+                let dictionary = Block::dictionary(conformance, witnesses);
                 self.set_reg(base, dst, Value::Tuple(dictionary));
             }
             Op::Set(dst) => {

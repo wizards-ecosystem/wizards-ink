@@ -1051,6 +1051,24 @@ pub struct Block {
 }
 
 impl Block {
+    pub fn dictionary(
+        conformance: u32,
+        mut witnesses: impl ExactSizeIterator<Item = Value>,
+    ) -> Self {
+        let count = witnesses
+            .len()
+            .checked_add(1)
+            .expect("a dictionary fits in memory");
+        let fields = (0..count).map(|index| {
+            if index == 0 {
+                Value::Int(i64::from(conformance))
+            } else {
+                witnesses.next().expect("one field for each witness")
+            }
+        });
+        Self::new(BLOCK_TUPLE, 0, 0, fields)
+    }
+
     pub fn new(
         kind: u8,
         id: u32,

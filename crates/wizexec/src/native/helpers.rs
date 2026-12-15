@@ -10,7 +10,7 @@ use crate::interp::value::{
 use crate::native::SlotTag;
 use wizir::ids::EnumId;
 
-use super::aggregates::NativeIntMap;
+use super::aggregates::{NativeIntMap, Shape};
 use super::objects::{NativeObject, NativeOwned};
 use super::state::{NativeState, is_block_tag};
 use super::tasks::NativeScalarClosure;
@@ -49,7 +49,9 @@ pub unsafe extern "C" fn wizzy_native_block_construct(
     else {
         return HELPER_FALLBACK;
     };
-    let shape = (kind, id, variant);
+    let Some(shape) = Shape::from_parts(kind, id, variant) else {
+        return HELPER_FALLBACK;
+    };
     if registers == state.registers.as_mut_ptr() && register_len == state.registers.len() {
         return construct_in_registers(state, dst, start..end, shape);
     }
@@ -67,7 +69,7 @@ fn construct_in_registers(
     state: &mut NativeState,
     dst: u32,
     fields: std::ops::Range<u32>,
-    (kind, id, variant): (u8, u32, u32),
+    shape: Shape,
 ) -> i32 {
     let movable = fields.clone().all(|reg| {
         let tag = state.registers[reg as usize * 2 + 1];
@@ -90,7 +92,7 @@ fn construct_in_registers(
                 .expect("validated native aggregate field is owned"),
         }
     });
-    let block = Block::new(kind, id, variant, fields);
+    let block = shape.construct(fields);
     state.write_object(dst, NativeObject::Block(block));
     HELPER_SUCCESS
 }
@@ -100,7 +102,7 @@ fn construct_in_window(
     window: &mut [i64],
     dst: u32,
     fields: std::ops::Range<u32>,
-    (kind, id, variant): (u8, u32, u32),
+    shape: Shape,
 ) -> i32 {
     let movable = fields.clone().all(|reg| {
         let tag = window[reg as usize * 2 + 1];
@@ -116,7 +118,7 @@ fn construct_in_window(
         // SAFETY: the tag was just read beside this value in the window.
         unsafe { direct_field(value, tag) }.expect("validated direct construction field")
     });
-    let block = Block::new(kind, id, variant, fields);
+    let block = shape.construct(fields);
     let at = dst as usize * 2;
     if window[at + 1] == SLOT_BLOCK_OBJECT {
         // SAFETY: an owned block register holds the count of a live block, which the

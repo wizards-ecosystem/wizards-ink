@@ -355,6 +355,14 @@ fn emit_value_op(
         Op::Tuple(dst, start, count) => {
             emit_block_construct(builder, context, pc, dst, (start, count), Shape::Tuple);
         }
+        Op::Dictionary(dst, conformance, start, count) => emit_block_construct(
+            builder,
+            context,
+            pc,
+            dst,
+            (start, count),
+            Shape::Dictionary(conformance),
+        ),
         Op::MapLit(dst, start, pairs, false) => emit_state_helper_call(
             builder,
             context,
