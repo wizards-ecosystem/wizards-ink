@@ -1,0 +1,142 @@
+import memory_report
+import memory_report.Declaration
+import memory_report.Element
+import loader
+import outline.ItemKind
+import query_inputs
+import tool_locations.Location
+import tree.NodeId
+import tree.NodeKind
+import types
+import types.Type
+import types.TypeId
+import view
+import world
+import world.DefKind
+
+pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
+    let found = snapshot.analysis.program.world
+    var layouts = List<Declaration>()
+    for def in found.defs {
+        let index = def.module - found.hosts
+        if index < 0 || index >= snapshot.count {
+            continue
+        }
+        let module = snapshot.modules[index]
+        if module.key.package == "std" || !written(module, def) {
+            continue
+        }
+        let source = snapshot.units[index]
+        let at = Location(source, start: def.name_start, end: def.name_end)
+        match def.kind {
+            DefKind.StructDef | DefKind.ResourceDef =>
+                layouts.push(
+                    Declaration(
+                        name: def.name,
+                        layout: memory_report.aggregate(def.fields.len()),
+                        at,
+                    ),
+                )
+            DefKind.EnumDef => {
+                if def.variants.len() == 0 {
+                    layouts.push(Declaration(name: def.name, layout: "no values", at))
+                }
+                let syntax = module.outlined.syntax
+                let item = item_node(module, def) ?? continue
+                let variants = view.children_of(syntax, item, NodeKind.VariantDef)
+                for row in 0..min(def.variants.len(), variants.len()) {
+                    let variant = def.variants[row]
+                    let word = view.first_word(syntax, variants[row]) ?? continue
+                    layouts.push(
+                        Declaration(
+                            name: "{def.name}.{variant.name}",
+                            layout: memory_report.aggregate(variant.payload.len()),
+                            at: Location(source, start: word.start, end: word.end),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    layouts
+}
+
+fn written(module: loader.Module, def: world.Def) -> Bool {
+    item_node(module, def).is_some()
+}
+
+fn item_node(module: loader.Module, def: world.Def) -> NodeId? {
+    let items = module.outlined.outline.items
+    let syntax = module.outlined.syntax
+    for row in 0..items.nodes.len() {
+        let matches = match (def.kind, items.kinds[row]) {
+            (DefKind.StructDef, ItemKind.StructDecl) => true
+            (DefKind.ResourceDef, ItemKind.ResourceDecl) => true
+            (DefKind.EnumDef, ItemKind.EnumDecl) => true
+            _ => false
+        }
+        if matches && items.starts[row] == def.start && items.names[row] == def.name {
+            let node = items.nodes[row]
+            if !view.generated(syntax, node) {
+                return Some(node)
+            }
+        }
+    }
+    None
+}
+
+pub fn elements(snapshot: query_inputs.Snapshot, index: Int) -> Map<(Int, Int), Element> {
+    var found = Map<(Int, Int), Element>()
+    if index < 0 || index >= snapshot.count
+        || snapshot.modules[index].key.package == "std" {
+        return found
+    }
+    let world = snapshot.analysis.program.world
+    let syntax = snapshot.modules[index].outlined.syntax
+    for body in snapshot.analysis.program.modules[index].bodies {
+        for row in 0..body.types.len() {
+            let ty = body.types[row] ?? continue
+            let node = NodeId(index: body.first + row)
+            if view.generated(syntax, node) {
+                continue
+            }
+            match view.kind(syntax, node) {
+                NodeKind.ListExpr | NodeKind.CallExpr => {}
+                _ => continue
+            }
+            let parts = match world.types.kind(ty) {
+                Type.Container("List", parts) => parts
+                _ => continue
+            }
+            let element = world.types.items(parts).get(0) ?? continue
+            found[(view.start(syntax, node), view.end(syntax, node))] = element_of(
+                world.types,
+                element,
+            )
+        }
+    }
+    found
+}
+
+fn element_of(known: types.Types, ty: TypeId) -> Element {
+    match known.kind(ty) {
+        Type.Generic(_) | Type.Unsolved(_) => Element.Parametric
+        Type.Scalar(name) => match width(name) {
+            Some(size) => Element.Flat(name, size)
+            None => Element.General
+        }
+        _ => Element.General
+    }
+}
+
+fn width(name: String) -> Int? {
+    match name {
+        "Bool" => Some(1)
+        "Int8" | "Uint8" => Some(1)
+        "Int16" | "Uint16" => Some(2)
+        "Int32" | "Uint32" | "Float32" => Some(4)
+        "Int" | "Float" | "Uint64" | "Float64" => Some(8)
+        "Int128" | "Uint128" => Some(16)
+        _ => None
+    }
+}
