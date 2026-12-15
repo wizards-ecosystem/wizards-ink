@@ -22,6 +22,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.checkpoint();
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
+            (B::FaultPropagate, []) => return self.fault(dst, kind, start),
+            (
+                B::FaultKind
+                | B::FaultMessage
+                | B::FaultSummary
+                | B::FaultReport
+                | B::FaultSite
+                | B::FaultRestarts
+                | B::FaultSuppressed,
+                [],
+            ) => {
+                self.fault(dst, kind, start)?;
+            }
             (B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose, []) => {
                 self.channel(dst, kind, start)?;
             }

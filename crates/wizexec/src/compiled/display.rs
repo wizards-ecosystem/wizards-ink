@@ -164,6 +164,7 @@ impl<'data> Renderer<'data> {
                     }
                     Kind::Channel => emit!(self.out, "channel"),
                     Kind::Task => emit!(self.out, "task"),
+                    Kind::Fault => emit!(self.out, "fault"),
                     Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.

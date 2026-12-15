@@ -315,6 +315,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::ScopeEnter => self.scope(abi::ScopeAction::Enter),
             Op::ScopeExit => self.scope(abi::ScopeAction::Exit),
+            Op::Supervise(dst, source, policy) => self.supervise(dst, source, policy),
             Op::Spawn(dst, source) => self.spawn(dst, source),
             Op::Closure(dst, body, captures) => self.make_closure(dst, body, captures),
             Op::Dictionary(dst, conformance, start, count) => {

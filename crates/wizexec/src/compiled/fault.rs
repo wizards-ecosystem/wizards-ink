@@ -1,0 +1,305 @@
+use std::ptr::{self, NonNull};
+
+use super::abi::{
+    self, Buffer, Closure, Context, Header, LayoutId, SiteId, SpawnEntry, Status, Task, TaskState,
+    Text,
+};
+use super::failure::{Cause, Failure};
+use super::results::{self, Field};
+use super::scheduler::{self, Reply, Request, Spawn};
+use super::{adapt, sites, start, tasks, text};
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct Fault {
+    header: Header,
+    failure: Failure,
+    supervisor: SiteId,
+    restarts: u32,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+pub enum TextOp {
+    Message,
+    Summary,
+    Report,
+    Site,
+}
+
+unsafe fn create(
+    context: *mut Context,
+    layout: LayoutId,
+    failure: Failure,
+    supervisor: SiteId,
+    restarts: u32,
+) -> *mut Header {
+    // SAFETY: The allocator initializes the header. Only the completed Fault is published.
+    unsafe {
+        let block = start::wizzy_alloc(context, layout, size_of::<Fault>() as u64);
+        if !block.is_null() {
+            let dst = block.cast::<Fault>();
+            ptr::addr_of_mut!((*dst).failure).write(failure);
+            ptr::addr_of_mut!((*dst).supervisor).write(supervisor);
+            ptr::addr_of_mut!((*dst).restarts).write(restarts);
+        }
+        block
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
+    match fault.failure.cause {
+        Cause::Depth { .. } | Cause::Memory(_) => 1,
+        Cause::Panic(_) | Cause::Trap(_) | Cause::Deadlock | Cause::Interrupted => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wizzy_fault_restarts(fault: &Fault) -> i64 {
+    i64::from(fault.restarts)
+}
+
+/// # Safety
+/// The caller retains a fault from this run and supplies the String layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_fault_text(
+    context: *mut Context,
+    fault: &Fault,
+    layout: LayoutId,
+    operation: TextOp,
+) -> *mut Text {
+    let failure = &fault.failure;
+    // SAFETY: All source coordinates and names belong to the running image.
+    unsafe {
+        let value = start::inspect(context, None, |table| {
+            Ok(match operation {
+                TextOp::Message => sites::message(&failure.cause),
+                TextOp::Site => sites::location(failure, table.sites, table.names).to_owned(),
+                TextOp::Summary | TextOp::Report => {
+                    let mut rendered = sites::render(failure, table.sites, table.names);
+                    if matches!(operation, TextOp::Summary) {
+                        rendered.truncate(rendered.lines().next().unwrap_or_default().len());
+                    }
+                    rendered
+                }
+            })
+        })
+        .expect("source metadata is immutable");
+        text::owned_text(context, layout, &value)
+    }
+}
+
+/// # Safety
+/// The caller retains a fault from the active run until the failure is installed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_fault_propagate(context: *mut Context, fault: &Fault) -> Status {
+    let mut raised = fault.failure.clone();
+    raised.supervisors.push(fault.supervisor);
+    // SAFETY: The active frame transfers an independent copy of this failure.
+    unsafe { start::deliver(context, raised) }
+}
+
+fn suppressed(failure: &Failure) -> Vec<&Failure> {
+    let mut found = Vec::new();
+    let mut pending = failure.suppressed.iter().rev().collect::<Vec<_>>();
+    while let Some(failure) = pending.pop() {
+        if matches!(failure.cause, Cause::Interrupted) {
+            pending.extend(failure.suppressed.iter().rev());
+        } else {
+            found.push(failure);
+        }
+    }
+    found
+}
+
+/// # Safety
+/// The caller retains a fault from this run and supplies the List<Fault> layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_fault_suppressed(
+    context: *mut Context,
+    fault: &Fault,
+    layout: LayoutId,
+) -> *mut Buffer {
+    let failures = suppressed(&fault.failure);
+    // SAFETY: The buffer publishes only its initialized prefix, including on refusal.
+    unsafe {
+        let element = start::inspect(context, None, |table| Ok(table.slots(layout, 0)[0].layout))
+            .expect("list element");
+        let bytes = size_of::<Buffer>() + size_of_val(failures.as_slice());
+        let buffer = start::wizzy_alloc(context, layout, bytes as u64).cast::<Buffer>();
+        if buffer.is_null() {
+            return buffer;
+        }
+        (*buffer).len = 0;
+        (*buffer).capacity = failures.len() as u64;
+        let dst = buffer.add(1).cast::<*mut Header>();
+        for (index, failure) in failures.into_iter().enumerate() {
+            let child = create(
+                context,
+                element,
+                failure.clone(),
+                fault.supervisor,
+                fault.restarts,
+            );
+            if child.is_null() {
+                (*buffer).header.count.set(0);
+                start::wizzy_free(context, buffer.cast());
+                return ptr::null_mut();
+            }
+            dst.add(index).write(child);
+            (*buffer).len += 1;
+        }
+        buffer
+    }
+}
+
+unsafe fn success(
+    context: *mut Context,
+    mut handle: NonNull<Task>,
+    layout: LayoutId,
+) -> *mut Header {
+    // SAFETY: Only the private domain owns the retired result. Move its count on success.
+    unsafe {
+        let task = handle.as_mut();
+        if task.state != TaskState::Done {
+            let status = start::deliver(context, Failure::new(Cause::Interrupted));
+            tasks::retire(context, [handle], status);
+            return ptr::null_mut();
+        }
+        let (bytes, slot) = start::inspect(context, None, |table| {
+            Ok((table.variant(layout, 0).1.bytes, table.slots(layout, 0)[0]))
+        })
+        .expect("Ok field");
+        let result = start::wizzy_alloc(context, layout, u64::from(bytes));
+        if result.is_null() {
+            tasks::retire(context, [handle], abi::UNWINDING);
+        } else {
+            let width = adapt::width(slot.repr);
+            let src = task.result.as_mut_ptr().cast::<u8>();
+            ptr::copy_nonoverlapping(src, result.cast::<u8>().add(slot.offset as usize), width);
+            src.write_bytes(0, width);
+            task.state = TaskState::Taken;
+            tasks::retire(context, [handle], abi::RETURNED);
+        }
+        result
+    }
+}
+
+unsafe fn attempt(
+    context: *mut Context,
+    spawn: Spawn,
+    output: LayoutId,
+) -> Result<*mut Header, Failure> {
+    // SAFETY: Admission transfers the closure to the child. Every other path retires it here.
+    unsafe {
+        match scheduler::switch(context, Request::Supervise(spawn)) {
+            Reply::Domain(handle, None) => Ok(success(context, handle, output)),
+            Reply::Domain(handle, Some(error)) => {
+                tasks::retire(context, [handle], abi::RETURNED);
+                Err(error)
+            }
+            Reply::Failed(error) => {
+                let status = start::deliver(context, error);
+                let cleanup = start::wizzy_cleanup(context, spawn.closure.as_ptr().cast());
+                start::merge(context, status, cleanup);
+                Ok(ptr::null_mut())
+            }
+            Reply::Retired(handles, Some(error)) => {
+                let status = start::deliver(context, error);
+                tasks::retire(context, handles, status);
+                Ok(ptr::null_mut())
+            }
+            _ => unreachable!("supervision must await its private scope"),
+        }
+    }
+}
+
+/// # Safety
+/// The caller transfers one closure count, lends the optional Restart policy, and
+/// supplies matching task and Result layouts. Restartable captures are copyable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_supervise(
+    context: *mut Context,
+    closure: NonNull<Closure>,
+    entry: SpawnEntry,
+    layout: LayoutId,
+    output: LayoutId,
+    policy: *const Header,
+    site: SiteId,
+) -> *mut Header {
+    // SAFETY: The caller keeps the policy live, and each attempt consumes one closure count.
+    unsafe {
+        let limit = if let Some(policy) = policy.as_ref() {
+            let offset = start::inspect(context, None, |table| {
+                Ok(table.slots(policy.layout, 0)[0].offset)
+            })
+            .expect("restart policy");
+            let value = ptr::from_ref(policy)
+                .byte_add(offset as usize)
+                .cast::<i64>()
+                .read_unaligned();
+            let Ok(limit) = u32::try_from(value) else {
+                let status = start::deliver(
+                    context,
+                    Failure::new(Cause::Panic(
+                        "invalid WIR operand for `supervise`".to_owned(),
+                    )),
+                );
+                let cleanup = start::wizzy_cleanup(context, closure.as_ptr().cast());
+                start::merge(context, status, cleanup);
+                return ptr::null_mut();
+            };
+            limit
+        } else {
+            0
+        };
+        let spawn = Spawn {
+            closure,
+            entry,
+            layout,
+            site,
+            depth: (*context).depth,
+        };
+        let mut restarts = 0;
+        loop {
+            let saved = restarts < limit;
+            if saved {
+                let count = &closure.as_ref().header.count;
+                count.set(count.get() + 1);
+            }
+            let outcome = attempt(context, spawn, output);
+            let contained = matches!(
+                &outcome,
+                Err(Failure {
+                    cause: Cause::Panic(_)
+                        | Cause::Trap(_)
+                        | Cause::Depth { .. }
+                        | Cause::Memory(_),
+                    ..
+                })
+            );
+            if saved && contained {
+                restarts += 1;
+                continue;
+            }
+            if saved {
+                start::wizzy_cleanup(context, closure.as_ptr().cast());
+            }
+            return match outcome {
+                Ok(result) => result,
+                Err(failure) if contained => {
+                    let fault =
+                        start::inspect(context, None, |table| Ok(table.slots(output, 1)[0].layout))
+                            .expect("Err field");
+                    let value = create(context, fault, failure, site, restarts);
+                    results::construct(context, output, 1, Field::Owned(value))
+                }
+                Err(error) => {
+                    start::deliver(context, error);
+                    ptr::null_mut()
+                }
+            };
+        }
+    }
+}

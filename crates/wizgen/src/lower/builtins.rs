@@ -11,6 +11,10 @@ use wizexec::compiled::{
     channel::{wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive, wizzy_channel_send},
     characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
     columns::{wizzy_column, wizzy_set_combine},
+    fault::{
+        wizzy_fault_kind, wizzy_fault_propagate, wizzy_fault_restarts, wizzy_fault_suppressed,
+        wizzy_fault_text, wizzy_supervise,
+    },
     math::wizzy_math,
     numeric::wizzy_numeric,
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
@@ -90,6 +94,12 @@ runtime! {
     channel_send: wizzy_channel_send(I64,I64,I64)->I32;
     channel_receive: wizzy_channel_receive(I64,I64,I64)->I32;
     channel_close: wizzy_channel_close(I64,I64)->I32;
+    supervise: wizzy_supervise(I64,I64,I64,I32,I32,I64,I32)->I64;
+    fault_kind: wizzy_fault_kind(I64)->I32;
+    fault_restarts: wizzy_fault_restarts(I64)->I64;
+    fault_text: wizzy_fault_text(I64,I64,I32,I32)->I64;
+    fault_suppressed: wizzy_fault_suppressed(I64,I64,I32)->I64;
+    fault_propagate: wizzy_fault_propagate(I64,I64)->I32;
     spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
     collect: wizzy_collect(I64) -> I32;
     scope: wizzy_scope(I64, I32) -> I32;

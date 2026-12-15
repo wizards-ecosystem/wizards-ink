@@ -44,9 +44,9 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     writeln!(rendered, "  --> {}", location(failure, sites, names))
         .expect("a String accepts every write");
 
-    let frames = &failure.trace;
-    if frames.len() <= TRACE_ENDS * 2 + 1 {
-        for index in 0..frames.len() {
+    let frames = failure.trace.len() + failure.supervisors.len();
+    if frames <= TRACE_ENDS * 2 + 1 {
+        for index in 0..frames {
             frame(&mut rendered, failure, index, sites, names);
         }
     } else {
@@ -56,10 +56,10 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         writeln!(
             rendered,
             "  ... {} more frames ...",
-            frames.len() - TRACE_ENDS * 2
+            frames - TRACE_ENDS * 2
         )
         .expect("a String accepts every write");
-        for index in frames.len() - TRACE_ENDS..frames.len() {
+        for index in frames - TRACE_ENDS..frames {
             frame(&mut rendered, failure, index, sites, names);
         }
     }
@@ -103,8 +103,9 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     rendered
 }
 
-fn message(cause: &Cause) -> String {
+pub(super) fn message(cause: &Cause) -> String {
     match cause {
+        Cause::Deadlock => "every task is blocked: the program cannot make progress".to_owned(),
         Cause::Interrupted => "task cancelled".to_owned(),
         Cause::Panic(message) => message.clone(),
         Cause::Trap(kind) => kind.message().to_owned(),
@@ -120,7 +121,11 @@ fn message(cause: &Cause) -> String {
     }
 }
 
-fn location<'data>(failure: &Failure, sites: &'data [Site], names: &'data str) -> &'data str {
+pub(super) fn location<'data>(
+    failure: &Failure,
+    sites: &'data [Site],
+    names: &'data str,
+) -> &'data str {
     let caller = usize::from(matches!(failure.cause, Cause::Depth { .. }));
     failure
         .trace
@@ -131,6 +136,13 @@ fn location<'data>(failure: &Failure, sites: &'data [Site], names: &'data str) -
 }
 
 fn frame(rendered: &mut String, failure: &Failure, index: usize, sites: &[Site], names: &str) {
+    if index < failure.supervisors.len() {
+        let site = failure.supervisors[failure.supervisors.len() - 1 - index];
+        let at = site_at(sites, site).location.text(names);
+        writeln!(rendered, "  in supervise at {at}").expect("a String accepts every write");
+        return;
+    }
+    let index = index - failure.supervisors.len();
     let trace = &failure.trace;
     let current = site_at(sites, failure.frame(index));
     let at = trace.get(index + 1).map_or_else(

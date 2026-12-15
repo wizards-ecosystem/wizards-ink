@@ -14,6 +14,7 @@ use wizexec::compiled::layouts::Kind;
 use wizir::code::{Binding, BodyId, CaptureStorage, Program, Shape, TypeId, Types};
 use wizir::ids::{EnumId, StructId};
 use wizir::numeric::{FloatKind, IntKind};
+use wizir::prelude::FAULT;
 use wizir::run_world::RunWorld;
 
 const POINTER_SIZE: u32 = size_of::<*mut ()>() as u32;
@@ -45,6 +46,7 @@ pub enum Form {
     Dictionary,
     Task { result: TypeId },
     Channel { element: TypeId },
+    Fault,
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -309,6 +311,7 @@ impl Layouts {
                 | Form::Dictionary
                 | Form::Task { .. }
                 | Form::Channel { .. }
+                | Form::Fault
                 | Form::Scalar(_)
                 | Form::Text => {}
                 _ => {
@@ -337,6 +340,16 @@ impl Layouts {
 
     pub fn option(&mut self, world: &RunWorld, element: TypeId) -> Result<LayoutId, String> {
         let ty = self.types.intern(Shape::Enum(world.option, vec![element]));
+        self.define(world, ty)
+    }
+
+    pub(super) fn task(&mut self, world: &RunWorld, result: TypeId) -> Result<LayoutId, String> {
+        let ty = self.types.intern(Shape::Task(result));
+        self.define(world, ty)
+    }
+
+    pub(super) fn fault(&mut self, world: &RunWorld) -> Result<LayoutId, String> {
+        let ty = self.types.intern(Shape::Struct(FAULT, Vec::new()));
         self.define(world, ty)
     }
 
@@ -488,6 +501,17 @@ impl Layouts {
                 value_align: POINTER_ALIGN,
                 object_size: size_of::<wizexec::compiled::channel::Channel>() as u32,
                 object_align: align_of::<wizexec::compiled::channel::Channel>() as u32,
+                fields: Vec::new(),
+                variants: Vec::new(),
+                counted: Vec::new(),
+            }),
+            Shape::Struct(FAULT, arguments) if arguments.is_empty() => Ok(Layout {
+                ty,
+                form: Form::Fault,
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size_of::<wizexec::compiled::fault::Fault>() as u32,
+                object_align: align_of::<wizexec::compiled::fault::Fault>() as u32,
                 fields: Vec::new(),
                 variants: Vec::new(),
                 counted: Vec::new(),
@@ -747,7 +771,9 @@ impl Layouts {
             | Shape::Dict(..)
             | Shape::Task(_)
             | Shape::Chan(_) => {
-                if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
+                if matches!(shape, Shape::Struct(declaration, arguments) if !(*declaration == FAULT && arguments.is_empty()))
+                    && !self.types.rep(ty).is_block()
+                {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
                 Ok((POINTER_SIZE, POINTER_ALIGN, true))

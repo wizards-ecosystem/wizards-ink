@@ -392,6 +392,7 @@ unsafe fn visit<'data>(
                 }
                 Kind::Channel
                 | Kind::Task
+                | Kind::Fault
                 | Kind::Callable
                 | Kind::Erased
                 | Kind::Dictionary

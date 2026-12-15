@@ -8,6 +8,7 @@ pub mod characters;
 pub mod columns;
 mod display;
 pub mod failure;
+pub mod fault;
 mod fiber;
 mod hash;
 pub mod layouts;

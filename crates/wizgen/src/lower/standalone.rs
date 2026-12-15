@@ -46,7 +46,12 @@ pub fn object(
     let limit = offset_of!(Launch, depth_limit);
     bytes[limit..limit + 4].copy_from_slice(&record.profile.max_call_depth().to_le_bytes());
     let launch = define(&mut module, "wizzy_launch", description, bytes)?;
-    let sites = define(&mut module, "wizzy_sites", DataDescription::new(), sites)?;
+    let sites = define(
+        &mut module,
+        "wizzy_sites",
+        DataDescription::new(),
+        serialize_sites(&sites)?,
+    )?;
     define_main(
         &mut module,
         [layouts, names, sites, launch],
@@ -61,11 +66,11 @@ pub fn object(
     })
 }
 
-fn locations(
+pub(super) fn locations(
     program: &Program,
     sites: &[(BodyId, u32)],
     metadata: &mut Metadata,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<Site>, String> {
     let mut positions = BTreeMap::<u32, BTreeSet<usize>>::new();
     for &(id, pc) in sites {
         let body = program.body(id);
@@ -101,27 +106,33 @@ fn locations(
             previous = offset;
         }
     }
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(sites.len())
+        .map_err(|_| "native sites exceed address space")?;
+    for &(id, pc) in sites {
+        let body = program.body(id);
+        let location = |offset| locations[&(body.module.0, offset)];
+        result.push(Site {
+            function: metadata.intern_name(&body.name)?,
+            location: location(body.spans[pc as usize].start as usize),
+            declaration: location(body.span.start as usize),
+        });
+    }
+    Ok(result)
+}
+
+fn serialize_sites(sites: &[Site]) -> Result<Vec<u8>, String> {
     let size = sites
         .len()
         .checked_mul(size_of::<Site>())
         .ok_or("native sites exceed address space")?;
     let mut bytes = vec![0; size];
-    for (row, &(id, pc)) in bytes.chunks_exact_mut(size_of::<Site>()).zip(sites) {
-        let body = program.body(id);
-        let location = |offset| locations[&(body.module.0, offset)];
+    for (row, site) in bytes.chunks_exact_mut(size_of::<Site>()).zip(sites) {
         for (base, name) in [
-            (
-                offset_of!(Site, function),
-                metadata.intern_name(&body.name)?,
-            ),
-            (
-                offset_of!(Site, location),
-                location(body.spans[pc as usize].start as usize),
-            ),
-            (
-                offset_of!(Site, declaration),
-                location(body.span.start as usize),
-            ),
+            (offset_of!(Site, function), site.function),
+            (offset_of!(Site, location), site.location),
+            (offset_of!(Site, declaration), site.declaration),
         ] {
             let at = base + offset_of!(Name, offset);
             row[at..at + 4].copy_from_slice(&name.offset.to_le_bytes());

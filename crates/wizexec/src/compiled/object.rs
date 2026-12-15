@@ -98,7 +98,7 @@ impl<'data> Objects<'data> {
         let extent = unsafe { Extent::of(self.table, source) };
         assert!(!matches!(
             self.table.layouts[header.layout.0 as usize].kind,
-            Kind::Channel | Kind::Task
+            Kind::Channel | Kind::Task | Kind::Fault
         ));
         let fresh = self.pool.allocate(extent.bytes)?.cast::<Header>();
         // SAFETY: The new block is disjoint, spans the whole object and carries the same layout.
@@ -151,6 +151,8 @@ impl<'data> Objects<'data> {
                     debug_assert!((*channel).senders.is_empty() && (*channel).receivers.is_empty());
                     self.retired.extend((*channel).queue.drain(..));
                     std::ptr::drop_in_place(channel);
+                } else if self.table.layouts[header.layout.0 as usize].kind == Kind::Fault {
+                    std::ptr::drop_in_place(object.cast::<super::fault::Fault>().as_ptr());
                 }
                 self.pool.free(object.cast(), extent.bytes);
             }
@@ -168,6 +170,7 @@ impl<'data> Extent<'data> {
             Kind::Scalar | Kind::Erased => unreachable!("a scalar has no header"),
             Kind::Channel
             | Kind::Task
+            | Kind::Fault
             | Kind::Callable
             | Kind::Boxed
             | Kind::Dictionary

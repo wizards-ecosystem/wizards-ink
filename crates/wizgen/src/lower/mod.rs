@@ -115,11 +115,13 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
     // All of the addresses stay private to the owner of the finalized module.
     let entry =
         unsafe { mem::transmute::<*const u8, Entry>(module.get_finalized_function(code.entry)) };
-    let metadata = Metadata::new(&code.layouts, &program.world, |target| {
+    let mut metadata = Metadata::new(&code.layouts, &program.world, |target| {
         let address = module.get_finalized_function(code.closers[&target]);
         // SAFETY: This body takes only the concrete resource object and returns status.
         Ok(unsafe { mem::transmute::<*const u8, abi::Close>(address) })
     })?;
+    let sites = standalone::locations(program, &code.sites, &mut metadata)?;
+    metadata.sites = sites;
     Ok(Executable {
         entry,
         frame: code.frame,

@@ -4,6 +4,7 @@ use super::alloc::Refused;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
     Interrupted,
+    Deadlock,
     Panic(String),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },
@@ -15,6 +16,7 @@ pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
+    pub(super) supervisors: Vec<SiteId>,
     parents: Vec<(usize, SiteId, u32)>,
 }
 
@@ -24,11 +26,15 @@ impl Failure {
             cause,
             trace: Vec::new(),
             suppressed: Vec::new(),
+            supervisors: Vec::new(),
             parents: Vec::new(),
         }
     }
 
     pub(super) fn inherit(&mut self, site: SiteId, depth: u32) {
+        if !self.supervisors.is_empty() {
+            return;
+        }
         if self.trace.is_empty() {
             self.trace.push(site);
         }
@@ -62,6 +68,7 @@ impl Unwind {
                 .into_iter()
                 .collect(),
             suppressed: Vec::new(),
+            supervisors: Vec::new(),
             parents: Vec::new(),
         });
         UNWINDING
@@ -79,6 +86,7 @@ impl Unwind {
         }
         let mut failure = top.clone();
         failure.trace.truncate(1);
+        failure.supervisors.clear();
         failure.parents.clear();
         Some(failure)
     }
@@ -92,10 +100,11 @@ impl Unwind {
             return;
         }
         let error = self.0.last_mut().expect("a failure is unwinding");
-        if error
-            .parents
-            .last()
-            .is_some_and(|&(_, _, parent)| depth >= parent)
+        if !error.supervisors.is_empty()
+            || error
+                .parents
+                .last()
+                .is_some_and(|&(_, _, parent)| depth >= parent)
         {
             return;
         }

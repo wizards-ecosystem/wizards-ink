@@ -1,5 +1,5 @@
 use super::abi::{Close, LayoutId};
-use super::sites::Name;
+use super::sites::{Name, Site};
 
 /// A block's map describes one constructor. A buffer's map describes one element.
 #[repr(u32)]
@@ -25,6 +25,7 @@ pub enum Kind {
     Callable,
     Task,
     Channel,
+    Fault,
 }
 
 #[repr(u32)]
@@ -87,6 +88,7 @@ pub struct Table<'data> {
     pub offsets: &'data [u32],
     pub slots: &'data [Slot],
     pub names: &'data str,
+    pub sites: &'data [Site],
 }
 
 impl<'data> Table<'data> {
@@ -141,6 +143,7 @@ impl StaticTable {
                     self.names,
                     self.name_bytes,
                 )),
+                sites: &[],
             }
         }
     }

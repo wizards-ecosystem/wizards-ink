@@ -292,7 +292,7 @@ impl Objects<'_> {
     }
 }
 
-fn width(repr: Repr) -> usize {
+pub(super) fn width(repr: Repr) -> usize {
     match repr {
         Repr::Unit => 0,
         Repr::Bool | Repr::I8 | Repr::U8 => 1,

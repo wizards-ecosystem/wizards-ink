@@ -44,32 +44,42 @@ pub unsafe extern "C" fn wizzy_scope(context: *mut Context, action: ScopeAction)
             Reply::Ready => abi::RETURNED,
             Reply::Failed(error) => start::deliver(context, error),
             Reply::Retired(handles, error) => {
-                let mut status =
-                    error.map_or(abi::RETURNED, |error| start::deliver(context, error));
-                for handle in handles {
-                    let task = handle.as_ptr();
-                    if (*task).state == TaskState::Done {
-                        (*task).state = TaskState::Exited;
-                        let id = (*task).header.layout;
-                        let counted = start::inspect(context, None, |table| {
-                            Ok(!table.payload(id, 0).2.is_empty())
-                        })
-                        .expect("task result layout");
-                        if counted {
-                            let slot = ptr::addr_of_mut!((*task).result).cast::<*mut Header>();
-                            let result = slot.replace(ptr::null_mut());
-                            let released = start::wizzy_cleanup(context, result);
-                            status = start::merge(context, status, released);
-                        }
-                    }
-                    let released = start::wizzy_cleanup(context, task.cast());
-                    status = start::merge(context, status, released);
-                }
-                status
+                let status = error.map_or(abi::RETURNED, |error| start::deliver(context, error));
+                retire(context, handles, status)
             }
             _ => unreachable!("a scope returns only retired handles"),
         }
     }
+}
+
+pub(super) unsafe fn retire(
+    context: *mut Context,
+    handles: impl IntoIterator<Item = NonNull<Task>>,
+    mut status: Status,
+) -> Status {
+    // SAFETY: Only the scope owner takes unclaimed results after all its children retire.
+    unsafe {
+        for handle in handles {
+            let task = handle.as_ptr();
+            if (*task).state == TaskState::Done {
+                (*task).state = TaskState::Exited;
+                let id = (*task).header.layout;
+                let counted = start::inspect(context, None, |table| {
+                    Ok(!table.payload(id, 0).2.is_empty())
+                })
+                .expect("task result layout");
+                if counted {
+                    let slot = ptr::addr_of_mut!((*task).result).cast::<*mut Header>();
+                    let result = slot.replace(ptr::null_mut());
+                    let released = start::wizzy_cleanup(context, result);
+                    status = start::merge(context, status, released);
+                }
+            }
+            let released = start::wizzy_cleanup(context, task.cast());
+            status = start::merge(context, status, released);
+        }
+    }
+    status
 }
 
 /// # Safety
@@ -87,13 +97,13 @@ pub unsafe extern "C" fn wizzy_spawn(
     unsafe {
         match scheduler::switch(
             context,
-            Request::Spawn {
+            Request::Spawn(scheduler::Spawn {
                 closure,
                 entry,
                 layout,
                 site,
                 depth: (*context).depth,
-            },
+            }),
         ) {
             Reply::Spawned(handle) => handle.as_ptr(),
             Reply::Failed(error) => {

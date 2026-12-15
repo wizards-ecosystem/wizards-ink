@@ -21,17 +21,21 @@ type Handle = NonNull<Task>;
 type Stack = Coroutine<Resume, Request, Status>;
 
 #[derive(Clone, Copy)]
+pub(super) struct Spawn {
+    pub closure: NonNull<Closure>,
+    pub entry: SpawnEntry,
+    pub layout: LayoutId,
+    pub site: SiteId,
+    pub depth: u32,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Request {
     Start,
     Poll,
     Yield,
-    Spawn {
-        closure: NonNull<Closure>,
-        entry: SpawnEntry,
-        layout: LayoutId,
-        site: SiteId,
-        depth: u32,
-    },
+    Spawn(Spawn),
+    Supervise(Spawn),
     Scope(ScopeAction),
     Channel(super::channel::Operation),
     Join(Handle),
@@ -42,6 +46,7 @@ pub(super) enum Reply {
     Ready,
     Received(Option<super::channel::Packet>),
     Spawned(Handle),
+    Domain(Handle, Option<Failure>),
     Retired(Vec<Handle>, Option<Failure>),
     Failed(Failure),
 }
@@ -112,8 +117,17 @@ fn stack(
     })
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Boundary {
+    #[default]
+    Guest,
+    Domain,
+    Aborting,
+}
+
 #[derive(Default)]
 struct Scope {
+    boundary: Boundary,
     children: BTreeMap<usize, TaskKey>,
     handles: Vec<Handle>,
     failure: Option<Failure>,
@@ -277,11 +291,13 @@ impl Scheduler<'_, '_> {
     fn spawn(
         &mut self,
         task: &mut Runnable,
-        closure: NonNull<Closure>,
-        entry: SpawnEntry,
-        layout: LayoutId,
-        site: SiteId,
-        depth: u32,
+        Spawn {
+            closure,
+            entry,
+            layout,
+            site,
+            depth,
+        }: Spawn,
     ) -> Result<Handle, Failure> {
         let index = task.scopes.len().checked_sub(1).expect("spawn has a scope");
         let scope = &mut task.scopes[index];
@@ -323,13 +339,16 @@ impl Scheduler<'_, '_> {
             }
         };
         let key = self.tasks.allocate();
-        // SAFETY: Scope and caller own the two handle counts. The child retains the closure.
+        // SAFETY: A private domain transfers its closure count and keeps the only handle.
+        // An ordinary spawn leaves both caller counts live until it resumes.
         unsafe {
             (*handle.as_ptr()).slot = key.slot;
             (*handle.as_ptr()).generation = key.generation;
-            object.as_ref().count.set(2);
-            let count = &closure.as_ref().header.count;
-            count.set(count.get() + 1);
+            if scope.boundary == Boundary::Guest {
+                object.as_ref().count.set(2);
+                let count = &closure.as_ref().header.count;
+                count.set(count.get() + 1);
+            }
         }
         let parent = Parent {
             owner: task.key,
@@ -371,6 +390,10 @@ impl Scheduler<'_, '_> {
         if matches!(request, Request::Start) {
             return Progress::Resume(Reply::Ready);
         }
+        let waiting = task
+            .scopes
+            .last()
+            .is_some_and(|scope| scope.boundary != Boundary::Guest);
         let leaving = matches!(
             request,
             Request::Scope(ScopeAction::Exit | ScopeAction::Unwind)
@@ -378,13 +401,15 @@ impl Scheduler<'_, '_> {
         let shielded = task.state.unwind.active();
         let mut interrupted = None;
         if std::mem::take(&mut task.stalled) {
-            interrupted = Some(Failure::new(Cause::Panic(
-                "every task is blocked: the program cannot make progress".to_owned(),
-            )));
+            interrupted = Some(Failure::new(Cause::Deadlock));
         } else if !shielded {
             if task.cancelling {
                 interrupted = Some(Failure::new(Cause::Interrupted));
-            } else if let Some(scope) = task.scopes.iter_mut().find(|s| s.failure.is_some()) {
+            } else if let Some(scope) = task
+                .scopes
+                .iter_mut()
+                .find(|s| s.boundary == Boundary::Guest && s.failure.is_some())
+            {
                 interrupted = scope.failure.take();
             }
         }
@@ -393,13 +418,33 @@ impl Scheduler<'_, '_> {
             for child in task.children() {
                 self.cancel(child);
             }
-            if !leaving {
+            if !leaving && !waiting {
                 return Progress::Resume(Reply::Failed(error));
             }
             let scope = task.scopes.last_mut().expect("closing a task scope");
-            if scope.failure.is_none() {
+            if scope.boundary == Boundary::Domain {
+                scope.boundary = Boundary::Aborting;
+                if let Some(inner) = scope.failure.replace(error) {
+                    scope.record(inner);
+                }
+            } else if scope.failure.is_none() {
                 scope.record(error);
             }
+        }
+        if waiting {
+            let scope = task.scopes.last().expect("parked domain");
+            if !scope.children.is_empty() {
+                return Progress::Park;
+            }
+            let mut scope = task.scopes.pop().expect("quiescent domain");
+            return Progress::Resume(if scope.boundary == Boundary::Domain {
+                Reply::Domain(
+                    scope.handles.pop().expect("a domain has one child"),
+                    scope.failure,
+                )
+            } else {
+                Reply::Retired(scope.handles, scope.failure)
+            });
         }
         let reply = match request {
             Request::Start | Request::Yield => unreachable!(),
@@ -426,13 +471,23 @@ impl Scheduler<'_, '_> {
                 let scope = task.scopes.pop().expect("closing a task scope");
                 Reply::Retired(scope.handles, scope.failure)
             }
-            Request::Spawn {
-                closure,
-                entry,
-                layout,
-                site,
-                depth,
-            } => match self.spawn(task, closure, entry, layout, site, depth) {
+            Request::Supervise(spawn) => {
+                if task.scopes.try_reserve(1).is_err() {
+                    return Progress::Resume(Reply::Failed(fiber::exhausted()));
+                }
+                task.scopes.push(Scope {
+                    boundary: Boundary::Domain,
+                    ..Scope::default()
+                });
+                match self.spawn(task, spawn) {
+                    Ok(_) => return Progress::Park,
+                    Err(failure) => {
+                        task.scopes.pop();
+                        Reply::Failed(failure)
+                    }
+                }
+            }
+            Request::Spawn(spawn) => match self.spawn(task, spawn) {
                 Ok(handle) => Reply::Spawned(handle),
                 Err(error) => Reply::Failed(error),
             },
@@ -496,6 +551,7 @@ impl Scheduler<'_, '_> {
                 Request::Scope(ScopeAction::Exit | ScopeAction::Unwind) => {
                     scope.children.is_empty()
                 }
+                Request::Supervise(_) => scope.boundary != Boundary::Guest,
                 Request::Join(handle) => handle == parent.handle,
                 _ => false,
             };

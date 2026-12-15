@@ -68,6 +68,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             | Form::Environment
             | Form::Channel { .. }
             | Form::Task { .. }
+            | Form::Fault
             | Form::Cell
             | Form::Erased
             | Form::Dictionary

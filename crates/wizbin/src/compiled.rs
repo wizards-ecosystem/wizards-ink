@@ -17,7 +17,7 @@ pub unsafe extern "C" fn wizbin_compiled_main(
     argc: c_int,
     argv: *const *const c_char,
     layouts: *const StaticTable,
-    names: *const u8,
+    _names: *const u8,
     sites: *const Site,
     launch: *const Launch,
 ) -> c_int {
@@ -35,7 +35,9 @@ pub unsafe extern "C" fn wizbin_compiled_main(
     }
     let mut stdout = std::io::stdout();
     // SAFETY: These two descriptors are aligned static data owned by this executable.
-    let (table, launch) = unsafe { ((*layouts).table(), &*launch) };
+    let (mut table, launch) = unsafe { ((*layouts).table(), &*launch) };
+    // SAFETY: The object writer supplies one initialized Site per launch site.
+    table.sites = unsafe { slice::from_raw_parts(sites, launch.site_count) };
     let profile = ExecutionOptions {
         max_call_depth: launch.depth_limit,
     }
@@ -58,15 +60,7 @@ pub unsafe extern "C" fn wizbin_compiled_main(
         Err(error) => super::refused(&mut stderr, &error.to_string()),
         Ok(Ok(())) => 0,
         Ok(Err(failure)) => {
-            // SAFETY: The object writer interns UTF-8 and emits contiguous site records
-            // with offsets into that string. Both extents come from its launch descriptor.
-            let (sites, names) = unsafe {
-                (
-                    slice::from_raw_parts(sites, launch.site_count),
-                    std::str::from_utf8_unchecked(slice::from_raw_parts(names, launch.name_bytes)),
-                )
-            };
-            let message = sites::render(&failure, sites, names);
+            let message = sites::render(&failure, table.sites, table.names);
             let _ = stderr.lock().write_all(message.as_bytes());
             1
         }

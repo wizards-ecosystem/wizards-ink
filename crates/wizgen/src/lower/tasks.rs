@@ -1,7 +1,11 @@
 use cranelift::codegen::ir::{MemFlagsData, UserFuncName};
 use cranelift::module::{FuncId, Linkage, Module};
-use cranelift::prelude::{AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, types};
+use cranelift::prelude::{
+    AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
+};
 use wizexec::compiled::abi;
+use wizexec::compiled::fault::TextOp;
+use wizir::builtin::Builtin as B;
 use wizir::code::{Reg, Shape, Type, TypeId};
 
 use super::body::Emit;
@@ -22,18 +26,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         {
             return Err("spawn result does not match its closure".to_owned());
         }
-        let adapter = if let Some(&adapter) = self.compiler.task_entries.get(&closure_ty) {
-            adapter
-        } else {
-            let adapter = define_adapter(self.compiler, closure_ty, result)?;
-            self.compiler.task_entries.insert(closure_ty, adapter);
-            adapter
-        };
-        let adapter = self
-            .compiler
-            .module
-            .declare_func_in_func(adapter, self.b.func);
-        let thunk = self.b.ins().func_addr(types::I64, adapter);
+        let thunk = self.task_thunk(closure_ty, result)?;
         let closure = self.single(source)?;
         let layout = self.b.ins().iconst(types::I32, i64::from(task_layout.0));
         let site = self.site();
@@ -45,6 +38,73 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.allocated(task);
         self.release(source);
         self.write(dst, &[task])
+    }
+
+    pub(super) fn supervise(
+        &mut self,
+        dst: Reg,
+        source: Reg,
+        policy: Option<Reg>,
+    ) -> Result<(), String> {
+        let Some(Type::Owned(closure_ty)) = self.typing.before(self.pc, source) else {
+            return Err("supervise needs an owned closure".to_owned());
+        };
+        let result = match self.compiler.layouts.types().get(closure_ty) {
+            Some(Shape::Closure(params, result)) if params.is_empty() => *result,
+            _ => return Err("supervise needs a zero-argument closure".to_owned()),
+        };
+        let world = &self.compiler.program.world;
+        let task = self.compiler.layouts.task(world, result)?;
+        self.compiler.layouts.fault(world)?;
+        let outcome = self.result_layout()?;
+        if !matches!(self.compiler.layouts.layout(outcome).form, Form::Enum { declaration } if declaration == world.result)
+        {
+            return Err("supervise needs a Result outcome".to_owned());
+        }
+        let thunk = self.task_thunk(closure_ty, result)?;
+        let closure = self.single(source)?;
+        let policy_value = if let Some(reg) = policy {
+            self.single(reg)?
+        } else {
+            self.b.ins().iconst(types::I64, 0)
+        };
+        let task = self.b.ins().iconst(types::I32, i64::from(task.0));
+        let outcome_layout = self.b.ins().iconst(types::I32, i64::from(outcome.0));
+        let site = self.site();
+        let call = self.b.ins().call(
+            self.runtime.supervise,
+            &[
+                self.ctx,
+                closure,
+                thunk,
+                task,
+                outcome_layout,
+                policy_value,
+                site,
+            ],
+        );
+        let result = self.b.inst_results(call)[0];
+        self.take(source);
+        self.allocated(result);
+        if let Some(reg) = policy {
+            self.release(reg);
+        }
+        self.write(dst, &[result])
+    }
+
+    fn task_thunk(&mut self, closure_ty: TypeId, result: TypeId) -> Result<Value, String> {
+        let adapter = if let Some(&adapter) = self.compiler.task_entries.get(&closure_ty) {
+            adapter
+        } else {
+            let adapter = define_adapter(self.compiler, closure_ty, result)?;
+            self.compiler.task_entries.insert(closure_ty, adapter);
+            adapter
+        };
+        let adapter = self
+            .compiler
+            .module
+            .declare_func_in_func(adapter, self.b.func);
+        Ok(self.b.ins().func_addr(types::I64, adapter))
     }
 
     pub(super) fn task_handle(&mut self, dst: Reg, source: Reg, join: bool) -> Result<(), String> {
@@ -97,6 +157,110 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         self.release(source);
         self.write(dst, &values)
+    }
+
+    pub(super) fn fault(&mut self, dst: Reg, kind: B, start: Reg) -> Result<(), String> {
+        let fault = self.single(start)?;
+        match kind {
+            B::FaultKind => {
+                let layout = self.result_layout()?;
+                let Form::Enum { declaration } = self.compiler.layouts.layout(layout).form else {
+                    return Err("fault kind needs an enum result".to_owned());
+                };
+                if declaration != self.compiler.program.world.fault_kind {
+                    return Err("fault kind needs FaultKind".to_owned());
+                }
+                let variants = self.compiler.layouts.layout(layout).variants.len();
+                if variants == 0
+                    || self
+                        .compiler
+                        .layouts
+                        .layout(layout)
+                        .variants
+                        .iter()
+                        .any(|v| !v.fields.is_empty())
+                {
+                    return Err("FaultKind needs fieldless variants".to_owned());
+                }
+                let call = self.b.ins().call(self.runtime.fault_kind, &[fault]);
+                let tag = self.b.inst_results(call)[0];
+                let done = self.b.create_block();
+                self.b.append_block_param(done, types::I64);
+                for variant in 0..variants {
+                    let chosen = self.b.create_block();
+                    let next = self.b.create_block();
+                    let matches = self.b.ins().icmp_imm_s(IntCC::Equal, tag, variant as i64);
+                    self.b.ins().brif(matches, chosen, &[], next, &[]);
+                    self.b.switch_to_block(chosen);
+                    let value =
+                        self.static_value(layout, super::Static::Variant(variant as u32))?;
+                    self.b.ins().jump(done, &[value.into()]);
+                    self.b.switch_to_block(next);
+                }
+                let trap = self
+                    .b
+                    .ins()
+                    .iconst(types::I32, abi::TrapKind::Unreachable as i64);
+                self.raise(trap);
+                self.b.switch_to_block(done);
+                let value = self.b.block_params(done)[0];
+                self.write(dst, &[value])
+            }
+            B::FaultRestarts => {
+                let call = self.b.ins().call(self.runtime.fault_restarts, &[fault]);
+                let restarts = self.b.inst_results(call)[0];
+                self.write(dst, &[restarts])
+            }
+            B::FaultMessage | B::FaultSummary | B::FaultReport | B::FaultSite => {
+                let layout = self.result_layout()?;
+                if self.compiler.layouts.layout(layout).form != Form::Text {
+                    return Err("fault text needs a String result".to_owned());
+                }
+                let operation = match kind {
+                    B::FaultMessage => TextOp::Message,
+                    B::FaultSummary => TextOp::Summary,
+                    B::FaultReport => TextOp::Report,
+                    B::FaultSite => TextOp::Site,
+                    _ => unreachable!(),
+                };
+                let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));
+                let operation = self.b.ins().iconst(types::I32, operation as i64);
+                let call = self.b.ins().call(
+                    self.runtime.fault_text,
+                    &[self.ctx, fault, layout, operation],
+                );
+                let text = self.b.inst_results(call)[0];
+                self.allocated(text);
+                self.write(dst, &[text])
+            }
+            B::FaultSuppressed => {
+                let world = &self.compiler.program.world;
+                let fault_layout = self.compiler.layouts.fault(world)?;
+                let layout = self.result_layout()?;
+                let Form::Sequence { element } = self.compiler.layouts.layout(layout).form else {
+                    return Err("suppressed faults need a List result".to_owned());
+                };
+                if self.compiler.layouts.layout(fault_layout).ty != element {
+                    return Err("suppressed faults need List<Fault>".to_owned());
+                }
+                let id = self.b.ins().iconst(types::I32, i64::from(layout.0));
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.runtime.fault_suppressed, &[self.ctx, fault, id]);
+                let buffer = self.b.inst_results(call)[0];
+                self.allocated(buffer);
+                self.full_buffer(dst, buffer)
+            }
+            B::FaultPropagate => {
+                self.b
+                    .ins()
+                    .call(self.runtime.fault_propagate, &[self.ctx, fault]);
+                self.propagate();
+                Ok(())
+            }
+            _ => Err(format!("unsupported native fault builtin {kind:?}")),
+        }
     }
 }
 

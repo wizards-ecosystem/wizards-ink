@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use wizexec::compiled::abi::{Close, LayoutId};
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
-use wizexec::compiled::sites::Name;
+use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{Shape, TypeId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::prelude::DENIAL;
@@ -17,6 +17,7 @@ pub struct Metadata {
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
     slots: Vec<Slot>,
+    pub(super) sites: Vec<Site>,
     names: String,
     name_index: BTreeMap<String, Name>,
 }
@@ -44,6 +45,10 @@ impl Metadata {
                 Form::Channel { .. } => {
                     data.payload(entry.object_size, &[], &[], Name::default())?;
                     Kind::Channel
+                }
+                Form::Fault => {
+                    data.payload(entry.object_size, &[], &[], Name::default())?;
+                    Kind::Fault
                 }
                 Form::Task { .. } => {
                     data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
@@ -197,6 +202,7 @@ impl Metadata {
             offsets: &self.offsets,
             slots: &self.slots,
             names: &self.names,
+            sites: &self.sites,
         }
     }
 

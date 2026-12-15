@@ -87,6 +87,7 @@ pub(super) fn parts(layout: &Layout) -> Vec<Type> {
         | Form::Environment
         | Form::Channel { .. }
         | Form::Task { .. }
+        | Form::Fault
         | Form::Cell
         | Form::Erased
         | Form::Dictionary
