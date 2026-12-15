@@ -1,0 +1,22 @@
+import report.Edit
+
+pub fn apply(text: String, edits: List<Edit>) -> Result<String, String> {
+    var ordered = edits
+    ordered.sort_by_key(fn(edit) { (edit.start, edit.end) })
+    let original = text.encode_utf8()
+    var output = Bytes()
+    var at = 0
+    for edit in ordered {
+        if edit.start < at || edit.end < edit.start || edit.end > original.len() {
+            return Err("overlapping-fixes")
+        }
+        output.extend(original[at..edit.start])
+        output.extend(edit.replacement.encode_utf8())
+        at = edit.end
+    }
+    output.extend(original[at..original.len()])
+    match output.decode_utf8() {
+        Ok(source) => Ok(source)
+        Err(_) => Err("a fix splits a character")
+    }
+}

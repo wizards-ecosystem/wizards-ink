@@ -1,0 +1,229 @@
+import diagnostics
+import driver
+import fix_edits
+import format_check
+import query_inputs
+import query_inputs.Snapshot
+import report.Diagnostic
+import report.Edit
+
+pub struct Change {
+    path: String
+    original: String
+    source: String
+}
+
+pub struct Withheld {
+    path: String
+    package: String
+    source: String
+    issues: List<Diagnostic>
+}
+
+pub struct Plan {
+    changes: List<Change>
+    withheld: List<Withheld>
+}
+
+pub struct Refusal {
+    code: String
+    message: String
+}
+
+fn refused(code: String, message: String) -> Refusal {
+    Refusal(code, message)
+}
+
+pub fn make(opened: Snapshot, complete: Bool) -> Result<Plan, Refusal> {
+    if let Some(what) = opened.analysis.pending {
+        return Err(refused("not-yet", "not-yet {what}"))
+    }
+    var current = opened
+    var settled = false
+    for _ in 0..8 {
+        var texts = Map<Int, String>()
+        for index in 0..current.count {
+            let module = current.modules[index]
+            if module.key.package != "" {
+                continue
+            }
+            var edits = List<Edit>()
+            for issue in diagnostics.ordered(current.analysis.issues[index]) {
+                for fix in issue.fixits {
+                    if fix.machine {
+                        edits.extend(fix.edits)
+                    }
+                }
+            }
+            if edits.len() == 0 {
+                continue
+            }
+            let patched = match fix_edits.apply(module.outlined.text, edits) {
+                Ok(text) => text
+                Err(why) =>
+                    return Err(refused("overlapping-fixes", "{why} in {module.path}"))
+            }
+            if patched == module.outlined.text {
+                continue
+            }
+            let formatted = match driver.canonical(
+                patched,
+                format_check.read_at(patched, module.outlined.syntax.level),
+            ) {
+                Ok((text, _)) => text
+                Err(_) => match driver.canonical(
+                    module.outlined.text,
+                    format_check.read_at(
+                        module.outlined.text,
+                        module.outlined.syntax.level,
+                    ),
+                ) {
+                    Ok(_) =>
+                        return Err(
+                            refused(
+                                "fix-broke-the-file",
+                                "a fix applied to {module.path} left source `wzi fmt` refuses, and the file parsed before it: the fix-it is wrong. Nothing was written.",
+                            ),
+                        )
+                    Err(_) => patched
+                }
+            }
+            if formatted != module.outlined.text {
+                texts[index] = formatted
+            }
+        }
+        if texts.len() == 0 {
+            settled = true
+            break
+        }
+        current = match query_inputs.recheck_workspace(
+            current,
+            texts,
+            Map<Int, (String, String)>(),
+        ) {
+            Ok(next) => next
+            Err(why) => return Err(refused("fix-broke-the-file", why))
+        }
+        if let Some(what) = current.analysis.pending {
+            return Err(refused("not-yet", "not-yet {what}"))
+        }
+    }
+    if !settled {
+        return Err(
+            refused(
+                "fixes-do-not-settle",
+                "still finding fixes after 8 rounds: two of them may be undoing each other. Nothing was written.",
+            ),
+        )
+    }
+    var formatted = Map<Int, String>()
+    for index in 0..current.count {
+        let module = current.modules[index]
+        if module.key.package != ""
+            || module.outlined.text == opened.modules[index].outlined.text {
+            continue
+        }
+        if let Ok((source, _)) = driver.canonical(
+            module.outlined.text,
+            format_check.read_at(module.outlined.text, module.outlined.syntax.level),
+        ) {
+            if source != module.outlined.text {
+                formatted[index] = source
+            }
+        }
+    }
+    if formatted.len() > 0 {
+        current = match query_inputs.recheck_workspace(
+            current,
+            formatted,
+            Map<Int, (String, String)>(),
+        ) {
+            Ok(next) => next
+            Err(why) => return Err(refused("fix-broke-the-file", why))
+        }
+    }
+    try safe(opened, current, complete)
+    var changes = List<Change>()
+    var withheld = List<Withheld>()
+    for index in 0..current.count {
+        let module = current.modules[index]
+        if module.key.package == "" {
+            let source = module.outlined.text
+            let original = opened.modules[index].outlined.text
+            if source != original {
+                changes.push(Change(path: module.path, original, source))
+            }
+        } else {
+            let issues = diagnostics
+                .ordered(current.analysis.issues[index])
+                .filter(
+                    fn(issue) {
+                        issue.code == "noncanonical-name"
+                            || issue.fixits.any(fn(fix) { fix.machine })
+                    },
+                )
+            if issues.len() > 0 {
+                withheld.push(
+                    Withheld(
+                        path: module.path,
+                        package: module.key.package,
+                        source: module.outlined.text,
+                        issues,
+                    ),
+                )
+            }
+        }
+    }
+    Ok(Plan(changes, withheld))
+}
+
+fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal> {
+    if let Some(what) = after.analysis.pending {
+        return Err(refused("not-yet", "not-yet {what}"))
+    }
+    for index in 0..after.count {
+        if after.modules[index].key.package != "" {
+            continue
+        }
+        let changed =
+            after.modules[index].outlined.text != before.modules[index].outlined.text
+        var previous = Set<(String, Int, Int)>()
+        if !changed {
+            for issue in diagnostics.ordered(before.analysis.issues[index]) {
+                if !issue.warning {
+                    previous.add((issue.code, issue.start, issue.end))
+                }
+            }
+        }
+        for issue in diagnostics.ordered(after.analysis.issues[index]) {
+            if !issue.warning
+                && (changed || !previous.contains((issue.code, issue.start, issue.end))) {
+                return Err(
+                    refused(
+                        "fix-left-an-error",
+                        "the fixes would leave error[{issue.code}] in {after.modules[index].path}. Nothing was written.",
+                    ),
+                )
+            }
+            if complete && issue.code == "noncanonical-name" {
+                return Err(
+                    refused(
+                        "not-yet",
+                        "fixing canonical names in {after.modules[index].path} needs a project-wide rename, which this toolchain does not yet carry. Nothing was written.",
+                    ),
+                )
+            }
+        }
+        for issue in diagnostics.ordered(after.analysis.issues[index]) {
+            if issue.fixits.any(fn(fix) { fix.machine }) {
+                return Err(
+                    refused(
+                        "fixes-do-not-settle",
+                        "formatting reintroduced a machine-applicable fix; nothing was written",
+                    ),
+                )
+            }
+        }
+    }
+    Ok(())
+}
