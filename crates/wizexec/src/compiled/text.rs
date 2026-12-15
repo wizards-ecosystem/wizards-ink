@@ -75,7 +75,7 @@ pub unsafe extern "C" fn wizzy_text_slice(
     let text = unsafe { text_str(text) };
     match SliceRequest::new(start, end, inclusive != 0).text(text, bytes != 0) {
         // SAFETY: The source stays live and allocation copies its selected bytes.
-        Ok(text) => unsafe { copy_text(context, layout, text.as_bytes(), site) },
+        Ok(text) => unsafe { copy_text(context, layout, text, site) },
         Err(message) => {
             // SAFETY: The active context records this panic at the builtin call site.
             unsafe { super::start::panic_at(context, site, message) };
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn wizzy_text_repeat(
     let bytes = unsafe { text_bytes(text) };
     if bytes.is_empty() || count == 0 {
         // SAFETY: The empty result still receives its own counted object.
-        return unsafe { copy_text(context, layout, &[], site) };
+        return unsafe { copy_text(context, layout, "", site) };
     }
     let Some(len) = usize::try_from(count)
         .ok()
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn wizzy_text_parts(
     }
     for part in pieces(text, separator, mode) {
         // SAFETY: The part borrows the live source text until the copy completes.
-        let child = unsafe { copy_text(context, text_layout, part.as_bytes(), site) };
+        let child = unsafe { copy_text(context, text_layout, part, site) };
         if child.is_null() {
             // SAFETY: The initialized prefix owns each child exactly once.
             unsafe { failed_parts(context, buffer.as_ptr()) };
@@ -360,49 +360,52 @@ pub unsafe extern "C" fn wizzy_text_transform(
             Transform::Lower => Cow::Owned(text.to_lowercase()),
             Transform::Trim => Cow::Borrowed(text.trim()),
         };
-        copy_text(context, layout, changed.as_bytes(), site)
+        copy_text(context, layout, &changed, site)
     }
 }
 
 /// # Safety
 /// `text` names a live UTF-8 text object.
-unsafe fn text_str<'text>(text: *const Text) -> &'text str {
+pub(super) unsafe fn text_str<'text>(text: *const Text) -> &'text str {
     // SAFETY: Text objects contain initialized UTF-8 bytes.
     unsafe { std::str::from_utf8_unchecked(text_bytes(text)) }
 }
 
-/// # Safety
-/// `context` is active, `layout` is the text layout, and `bytes` remains live through copying.
 unsafe fn copy_text(
     context: *mut Context,
     layout: LayoutId,
-    bytes: &[u8],
-    site: super::abi::SiteId,
+    text: &str,
+    site: SiteId,
 ) -> *mut Text {
+    // SAFETY: The active task and text layout come from the builtin call.
+    let result = unsafe { owned_text(context, layout, text) };
+    if result.is_null() {
+        // SAFETY: The pending allocation failure belongs to this builtin.
+        unsafe { super::start::wizzy_trace(context, site) };
+    }
+    result
+}
+
+/// # Safety
+/// The task is active and the layout is String.
+pub(super) unsafe fn owned_text(context: *mut Context, layout: LayoutId, text: &str) -> *mut Text {
     let Some(total) = size_of::<Text>()
-        .checked_add(bytes.len())
-        .and_then(|size| u64::try_from(size).ok())
+        .checked_add(text.len())
+        .filter(|&size| isize::try_from(size).is_ok())
     else {
         // SAFETY: The active task records the exhausted allocation.
+        return unsafe { exhausted(context).cast() };
+    };
+    // SAFETY: The allocation includes the header and all copied UTF-8 bytes.
+    let result = unsafe { wizzy_alloc(context, layout, total as u64).cast::<Text>() };
+    if !result.is_null() {
+        // SAFETY: The new object is disjoint from the borrowed source.
         unsafe {
-            exhausted(context);
-            super::start::wizzy_trace(context, site);
+            (*result).len = text.len() as u64;
+            ptr::copy_nonoverlapping(text.as_ptr(), result.add(1).cast(), text.len());
         }
-        return ptr::null_mut();
-    };
-    // SAFETY: The requested size includes the header and all copied bytes.
-    let result = unsafe { wizzy_alloc(context, layout, total).cast::<Text>() };
-    let Some(result) = NonNull::new(result) else {
-        // SAFETY: The allocation refusal needs the builtin's call-site frame.
-        unsafe { super::start::wizzy_trace(context, site) };
-        return ptr::null_mut();
-    };
-    // SAFETY: The destination is a fresh block with enough space for the source bytes.
-    unsafe {
-        (*result.as_ptr()).len = bytes.len() as u64;
-        ptr::copy_nonoverlapping(bytes.as_ptr(), result.as_ptr().add(1).cast(), bytes.len());
     }
-    result.as_ptr()
+    result
 }
 
 #[repr(u32)]
@@ -579,7 +582,7 @@ pub unsafe extern "C" fn wizzy_render(
 
 /// # Safety
 /// `text` names a live text object whose initialized byte extent is its length.
-unsafe fn text_bytes<'text>(text: *const Text) -> &'text [u8] {
+pub(super) unsafe fn text_bytes<'text>(text: *const Text) -> &'text [u8] {
     // SAFETY: The caller keeps the object live and its byte extent initialized.
     unsafe { slice::from_raw_parts(text.add(1).cast::<u8>(), (*text).len as usize) }
 }

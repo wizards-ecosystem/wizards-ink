@@ -1,13 +1,13 @@
 use std::cmp::Ordering;
 use std::mem::size_of;
 use std::ptr;
-use std::slice;
 
 use wizir::numeric::{FloatKind, RawFloat};
 
 use super::Refused;
 use super::abi::{Buffer, Header, LayoutId, Sequence, Text};
 use super::layouts::{Kind, Repr, Slot, Table};
+use super::text::text_bytes;
 
 enum Step<'data> {
     Pair {
@@ -290,11 +290,6 @@ fn raw(kind: FloatKind, left: u64, right: u64) -> Ordering {
     RawFloat::from_bits(kind, left)
         .total_key()
         .compare(RawFloat::from_bits(kind, right).total_key())
-}
-
-unsafe fn text_bytes<'text>(text: *const Text) -> &'text [u8] {
-    // SAFETY: The object's length names its initialized bytes after the fixed text prefix.
-    unsafe { slice::from_raw_parts(text.add(1).cast(), (*text).len as usize) }
 }
 
 unsafe fn element(

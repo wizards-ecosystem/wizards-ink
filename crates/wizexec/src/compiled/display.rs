@@ -1,13 +1,13 @@
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
 use std::ptr;
-use std::slice;
 
 use wizir::numeric::{FloatKind, RawFloat};
 
 use super::Refused;
 use super::abi::{self, Buffer, Header, Text};
 use super::layouts::{Kind, Repr, Slot, Table};
+use super::text::text_str;
 
 struct Output(String);
 
@@ -152,7 +152,7 @@ impl<'data> Renderer<'data> {
                 match kind {
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.
-                        let text = unsafe { text(object.cast::<Text>()) };
+                        let text = unsafe { text_str(object.cast::<Text>()) };
                         emit!(self.out, "{text:?}");
                     }
                     Kind::Block | Kind::Variant | Kind::Desc => {
@@ -435,13 +435,6 @@ unsafe fn wide(address: *const u8) -> u128 {
     u128::from(low) | (u128::from(high) << 64)
 }
 
-unsafe fn text<'value>(object: *const Text) -> &'value str {
-    // SAFETY: Text bytes follow the header and form initialized UTF-8.
-    let bytes = unsafe { slice::from_raw_parts(object.add(1).cast(), (*object).len as usize) };
-    // SAFETY: Compiled Text always contains UTF-8.
-    unsafe { std::str::from_utf8_unchecked(bytes) }
-}
-
 unsafe fn window(table: Table<'_>, address: *const u8) -> Result<Window, Refused> {
     // SAFETY: Sequence fields are pointer, start and length machine words.
     let (buffer, start, len) = unsafe {
@@ -475,7 +468,7 @@ unsafe fn text_field<'value>(object: *const Header, slot: Slot) -> &'value str {
     // SAFETY: The named field is a live text pointer.
     let pointer = unsafe { read::<*const Text>(object.cast::<u8>().add(slot.offset as usize)) };
     // SAFETY: Text bytes are valid for the source object's lifetime.
-    unsafe { text(pointer) }
+    unsafe { text_str(pointer) }
 }
 
 fn named(table: Table<'_>, header: &Header, label: &str) -> Option<Slot> {

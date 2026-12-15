@@ -1,9 +1,11 @@
 mod arithmetic;
 mod body;
 mod builtins;
+mod bytes;
 mod calls;
 mod compare;
 mod constant;
+mod conversion;
 mod format;
 mod host;
 pub mod layouts;

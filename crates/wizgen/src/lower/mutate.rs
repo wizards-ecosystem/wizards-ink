@@ -3,6 +3,7 @@ use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizir::builtin::Builtin as B;
+use wizir::bytes::Operation;
 use wizir::code::{Reg, Type};
 
 use super::body::Emit;
@@ -22,6 +23,20 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
+            (B::StrEncodeUtf8 | B::ListToBytes | B::BytesDecodeUtf8, []) if count == 1 => {
+                self.convert_bytes(dst, kind, start)?;
+            }
+            (B::BytesNumber(Operation::Read, number, endian), []) => {
+                self.read_number(dst, start, number, endian)?;
+            }
+            (
+                B::BytesNumber(op @ (Operation::Write | Operation::Push), number, endian),
+                [receiver],
+            ) if receiver.param == 0 => {
+                let target = self.project(receiver.source.place, true)?;
+                self.write_number(start, target, number, endian, op == Operation::Push)?;
+                self.write(dst, &[])?;
+            }
             (B::ListConcat | B::BytesConcat, []) if count == 2 => {
                 let left = self.borrowed(start)?;
                 let right = self.borrowed(start + 1)?;
@@ -180,7 +195,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.compiler.layout(element)
     }
 
-    fn resize(
+    pub(super) fn resize(
         &mut self,
         target: Target,
         [buffer, start, _]: [Value; 3],
