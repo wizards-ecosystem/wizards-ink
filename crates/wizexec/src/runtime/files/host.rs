@@ -161,6 +161,11 @@ impl HostFiles {
             FsRequest::Remove { dir, path, what } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
+                if path.as_os_str().is_empty() {
+                    return Err(
+                        io::Error::new(io::ErrorKind::InvalidInput, "empty entry name").into(),
+                    );
+                }
                 match what {
                     Removal::File => dir.remove_file(path)?,
                     Removal::Dir => dir.remove_dir(path)?,

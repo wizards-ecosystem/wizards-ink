@@ -359,11 +359,10 @@ pub(super) fn check_replacement(
     if found.is_some_and(|entry| entry.kind != Kind::File)
         && expected.is_none_or(|entry| entry.kind != Kind::File)
     {
-        return Err(io::Error::new(
+        return Err(FsFailure::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{path} is not a regular file"),
-        )
-        .into());
+        )));
     }
     if found != expected {
         return Err(FsFailure::Changed(format!(
@@ -371,11 +370,10 @@ pub(super) fn check_replacement(
         )));
     }
     if found.is_some_and(|entry| entry.read_only) {
-        return Err(io::Error::new(
+        return Err(FsFailure::Io(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("{path} is read-only"),
-        )
-        .into());
+        )));
     }
     Ok(())
 }
