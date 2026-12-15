@@ -36,30 +36,45 @@ pub fn issues(snapshot: Snapshot) -> List<json.Value> {
         .map(fn(row) { diagnostics.structured(row.source, row.issue) })
 }
 
-fn fact(snapshot: Snapshot, cursor: Cursor) -> Fact? {
+struct Selection {
+    known: Fact?
+    expression: NodeId?
+}
+
+fn select(snapshot: Snapshot, cursor: Cursor) -> Selection {
     let found = snapshot.analysis.program
     let syntax = snapshot.modules[cursor.index].outlined.syntax
-    var best: Fact? = None
-    var width = syntax.source.len() + 1
+    var known: Fact? = None
+    var expression: NodeId? = None
+    var known_width = syntax.source.len() + 1
+    var expression_width = known_width
     for body in found.modules[cursor.index].bodies {
         for row in 0..body.types.len() {
+            let ty = body.types[row] ?? continue
             let node = NodeId(index: body.first + row)
-            if view.generated(syntax, node) || view.kind(syntax, node) == NodeKind.Block {
+            if view.generated(syntax, node) {
                 continue
             }
             let start = view.start(syntax, node)
             let end = view.end(syntax, node)
-            if start <= cursor.offset && cursor.offset < end && end - start < width {
-                if let Some(ty) = body.types[row] {
-                    if found.world.types.kinds[ty.index] != types.Type.Failed {
-                        best = Some(Fact(body, node, row, ty))
-                        width = end - start
-                    }
-                }
+            if cursor.offset < start || cursor.offset >= end {
+                continue
+            }
+            let width = end - start
+            let kind = view.kind(syntax, node)
+            if width < expression_width
+                && (view.is_expression(kind) || kind == NodeKind.LetStmt) {
+                expression = Some(node)
+                expression_width = width
+            }
+            if width < known_width
+                && found.world.types.kinds[ty.index] != types.Type.Failed {
+                known = Some(Fact(body, node, row, ty))
+                known_width = width
             }
         }
     }
-    best
+    Selection(known, expression)
 }
 
 pub fn generics(found: World, body: typed.Body) -> List<String> {
@@ -107,7 +122,7 @@ pub fn type_at(snapshot: Snapshot, cursor: Cursor) -> String? {
             _ => {}
         }
     }
-    let fact = fact(snapshot, cursor) ?? return None
+    let fact = select(snapshot, cursor).known ?? return None
     Some(found.display(generics(found, fact.body), fact.ty))
 }
 
@@ -146,8 +161,9 @@ pub fn probe_hole(
         return Ok(Some(ProbedHole(snapshot, hole, written: true)))
     }
     let syntax = snapshot.modules[cursor.index].outlined.syntax
-    if let Some(hit) = fact(snapshot, cursor) {
-        if view.start(syntax, hit.node) < cursor.offset {
+    if let Some(node) = select(snapshot, cursor).expression {
+        if view.kind(syntax, node) != NodeKind.Block
+            && view.start(syntax, node) < cursor.offset {
             return Ok(None)
         }
     }
@@ -263,7 +279,7 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
             return Some(target)
         }
     }
-    let fact = fact(snapshot, cursor) ?? return None
+    let fact = select(snapshot, cursor).known ?? return None
     let found = snapshot.analysis.program.world
     match fact.body.names[fact.row] {
         Some(typed.Resolution.LocalSlot(slot)) =>
@@ -452,7 +468,13 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
             )
         }
     }
-    let hit = fact(snapshot, cursor) ?? return None
+    let position = select(snapshot, cursor)
+    let hit = position.known ?? return None
+    let node = if view.is_pattern(view.kind(syntax, hit.node)) {
+        hit.node
+    } else {
+        position.expression ?? hit.node
+    }
     let what = match hit.body.names[hit.row] {
         Some(typed.Resolution.LocalSlot(_)) => "binding"
         Some(typed.Resolution.CaptureIndex(_)) => "capture"
@@ -460,8 +482,8 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     }
     let at = Location(
         source: snapshot.units[cursor.index],
-        start: view.start(syntax, hit.node),
-        end: view.end(syntax, hit.node),
+        start: view.start(syntax, node),
+        end: view.end(syntax, node),
     )
     Some(
         Hover(

@@ -671,6 +671,9 @@
     {"send": {"method": "open", "params": {"file": "{dir}/candidate_1.wzi"}, "id": "open-invalid"}},
     {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 0, "file": "{dir}/candidate_1.wzi"}, "id": "invalid"}},
     {"send": {"method": "noSuchQuery", "params": {}, "id": "unknown"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/src/main.wzi", "source": "fn main() {\n    let value: Int = \n}\n"}, "id": "missing-value"}},
+    {"send": {"method": "expectedType", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-type"}},
+    {"send": {"method": "fits", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-fits"}},
     {"send": {"method": "shutdown", "id": 10}}
   ]
 },
