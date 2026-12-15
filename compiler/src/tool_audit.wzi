@@ -56,7 +56,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
 
 fn show_trust(machine: Bool, steps: List<tool_trust.Step>) uses io {
     if machine {
-        io.write("{tool_json.pretty(tool_trust.document(steps))}\n")
+        io.write("{tool_json.pretty(steps)}\n")
     } else {
         if steps.len() == 0 {
             io.write("no build steps: `wzi.toml` declares no `[build.<step>]`\n")

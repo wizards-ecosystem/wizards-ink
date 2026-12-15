@@ -27,8 +27,6 @@ let capabilities_key = "io.modelcontextprotocol/clientCapabilities"
 
 let client_key = "io.modelcontextprotocol/clientInfo"
 
-let server_key = "io.modelcontextprotocol/serverInfo"
-
 let log_key = "io.modelcontextprotocol/logLevel"
 
 let close_tool = "closeWorkspace"
@@ -82,6 +80,85 @@ struct Implementation {
     version: String
 }
 
+struct ModernMeta {
+    server_info: Implementation as "io.modelcontextprotocol/serverInfo"
+}
+
+struct DiscoveryResult {
+    supported_versions: List<String> as "supportedVersions"
+    capabilities: ServerCapabilities
+    instructions: String
+    ttl_ms: Int as "ttlMs"
+    cache_scope: String as "cacheScope"
+    result_type: String as "resultType"
+    meta: ModernMeta as "_meta"
+}
+
+struct ToolsResult {
+    tools: json.Value
+}
+
+struct ModernToolsResult {
+    tools: json.Value
+    ttl_ms: Int as "ttlMs"
+    cache_scope: String as "cacheScope"
+    result_type: String as "resultType"
+    meta: ModernMeta as "_meta"
+}
+
+struct Resource {
+    uri: String
+    name: String
+    mime_type: String as "mimeType"
+}
+
+struct ResourcesResult {
+    resources: List<Resource>
+}
+
+struct ModernResourcesResult {
+    resources: List<Resource>
+    ttl_ms: Int as "ttlMs"
+    cache_scope: String as "cacheScope"
+    result_type: String as "resultType"
+    meta: ModernMeta as "_meta"
+}
+
+struct ResourceContents {
+    uri: String
+    mime_type: String as "mimeType"
+    text: String
+}
+
+struct ReadResult {
+    contents: List<ResourceContents>
+}
+
+struct ModernReadResult {
+    contents: List<ResourceContents>
+    result_type: String as "resultType"
+    meta: ModernMeta as "_meta"
+}
+
+struct TextContent {
+    kind: String as "type"
+    text: String
+}
+
+struct ToolResult {
+    content: List<TextContent>
+    is_error: Bool as "isError"
+    structured_content: json.Value as "structuredContent"
+}
+
+struct ModernToolResult {
+    content: List<TextContent>
+    is_error: Bool as "isError"
+    structured_content: json.Value as "structuredContent"
+    result_type: String as "resultType"
+    meta: ModernMeta as "_meta"
+}
+
 pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
     var connection = Connection(
         input,
@@ -96,12 +173,11 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
             tool_wire.Read.End => return
             tool_wire.Read.LineRead(line) => line
             tool_wire.Read.TooLong => {
-                tool_wire.write_line(
+                tool_wire.write_encoded(
                     tool_rpc.error(
                         None,
                         -32700,
                         "message exceeds the {tool_wire.message_limit}-byte limit",
-                        None,
                     ),
                 )
                 continue
@@ -113,8 +189,8 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         let value: json.Value = match tool_wire.parsed(line) {
             Ok(value) => value
             Err(why) => {
-                tool_wire.write_line(
-                    tool_rpc.error(None, -32700, "parse error: {why}", None),
+                tool_wire.write_encoded(
+                    tool_rpc.error(None, -32700, "parse error: {why}"),
                 )
                 continue
             }
@@ -122,7 +198,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         match incoming(value) {
             Ok(message) => {
                 if let Some(reply) = answer(caps, &connection, message) {
-                    tool_wire.write_line(reply)
+                    tool_wire.write_encoded(reply)
                 }
             }
             Err(why) => {
@@ -130,7 +206,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
                     Some(id) if tool_rpc.valid_id(id) => Some(id)
                     _ => None
                 }
-                tool_wire.write_line(tool_rpc.error(id, -32600, why, None))
+                tool_wire.write_encoded(tool_rpc.error(id, -32600, why))
             }
         }
     }
@@ -159,11 +235,11 @@ fn incoming(value: json.Value) -> Result<Message, String> {
     Ok(Message(id, method, params))
 }
 
-fn failure(id: json.Value?, code: Int, message: String) -> json.Value? {
-    id.map(fn(id) { tool_rpc.error(Some(id), code, message, None) })
+fn failure(id: json.Value?, code: Int, message: String) -> String? {
+    id.map(fn(id) { tool_rpc.error(Some(id), code, message) })
 }
 
-fn answer(caps: Caps, connection: inout Connection, message: Message) -> json.Value?
+fn answer(caps: Caps, connection: inout Connection, message: Message) -> String?
     uses env, fs.read
 {
     if message.method == "notifications/cancelled" {
@@ -191,10 +267,10 @@ fn answer(caps: Caps, connection: inout Connection, message: Message) -> json.Va
     }
     let id = message.id ?? return None
     if message.method == "ping" {
-        return Some(tool_rpc.result(id, tool_json.object([])))
+        return Some(tool_rpc.result(id, Map<String, json.Value>()))
     }
     if connection.phase != Phase.Ready {
-        return Some(tool_rpc.error(Some(id), -32002, "server is not initialized", None))
+        return Some(tool_rpc.error(Some(id), -32002, "server is not initialized"))
     }
     let params = message.params
     Some(
@@ -204,39 +280,29 @@ fn answer(caps: Caps, connection: inout Connection, message: Message) -> json.Va
                     Some(id),
                     -32602,
                     "the tool list has no continuation cursor",
-                    None,
                 )
-            "tools/list" =>
-                tool_rpc.result(
-                    id,
-                    tool_json.object([tool_json.member("tools", tools(false))]),
-                )
+            "tools/list" => tool_rpc.result(id, ToolsResult(tools: tools(false)))
             "tools/call" => legacy_call(caps, &connection, id, params)
             "resources/list" if tool_json.get(params, "cursor").is_some() =>
                 tool_rpc.error(
                     Some(id),
                     -32602,
                     "the resource list has no continuation cursor",
-                    None,
                 )
             "resources/list" => match resources(caps, connection.input.skill) {
-                Ok(listed) =>
-                    tool_rpc.result(
-                        id,
-                        tool_json.object([tool_json.member("resources", listed)]),
-                    )
-                Err(why) => tool_rpc.error(Some(id), -32603, why, None)
+                Ok(listed) => tool_rpc.result(id, ResourcesResult(resources: listed))
+                Err(why) => tool_rpc.error(Some(id), -32603, why)
             }
             "resources/read" => match read_resource(caps, connection, params) {
                 Ok(contents) => tool_rpc.result(id, contents)
-                Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
+                Err((code, why)) => tool_rpc.error(Some(id), code, why)
             }
-            method => tool_rpc.error(Some(id), -32601, "no method `{method}`", None)
+            method => tool_rpc.error(Some(id), -32601, "no method `{method}`")
         },
     )
 }
 
-fn initialize(connection: inout Connection, message: Message) -> json.Value? {
+fn initialize(connection: inout Connection, message: Message) -> String? {
     let id = message.id ?? return None
     if connection.phase != Phase.Initialize {
         return failure(Some(id), -32600, "initialize may be sent exactly once")
@@ -254,7 +320,7 @@ fn initialize(connection: inout Connection, message: Message) -> json.Value? {
         server_info: server(connection.release),
         instructions: "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file` before asking about source. Use `members` after a dot, `holes` to find `???`, and `contextFor` at a hole.",
     )
-    Some(tool_rpc.result(id, tool_json.document(answer)))
+    Some(tool_rpc.result(id, answer))
 }
 
 fn initialize_version(params: json.Value) -> Result<String, String> {
@@ -307,7 +373,7 @@ fn modern_request(
     id: json.Value,
     method: String,
     params: json.Value,
-) -> json.Value
+) -> String
     uses env, fs.read
 {
     match validate_metadata(params) {
@@ -316,7 +382,7 @@ fn modern_request(
             if tool_json.get(meta, version_key).is_some() {
                 connection.era = Era.Modern
             }
-            return tool_rpc.error(Some(id), -32602, why, None)
+            return tool_rpc.error(Some(id), -32602, why)
         }
         Err(MetadataError.Unsupported(requested)) => {
             connection.era = Era.Modern
@@ -326,74 +392,72 @@ fn modern_request(
                     tool_json.member("requested", json.Value.Text(requested)),
                 ],
             )
-            return tool_rpc.error(
-                Some(id),
-                -32022,
-                "Unsupported protocol version",
-                Some(data),
-            )
+            return tool_rpc.error_data(id, -32022, "Unsupported protocol version", data)
         }
         Ok(()) => {}
     }
     connection.era = Era.Modern
-    let cached = [
-        tool_json.member("ttlMs", tool_json.number(3600000)),
-        tool_json.member("cacheScope", json.Value.Text("public")),
-    ]
     match method {
-        "server/discover" => {
-            var fields = [
-                tool_json.member("supportedVersions", tool_json.strings([modern])),
-                tool_json.member(
-                    "capabilities",
-                    tool_json.document(server_capabilities()),
+        "server/discover" =>
+            tool_rpc.result(
+                id,
+                DiscoveryResult(
+                    supported_versions: [modern],
+                    capabilities: server_capabilities(),
+                    instructions: "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file`. Pass its `workspace` handle to source queries such as `members`, `holes` and `contextFor`. Call `{close_tool}` when finished; one compiler process holds up to {workspace_limit} workspaces.",
+                    ttl_ms: 3600000,
+                    cache_scope: "public",
+                    result_type: "complete",
+                    meta: modern_meta(connection.release),
                 ),
-                tool_json.member(
-                    "instructions",
-                    json
-                        .Value
-                        .Text(
-                            "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file`. Pass its `workspace` handle to source queries such as `members`, `holes` and `contextFor`. Call `{close_tool}` when finished; one compiler process holds up to {workspace_limit} workspaces.",
-                        ),
-                ),
-            ]
-            fields.extend(cached)
-            modern_reply(connection.release, id, fields)
-        }
-        "tools/list" if tool_json.get(params, "cursor").is_some() =>
-            tool_rpc.error(
-                Some(id),
-                -32602,
-                "the tool list has no continuation cursor",
-                None,
             )
-        "tools/list" => {
-            var fields = [tool_json.member("tools", tools(true))]
-            fields.extend(cached)
-            modern_reply(connection.release, id, fields)
-        }
+        "tools/list" if tool_json.get(params, "cursor").is_some() =>
+            tool_rpc.error(Some(id), -32602, "the tool list has no continuation cursor")
+        "tools/list" =>
+            tool_rpc.result(
+                id,
+                ModernToolsResult(
+                    tools: tools(true),
+                    ttl_ms: 3600000,
+                    cache_scope: "public",
+                    result_type: "complete",
+                    meta: modern_meta(connection.release),
+                ),
+            )
         "tools/call" => modern_call(caps, &connection, id, params)
         "resources/list" if tool_json.get(params, "cursor").is_some() =>
             tool_rpc.error(
                 Some(id),
                 -32602,
                 "the resource list has no continuation cursor",
-                None,
             )
         "resources/list" => match resources(caps, connection.input.skill) {
-            Ok(listed) => {
-                var fields = [tool_json.member("resources", listed)]
-                fields.extend(cached)
-                modern_reply(connection.release, id, fields)
-            }
-            Err(why) => tool_rpc.error(Some(id), -32603, why, None)
+            Ok(listed) =>
+                tool_rpc.result(
+                    id,
+                    ModernResourcesResult(
+                        resources: listed,
+                        ttl_ms: 3600000,
+                        cache_scope: "public",
+                        result_type: "complete",
+                        meta: modern_meta(connection.release),
+                    ),
+                )
+            Err(why) => tool_rpc.error(Some(id), -32603, why)
         }
         "resources/read" => match read_resource(caps, connection, params) {
-            Ok(json.Value.Object(fields)) => modern_reply(connection.release, id, fields)
-            Ok(_) => tool_rpc.error(Some(id), -32603, "a resource is an object", None)
-            Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
+            Ok(read) =>
+                tool_rpc.result(
+                    id,
+                    ModernReadResult(
+                        contents: read.contents,
+                        result_type: "complete",
+                        meta: modern_meta(connection.release),
+                    ),
+                )
+            Err((code, why)) => tool_rpc.error(Some(id), code, why)
         }
-        _ => tool_rpc.error(Some(id), -32601, "no method `{method}`", None)
+        _ => tool_rpc.error(Some(id), -32601, "no method `{method}`")
     }
 }
 
@@ -606,52 +670,26 @@ fn server(release: String) -> Implementation {
     Implementation(name: "wzi", title: "Wizzy compiler", version: release)
 }
 
-fn modern_reply(
-    release: String,
-    id: json.Value,
-    fields: List<json.Member>,
-) -> json.Value {
-    var result = fields
-    result.push(tool_json.member("resultType", json.Value.Text("complete")))
-    result.push(
-        tool_json.member(
-            "_meta",
-            tool_json.object(
-                [tool_json.member(server_key, tool_json.document(server(release)))],
-            ),
-        ),
-    )
-    tool_rpc.result(id, tool_json.object(result))
+fn modern_meta(release: String) -> ModernMeta {
+    ModernMeta(server_info: server(release))
 }
 
 fn mime_type(name: String) -> String {
     if name.to_lower().ends_with(".md") { "text/markdown" } else { "text/plain" }
 }
 
-fn resources(caps: Caps, skill: String) -> Result<json.Value, String> uses fs.read {
+fn resources(caps: Caps, skill: String) -> Result<List<Resource>, String> uses fs.read {
     let names = try tool_skill.skill_names(caps, skill)
     Ok(
-        json
-            .Value
-            .Array(
-                names.map(
-                    fn(name) {
-                        tool_json.object(
-                            [
-                                tool_json.member(
-                                    "uri",
-                                    json.Value.Text("{skill_scheme}{name}"),
-                                ),
-                                tool_json.member("name", json.Value.Text(name)),
-                                tool_json.member(
-                                    "mimeType",
-                                    json.Value.Text(mime_type(name)),
-                                ),
-                            ],
-                        )
-                    },
-                ),
-            ),
+        names.map(
+            fn(name) {
+                Resource(
+                    uri: "{skill_scheme}{name}",
+                    name: name,
+                    mime_type: mime_type(name),
+                )
+            },
+        ),
     )
 }
 
@@ -659,7 +697,7 @@ fn read_resource(
     caps: Caps,
     connection: Connection,
     params: json.Value,
-) -> Result<json.Value, (Int, String)>
+) -> Result<ReadResult, (Int, String)>
     uses fs.read
 {
     let uri =
@@ -690,30 +728,9 @@ fn read_resource(
         Err(why) => return Err((-32603, why))
     }
     Ok(
-        tool_json.object(
-            [
-                tool_json.member(
-                    "contents",
-                    json
-                        .Value
-                        .Array(
-                            [
-                                tool_json.object(
-                                    [
-                                        tool_json.member("uri", json.Value.Text(uri)),
-                                        tool_json.member(
-                                            "mimeType",
-                                            json.Value.Text(mime_type(name)),
-                                        ),
-                                        tool_json.member(
-                                            "text",
-                                            json.Value.Text(published),
-                                        ),
-                                    ],
-                                ),
-                            ],
-                        ),
-                ),
+        ReadResult(
+            contents: [
+                ResourceContents(uri: uri, mime_type: mime_type(name), text: published),
             ],
         ),
     )
@@ -885,26 +902,25 @@ fn legacy_call(
     connection: inout Connection,
     id: json.Value,
     params: json.Value,
-) -> json.Value
+) -> String
     uses env, fs.read
 {
     if !tool_rpc.object(params) {
-        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters", None)
+        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters")
     }
     if tool_json.get(params, "task").is_some() {
         return tool_rpc.error(
             Some(id),
             -32602,
             "task-augmented tool calls are not supported",
-            None,
         )
     }
     let (name, arguments) = match invocation(params) {
         Ok(called) => called
-        Err(why) => return tool_rpc.error(Some(id), -32602, why, None)
+        Err(why) => return tool_rpc.error(Some(id), -32602, why)
     }
     if query_catalogue.lookup(name).is_none() {
-        return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
+        return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`")
     }
     var request = query_accounting.new(connection.input.limits)
     var candidate = connection.implicit
@@ -918,12 +934,9 @@ fn legacy_call(
         Err(_) => false
     }
     let limits = connection.input.limits
-    let reply = tool_rpc.result(
-        id,
-        tool_json.object(tool_result(outcome, limits, request.stopped)),
-    )
+    let reply = tool_rpc.result(id, tool_result(outcome, limits, request.stopped))
     if successful && !fits(limits, reply) {
-        return tool_rpc.result(id, tool_json.object(refusal(limits, "answer_bytes")))
+        return tool_rpc.result(id, refusal(limits, "answer_bytes"))
     }
     if successful {
         connection.implicit = candidate
@@ -936,11 +949,11 @@ fn modern_call(
     connection: inout Connection,
     id: json.Value,
     params: json.Value,
-) -> json.Value
+) -> String
     uses env, fs.read
 {
     if !tool_rpc.object(params) {
-        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters", None)
+        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters")
     }
     if ["task", "requestState", "inputResponses"].any(
         fn(key) { tool_json.get(params, key).is_some() },
@@ -949,15 +962,14 @@ fn modern_call(
             Some(id),
             -32602,
             "continued or task-augmented tool calls are not supported",
-            None,
         )
     }
     let (name, arguments) = match invocation(params) {
         Ok(called) => called
-        Err(why) => return tool_rpc.error(Some(id), -32602, why, None)
+        Err(why) => return tool_rpc.error(Some(id), -32602, why)
     }
     if name != close_tool && query_catalogue.lookup(name).is_none() {
-        return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
+        return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`")
     }
     var request = query_accounting.new(connection.input.limits)
     var candidate = connection
@@ -967,13 +979,18 @@ fn modern_call(
         Err(_) => false
     }
     let limits = connection.input.limits
-    let reply = modern_reply(
-        connection.release,
+    let reply = tool_rpc.result(
         id,
-        tool_result(outcome, limits, request.stopped),
+        modern_tool_result(
+            connection.release,
+            tool_result(outcome, limits, request.stopped),
+        ),
     )
     if successful && !fits(limits, reply) {
-        return modern_reply(connection.release, id, refusal(limits, "answer_bytes"))
+        return tool_rpc.result(
+            id,
+            modern_tool_result(connection.release, refusal(limits, "answer_bytes")),
+        )
     }
     if successful {
         connection = candidate
@@ -981,11 +998,11 @@ fn modern_call(
     reply
 }
 
-fn fits(limits: Limits, reply: json.Value) -> Bool {
-    json.write(reply).byte_count() <= limits.answer_bytes
+fn fits(limits: Limits, reply: String) -> Bool {
+    reply.byte_count() <= limits.answer_bytes
 }
 
-fn refusal(limits: Limits, field: String) -> List<json.Member> {
+fn refusal(limits: Limits, field: String) -> ToolResult {
     let (_, message) = query_accounting.failure(limits, field)
     content(message, true, tool_limits.structured(limits, field))
 }
@@ -994,7 +1011,7 @@ fn tool_result(
     outcome: Result<json.Value, String>,
     limits: Limits,
     stopped: String?,
-) -> List<json.Member> {
+) -> ToolResult {
     if let Some(field) = stopped {
         return refusal(limits, field)
     }
@@ -1011,18 +1028,22 @@ fn tool_result(
     }
 }
 
-fn content(text: String, failed: Bool, payload: json.Value) -> List<json.Member> {
-    let twin = tool_json.object(
-        [
-            tool_json.member("type", json.Value.Text("text")),
-            tool_json.member("text", json.Value.Text(text)),
-        ],
+fn content(text: String, failed: Bool, payload: json.Value) -> ToolResult {
+    ToolResult(
+        content: [TextContent(kind: "text", text: text)],
+        is_error: failed,
+        structured_content: payload,
     )
-    [
-        tool_json.member("content", json.Value.Array([twin])),
-        tool_json.member("isError", json.Value.Bool(failed)),
-        tool_json.member("structuredContent", payload),
-    ]
+}
+
+fn modern_tool_result(release: String, result: ToolResult) -> ModernToolResult {
+    ModernToolResult(
+        content: result.content,
+        is_error: result.is_error,
+        structured_content: result.structured_content,
+        result_type: "complete",
+        meta: modern_meta(release),
+    )
 }
 
 fn workspace_call(

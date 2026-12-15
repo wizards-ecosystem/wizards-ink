@@ -44,8 +44,12 @@ fn skip_line(most: Int) uses io {
     }
 }
 
-pub fn write_line(payload: json.Value) uses io {
-    io.write("{json.write(payload)}\n")
+pub fn write_line<T: json.Json>(payload: T) uses io {
+    write_encoded(json.write(payload))
+}
+
+pub fn write_encoded(text: String) uses io {
+    io.write("{text}\n")
     io.flush()
 }
 

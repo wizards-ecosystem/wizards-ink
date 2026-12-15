@@ -7,15 +7,35 @@ import tool_json
 import tool_limits
 import tool_wire
 
+struct Greeting {
+    service: String
+    version: String
+    queries: List<query_catalogue.Description>
+}
+
+struct Success<T> {
+    id: json.Value
+    ok: Bool
+    result: T
+}
+
+struct Failure {
+    id: json.Value
+    ok: Bool
+    error: json.Value
+}
+
+struct Shutdown {
+    ok: Bool
+}
+
 pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
     var service = query_service.new(input)
     tool_wire.write_line(
-        tool_json.object(
-            [
-                tool_json.member("service", json.Value.Text("wzi")),
-                tool_json.member("version", json.Value.Text(release)),
-                tool_json.member("queries", query_catalogue.descriptions()),
-            ],
+        Greeting(
+            service: "wzi",
+            version: release,
+            queries: query_catalogue.descriptions(),
         ),
     )
     loop {
@@ -43,25 +63,22 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         let id = tool_json.get(request, "id") ?? json.Value.Null
         let method = tool_json.text(request, "method") ?? ""
         if method == "shutdown" {
-            tool_wire.write_line(
-                success(
-                    id,
-                    tool_json.object([tool_json.member("ok", json.Value.Bool(true))]),
-                ),
-            )
+            tool_wire.write_line(Success(id, ok: true, result: Shutdown(ok: true)))
             return
         }
         let params = tool_json.get(request, "params") ?? tool_json.object([])
         var candidate = service
         var budget = query_accounting.new(input.limits)
         let outcome = query_service.call(caps, &candidate, method, params, &budget)
-        let response = match outcome {
-            Ok(answer) => success(id, answer)
-            Err(why) => failure(id, tool_json.query_failure(why))
-        }
         if let Some(field) = budget.stopped {
             tool_wire.write_line(failure(id, tool_limits.detail(input.limits, field)))
-        } else if json.write(response).byte_count() > input.limits.answer_bytes {
+            continue
+        }
+        let encoded = match outcome {
+            Ok(result) => json.write(Success(id, ok: true, result))
+            Err(why) => json.write(failure(id, tool_json.query_failure(why)))
+        }
+        if encoded.byte_count() > input.limits.answer_bytes {
             tool_wire.write_line(
                 failure(id, tool_limits.detail(input.limits, "answer_bytes")),
             )
@@ -69,31 +86,15 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
             if let Ok(_) = outcome {
                 service = candidate
             }
-            tool_wire.write_line(response)
+            tool_wire.write_encoded(encoded)
         }
     }
-}
-
-fn success(id: json.Value, answer: json.Value) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("id", id),
-            tool_json.member("ok", json.Value.Bool(true)),
-            tool_json.member("result", answer),
-        ],
-    )
 }
 
 fn error(id: json.Value, why: String) uses io {
     tool_wire.write_line(failure(id, tool_json.query_failure(why)))
 }
 
-fn failure(id: json.Value, detail: json.Value) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("id", id),
-            tool_json.member("ok", json.Value.Bool(false)),
-            tool_json.member("error", detail),
-        ],
-    )
+fn failure(id: json.Value, detail: json.Value) -> Failure {
+    Failure(id, ok: false, error: detail)
 }

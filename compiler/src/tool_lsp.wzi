@@ -64,7 +64,36 @@ struct Server {
     completion: Completion
     quickfix: Bool
     workspace_edits: WorkspaceEdits
-    outbox: List<json.Value>
+    outbox: List<Outgoing>
+}
+
+enum Outgoing {
+    Answer(json.Value, json.Value)
+    Initialize(json.Value, InitializeResult)
+    Failure(json.Value?, Int, String)
+    Diagnostics(PublishDiagnostics)
+    ShowMessage(ShowMessage)
+}
+
+struct InitializeResult {
+    capabilities: json.Value
+    server_info: ServerInfo as "serverInfo"
+}
+
+struct ServerInfo {
+    name: String
+    version: String
+}
+
+struct PublishDiagnostics {
+    uri: String
+    diagnostics: List<json.Value>
+    version: Int?
+}
+
+struct ShowMessage {
+    kind: Int as "type"
+    message: String
 }
 
 enum Event {
@@ -185,7 +214,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                     }
                     if let Some(id) = message.id {
                         if pending.cancelled {
-                            lsp_wire.write(cancellation(id))
+                            lsp_wire.write_encoded(cancellation(id))
                             continue
                         }
                         generation += 1
@@ -197,14 +226,9 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                                     let reply = match snapshot_feature(job) {
                                         Ok(value) => tool_rpc.result(job.id, value)
                                         Err((code, why)) =>
-                                            tool_rpc.error(Some(job.id), code, why, None)
+                                            tool_rpc.error(Some(job.id), code, why)
                                     }
-                                    events.send(
-                                        Event.Prepared(
-                                            serial,
-                                            replies: [json.write(reply)],
-                                        ),
-                                    )
+                                    events.send(Event.Prepared(serial, replies: [reply]))
                                 },
                             )
                         } else {
@@ -215,9 +239,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                             candidate = Some(current)
                             workers.push(
                                 spawn {
-                                    let encoded = replies.map(
-                                        fn(reply) { json.write(reply) },
-                                    )
+                                    let encoded = replies.map(encode)
                                     events.send(Event.Prepared(serial, replies: encoded))
                                 },
                             )
@@ -225,7 +247,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                     } else {
                         var current = server
                         dispatch(caps, &current, message, method)
-                        let encoded = current.outbox.map(fn(reply) { json.write(reply) })
+                        let encoded = current.outbox.map(encode)
                         current.outbox = []
                         if let Some(why) = answer_refusal(
                             server.service.input.limits,
@@ -286,7 +308,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                                 worker.cancel()
                                 active_id = None
                                 candidate = None
-                                lsp_wire.write(cancellation(cancelled))
+                                lsp_wire.write_encoded(cancellation(cancelled))
                             }
                             Ok(_) => {}
                             Err(invalid) => {
@@ -312,7 +334,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                         replies,
                     ) {
                         candidate = None
-                        lsp_wire.write(tool_rpc.error(Some(id), -32803, why, None))
+                        lsp_wire.write_encoded(tool_rpc.error(Some(id), -32803, why))
                         continue
                     }
                     if let Some(current) = candidate {
@@ -341,18 +363,30 @@ fn answer_refusal(limits: query_accounting.Limits, replies: List<String>) -> Str
     None
 }
 
-fn cancellation(id: json.Value) -> json.Value {
-    tool_rpc.error(Some(id), -32800, "the request was cancelled", None)
+fn encode(reply: Outgoing) -> String {
+    match reply {
+        Outgoing.Answer(id, value) => tool_rpc.result(id, value)
+        Outgoing.Initialize(id, value) => tool_rpc.result(id, value)
+        Outgoing.Failure(id, code, message) => tool_rpc.error(id, code, message)
+        Outgoing.Diagnostics(params) =>
+            tool_rpc.notification("textDocument/publishDiagnostics", params)
+        Outgoing.ShowMessage(params) =>
+            tool_rpc.notification("window/showMessage", params)
+    }
+}
+
+fn cancellation(id: json.Value) -> String {
+    tool_rpc.error(Some(id), -32800, "the request was cancelled")
 }
 
 fn reject(invalid: Invalid) uses io {
     let id = invalid.id ?? json.Value.Null
-    lsp_wire.write(tool_rpc.error(Some(id), invalid.code, invalid.message, None))
+    lsp_wire.write_encoded(tool_rpc.error(Some(id), invalid.code, invalid.message))
 }
 
 fn flush(server: inout Server) uses io {
     for reply in server.outbox {
-        lsp_wire.write(reply)
+        lsp_wire.write_encoded(encode(reply))
     }
     server.outbox = []
 }
@@ -462,11 +496,11 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
             }
             Method.Shutdown => {
                 server.phase = Phase.ShuttingDown
-                server.outbox.push(tool_rpc.result(id, json.Value.Null))
+                server.outbox.push(Outgoing.Answer(id, json.Value.Null))
             }
             Method.Feature => {
                 match feature(caps, &server, message.method, message.params) {
-                    Ok(answer) => server.outbox.push(tool_rpc.result(id, answer))
+                    Ok(answer) => server.outbox.push(Outgoing.Answer(id, answer))
                     Err((code, why)) => error(&server, id, code, why)
                 }
             }
@@ -589,23 +623,13 @@ fn initialize(
             tool_json.member("documentFormattingProvider", json.Value.Bool(true)),
         ],
     )
-    let identity = tool_json.object(
-        [
-            tool_json.member("name", json.Value.Text("wzi")),
-            tool_json.member("version", json.Value.Text(server.release)),
-        ],
-    )
+    let identity = ServerInfo(name: "wzi", version: server.release)
     server
         .outbox
         .push(
-            tool_rpc.result(
+            Outgoing.Initialize(
                 id,
-                tool_json.object(
-                    [
-                        tool_json.member("capabilities", announced),
-                        tool_json.member("serverInfo", identity),
-                    ],
-                ),
+                InitializeResult(capabilities: announced, server_info: identity),
             ),
         )
     if let Some(why) = warning {
@@ -1276,37 +1300,17 @@ fn publish_one(
     server: inout Server,
     uri: String,
     version: Int?,
-    issues: List<json.Value>,
+    diagnostics: List<json.Value>,
 ) {
-    var params = [
-        tool_json.member("uri", json.Value.Text(uri)),
-        tool_json.member("diagnostics", json.Value.Array(issues)),
-    ]
-    if let Some(version) = version {
-        params.push(tool_json.member("version", tool_json.number(version)))
-    }
-    server
-        .outbox
-        .push(
-            tool_rpc.notification(
-                "textDocument/publishDiagnostics",
-                tool_json.object(params),
-            ),
-        )
+    server.outbox.push(Outgoing.Diagnostics(PublishDiagnostics(uri, diagnostics, version)))
 }
 
 fn show(server: inout Server, why: String) {
-    let params = tool_json.object(
-        [
-            tool_json.member("type", tool_json.number(1)),
-            tool_json.member("message", json.Value.Text(why)),
-        ],
-    )
-    server.outbox.push(tool_rpc.notification("window/showMessage", params))
+    server.outbox.push(Outgoing.ShowMessage(ShowMessage(kind: 1, message: why)))
 }
 
 fn error(server: inout Server, id: json.Value, code: Int, why: String) {
-    server.outbox.push(tool_rpc.error(Some(id), code, why, None))
+    server.outbox.push(Outgoing.Failure(Some(id), code, why))
 }
 
 fn listed(facts: json.Value, key: String) -> List<String> {

@@ -1517,8 +1517,12 @@ edits share the request's source and program allowances. Each checked version
 has its own diagnostic ceiling. A speculative completion counts only the
 diagnostics in its answer.
 
-The driver prepares the reply before publishing a file change or editor
-snapshot. A limit refusal discards the candidate. The size checks do not
+The query service, LSP and MCP encode typed replies with `std.json`.
+An error with no request ID omits the field. A reply to an explicit null
+ID keeps the field and its null value. LSP workers encode replies before
+the server checks cancellation and publishes the pending snapshot.
+The driver measures the encoded reply and sends those same bytes.
+A limit refusal discards the candidate. The size checks do not
 measure compiler work or allocation. Until the runtime can meter those per
 operation, the Wizzy driver refuses custom `work` and `storage` budgets and
 returns no usage profile.

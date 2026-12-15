@@ -1,5 +1,4 @@
 import std.json
-import tool_json
 
 pub struct Message {
     id: json.Value?
@@ -41,45 +40,63 @@ pub fn valid_id(value: json.Value) -> Bool {
     }
 }
 
-pub fn result(id: json.Value, result: json.Value) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("jsonrpc", json.Value.Text("2.0")),
-            tool_json.member("id", id),
-            tool_json.member("result", result),
-        ],
-    )
+struct Success<T> {
+    jsonrpc: String
+    id: json.Value
+    result: T
 }
 
-pub fn error(
-    id: json.Value?,
+struct Issue {
+    code: Int
+    message: String
+}
+
+struct Detail<T> {
+    code: Int
+    message: String
+    data: T
+}
+
+struct Failure<T> {
+    jsonrpc: String
+    error: T
+    id: json.Value
+}
+
+struct Unidentified {
+    jsonrpc: String
+    error: Issue
+}
+
+struct Notification<T> {
+    jsonrpc: String
+    method: String
+    params: T
+}
+
+let version = "2.0"
+
+pub fn result<T: json.Json>(id: json.Value, result: T) -> String {
+    json.write(Success(jsonrpc: version, id, result))
+}
+
+pub fn error(id: json.Value?, code: Int, message: String) -> String {
+    let error = Issue(code, message)
+    match id {
+        Some(id) => json.write(Failure(jsonrpc: version, error, id))
+        None => json.write(Unidentified(jsonrpc: version, error))
+    }
+}
+
+pub fn error_data<T: json.Json>(
+    id: json.Value,
     code: Int,
     message: String,
-    data: json.Value?,
-) -> json.Value {
-    var issue = [
-        tool_json.member("code", tool_json.number(code)),
-        tool_json.member("message", json.Value.Text(message)),
-    ]
-    if let Some(data) = data {
-        issue.push(tool_json.member("data", data))
-    }
-    var fields = [
-        tool_json.member("jsonrpc", json.Value.Text("2.0")),
-        tool_json.member("error", tool_json.object(issue)),
-    ]
-    if let Some(id) = id {
-        fields.push(tool_json.member("id", id))
-    }
-    tool_json.object(fields)
+    data: T,
+) -> String {
+    json.write(Failure(jsonrpc: version, error: Detail(code, message, data), id))
 }
 
-pub fn notification(method: String, params: json.Value) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("jsonrpc", json.Value.Text("2.0")),
-            tool_json.member("method", json.Value.Text(method)),
-            tool_json.member("params", params),
-        ],
-    )
+pub fn notification<T: json.Json>(method: String, params: T) -> String {
+    json.write(Notification(jsonrpc: version, method, params))
 }

@@ -373,24 +373,33 @@ pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
     Ok(())
 }
 
-pub fn descriptions() -> json.Value {
-    json.Value.Array(catalogue().map(description))
+pub struct Description {
+    name: String
+    summary: String
+    params: List<Parameter>
 }
 
-fn description(entry: Entry) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("name", json.Value.Text(entry.name)),
-            tool_json.member("summary", json.Value.Text(entry.summary)),
-            tool_json.member(
-                "params",
-                json.Value.Array(entry.params.map(param_description)),
-            ),
-        ],
+pub struct Parameter {
+    name: String
+    kind: String as "type"
+    required: Bool
+    group: json.Value as "exactlyOneGroup"
+    about: String
+}
+
+pub fn descriptions() -> List<Description> {
+    catalogue().map(
+        fn(entry) {
+            Description(
+                name: entry.name,
+                summary: entry.summary,
+                params: entry.params.map(param_description),
+            )
+        },
     )
 }
 
-fn param_description(param: Param) -> json.Value {
+fn param_description(param: Param) -> Parameter {
     let kind = match param.kind {
         Text => "string"
         Nonnegative | Revision => "non-negative integer"
@@ -399,13 +408,11 @@ fn param_description(param: Param) -> json.Value {
         Required => json.Value.Null
         ExactlyOne(name) => json.Value.Text(name)
     }
-    tool_json.object(
-        [
-            tool_json.member("name", json.Value.Text(param.name)),
-            tool_json.member("type", json.Value.Text(kind)),
-            tool_json.member("required", json.Value.Bool(param.rule == Rule.Required)),
-            tool_json.member("exactlyOneGroup", group),
-            tool_json.member("about", json.Value.Text(param.about)),
-        ],
+    Parameter(
+        name: param.name,
+        kind,
+        required: param.rule == Rule.Required,
+        group,
+        about: param.about,
     )
 }

@@ -15,15 +15,6 @@ pub fn query_failure(message: String) -> json.Value {
     }
 }
 
-/// The document a typed value writes.
-pub fn document<T: json.Json>(value: T) -> json.Value {
-    let read: Result<json.Value, json.Error> = json.parse(json.write(value))
-    match read {
-        Ok(document) => document
-        Err(error) => panic("a written document reads back: {error.message()}")
-    }
-}
-
 pub fn member(key: String, value: json.Value) -> json.Member {
     json.Member(key, value)
 }
@@ -117,40 +108,52 @@ pub fn texts(values: List<json.Value>) -> List<String>? {
     Some(found)
 }
 
-/// The CLI data emitter's two-space indentation, with compact empty collections.
-pub fn pretty(value: json.Value) -> String {
+/// Indent the compact encoding between tokens, preserving quoted text and empty collections.
+pub fn pretty<T: json.Json>(value: T) -> String {
+    let document = json.write(value)
+    let bytes = document.encode_utf8()
     var chunks = List<String>()
-    emit(value, "", &chunks)
-    chunks.join("")
-}
-
-fn emit(value: json.Value, indent: String, chunks: inout List<String>) {
-    let inner = "{indent}  "
-    match value {
-        json.Value.Array(items) if items.len() > 0 => {
-            chunks.push("[\n")
-            for index in 0..items.len() {
-                if index > 0 {
-                    chunks.push(",\n")
+    var depth = 0
+    var start = 0
+    var at = 0
+    while at < bytes.len() {
+        let symbol = bytes[at]
+        at += 1
+        let end = match symbol {
+            0x22 => {
+                while bytes[at] != 0x22 {
+                    if bytes[at] == 0x5c {
+                        at += 1
+                    }
+                    at += 1
                 }
-                chunks.push(inner)
-                emit(items[index], inner, &chunks)
+                at += 1
+                continue
             }
-            chunks.push("\n{indent}]")
-        }
-        json.Value.Object(fields) if fields.len() > 0 => {
-            chunks.push("{{\n")
-            for index in 0..fields.len() {
-                if index > 0 {
-                    chunks.push(",\n")
+            0x3a | 0x2c => at
+            0x7b | 0x5b => {
+                if bytes[at] == 0x7d || bytes[at] == 0x5d {
+                    at += 1
+                    continue
                 }
-                let field = fields[index]
-                let key = json.write(json.Value.Text(field.key))
-                chunks.push("{inner}{key}: ")
-                emit(field.value, inner, &chunks)
+                depth += 1
+                at
             }
-            chunks.push("\n{indent}}}")
+            0x7d | 0x5d => {
+                depth -= 1
+                at - 1
+            }
+            _ => continue
         }
-        _ => chunks.push(json.write(value))
+        chunks.push(document.byte_slice(start..end))
+        if symbol == 0x3a {
+            chunks.push(" ")
+        } else {
+            chunks.push("\n")
+            chunks.push("  ".repeat(depth))
+        }
+        start = end
     }
+    chunks.push(document.byte_slice(start..bytes.len()))
+    chunks.join("")
 }

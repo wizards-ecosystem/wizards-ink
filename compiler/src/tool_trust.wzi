@@ -10,7 +10,6 @@ import lock
 import manifest
 import manifest.LoadError
 import tool_files.InstallFile
-import tool_json
 import tool_plugin
 import toolchain
 
@@ -253,8 +252,4 @@ pub fn plan(
     }
     let candidate = lock.Lock(..previous, trust, libraries)
     Ok(Plan(steps, changes, candidate))
-}
-
-pub fn document(steps: List<Step>) -> json.Value {
-    tool_json.document(steps)
 }
