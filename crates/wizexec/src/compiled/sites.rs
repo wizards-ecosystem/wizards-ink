@@ -7,7 +7,7 @@ use super::failure::{Cause, Failure};
 const TRACE_ENDS: usize = 8;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Name {
     pub offset: u32,
     pub len: u32,
@@ -22,7 +22,7 @@ pub struct Site {
 }
 
 impl Name {
-    fn text(self, names: &str) -> &str {
+    pub(super) fn text(self, names: &str) -> &str {
         let start = self.offset as usize;
         let end = start
             .checked_add(self.len as usize)

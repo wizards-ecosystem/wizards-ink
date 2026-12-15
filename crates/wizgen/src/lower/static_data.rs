@@ -4,11 +4,13 @@ use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::object::ObjectModule;
 use cranelift::prelude::types;
 use wizexec::compiled::layouts::{Layout, Payload, Slot, StaticTable, Table};
+use wizexec::compiled::sites::Name;
 
 pub(super) fn define(
     module: &mut ObjectModule,
     table: Table<'_>,
     closers: &[(u32, FuncId)],
+    names: DataId,
 ) -> Result<DataId, String> {
     if size_of::<usize>() != 8 || module.target_config().pointer_type() != types::I64 {
         return Err("native layout data requires a 64-bit target and host".to_owned());
@@ -75,6 +77,7 @@ pub(super) fn define(
             base + offset_of!(Payload, slot_count),
             row.slot_count,
         );
+        write_name(&mut payloads, base + offset_of!(Payload, name), row.name);
     }
     let payloads_id = define_array(
         module,
@@ -96,6 +99,7 @@ pub(super) fn define(
         let base = index * size_of::<Slot>();
         write_u32(&mut slots, base + offset_of!(Slot, offset), slot.offset);
         write_u32(&mut slots, base + offset_of!(Slot, repr), slot.repr as u32);
+        write_name(&mut slots, base + offset_of!(Slot, label), slot.label);
     }
     let slots_id = define_array(module, DataDescription::new(), slots, align_of::<Slot>())?;
 
@@ -120,12 +124,18 @@ pub(super) fn define(
         offset_of!(StaticTable, slot_count),
         table.slots.len() as u64,
     );
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, name_bytes),
+        table.names.len() as u64,
+    );
     let mut description = DataDescription::new();
     for (offset, data) in [
         (offset_of!(StaticTable, layouts), layouts_id),
         (offset_of!(StaticTable, payloads), payloads_id),
         (offset_of!(StaticTable, offsets), offsets_id),
         (offset_of!(StaticTable, slots), slots_id),
+        (offset_of!(StaticTable, names), names),
     ] {
         let reference = module.declare_data_in_data(data, &mut description);
         description.write_data_addr(offset as u32, reference, 0);
@@ -167,6 +177,11 @@ fn define_array(
 
 fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
+}
+
+fn write_name(bytes: &mut [u8], offset: usize, name: Name) {
+    write_u32(bytes, offset + offset_of!(Name, offset), name.offset);
+    write_u32(bytes, offset + offset_of!(Name, len), name.len);
 }
 
 fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {

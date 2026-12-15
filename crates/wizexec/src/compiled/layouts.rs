@@ -1,4 +1,5 @@
 use super::abi::{Close, LayoutId};
+use super::sites::Name;
 
 /// A block's map describes one constructor. A buffer's map describes one element.
 #[repr(u32)]
@@ -6,9 +7,14 @@ use super::abi::{Close, LayoutId};
 pub enum Kind {
     Scalar,
     Block,
+    Variant,
     Desc,
+    Denial,
+    Arena,
+    Graph,
     Text,
     Buffer,
+    Bytes,
 }
 
 #[repr(u32)]
@@ -38,6 +44,7 @@ pub enum Repr {
 pub struct Slot {
     pub offset: u32,
     pub repr: Repr,
+    pub label: Name,
 }
 
 #[repr(C)]
@@ -57,6 +64,7 @@ pub struct Payload {
     pub pointers: u32,
     pub slot_start: u32,
     pub slot_count: u32,
+    pub name: Name,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,10 +73,11 @@ pub struct Table<'data> {
     pub payloads: &'data [Payload],
     pub offsets: &'data [u32],
     pub slots: &'data [Slot],
+    pub names: &'data str,
 }
 
 impl<'data> Table<'data> {
-    fn variant(self, id: LayoutId, tag: u32) -> (Kind, Payload) {
+    pub(super) fn variant(self, id: LayoutId, tag: u32) -> (Kind, Payload) {
         let row = self.layouts[id.0 as usize];
         assert!(tag < row.variants);
         (row.kind, self.payloads[row.first as usize + tag as usize])
@@ -99,12 +108,14 @@ pub struct StaticTable {
     pub offset_count: usize,
     pub slots: *const Slot,
     pub slot_count: usize,
+    pub names: *const u8,
+    pub name_bytes: usize,
 }
 
 impl StaticTable {
     /// # Safety
     /// All arrays and every referenced closer are immutable and live for
-    /// the borrow. Each pointer is non-null and aligned, even for an empty array.
+    /// the borrow. Names are UTF-8 with offsets on character boundaries. Each pointer is non-null and aligned, even for an empty array.
     pub unsafe fn table(&self) -> Table<'_> {
         // SAFETY: Each pointer and length are supplied together by the object writer.
         unsafe {
@@ -113,6 +124,10 @@ impl StaticTable {
                 payloads: std::slice::from_raw_parts(self.payloads, self.payload_count),
                 offsets: std::slice::from_raw_parts(self.offsets, self.offset_count),
                 slots: std::slice::from_raw_parts(self.slots, self.slot_count),
+                names: std::str::from_utf8_unchecked(std::slice::from_raw_parts(
+                    self.names,
+                    self.name_bytes,
+                )),
             }
         }
     }

@@ -30,7 +30,7 @@ pub unsafe extern "C" fn wizzy_compare(
 ) -> i32 {
     // SAFETY: Neither borrowed operand is changed while the task reads its layout table.
     unsafe {
-        start::inspect(context, site, |table| {
+        start::inspect(context, Some(site), |table| {
             order::compare(table, repr, left, right)
         })
         .map_or(FAILED, |order| order as i32)
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn wizzy_search(
     // SAFETY: The sequence and any key remain live through the search.
     unsafe {
         let sequence = &*sequence;
-        start::inspect(context, site, |table| {
+        start::inspect(context, Some(site), |table| {
             Elements::window(table, sequence.buffer, sequence.start, sequence.len)
                 .search(action, key)
         })
@@ -211,7 +211,7 @@ pub unsafe extern "C" fn wizzy_sort(
 ) -> Status {
     // SAFETY: The caller keeps the exclusive buffer live for the duration of this operation.
     unsafe {
-        start::inspect(context, site, |table| {
+        start::inspect(context, Some(site), |table| {
             Elements::window(table, buffer, 0, (*buffer).len).sort()
         })
         .map_or(UNWINDING, |()| RETURNED)
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn wizzy_swap(
                 format!("swap({first}, {second}) is out of bounds (length {len})"),
             );
         }
-        start::inspect(context, site, |table| {
+        start::inspect(context, Some(site), |table| {
             Elements::window(table, buffer, 0, len).swap(first as usize, second as usize);
             Ok(())
         })

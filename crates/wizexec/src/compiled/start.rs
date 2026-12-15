@@ -125,7 +125,7 @@ pub(super) unsafe fn output(
 
 pub(super) unsafe fn inspect<R>(
     context: *mut Context,
-    site: SiteId,
+    site: Option<SiteId>,
     operation: impl FnOnce(super::layouts::Table<'_>) -> Result<R, Refused>,
 ) -> Option<R> {
     // SAFETY: Runtime operations inspect immutable layout data while the current task is stopped.
@@ -135,7 +135,7 @@ pub(super) unsafe fn inspect<R>(
             match operation(table) {
                 Ok(result) => Some(result),
                 Err(error) => {
-                    task.unwind.raise(Cause::Memory(error), Some(site));
+                    task.unwind.raise(Cause::Memory(error), site);
                     None
                 }
             }

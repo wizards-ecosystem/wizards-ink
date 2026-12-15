@@ -11,7 +11,7 @@ use super::metadata::representation;
 use super::places::Target;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
-    fn borrowed(&mut self, reg: Reg) -> Result<Value, String> {
+    pub(super) fn borrowed(&mut self, reg: Reg) -> Result<Value, String> {
         let layout = self.read_layout(reg)?;
         let size = self.compiler.layouts.layout(layout).value_size.max(1);
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(

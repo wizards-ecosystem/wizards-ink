@@ -1,6 +1,7 @@
 pub mod abi;
 mod alloc;
 pub mod bridge;
+mod display;
 pub mod failure;
 mod fiber;
 pub mod layouts;

@@ -132,13 +132,15 @@ impl<'data> Objects<'data> {
         let (kind, size, offsets) = self.table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar => unreachable!("a scalar has no header"),
-            Kind::Block | Kind::Desc => Extent {
-                bytes: size,
-                base: 0,
-                count: 1,
-                stride: size,
-                offsets,
-            },
+            Kind::Block | Kind::Variant | Kind::Desc | Kind::Denial | Kind::Arena | Kind::Graph => {
+                Extent {
+                    bytes: size,
+                    base: 0,
+                    count: 1,
+                    stride: size,
+                    offsets,
+                }
+            }
             Kind::Text => {
                 // SAFETY: The text's initialized length follows its header.
                 let len = unsafe { object.cast::<Text>().as_ref().len };
@@ -150,7 +152,7 @@ impl<'data> Objects<'data> {
                     offsets,
                 }
             }
-            Kind::Buffer => {
+            Kind::Buffer | Kind::Bytes => {
                 // SAFETY: The buffer owns its entire capacity, but only its first len elements are live.
                 let buffer = unsafe { object.cast::<Buffer>().as_ref() };
                 Extent {

@@ -1,8 +1,12 @@
+use std::collections::BTreeMap;
+
 use wizexec::compiled::abi::Close;
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
+use wizexec::compiled::sites::Name;
 use wizir::code::Shape;
 use wizir::ids::Close as Target;
 use wizir::numeric::{FloatKind, IntKind};
+use wizir::prelude::DENIAL;
 use wizir::run_world::RunWorld;
 
 use super::layouts::{Field, Form, Layouts};
@@ -14,6 +18,8 @@ pub struct Metadata {
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
     slots: Vec<Slot>,
+    names: String,
+    name_index: BTreeMap<String, Name>,
 }
 
 impl Metadata {
@@ -36,7 +42,7 @@ impl Metadata {
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
                 Form::Text => {
-                    data.payload(entry.object_size, &[], &[])?;
+                    data.payload(entry.object_size, &[], &[], Name::default())?;
                     Kind::Text
                 }
                 Form::Sequence { element } => {
@@ -47,29 +53,69 @@ impl Metadata {
                     let slot = Slot {
                         offset: 0,
                         repr: representation(shape)?,
+                        label: Name::default(),
                     };
-                    data.payload(stride, if counted { &[0] } else { &[] }, &[slot])?;
-                    Kind::Buffer
-                }
-                Form::Tuple | Form::Struct { .. } => {
-                    if let Form::Struct { declaration } = entry.form
-                        && let Some(close) = world.structs[declaration.0 as usize].close
-                    {
-                        data.closers.push((index(data.layouts.len())?, close));
+                    data.payload(
+                        stride,
+                        if counted { &[0] } else { &[] },
+                        &[slot],
+                        Name::default(),
+                    )?;
+                    if matches!(layouts.types().get(entry.ty), Some(Shape::Bytes)) {
+                        Kind::Bytes
+                    } else {
+                        Kind::Buffer
                     }
-                    let slots = fields(layouts, &entry.fields)?;
-                    data.payload(entry.object_size, &entry.counted, &slots)?;
+                }
+                Form::Tuple => {
+                    let slots = data.fields(layouts, &entry.fields, &[])?;
+                    data.payload(entry.object_size, &entry.counted, &slots, Name::default())?;
                     Kind::Block
                 }
+                Form::Struct { declaration } => {
+                    let info = world.structs.get(declaration.0 as usize).ok_or_else(|| {
+                        format!("native metadata names unknown struct {}", declaration.0)
+                    })?;
+                    if let Some(close) = info.close {
+                        data.closers.push((index(data.layouts.len())?, close));
+                    }
+                    let name = data.intern_name(&info.name)?;
+                    let slots = data.fields(layouts, &entry.fields, &info.fields)?;
+                    data.payload(entry.object_size, &entry.counted, &slots, name)?;
+                    if declaration == DENIAL {
+                        Kind::Denial
+                    } else if world
+                        .domains
+                        .is_some_and(|domain| domain.arena == declaration)
+                    {
+                        Kind::Arena
+                    } else if world
+                        .domains
+                        .is_some_and(|domain| domain.graph == declaration)
+                    {
+                        Kind::Graph
+                    } else {
+                        Kind::Block
+                    }
+                }
                 Form::Enum { declaration } => {
-                    for variant in &entry.variants {
-                        let slots = fields(layouts, &variant.fields)?;
-                        data.payload(variant.size, &variant.counted, &slots)?;
+                    let info = world.enums.get(declaration.0 as usize).ok_or_else(|| {
+                        format!("native metadata names unknown enum {}", declaration.0)
+                    })?;
+                    data.intern_name(&info.name)?;
+                    for (index, variant) in entry.variants.iter().enumerate() {
+                        let name = data.intern_name(&info.variants[index])?;
+                        let slots = data.fields(
+                            layouts,
+                            &variant.fields,
+                            info.variant_labels(index as u32),
+                        )?;
+                        data.payload(variant.size, &variant.counted, &slots, name)?;
                     }
                     if declaration == world.desc {
                         Kind::Desc
                     } else {
-                        Kind::Block
+                        Kind::Variant
                     }
                 }
             };
@@ -83,7 +129,13 @@ impl Metadata {
         Ok(data)
     }
 
-    fn payload(&mut self, bytes: u32, offsets: &[u32], slots: &[Slot]) -> Result<(), String> {
+    fn payload(
+        &mut self,
+        bytes: u32,
+        offsets: &[u32],
+        slots: &[Slot],
+        name: Name,
+    ) -> Result<(), String> {
         let first = index(self.offsets.len())?;
         self.offsets.extend_from_slice(offsets);
         let slot_start = index(self.slots.len())?;
@@ -94,6 +146,7 @@ impl Metadata {
             pointers: index(self.offsets.len())? - first,
             slot_start,
             slot_count: index(self.slots.len())? - slot_start,
+            name,
         });
         Ok(())
     }
@@ -104,24 +157,51 @@ impl Metadata {
             payloads: &self.payloads,
             offsets: &self.offsets,
             slots: &self.slots,
+            names: &self.names,
         }
     }
-}
 
-fn fields(layouts: &Layouts, fields: &[Field]) -> Result<Vec<Slot>, String> {
-    fields
-        .iter()
-        .map(|field| {
-            let shape = layouts
-                .types()
-                .get(field.ty)
-                .ok_or_else(|| format!("native metadata names unknown type {}", field.ty.0))?;
-            Ok(Slot {
-                offset: field.offset,
-                repr: representation(shape)?,
+    pub(super) fn names(&self) -> &str {
+        &self.names
+    }
+
+    pub(super) fn intern_name(&mut self, text: &str) -> Result<Name, String> {
+        if let Some(&name) = self.name_index.get(text) {
+            return Ok(name);
+        }
+        let offset = u32::try_from(self.names.len()).map_err(|_| "native names exceed 4 GiB")?;
+        let len = u32::try_from(text.len()).map_err(|_| "native name exceeds 4 GiB")?;
+        offset.checked_add(len).ok_or("native names exceed 4 GiB")?;
+        self.names.push_str(text);
+        let name = Name { offset, len };
+        self.name_index.insert(text.to_owned(), name);
+        Ok(name)
+    }
+
+    fn fields(
+        &mut self,
+        layouts: &Layouts,
+        fields: &[Field],
+        labels: &[String],
+    ) -> Result<Vec<Slot>, String> {
+        fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let shape = layouts
+                    .types()
+                    .get(field.ty)
+                    .ok_or_else(|| format!("native metadata names unknown type {}", field.ty.0))?;
+                Ok(Slot {
+                    offset: field.offset,
+                    repr: representation(shape)?,
+                    label: labels
+                        .get(index)
+                        .map_or(Ok(Name::default()), |name| self.intern_name(name))?,
+                })
             })
-        })
-        .collect()
+            .collect()
+    }
 }
 
 pub(super) fn representation(shape: &Shape) -> Result<Repr, String> {

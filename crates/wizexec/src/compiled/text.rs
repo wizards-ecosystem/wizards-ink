@@ -7,7 +7,9 @@ use std::slice;
 use wizir::expr::{Align, FmtKind, FormatSpec};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
+use super::Refused;
 use super::abi::{Context, LayoutId, Text};
+use super::layouts::{Repr, Table};
 use super::start::{exhausted, wizzy_alloc};
 use crate::interp::value::{FormatInput, SliceRequest, format_input};
 
@@ -213,6 +215,8 @@ unsafe fn copy_text(
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
     Text,
+    Sequence,
+    Block,
     Unit,
     Bool,
     Integer,
@@ -228,7 +232,7 @@ pub struct Part {
     pub integer: u32,
     pub low: u64,
     pub high: u64,
-    pub text: *const Text,
+    pub data: *const u8,
 }
 
 const ALIGN: [Option<Align>; 4] = [
@@ -280,15 +284,32 @@ fn format_spec(flags: u32, width: u32, precision: u32) -> FormatSpec {
     }
 }
 
-unsafe fn display<'input>(part: &'input Part, spec: &FormatSpec) -> Cow<'input, str> {
+unsafe fn display<'input>(
+    table: Table<'_>,
+    part: &'input Part,
+    spec: &FormatSpec,
+) -> Result<Cow<'input, str>, Refused> {
     let input = match part.kind {
         Kind::Text => {
             // SAFETY: The renderer borrows the live text for the duration of this call.
-            let text = unsafe { std::str::from_utf8_unchecked(text_bytes(part.text)) };
+            let text = unsafe { text_str(part.data.cast()) };
             if spec.width.is_none() {
-                return Cow::Borrowed(text);
+                return Ok(Cow::Borrowed(text));
             }
             FormatInput::Text(text.to_owned())
+        }
+        Kind::Sequence | Kind::Block => {
+            let repr = if matches!(part.kind, Kind::Block) {
+                Repr::Pointer
+            } else {
+                Repr::Sequence
+            };
+            // SAFETY: The part borrows a typed slot and the entire object graph stays live.
+            let text = unsafe { super::display::render(table, repr, part.data)? };
+            if spec.width.is_none() {
+                return Ok(Cow::Owned(text));
+            }
+            FormatInput::Text(text)
         }
         Kind::Unit => FormatInput::Text("()".to_owned()),
         Kind::Bool => FormatInput::Text((part.low != 0).to_string()),
@@ -307,12 +328,12 @@ unsafe fn display<'input>(part: &'input Part, spec: &FormatSpec) -> Cow<'input, 
             FormatInput::Text(RawFloat::from_bits(kind, part.low).to_string())
         }
     };
-    Cow::Owned(format_input(input, spec))
+    Ok(Cow::Owned(format_input(input, spec)))
 }
 
 /// # Safety
-/// The active task borrows a contiguous array of initialized parts. Only the text
-/// kind names a live string. Format words and integer indices come from the compiler.
+/// The calling frame borrows initialized parts. Each data pointer names live text or a
+/// typed aggregate slot as specified by its kind. Format words and domains are verified.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_render(
     context: *mut Context,
@@ -326,22 +347,25 @@ pub unsafe extern "C" fn wizzy_render(
     let spec = format_spec(flags, width, precision);
     // SAFETY: The compiler reserves an aligned stack slot even for zero parts.
     let parts = unsafe { slice::from_raw_parts(parts, count as usize) };
-    let mut fragments = Vec::new();
-    if fragments.try_reserve_exact(parts.len()).is_err() {
-        // SAFETY: The caller supplies the active context.
-        return unsafe { exhausted(context).cast() };
-    }
-    let mut bytes = size_of::<Text>();
-    for part in parts {
-        // SAFETY: All borrowed strings stay live until concatenation finishes.
-        let text = unsafe { display(part, &spec) };
-        let Some(next) = bytes.checked_add(text.len()) else {
-            // SAFETY: The caller supplies the active context.
-            return unsafe { exhausted(context).cast() };
-        };
-        bytes = next;
-        fragments.push(text);
-    }
+    // SAFETY: The task and all borrowed arguments stay live until the result is copied.
+    let rendered = unsafe {
+        super::start::inspect(context, None, |table| {
+            let mut fragments = Vec::new();
+            fragments
+                .try_reserve_exact(parts.len())
+                .map_err(|_| Refused::Exhausted)?;
+            let mut bytes = size_of::<Text>();
+            for part in parts {
+                let text = display(table, part, &spec)?;
+                bytes = bytes.checked_add(text.len()).ok_or(Refused::Exhausted)?;
+                fragments.push(text);
+            }
+            Ok((fragments, bytes))
+        })
+    };
+    let Some((fragments, bytes)) = rendered else {
+        return ptr::null_mut();
+    };
     // SAFETY: The allocation includes the text header followed by exactly the rendered bytes.
     let result = unsafe { wizzy_alloc(context, layout, bytes as u64).cast::<Text>() };
     let Some(result) = NonNull::new(result) else {

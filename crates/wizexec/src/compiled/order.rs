@@ -211,7 +211,12 @@ unsafe fn pair<'data>(
                         let right = text_bytes(right_object.cast::<Text>());
                         left.cmp(right)
                     }
-                    Kind::Block | Kind::Desc => {
+                    Kind::Block
+                    | Kind::Variant
+                    | Kind::Desc
+                    | Kind::Denial
+                    | Kind::Arena
+                    | Kind::Graph => {
                         let slots = table.slots(id, left_header.tag);
                         if !slots.is_empty() {
                             pending(
@@ -227,7 +232,9 @@ unsafe fn pair<'data>(
                         }
                         Ordering::Equal
                     }
-                    Kind::Scalar | Kind::Buffer => unreachable!("ordered pointers name values"),
+                    Kind::Scalar | Kind::Buffer | Kind::Bytes => {
+                        unreachable!("ordered pointers name values")
+                    }
                 }
             }
             Repr::Sequence => {
@@ -241,7 +248,7 @@ unsafe fn pair<'data>(
                 let id: LayoutId = left_header.layout;
                 debug_assert_eq!(id, right_header.layout);
                 let (kind, stride, _) = table.payload(id, 0);
-                debug_assert_eq!(kind, Kind::Buffer);
+                debug_assert!(matches!(kind, Kind::Buffer | Kind::Bytes));
                 let [slot] = table.slots(id, 0) else {
                     unreachable!("a buffer has one typed element slot")
                 };

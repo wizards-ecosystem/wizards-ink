@@ -18,13 +18,19 @@ pub fn object(
 ) -> Result<NativeObject, String> {
     let mut module = object_module(target)?;
     let code = lower(program, &record.launch, &mut module)?;
-    let metadata = Metadata::unlinked(&code.layouts, &program.world)?;
+    let mut metadata = Metadata::unlinked(&code.layouts, &program.world)?;
     let mut closers = Vec::new();
     for &(index, target) in &metadata.closers {
         closers.push((index, code.functions[&close_body(program, target)?]));
     }
-    let layouts = static_data::define(&mut module, metadata.table(), &closers)?;
-    let (names, sites) = locations(program, &code.sites)?;
+    let sites = locations(program, &code.sites, &mut metadata)?;
+    let names = define(
+        &mut module,
+        "wizzy_names",
+        DataDescription::new(),
+        metadata.names().as_bytes().to_vec(),
+    )?;
+    let layouts = static_data::define(&mut module, metadata.table(), &closers, names)?;
     let mut bytes = vec![0; size_of::<Launch>()];
     let mut description = DataDescription::new();
     let entry = module.declare_func_in_data(code.entry, &mut description);
@@ -33,14 +39,13 @@ pub fn object(
         (offset_of!(Launch, frame), code.frame),
         (offset_of!(Launch, constants), program.consts.len()),
         (offset_of!(Launch, site_count), code.sites.len()),
-        (offset_of!(Launch, name_bytes), names.len()),
+        (offset_of!(Launch, name_bytes), metadata.names().len()),
     ] {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
     let limit = offset_of!(Launch, depth_limit);
     bytes[limit..limit + 4].copy_from_slice(&record.profile.max_call_depth().to_le_bytes());
     let launch = define(&mut module, "wizzy_launch", description, bytes)?;
-    let names = define(&mut module, "wizzy_names", DataDescription::new(), names)?;
     let sites = define(&mut module, "wizzy_sites", DataDescription::new(), sites)?;
     define_main(
         &mut module,
@@ -56,28 +61,11 @@ pub fn object(
     })
 }
 
-#[derive(Default)]
-struct Names {
-    text: Vec<u8>,
-    index: BTreeMap<String, Name>,
-}
-
-impl Names {
-    fn intern(&mut self, text: &str) -> Result<Name, String> {
-        if let Some(&name) = self.index.get(text) {
-            return Ok(name);
-        }
-        let offset = u32::try_from(self.text.len()).map_err(|_| "native names exceed 4 GiB")?;
-        let len = u32::try_from(text.len()).map_err(|_| "native name exceeds 4 GiB")?;
-        offset.checked_add(len).ok_or("native names exceed 4 GiB")?;
-        self.text.extend_from_slice(text.as_bytes());
-        let name = Name { offset, len };
-        self.index.insert(text.to_owned(), name);
-        Ok(name)
-    }
-}
-
-fn locations(program: &Program, sites: &[(BodyId, u32)]) -> Result<(Vec<u8>, Vec<u8>), String> {
+fn locations(
+    program: &Program,
+    sites: &[(BodyId, u32)],
+    metadata: &mut Metadata,
+) -> Result<Vec<u8>, String> {
     let mut positions = BTreeMap::<u32, BTreeSet<usize>>::new();
     for &(id, pc) in sites {
         let body = program.body(id);
@@ -85,7 +73,6 @@ fn locations(program: &Program, sites: &[(BodyId, u32)]) -> Result<(Vec<u8>, Vec
         offsets.insert(body.span.start as usize);
         offsets.insert(body.spans[pc as usize].start as usize);
     }
-    let mut names = Names::default();
     let mut locations = BTreeMap::new();
     for (module, offsets) in positions {
         let (path, source) = program
@@ -109,7 +96,7 @@ fn locations(program: &Program, sites: &[(BodyId, u32)]) -> Result<(Vec<u8>, Vec
                 }
                 carriage = ch == '\r';
             }
-            let name = names.intern(&format!("{path}:{line}:{column}"))?;
+            let name = metadata.intern_name(&format!("{path}:{line}:{column}"))?;
             locations.insert((module, offset), name);
             previous = offset;
         }
@@ -123,7 +110,10 @@ fn locations(program: &Program, sites: &[(BodyId, u32)]) -> Result<(Vec<u8>, Vec
         let body = program.body(id);
         let location = |offset| locations[&(body.module.0, offset)];
         for (base, name) in [
-            (offset_of!(Site, function), names.intern(&body.name)?),
+            (
+                offset_of!(Site, function),
+                metadata.intern_name(&body.name)?,
+            ),
             (
                 offset_of!(Site, location),
                 location(body.spans[pc as usize].start as usize),
@@ -139,5 +129,5 @@ fn locations(program: &Program, sites: &[(BodyId, u32)]) -> Result<(Vec<u8>, Vec
             row[at..at + 4].copy_from_slice(&name.len.to_le_bytes());
         }
     }
-    Ok((names.text, bytes))
+    Ok(bytes)
 }

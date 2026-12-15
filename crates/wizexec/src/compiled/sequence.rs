@@ -22,7 +22,7 @@ impl Objects<'_> {
         let old = unsafe { source.as_ref() };
         assert_eq!(old.header.layout, layout);
         let (kind, stride, offsets) = self.table.payload(layout, 0);
-        assert_eq!(kind, Kind::Buffer);
+        assert!(matches!(kind, Kind::Buffer | Kind::Bytes));
         assert!(sequence.start <= old.len);
         assert!(sequence.len <= old.len - sequence.start);
         assert!(old.len <= old.capacity);

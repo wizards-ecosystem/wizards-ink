@@ -63,7 +63,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Scalar::Raw(FloatKind::F32) => (Kind::Raw32, None),
                 Scalar::Raw(FloatKind::F64) => (Kind::Raw64, None),
             },
-            _ => return Err(format!("native display for {form:?} is unavailable")),
+            Form::Sequence { .. } => (Kind::Sequence, None),
+            Form::Struct { .. } | Form::Tuple | Form::Enum { .. } => (Kind::Block, None),
         };
         let domain = integer.map_or(0, |domain| {
             IntKind::ALL
@@ -71,14 +72,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .position(|&k| k == domain)
                 .expect("known integer domain")
         });
-        let values = self.read(reg)?;
         let zero = self.b.ins().iconst(types::I64, 0);
-        let (low, text) = if matches!(kind, Kind::Text) {
-            (zero, values[0])
-        } else {
-            (values.first().map_or(zero, |&v| self.word(v)), zero)
+        let (low, high, data) = match kind {
+            Kind::Text => (zero, zero, self.single(reg)?),
+            Kind::Sequence | Kind::Block => (zero, zero, self.borrowed(reg)?),
+            _ => {
+                let values = self.read(reg)?;
+                (
+                    values.first().map_or(zero, |&v| self.word(v)),
+                    values.get(1).copied().unwrap_or(zero),
+                    zero,
+                )
+            }
         };
-        let high = values.get(1).copied().unwrap_or(zero);
         let kind = self.b.ins().iconst(types::I32, kind as i64);
         let domain = self.b.ins().iconst(types::I32, domain as i64);
         for (at, value) in [
@@ -86,7 +92,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             (offset_of!(Part, integer), domain),
             (offset_of!(Part, low), low),
             (offset_of!(Part, high), high),
-            (offset_of!(Part, text), text),
+            (offset_of!(Part, data), data),
         ] {
             self.b
                 .ins()
