@@ -71,7 +71,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 }
             }
             (B::Print | B::IoEprint | B::IoWrite | B::IoWriteBytes | B::IoFlush, []) => {
-                self.host_output(dst, kind, start)?
+                self.host_output(dst, kind, start)?;
             }
             (_, []) => self.text_builtin(dst, kind, start, count)?,
             _ => return Err(format!("unsupported native mutation {kind:?}")),
