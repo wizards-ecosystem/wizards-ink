@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{FuncRef, MemFlagsData};
+use cranelift::codegen::ir::FuncRef;
 use cranelift::module::Module;
 use cranelift::prelude::{Block, InstBuilder, Value, types};
 use wizexec::compiled::abi;
@@ -265,21 +265,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().jump(self.failed, &[]);
     }
 
-    pub(super) fn leave(&mut self, results: &[Value]) {
-        for reg in self.owners.keys().copied().collect::<Vec<_>>() {
-            if let Some(pointer) = self.take_register(reg) {
-                self.release_pointer(pointer);
-            }
-        }
-        self.b.ins().store(
-            MemFlagsData::trusted(),
-            self.caller_depth,
-            self.ctx,
-            abi::CONTEXT_DEPTH,
-        );
-        self.b.ins().return_(results);
-    }
-
     pub(super) fn exits(&mut self) -> Result<(), String> {
         for ((plan, scope), block) in std::mem::take(&mut self.unwind) {
             self.b.switch_to_block(block);
@@ -288,7 +273,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         self.b.switch_to_block(self.failed);
         if self.guest.is_none() {
-            for reg in self.owners.keys().rev().copied().collect::<Vec<_>>() {
+            for reg in self.owners.registers().rev().collect::<Vec<_>>() {
                 if let Some(owner) = self.take_register(reg) {
                     self.abandon_returned(owner);
                 }
@@ -305,6 +290,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             results.push(zero);
         }
         self.leave(&results);
-        Ok(())
+        self.finish_owners()
     }
 }

@@ -110,17 +110,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn bind(&mut self, entry: Block) -> Result<(), String> {
-        let empty = self.b.ins().iconst(types::I64, 0);
         for (pc, &op) in self.guest().body.code.iter().enumerate() {
             if let Some(ty) = self.typing.result(pc)
                 && self.counted(ty)?
                 && let Some(reg) = wizir::types::written(op, self.compiler.program.tables())
             {
-                self.own(reg, empty);
+                self.owners.reserve(reg);
             }
         }
         for &reg in &self.guest().body.cells {
-            self.own(reg, empty);
+            self.owners.reserve(reg);
         }
         let params = self.b.block_params(entry).to_vec();
         let mut next = 1 + usize::from(self.closure.is_some());
@@ -140,17 +139,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(())
     }
 
-    pub(super) fn own(&mut self, reg: Reg, pointer: Value) {
-        if self.cells.contains_key(&reg) {
-            return;
-        }
-        let variable = *self
-            .owners
-            .entry(reg)
-            .or_insert_with(|| self.b.declare_var(types::I64));
-        self.b.def_var(variable, pointer);
-    }
-
     pub(super) fn take(&mut self, reg: Reg) -> Option<Value> {
         if let Some(&cell) = self.cells.get(&reg) {
             if !self.counted_layout(cell.layout) {
@@ -167,14 +155,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return Some(owner);
         }
         self.take_register(reg)
-    }
-
-    pub(super) fn take_register(&mut self, reg: Reg) -> Option<Value> {
-        let variable = *self.owners.get(&reg)?;
-        let pointer = self.b.use_var(variable);
-        let empty = self.b.ins().iconst(types::I64, 0);
-        self.b.def_var(variable, empty);
-        Some(pointer)
     }
 
     pub(super) fn write(&mut self, reg: Reg, values: &[Value]) -> Result<(), String> {
@@ -383,6 +363,7 @@ fn release(b: &mut FunctionBuilder<'_>, ctx: Value, free_entry: FuncRef, pointer
     let live = b.create_block();
     let free = b.create_block();
     let done = b.create_block();
+    b.set_cold_block(free);
     b.ins().brif(pointer, live, &[], done, &[]);
     b.switch_to_block(live);
     let count = b.ins().load(

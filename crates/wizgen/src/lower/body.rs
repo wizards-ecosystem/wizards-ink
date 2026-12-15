@@ -36,7 +36,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) typing: &'compile Typing,
     pub(super) pc: usize,
     pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
-    pub(super) owners: BTreeMap<Reg, Variable>,
+    pub(super) owners: super::owners::Owners,
     pub(super) unwind: BTreeMap<(u32, Option<usize>), Block>,
     pub(super) selected: HashMap<Place, super::vacancy::Selection>,
     pub(super) failed: Block,
@@ -69,6 +69,7 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
         let closure = guest
             .and_then(|g| g.body.site)
             .map(|_| b.block_params(entry)[1]);
+        let owners = super::owners::Owners::new(&mut b);
         (
             Self {
                 closure,
@@ -83,7 +84,7 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
                 typing,
                 pc: 0,
                 variables: HashMap::new(),
-                owners: BTreeMap::new(),
+                owners,
                 unwind: BTreeMap::new(),
                 selected: HashMap::new(),
                 failed,
