@@ -57,9 +57,9 @@ fn annotate_locations(program: &Program, failure: &mut Failure) {
 }
 
 fn detail(program: &Program, executable: &Executable, failure: &Failure) -> Panic {
-    enum Step<'a> {
-        Enter(&'a Failure),
-        Finish(&'a Failure),
+    enum Step<'failure> {
+        Enter(&'failure Failure),
+        Finish(&'failure Failure),
     }
     let mut pending = vec![Step::Enter(failure)];
     let mut complete = Vec::<Panic>::new();
