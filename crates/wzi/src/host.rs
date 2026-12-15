@@ -49,6 +49,12 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    Portable {
+        #[command(flatten)]
+        image: Image,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
@@ -186,6 +192,7 @@ pub fn host() -> ExitCode {
             report,
         } => (image, options.format(), Some(report)),
         Command::Build { launch, .. } => (&launch.image, Format::Human, None),
+        Command::Portable { image, .. } => (image, Format::Human, None),
     };
     let length = report.and_then(|report| report.manifest_bytes);
     if length == Some(0) {
@@ -264,6 +271,16 @@ pub fn host() -> ExitCode {
         Command::Build { launch, output } => match executable(&program, &launch) {
             Ok(bytes) => run::publish(&output, &bytes, Emit::Exe),
             Err(code) => code,
+        },
+        Command::Portable { output, .. } => match wizc::artifact::build_image(&program) {
+            Ok(bytes) => run::publish(&output, &bytes, Emit::Image),
+            Err(error) => fail(
+                format,
+                Failure::Message {
+                    code: "build-image",
+                    message: error.to_string(),
+                },
+            ),
         },
     }
 }

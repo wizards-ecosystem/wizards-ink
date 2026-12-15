@@ -12,7 +12,7 @@ use wizir::builtin::Builtin as CompilerBuiltin;
 use wizir::code::Program;
 use wizir::code::{
     Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Place, Rep,
-    Root,
+    Root, Shape, TypeId,
 };
 use wizir::ids::MainAbi;
 
@@ -252,9 +252,23 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
         return Err(BuildError::UnsupportedEntryCapability);
     }
     let program = crate::vm::compile(checked, units).map_err(BuildError::Preparation)?;
+    let (entry, reachable) = portable_entry(&program)?;
+    refuse_domains(checked, units, &program, &reachable)?;
+    encode_program(&program, entry, &reachable)
+}
+
+pub fn build_image(program: &Program) -> Result<Vec<u8>, BuildError> {
+    let (entry, reachable) = portable_entry(program)?;
+    encode_program(program, entry, &reachable)
+}
+
+fn portable_entry(program: &Program) -> Result<(BodyId, Vec<usize>), BuildError> {
+    let main = program.main.ok_or(BuildError::MissingMain)?;
+    if main.abi == MainAbi::RootCaps {
+        return Err(BuildError::UnsupportedEntryCapability);
+    }
     let entry = program
-        .main_fn()
-        .and_then(|main| program.fn_body(main))
+        .fn_body(main.function)
         .ok_or(BuildError::InvalidCompilerProgram(
             "main has no bytecode body",
         ))?;
@@ -269,10 +283,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
         return Err(BuildError::UnsupportedEntryResult);
     }
 
-    let reachable = reachable_bodies(&program, entry)?;
-    refuse_domains(checked, units, &program, &reachable)?;
-    let signatures = portable_signatures(checked, &program, &reachable)?;
-    encode_program(&program, entry, &reachable, signatures)
+    Ok((entry, reachable_bodies(program, entry)?))
 }
 
 fn reserved<T>(capacity: usize) -> Result<Vec<T>, BuildError> {
@@ -505,31 +516,12 @@ fn refuse_domains(
     Ok(())
 }
 
-fn portable_signatures(
-    checked: &Checked,
-    program: &Program,
-    reachable: &[usize],
-) -> Result<Vec<Option<PortableSignature>>, BuildError> {
-    let functions = functions_by_body(program)?;
-    let mut signatures = reserved(program.bodies.len())?;
-    signatures.resize_with(program.bodies.len(), || None);
-    for body in reachable {
-        let source = reachable_body(program, *body)?;
-        let Some(function) = functions[*body] else {
-            return unsupported_signature(source);
-        };
-        let info = checked_function(checked, program, function)?;
-        signatures[*body] = Some(portable_signature(info, source)?);
-    }
-    Ok(signatures)
-}
-
 fn encode_program(
     program: &Program,
     entry: BodyId,
     reachable: &[usize],
-    mut signatures: Vec<Option<PortableSignature>>,
 ) -> Result<Vec<u8>, BuildError> {
+    let functions = functions_by_body(program)?;
     let body_map = dense_body_map(program.bodies.len(), reachable)?;
     let (strings, string_map) = canonical_strings(program, reachable)?;
 
@@ -546,10 +538,11 @@ fn encode_program(
                 body: owned(&source.name)?,
             });
         }
+        if functions[*old].is_none() || source.generics != 0 {
+            return unsupported_signature(source);
+        }
+        let signature = portable_signature(program, source)?;
         let code = lowering.body(source)?;
-        let signature = signatures.get_mut(*old).and_then(Option::take).ok_or(
-            BuildError::InvalidCompilerProgram("reachable body has no portable signature"),
-        )?;
         bodies.push(
             Body::new(
                 signature.parameters,
@@ -651,19 +644,37 @@ fn checked_function<'checked>(
 }
 
 fn portable_signature(
-    info: &FnInfo,
+    program: &Program,
     source: &CompilerBody,
 ) -> Result<PortableSignature, BuildError> {
-    let mut parameters = reserved(info.params.len())?;
-    for parameter in &info.params {
-        let Some(parameter) = portable_value_type(&parameter.ty) else {
+    let mut parameters = reserved(source.params.len())?;
+    for ty in &source.entry {
+        let Some(parameter) = ty.id().and_then(|id| portable_value_type(program, id)) else {
             return unsupported_signature(source);
         };
         parameters.push(parameter);
     }
-    let Some(result) = portable_value_type(&info.return_type) else {
+    let Some(result) = portable_value_type(program, source.result) else {
         return unsupported_signature(source);
     };
+    for ty in source
+        .typing
+        .results
+        .iter()
+        .flatten()
+        .filter_map(|ty| ty.id())
+    {
+        let domain = match program.types.get(ty) {
+            Some(Shape::Fixed(kind)) => kind.name(),
+            Some(Shape::Raw(kind)) => kind.name(),
+            Some(Shape::Bytes) => "Bytes",
+            _ => continue,
+        };
+        return Err(BuildError::UnsupportedDomain {
+            body: owned(&source.name)?,
+            domain,
+        });
+    }
     Ok(PortableSignature { parameters, result })
 }
 
@@ -727,12 +738,12 @@ fn canonical_strings(
     Ok((strings, map))
 }
 
-fn portable_value_type(ty: &Ty) -> Option<ValueType> {
-    match ty {
-        Ty::Int => Some(ValueType::Int),
-        Ty::Bool => Some(ValueType::Bool),
-        Ty::Str => Some(ValueType::String),
-        ty if ty.is_unit() => Some(ValueType::Unit),
+fn portable_value_type(program: &Program, ty: TypeId) -> Option<ValueType> {
+    match program.types.get(ty)? {
+        Shape::Int => Some(ValueType::Int),
+        Shape::Bool => Some(ValueType::Bool),
+        Shape::Str => Some(ValueType::String),
+        Shape::Unit => Some(ValueType::Unit),
         _ => None,
     }
 }
