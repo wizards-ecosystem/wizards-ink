@@ -66,6 +66,7 @@ struct Server {
 enum Event {
     Read(lsp_wire.Frame)
     Done(generation: Int, id: json.Value, answer: Result<json.Value, (Int, String)>)
+    Commit(generation: Int)
 }
 
 struct Job {
@@ -91,23 +92,23 @@ struct WorkspaceEdits {
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
     uses env, fs.read, io
 {
-    var server = Server(
-        phase: Phase.AwaitingInitialize,
-        service: query_service.new(input),
-        documents: Map<String, Document>(),
-        published: Map<String, String>(),
-        release,
-        completion: Completion(
-            kinds: (1..19).to_list().to_set(),
-            preselect: false,
-            prefix_typability: false,
-        ),
-        quickfix: false,
-        workspace_edits: WorkspaceEdits(document_changes: false, rename_files: false),
-        outbox: [],
-    )
-    let events: Channel<Event> = channel(0)
+    let events: Channel<Event> = channel(64)
     scope {
+        var server = Server(
+            phase: Phase.AwaitingInitialize,
+            service: query_service.new(input),
+            documents: Map<String, Document>(),
+            published: Map<String, String>(),
+            release,
+            completion: Completion(
+                kinds: (1..19).to_list().to_set(),
+                preselect: false,
+                prefix_typability: false,
+            ),
+            quickfix: false,
+            workspace_edits: WorkspaceEdits(document_changes: false, rename_files: false),
+            outbox: [],
+        )
         let reader = spawn {
             loop {
                 let frame = lsp_wire.read()
@@ -126,6 +127,8 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
         var active_id: json.Value? = None
         var active_generation = 0
         var generation = 0
+        var candidate: Server? = None
+        var candidate_stop: Result<(), String>? = None
         loop {
             if workers.len() == 0 {
                 if let Some(pending) = lsp_queue.pop(&queue) {
@@ -178,13 +181,29 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                             },
                         )
                     } else {
-                        let stop = step(caps, &server, pending.frame)
-                        flush(&server)
-                        if let Some(stop) = stop {
-                            reader.cancel()
-                            return stop
+                        var current = server
+                        let stop = step(caps, &current, pending.frame)
+                        if let Some(id) = pending.id {
+                            generation += 1
+                            active_generation = generation
+                            active_id = Some(id)
+                            candidate = Some(current)
+                            candidate_stop = stop
+                            let serial = generation
+                            workers.push(
+                                spawn {
+                                    events.send(Event.Commit(generation: serial))
+                                },
+                            )
+                        } else {
+                            server = current
+                            flush(&server)
+                            if let Some(stop) = stop {
+                                reader.cancel()
+                                return stop
+                            }
+                            continue
                         }
-                        continue
                     }
                 }
             }
@@ -211,6 +230,8 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                                                     )
                                             worker.cancel()
                                             active_id = None
+                                            candidate = None
+                                            candidate_stop = None
                                             lsp_wire.write(
                                                 tool_rpc.error(
                                                     Some(cancelled),
@@ -252,6 +273,23 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                             Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
                         },
                     )
+                }
+                Event.Commit(generation) => {
+                    if generation != active_generation || workers.len() == 0 {
+                        continue
+                    }
+                    let worker =
+                        workers.pop() ?? panic("an active transaction has a handle")
+                    worker.join()
+                    active_id = None
+                    server = candidate ?? panic("an active transaction has a candidate")
+                    candidate = None
+                    flush(&server)
+                    if let Some(stop) = candidate_stop {
+                        reader.cancel()
+                        return stop
+                    }
+                    candidate_stop = None
                 }
             }
         }
