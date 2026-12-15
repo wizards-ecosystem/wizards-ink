@@ -430,8 +430,7 @@ impl Os {
                 tv_nsec: 0,
             };
             match poll(&mut watched, Some(&zero)) {
-                Ok(0) => return None,
-                Err(Errno::INTR) => return None,
+                Ok(0) | Err(Errno::INTR) => return None,
                 Err(error) => return Some(Err(error.into())),
                 Ok(_) => {}
             }

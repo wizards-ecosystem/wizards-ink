@@ -64,6 +64,7 @@ mod os {
     static WAKE_READ: AtomicI32 = AtomicI32::new(-1);
     static WAKE_WRITE: AtomicI32 = AtomicI32::new(-1);
 
+    #[derive(Debug)]
     pub struct Foreground(Option<Pid>);
 
     /// Borrow the controlling terminal only from a launcher that owns it.

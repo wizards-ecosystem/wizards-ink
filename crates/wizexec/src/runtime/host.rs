@@ -317,9 +317,7 @@ impl HostIo {
     pub fn abandon(&mut self, op: OpId) {
         self.timers.retain(|(_, timer)| *timer != op);
         for completion in std::mem::take(&mut self.ready) {
-            if completion.op != op {
-                self.ready.push_back(completion);
-            } else {
+            if completion.op == op {
                 match completion.result {
                     Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
                         let _ = self.os.network(&NetRequest::Close { handle });
@@ -327,6 +325,8 @@ impl HostIo {
                     Ok(Reply::Stdin(Some(bytes))) => self.os.restore_stdin(bytes),
                     _ => {}
                 }
+            } else {
+                self.ready.push_back(completion);
             }
         }
         self.os.abandon(op);
