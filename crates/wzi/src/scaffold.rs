@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wzi::transaction::scaffold::{self, File};
+use crate::transaction::scaffold::{self, File};
 
 use super::console::{self, outln};
 use super::{Failure, Format, fail};

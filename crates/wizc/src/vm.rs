@@ -16,15 +16,16 @@ pub use testing::{
 
 use crate::authority::CheckedLaunch;
 use std::io::Write;
-use wizexec::interp::report::{entry_args, finished, main_outcome};
+use wizexec::interp::report::finished;
 use wizir::code::{self, Program};
 
 use crate::check::Checked;
 use crate::interp::ModuleUnit;
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::ExecutionError;
-use wizvm::matrix::MatrixOptions;
 use wizvm::{MainState, Vm};
+
+pub use wizvm::{run_compiled_main, run_compiled_main_within};
 
 /// `fn main()` on the VM with guest stdout in `out`; `seed` fixes every `std.random` draw
 /// ([ADR-0030]).
@@ -90,7 +91,7 @@ pub fn run_main_with_profile(
             );
         }
     };
-    launch_main(&program, launch, driver, profile, None).0
+    run_compiled_main(&program, launch, driver, profile)
 }
 
 /// A machine for `program`, which must have been compiled from this check.
@@ -139,98 +140,6 @@ impl From<&crate::check::linear::Drop> for code::CleanupDrop {
             slot: drop.slot,
             moved: drop.moved.clone(),
             holds_resource: drop.holds_resource,
-        }
-    }
-}
-
-/// `fn main()` of a program already compiled, which a caller runs on many inputs without compiling it again.
-pub fn run_compiled_main(
-    program: &Program,
-    launch: &wizexec::authority::Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: wizexec::execution::ExecutionProfile,
-) -> wizexec::interp::RunOutcome {
-    if program.main.is_none() {
-        return finished(
-            driver,
-            wizexec::interp::RunOutcome::failed(
-                "error: the program has no `fn main()`".to_string(),
-            ),
-        );
-    }
-    launch_main(program, launch, driver, profile, None).0
-}
-
-/// `fn main()` of a compiled program on the VM within `steps` instructions, and whether it reached that bound: the
-/// fuel an image nobody vouches for runs under.
-pub fn run_compiled_main_within(
-    program: &Program,
-    launch: &wizexec::authority::Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: wizexec::execution::ExecutionProfile,
-    steps: u64,
-) -> (wizexec::interp::RunOutcome, bool) {
-    if program.main.is_none() {
-        return (
-            finished(
-                driver,
-                wizexec::interp::RunOutcome::failed(
-                    "error: the program has no `fn main()`".to_string(),
-                ),
-            ),
-            false,
-        );
-    }
-    launch_main(program, launch, driver, profile, Some(steps))
-}
-
-fn launch_main(
-    program: &Program,
-    launch: &wizexec::authority::Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: wizexec::execution::ExecutionProfile,
-    steps: Option<u64>,
-) -> (wizexec::interp::RunOutcome, bool) {
-    let main = program.main.expect("a launched program has a `main`");
-    let prepared = Vm::start(program, driver, profile).map(|mut vm| -> Result<_, String> {
-        if let Some(steps) = steps {
-            vm.bound_matrix(MatrixOptions {
-                steps_per_phase: steps,
-                max_fault_cases: MatrixOptions::DEFAULT_MAX_FAULT_CASES,
-                aggregate_steps_per_phase: MatrixOptions::DEFAULT_AGGREGATE_STEPS,
-                max_report_bytes: MatrixOptions::DEFAULT_REPORT_BYTES,
-            })?;
-        }
-        #[cfg(not(target_family = "wasm"))]
-        vm.link(launch)
-            .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
-        let args = entry_args(program.world.caps, main, launch);
-        let result = vm.call_named_fn_with(main.function, args);
-        Ok((result, vm.matrix_refusal().is_some()))
-    });
-    match prepared {
-        Ok(Ok((result, exhausted))) => (
-            main_outcome(
-                result,
-                &program.world,
-                &program.locations,
-                driver,
-                main.function,
-            ),
-            exhausted,
-        ),
-        Ok(Err(refusal)) => (
-            finished(driver, wizexec::interp::RunOutcome::failed(refusal)),
-            false,
-        ),
-        Err(error) => {
-            let outcome = match error {
-                wizexec::interp::ExecutionError::Configuration(error) => {
-                    wizexec::interp::RunOutcome::configuration_refusal(error)
-                }
-                error => wizexec::interp::RunOutcome::failed(format!("error: {error}")),
-            };
-            (finished(driver, outcome), false)
         }
     }
 }

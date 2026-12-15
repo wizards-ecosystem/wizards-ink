@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use wzi::transaction as edit;
-pub(super) use wzi::transaction::CommitChange;
+use crate::transaction as edit;
+pub(super) use crate::transaction::CommitChange;
 
 use super::Failure;
 

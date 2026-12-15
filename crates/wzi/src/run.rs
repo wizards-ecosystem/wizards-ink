@@ -22,7 +22,6 @@ pub(super) struct RunSettings<'directory> {
     pub(super) offline: bool,
 }
 
-#[expect(clippy::too_many_lines, reason = "one launch sequence")]
 pub(super) fn run(
     file: Option<&Path>,
     args: Vec<String>,
@@ -60,24 +59,17 @@ pub(super) fn run(
         Ok(program) => program,
         Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
     };
-    let (launch, mode) = match permitted(&program, allow, deny_all) {
-        Ok(Ok(permitted)) => permitted,
-        Ok(Err(message)) => return console::exit(eoutln!("{message}"), ExitCode::FAILURE),
-        Err(failure) => return failure.exit_code(),
-    };
-    let launched = match locked_sources(file, &analyzed.modules) {
-        Ok(launched) => launched,
-        Err(error) => return fail(Format::Human, error),
-    };
-    let launch = match launched.sources {
-        Some(sources) => launch.with_components(sources),
-        None => launch,
+    let admitted = match admit(&program, allow, deny_all, || {
+        locked_sources(file, &analyzed.modules)
+    }) {
+        Ok(admitted) => admitted,
+        Err(code) => return code,
     };
     let what = match file {
         Some(file) => file.display().to_string(),
         None => ".".to_string(),
     };
-    if analyzed.checked.main_fn().is_none() {
+    if program.main.is_none() {
         return console::exit(
             eoutln!("error: `{what}` has no `fn main()`: `wzi test` runs a file's test blocks"),
             ExitCode::FAILURE,
@@ -85,75 +77,156 @@ pub(super) fn run(
     }
     let mut program_args = vec![what];
     program_args.extend(args);
-    let destination = match observation_directory
-        .map(observations::Destination::prepare)
-        .transpose()
-    {
-        Ok(destination) => destination,
-        Err(error) => {
+    let audit = audit_path
+        .zip(manifest)
+        .map(|(path, manifest)| SourceAudit {
+            path,
+            manifest,
+            entry: analyzed.checked.entry(),
+        });
+    admitted.execute(
+        &units,
+        program_args,
+        seed,
+        profile,
+        observation_directory,
+        audit,
+    )
+}
+
+pub(super) struct Admitted<'program> {
+    program: &'program Program,
+    launch: Launch,
+    mode: Mode,
+    acknowledged: Vec<String>,
+}
+
+pub(super) fn admit<'program>(
+    program: &'program Program,
+    allow: &[String],
+    deny_all: bool,
+    sources: impl FnOnce() -> Result<wizc::package::Launched, wizc::compiler_control::CompilerError>,
+) -> Result<Admitted<'program>, ExitCode> {
+    let (launch, mode) = match permitted(program, allow, deny_all) {
+        Ok(Ok(permitted)) => permitted,
+        Ok(Err(message)) => return Err(console::exit(eoutln!("{message}"), ExitCode::FAILURE)),
+        Err(failure) => return Err(failure.exit_code()),
+    };
+    let launched = match sources() {
+        Ok(launched) => launched,
+        Err(error) => return Err(fail(Format::Human, error)),
+    };
+    let launch = match launched.sources {
+        Some(sources) => launch.with_components(sources),
+        None => launch,
+    };
+    Ok(Admitted {
+        program,
+        launch,
+        mode,
+        acknowledged: launched.acknowledged,
+    })
+}
+
+pub(super) struct SourceAudit<'run> {
+    path: &'run Path,
+    manifest: wizc::authority::Manifest,
+    entry: wizir::ids::ModuleId,
+}
+
+impl Admitted<'_> {
+    pub(super) fn execute(
+        self,
+        units: &[impl wizexec::interp::LoadedModule],
+        program_args: Vec<String>,
+        seed: u64,
+        profile: wizexec::execution::ExecutionProfile,
+        observation_directory: Option<&Path>,
+        audit: Option<SourceAudit<'_>>,
+    ) -> ExitCode {
+        let Self {
+            program,
+            launch,
+            mode,
+            acknowledged,
+        } = self;
+        let destination = match observation_directory
+            .map(observations::Destination::prepare)
+            .transpose()
+        {
+            Ok(destination) => destination,
+            Err(error) => {
+                return console::exit(
+                    eoutln!("error: observation destination: {error}"),
+                    ExitCode::FAILURE,
+                );
+            }
+        };
+        if let Err(error) = wizexec::runtime::host::signals::install() {
             return console::exit(
-                eoutln!("error: observation destination: {error}"),
+                eoutln!("error: signal handlers: {}", wizexec::io::io_reason(&error)),
                 ExitCode::FAILURE,
             );
         }
-    };
-    if let Err(error) = wizexec::runtime::host::signals::install() {
-        return console::exit(
-            eoutln!("error: signal handlers: {}", wizexec::io::io_reason(&error)),
-            ExitCode::FAILURE,
-        );
-    }
-    let mut log = audit_path.map(|_| {
-        let mut log = AuditLog::new(mode, &units).acknowledging(launched.acknowledged);
-        log.minted(&launch, analyzed.checked.entry());
-        log
-    });
-    let mut observation_error = None;
-    let mut stdout = console::Guest::new(std::io::stdout());
-    let mut stderr = console::Guest::new(std::io::stderr());
-    let outcome = {
-        let mut driver =
-            wizexec::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
-        if let Some(destination) = &destination {
-            use wizexec::runtime::observations::{
-                Backend, Collector, Limits, ObservedDriver, Timing,
-            };
-            let collector = Collector::new(
-                &units,
-                Backend::Vm,
+        let mut log = audit.as_ref().map(|request| {
+            let mut log = AuditLog::new(mode, units).acknowledging(acknowledged);
+            log.minted(&launch, request.entry);
+            log
+        });
+        let mut observation_error = None;
+        let mut stdout = console::Guest::new(std::io::stdout());
+        let mut stderr = console::Guest::new(std::io::stderr());
+        let outcome = {
+            let mut driver = wizexec::runtime::ProductionDriver::new(
+                program_args,
                 seed,
-                profile,
-                Timing::Monotonic,
-                Limits::default(),
+                &mut stdout,
+                &mut stderr,
             );
-            let mut observed = ObservedDriver::new(&mut driver, collector);
-            let outcome = audited(&mut observed, log.as_mut(), |driver| {
-                wizc::vm::run_compiled_main(&program, &launch, driver, profile)
-            });
-            observed.collector.finish(&outcome);
-            observation_error = destination.publish(&observed.collector).err();
-            outcome
-        } else {
-            audited(&mut driver, log.as_mut(), |driver| {
-                wizc::vm::run_compiled_main(&program, &launch, driver, profile)
-            })
+            if let Some(destination) = &destination {
+                use wizexec::runtime::observations::{
+                    Backend, Collector, Limits, ObservedDriver, Timing,
+                };
+                let collector = Collector::new(
+                    units,
+                    Backend::Vm,
+                    seed,
+                    profile,
+                    Timing::Monotonic,
+                    Limits::default(),
+                );
+                let mut observed = ObservedDriver::new(&mut driver, collector);
+                let outcome = audited(&mut observed, log.as_mut(), |driver| {
+                    wizvm::run_compiled_main(program, &launch, driver, profile)
+                });
+                observed.collector.finish(&outcome);
+                observation_error = destination.publish(&observed.collector).err();
+                outcome
+            } else {
+                audited(&mut driver, log.as_mut(), |driver| {
+                    wizvm::run_compiled_main(program, &launch, driver, profile)
+                })
+            }
+        };
+        let (audit_path, manifest) = audit
+            .map(|request| (request.path, request.manifest))
+            .unzip();
+        let audit_failed = match audit::publish(audit_path, log, manifest) {
+            Ok(failed) => failed,
+            Err(failure) => return failure.exit_code(),
+        };
+        if let Some(closed) = stdout.closed().or(stderr.closed()) {
+            return closed;
         }
-    };
-    let audit_failed = match audit::publish(audit_path, log, manifest) {
-        Ok(failed) => failed,
-        Err(failure) => return failure.exit_code(),
-    };
-    if let Some(closed) = stdout.closed().or(stderr.closed()) {
-        return closed;
+        let code = match report_outcome(&launch, &outcome, seed, observation_error.as_ref()) {
+            Ok(code) => code,
+            Err(failure) => return failure.exit_code(),
+        };
+        if audit_failed && outcome.code == 0 && observation_error.is_none() {
+            return ExitCode::FAILURE;
+        }
+        code
     }
-    let code = match report_outcome(&launch, &outcome, seed, observation_error.as_ref()) {
-        Ok(code) => code,
-        Err(failure) => return failure.exit_code(),
-    };
-    if audit_failed && outcome.code == 0 && observation_error.is_none() {
-        return ExitCode::FAILURE;
-    }
-    code
 }
 
 /// The native libraries and component artifacts the project's lock holds, which a launch loads bindings and components from, and the bindings its `[audit]` table acknowledges.
@@ -201,25 +274,29 @@ pub(super) fn build(
         Ok((session, _)) => session,
         Err(code) => return code,
     };
-    let (bytes, permissions) = match emit {
+    let bytes = match emit {
         Emit::Image => match wizc::artifact::build(&session.checked, &units(&session.modules)) {
-            Ok(bytes) => (bytes, None),
+            Ok(bytes) => bytes,
             Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
         },
         Emit::Exe => match executable(file, session, allow, deny_all, max_call_depth) {
-            Ok(bytes) => {
-                #[cfg(unix)]
-                let permissions = Some(
-                    <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-                );
-                #[cfg(not(unix))]
-                let permissions = None;
-                (bytes, permissions)
-            }
+            Ok(bytes) => bytes,
             Err(code) => return code,
         },
     };
-    if let Err(failure) = edit::publish_new(output, &bytes, permissions) {
+    publish(output, &bytes, emit)
+}
+
+pub(super) fn publish(output: &Path, bytes: &[u8], emit: Emit) -> ExitCode {
+    #[cfg(unix)]
+    let permissions = (emit == Emit::Exe)
+        .then(|| <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755));
+    #[cfg(not(unix))]
+    let permissions = {
+        let _ = emit;
+        None
+    };
+    if let Err(failure) = edit::publish_new(output, bytes, permissions) {
         return fail(Format::Human, failure);
     }
     console::exit(
@@ -252,28 +329,34 @@ fn executable(
     }
     let mono = wizc::vm::compile_mono(&analyzed.checked, &units(&analyzed.modules))
         .map_err(|error| refuse(error.to_string()))?;
-    let (launch, _) = match permitted(&mono, allow, deny_all) {
-        Ok(Ok(permitted)) => permitted,
-        Ok(Err(message)) => return Err(console::exit(eoutln!("{message}"), ExitCode::FAILURE)),
-        Err(failure) => return Err(failure.exit_code()),
-    };
-    let launched =
-        locked_sources(file, &analyzed.modules).map_err(|error| fail(Format::Human, error))?;
-    let launch = match launched.sources {
-        Some(sources) => launch.with_components(sources),
-        None => launch,
-    };
-    let record = LaunchRecord { launch, profile };
-    let target = Target::host().map_err(refuse)?;
-    let object = wizgen::object(&mono, &record, target).map_err(refuse)?;
-    let toolchain = toolchain(target).map_err(refuse)?;
-    wizgen::link(&toolchain, &object).map_err(refuse)
+    let admitted = admit(&mono, allow, deny_all, || {
+        locked_sources(file, &analyzed.modules)
+    })?;
+    let root = super::toolchain_root().map_err(refuse)?;
+    admitted.link(profile, &root).map_err(refuse)
+}
+
+impl Admitted<'_> {
+    pub(super) fn link(
+        self,
+        profile: wizexec::execution::ExecutionProfile,
+        root: &Path,
+    ) -> Result<Vec<u8>, String> {
+        let record = LaunchRecord {
+            launch: self.launch,
+            profile,
+        };
+        let target = Target::host()?;
+        let object = wizgen::object(self.program, &record, target)?;
+        let toolchain = toolchain(root, target)?;
+        wizgen::link(&toolchain, &object)
+    }
 }
 
 /// The toolchain this `wzi` was installed with: the directory above the one holding it, which is
 /// how rustc finds its sysroot.
-fn toolchain(target: Target) -> Result<Toolchain, String> {
-    Toolchain::at(&super::toolchain_root()?, target).map_err(|error| {
+fn toolchain(root: &Path, target: Target) -> Result<Toolchain, String> {
+    Toolchain::at(root, target).map_err(|error| {
         format!(
             "{error}: an executable is linked with the rust-lld and runtime archive installed beside `wzi`, which a checkout stages with `python3 scripts/toolchain.py`"
         )
