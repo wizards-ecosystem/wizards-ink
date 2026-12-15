@@ -950,7 +950,7 @@ pub fn verify_rename_sources(
     for index in 0..snapshot.modules.len() {
         let module = snapshot.modules[index]
         let (folder, name, shown, buffer) = if index >= snapshot.count {
-            let (_, name) = tool_paths.split(module.path)
+            let name = loader.standard_filename(module.key.name)
             (standard, name, tool_paths.join(input.standard, name), None)
         } else {
             let path = tool_paths.absolute(module.path)

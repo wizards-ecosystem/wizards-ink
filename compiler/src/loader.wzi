@@ -139,6 +139,10 @@ pub fn add_prelude(standard: fs.Dir, program: inout Program) -> Result<Module, f
     standard_module(standard, "prelude", "<prelude>", &program)
 }
 
+pub fn standard_filename(name: String) -> String {
+    "{name}.wzi"
+}
+
 fn standard_module(
     standard: fs.Dir,
     name: String,
@@ -147,7 +151,7 @@ fn standard_module(
 ) -> Result<Module, fs.Error>
     uses fs.read
 {
-    let text = try fs.read_text(standard, "{name}.wzi")
+    let text = try fs.read_text(standard, standard_filename(name))
     let key = ModuleKey(package: "std", name)
     let found = outlined(text, program.names)
     program.outlines[key] = found.outline
