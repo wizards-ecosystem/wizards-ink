@@ -23,7 +23,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
             (B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose, []) => {
-                self.channel(dst, kind, start)?
+                self.channel(dst, kind, start)?;
             }
             (B::TaskJoin | B::TaskCancel, []) => {
                 return self.task_handle(dst, start, matches!(kind, B::TaskJoin));
