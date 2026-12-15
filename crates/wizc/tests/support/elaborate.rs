@@ -89,7 +89,22 @@ enum DataKey {
 #[derive(Clone)]
 struct Instance<'checked> {
     theta: Rc<[Ty]>,
+    defaults: Vec<&'checked [Ty]>,
     witnesses: &'checked [BoundWitness],
+}
+
+impl Instance<'_> {
+    fn layers(&self) -> impl Iterator<Item = &[Ty]> + Clone {
+        self.defaults
+            .iter()
+            .rev()
+            .copied()
+            .chain(std::iter::once(self.theta.as_ref()))
+    }
+
+    fn close(&self, ty: &Ty) -> Ty {
+        close(ty, self.layers())
+    }
 }
 
 /// The body a `Code` was asked for by, and the function instance it is when it is one.
@@ -743,25 +758,37 @@ fn primitive(kind: Builtin) -> Done<Prim> {
 }
 
 fn substitute(ty: &Ty, args: &[Ty]) -> Ty {
-    let each = |items: &[Ty]| items.iter().map(|item| substitute(item, args)).collect();
+    close(ty, std::iter::once(args))
+}
+
+fn head<'ty>(mut ty: &'ty Ty, layers: &mut impl Iterator<Item = &'ty [Ty]>) -> &'ty Ty {
+    while let Ty::Param(index) = ty {
+        let Some(args) = layers.next() else { break };
+        let Some(arg) = args.get(*index as usize) else {
+            return &Ty::Error;
+        };
+        ty = arg;
+    }
+    ty
+}
+
+fn close<'ty>(ty: &'ty Ty, mut layers: impl Iterator<Item = &'ty [Ty]> + Clone) -> Ty {
+    let ty = head(ty, &mut layers);
+    if layers.clone().next().is_none() {
+        return ty.clone();
+    }
+    let inner = |item: &'ty Ty| close(item, layers.clone());
+    let each = |items: &'ty [Ty]| items.iter().map(&inner).collect();
     match ty {
-        Ty::Param(index) => args.get(*index as usize).cloned().unwrap_or(Ty::Error),
         Ty::Tuple(items) => Ty::Tuple(each(items)),
-        Ty::List(item) => Ty::List(Box::new(substitute(item, args))),
-        Ty::Deque(item) => Ty::Deque(Box::new(substitute(item, args))),
-        Ty::Set(item) => Ty::Set(Box::new(substitute(item, args))),
-        Ty::Heap(item) => Ty::Heap(Box::new(substitute(item, args))),
-        Ty::Task(item) => Ty::Task(Box::new(substitute(item, args))),
-        Ty::Chan(item) => Ty::Chan(Box::new(substitute(item, args))),
-        Ty::Map(key, value) => Ty::Map(
-            Box::new(substitute(key, args)),
-            Box::new(substitute(value, args)),
-        ),
-        Ty::Fn(params, result, row) => Ty::Fn(
-            each(params),
-            Box::new(substitute(result, args)),
-            row.clone(),
-        ),
+        Ty::List(item) => Ty::List(Box::new(inner(item))),
+        Ty::Deque(item) => Ty::Deque(Box::new(inner(item))),
+        Ty::Set(item) => Ty::Set(Box::new(inner(item))),
+        Ty::Heap(item) => Ty::Heap(Box::new(inner(item))),
+        Ty::Task(item) => Ty::Task(Box::new(inner(item))),
+        Ty::Chan(item) => Ty::Chan(Box::new(inner(item))),
+        Ty::Map(key, value) => Ty::Map(Box::new(inner(key)), Box::new(inner(value))),
+        Ty::Fn(params, result, row) => Ty::Fn(each(params), Box::new(inner(result)), row.clone()),
         Ty::Struct(id, inner) => Ty::Struct(*id, each(inner)),
         Ty::Enum(id, inner) => Ty::Enum(*id, each(inner)),
         other => other.clone(),
@@ -824,17 +851,18 @@ fn children(ty: &Ty) -> Vec<&Ty> {
     }
 }
 
-fn exceeds_instance<'ty>(ty: &'ty Ty, theta: &'ty [Ty]) -> bool {
-    let mut pending = vec![ty];
+fn exceeds_instance<'ty>(ty: &'ty Ty, layers: impl Iterator<Item = &'ty [Ty]> + Clone) -> bool {
+    let mut pending = vec![(ty, layers)];
     for _ in 0..MAX_TYPE_NODES {
-        let Some(part) = pending.pop() else {
+        let Some((part, mut remaining)) = pending.pop() else {
             return false;
         };
-        let closed = match part {
-            Ty::Param(index) => theta.get(*index as usize).unwrap_or(part),
-            _ => part,
-        };
-        pending.extend(children(closed));
+        let closed = head(part, &mut remaining);
+        pending.extend(
+            children(closed)
+                .into_iter()
+                .map(|child| (child, remaining.clone())),
+        );
     }
     !pending.is_empty()
 }
@@ -1059,7 +1087,11 @@ impl<'checked> Elaborator<'checked> {
             return Ok(*code);
         }
         let recursive = self.recursive(id);
-        if recursive && theta.iter().any(|ty| exceeds_instance(ty, &[])) {
+        if recursive
+            && theta
+                .iter()
+                .any(|ty| exceeds_instance(ty, std::iter::empty()))
+        {
             return Ok(self.declare(id, InstanceKey::Oversized));
         }
         let theta: Rc<[Ty]> = theta.into();
@@ -1163,6 +1195,7 @@ impl<'checked> Elaborator<'checked> {
         let result = info.return_type.clone();
         let instance = Instance {
             theta,
+            defaults: Vec::new(),
             witnesses: &info.witnesses,
         };
         let mut body = self.scope_for(info.module, info.body, instance, result);
@@ -1286,6 +1319,7 @@ impl<'checked> Elaborator<'checked> {
         let info = self.world.const_info(id);
         let instance = Instance {
             theta: Rc::from([]),
+            defaults: Vec::new(),
             witnesses: &[],
         };
         let mut body = self.scope_for(info.module, info.value, instance, Ty::Error);
@@ -1320,20 +1354,14 @@ impl<'checked> Elaborator<'checked> {
         body.tables
             .expr_tys
             .get(&expr)
-            .map(|ty| substitute(ty, &body.instance.theta))
+            .map(|ty| body.instance.close(ty))
     }
 
-    /// The closed type arguments a call names, in its callee's order.
-    fn type_args(body: &Body<'checked>, call: ExprId) -> Vec<Ty> {
+    fn written_args(body: &Body<'checked>, call: ExprId) -> &'checked [Ty] {
         body.tables
             .call_type_args
             .get(&call)
-            .map(|args| {
-                args.iter()
-                    .map(|ty| substitute(ty, &body.instance.theta))
-                    .collect()
-            })
-            .unwrap_or_default()
+            .map_or(&[], Vec::as_slice)
     }
 
     /// `[S-ENTAIL]` (conformance) for a closed type: the one conformance of `interface` whose head
@@ -1417,12 +1445,11 @@ impl<'checked> Elaborator<'checked> {
         else {
             return stuck("a requirement call through a bound its function does not have");
         };
-        let theta = &body.instance.theta;
-        let ty = substitute(&Ty::Param(witness.param), theta);
+        let ty = body.instance.close(&Ty::Param(witness.param));
         let args: Vec<Ty> = witness
             .args
             .iter()
-            .map(|arg| substitute(arg, theta))
+            .map(|arg| body.instance.close(arg))
             .collect();
         let (conformance, theta) = self.entail(&ty, interface, &args)?;
         match conformance.implementations.get(requirement as usize) {
@@ -1538,20 +1565,25 @@ impl<'checked> Elaborator<'checked> {
             } => {
                 self.fire(Rule::ESugar);
                 if *optional {
-                    let member = match body
+                    let returns_option = |result: &Ty| {
+                        let args = Self::written_args(body, id);
+                        self.flattens(head(
+                            result,
+                            &mut std::iter::once(args).chain(body.instance.layers()),
+                        ))
+                    };
+                    let flattens = match body
                         .tables
                         .call_resolutions
                         .get(&id)
                         .map(|call| &call.target)
                     {
-                        Some(CallTarget::Fn(function)) => Some(substitute(
-                            &self.world.fn_info(*function).return_type,
-                            &Self::type_args(body, id),
-                        )),
-                        Some(CallTarget::Builtin(builtin)) => Some(substitute(
-                            &self.world.builtin(*builtin).return_type,
-                            &Self::type_args(body, id),
-                        )),
+                        Some(CallTarget::Fn(function)) => {
+                            Some(returns_option(&self.world.fn_info(*function).return_type))
+                        }
+                        Some(CallTarget::Builtin(builtin)) => {
+                            Some(returns_option(&self.world.builtin(*builtin).return_type))
+                        }
                         Some(CallTarget::Requirement {
                             interface,
                             requirement,
@@ -1559,10 +1591,10 @@ impl<'checked> Elaborator<'checked> {
                         }) => {
                             let (function, theta) =
                                 self.requirement(body, *interface, *requirement, *bound)?;
-                            Some(substitute(
+                            Some(self.flattens(head(
                                 &self.world.fn_info(function).return_type,
-                                &theta,
-                            ))
+                                &mut std::iter::once(theta.as_slice()),
+                            )))
                         }
                         Some(CallTarget::Value) => {
                             let field = body.tables.field_resolutions.get(&id).copied();
@@ -1576,7 +1608,7 @@ impl<'checked> Elaborator<'checked> {
                                     .fields
                                     .get(field as usize)
                                     .and_then(|(_, ty)| match &substitute(ty, args) {
-                                        Ty::Fn(_, result, _) => Some((**result).clone()),
+                                        Ty::Fn(_, result, _) => Some(self.flattens(result)),
                                         _ => None,
                                     }),
                                 _ => None,
@@ -1584,10 +1616,9 @@ impl<'checked> Elaborator<'checked> {
                         }
                         _ => None,
                     };
-                    let Some(member) = member else {
+                    let Some(flattens) = flattens else {
                         return outside("an optional call of no named function");
                     };
-                    let flattens = self.flattens(&member);
                     self.optional(body, id, *base, flattens, |elaborator, body| {
                         elaborator.call(body, id, Some(*base), None, args)
                     })?
@@ -2606,7 +2637,7 @@ impl<'checked> Elaborator<'checked> {
                         .tables
                         .pat_tys
                         .get(&id)
-                        .map(|ty| substitute(ty, &body.instance.theta));
+                        .map(|ty| body.instance.close(ty));
                     let data = self.struct_instance(*owner, ty.as_ref())?;
                     Pat::Ctor(data, 0, self.fields(body, arity, fields)?)
                 }
@@ -2661,7 +2692,7 @@ impl<'checked> Elaborator<'checked> {
             .map(|source| match source {
                 CaptureSource::Local(slot) => slot_tys
                     .and_then(|types| types.get(*slot as usize))
-                    .map(|ty| substitute(ty, &body.instance.theta)),
+                    .map(|ty| body.instance.close(ty)),
                 CaptureSource::Capture(index) => {
                     body.captures.get(*index as usize).cloned().flatten()
                 }
@@ -2702,14 +2733,14 @@ impl<'checked> Elaborator<'checked> {
             }
             _ => return outside("try of something other than a Result"),
         };
-        let from = substitute(written_from, &body.instance.theta);
+        let from = body.instance.close(written_from);
         let convert = if written_from == written_to {
             None
         } else {
             if matches!(written_from, Ty::Param(_)) {
                 self.fire(Rule::ERequire);
             }
-            let to = substitute(written_to, &body.instance.theta);
+            let to = body.instance.close(written_to);
             Some(self.conversion(&from, &to)?)
         };
         let data = self.data_enum(result);
@@ -2802,10 +2833,9 @@ impl<'checked> Elaborator<'checked> {
                     .any(|source| matches!(source, ArgSource::Default(_))) =>
             {
                 let info = self.world.fn_info(*function);
-                let instance = Instance {
-                    theta: Self::type_args(body, id).into(),
-                    witnesses: &info.witnesses,
-                };
+                let mut instance = body.instance.clone();
+                instance.defaults.push(Self::written_args(body, id));
+                instance.witnesses = &info.witnesses;
                 (info.module, instance)
             }
             CallTarget::StructCtor(owner) | CallTarget::StructUpdate(owner) => {
@@ -2815,6 +2845,7 @@ impl<'checked> Elaborator<'checked> {
                 };
                 let instance = Instance {
                     theta,
+                    defaults: Vec::new(),
                     witnesses: &[],
                 };
                 (self.world.struct_info(*owner).module, instance)
@@ -2895,7 +2926,7 @@ impl<'checked> Elaborator<'checked> {
                         .inout_sources
                         .iter()
                         .find(|source| source.param == *param)
-                        .map(|source| substitute(&source.ty, &body.instance.theta))
+                        .map(|source| body.instance.close(&source.ty))
                         .or_else(|| Self::ty(body, expr));
                     let copy = self.copy(ty.as_ref());
                     ArgKind::Inout(Rc::new(place), copy)
@@ -2924,14 +2955,18 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Ctor(stride, 0, vec![(0, Rc::clone(window))]))
             }
             CallTarget::Fn(function) => {
+                let args = Self::written_args(body, id);
                 let code = if self.recursive(*function)
-                    && body.tables.call_type_args.get(&id).is_some_and(|args| {
-                        args.iter()
-                            .any(|ty| exceeds_instance(ty, &body.instance.theta))
-                    }) {
+                    && args
+                        .iter()
+                        .any(|ty| exceeds_instance(ty, body.instance.layers()))
+                {
                     self.declare(*function, InstanceKey::Oversized)
                 } else {
-                    self.code_for(*function, Self::type_args(body, id))?
+                    self.code_for(
+                        *function,
+                        args.iter().map(|ty| body.instance.close(ty)).collect(),
+                    )?
                 };
                 term(Term::Call(Callee::Fn(code), elaborated, site))
             }
