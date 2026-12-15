@@ -8,7 +8,7 @@ use wizir::ids::ModuleId;
 use wizir::run_world::Locations;
 use wizir::span::Span;
 
-use crate::execution::{FailureCause, TaskKey};
+use crate::execution::TaskKey;
 use crate::interp::Panic;
 use crate::interp::report::{failure_location, render_with};
 use crate::interp::value::{Fault, Heap, TaskResult, Value};
@@ -316,15 +316,9 @@ pub fn fault_value(
         .into_iter()
         .map(|failure| fault_value(failure, restarts, supervisor, locations, redact))
         .collect();
-    let kind = match panic.cause {
-        FailureCause::ResourceLimit(_) => 1,
-        FailureCause::ComponentTrap(_) => 2,
-        _ => 0,
-    };
     Value::Fault(Heap::new(Fault {
         panic: panic.clone(),
         supervisor,
-        kind,
         summary,
         report,
         site: redact(failure_location(panic, locations)),
@@ -335,10 +329,7 @@ pub fn fault_value(
 
 /// Whether a supervisor turns the failure into a `Fault` and not an exit.
 pub fn is_contained(panic: &Panic) -> bool {
-    matches!(
-        panic.cause,
-        FailureCause::Panic | FailureCause::ResourceLimit(_) | FailureCause::ComponentTrap(_)
-    )
+    panic.cause.fault_kind().is_some()
 }
 
 /// The failures a fault reports as suppressed: cleanup failures, looking through the cancellations

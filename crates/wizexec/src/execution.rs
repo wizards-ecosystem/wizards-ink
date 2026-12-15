@@ -243,7 +243,24 @@ pub enum FailureCause {
     ComponentTrap(ComponentFault),
 }
 
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FaultKind {
+    Panic,
+    ResourceLimit,
+    ComponentTrap,
+}
+
 impl FailureCause {
+    pub(crate) fn fault_kind(&self) -> Option<FaultKind> {
+        match self {
+            Self::Panic => Some(FaultKind::Panic),
+            Self::ResourceLimit(_) => Some(FaultKind::ResourceLimit),
+            Self::ComponentTrap(_) => Some(FaultKind::ComponentTrap),
+            Self::Cancellation | Self::Termination(_) | Self::Deadlock => None,
+        }
+    }
+
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::Panic | Self::Deadlock => "panic",

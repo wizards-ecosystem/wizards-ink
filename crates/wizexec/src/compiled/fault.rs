@@ -8,6 +8,7 @@ use super::failure::{Cause, Failure};
 use super::results::{self, Field};
 use super::scheduler::{self, Reply, Request, Spawn};
 use super::{adapt, sites, start, tasks, text};
+use crate::execution::FaultKind;
 
 #[repr(C)]
 #[derive(Debug)]
@@ -49,11 +50,7 @@ unsafe fn create(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
-    match &fault.failure.cause {
-        cause if cause.is_resource_limit() => 1,
-        Cause::ComponentTrap(_) => 2,
-        _ => 0,
-    }
+    fault.failure.cause.fault_kind().unwrap_or(FaultKind::Panic) as u32
 }
 
 #[unsafe(no_mangle)]
@@ -282,10 +279,9 @@ pub unsafe extern "C" fn wizzy_supervise(
                 count.set(count.get() + 1);
             }
             let outcome = attempt(context, spawn, output);
-            let contained = outcome.as_ref().is_err_and(|failure| {
-                matches!(failure.cause, Cause::Panic(_) | Cause::Trap(_))
-                    || failure.cause.is_resource_limit()
-            });
+            let contained = outcome
+                .as_ref()
+                .is_err_and(|failure| failure.cause.fault_kind().is_some());
             if saved && contained {
                 restarts += 1;
                 continue;

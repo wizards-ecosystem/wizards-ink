@@ -814,7 +814,6 @@ impl HeapPayload for TaskResult {
 pub struct Fault {
     pub panic: crate::interp::Panic,
     pub supervisor: (ModuleId, wizir::span::Span),
-    pub kind: u32,
     pub summary: String,
     pub report: String,
     pub site: String,

@@ -1039,7 +1039,12 @@ impl dyn Host + '_ {
             B::IoReadUntil => self.read_in(args.int(1), Some(args[0].as_byte()), module, span),
             B::Exit => self.exit(args, module, span),
             B::FaultKind => {
-                let kind = args.fault(0).kind;
+                let kind =
+                    args.fault(0)
+                        .panic
+                        .cause
+                        .fault_kind()
+                        .unwrap_or(crate::execution::FaultKind::Panic) as u32;
                 plain(Value::new_enum(self.world().fault_kind, kind, []))
             }
             B::FaultMessage => plain(Value::try_text(

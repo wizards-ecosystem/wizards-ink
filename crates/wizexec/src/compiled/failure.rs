@@ -1,6 +1,6 @@
 use super::abi::{SiteId, Status, TrapKind, UNWINDING};
 use super::alloc::Refused;
-use crate::execution::{ComponentFault, MemoryLimit, ResourceLimit, TaskKey};
+use crate::execution::{ComponentFault, FaultKind, MemoryLimit, ResourceLimit, TaskKey};
 use crate::interp::StackEntry;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -35,14 +35,25 @@ pub enum Cause {
 }
 
 impl Cause {
-    pub(super) fn is_resource_limit(&self) -> bool {
-        matches!(
-            self,
+    pub(super) fn fault_kind(&self) -> Option<FaultKind> {
+        match self {
+            Self::Panic(_) | Self::Trap(_) => Some(FaultKind::Panic),
             Self::Depth { .. }
-                | Self::FrameMemory(_)
-                | Self::Memory(Refused::Limit(_))
-                | Self::ResourceLimit(_)
-        )
+            | Self::FrameMemory(_)
+            | Self::Memory(Refused::Limit(_))
+            | Self::ResourceLimit(_) => Some(FaultKind::ResourceLimit),
+            Self::ComponentTrap(_) => Some(FaultKind::ComponentTrap),
+            Self::Interrupted
+            | Self::Deadlock
+            | Self::Termination(_)
+            | Self::Flush
+            | Self::Entry(_)
+            | Self::Memory(Refused::Exhausted) => None,
+        }
+    }
+
+    pub(super) fn is_resource_limit(&self) -> bool {
+        self.fault_kind() == Some(FaultKind::ResourceLimit)
     }
 }
 
