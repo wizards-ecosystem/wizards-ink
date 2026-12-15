@@ -55,7 +55,7 @@ pub use schema::{
 #[cfg(not(target_family = "wasm"))]
 pub use sign::{Signer, seed_text};
 #[cfg(not(target_family = "wasm"))]
-pub use store::Project;
+pub use store::{Project, cache_artifact};
 use wizir::toml::Pos;
 
 pub const PACKAGE_FILE: &str = "wzi.toml";
