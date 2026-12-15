@@ -1853,14 +1853,14 @@ fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
         .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
 }
 
-fn verified_case_image(built: &Built, bytes: &[u8]) -> Result<Program, String> {
+fn verified_case_image(case: &Case, built: &Built, bytes: &[u8]) -> Result<Program, String> {
     use wizvm::testing::Tests;
 
     let program = image::decode(bytes).map_err(|error| error.to_string())?;
     if program.main.map(|entry| entry.abi) != built.checked.main_entry().map(|entry| entry.abi) {
         return Err("the image changed the presence or calling convention of main".to_string());
     }
-    let declared = tests_declared(&built.modules);
+    let declared = tests_declared(case.project.as_deref(), &built.modules);
     let reference = Tests::select(&built.program, None);
     let candidate = Tests::select(&program, None);
     if reference.total() != declared || candidate.total() != declared {
@@ -1904,7 +1904,7 @@ fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
         Ok(bytes) => bytes,
         Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => return vec![error],
     };
-    let program = match verified_case_image(&built, &bytes) {
+    let program = match verified_case_image(case, &built, &bytes) {
         Ok(program) => program,
         Err(error) => return vec![error],
     };

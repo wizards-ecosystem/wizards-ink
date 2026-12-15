@@ -1088,7 +1088,7 @@ impl Generations<'_> {
         bytes: &[u8],
         tally: &Mutex<OracleTally>,
     ) -> Vec<String> {
-        let program = match verified_case_image(&built, bytes) {
+        let program = match verified_case_image(case, &built, bytes) {
             Ok(program) => program,
             Err(error) => return vec![error],
         };

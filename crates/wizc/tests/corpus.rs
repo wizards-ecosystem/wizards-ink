@@ -990,7 +990,14 @@ fn loaded_divergence(engine: &str, vm: &Observed, native: &Observed) -> Option<S
         .then(|| format!("{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"))
 }
 
-fn tests_declared(modules: &[ModuleData]) -> usize {
+fn tests_declared(root: Option<&Path>, modules: &[ModuleData]) -> usize {
+    if let Some(root) = root {
+        let level = modules
+            .iter()
+            .find(|module| module.in_root_package())
+            .map_or(Level::CURRENT, ModuleData::level);
+        return project_tests_declared(root, level);
+    }
     modules
         .iter()
         .filter(|module| module.in_root_package())
@@ -1062,7 +1069,7 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
     if case.mode == Mode::Check {
         return (Vec::new(), written);
     }
-    let declared = tests_declared(&analysis.modules);
+    let declared = tests_declared(None, &analysis.modules);
     let failures = match build(case, analysis) {
         Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
@@ -1333,10 +1340,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
         .filter(|module| !module.is_standard())
         .flat_map(|module| rules_written(module.ast()))
         .collect();
-    let level = modules
-        .iter()
-        .find(|module| module.in_root_package())
-        .map_or(Level::CURRENT, ModuleData::level);
+    let declared = tests_declared(Some(root), &modules);
     let analysis = Analysis {
         lossless: true,
         modules,
@@ -1344,7 +1348,6 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
         found: Vec::new(),
         rules: BTreeSet::new(),
     };
-    let declared = project_tests_declared(root, level);
     let failures = match build(case, analysis) {
         Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
