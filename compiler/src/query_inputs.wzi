@@ -3,7 +3,6 @@ import bodies.Demand
 import declare
 import diagnostics
 import driver
-import dump
 import entry.Selection
 import language
 import loader
@@ -131,8 +130,6 @@ pub fn opened_for(
         &request,
     ) {
         Ok(snapshot) => Ok(snapshot)
-        Err(OpenError.Load(found)) =>
-            Err(dump.load_error(found.code, found.path, found.message))
         Err(error) => {
             let (_, message) = error_detail(error)
             Err(message)
