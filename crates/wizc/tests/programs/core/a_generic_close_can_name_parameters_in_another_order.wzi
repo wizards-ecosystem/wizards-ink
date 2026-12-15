@@ -1,0 +1,22 @@
+// run
+// rules: S-CLOSE, R-CLEAN
+resource Ticket {
+    number: Int
+}
+
+fn close(Ticket(number): Ticket) uses io {
+    print("closed {number}")
+}
+
+resource Parcel<Tag, T> {
+    item: T
+}
+
+fn close<resource T, resource Tag>(Parcel(item): Parcel<Tag, T>) {
+    let _ = item
+}
+
+fn main() uses io {
+    let _: Parcel<Int, Ticket> = Parcel(item: Ticket(number: 7))
+    let _: Parcel<Ticket, Int> = Parcel(item: 5)
+}

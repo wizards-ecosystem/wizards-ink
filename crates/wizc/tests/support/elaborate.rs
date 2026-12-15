@@ -71,6 +71,7 @@ fn unit() -> T {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum DataKey {
     Struct(StructId),
+    Resource(u32),
     Enum(EnumId),
 }
 
@@ -964,12 +965,44 @@ impl<'checked> Elaborator<'checked> {
     }
 
     fn data_struct(&mut self, id: StructId) -> Done<u32> {
-        if let Some(data) = self.data_of.get(&DataKey::Struct(id)) {
+        self.struct_instance(id, None)
+    }
+
+    fn struct_instance(&mut self, id: StructId, ty: Option<&Ty>) -> Done<u32> {
+        let info = self.world.struct_info(id);
+        let close = match info.close {
+            Some(Close::Fn(close)) => {
+                let function = self.world.fn_info(close);
+                let mut bound = vec![None; function.generics as usize];
+                if !bound.is_empty()
+                    && !ty.is_some_and(|ty| matches(&function.params[0].ty, ty, &mut bound))
+                {
+                    return stuck("a resource whose close does not match its type");
+                }
+                let Some(theta) = bound.into_iter().collect::<Option<Vec<_>>>() else {
+                    return stuck("a resource whose close leaves a type unbound");
+                };
+                Some(Closer::Function(self.code_for(close, theta)?))
+            }
+            Some(Close::Builtin(_)) => Some(match id {
+                wizir::prelude::CHILD | wizir::prelude::PIPE => Closer::Process,
+                wizir::prelude::SOCKET | wizir::prelude::LISTENER => Closer::Net,
+                wizir::prelude::FILE => Closer::File,
+                wizir::prelude::REVOKER => Closer::Revoker,
+                _ => return outside("a compiler-owned resource"),
+            }),
+            None if info.resource => return outside("a resource without its close"),
+            None => None,
+        };
+        let key = match close {
+            Some(Closer::Function(code)) => DataKey::Resource(code),
+            _ => DataKey::Struct(id),
+        };
+        if let Some(data) = self.data_of.get(&key) {
             return Ok(*data);
         }
-        let info = self.world.struct_info(id);
         let index = self.data.len() as u32;
-        self.data_of.insert(DataKey::Struct(id), index);
+        self.data_of.insert(key, index);
         self.data.push(Data {
             name: Rc::from(info.name.as_str()),
             ctors: vec![Ctor {
@@ -982,31 +1015,8 @@ impl<'checked> Elaborator<'checked> {
             }],
             structure: true,
             resource: info.resource,
-            close: None,
+            close,
         });
-        if info.resource {
-            let close = match info.close {
-                Some(Close::Fn(close)) if self.world.fn_info(close).generics > 0 => {
-                    return outside("the close of a generic resource");
-                }
-                Some(Close::Fn(close)) => Closer::Function(self.code_for(close, Vec::new())?),
-                Some(Close::Builtin(_))
-                    if matches!(id, wizir::prelude::CHILD | wizir::prelude::PIPE) =>
-                {
-                    Closer::Process
-                }
-                Some(Close::Builtin(_))
-                    if matches!(id, wizir::prelude::SOCKET | wizir::prelude::LISTENER) =>
-                {
-                    Closer::Net
-                }
-                Some(Close::Builtin(_)) if id == wizir::prelude::FILE => Closer::File,
-                Some(Close::Builtin(_)) if id == wizir::prelude::REVOKER => Closer::Revoker,
-                Some(Close::Builtin(_)) => return outside("a compiler-owned resource"),
-                None => return outside("a resource without its close"),
-            };
-            self.data[index as usize].close = Some(close);
-        }
         Ok(index)
     }
 
@@ -1908,7 +1918,12 @@ impl<'checked> Elaborator<'checked> {
             }
             NameRes::StructCtor(owner) => {
                 let info = self.world.struct_info(owner);
-                let data = self.data_struct(owner)?;
+                let signature = Self::ty(body, id);
+                let result = match &signature {
+                    Some(Ty::Fn(_, result, _)) => Some(result.as_ref()),
+                    _ => None,
+                };
+                let data = self.struct_instance(owner, result)?;
                 let site = self.site(body.module, body.ast.expr(id).span);
                 self.wrapper(&info.name, info.fields.len(), site, |fields| {
                     Term::Ctor(
@@ -2553,7 +2568,12 @@ impl<'checked> Elaborator<'checked> {
                 }
                 Some(PatRes::Struct { id: owner, fields }) => {
                     let arity = self.world.struct_info(*owner).fields.len();
-                    let data = self.data_struct(*owner)?;
+                    let ty = body
+                        .tables
+                        .pat_tys
+                        .get(&id)
+                        .map(|ty| substitute(ty, &body.instance.theta));
+                    let data = self.struct_instance(*owner, ty.as_ref())?;
                     Pat::Ctor(data, 0, self.fields(body, arity, fields)?)
                 }
                 None => return outside("an unresolved pattern"),
@@ -2785,7 +2805,7 @@ impl<'checked> Elaborator<'checked> {
         ordered.sort_by_key(|(order, ..)| *order);
         match &resolution.target {
             CallTarget::StructCtor(owner) => {
-                let data = self.data_struct(*owner)?;
+                let data = self.struct_instance(*owner, Self::ty(body, id).as_ref())?;
                 let fields = self.values(body, &ordered, receiver, args, &defaults)?;
                 return Ok(term(Term::Ctor(data, 0, fields)));
             }

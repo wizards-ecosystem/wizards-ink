@@ -30,10 +30,30 @@ fn declared(types: &Types, body: &Body, ty: TypeId) -> bool {
     types.params(ty) <= body.generics && !matches!(types.get(ty), Some(Shape::Closure(..)))
 }
 
+fn takes_every_instance(types: &Types, closer: &Body, id: StructId, arity: u32) -> bool {
+    let [Type::Owned(resource)] = closer.entry.as_slice() else {
+        return false;
+    };
+    let Some(Shape::Struct(owner, args)) = types.get(*resource) else {
+        return false;
+    };
+    if *owner != id || closer.generics != arity || args.len() != arity as usize {
+        return false;
+    }
+    let mut seen = vec![false; args.len()];
+    args.iter().all(|&arg| {
+        let Some(Shape::Param(index)) = types.get(arg) else {
+            return false;
+        };
+        seen.get_mut(*index as usize)
+            .is_some_and(|used| !std::mem::replace(used, true))
+    })
+}
+
 /// A parameter is lent exactly when it is `read`, a persistent local is owned, every type a body
 /// declares is its own, a cell has one type, and the bodies the host enters take what it passes.
 fn entries(program: &Program, context: &Context<'_>) -> Result<(), InvalidBytecode> {
-    let mut types = context.types.borrow_mut();
+    let mut types = context.types.borrow();
     for (id, body) in program.bodies.iter().enumerate() {
         let site = CodeLocation::in_body(id);
         site.require(
@@ -122,17 +142,12 @@ fn entries(program: &Program, context: &Context<'_>) -> Result<(), InvalidByteco
             Some(Close::Fn(close)) => {
                 let body = program.fns[close.0 as usize].0 as usize;
                 let closer = &program.bodies[body];
-                let params = (0..info.generics)
-                    .map(|index| types.intern(Shape::Param(index)))
-                    .collect();
-                let every = types.intern(Shape::Struct(id, params));
                 CodeLocation::in_body(body).require(
                     closer.retires_argument,
                     "a resource's close retires its own argument",
                 )?;
                 CodeLocation::in_body(body).require(
-                    closer.generics == info.generics
-                        && closer.entry.as_slice() == [Type::Owned(every)],
+                    takes_every_instance(&types, closer, id, info.generics),
                     "a resource's close takes every instance of its resource",
                 )?;
             }
@@ -147,7 +162,7 @@ fn entries(program: &Program, context: &Context<'_>) -> Result<(), InvalidByteco
                     .row;
                 drop(types);
                 let signature = context.builtin(close.0);
-                types = context.types.borrow_mut();
+                types = context.types.borrow();
                 site.require(
                     !row.first_read
                         && !row.first_inout
