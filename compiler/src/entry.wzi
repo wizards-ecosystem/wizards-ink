@@ -16,10 +16,16 @@ import world.Param
 import world.Passing
 import world.World
 
-/// The unit `main` is looked for in: the first of the program's own `count` modules named `main`,
-/// else the first.
-pub fn module_of(units: List<Unit>, count: Int) -> Int {
-    for index in 0..count {
+pub enum Selection {
+    Explicit
+    ProjectMain
+}
+
+pub fn module_of(units: List<Unit>, selection: Selection) -> Int {
+    if selection == Explicit {
+        return 0
+    }
+    for index in 0..units.len() {
         if units[index].key == ModuleKey(package: "", name: "main") {
             return index
         }

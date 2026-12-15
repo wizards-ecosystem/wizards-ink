@@ -24,23 +24,7 @@ struct Host {
 
 #[derive(Subcommand)]
 enum Command {
-    Run {
-        #[command(flatten)]
-        launch: LaunchArgs,
-        #[cfg(unix)]
-        #[arg(long)]
-        foreground: bool,
-        #[arg(long)]
-        seed: Option<u64>,
-        #[command(flatten)]
-        report: Report,
-        #[arg(long)]
-        observations: Option<PathBuf>,
-        #[arg(long)]
-        entry: Option<String>,
-        #[arg(last = true)]
-        args: Vec<String>,
-    },
+    Run(Run),
     Test {
         #[command(flatten)]
         image: Image,
@@ -193,7 +177,7 @@ impl LaunchArgs {
 pub fn host() -> ExitCode {
     let command = Host::parse().command;
     let (input, format, report) = match &command {
-        Command::Run { launch, report, .. } => (&launch.image, Format::Human, Some(report)),
+        Command::Run(run) => (&run.launch.image, Format::Human, Some(&run.report)),
         Command::Test {
             image,
             options,
@@ -240,66 +224,7 @@ pub fn host() -> ExitCode {
                 &observation,
             )
             .unwrap_or_else(|error| fail(format, error)),
-        Command::Run {
-            launch,
-            #[cfg(unix)]
-            foreground,
-            report,
-            seed,
-            observations,
-            entry,
-            args,
-        } => {
-            let profile = match launch.execution.profile() {
-                Ok(profile) => profile,
-                Err(error) => return fail(format, error),
-            };
-            let admitted = match launch.admit(&program) {
-                Ok(admitted) => admitted,
-                Err(code) => return code,
-            };
-            let name = entry.unwrap_or_else(|| launch.image.path.display().to_string());
-            let args = std::iter::once(name).chain(args).collect();
-            let audit = report
-                .audit
-                .as_deref()
-                .zip(manifest)
-                .map(|(path, manifest)| {
-                    let main = program.main_fn().expect("an admitted program has an entry");
-                    run::SourceAudit {
-                        path,
-                        manifest,
-                        entry: program.world.fns[main.0 as usize].module,
-                    }
-                });
-            #[cfg(unix)]
-            let _terminal = match foreground
-                .then(wizexec::runtime::host::signals::foreground)
-                .transpose()
-            {
-                Ok(guard) => guard,
-                Err(error) => {
-                    return fail(
-                        format,
-                        Failure::Message {
-                            code: "terminal",
-                            message: format!(
-                                "cannot take the terminal: {}",
-                                wizexec::io::io_reason(&error)
-                            ),
-                        },
-                    );
-                }
-            };
-            admitted.execute(
-                &sources,
-                args,
-                seed.unwrap_or_else(wizexec::runtime::fresh_seed),
-                profile,
-                observations.as_deref(),
-                audit,
-            )
-        }
+        Command::Run(run) => run.execute(&program, &sources, manifest),
         Command::Build { launch, output } => match executable(&program, &launch) {
             Ok(bytes) => run::publish(&output, &bytes, Emit::Exe),
             Err(code) => code,
@@ -314,6 +239,94 @@ pub fn host() -> ExitCode {
                 },
             ),
         },
+    }
+}
+
+#[derive(clap::Args)]
+struct Run {
+    #[command(flatten)]
+    launch: LaunchArgs,
+    #[cfg(unix)]
+    #[arg(long)]
+    foreground: bool,
+    #[arg(long)]
+    seed: Option<u64>,
+    #[command(flatten)]
+    report: Report,
+    #[arg(long)]
+    observations: Option<PathBuf>,
+    #[arg(long)]
+    entry: Option<String>,
+    #[arg(last = true)]
+    args: Vec<String>,
+}
+
+impl Run {
+    fn execute(
+        self,
+        program: &Program,
+        sources: &[Module<'_>],
+        manifest: Option<serde_json::Value>,
+    ) -> ExitCode {
+        let Self {
+            launch,
+            #[cfg(unix)]
+            foreground,
+            report,
+            seed,
+            observations,
+            entry,
+            args,
+        } = self;
+        let profile = match launch.execution.profile() {
+            Ok(profile) => profile,
+            Err(error) => return fail(Format::Human, error),
+        };
+        let admitted = match launch.admit(program) {
+            Ok(admitted) => admitted,
+            Err(code) => return code,
+        };
+        let name = entry.unwrap_or_else(|| launch.image.path.display().to_string());
+        let args = std::iter::once(name).chain(args).collect();
+        let audit = report
+            .audit
+            .as_deref()
+            .zip(manifest)
+            .map(|(path, manifest)| {
+                let main = program.main_fn().expect("an admitted program has an entry");
+                run::SourceAudit {
+                    path,
+                    manifest,
+                    entry: program.world.fns[main.0 as usize].module,
+                }
+            });
+        #[cfg(unix)]
+        let _terminal = match foreground
+            .then(wizexec::runtime::host::signals::foreground)
+            .transpose()
+        {
+            Ok(guard) => guard,
+            Err(error) => {
+                return fail(
+                    Format::Human,
+                    Failure::Message {
+                        code: "terminal",
+                        message: format!(
+                            "cannot take the terminal: {}",
+                            wizexec::io::io_reason(&error)
+                        ),
+                    },
+                );
+            }
+        };
+        admitted.execute(
+            sources,
+            args,
+            seed.unwrap_or_else(wizexec::runtime::fresh_seed),
+            profile,
+            observations.as_deref(),
+            audit,
+        )
     }
 }
 

@@ -49,7 +49,14 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let opened = if standard {
         query_inputs.open_standard(caps, input)
     } else {
-        tool_package.checked(caps, tree, path, parsed.flags.contains("--offline"), false)
+        let target = query_inputs.target_of(caps, path)
+        tool_package.checked(
+            caps,
+            tree,
+            target,
+            parsed.flags.contains("--offline"),
+            false,
+        )
     }
     if format == Format.Sarif {
         if !tool_sarif.check(caps, input, opened, deny) {

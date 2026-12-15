@@ -1024,7 +1024,7 @@ pub fn foreign_facts(
     (native.to_list().sorted(), components.sorted())
 }
 
-fn absolute_path(path: String) -> Bool {
+pub fn absolute_path(path: String) -> Bool {
     let bytes = path.encode_utf8()
     let first = bytes.get(0) ?? 0
     first == 0x2f || first == 0x5c

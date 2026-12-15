@@ -262,12 +262,12 @@ pub struct Analysis {
 /// Dumps and images accept the same program. Only a dump needs the rendered types.
 pub fn analyze(
     d: Declaration,
-    shown: Int,
+    selection: entry.Selection,
     source: language.Language,
     dump_count: Int,
     demand: bodies.Demand,
 ) -> Result<Analysis, Unlowered> {
-    let result = try analyze_partial(d, shown, source, dump_count, demand)
+    let result = try analyze_partial(d, selection, source, dump_count, demand)
     if let Some(what) = result.pending {
         return Err(NotYet(what))
     }
@@ -277,7 +277,7 @@ pub fn analyze(
 /// Collects every established diagnostic even when a pass cannot finish a module.
 pub fn analyze_partial(
     d: Declaration,
-    shown: Int,
+    selection: entry.Selection,
     source: language.Language,
     dump_count: Int,
     demand: bodies.Demand,
@@ -303,7 +303,7 @@ pub fn analyze_partial(
         ordered.order.order,
         demand,
     )
-    let entry_unit = entry.module_of(d.units, shown)
+    let entry_unit = entry.module_of(d.units, selection)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
     var settled = refused
     for found_in in ordered.diagnostics {

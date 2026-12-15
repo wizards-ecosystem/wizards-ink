@@ -18,6 +18,15 @@
   "files": {"wzi.toml": "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n", "src/main.wzi": "fn main() {}\n"}
 },
 {
+  "name": "explicit source keeps its own main inside a differently named package",
+  "args": ["run", "{dir}/src/alternate.wzi", "--allow", "io"],
+  "files": {
+    "wzi.toml": "[package]\nname = \"example\"\nversion = \"0.1.0\"\n",
+    "src/alternate.wzi": "import main\n\nfn main() uses io { print(main.message()) }\n",
+    "src/main.wzi": "pub fn message() -> String { \"alternate\" }\n\nfn main() uses io { print(\"project\") }\n"
+  }
+},
+{
   "name": "run preserves guest input and literal arguments",
   "args": ["run", "{dir}/main.wzi", "--allow", "io", "--allow", "env", "--", "--literal"],
   "files": {"main.wzi": "import std.env\nimport std.io\n\nfn main() uses env, io {\n    let line = io.read_line().unwrap().unwrap()\n    print(\"{env.args()[1]} {line}\")\n}\n"},

@@ -115,7 +115,7 @@ fn shown(module: Module, root: String?) -> String {
         Some(directory) => directory
         None => return module.path
     }
-    let prefix = "{directory}/"
+    let prefix = if directory.ends_with("/") { directory } else { "{directory}/" }
     if !module.path.starts_with(prefix) {
         return module_name(module)
     }

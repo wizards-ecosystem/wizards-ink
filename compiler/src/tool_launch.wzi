@@ -51,13 +51,9 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
             exit(1)
         }
     }
-    let checked = match tool_package.checked(
-        caps,
-        tree,
-        options.file,
-        options.offline,
-        true,
-    ) {
+    let target = query_inputs.target_of(caps, options.file)
+    let root = query_inputs.project_directory(target)
+    let checked = match tool_package.checked(caps, tree, target, options.offline, true) {
         Ok(checked) => checked
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)
@@ -82,7 +78,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
         tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
         exit(1)
     }
-    match execute(caps, tree, checked, command, options) {
+    match execute(caps, tree, checked, root, command, options) {
         Ok(0) => {}
         Ok(code) => exit(code)
         Err(why) => {
@@ -120,6 +116,7 @@ fn compile(
     caps: Caps,
     standard: String,
     checked: Snapshot,
+    root: String,
     options: Options,
 ) -> Result<Bytes, String>
     uses fs.read
@@ -141,7 +138,7 @@ fn compile(
         checked.declarations,
         checked.solved,
         table,
-        checked.package.map(fn(package) { package.root }),
+        if loader.absolute_path(root) { Some(root) } else { None },
         every,
     ) {
         Ok(program) => program
@@ -160,18 +157,17 @@ fn execute(
     caps: Caps,
     tree: toolchain.Tree,
     checked: Snapshot,
+    root: String,
     command: String,
     options: Options,
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
-    let compiled = try compile(caps, tree.standard, checked, options)
+    let compiled = try compile(caps, tree.standard, checked, root, options)
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let host = tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
     var flags = options.host
-    if let Some(package) = checked.package {
-        flags.push("--project={package.root}")
-    }
+    flags.push("--project={root}")
     var bytes = if options.audit.is_some() {
         let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
         let report = json.write(tool_json.object(facts)).encode_utf8()

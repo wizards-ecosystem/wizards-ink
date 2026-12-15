@@ -4,6 +4,7 @@ import declare
 import diagnostics
 import driver
 import dump
+import entry.Selection
 import language
 import loader
 import loader.Module
@@ -44,6 +45,7 @@ pub struct Snapshot {
     count: Int
     units: List<diagnostics.Source>
     analysis: driver.Analysis
+    selection: Selection
     declarations: List<declare.Unit>
     language: language.Language
     program: Program
@@ -70,6 +72,14 @@ pub fn target_of(caps: Caps, path: String?) -> Target uses fs.read {
             Ok(_) => Target.Project(named)
             Err(_) => Target.File(named)
         }
+    }
+}
+
+pub fn project_directory(target: Target) -> String {
+    match target {
+        File(path) => package_root(path)
+        Project(root) => root
+        Virtual(_) => "."
     }
 }
 
@@ -128,7 +138,11 @@ pub fn open_checked(
             try complete(sources, [module], language.names)
         }
     }
-    analyzed(sources, loaded, language, every_body)
+    let selection = match target {
+        Project(_) => Selection.ProjectMain
+        _ => Selection.Explicit
+    }
+    analyzed(sources, loaded, language, selection, every_body)
 }
 
 /// The standard package itself, as a request that names it reads it: every body typed, and every
@@ -138,7 +152,7 @@ pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError>
 {
     let (sources, language) = try standard_sources(caps, input)
     match loader.load_standard(sources, language.names) {
-        Ok(loaded) => analyzed(sources, loaded, language, true)
+        Ok(loaded) => analyzed(sources, loaded, language, Selection.Explicit, true)
         Err(error) => Err(unreadable_standard(error))
     }
 }
@@ -168,11 +182,12 @@ fn analyzed(
     sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
+    selection: Selection,
     every_body: Bool,
 ) -> Result<Snapshot, OpenError>
     uses fs.read
 {
-    match snapshot(sources, loaded, language, every_body) {
+    match snapshot(sources, loaded, language, selection, every_body) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
     }
@@ -457,6 +472,7 @@ pub fn snapshot(
     sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
+    selection: Selection,
     every_body: Bool,
 ) -> Result<Snapshot, String>
     uses fs.read
@@ -471,7 +487,7 @@ pub fn snapshot(
         }
     }
     modules.extend(loaded.standard)
-    checked(modules, count, program, language, loaded.package, every_body)
+    checked(modules, count, program, language, loaded.package, selection, every_body)
 }
 
 fn checked(
@@ -480,12 +496,13 @@ fn checked(
     program: Program,
     language: language.Language,
     package: loader.Package?,
+    selection: Selection,
     every_body: Bool,
 ) -> Result<Snapshot, String> {
     let declaration = driver.declared_units(modules, program, language)
     let analysis = match driver.analyze_partial(
         declaration,
-        count,
+        selection,
         language,
         0,
         if every_body { Every } else { Reached(count) },
@@ -503,6 +520,7 @@ fn checked(
             count,
             units,
             analysis,
+            selection,
             declarations: declaration.units,
             language,
             program,
@@ -642,6 +660,7 @@ fn checked_replacement(
         program,
         snapshot.language,
         snapshot.package,
+        snapshot.selection,
         snapshot.every_body,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
@@ -680,6 +699,7 @@ pub fn recheck_workspace(
         program,
         snapshot.language,
         snapshot.package,
+        snapshot.selection,
         snapshot.every_body,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))

@@ -319,7 +319,7 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     let d = driver.declared_units(opened.modules, opened.program, opened.language)
     let analysis = match driver.analyze_partial(
         d,
-        opened.count,
+        entry.Selection.ProjectMain,
         opened.language,
         0,
         Reached(opened.count),
@@ -604,7 +604,7 @@ fn source_issues(
     let (modules, program) = try source_program(sources, text, found.names, true)
     let d = driver.declared_units(modules, program, found)
     Ok(
-        match driver.analyze_partial(d, 1, found, 0, Reached(1)) {
+        match driver.analyze_partial(d, entry.Selection.Explicit, found, 0, Reached(1)) {
             Ok(analysis) => {
                 for index in 1..modules.len() {
                     for issue in analysis.issues[index] {
@@ -666,7 +666,13 @@ fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
 /// The body dump of the first `shown` modules, with the built-ins read from the language source;
 /// a construct the body pass does not type yet is named alone.
 fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
-    let analysis = match driver.analyze(d, shown, source, shown, Reached(shown)) {
+    let analysis = match driver.analyze(
+        d,
+        entry.Selection.ProjectMain,
+        source,
+        shown,
+        Reached(shown),
+    ) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return [why]
         Err(NotYet(what)) => return ["not-yet {what}"]
@@ -740,7 +746,7 @@ fn image_source(
     let (read, program) = try source_program(sources, text, found.names, true)
     var modules = read
     modules[0] = Module(..modules[0], path: file)
-    Ok(image_of(driver.declared_units(modules, program, found), 1, found, table, None))
+    Ok(image_of(driver.declared_units(modules, program, found), found, table, None))
 }
 
 /// The image of a project, its module paths shown from its root.
@@ -754,22 +760,24 @@ fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses f
     match try driver.open_project(caps, wanted, true) {
         Ok(o) => {
             let d = driver.declared_units(o.modules, o.program, o.language)
-            Ok(image_of(d, o.count, o.language, table, Some(wanted.root)))
+            Ok(image_of(d, o.language, table, Some(wanted.root)))
         }
         Err(line) => Ok(Refused(line))
     }
 }
 
-/// The image of a program whose first `shown` modules are its own: checked, its world's tables
-/// built, its bodies lowered from the roots, and encoded.
 fn image_of(
     d: Declaration,
-    shown: Int,
     source: language.Language,
     table: wirm.Instructions,
     root: String?,
 ) -> Imaged {
-    let analysis = match driver.analyze(d, shown, source, 0, Every) {
+    let selection = if root.is_some() {
+        entry.Selection.ProjectMain
+    } else {
+        entry.Selection.Explicit
+    }
+    let analysis = match driver.analyze(d, selection, source, 0, Every) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return Refused(why)
         Err(NotYet(what)) => return Pending(what)

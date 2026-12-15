@@ -45,15 +45,16 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         )
         exit(1)
     }
-    let (complete, root) = match query_inputs.target_of(caps, parsed.positionals.get(0)) {
-        query_inputs.Target.Project(root) => (true, root)
-        query_inputs.Target.File(path) => (false, query_inputs.package_root(path))
-        query_inputs.Target.Virtual(_) => (false, ".")
+    let target = query_inputs.target_of(caps, parsed.positionals.get(0))
+    let root = query_inputs.project_directory(target)
+    let complete = match target {
+        query_inputs.Target.Project(_) => true
+        _ => false
     }
     let opened = match tool_package.checked(
         caps,
         tree,
-        parsed.positionals.get(0),
+        target,
         parsed.flags.contains("--offline"),
         true,
     ) {

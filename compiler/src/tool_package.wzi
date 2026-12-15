@@ -5,6 +5,7 @@
 import std.fs
 import std.io
 import driver
+import entry.Selection
 import language
 import loader
 import lock
@@ -666,6 +667,7 @@ fn assessed(
         project.standard,
         modules,
         project.language,
+        Selection.ProjectMain,
         true,
     ) {
         Ok(snapshot) => snapshot
@@ -749,18 +751,14 @@ fn place(
 pub fn checked(
     caps: Caps,
     tree: toolchain.Tree,
-    file: String?,
+    target: query_inputs.Target,
     offline: Bool,
     every: Bool,
 ) -> Result<query_inputs.Snapshot, query_inputs.OpenError>
     uses env, fs.read, process
 {
-    let target = query_inputs.target_of(caps, file)
     if !offline {
-        let root = match target {
-            query_inputs.Target.File(path) => query_inputs.package_root(path)
-            query_inputs.Target.Project(root) | query_inputs.Target.Virtual(root) => root
-        }
+        let root = query_inputs.project_directory(target)
         if let Err(error) = prepare(caps, tree, root) {
             return Err(query_inputs.OpenError.Load(error))
         }
