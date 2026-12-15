@@ -161,67 +161,9 @@ fn cache() -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
-    use std::collections::HashSet;
+fn install_files(files: Vec<InstallFile>) -> Result<(), String> {
     use wzi::transaction::{InstallChange, commit_installs};
 
-    let mut destinations = HashSet::new();
-    for file in &mut files {
-        file.path = absolute_path(&file.path)?;
-        if !destinations.insert(file.path.clone()) {
-            return Err(format!(
-                "cannot-write: {} is named twice",
-                file.path.display()
-            ));
-        }
-    }
-    for file in &files {
-        ensure_parent(&file.path, false)?;
-    }
-    for file in &files {
-        match (
-            std::fs::symlink_metadata(&file.path),
-            file.original.as_deref(),
-        ) {
-            (Ok(metadata), Some(expected))
-                if metadata.is_file() && !metadata.file_type().is_symlink() =>
-            {
-                let current = std::fs::read(&file.path)
-                    .map_err(|error| format!("cannot-write: {}: {error}", file.path.display()))?;
-                if current != expected {
-                    return Err(format!(
-                        "cannot-write: {} changed since it was read",
-                        file.path.display()
-                    ));
-                }
-            }
-            (Err(error), None) if error.kind() == std::io::ErrorKind::NotFound => {}
-            (Ok(_), None) => {
-                return Err(format!(
-                    "cannot-write: {} changed since it was read",
-                    file.path.display()
-                ));
-            }
-            (Ok(_), Some(_)) => {
-                return Err(format!(
-                    "cannot-write: {} is not a regular file (a link is not followed)",
-                    file.path.display()
-                ));
-            }
-            (Err(error), Some(_)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(format!(
-                    "cannot-write: {} changed since it was read",
-                    file.path.display()
-                ));
-            }
-            (Err(error), _) => {
-                return Err(format!("cannot-write: {}: {error}", file.path.display()));
-            }
-        }
-    }
-    for file in &files {
-        ensure_parent(&file.path, true)?;
-    }
     let changes: Vec<_> = files
         .into_iter()
         .map(|file| InstallChange {
@@ -231,71 +173,6 @@ fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
         })
         .collect();
     commit_installs(&changes).map_err(|failure| format!("{}: {}", failure.code, failure.message))
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn absolute_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    use std::path::Component;
-
-    let source = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|error| format!("cannot-write: current directory: {error}"))?
-            .join(path)
-    };
-    let mut absolute = std::path::PathBuf::new();
-    for part in source.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                return Err(format!(
-                    "cannot-write: {} contains parent traversal",
-                    path.display()
-                ));
-            }
-            _ => absolute.push(part.as_os_str()),
-        }
-    }
-    if !absolute.is_absolute() {
-        return Err(format!(
-            "cannot-write: {} is not an absolute path",
-            path.display()
-        ));
-    }
-    Ok(absolute)
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn ensure_parent(path: &std::path::Path, create: bool) -> Result<(), String> {
-    use std::path::Component;
-
-    let parent = absolute_path(path.parent().unwrap_or(std::path::Path::new(".")))?;
-    let mut part_path = std::path::PathBuf::new();
-    for part in parent.components() {
-        part_path.push(part.as_os_str());
-        if matches!(part, Component::Prefix(_)) {
-            continue;
-        }
-        match std::fs::symlink_metadata(&part_path) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => {
-                return Err(format!(
-                    "cannot-write: {} is not a directory, and a link is not followed",
-                    part_path.display()
-                ));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-                std::fs::create_dir(&part_path)
-                    .map_err(|error| format!("cannot-write: {}: {error}", part_path.display()))?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!("cannot-write: {}: {error}", part_path.display()));
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(not(target_family = "wasm"))]

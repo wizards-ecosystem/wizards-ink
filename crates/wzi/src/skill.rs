@@ -5,7 +5,8 @@ use std::process::ExitCode;
 use wizexec::io::io_reason;
 
 use super::console::{self, out, outln};
-use super::{Failure, Format, edit, fail};
+use super::transaction::{InstallChange, commit_installs, inspect_install};
+use super::{Failure, Format, fail};
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/skill.rs"));
@@ -101,11 +102,6 @@ fn contents(name: &str, text: &'static str) -> Cow<'static, str> {
     }
 }
 
-struct Target {
-    base: PathBuf,
-    directory: PathBuf,
-}
-
 enum Planned {
     Same,
     Missing,
@@ -123,22 +119,30 @@ impl Install {
             for (name, text) in files() {
                 let path = name
                     .split('/')
-                    .fold(target.directory.clone(), |path, part| path.join(part));
+                    .fold(target.clone(), |path, part| path.join(part));
                 match plan(&path, text.as_bytes())? {
                     Planned::Same => {}
                     Planned::Missing => {
                         current = false;
-                        writes.push((target, path, text, None));
+                        writes.push(InstallChange {
+                            path,
+                            source: text.into_owned().into_bytes(),
+                            original: None,
+                        });
                     }
                     Planned::Differs(found) => {
                         current = false;
                         differing.push(path.display().to_string());
-                        writes.push((target, path, text, Some(found)));
+                        writes.push(InstallChange {
+                            path,
+                            source: text.into_owned().into_bytes(),
+                            original: Some(found),
+                        });
                     }
                 }
             }
             if current {
-                outln!("{} is up to date", target.directory.display())?;
+                outln!("{} is up to date", target.display())?;
             }
         }
         if !differing.is_empty() && !force {
@@ -151,20 +155,16 @@ impl Install {
                 ),
             });
         }
-        for (target, path, text, found) in writes {
-            target.prepare(&path)?;
-            edit::publish(&path, text.as_bytes(), found.as_deref())?;
-            outln!("wrote {}", path.display())?;
+        commit_installs(&writes)?;
+        for change in writes {
+            outln!("wrote {}", change.path.display())?;
         }
         Ok(())
     }
 
-    fn targets(self) -> Result<Vec<Target>, Failure> {
+    fn targets(self) -> Result<Vec<PathBuf>, Failure> {
         if let Some(to) = self.to {
-            return Ok(vec![Target {
-                base: to.clone(),
-                directory: to,
-            }]);
+            return Ok(vec![to]);
         }
         let (claude, codex) = if self.claude || self.codex {
             (self.claude, self.codex)
@@ -174,9 +174,9 @@ impl Install {
                 is_directory(".agents") || is_directory(".codex"),
             )
         };
-        let targets: Vec<Target> = [
-            claude.then(|| Target::project(".claude")),
-            codex.then(|| Target::project(".agents")),
+        let targets: Vec<PathBuf> = [
+            claude.then(|| [".claude", "skills", NAME].iter().collect()),
+            codex.then(|| [".agents", "skills", NAME].iter().collect()),
         ]
         .into_iter()
         .flatten()
@@ -193,46 +193,8 @@ impl Install {
     }
 }
 
-impl Target {
-    fn project(agent: &str) -> Self {
-        Self {
-            base: PathBuf::new(),
-            directory: [agent, "skills", NAME].iter().collect(),
-        }
-    }
-
-    // Every directory between the chosen base and a file is created here or is already a real one, so no write leaves the target.
-    fn prepare(&self, file: &Path) -> Result<(), Failure> {
-        std::fs::create_dir_all(&self.base).map_err(|error| cannot_write(&self.base, &error))?;
-        let below = file
-            .parent()
-            .and_then(|parent| parent.strip_prefix(&self.base).ok())
-            .unwrap_or(Path::new(""));
-        let mut path = self.base.clone();
-        for part in below {
-            path.push(part);
-            match std::fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => {
-                    return Err(Failure::Message {
-                        code: "cannot-write",
-                        message: format!(
-                            "{} is not a directory, and a link is not followed",
-                            path.display()
-                        ),
-                    });
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(&path).map_err(|error| cannot_write(&path, &error))?;
-                }
-                Err(error) => return Err(cannot_write(&path, &error)),
-            }
-        }
-        Ok(())
-    }
-}
-
 fn plan(path: &Path, text: &[u8]) -> Result<Planned, Failure> {
+    inspect_install(path)?;
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Planned::Missing),
         Err(error) => Err(cannot_write(path, &error)),

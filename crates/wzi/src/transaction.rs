@@ -29,21 +29,31 @@ pub struct InstallChange {
     pub source: Vec<u8>,
 }
 
-struct StagedInstall<'change> {
-    change: &'change InstallChange,
+#[derive(Clone, Copy)]
+struct Original<'a> {
+    path: &'a Path,
+    bytes: &'a [u8],
+}
+
+#[derive(Clone, Copy)]
+struct Edit<'a> {
+    original: Option<Original<'a>>,
+    new_path: &'a Path,
+    source: &'a [u8],
+}
+
+struct StagedChange<'a> {
+    change: Edit<'a>,
     parent: DirectoryClaim,
-    original: Option<same_file::Handle>,
-    staged: Option<PathBuf>,
-    backup: Option<PathBuf>,
+    source: Option<same_file::Handle>,
+    staged: ClaimedFile,
+    backup: Option<ClaimedFile>,
     installed: bool,
 }
 
-struct StagedChange<'change> {
-    change: &'change CommitChange,
-    source: same_file::Handle,
-    staged: Option<PathBuf>,
-    backup: Option<PathBuf>,
-    installed: bool,
+struct ClaimedFile {
+    path: PathBuf,
+    identity: same_file::Handle,
 }
 
 struct DirectoryClaim {
@@ -150,11 +160,17 @@ pub fn publish_new(
     }
     let staged =
         stage(path, contents, permissions).map_err(|error| write_failure(path, &error, &[]))?;
-    let installed = parent
-        .verify()
-        .and_then(|()| std::fs::hard_link(&staged, path));
+    let installed = parent.verify().and_then(|()| {
+        if !staged.unchanged(contents)? {
+            return Err(wizexec::io::raised(
+                std::io::ErrorKind::AlreadyExists,
+                "the staged file was replaced",
+            ));
+        }
+        std::fs::hard_link(&staged.path, path)
+    });
     let mut leftovers = Vec::new();
-    remove_transaction_file(&staged, &mut leftovers);
+    staged.remove(&mut leftovers);
     if let Err(error) = installed {
         return Err(write_failure(path, &error, &leftovers));
     }
@@ -179,247 +195,72 @@ pub fn publish_new(
     }
 }
 
-pub fn commit_installs(changes: &[InstallChange]) -> Result<(), Failure> {
-    if changes.is_empty() {
-        return Ok(());
-    }
-    let mut staged = Vec::with_capacity(changes.len());
-    for (index, change) in changes.iter().enumerate() {
-        if changes[..index]
-            .iter()
-            .any(|earlier| same_file_path(&earlier.path, &change.path))
-        {
-            return Err(install_failure(
-                &mut staged,
-                &change.path,
-                "more than one install names this destination",
-            ));
-        }
-        let item = prepare_install(change, &mut staged)?;
-        staged.push(item);
-    }
-    for index in 0..staged.len() {
-        if staged[index].original.is_some() {
-            let path = &changes[index].path;
-            match link_sibling(path, "rollback") {
-                Ok(backup) => staged[index].backup = Some(backup),
-                Err(error) => {
-                    return Err(install_failure(&mut staged, path, &io_reason(&error)));
-                }
-            }
-        }
-    }
-    let parents: Vec<_> = staged.iter().map(|item| item.parent.path.clone()).collect();
-    if let Err(error) = sync_all_parents(&parents) {
-        return Err(install_failure(
-            &mut staged,
-            &changes[0].path,
-            &io_reason(&error),
-        ));
-    }
-    for index in 0..staged.len() {
-        let path = &changes[index].path;
-        let claimed = before_install(index, path).and_then(|()| install_claimed(&staged[index]));
-        match claimed {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(install_failure(
-                    &mut staged,
-                    path,
-                    "the destination changed since it was read",
-                ));
-            }
-            Err(error) => {
-                return Err(install_failure(&mut staged, path, &io_reason(&error)));
-            }
-        }
-        let installed = {
-            let item = &staged[index];
-            let source = item
-                .staged
-                .as_ref()
-                .expect("every install has a staged file");
-            if item.original.is_some() {
-                std::fs::rename(source, path)
-            } else {
-                std::fs::hard_link(source, path)
-            }
-        };
-        if let Err(error) = installed {
-            return Err(install_failure(&mut staged, path, &io_reason(&error)));
-        }
-        staged[index].installed = true;
-        if staged[index].original.is_some() {
-            staged[index].staged = None;
-        }
-    }
-    if let Err(error) = sync_all_parents(&parents) {
-        return Err(install_failure(
-            &mut staged,
-            &changes[0].path,
-            &io_reason(&error),
-        ));
-    }
-    let mut leftovers = Vec::new();
-    for item in &mut staged {
-        if let Some(path) = item.staged.take() {
-            remove_transaction_file(&path, &mut leftovers);
-        }
-        if let Some(path) = item.backup.take() {
-            remove_transaction_file(&path, &mut leftovers);
-        }
-    }
-    if let Err(error) = sync_all_parents(&parents) {
-        leftovers.push(format!("sync: {}", io_reason(&error)));
-    }
-    if leftovers.is_empty() {
-        Ok(())
-    } else {
-        Err(Failure {
-            code: "cannot-clean-transaction",
+pub(crate) fn inspect_install(path: &Path) -> Result<(), Failure> {
+    install_parent(path, false)
+}
+
+fn install_parent(path: &Path, create: bool) -> Result<(), Failure> {
+    use std::path::Component;
+
+    if path.file_name().is_none() || path.components().any(|part| part == Component::ParentDir) {
+        return Err(Failure {
+            code: "cannot-write",
             message: format!(
-                "skill files were committed, but transaction files remain: {}",
-                leftovers.join("; ")
+                "{} needs a filename and no parent traversal",
+                path.display()
             ),
+        });
+    }
+    let absolute = std::path::absolute(path).map_err(|error| write_failure(path, &error, &[]))?;
+    let mut directory = PathBuf::new();
+    for part in parent_directory(&absolute).components() {
+        directory.push(part.as_os_str());
+        if matches!(part, Component::Prefix(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(Failure {
+                    code: "cannot-write",
+                    message: format!(
+                        "{} is not a directory, and a link is not followed",
+                        directory.display()
+                    ),
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !create {
+                    return Ok(());
+                }
+                std::fs::create_dir(&directory)
+                    .map_err(|error| write_failure(&directory, &error, &[]))?;
+            }
+            Err(error) => return Err(write_failure(&directory, &error, &[])),
+        }
+    }
+    Ok(())
+}
+
+pub fn commit_installs(changes: &[InstallChange]) -> Result<(), Failure> {
+    for change in changes {
+        inspect_install(&change.path)?;
+    }
+    for change in changes {
+        install_parent(&change.path, true)?;
+    }
+    let edits: Vec<_> = changes
+        .iter()
+        .map(|change| Edit {
+            original: change.original.as_deref().map(|bytes| Original {
+                path: &change.path,
+                bytes,
+            }),
+            new_path: &change.path,
+            source: &change.source,
         })
-    }
-}
-
-fn prepare_install<'change>(
-    change: &'change InstallChange,
-    staged: &mut Vec<StagedInstall<'change>>,
-) -> Result<StagedInstall<'change>, Failure> {
-    let path = &change.path;
-    let parent = DirectoryClaim::open(path)
-        .map_err(|error| install_failure(staged, path, &io_reason(&error)))?;
-    let (original, permissions) = match (std::fs::symlink_metadata(path), &change.original) {
-        (Err(error), None) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
-        (Ok(metadata), Some(expected))
-            if metadata.is_file() && !metadata.file_type().is_symlink() =>
-        {
-            let file = same_file::Handle::from_path(path)
-                .map_err(|error| install_failure(staged, path, &io_reason(&error)))?;
-            match file.as_file().try_lock() {
-                Ok(()) => {}
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err(install_failure(staged, path, "the file is busy"));
-                }
-                Err(std::fs::TryLockError::Error(error)) => {
-                    return Err(install_failure(staged, path, &io_reason(&error)));
-                }
-            }
-            match exact_contents(file.as_file(), expected) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Err(install_failure(
-                        staged,
-                        path,
-                        "the file changed since it was read",
-                    ));
-                }
-                Err(error) => return Err(install_failure(staged, path, &io_reason(&error))),
-            }
-            let permissions = file
-                .as_file()
-                .metadata()
-                .map_err(|error| install_failure(staged, path, &io_reason(&error)))?
-                .permissions();
-            if permissions.readonly() {
-                return Err(install_failure(staged, path, "the file is read-only"));
-            }
-            (Some(file), Some(permissions))
-        }
-        (Ok(metadata), _) if !metadata.is_file() || metadata.file_type().is_symlink() => {
-            return Err(install_failure(
-                staged,
-                path,
-                "the destination is not a regular file (a link is not followed)",
-            ));
-        }
-        (Ok(_), None) | (Err(_), Some(_)) => {
-            return Err(install_failure(
-                staged,
-                path,
-                "the destination changed since it was read",
-            ));
-        }
-        (Err(error), _) => return Err(install_failure(staged, path, &io_reason(&error))),
-    };
-    let staged_path = stage(path, &change.source, permissions)
-        .map_err(|error| install_failure(staged, path, &io_reason(&error)))?;
-    Ok(StagedInstall {
-        change,
-        parent,
-        original,
-        staged: Some(staged_path),
-        backup: None,
-        installed: false,
-    })
-}
-
-fn install_claimed(item: &StagedInstall<'_>) -> std::io::Result<bool> {
-    item.parent.verify()?;
-    match (&item.original, &item.change.original) {
-        (Some(original), Some(expected)) => {
-            if !exact_contents(original.as_file(), expected)?
-                || !names(&item.change.path, original)?
-            {
-                return Ok(false);
-            }
-            match &item.backup {
-                Some(backup) => names(backup, original),
-                None => Ok(false),
-            }
-        }
-        (None, None) => match std::fs::symlink_metadata(&item.change.path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-            Ok(_) => Ok(false),
-            Err(error) => Err(error),
-        },
-        _ => Ok(false),
-    }
-}
-
-fn install_failure(staged: &mut [StagedInstall<'_>], path: &Path, reason: &str) -> Failure {
-    let rollback = rollback_installs(staged);
-    Failure {
-        code: "cannot-commit-installs",
-        message: format!(
-            "cannot install {}: {reason}; {}",
-            path.display(),
-            rollback_summary(&rollback)
-        ),
-    }
-}
-
-fn rollback_installs(staged: &mut [StagedInstall<'_>]) -> Vec<String> {
-    let mut failures = Vec::new();
-    for item in staged.iter_mut().rev() {
-        if item.installed {
-            let path = &item.change.path;
-            let restored = require_file(path, &item.change.source, "installed file").and_then(
-                |()| match &item.backup {
-                    Some(backup) => std::fs::rename(backup, path),
-                    None => std::fs::remove_file(path),
-                },
-            );
-            if let Err(error) = restored {
-                failures.push(format!("restore {}: {}", path.display(), io_reason(&error)));
-                if let Some(backup) = item.backup.take() {
-                    failures.push(format!("original retained at {}", backup.display()));
-                }
-            } else {
-                item.backup = None;
-            }
-        }
-        if let Some(path) = item.staged.take() {
-            remove_transaction_file(&path, &mut failures);
-        }
-        if let Some(path) = item.backup.take() {
-            remove_transaction_file(&path, &mut failures);
-        }
-    }
-    failures
+        .collect();
+    commit(&edits)
 }
 
 fn write_failure(path: &Path, error: &std::io::Error, cleanup: &[String]) -> Failure {
@@ -439,6 +280,21 @@ fn write_failure(path: &Path, error: &std::io::Error, cleanup: &[String]) -> Fai
 }
 
 pub fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
+    let edits: Vec<_> = changes
+        .iter()
+        .map(|change| Edit {
+            original: Some(Original {
+                path: &change.old_path,
+                bytes: &change.original,
+            }),
+            new_path: &change.new_path,
+            source: &change.source,
+        })
+        .collect();
+    commit(&edits)
+}
+
+fn commit(changes: &[Edit<'_>]) -> Result<(), Failure> {
     if changes.is_empty() {
         return Ok(());
     }
@@ -454,7 +310,7 @@ pub fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     }
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
-        let item = prepare(change, &mut staged)?;
+        let item = prepare(*change, &mut staged)?;
         staged.push(item);
     }
     for index in 0..staged.len() {
@@ -462,11 +318,11 @@ pub fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     }
     let parents = parent_directories(changes);
     if let Err(error) = sync_all_parents(&parents) {
-        let path = &changes[0].new_path;
+        let path = changes[0].new_path;
         return Err(roll_back_commit(&mut staged, path, &error));
     }
     for index in 0..staged.len() {
-        let path = &staged[index].change.new_path;
+        let path = staged[index].change.new_path;
         match still_claimed(index, &staged[index]) {
             Ok(true) => {}
             Ok(false) => return Err(stale(&mut staged, path)),
@@ -490,75 +346,76 @@ pub fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     finish(&mut staged, &parents)
 }
 
-fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::io::Error)> {
+fn validate_destinations(changes: &[Edit<'_>]) -> Result<(), (PathBuf, std::io::Error)> {
     for (index, change) in changes.iter().enumerate() {
         if changes[..index]
             .iter()
-            .any(|earlier| same_file_path(&earlier.new_path, &change.new_path))
+            .any(|earlier| same_file_path(earlier.new_path, change.new_path))
         {
             return Err((
-                change.new_path.clone(),
+                change.new_path.to_path_buf(),
                 wizexec::io::raised(
                     std::io::ErrorKind::AlreadyExists,
                     "more than one edit names this destination",
                 ),
             ));
         }
-        match std::fs::symlink_metadata(&change.new_path) {
+        match std::fs::symlink_metadata(change.new_path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Ok(_)
-                if changes
-                    .iter()
-                    .any(|source| same_file_path(&source.old_path, &change.new_path)) => {}
+                if changes.iter().any(|source| {
+                    source
+                        .original
+                        .is_some_and(|old| same_file_path(old.path, change.new_path))
+                }) => {}
             Ok(_) => {
                 return Err((
-                    change.new_path.clone(),
+                    change.new_path.to_path_buf(),
                     wizexec::io::raised(
                         std::io::ErrorKind::AlreadyExists,
                         "destination already exists",
                     ),
                 ));
             }
-            Err(error) => return Err((change.new_path.clone(), error)),
+            Err(error) => return Err((change.new_path.to_path_buf(), error)),
         }
     }
     Ok(())
 }
 
 // Claims the source and writes and syncs the new bytes beside the destination; nothing the user sees has changed yet.
-fn prepare<'change>(
-    change: &'change CommitChange,
-    staged: &mut [StagedChange<'change>],
-) -> Result<StagedChange<'change>, Failure> {
-    let (source, permissions) = claim_source(change, staged)?;
-    let mut item = StagedChange {
+fn prepare<'a>(
+    change: Edit<'a>,
+    staged: &mut [StagedChange<'a>],
+) -> Result<StagedChange<'a>, Failure> {
+    let parent = DirectoryClaim::open(change.new_path)
+        .map_err(|error| roll_back_commit(staged, change.new_path, &error))?;
+    let (source, permissions) = match change.original {
+        Some(old) => {
+            let (held, mode) = claim_source(old, staged)?;
+            (Some(held), Some(mode))
+        }
+        None => (None, None),
+    };
+    let prepared = stage(change.new_path, change.source, permissions)
+        .map_err(|error| roll_back_commit(staged, change.new_path, &error))?;
+    Ok(StagedChange {
         change,
         source,
-        staged: None,
+        parent,
+        staged: prepared,
         backup: None,
         installed: false,
-    };
-    match stage(&change.new_path, &change.source, Some(permissions)) {
-        Ok(staged_path) => {
-            item.staged = Some(staged_path);
-            Ok(item)
-        }
-        Err(error) => {
-            let mut rollback = rollback_changes(staged);
-            rollback.extend(discard(&mut item));
-            Err(commit_failure(&change.new_path, &error, &rollback))
-        }
-    }
+    })
 }
 
-// A destination that an edit's source occupies gets a second name, which must hold the file claimed there.
 fn link_backup(staged: &mut [StagedChange<'_>], index: usize) -> Result<(), Failure> {
-    let change = staged[index].change;
-    let path = &change.new_path;
-    let Some(occupant) = staged
-        .iter()
-        .position(|item| same_file_path(&item.change.old_path, path))
-    else {
+    let path = staged[index].change.new_path;
+    let Some(occupant) = staged.iter().position(|item| {
+        item.change
+            .original
+            .is_some_and(|old| same_file_path(old.path, path))
+    }) else {
         return Ok(());
     };
     let backup = match link_sibling(path, "rollback") {
@@ -568,81 +425,85 @@ fn link_backup(staged: &mut [StagedChange<'_>], index: usize) -> Result<(), Fail
         }
         Err(error) => return Err(roll_back_commit(staged, path, &error)),
     };
-    let held = names(&backup, &staged[occupant].source);
-    staged[index].backup = Some(backup);
-    match held {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(stale(staged, path)),
-        Err(error) => Err(roll_back_commit(staged, path, &error)),
+    let identity = match same_file::Handle::from_path(&backup) {
+        Ok(identity) => identity,
+        Err(error) => return Err(roll_back_commit(staged, &backup, &error)),
+    };
+    let held = staged[occupant].source.as_ref() == Some(&identity);
+    staged[index].backup = Some(ClaimedFile {
+        path: backup,
+        identity,
+    });
+    if !held {
+        return Err(stale(staged, path));
     }
+    Ok(())
 }
 
-// The source still holds the planned bytes, and the destination still names the file its backup holds.
 fn still_claimed(index: usize, item: &StagedChange<'_>) -> std::io::Result<bool> {
-    before_install(index, &item.change.new_path)?;
-    if !exact_contents(item.source.as_file(), &item.change.original)? {
+    before_install(index, item.change.new_path)?;
+    item.parent.verify()?;
+    if let Some(old) = item.change.original {
+        let source = item
+            .source
+            .as_ref()
+            .expect("an existing source was claimed");
+        if !exact_contents(source.as_file(), old.bytes)? {
+            return Ok(false);
+        }
+    }
+    if !item.staged.unchanged(item.change.source)? {
         return Ok(false);
     }
     match &item.backup {
-        Some(backup) => names(
-            &item.change.new_path,
-            &same_file::Handle::from_path(backup)?,
-        ),
+        Some(backup) => Ok(names(item.change.new_path, &backup.identity)?
+            && names(&backup.path, &backup.identity)?),
         None => Ok(true),
     }
 }
 
-// The destination becomes the staged file in one step: a rename over an existing file, a link to a new one.
 fn install(item: &mut StagedChange<'_>) -> std::io::Result<()> {
-    let staged = item
-        .staged
-        .clone()
-        .expect("an edit not yet installed has its staged file");
-    let new_path = &item.change.new_path;
+    let path = item.change.new_path;
     if item.backup.is_some() {
-        std::fs::rename(&staged, new_path)?;
+        let incoming = link_sibling(&item.staged.path, "install")?;
+        if let Err(error) = std::fs::rename(&incoming, path) {
+            if same_file::is_same_file(&item.staged.path, &incoming).unwrap_or(false) {
+                std::fs::remove_file(&incoming)?;
+            }
+            return Err(error);
+        }
     } else {
-        std::fs::hard_link(&staged, new_path)?;
-        item.installed = true;
-        std::fs::remove_file(&staged)?;
+        std::fs::hard_link(&item.staged.path, path)?;
     }
-    item.staged = None;
     item.installed = true;
     Ok(())
 }
 
-// Every file is in and synced: a moved file's old name goes once each still names its claimed file, then the
-// transaction's second names.
 fn finish(staged: &mut [StagedChange<'_>], parents: &[PathBuf]) -> Result<(), Failure> {
     for index in 0..staged.len() {
-        let change = staged[index].change;
-        if !retires(staged, change) {
+        let Some(path) = retired_path(staged, &staged[index]) else {
             continue;
-        }
-        match names(&change.old_path, &staged[index].source) {
+        };
+        let source = staged[index]
+            .source
+            .as_ref()
+            .expect("only existing sources retire");
+        match names(path, source) {
             Ok(true) => {}
-            Ok(false) => return Err(stale(staged, &change.old_path)),
-            Err(error) => return Err(roll_back_commit(staged, &change.old_path, &error)),
+            Ok(false) => return Err(stale(staged, path)),
+            Err(error) => return Err(roll_back_commit(staged, path, &error)),
         }
     }
     let mut leftovers = Vec::new();
-    let retired = staged
-        .iter()
-        .map(|item| item.change)
-        .filter(|change| retires(staged, change));
-    for change in retired {
-        if let Err(error) = std::fs::remove_file(&change.old_path) {
-            leftovers.push(format!(
-                "retain {}: {}",
-                change.old_path.display(),
-                io_reason(&error)
-            ));
+    for item in staged.iter() {
+        if let Some(path) = retired_path(staged, item)
+            && let Err(error) = std::fs::remove_file(path)
+        {
+            leftovers.push(format!("retain {}: {}", path.display(), io_reason(&error)));
         }
     }
     for item in staged.iter_mut() {
-        if let Some(backup) = item.backup.take() {
-            remove_transaction_file(&backup, &mut leftovers);
-        }
+        cleanup(item, &mut leftovers);
     }
     if let Err(error) = sync_all_parents(parents) {
         leftovers.push(format!("sync: {}", io_reason(&error)));
@@ -672,16 +533,16 @@ fn rollback_changes(staged: &mut [StagedChange<'_>]) -> Vec<String> {
 fn discard(item: &mut StagedChange<'_>) -> Vec<String> {
     let mut failures = Vec::new();
     let change = item.change;
-    let new_path = &change.new_path;
+    let new_path = change.new_path;
     if std::mem::take(&mut item.installed) {
-        let restored = withdraw(change, item.backup.as_deref());
+        let restored = withdraw(item);
         match (restored, item.backup.take()) {
             (Ok(()), _) => {}
             (Err(error), Some(backup)) => failures.push(format!(
                 "restore {}: {}; the original is retained at {}",
                 new_path.display(),
                 io_reason(&error),
-                backup.display()
+                backup.path.display()
             )),
             (Err(error), None) => failures.push(format!(
                 "withdraw {}: {}",
@@ -690,21 +551,44 @@ fn discard(item: &mut StagedChange<'_>) -> Vec<String> {
             )),
         }
     }
-    if let Some(staged) = item.staged.take() {
-        remove_transaction_file(&staged, &mut failures);
-    }
-    if let Some(backup) = item.backup.take() {
-        remove_transaction_file(&backup, &mut failures);
-    }
+    cleanup(item, &mut failures);
     failures
 }
 
-// Only what this commit installed is put back: a destination someone has since replaced is left as it is.
-fn withdraw(change: &CommitChange, backup: Option<&Path>) -> std::io::Result<()> {
-    require_file(&change.new_path, &change.source, "installed file")?;
-    match backup {
-        Some(backup) => std::fs::rename(backup, &change.new_path),
-        None => std::fs::remove_file(&change.new_path),
+fn cleanup(item: &mut StagedChange<'_>, failures: &mut Vec<String>) {
+    if let Err(error) = item.parent.verify() {
+        failures.push(format!(
+            "retain {}: {}",
+            item.staged.path.display(),
+            io_reason(&error)
+        ));
+        return;
+    }
+    item.staged.remove(failures);
+    if let Some(backup) = item.backup.take() {
+        backup.remove(failures);
+    }
+}
+
+fn withdraw(item: &StagedChange<'_>) -> std::io::Result<()> {
+    item.parent.verify()?;
+    let path = item.change.new_path;
+    if !names(path, &item.staged.identity)? {
+        return Err(wizexec::io::raised(
+            std::io::ErrorKind::AlreadyExists,
+            "the installed file was replaced",
+        ));
+    }
+    require_file(path, item.change.source, "installed file")?;
+    match &item.backup {
+        Some(backup) if names(&backup.path, &backup.identity)? => {
+            std::fs::rename(&backup.path, path)
+        }
+        Some(_) => Err(wizexec::io::raised(
+            std::io::ErrorKind::AlreadyExists,
+            "the backup was replaced",
+        )),
+        None => std::fs::remove_file(path),
     }
 }
 
@@ -764,10 +648,10 @@ fn rollback_summary(failures: &[String]) -> String {
 }
 
 fn claim_source(
-    change: &CommitChange,
+    original: Original<'_>,
     staged: &mut [StagedChange<'_>],
 ) -> Result<(same_file::Handle, std::fs::Permissions), Failure> {
-    let path = &change.old_path;
+    let path = original.path;
     let metadata =
         std::fs::symlink_metadata(path).map_err(|error| roll_back_commit(staged, path, &error))?;
     if metadata.file_type().is_symlink() {
@@ -788,7 +672,10 @@ fn claim_source(
     }
     let source = same_file::Handle::from_path(path)
         .map_err(|error| roll_back_commit(staged, path, &error))?;
-    if staged.iter().any(|item| item.source == source) {
+    if staged
+        .iter()
+        .any(|item| item.source.as_ref() == Some(&source))
+    {
         return Err(roll_back_refused(
             staged,
             "duplicate-source",
@@ -823,7 +710,7 @@ fn claim_source(
             "is read-only",
         ));
     }
-    match exact_contents(source.as_file(), &change.original) {
+    match exact_contents(source.as_file(), original.bytes) {
         Ok(true) => Ok((source, permissions)),
         Ok(false) => Err(stale(staged, path)),
         Err(error) => Err(roll_back_commit(staged, path, &error)),
@@ -832,6 +719,9 @@ fn claim_source(
 
 // Whether `path` names the file `held` is open on; a missing path names nothing.
 fn names(path: &Path, held: &same_file::Handle) -> std::io::Result<bool> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(false);
+    }
     match same_file::Handle::from_path(path) {
         Ok(current) => Ok(current == *held),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -840,18 +730,33 @@ fn names(path: &Path, held: &same_file::Handle) -> std::io::Result<bool> {
 }
 
 // A moved file's old name goes at the end, unless another edit's destination took it.
-fn retires(staged: &[StagedChange<'_>], change: &CommitChange) -> bool {
-    !staged
+fn retired_path<'a>(staged: &[StagedChange<'_>], item: &StagedChange<'a>) -> Option<&'a Path> {
+    let path = item.change.original?.path;
+    (!staged
         .iter()
-        .any(|other| same_file_path(&other.change.new_path, &change.old_path))
+        .any(|other| same_file_path(other.change.new_path, path)))
+    .then_some(path)
 }
 
-// The staged file is written, synced and closed before anything renames or links it.
+impl ClaimedFile {
+    fn unchanged(&self, bytes: &[u8]) -> std::io::Result<bool> {
+        Ok(names(&self.path, &self.identity)? && exact_contents(self.identity.as_file(), bytes)?)
+    }
+
+    fn remove(&self, failures: &mut Vec<String>) {
+        if names(&self.path, &self.identity).unwrap_or(false) {
+            remove_transaction_file(&self.path, failures);
+        } else {
+            failures.push(format!("retain {}: identity changed", self.path.display()));
+        }
+    }
+}
+
 fn stage(
     path: &Path,
     bytes: &[u8],
     permissions: Option<std::fs::Permissions>,
-) -> std::io::Result<PathBuf> {
+) -> std::io::Result<ClaimedFile> {
     use std::io::Write;
 
     let (staged, mut file) = claim_sibling(path, "stage")?;
@@ -862,21 +767,27 @@ fn stage(
             None => Ok(()),
         })
         .and_then(|()| file.sync_all());
-    drop(file);
-    match written.and_then(|()| require_file(&staged, bytes, "staged file")) {
-        Ok(()) => Ok(staged),
-        Err(error) => match std::fs::remove_file(&staged) {
-            Ok(()) => Err(error),
-            Err(cleanup) => Err(wizexec::io::raised(
-                error.kind(),
-                format!(
-                    "{}; cleanup retained {}: {}",
-                    io_reason(&error),
-                    staged.display(),
-                    io_reason(&cleanup)
-                ),
-            )),
-        },
+    let claim = ClaimedFile {
+        path: staged,
+        identity: same_file::Handle::from_file(file)?,
+    };
+    match written.and_then(|()| claim.unchanged(bytes)) {
+        Ok(true) => Ok(claim),
+        outcome => {
+            let error = outcome.err().unwrap_or_else(|| {
+                wizexec::io::raised(std::io::ErrorKind::AlreadyExists, "the staged file changed")
+            });
+            let mut failures = Vec::new();
+            claim.remove(&mut failures);
+            if failures.is_empty() {
+                Err(error)
+            } else {
+                Err(wizexec::io::raised(
+                    error.kind(),
+                    format!("{}; {}", io_reason(&error), failures.join("; ")),
+                ))
+            }
+        }
     }
 }
 
@@ -956,10 +867,15 @@ fn require_file(path: &Path, expected: &[u8], name: &str) -> std::io::Result<()>
     }
 }
 
-fn parent_directories(changes: &[CommitChange]) -> Vec<PathBuf> {
+fn parent_directories(changes: &[Edit<'_>]) -> Vec<PathBuf> {
     let mut parents: Vec<PathBuf> = Vec::new();
     for change in changes {
-        for path in [&change.old_path, &change.new_path] {
+        for path in change
+            .original
+            .map(|old| old.path)
+            .into_iter()
+            .chain([change.new_path])
+        {
             let parent = parent_directory(path).to_path_buf();
             if !parents.contains(&parent) {
                 parents.push(parent);
@@ -1038,7 +954,7 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
-    use super::{CommitChange, Failure, commit_changes};
+    use super::{CommitChange, Failure, InstallChange, commit_changes, commit_installs};
 
     type Act = fn(&Path) -> std::io::Result<()>;
 
@@ -1114,6 +1030,26 @@ mod tests {
             }
             assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
         }
+
+        let new_file = dirs[0].join("new.wzi");
+        let installs = [
+            InstallChange {
+                path: new_file.clone(),
+                original: None,
+                source: b"new".to_vec(),
+            },
+            InstallChange {
+                path: files[1].clone(),
+                original: Some(originals[1].clone()),
+                source: b"changed".to_vec(),
+            },
+        ];
+        BEFORE_INSTALL.set(Some((1, fail)));
+        let result = commit_installs(&installs);
+        BEFORE_INSTALL.set(None);
+        assert!(result.is_err());
+        assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
+        assert_eq!(std::fs::read(&files[1]).unwrap(), originals[1]);
 
         BEFORE_INSTALL.set(Some((1, save_by_rename)));
         let refused = commit_changes(&changes);
