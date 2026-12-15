@@ -78,7 +78,6 @@ fn sections(t: inout Numbering, program: Program, builtins: List<Int>) -> Bytes 
     body_list(&out, program.tests)
     body_list(&out, program.constants)
     entry(&out, program)
-    texts(&out, program.entry_effects)
     texts(&out, program.strings.items)
     numbers(&out, program)
     specs(&out, program)
@@ -427,7 +426,6 @@ fn body(
     u32(&out, b.shadow_start)
     u32(&out, b.shadow_end)
     ints(&out, b.shadow_cleanups)
-    flag(&out, b.holds_copies)
     flag(&out, b.holds_channels)
 }
 

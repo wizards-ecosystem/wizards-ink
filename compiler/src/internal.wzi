@@ -815,14 +815,6 @@ fn image_of(
         Err(Broken(why)) => return Refused("defect {why}")
         Err(NotYet(what)) => return Pending(what)
     }
-    lowered.entry_effects = match lower_world.entry_effects(
-        program.world,
-        analysis.effects,
-    ) {
-        Ok(effects) => effects
-        Err(Broken(why)) => return Refused("defect {why}")
-        Err(NotYet(what)) => return Pending(what)
-    }
     frames.settle(&lowered)
     Encoded(image.encode(lowered))
 }

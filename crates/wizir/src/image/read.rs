@@ -175,13 +175,6 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         };
         Ok(MainEntry { function, abi })
     })?;
-    let entry_effects = reader.seq(4, Reader::str)?;
-    if !entry_effects.windows(2).all(|pair| pair[0] < pair[1])
-        || (main.is_none() && !entry_effects.is_empty())
-    {
-        return reader
-            .fail("the entry's effects are distinct, ascending, and only an entry has them");
-    }
     let strings = reader.seq(4, Reader::str)?;
     let numbers = reader.seq(10, Reader::number)?;
     let specs = reader.seq(7, Reader::spec)?;
@@ -291,7 +284,6 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         closure_bodies: closures.into_iter().collect::<HashMap<_, _>>(),
         world,
         main,
-        entry_effects,
         #[cfg(not(target_family = "wasm"))]
         components: components
             .into_iter()
@@ -904,7 +896,6 @@ impl Reader<'_> {
         let shadow_start = self.u32()?;
         let shadow_end = self.u32()?;
         let shadow_cleanups = self.seq(4, Reader::u32)?;
-        let holds_copies = self.bool()?;
         let holds_channels = self.bool()?;
         Ok(Body {
             failure_metadata,
@@ -934,7 +925,6 @@ impl Reader<'_> {
             shadow_start,
             shadow_end,
             shadow_cleanups,
-            holds_copies,
             holds_channels,
         })
     }

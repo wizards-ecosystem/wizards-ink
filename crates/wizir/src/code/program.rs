@@ -133,8 +133,6 @@ pub struct Body {
     pub shadow_end: Reg,
     /// The cleanup plans whose every owner is a shadow: nothing to release while none is filled.
     pub shadow_cleanups: Vec<u32>,
-    /// Whether a cleanup plan names a copyable owner kept to its block's end ([ADR-0209]).
-    pub holds_copies: bool,
     /// Whether a binding's type holds a channel, so its plans may retire one.
     pub holds_channels: bool,
 }
@@ -196,8 +194,6 @@ pub struct Program {
     pub checked_identity: Option<Arc<()>>,
     pub world: RunWorld,
     pub main: Option<MainEntry>,
-    /// What the entry needs, so a launch with no narrowing flags is made from the program alone.
-    pub entry_effects: Vec<String>,
     /// The component declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
     pub components: Vec<ComponentSite>,
@@ -417,7 +413,6 @@ impl Default for Program {
             checked_identity: None,
             world: RunWorld::default(),
             main: None,
-            entry_effects: Vec::new(),
             locations: Locations::default(),
             #[cfg(not(target_family = "wasm"))]
             components: Vec::new(),

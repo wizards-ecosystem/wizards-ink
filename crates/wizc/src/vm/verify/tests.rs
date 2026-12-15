@@ -52,7 +52,6 @@ fn program(code: Vec<Op>) -> Program {
             shadow_start: 0,
             shadow_end: 0,
             shadow_cleanups: Vec::new(),
-            holds_copies: false,
             holds_channels: false,
             cells: Vec::new(),
             cell_types: Vec::new(),

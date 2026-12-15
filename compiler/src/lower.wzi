@@ -835,7 +835,6 @@ fn record_temporary(b: inout wirm.Body, pc: Int, release: holds.Release) {
                         .push(
                             wirm.ScopeBinding(slot, at: pc, held: true, temporary: true),
                         )
-                    b.holds_copies = true
                     b.holds_channels =
                         b.holds_channels || release == holds.Release.Lexical
                 }

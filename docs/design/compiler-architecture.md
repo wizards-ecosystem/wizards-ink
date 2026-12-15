@@ -483,7 +483,6 @@ An image is these sections in this order, and nothing follows them.
 | Functions | `seq` of `u32` body, `item` site and `u32` instance, which instance of its site's generic function the body is; a function's name, module and span are its body's |
 | Tests, constants | `seq u32` body, each |
 | Entry | `opt` of `u32` function and its ABI (no parameters, or the root `Caps`) |
-| Entry effects | `seq str` of strictly ascending effect names, empty without an entry. The host derives grants from reachable code ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)) |
 | Strings, numbers, format specs | `seq str`, `seq number`, `seq spec` |
 | Paths, captures, writebacks | `seq seq proj`, `seq seq capture-src`, `seq seq writeback` |
 | Cleanup plans | `seq plan` |
@@ -511,8 +510,8 @@ ascending by instruction and by register; `bool` whether the
 body is a resource's own `close`; `seq u32` shadows, per register the shadow that keeps its value
 to its block's end or 2³²−1, empty when no register has one; `u32` shadow start and `u32` shadow
 end, the range of shadow registers; `seq u32` the cleanup plans whose every owner is a shadow;
-`bool` whether a plan names a copyable owner kept to its block's end; and `bool` whether a
-binding's type holds a channel.
+and `bool` whether a binding's type holds a channel. The host derives grants from the verified
+code reachable from the entry ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
 A type is a `u8` tag and its components, each a `u32` type that precedes it ([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) item 2):
 never (0), which no value has; `Int`, `Float`, a fixed integer domain other than `Int` then `int-kind`, a raw float then

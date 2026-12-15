@@ -161,7 +161,6 @@ impl<'checked> Compiler<'checked> {
             })
         };
         if receiver_hold != CleanupHold::None {
-            self.frame_mut().holds_copies = true;
             self.frame_mut().holds_channels |= receiver_hold == CleanupHold::Lexical;
         }
         self.after_read(base, move |this, mut callee| {
