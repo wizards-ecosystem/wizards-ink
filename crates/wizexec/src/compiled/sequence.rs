@@ -36,7 +36,7 @@ impl Objects<'_> {
                 if !slot
                     .add(offset as usize)
                     .cast::<*mut Header>()
-                    .read()
+                    .read_unaligned()
                     .is_null()
                 {
                     return false;
