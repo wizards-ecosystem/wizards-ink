@@ -108,11 +108,15 @@ def capture_inputs(out: Path):
         shutil.copyfile(ROOT / name, inputs / name)
 
 
-def verify_checkout(out: Path):
+def verify_checkout(source, items):
     """The generation comparison uses the current checkout as well as retained artifacts."""
     for name in INPUTS:
-        if fingerprint(ROOT / name) != fingerprint(out / "inputs" / name):
+        if fingerprint(ROOT / name) != items[name]:
             raise ValueError(f"the current checkout differs from the bootstrap input: {name}")
+    if tree_fingerprint(ROOT / "compiler") != items["compiler"]:
+        raise ValueError("the current compiler package differs from the bootstrap input")
+    if source != provenance():
+        raise ValueError("the checkout differs from the bootstrap source revision or working tree state")
 
 
 def read_manifest(path: Path):
@@ -134,6 +138,7 @@ def verify_retained(out: Path):
     manifest = read_manifest(out / "manifest.json")
     if artifacts(out) != manifest["artifacts"]:
         raise ValueError("the retained artifacts differ from the bootstrap manifest")
+    verify_checkout(manifest.get("source"), manifest["artifacts"])
     if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
         raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
     if tree_fingerprint(out / "toolchain" / "bin") != manifest.get("host_tools"):
@@ -144,10 +149,8 @@ def verify_retained(out: Path):
 
 
 def record(out, source, reference):
-    verify_checkout(out)
-    if source != provenance():
-        raise ValueError("the checkout changed during bootstrap")
     items = artifacts(out)
+    verify_checkout(source, items)
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
     data = {
         "kind": "wizzy-bootstrap-v1", "host": host, "source": source, "artifacts": items,

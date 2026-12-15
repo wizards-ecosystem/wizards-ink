@@ -1253,6 +1253,9 @@ python3 scripts/verify.py generations ../wizzy-bootstrap
 ```
 
 The runner checks the retained inputs, binaries and host against the run's manifest.
+Before starting a compiler it compares the checkout's entire `compiler/` directory,
+including the frontend sessions, with the retained copy. In a Git checkout the
+revision, source archive digest and clean or dirty status must also match.
 It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
 and C with the staged `wzi` as a reference. It compares the three executables with
 B on the VM across the corpus, including checks, refusals and fix-it cases. For the

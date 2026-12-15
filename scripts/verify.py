@@ -639,8 +639,7 @@ def generations(args: argparse.Namespace) -> int:
     require_unfiltered()
     try:
         bootstrap_artifacts.verify_retained(out)
-        bootstrap_artifacts.verify_checkout(out)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
     return execute("generations", plan)
 
