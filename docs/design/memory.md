@@ -62,15 +62,11 @@ invisible optimizer rather than a gatekeeper and reports about 95% of RC operati
 them, so the green-task scheduler has none to work around; Lean 4's two-mode
 (non-atomic/atomic) split is the production precedent (`cited`).
 
-**A fit for WebAssembly, by design.** No Wasm backend is built
-([compiler architecture](compiler-architecture.md#wasm-components-run-wasm-is-not-emitted)). RC is
-plain loads/stores in linear memory, with no shadow stack, and **never WasmGC** (a tracing
-object model with no interior pointers, no refcounts, and no drop-on-unique reuse, so it
-cannot express this engine). A VM compiled to Wasm would need nothing else from Wasm at
-all: green tasks are heap data the interpreter switches itself. Only an ahead-of-time Wasm
-backend would wait on the stack-switching proposal (Wasmtime has it natively), with
-Asyncify as the fallback at a reported ~1.3× slowdown (`cited` in
-[research/memory.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md)).
+**WebAssembly.** The [scalar backend](compiler-architecture.md#webassembly-inputs-and-outputs)
+keeps registers, return records and immutable strings in linear memory.
+It needs no collector or stack switching. Extending it to heap values will
+require reference counts in linear memory so it can preserve drop order
+and reuse a uniquely owned allocation.
 
 ## Candidates considered
 

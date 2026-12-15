@@ -6,6 +6,12 @@ The OS project supplies its own adapter. A claim that a generated WebAssembly
 module runs on that adapter needs a specific OS revision and a matching run
 under [G-138](../ROADMAP.md). That revision belongs in the compatibility evidence.
 
+To compile a scalar program, run `wzi build program.wzi --emit wasm --output program.wasm`.
+The [module interface](../crates/wizwasm/) defines Wizzy's default symbols,
+memory, console calls and exit status. The host compiler accepts alternate
+symbol names through `wizwasm::Symbols`. Compiling a module and running it
+against Wizzy's buffer driver require no OS source or revision.
+
 Durable OS userland development begins after the
 [Foundation and Bootstrap Baseline](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline),
 under [ADR-0126](decisions/0126-stability-is-earned-in-stages.md). Before that baseline,
