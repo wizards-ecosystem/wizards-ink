@@ -75,7 +75,7 @@ pub(super) fn emit<M: Module>(
     emit.instructions()?;
     emit.exits()?;
     emit.b.seal_all_blocks();
-    emit.b.finalize();
+    emit.b.finalize(emit.compiler.module.target_config());
     compiler
         .module
         .define_function(function, &mut context)
@@ -113,7 +113,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
                     if let Op::IncrementInt(reg, _) = op {
                         let index = self.single(reg)?;
-                        let next = self.b.ins().iadd_imm(index, 1);
+                        let next = self.b.ins().iadd_imm_s(index, 1);
                         self.set(reg, &[next]);
                     }
                     if target as usize <= pc {
@@ -203,7 +203,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let id = self.result_layout()?;
                 let data = self.compiler.literal(index, id)?;
                 let data = self.compiler.module.declare_data_in_func(data, self.b.func);
-                let value = self.b.ins().global_value(types::I64, data);
+                let value = self.b.ins().symbol_value(types::I64, data);
                 self.retain(value);
                 self.write(dst, &[value])
             }

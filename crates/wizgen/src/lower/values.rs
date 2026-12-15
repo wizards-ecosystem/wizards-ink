@@ -146,7 +146,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             pointer,
             abi::HEADER_COUNT,
         );
-        let next = self.b.ins().iadd_imm(count, 1);
+        let next = self.b.ins().iadd_imm_s(count, 1);
         self.b
             .ins()
             .store(MemFlagsData::trusted(), next, pointer, abi::HEADER_COUNT);
@@ -167,7 +167,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             pointer,
             abi::HEADER_COUNT,
         );
-        let next = self.b.ins().iadd_imm(count, -1);
+        let next = self.b.ins().iadd_imm_s(count, -1);
         self.b
             .ins()
             .store(MemFlagsData::trusted(), next, pointer, abi::HEADER_COUNT);
@@ -321,11 +321,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             bytes,
             3,
         ));
+        let array = self.b.ins().stack_addr(types::I64, slot, 0);
         for i in 0..count {
             let text = self.single(start + i)?;
-            self.b.ins().stack_store(text, slot, (8 * i) as i32);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), text, array, (8 * i) as i32);
         }
-        let array = self.b.ins().stack_addr(types::I64, slot, 0);
         let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));
         let count = self.b.ins().iconst(types::I64, i64::from(count));
         let call = self

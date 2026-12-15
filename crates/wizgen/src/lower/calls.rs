@@ -16,7 +16,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn enter(&mut self) {
         let depth = self.context_word(abi::CONTEXT_DEPTH);
-        let depth = self.b.ins().iadd_imm(depth, 1);
+        let depth = self.b.ins().iadd_imm_s(depth, 1);
         self.b
             .ins()
             .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
@@ -37,7 +37,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let mut needed = self.context_word(abi::CONTEXT_INTERRUPT);
         if tick {
             let fuel = self.context_word(abi::CONTEXT_FUEL);
-            let left = self.b.ins().iadd_imm(fuel, -1);
+            let left = self.b.ins().iadd_imm_s(fuel, -1);
             self.b
                 .ins()
                 .store(MemFlagsData::trusted(), left, self.ctx, abi::CONTEXT_FUEL);

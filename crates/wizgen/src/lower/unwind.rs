@@ -147,7 +147,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.ctx,
             abi::CONTEXT_DEPTH,
         );
-        let depth = self.b.ins().iadd_imm(depth, -1);
+        let depth = self.b.ins().iadd_imm_s(depth, -1);
         self.b
             .ins()
             .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
