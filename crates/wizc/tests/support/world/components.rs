@@ -1,16 +1,16 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use wizc::ast;
 use wizc::project::ModuleData;
-use wizcomp::link::{Driven, GUEST_FUEL};
+use wizcomp::link::{Driven, GUEST_FUEL, Serve};
 use wizcomp::world::Slot;
-use wizcomp::{Components, Failure, instantiate};
-use wizcore::foreign::{Action, ComponentCall, ComponentError};
+use wizcomp::{Components, Failure, Live, Val, instantiate};
+use wizcore::foreign::{Action, ComponentCall, ComponentError, Target};
 use wizcore::value::Value;
 use wizexec::authority::Launch;
 use wizexec::execution::ComponentFault;
-use wizir::foreign::declaration::Declaration;
+use wizir::foreign::declaration::{Declaration, Function, Wit};
 use wizir::language::std_modules;
 use wizir::run_world::owner_of;
 
@@ -69,10 +69,7 @@ impl Instances {
                     ))?
                     .clone();
                 let instance = self.components.fresh_id();
-                let mut serve = |_: usize, _: Vec<wizcomp::Val>| {
-                    unreachable!("a Core component has no callable imports")
-                };
-                match instantiate(&engine, &prepared, &mut serve, &|| false) {
+                match instantiate(&engine, &prepared, &mut no_import, &|| false) {
                     Driven::Done(live) => {
                         self.components.put(instance, live);
                         Ok(Value::Int(instance as i64))
@@ -81,57 +78,86 @@ impl Instances {
                 }
             }
             Action::Call {
-                instance,
+                target,
                 member,
                 arguments,
             } => {
-                let Some((index, function)) = declaration
-                    .functions
-                    .iter()
-                    .enumerate()
-                    .find(|(_, function)| function.member == member)
-                else {
-                    return Err(ComponentError::Invalid("a component call has no member"));
-                };
-                if function.params.len() != arguments.len() {
-                    return Err(ComponentError::Panic(
-                        "component contract violated: a call passes the declared parameters"
-                            .to_owned(),
-                    ));
-                }
+                let export = Export::resolve(declaration, &self.components, target, member)?;
                 let types = Types {
                     option: request.option,
                     result: request.result,
                 };
-                let parameters = function
-                    .params
-                    .iter()
-                    .zip(arguments)
-                    .map(|(ty, value)| types.lower(ty, value))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut live = self.components.take(instance).ok_or_else(|| {
-                    ComponentError::Panic(format!(
-                        "component contract violated: instance {instance} of `{}` is closed, or is already running a call",
-                        declaration.name
-                    ))
-                })?;
-                let mut serve = |_: usize, _: Vec<wizcomp::Val>| {
-                    unreachable!("a Core component has no callable imports")
-                };
-                match live.invoke(Slot::Function(index), parameters, &mut serve, &|| false) {
-                    Driven::Done(results) => {
-                        self.components.put(instance, live);
-                        types.lift(&function.result, results.into_iter().next())
+                let mut transfers = BTreeSet::new();
+                let params = export
+                    .arguments(types, arguments, &self.components, &mut transfers)
+                    .map_err(|error| match error {
+                        ComponentError::Panic(message) => ComponentError::Rejected(message),
+                        other => other,
+                    })?;
+                let results = Self::drive(
+                    &mut self.components,
+                    declaration,
+                    export.instance,
+                    transfers,
+                    |live, serve| live.invoke(export.slot, params, serve, &|| false),
+                )?;
+                match (&export.function.result, results.into_iter().next()) {
+                    (Wit::Own(_), Some(Val::Resource(resource))) => {
+                        let id = self.components.resources.insert(export.instance, resource);
+                        Ok(Value::Int(id as i64))
                     }
-                    other => {
-                        self.components.forget(instance);
-                        Err(Self::ended(other, declaration, instance))
-                    }
+                    (ty, result) => types.lift(ty, result),
                 }
             }
-            Action::Close { instance } => {
+            Action::Close(instance) => {
                 self.components.forget(instance);
                 Ok(Value::unit())
+            }
+            Action::Release(handle) => {
+                let Some(instance) = self.components.resources.owner(handle) else {
+                    return Ok(Value::unit());
+                };
+                let resource = self
+                    .components
+                    .resources
+                    .lend(handle, instance)
+                    .map_err(|_| ComponentError::Invalid("an owned resource must be live"))?;
+                Self::drive(
+                    &mut self.components,
+                    declaration,
+                    instance,
+                    [handle],
+                    |live, serve| live.release(resource, serve, &|| false),
+                )?;
+                Ok(Value::unit())
+            }
+        }
+    }
+
+    fn drive<T>(
+        components: &mut Components,
+        declaration: &Declaration,
+        instance: u64,
+        transfers: impl IntoIterator<Item = u64>,
+        run: impl FnOnce(&mut Live, &mut Serve<'_>) -> Driven<T>,
+    ) -> Result<T, ComponentError> {
+        let mut live = components.take(instance).ok_or_else(|| {
+            ComponentError::Rejected(format!(
+                "component contract violated: instance {instance} of `{}` is closed, or is already running a call",
+                declaration.name
+            ))
+        })?;
+        for handle in transfers {
+            components.resources.disown(handle);
+        }
+        match run(&mut live, &mut no_import) {
+            Driven::Done(value) => {
+                components.put(instance, live);
+                Ok(value)
+            }
+            other => {
+                components.forget(instance);
+                Err(Self::ended(other, declaration, instance))
             }
         }
     }
@@ -152,6 +178,88 @@ impl Instances {
             Driven::Raised(_) => ComponentError::Invalid("a component raised without imports"),
             Driven::Interrupted => ComponentError::Invalid("a simulated component was interrupted"),
         }
+    }
+}
+
+fn no_import(_: usize, _: Vec<Val>) -> Result<Vec<Val>, Box<wizexec::interp::Panic>> {
+    unreachable!("a Core component has no callable imports")
+}
+
+struct Export<'declaration> {
+    instance: u64,
+    slot: Slot,
+    function: &'declaration Function,
+    receiver: Option<Value>,
+}
+
+impl<'declaration> Export<'declaration> {
+    fn resolve(
+        declaration: &'declaration Declaration,
+        components: &Components,
+        target: Target,
+        member: usize,
+    ) -> Result<Self, ComponentError> {
+        match target {
+            Target::Instance(instance) => {
+                let (index, function) = declaration
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, function)| function.member == member)
+                    .ok_or(ComponentError::Invalid("a component call has no member"))?;
+                Ok(Self {
+                    instance,
+                    slot: Slot::Function(index),
+                    function,
+                    receiver: None,
+                })
+            }
+            Target::Method { handle, index } => {
+                let (at, resource) = declaration
+                    .resources
+                    .iter()
+                    .enumerate()
+                    .find(|(_, resource)| resource.member == member)
+                    .ok_or(ComponentError::Invalid(
+                        "a component method has no resource",
+                    ))?;
+                let function = resource
+                    .methods
+                    .get(index)
+                    .ok_or(ComponentError::Invalid("a resource has no such method"))?;
+                let instance = components.resources.owner(handle).ok_or_else(|| {
+                    ComponentError::Rejected("component contract violated: the call's target is closed or its instance is gone".to_owned())
+                })?;
+                Ok(Self {
+                    instance,
+                    slot: Slot::Method(at, index),
+                    function,
+                    receiver: Some(Value::Int(handle as i64)),
+                })
+            }
+        }
+    }
+
+    fn arguments(
+        &self,
+        types: Types,
+        arguments: &[Value],
+        components: &Components,
+        transfers: &mut BTreeSet<u64>,
+    ) -> Result<Vec<Val>, ComponentError> {
+        if self.function.params.len() != arguments.len() + usize::from(self.receiver.is_some()) {
+            return Err(ComponentError::Panic(
+                "component contract violated: a call passes the declared parameters".to_owned(),
+            ));
+        }
+        self.function
+            .params
+            .iter()
+            .zip(self.receiver.iter().chain(arguments))
+            .map(|(ty, value)| {
+                types.argument(ty, value, self.instance, &components.resources, transfers)
+            })
+            .collect()
     }
 }
 

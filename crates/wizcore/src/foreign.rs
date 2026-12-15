@@ -98,17 +98,23 @@ pub struct ComponentCall<'call> {
 pub enum Action<'call> {
     Instantiate,
     Call {
-        instance: u64,
+        target: Target,
         member: usize,
         arguments: &'call [Value],
     },
-    Close {
-        instance: u64,
-    },
+    Close(u64),
+    Release(u64),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Target {
+    Instance(u64),
+    Method { handle: u64, index: usize },
 }
 
 #[derive(Debug)]
 pub enum ComponentError {
+    Rejected(String),
     Panic(String),
     Trap(String),
     Fuel(u64),
@@ -139,19 +145,29 @@ pub(crate) fn component(
             ComponentOp::Call,
             [
                 Value::Int(member),
-                Value::Int(0),
-                Value::Int(instance),
+                Value::Int(method),
+                Value::Int(target),
                 args @ ..,
             ],
-        ) if *member >= 0 && *instance > 0 => Action::Call {
-            instance: *instance as u64,
+        ) if *member >= 0 && *method >= 0 && *target > 0 => Action::Call {
+            target: if *method == 0 {
+                Target::Instance(*target as u64)
+            } else {
+                Target::Method {
+                    handle: *target as u64,
+                    index: (*method - 1) as usize,
+                }
+            },
             member: *member as usize,
             arguments: args,
         },
         (ComponentOp::Close, [Value::Int(0), Value::Int(instance)]) if *instance > 0 => {
-            Action::Close {
-                instance: *instance as u64,
-            }
+            Action::Close(*instance as u64)
+        }
+        (ComponentOp::Close, [Value::Int(kind), Value::Int(handle)])
+            if *kind > 0 && *handle > 0 =>
+        {
+            Action::Release(*handle as u64)
         }
         _ => return Outcome::Undefined("invalid operands for a component operation"),
     };
@@ -164,6 +180,10 @@ pub(crate) fn component(
     };
     match driver.component(request) {
         Ok(value) => done(value),
+        Err(ComponentError::Rejected(message)) => Outcome::Failed {
+            fail: crate::prim::Fail::Panic(message),
+            rest: arguments.to_vec(),
+        },
         Err(ComponentError::Panic(message)) => panic(message),
         Err(ComponentError::Trap(message)) => Outcome::Failed {
             fail: crate::prim::Fail::ComponentTrap(message),

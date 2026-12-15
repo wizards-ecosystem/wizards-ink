@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use wizcomp::Val;
+use wizcomp::resources::Resources;
 use wizcore::foreign::ComponentError;
 use wizcore::value::{Raw, Value, Width};
 use wizir::foreign::declaration::Wit;
@@ -52,7 +54,37 @@ pub(super) struct Types {
 }
 
 impl Types {
-    pub(super) fn lower(self, ty: &Wit, value: &Value) -> Result<Val, ComponentError> {
+    pub(super) fn argument(
+        self,
+        ty: &Wit,
+        value: &Value,
+        instance: u64,
+        resources: &Resources,
+        transfers: &mut BTreeSet<u64>,
+    ) -> Result<Val, ComponentError> {
+        let handle = match (ty, value) {
+            (Wit::Own(_), Value::Datum(wrapper)) if wrapper.fields.len() == 1 => &wrapper.fields[0],
+            (Wit::Borrow(_), _) => value,
+            _ => return self.lower(ty, value),
+        };
+        let Value::Int(id) = handle else {
+            return Err(mismatch(ty, value));
+        };
+        let id = u64::try_from(*id).map_err(|_| mismatch(ty, value))?;
+        if matches!(ty, Wit::Own(_)) && !transfers.insert(id) {
+            return Err(ComponentError::Panic(format!(
+                "component contract violated: resource {id} is passed by value twice"
+            )));
+        }
+        resources
+            .lend(id, instance)
+            .map(Val::Resource)
+            .map_err(|message| {
+                ComponentError::Panic(format!("component contract violated: {message}"))
+            })
+    }
+
+    fn lower(self, ty: &Wit, value: &Value) -> Result<Val, ComponentError> {
         match (ty, value) {
             (Wit::Unit, Value::Tuple(fields)) if fields.is_empty() => Ok(Val::Tuple(vec![])),
             (Wit::Bool, Value::Bool(flag)) => Ok(Val::Bool(*flag)),
@@ -103,7 +135,7 @@ impl Types {
                 ))
             }
             (Wit::Own(_) | Wit::Borrow(_), _) => Err(ComponentError::Invalid(
-                "component resource ABI is unsupported",
+                "a resource must be a whole export argument or result",
             )),
             _ => Err(mismatch(ty, value)),
         }
@@ -200,7 +232,7 @@ impl Types {
                 )))
             }
             (Wit::Own(_) | Wit::Borrow(_), _) => Err(ComponentError::Invalid(
-                "component resource ABI is unsupported",
+                "a resource must be a whole export argument or result",
             )),
             (ty, value) => Err(mismatch(ty, &value)),
         }

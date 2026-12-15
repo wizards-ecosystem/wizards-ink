@@ -399,11 +399,46 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
         "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
     );
     let case = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
-    let mut built = build(&case, analyze(&case)).unwrap();
+    let mut session = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+    session.source = r#"component tally from "tally.wasm" {
+    world "wizzy:example/tally"
+    resource Session {
+        fn width(s: read Session) -> Int32
+    }
+    fn open(n: Int32) -> Session
+    fn finish(s: Session)
+}
+
+fn main() uses io {
+    let instance = tally.instantiate()
+    let first = instance.open(4)
+    let last = instance.open(7)
+    print("{first.width()}")
+    instance.finish(first)
+    print("{last.width()}")
+}
+"#
+    .to_owned();
+    let resource = wat::parse_str(r#"
+        (component
+            (type $session (resource (rep i32)))
+            (core func $new (canon resource.new $session))
+            (core func $rep (canon resource.rep $session))
+            (core func $drop (canon resource.drop $session))
+            (func $open (param "n" s32) (result (own $session)) (canon lift (core func $new)))
+            (func $width (param "self" (borrow $session)) (result s32) (canon lift (core func $rep)))
+            (func $finish (param "s" (own $session)) (canon lift (core func $drop)))
+            (instance $api
+                (export "session" (type $session))
+                (export "open" (func $open))
+                (export "[method]session.width" (func $width))
+                (export "finish" (func $finish)))
+            (export "wizzy:example/sessions" (instance $api)))
+    "#).unwrap();
     let root = std::env::temp_dir().join(format!("wizzy-core-component-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    for body in ["local.get 0 i32.const 3 i32.add", "unreachable"] {
-        let bytes = wat::parse_str(format!(
+    let scalar = |body: &str| {
+        wat::parse_str(format!(
             r#"
             (component
                 (core module $m (func (export "total") (param i32) (result i32) {body}))
@@ -412,7 +447,18 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
                     (canon lift (core func $i "total"))))
             "#
         ))
-        .unwrap();
+        .unwrap()
+    };
+    for (case, bytes, expected) in [
+        (
+            &case,
+            scalar("local.get 0 i32.const 3 i32.add"),
+            Some("instantiating\n5\n"),
+        ),
+        (&case, scalar("unreachable"), None),
+        (&session, resource, Some("4\n7\n")),
+    ] {
+        let mut built = build(case, analyze(case)).unwrap();
         let artifact = "tally.wasm";
         std::fs::write(root.join(artifact), &bytes).unwrap();
         built.launch = built.launch.with_components(Sources {
@@ -426,17 +472,17 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
             }],
             libraries: vec![],
         });
-        let mut driver = host(&case, scheduled_by(ScheduleStrategy::Fifo));
+        let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
         let vm = run_on(&built, Engine::Vm, &mut driver);
-        if body == "unreachable" {
-            assert!(vm.stderr.contains("component trap"), "{vm:?}");
-        } else {
-            assert_eq!(vm.stdout, b"instantiating\n5\n", "{vm:?}");
+        if let Some(expected) = expected {
+            assert_eq!(vm.stdout, expected.as_bytes(), "{vm:?}");
             assert_eq!(vm.exit, 0, "{vm:?}");
+        } else {
+            assert!(vm.stderr.contains("component trap"), "{vm:?}");
         }
         match judge(
             &built,
-            &case,
+            case,
             &vm,
             driver.host_occurrences(),
             wizcore::Schedule::Fifo,

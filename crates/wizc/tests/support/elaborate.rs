@@ -346,8 +346,8 @@ fn bindings(modules: &[ModuleData]) -> Done<Vec<foreign::Binding>> {
                 let Some(component) = wizc::foreign::declaration::read(def, ast) else {
                     return stuck("a component without a canonical declaration");
                 };
-                if !component.imports.is_empty() || !component.resources.is_empty() {
-                    return outside("component imports or guest resources");
+                if !component.imports.is_empty() {
+                    return outside("component imports");
                 }
                 continue;
             }
