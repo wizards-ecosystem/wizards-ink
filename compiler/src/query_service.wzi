@@ -98,7 +98,11 @@ fn publish(service: inout Service, candidate: Service) -> Result<(), String> {
 
 fn selected(service: Service, path: String) -> ProgramKey? {
     let keys = service.by_file[path] ?? return None
-    if let Some(key) = service.current {
+    preferred(service.current, keys)
+}
+
+fn preferred(current: ProgramKey?, keys: List<ProgramKey>) -> ProgramKey? {
+    if let Some(key) = current {
         if keys.contains(key) {
             return Some(key)
         }
@@ -146,7 +150,6 @@ pub fn call(
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let text =
                 tool_json.text(params, "source") ?? return Err("missing query source")
-            let _ = try file_of(service, file)
             try change(caps, &service, file, Some(text), false, &request)
             Ok(tool_json.object([tool_json.member("ok", json.Value.Bool(true))]))
         }
@@ -672,61 +675,49 @@ pub fn change(
     uses env, fs.read
 {
     let file = tool_paths.lexical(file)
-    let key = tool_paths.absolute(file)
+    let path = tool_paths.absolute(file)
     var next = service
-    if let Some(source) = source {
-        try query_accounting.admit(&request, file, source)
-        next.buffers[key] = source
-    } else {
-        let _ = next.buffers.remove(key)
-    }
+    var affected = List<ProgramKey>()
     var anchored = false
-    var covering: Program? = None
-    var retained: ProgramKey? = None
-    var affected: ProgramKey? = None
     for (id, program) in service.programs {
         let entry = anchoring(program.target, file)
         if source.is_none() && entry {
             let _ = next.programs.remove(id)
             continue
         }
-        retained = Some(id)
-        let index = program.by_path[key]
-        if index.is_none() && !includes_directory(program.target, file) {
-            continue
+        let member = program.by_path.contains_key(path)
+        match program.target {
+            Target.Project(root) => {
+                if !member && !project_input(root, file) {
+                    continue
+                }
+                anchored = true
+            }
+            _ => {
+                if !member && !entry {
+                    continue
+                }
+                anchored = anchored || entry
+            }
         }
-        if affected.is_none() || affected != service.current {
-            affected = Some(id)
-        }
-        if let Target.Project(_) = program.target {
-            anchored = true
-        }
-        anchored = anchored || entry
-        let kept = match (source, index) {
-            (Some(text), Some(at)) =>
-                try query_inputs.revised(program.snapshot, at, text, &request)
-            _ => None
-        }
-        let snapshot =
-            kept
-                ?? try query_inputs.opened_for(
-                    caps,
-                    next.input,
-                    program.target,
-                    next.buffers,
-                    &request,
-                )
-        let advanced = revisions(program, snapshot)
-        let updated = indexed(program.target, Snapshot(..snapshot, revisions: advanced))
-        next.programs[id] = updated
-        if add && updated.by_path.contains_key(key)
-            && (covering.is_none() || Some(id) == service.current) {
-            covering = Some(updated)
-        }
+        affected.push(id)
     }
-    if source.is_none() {
-        next.current = retained
-    } else if add && !anchored {
+    if let Some(text) = source {
+        if !add && affected.len() == 0 {
+            return Err("`{file}` is not open")
+        }
+        try query_accounting.admit(&request, file, text)
+        next.buffers[path] = text
+        next.current = preferred(service.current, affected)
+    } else {
+        let _ = next.buffers.remove(path)
+        next.current = next.programs.keys().last()
+    }
+    for id in affected {
+        let program = program_at(service, id)
+        next.programs[id] = try refresh(caps, next, program, path, source, &request)
+    }
+    if add && !anchored && source.is_some() {
         let target = if tool_paths.virtual(file) {
             Target.Virtual(file)
         } else {
@@ -739,16 +730,50 @@ pub fn change(
             next.buffers,
             &request,
         )
-        let stamps =
-            covering.map(fn(previous) { revisions(previous, snapshot) })
-                ?? snapshot.revisions
+        let stamps = match next.current {
+            Some(id) => revisions(program_at(next, id), snapshot)
+            None => snapshot.revisions
+        }
         let anchor = indexed(target, Snapshot(..snapshot, revisions: stamps))
         let id = insert(&next, anchor)
-        next.current = Some(affected ?? id)
-    } else {
-        next.current = Some(affected ?? return Err("`{file}` is not open"))
+        next.current = Some(next.current ?? id)
     }
     publish(&service, next)
+}
+
+fn refresh(
+    caps: Caps,
+    candidate: Service,
+    program: Program,
+    path: String,
+    source: String?,
+    request: inout Request,
+) -> Result<Program, String>
+    uses env, fs.read
+{
+    if let (Some(text), Some(at)) = (source, program.by_path[path]) {
+        if let Some(snapshot) = try query_inputs.revised(
+            program.snapshot,
+            at,
+            text,
+            &request,
+        ) {
+            var revised = snapshot
+            if program.snapshot.modules[at].outlined.text != text {
+                revised.revisions[at] += 1
+            }
+            return Ok(Program(..program, snapshot: revised))
+        }
+    }
+    let snapshot = try query_inputs.opened_for(
+        caps,
+        candidate.input,
+        program.target,
+        candidate.buffers,
+        &request,
+    )
+    let advanced = revisions(program, snapshot)
+    Ok(indexed(program.target, Snapshot(..snapshot, revisions: advanced)))
 }
 
 pub fn workspace_diagnostics(service: Service) -> List<diagnostics.Located> uses env {
@@ -798,25 +823,16 @@ fn anchoring(target: Target, file: String) -> Bool uses env {
     }
 }
 
-fn includes_directory(target: Target, file: String) -> Bool uses env {
+fn project_input(root: String, file: String) -> Bool uses env {
     if tool_paths.virtual(file) {
         return false
     }
-    let (parent, _) = tool_paths.split(file)
-    match target {
-        Target.Project(root) =>
-            tool_paths.same(parent, tool_paths.join(root, "src"))
-                || tool_paths.same(parent, tool_paths.join(root, "tests"))
-        Target.File(entry) => {
-            let (directory, _) = tool_paths.split(entry)
-            if tool_paths.same(parent, directory) {
-                return true
-            }
-            let (root, name) = tool_paths.split(directory)
-            name == "tests" && tool_paths.same(parent, tool_paths.join(root, "src"))
-        }
-        Target.Virtual(_) => false
+    let (parent, name) = tool_paths.split(file)
+    if name == "wzi.toml" || name == "wzi.lock" {
+        return tool_paths.same(parent, root)
     }
+    tool_paths.same(parent, tool_paths.join(root, "src"))
+        || tool_paths.same(parent, tool_paths.join(root, "tests"))
 }
 
 fn admit(

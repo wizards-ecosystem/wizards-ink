@@ -738,10 +738,12 @@
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/left.wzi"}, "id": "left"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/right.wzi"}, "id": "right"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-right"}},
-    {"send": {"method": "open", "params": {"file": "{dir}/shared/src/left.wzi"}, "id": "select-left"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/shared/src/left.wzi", "source": "import terms\n\npub fn left() -> Int { terms.value() + 1 }\n"}, "id": "edit-left"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-left"}},
     {"send": {"method": "authorityTransition", "params": {"file": "{dir}/shared/src/terms.wzi", "source": "pub fn value() -> Int { 1 }\n", "expectedRevision": 0, "beforeLine": 0, "beforeColumn": 7, "afterLine": 0, "afterColumn": 7}, "id": "ambiguous"}},
     {"send": {"method": "open", "params": {"root": "{dir}/shared"}, "id": "promote"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/shared/src/fresh.wzi", "source": "pub fn added() -> Int { 1 }\n"}, "id": "unsaved"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/shared/tests/terms.wzi", "source": "fn duplicate() {}\n"}, "id": "refuse-duplicate"}},
     {"send": {"method": "open", "params": {"file": "{dir}/shared/src/terms.wzi"}, "id": "from-project"}},
     {"send": {"method": "shutdown", "id": 10}}
   ]
