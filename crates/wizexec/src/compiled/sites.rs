@@ -165,7 +165,10 @@ pub fn message(cause: &Cause) -> String {
         } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
         ),
-        Cause::Memory(Refused::Limit { limit, attempted }) => {
+        Cause::Memory(Refused::Limit(refusal)) => {
+            let crate::execution::MemoryLimit {
+                limit, attempted, ..
+            } = **refusal;
             format!("resource limit reached: guest-memory (limit {limit}, attempted {attempted})")
         }
         Cause::Memory(Refused::Exhausted) => {

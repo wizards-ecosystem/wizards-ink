@@ -1,6 +1,10 @@
 //! Execution profiles and abnormal outcomes shared by the execution backends.
 
 mod depth;
+mod memory;
+
+pub(crate) use memory::GuestMemory;
+pub use memory::MemoryLimit;
 
 pub use depth::{CallDepth, CallOwnership, CallPermit, DepthRefusal};
 pub use wizir::code::FailureSite;
@@ -140,10 +144,10 @@ pub struct ResourceLimit {
     pub callee: CallableIdentity,
 }
 
-/// The execution budgets a run is held to: the declared call depth, and the fuel one component call may burn ([ADR-0223]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Budget {
     CallDepth,
+    Memory,
     ComponentFuel,
 }
 
@@ -151,6 +155,7 @@ impl Budget {
     pub const fn name(self) -> &'static str {
         match self {
             Self::CallDepth => "guest-call-depth",
+            Self::Memory => "guest-memory",
             Self::ComponentFuel => "component-fuel",
         }
     }

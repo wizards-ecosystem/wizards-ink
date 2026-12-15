@@ -66,6 +66,10 @@ impl<'data> Objects<'data> {
         }
     }
 
+    pub(super) fn resume(&mut self, task: crate::execution::TaskKey) {
+        self.pool.resume(task);
+    }
+
     pub fn stats(&self) -> Stats {
         self.pool.stats()
     }

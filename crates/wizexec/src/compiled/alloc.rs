@@ -2,6 +2,8 @@ use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashMap;
 use std::ptr::NonNull;
 
+use crate::execution::{GuestMemory, MemoryLimit, TaskKey};
+
 const PAGE_BYTES: usize = 64 << 10;
 const PAGE_ALIGN: usize = 16;
 const SMALL_CLASSES: usize = 32;
@@ -19,9 +21,9 @@ pub struct Stats {
     pub peak: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    Limit { limit: u64, attempted: u64 },
+    Limit(Box<MemoryLimit>),
     Exhausted,
 }
 
@@ -34,7 +36,7 @@ struct Class {
 
 #[derive(Debug)]
 pub(super) struct Pool {
-    limit: u64,
+    memory: GuestMemory,
     stats: Stats,
     classes: [Class; CLASSES],
     pages: Vec<NonNull<u8>>,
@@ -44,7 +46,7 @@ pub(super) struct Pool {
 impl Pool {
     pub(super) fn new(limit: u64) -> Self {
         Self {
-            limit,
+            memory: GuestMemory::new(limit),
             stats: Stats::default(),
             classes: std::array::from_fn(|_| Class::default()),
             pages: Vec::new(),
@@ -53,30 +55,27 @@ impl Pool {
     }
 
     pub(super) fn stats(&self) -> Stats {
-        self.stats
+        Stats {
+            live: self.memory.live(),
+            ..self.stats
+        }
+    }
+
+    pub(super) fn resume(&mut self, task: TaskKey) {
+        self.memory.resume(task);
     }
 
     pub(super) fn allocate(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {
-        let charge = u64::try_from(bytes).map_err(|_| Refused::Limit {
-            limit: self.limit,
-            attempted: u64::MAX,
-        })?;
-        let attempted = self.stats.live.saturating_add(charge);
-        if charge > self.limit - self.stats.live {
-            return Err(Refused::Limit {
-                limit: self.limit,
-                attempted,
-            });
-        }
         if self.stats.allocations == u64::MAX {
             return Err(Refused::Exhausted);
         }
-        let ptr = match class_for(bytes) {
-            Some((index, size)) => self.small(index, size)?,
-            None => self.system(bytes)?,
+        self.memory.charge(bytes).map_err(Refused::Limit)?;
+        let block = match class_for(bytes) {
+            Some((index, size)) => self.small(index, size),
+            None => self.system(bytes),
         };
-        self.stats.live += charge;
-        self.stats.peak = self.stats.peak.max(self.stats.live);
+        let ptr = block.inspect_err(|_| self.memory.release(bytes))?;
+        self.stats.peak = self.stats.peak.max(self.memory.live());
         self.stats.allocations += 1;
         self.stats.peak_objects = self
             .stats
@@ -89,11 +88,6 @@ impl Pool {
     /// `ptr` must be a live allocation from this pool, used on its owner thread, and `bytes`
     /// must equal the request that produced it. No reference to the allocation may remain.
     pub(super) unsafe fn free(&mut self, ptr: NonNull<u8>, bytes: usize) {
-        let charge = u64::try_from(bytes).expect("a charged request fits in u64");
-        assert!(
-            self.stats.live >= charge,
-            "a charged allocation is still live"
-        );
         assert!(
             self.stats.frees < self.stats.allocations,
             "an allocation is freed once"
@@ -124,7 +118,7 @@ impl Pool {
             // SAFETY: `ptr` was allocated with this exact layout and is no longer live.
             unsafe { dealloc(ptr.as_ptr(), layout) };
         }
-        self.stats.live -= charge;
+        self.memory.release(bytes);
         self.stats.frees += 1;
     }
 

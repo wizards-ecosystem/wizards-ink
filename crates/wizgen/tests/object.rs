@@ -166,10 +166,11 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     .unwrap_err();
     assert_eq!(
         failure.cause,
-        Cause::Memory(Refused::Limit {
+        Cause::Memory(Refused::Limit(Box::new(wizexec::execution::MemoryLimit {
             limit,
-            attempted: limit + bytes(record)
-        })
+            attempted: limit + bytes(record),
+            task: wizexec::execution::TaskKey::ROOT,
+        })))
     );
     let secondary = &failure.suppressed[0];
     assert_eq!(secondary.trace, [SiteId(1)]);

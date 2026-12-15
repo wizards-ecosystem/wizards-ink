@@ -280,6 +280,7 @@ impl Scheduler<'_, '_> {
         let mut slot = 0;
         loop {
             let mut task = self.tasks[slot].take().expect("a ready task is live");
+            self.memory.borrow_mut().resume(task.key);
             if let Some(status) = self.turn(&mut task) {
                 let outcome = task.state.unwind.finish(status);
                 let Some(parent) = task.parent else {

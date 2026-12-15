@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
+use wizexec::compiled::Refused;
 use wizexec::compiled::abi::SiteId;
 use wizexec::compiled::failure::{Cause, Failure};
 use wizexec::execution::{
-    Budget, CallableIdentity, ConfigurationError, FailureCause, FailureSite, ResourceLimit,
+    Budget, CallableIdentity, ConfigurationError, FailureCause, FailureSite, ResourceLimit, TaskKey,
 };
 use wizexec::interp::{Panic, RunOutcome, StackEntry};
 use wizir::code::Program;
@@ -103,50 +104,79 @@ fn cause(program: &Program, executable: &Executable, failure: &Failure) -> (Stri
             limit,
             attempted,
             task,
-        } => {
-            let (module, span) = location(program, executable, failure);
-            let callee = failure
-                .trace
-                .first()
-                .map(|&id| {
-                    let (body, _) = executable.site(id);
-                    program.body(body)
-                })
-                .or_else(|| {
-                    program
-                        .main
-                        .map(|entry| program.body(program.fns[entry.function.0 as usize]))
-                });
-            let callee = callee.map_or(
-                CallableIdentity {
-                    module,
-                    span,
-                    name: "host entry".to_owned(),
-                },
-                |body| CallableIdentity {
-                    module: body.module,
-                    span: body.span,
-                    name: body.name.clone(),
-                },
-            );
-            FailureCause::ResourceLimit(ResourceLimit {
-                budget: Budget::CallDepth,
-                limit: u64::from(*limit),
-                attempted: u64::from(*attempted),
-                task: *task,
-                site: if failure.trace.is_empty() {
-                    FailureSite::HostEntry
-                } else {
-                    FailureSite::Source { module, span }
-                },
-                callee,
-            })
-        }
-        Cause::Flush | Cause::Entry(_) | Cause::Panic(_) | Cause::Trap(_) | Cause::Memory(_) => {
-            FailureCause::Panic
-        }
+        } => resource_limit(
+            program,
+            executable,
+            failure,
+            Budget::CallDepth,
+            u64::from(*limit),
+            u64::from(*attempted),
+            *task,
+        ),
+        Cause::Memory(Refused::Limit(memory)) => resource_limit(
+            program,
+            executable,
+            failure,
+            Budget::Memory,
+            memory.limit,
+            memory.attempted,
+            memory.task,
+        ),
+        Cause::Flush
+        | Cause::Entry(_)
+        | Cause::Panic(_)
+        | Cause::Trap(_)
+        | Cause::Memory(Refused::Exhausted) => FailureCause::Panic,
     };
     (text, kind)
+}
+
+fn resource_limit(
+    program: &Program,
+    executable: &Executable,
+    failure: &Failure,
+    budget: Budget,
+    limit: u64,
+    attempted: u64,
+    task: TaskKey,
+) -> FailureCause {
+    let (module, span) = location(program, executable, failure);
+    let callee = failure
+        .trace
+        .first()
+        .map(|&id| {
+            let (body, _) = executable.site(id);
+            program.body(body)
+        })
+        .or_else(|| {
+            program
+                .main
+                .map(|entry| program.body(program.fns[entry.function.0 as usize]))
+        });
+    let callee = callee.map_or(
+        CallableIdentity {
+            module,
+            span,
+            name: "host entry".to_owned(),
+        },
+        |body| CallableIdentity {
+            module: body.module,
+            span: body.span,
+            name: body.name.clone(),
+        },
+    );
+    FailureCause::ResourceLimit(ResourceLimit {
+        budget,
+        limit,
+        attempted,
+        task,
+        site: if failure.trace.is_empty() {
+            FailureSite::HostEntry
+        } else {
+            FailureSite::Source { module, span }
+        },
+        callee,
+    })
 }
 
 fn location(program: &Program, executable: &Executable, failure: &Failure) -> (ModuleId, Span) {
