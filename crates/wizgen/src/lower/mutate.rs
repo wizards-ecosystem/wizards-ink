@@ -66,7 +66,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 [],
             ) => self.store_builtin(dst, kind, start)?,
             (B::MapRemove | B::SetAdd | B::SetRemove, [receiver]) if receiver.param == 0 => {
-                self.update_table(dst, kind, start, receiver)?
+                self.update_table(dst, kind, start, receiver)?;
             }
             (
                 B::HeapPush
@@ -78,7 +78,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 [receiver],
             ) if receiver.param == 0 => self.queue_builtin(dst, kind, start, Some(receiver))?,
             (B::HeapPeek | B::DequeFront | B::DequeBack, []) => {
-                self.queue_builtin(dst, kind, start, None)?
+                self.queue_builtin(dst, kind, start, None)?;
             }
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
             (B::StrEncodeUtf8 | B::ListToBytes | B::BytesDecodeUtf8, []) if count == 1 => {
