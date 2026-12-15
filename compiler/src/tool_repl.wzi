@@ -128,6 +128,18 @@ fn send(pipe: inout process.Pipe, header: Bytes) -> Result<(), String> uses proc
     tool_files.write_bytes(&pipe, header)
 }
 
+fn submit(
+    input: inout process.Pipe,
+    output: inout process.Pipe,
+    candidate: repl_compile.Candidate,
+) -> Result<Reply, String>
+    uses process
+{
+    try send(&input, candidate.header)
+    try tool_files.write_bytes(&input, candidate.image)
+    reply(&output)
+}
+
 fn interact(
     standard: fs.Dir,
     language: Language,
@@ -145,8 +157,18 @@ fn interact(
     if !ready.accepted {
         return Err(ready.text)
     }
-    print("Wizzy {version}. :help for commands")
     var session = repl_input.empty()
+    if audit {
+        let initial = match repl_compile.initialize(standard, language, table) {
+            Ok(initial) => initial
+            Err(issue) => return Err(issue.text)
+        }
+        let accepted = try submit(&input, &output, initial)
+        if !accepted.accepted {
+            return Err(accepted.text)
+        }
+    }
+    print("Wizzy {version}. :help for commands")
     while let Some(line) = try repl_input.read() {
         match line.trim() {
             ":quit" | ":q" => break
@@ -172,9 +194,7 @@ fn interact(
                         continue
                     }
                 }
-                try send(&input, candidate.header)
-                try tool_files.write_bytes(&input, candidate.image)
-                let answer = try reply(&output)
+                let answer = try submit(&input, &output, candidate)
                 if answer.accepted {
                     session = candidate.session
                 }

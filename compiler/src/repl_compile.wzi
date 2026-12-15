@@ -232,6 +232,19 @@ fn entry(
     }
 }
 
+pub fn initialize(
+    standard: fs.Dir,
+    language: Language,
+    table: wirm.Instructions,
+) -> Result<Candidate, Rejection>
+    uses fs.read
+{
+    var request = query_accounting.new(query_accounting.v1)
+    let empty = repl_input.empty()
+    let checked = try prepare(standard, language, &request, empty, empty)
+    candidate(checked, empty, table, true)
+}
+
 pub fn compile(
     standard: fs.Dir,
     language: Language,
@@ -243,6 +256,15 @@ pub fn compile(
     uses fs.read
 {
     let checked = try entry(standard, language, prior, line)
+    candidate(checked, prior, table, audit)
+}
+
+fn candidate(
+    checked: Checked,
+    prior: Session,
+    table: wirm.Instructions,
+    audit: Bool,
+) -> Result<Candidate, Rejection> {
     let snapshot = checked.snapshot
     let session = checked.session
     let program = match program_image.session(

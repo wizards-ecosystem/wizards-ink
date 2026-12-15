@@ -47,7 +47,7 @@ struct Session {
     previous: Option<Program>,
     seed: u64,
     audit: Option<AuditLog>,
-    manifest: Json,
+    manifest: Option<Json>,
 }
 
 struct Transcript(Rc<RefCell<Vec<u8>>>);
@@ -92,13 +92,7 @@ pub(super) fn run(args: &Args) -> ExitCode {
         state: MainState::default(),
         previous: None,
         seed: wizexec::runtime::fresh_seed(),
-        manifest: json!({
-            "program": {"inferred": [], "declarations": []},
-            "package": {"inferred": [], "declarations": []},
-            "tests": {"inferred": [], "declarations": []},
-            "full_authority": false,
-            "unsound": null
-        }),
+        manifest: None,
     };
     let stdin = io::stdin();
     let mut input = stdin.lock();
@@ -129,10 +123,13 @@ pub(super) fn run(args: &Args) -> ExitCode {
             return failure(&format!("session reply: {error}"));
         }
     }
-    if let (Some(path), Some(log)) = (args.audit.as_deref(), session.audit)
-        && let Err(error) = audit::write(path, &log.report(session.manifest))
-    {
-        return fail(Format::Human, error);
+    if let (Some(path), Some(log)) = (args.audit.as_deref(), session.audit) {
+        let Some(manifest) = session.manifest else {
+            return failure("an audited session has no initial manifest");
+        };
+        if let Err(error) = audit::write(path, &log.report(manifest)) {
+            return fail(Format::Human, error);
+        }
     }
     ExitCode::SUCCESS
 }
@@ -196,7 +193,7 @@ impl Session {
             || !program
                 .locations
                 .parts()
-                .any(|(path, source)| path.ends_with("repl.wzi") && source == entry.source)
+                .any(|(path, source)| path == "repl.wzi" && source == entry.source)
         {
             return Err(rejected("the session image does not match its source"));
         }
@@ -278,7 +275,7 @@ impl Session {
             String::new()
         };
         if let Some(manifest) = entry.manifest {
-            self.manifest = manifest;
+            self.manifest = Some(manifest);
         }
         self.previous = Some(program);
         Ok(text)
@@ -320,44 +317,6 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
     {
         return Err(rejected("a retained local's type changed"));
     }
-    if previous.world.structs.len() > next.world.structs.len()
-        || previous.world.enums.len() > next.world.enums.len()
-        || previous
-            .world
-            .structs
-            .iter()
-            .zip(&next.world.structs)
-            .any(|(left, right)| {
-                left.generics != right.generics
-                    || left.fields != right.fields
-                    || left.close != right.close
-                    || left.field_types.len() != right.field_types.len()
-                    || left
-                        .field_types
-                        .iter()
-                        .zip(&right.field_types)
-                        .any(|(&a, &b)| !same_shape(previous, a, next, b, &mut compared))
-            })
-        || previous
-            .world
-            .enums
-            .iter()
-            .zip(&next.world.enums)
-            .any(|(left, right)| {
-                left.generics != right.generics
-                    || left.variants != right.variants
-                    || left.labels != right.labels
-                    || left.payloads.len() != right.payloads.len()
-                    || left.payloads.iter().zip(&right.payloads).any(|(a, b)| {
-                        a.len() != b.len()
-                            || a.iter()
-                                .zip(b)
-                                .any(|(&a, &b)| !same_shape(previous, a, next, b, &mut compared))
-                    })
-            })
-    {
-        return Err(rejected("a retained nominal declaration changed"));
-    }
     for body in &previous.bodies {
         let Some((module, site, instance)) = body.site else {
             continue;
@@ -367,6 +326,14 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
         };
         let next_body = next.body(*id);
         if body.params != next_body.params
+            || body.generics != next_body.generics
+            || !same_shape(previous, body.result, next, next_body.result, &mut compared)
+            || body.entry.len() != next_body.entry.len()
+            || body
+                .entry
+                .iter()
+                .zip(&next_body.entry)
+                .any(|(&a, &b)| !same_type(previous, a, next, b, &mut compared))
             || body.captures.len() != next_body.captures.len()
             || body
                 .captures
@@ -414,8 +381,43 @@ fn same_shape(
         }
         let (left, right) = (old.types.shape(a), new.types.shape(b));
         let head = match (left, right) {
-            (Shape::Struct(a, _), Shape::Struct(b, _)) => a == b,
-            (Shape::Enum(a, _), Shape::Enum(b, _)) => a == b,
+            (Shape::Struct(a, _), Shape::Struct(b, _)) if a == b => {
+                let left = &old.world.structs[a.0 as usize];
+                let right = &new.world.structs[b.0 as usize];
+                if left.generics != right.generics
+                    || left.fields != right.fields
+                    || left.close != right.close
+                    || left.field_types.len() != right.field_types.len()
+                {
+                    return false;
+                }
+                pending.extend(
+                    left.field_types
+                        .iter()
+                        .copied()
+                        .zip(right.field_types.iter().copied()),
+                );
+                true
+            }
+            (Shape::Enum(a, _), Shape::Enum(b, _)) if a == b => {
+                let left = &old.world.enums[a.0 as usize];
+                let right = &new.world.enums[b.0 as usize];
+                if left.generics != right.generics
+                    || left.variants != right.variants
+                    || left.labels != right.labels
+                    || left.payloads.len() != right.payloads.len()
+                {
+                    return false;
+                }
+                for (old_fields, new_fields) in left.payloads.iter().zip(&right.payloads) {
+                    if old_fields.len() != new_fields.len() {
+                        return false;
+                    }
+                    pending.extend(old_fields.iter().copied().zip(new_fields.iter().copied()));
+                }
+                true
+            }
+            (Shape::Struct(..), _) | (Shape::Enum(..), _) => false,
             (Shape::Dict(a, _), Shape::Dict(b, _)) | (Shape::Param(a), Shape::Param(b)) => a == b,
             (Shape::Fixed(a), Shape::Fixed(b)) => a == b,
             (Shape::Raw(a), Shape::Raw(b)) => a == b,
