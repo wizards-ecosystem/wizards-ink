@@ -8,6 +8,7 @@ import tool_args.Choice
 import tool_args.Spec
 import tool_cli
 import tool_json
+import tool_package
 import tool_sarif
 import toolchain
 
@@ -19,7 +20,7 @@ enum Format {
 
 /// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline] [--std]`,
 /// answered as stage 0 answers it.
-pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
+pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
     let parsed = tool_args.parse(accepted, words) ?? return
     let path = parsed.positionals.get(0)
     let deny = parsed.flags.contains("--deny-warnings")
@@ -46,8 +47,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
     let opened = if standard {
         query_inputs.open_standard(caps, input)
     } else {
-        let target = query_inputs.target_of(caps, path)
-        query_inputs.open_checked(caps, input, target, Map<String, String>(), false)
+        tool_package.checked(caps, tree, path, parsed.flags.contains("--offline"), false)
     }
     if format == Format.Sarif {
         if !tool_sarif.check(caps, input, opened, deny) {

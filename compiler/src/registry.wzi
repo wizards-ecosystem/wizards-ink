@@ -1,0 +1,426 @@
+// A directory registry as stage 0 reads one: `registry.toml` names its protocol,
+// `index/<name>/versions.toml` lists a package's releases and `index/<name>/owners.toml` who
+// may sign them, and `artifacts/<tree>` holds each release's files.
+
+import std.fs
+import loader
+import loader.TreeFile
+import lock
+import manifest
+import manifest.LoadError
+import manifest.Version
+import toml.Pos
+import toml.Section
+
+/// An opened registry: its directory, the path it is shown by, and the key the consumer pins,
+/// under which every release it lists must be signed.
+pub struct Registry {
+    folder: fs.Dir
+    label: String
+    key: String?
+}
+
+pub struct Signed {
+    publisher: String
+    signature: String
+}
+
+/// One `[[version]]` row: `manifest` is the SHA-256 of its `wzi.toml`, against which a read of
+/// that file alone is checked.
+pub struct Release {
+    version: Version
+    tree: String
+    manifest: String?
+    yanked: Bool
+    signed: Signed?
+}
+
+struct Owner {
+    publisher: String
+    since: Version
+}
+
+struct Owners {
+    rows: List<Owner>
+    signature: String
+}
+
+let protocol = "wizzy.registry-v1"
+
+let codes =
+    manifest.Codes(
+        unknown: "invalid-registry",
+        duplicate: "invalid-registry",
+        invalid: "invalid-registry",
+        missing: "invalid-registry",
+    )
+
+let max_record_bytes = 1048576
+
+let start = Pos(line: 1, column: 1)
+
+/// The registry in `folder`, once its `registry.toml` names the protocol this toolchain reads.
+pub fn open(folder: fs.Dir, label: String, key: String?) -> Result<Registry, LoadError>
+    uses fs.read
+{
+    let path = "{label}/registry.toml"
+    let text =
+        (try record(folder, "registry.toml", path))
+            ?? return Err(loader.cannot_read(path, "not found"))
+    let doc = try manifest.document(path, text)
+    let fields = try manifest.closed(
+        path,
+        codes,
+        "the top level",
+        start,
+        doc.root,
+        ["protocol"],
+    )
+    let (written, at) = try manifest.required(fields, "protocol")
+    if written != protocol || doc.sections.len() > 0 {
+        let why =
+            "`{written}` is not a protocol this toolchain reads: it reads `{protocol}`"
+        return Err(manifest.invalid(fields, at, why))
+    }
+    Ok(Registry(folder, label, key))
+}
+
+/// A registry file's text, read no further than a package-format file may run; None when absent.
+fn record(folder: fs.Dir, relative: String, path: String) -> Result<String?, LoadError>
+    uses fs.read
+{
+    var file = match fs.open_read(folder, relative) {
+        Ok(file) => file
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(loader.cannot_read(path, manifest.reason(error)))
+    }
+    var content = Bytes()
+    loop {
+        match fs.read(&file, max_record_bytes + 1 - content.len()) {
+            Ok(chunk) if chunk.len() == 0 => break
+            Ok(chunk) => {
+                content.extend(chunk)
+                if content.len() > max_record_bytes {
+                    let why = "a package file is at most {max_record_bytes} bytes"
+                    return Err(loader.cannot_read(path, why))
+                }
+            }
+            Err(error) => return Err(loader.cannot_read(path, manifest.reason(error)))
+        }
+    }
+    match content.decode_utf8() {
+        Ok(text) => Ok(Some(text))
+        Err(_) => Err(loader.cannot_read(path, manifest.not_utf8))
+    }
+}
+
+fn checked_name(package: String) -> Result<(), LoadError> {
+    match manifest.name_problem(package, []) {
+        Some(why) =>
+            Err(
+                manifest.refusal(
+                    "invalid-package-field",
+                    "registry.toml",
+                    None,
+                    "`{package}` is not a package name: {why}",
+                ),
+            )
+        None => Ok(())
+    }
+}
+
+/// The releases the index lists for `package`, by version; with a pinned key each is held to
+/// the owner list the registry key signed.
+pub fn releases(registry: Registry, package: String) -> Result<List<Release>, LoadError>
+    uses fs.read
+{
+    try checked_name(package)
+    let relative = "index/{package}/versions.toml"
+    let path = "{registry.label}/{relative}"
+    let text = (try record(registry.folder, relative, path)) ?? return Ok([])
+    let doc = try manifest.document(path, text)
+    let _ = try manifest.closed(path, codes, "the top level", start, doc.root, [])
+    var rows = List<Release>()
+    for section in doc.sections {
+        if section.name != "version" || !section.repeated {
+            let why = "unknown table `{section.name}`: an index holds `[[version]]` rows"
+            return Err(manifest.refusal(codes.unknown, path, Some(section.at), why))
+        }
+        let row = try release(path, section)
+        if rows.any(fn(held) { held.version == row.version }) {
+            let why = "version {manifest.shown(row.version)} is listed twice"
+            return Err(manifest.refusal(codes.invalid, path, Some(section.at), why))
+        }
+        rows.push(row)
+    }
+    rows.sort_by_key(fn(row) { row.version })
+    if let Some(key) = registry.key {
+        try verify(registry, package, key, rows)
+    }
+    Ok(rows)
+}
+
+fn release(path: String, section: Section) -> Result<Release, LoadError> {
+    let row = try manifest.closed(
+        path,
+        codes,
+        "[[version]]",
+        section.at,
+        section.entries,
+        ["version", "tree", "manifest", "yanked", "publisher", "signature"],
+    )
+    let (written, at) = try manifest.required(row, "version")
+    let version =
+        manifest.parse_version(written)
+            ?? return Err(manifest.invalid(row, at, "`{written}` is not a version"))
+    let (tree, tree_at) = try manifest.required(row, "tree")
+    if !lock.is_digest(tree) {
+        return Err(manifest.invalid(row, tree_at, "`{tree}` is not a tree digest"))
+    }
+    var digest: String? = None
+    if let Some((found, at)) = try manifest.optional(row, "manifest") {
+        if !lock.is_digest(found) {
+            return Err(manifest.invalid(row, at, "`{found}` is not a manifest digest"))
+        }
+        digest = Some(found)
+    }
+    let yanked = (try manifest.flag(row, "yanked")) ?? false
+    let signed = match (
+        try manifest.optional(row, "publisher"),
+        try manifest.optional(row, "signature"),
+    ) {
+        (Some((publisher, at)), Some((signature, _))) => {
+            if manifest.ed25519_bytes(publisher, 32).is_none() {
+                return Err(manifest.invalid(row, at, "`{publisher}` is not a key"))
+            }
+            if manifest.ed25519_bytes(signature, 64).is_none() {
+                return Err(manifest.invalid(row, at, "`signature` is not a signature"))
+            }
+            Some(Signed(publisher, signature))
+        }
+        (None, None) => None
+        _ => {
+            let why = "`publisher` and `signature` are set together"
+            return Err(manifest.invalid(row, section.at, why))
+        }
+    }
+    Ok(Release(version, tree, manifest: digest, yanked, signed))
+}
+
+/// Every release is signed by the owner the registry key lists for its version, over its tree
+/// and package file.
+fn verify(
+    registry: Registry,
+    package: String,
+    key: String,
+    rows: List<Release>,
+) -> Result<(), LoadError>
+    uses fs.read
+{
+    let path = "{registry.label}/index/{package}"
+    let refuse = fn(code: String, why: String) { manifest.refusal(code, path, None, why) }
+    let owners =
+        (try owners_of(registry, package))
+            ?? return Err(
+                refuse(
+                    "owners-missing",
+                    "the registry pins a key and `{package}` has no signed `owners.toml`",
+                ),
+            )
+    if !manifest.verifies(key, owners_message(package, owners.rows), owners.signature) {
+        let why = "`owners.toml` is not signed by the registry key `[registries]` pins"
+        return Err(refuse("owners-signature-invalid", why))
+    }
+    for row in rows {
+        let named = "{package} {manifest.shown(row.version)}"
+        let signed =
+            row.signed
+                ?? return Err(
+                    refuse(
+                        "unsigned-release",
+                        "{named} carries no signature and the registry pins a key",
+                    ),
+                )
+        if owner_of(owners, row.version) != Some(signed.publisher) {
+            let why = "{named} is signed by a key `owners.toml` does not list for it"
+            return Err(refuse("publisher-not-owner", why))
+        }
+        let digest =
+            row.manifest
+                ?? return Err(
+                    refuse(
+                        "manifest-digest-missing",
+                        "{named} lists no digest of its `wzi.toml` and the registry pins a key",
+                    ),
+                )
+        let message = loader.release_message(package, row.version, row.tree, digest)
+        if !manifest.verifies(signed.publisher, message, signed.signature) {
+            let why =
+                "the signature of {named} does not verify for its tree and `wzi.toml`"
+            return Err(refuse("signature-invalid", why))
+        }
+    }
+    Ok(())
+}
+
+/// The publisher answerable for `version`: the latest owner row that begins at or before it.
+fn owner_of(owners: Owners, version: Version) -> String? {
+    var found: String? = None
+    for row in owners.rows {
+        if row.since <= version {
+            found = Some(row.publisher)
+        }
+    }
+    found
+}
+
+/// What the registry key signs for a package's owners: each row's publisher and first version.
+fn owners_message(package: String, rows: List<Owner>) -> Bytes {
+    var message = "wizzy.owners-v1".encode_utf8()
+    var parts = [package]
+    for row in rows {
+        parts.push(row.publisher)
+        parts.push(manifest.shown(row.since))
+    }
+    for part in parts {
+        message.push(0)
+        message.extend(part.encode_utf8())
+    }
+    message
+}
+
+fn owners_of(registry: Registry, package: String) -> Result<Owners?, LoadError>
+    uses fs.read
+{
+    let relative = "index/{package}/owners.toml"
+    let path = "{registry.label}/{relative}"
+    let text = (try record(registry.folder, relative, path)) ?? return Ok(None)
+    let doc = try manifest.document(path, text)
+    let top = try manifest.closed(
+        path,
+        codes,
+        "the top level",
+        start,
+        doc.root,
+        ["signature"],
+    )
+    let (signature, at) = try manifest.required(top, "signature")
+    if manifest.ed25519_bytes(signature, 64).is_none() {
+        return Err(manifest.invalid(top, at, "`signature` is not a signature"))
+    }
+    var rows = List<Owner>()
+    for section in doc.sections {
+        if section.name != "owner" || !section.repeated {
+            let why =
+                "unknown table `{section.name}`: an owner list holds `[[owner]]` rows"
+            return Err(manifest.refusal(codes.unknown, path, Some(section.at), why))
+        }
+        let row = try manifest.closed(
+            path,
+            codes,
+            "[[owner]]",
+            section.at,
+            section.entries,
+            ["publisher", "since"],
+        )
+        let (publisher, at) = try manifest.required(row, "publisher")
+        if manifest.ed25519_bytes(publisher, 32).is_none() {
+            return Err(manifest.invalid(row, at, "`{publisher}` is not a key"))
+        }
+        let (written, since_at) = try manifest.required(row, "since")
+        let since =
+            manifest.parse_version(written)
+                ?? return Err(
+                    manifest.invalid(row, since_at, "`{written}` is not a version"),
+                )
+        if let Some(last) = rows.last() {
+            if last.since >= since {
+                let why = "owner rows are listed in order of `since`, each once"
+                return Err(manifest.invalid(row, section.at, why))
+            }
+        }
+        rows.push(Owner(publisher, since))
+    }
+    Ok(Some(Owners(rows, signature)))
+}
+
+/// The keys a release was verified under, when the consumer pins a registry key.
+pub fn provenance(registry: Registry, row: Release) -> lock.Provenance? {
+    match (registry.key, row.signed) {
+        (Some(key), Some(signed)) =>
+            Some(
+                lock.Provenance(
+                    registry: key,
+                    publisher: signed.publisher,
+                    signature: signed.signature,
+                ),
+            )
+        _ => None
+    }
+}
+
+pub fn has_artifact(registry: Registry, tree: String) -> Bool uses fs.read {
+    match fs.stat(registry.folder, "artifacts/{tree}") {
+        Ok(found) => found.kind == fs.Kind.Dir
+        Err(_) => false
+    }
+}
+
+/// The files of artifact `tree`, hashed again: a registry that serves other bytes is refused.
+pub fn artifact(registry: Registry, tree: String) -> Result<List<TreeFile>, LoadError>
+    uses fs.read
+{
+    let path = "{registry.label}/artifacts/{tree}"
+    let files = try loader.package_tree(registry.folder, "artifacts/{tree}", path)
+    if loader.tree_digest(files) != tree {
+        let why = "the artifact does not hash to {tree}"
+        return Err(manifest.refusal("artifact-mismatch", path, None, why))
+    }
+    Ok(files)
+}
+
+/// Only the package file of artifact `tree`, for reading the requirements of a version the build
+/// will not hold; none when the artifact has none.
+pub fn manifest_of(registry: Registry, tree: String) -> Result<List<TreeFile>, LoadError>
+    uses fs.read
+{
+    let path = "{registry.label}/artifacts/{tree}"
+    let folder = match fs.read_only(registry.folder, "artifacts/{tree}") {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(path, manifest.reason(error)))
+    }
+    match fs.read_bytes(folder, "wzi.toml") {
+        Ok(content) => Ok([loader.tree_file("wzi.toml", content)])
+        Err(fs.Error.NotFound(_)) => Ok([])
+        Err(error) => Err(loader.cannot_read("{path}/wzi.toml", manifest.reason(error)))
+    }
+}
+
+/// A package file read without its tree hashes to the digest the index lists for it.
+pub fn check_manifest(
+    row: Release,
+    files: List<TreeFile>,
+    label: String,
+) -> Result<(), LoadError> {
+    match row.manifest {
+        Some(expected) if expected != loader.manifest_digest(files) =>
+            Err(
+                manifest.refusal(
+                    "manifest-mismatch",
+                    label,
+                    None,
+                    "the `wzi.toml` of {manifest.shown(row.version)} does not hash to {expected}",
+                ),
+            )
+        _ => Ok(())
+    }
+}
+
+/// The names the registry holds that read like `name` or sit one edit from it, sorted.
+pub fn near(registry: Registry, name: String) -> List<String> uses fs.read {
+    let names = match fs.list_dir(registry.folder, "index") {
+        Ok(names) => names
+        Err(_) => []
+    }
+    names.filter(fn(other) { manifest.near_name(name, other) }).sorted()
+}

@@ -442,3 +442,87 @@ pub fn entry_of(entries: List<Entry>, key: String) -> Entry? {
     }
     None
 }
+
+let unread = Pos(line: 0, column: 0)
+
+/// An entry to write; a written document carries no positions.
+pub fn pair(key: String, value: Value) -> Entry {
+    Entry(key, at: unread, value_at: unread, value)
+}
+
+pub fn texts(items: List<String>) -> Value {
+    Items(items.map(fn(item) { Item(at: unread, value: Text(item)) }))
+}
+
+pub fn section(name: String, repeated: Bool, entries: List<Entry>) -> Section {
+    Section(name, repeated, at: unread, entries)
+}
+
+/// The document as the toolchain writes one: its root entries, then each section after a blank
+/// line, one entry a line, strings escaped as `read` reads them back.
+pub fn write(doc: Document) -> String {
+    var out = List<String>()
+    for found in doc.root {
+        out.push(line(found))
+    }
+    for held in doc.sections {
+        if out.len() > 0 {
+            out.push("\n")
+        }
+        let name = key_text(held.name)
+        out.push(if held.repeated { "[[{name}]]\n" } else { "[{name}]\n" })
+        for found in held.entries {
+            out.push(line(found))
+        }
+    }
+    out.join("")
+}
+
+fn line(found: Entry) -> String {
+    "{key_text(found.key)} = {value_text(found.value)}\n"
+}
+
+fn key_text(key: String) -> String {
+    let bytes = key.encode_utf8()
+    for byte in bytes {
+        if !is_bare(byte) {
+            return quoted(key)
+        }
+    }
+    if bytes.len() > 0 { key } else { quoted(key) }
+}
+
+fn value_text(value: Value) -> String {
+    match value {
+        Text(text) => quoted(text)
+        Flag(set) => if set { "true" } else { "false" }
+        Items(items) => "[{items.map(fn(item) { value_text(item.value) }).join(", ")}]"
+        Table(entries) if entries.len() == 0 => "{{}}"
+        Table(entries) => {
+            let shown = entries.map(
+                fn(found) { "{key_text(found.key)} = {value_text(found.value)}" },
+            )
+            "{{ {shown.join(", ")} }}"
+        }
+    }
+}
+
+fn quoted(text: String) -> String {
+    var out = ["\""]
+    for letter in text.chars() {
+        let code = letter.code_point()
+        out.push(
+            match letter {
+                "\"" => "\\\""
+                "\\" => "\\\\"
+                "\n" => "\\n"
+                "\t" => "\\t"
+                "\r" => "\\r"
+                _ if code < 0x20 || (0x7f <= code && code <= 0x9f) => "\\u{code:04x}"
+                _ => letter
+            },
+        )
+    }
+    out.push("\"")
+    out.join("")
+}

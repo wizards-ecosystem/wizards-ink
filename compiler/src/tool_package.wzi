@@ -1,0 +1,783 @@
+// `wzi add` and `wzi update`, and the fetch `wzi check` makes before it loads: a project's
+// requirements resolved against its registries, pinned in `wzi.lock` with the facts of every
+// package, and held to the root's policy before anything is written.
+
+import std.fs
+import std.io
+import driver
+import loader
+import lock
+import manifest
+import manifest.LoadError
+import manifest.PackageFile
+import manifest.Version
+import package_report
+import package_report.Report
+import query_authority
+import query_inputs
+import query_inputs.Input
+import registry
+import resolution
+import resolution.Member
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+import tool_cli
+import tool_files
+import tool_paths
+import toolchain
+import world
+
+/// What a lock run did: it locked, or a `deny` policy stopped it before anything was written.
+enum Outcome {
+    Locked(List<(String, Version)>, Bool, Report)
+    Denied(Report)
+}
+
+/// The project in the working directory and what a run reads it with.
+struct Project {
+    folder: fs.Dir
+    root: loader.Root
+    input: Input
+    names: world.Names
+    tree: toolchain.Tree
+}
+
+pub fn add(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+    let parsed = tool_args.parse(add_spec, words) ?? return
+    let wanted = requested(parsed.values["--version"])
+    let project = opened(caps, named)
+    let from = parsed.values["--registry"]
+    let offline = parsed.flags.contains("--offline")
+    report(added(caps, project, parsed.positionals[0], wanted, from, offline))
+}
+
+pub fn update(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+    let parsed = tool_args.parse(update_spec, words) ?? return
+    let key = parsed.positionals.get(0)
+    if parsed.values["--version"].is_some() && key.is_none() {
+        io.eprint(
+            "error: the following required arguments were not provided:\n  [NAME]\n\nUsage: wzi update --version <VERSION> [NAME]\n\nFor more information, try '--help'.\n",
+        )
+        exit(2)
+    }
+    let wanted = requested(parsed.values["--version"])
+    let project = opened(caps, named)
+    let offline = parsed.flags.contains("--offline")
+    match key {
+        Some(name) => report(raised(caps, project, name, wanted, offline))
+        None => match root_text(project) {
+            Ok((text, file)) =>
+                report(lock_project(caps, project, file, text, None, offline))
+            Err(error) => refuse(error)
+        }
+    }
+}
+
+/// `--version` read as a version, or the refusal stage 0 gives for one that is not.
+fn requested(written: String?) -> Version? uses io, proc {
+    let text = written ?? return None
+    match manifest.parse_version(text) {
+        Some(version) => Some(version)
+        None => {
+            let why = "`{text}` is not a version: write `major.minor.patch`"
+            tool_cli.fail(false, "invalid-version", why)
+            exit(1)
+        }
+    }
+}
+
+fn opened(caps: Caps, named: String?) -> Project uses env, fs.read, io, proc {
+    match open_project(caps, named) {
+        Ok(project) => project
+        Err(error) => {
+            refuse(error)
+            exit(1)
+        }
+    }
+}
+
+fn report(outcome: Result<Outcome, LoadError>) uses io, proc {
+    match outcome {
+        Ok(Outcome.Locked(members, changed, shown)) => {
+            io.write(package_report.render(shown))
+            let noun = if members.len() == 1 { "package" } else { "packages" }
+            let said = if changed { "locked" } else { "already locked:" }
+            io.write("{said} {members.len()} {noun}\n")
+            for (name, version) in members {
+                io.write("  {name} {manifest.shown(version)}\n")
+            }
+            io.flush()
+        }
+        Ok(Outcome.Denied(shown)) => {
+            io.write(package_report.render(shown))
+            io.flush()
+            let commands = package_report.commands(shown).join("\n  ")
+            let message =
+                "policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:\n  {commands}"
+            tool_cli.fail(false, "policy-denied", message)
+            exit(1)
+        }
+        Err(error) => refuse(error)
+    }
+}
+
+fn refuse(error: LoadError) uses io, proc {
+    tool_cli.fail(false, error.code, error.message)
+    exit(1)
+}
+
+fn open_project(caps: Caps, named: String?) -> Result<Project, LoadError> uses env, fs.read {
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) =>
+            return Err(LoadError(code: "invalid-toolchain", path: "", message: why))
+    }
+    let names = match fs.read_only(caps, tree.standard) {
+        Ok(sources) => match driver.language_of(sources) {
+            Ok(Ok(language)) => language.names
+            Ok(Err(why)) =>
+                return Err(LoadError(code: "invalid-language", path: "", message: why))
+            Err(error) =>
+                return Err(loader.cannot_read(tree.standard, manifest.reason(error)))
+        }
+        Err(error) =>
+            return Err(loader.cannot_read(tree.standard, manifest.reason(error)))
+    }
+    let folder = match fs.read_only(caps, ".") {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(".", manifest.reason(error)))
+    }
+    let root = loader.reach(
+        folder,
+        ".",
+        tree.running,
+        fn(path) { fs.read_only(caps, path) },
+    )
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    Ok(Project(folder, root, input, names, tree))
+}
+
+fn root_text(project: Project) -> Result<(String, PackageFile), LoadError> uses fs.read {
+    let text = match fs.read_bytes(project.folder, "wzi.toml") {
+        Ok(bytes) => match bytes.decode_utf8() {
+            Ok(text) => text
+            Err(_) => return Err(loader.cannot_read("./wzi.toml", manifest.not_utf8))
+        }
+        Err(fs.Error.NotFound(_)) => {
+            let why = "there is no `wzi.toml` here: `wzi new` writes one"
+            return Err(manifest.refusal("no-package-file", "wzi.toml", None, why))
+        }
+        Err(error) => return Err(loader.cannot_read("./wzi.toml", manifest.reason(error)))
+    }
+    let file = try manifest.read("wzi.toml", text, true, project.input.toolchain)
+    Ok((text, file))
+}
+
+/// The lock in the project and its text, or None where it has none.
+fn held_lock(project: Project) -> Result<(lock.Lock, String)?, LoadError> uses fs.read {
+    let text = match fs.read_bytes(project.folder, "wzi.lock") {
+        Ok(bytes) => match bytes.decode_utf8() {
+            Ok(text) => text
+            Err(_) => return Err(loader.cannot_read("./wzi.lock", manifest.not_utf8))
+        }
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(loader.cannot_read("./wzi.lock", manifest.reason(error)))
+    }
+    Ok(Some((try lock.read("wzi.lock", text), text)))
+}
+
+/// `wzi add`: require `key` at `wanted`, or at the latest its registry has, then lock.
+fn added(
+    caps: Caps,
+    project: Project,
+    key: String,
+    wanted: Version?,
+    from: String?,
+    offline: Bool,
+) -> Result<Outcome, LoadError>
+    uses env, fs.read, io, process
+{
+    let (text, file) = try root_text(project)
+    if let Some(why) = manifest.name_problem(key, project.input.toolchain.levels) {
+        let message = "`{key}` is not a package name: {why}"
+        return Err(manifest.refusal("invalid-package-field", "wzi.toml", None, message))
+    }
+    let existing = file
+        .dependencies
+        .filter(fn(dependency) { dependency.key == key })
+        .get(0)
+    var held_registry: String? = None
+    var major: Int? = None
+    var targets = List<String>()
+    if let Some(dependency) = existing {
+        match dependency.requirement {
+            manifest.Requirement.Path(path) => {
+                let why =
+                    "`{key}` is already a path dependency (`{{ path = \"{path}\" }}`): adding it as a registry dependency (`{{ version = ... }}`) would replace it, so remove the path form first"
+                return Err(
+                    manifest.refusal(
+                        "dependency-form-conflict",
+                        "wzi.toml",
+                        Some(dependency.at),
+                        why,
+                    ),
+                )
+            }
+            manifest.Requirement.Registry(version, name, listed) => {
+                held_registry = Some(name)
+                major = Some(version.major)
+                targets = listed
+            }
+        }
+    }
+    let name = from ?? (held_registry ?? "main")
+    let defined = file.registries[name].is_some()
+    var opened: registry.Registry? = None
+    if defined && !offline && (wanted.is_none() || existing.is_none()) {
+        let open = fn(path: String) { fs.read_only(caps, path) }
+        opened = Some(try resolution.open_registry(project.root, file, name, open))
+    }
+    let version = match (wanted, opened) {
+        (Some(version), _) => version
+        (None, Some(found)) => try latest(found, name, key, major)
+        (None, None) if defined => return Err(resolution.unread_registry(name))
+        (None, None) => return Err(resolution.unknown_registry(name))
+    }
+    let edited = try with_dependency(text, key, version, name, targets)
+    let edited_file = try manifest.read("wzi.toml", edited, true, project.input.toolchain)
+    let warnings = match opened {
+        Some(found) if existing.is_none() =>
+            registry
+                .near(found, key)
+                .map(
+                    fn(other) {
+                        "`{key}` reads like or is one edit from `{other}`, which registry `{name}` also holds"
+                    },
+                )
+        _ => []
+    }
+    let outcome = try lock_project(
+        caps,
+        project,
+        edited_file,
+        text,
+        Some(edited),
+        offline,
+    )
+    Ok(
+        match outcome {
+            Outcome.Locked(members, changed, report) => {
+                for warning in warnings {
+                    io.eprint("warning[near-name]: {warning}\n")
+                }
+                Outcome.Locked(members, changed, report)
+            }
+            Outcome.Denied(report) => Outcome.Denied(Report(..report, warnings))
+        },
+    )
+}
+
+/// `wzi update NAME`: raise the root's minimum for `key`, then lock.
+fn raised(
+    caps: Caps,
+    project: Project,
+    key: String,
+    wanted: Version?,
+    offline: Bool,
+) -> Result<Outcome, LoadError>
+    uses env, fs.read, io, process
+{
+    let (_, file) = try root_text(project)
+    let dependency =
+        file.dependencies.filter(fn(held) { held.key == key }).get(0)
+            ?? return Err(
+                manifest.refusal(
+                    "unknown-dependency",
+                    "wzi.toml",
+                    None,
+                    "`{key}` is not in `[dependencies]`: `wzi add {key}` requires it",
+                ),
+            )
+    match dependency.requirement {
+        manifest.Requirement.Path(_) => {
+            let why = "`{key}` is a path dependency: it has no version to raise"
+            Err(
+                manifest.refusal(
+                    "unknown-dependency",
+                    "wzi.toml",
+                    Some(dependency.at),
+                    why,
+                ),
+            )
+        }
+        manifest.Requirement.Registry(_, name, _) =>
+            added(caps, project, key, wanted, Some(name), offline)
+    }
+}
+
+fn latest(
+    found: registry.Registry,
+    name: String,
+    key: String,
+    major: Int?,
+) -> Result<Version, LoadError>
+    uses fs.read
+{
+    var chosen: Version? = None
+    for row in try registry.releases(found, key) {
+        if !row.yanked && (major.is_none() || major == Some(row.version.major)) {
+            chosen = Some(row.version)
+        }
+    }
+    match chosen {
+        Some(version) => Ok(version)
+        None => {
+            let why = "registry `{name}` has no unyanked version of `{key}`"
+            Err(manifest.refusal("unknown-version", "wzi.toml", None, why))
+        }
+    }
+}
+
+/// The package file `text` with `[dependencies]` naming `key` at `version` from `from`, every
+/// other line as it was.
+fn with_dependency(
+    text: String,
+    key: String,
+    version: Version,
+    from: String,
+    targets: List<String>,
+) -> Result<String, LoadError> {
+    let doc = try manifest.document("wzi.toml", text)
+    var parts = ["version = \"{manifest.shown(version)}\""]
+    if from != "main" {
+        parts.push("registry = \"{from}\"")
+    }
+    if targets.len() > 0 {
+        parts.push("targets = [{targets.map(fn(target) { "\"{target}\"" }).join(", ")}]")
+    }
+    let crlf = text.contains("\r\n")
+    let ended =
+        fn(line: String) {
+            if crlf { "{line}\r" } else { line }
+        }
+    let line = ended("{key} = {{ {parts.join(", ")} }}")
+    var lines = text.split("\n")
+    match doc.sections.filter(fn(section) { section.name == "dependencies" }).get(0) {
+        Some(section) => {
+            match section.entries.filter(fn(entry) { entry.key == key }).get(0) {
+                Some(entry) => {
+                    lines[entry.at.line - 1] = line
+                }
+                None => {
+                    let after = match section.entries.last() {
+                        Some(entry) => entry.at.line
+                        None => section.at.line
+                    }
+                    var placed = lines[0..after]
+                    placed.push(line)
+                    placed.extend(lines[after..lines.len()])
+                    lines = placed
+                }
+            }
+        }
+        None => {
+            while lines.len() > 0 && (lines.last() ?? "").trim() == "" {
+                let _ = lines.pop()
+            }
+            lines.extend([ended(""), ended("[dependencies]"), line, ""])
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Resolves and locks `file`; `edited` is its new text, written with the lock over `original`.
+fn lock_project(
+    caps: Caps,
+    project: Project,
+    file: PackageFile,
+    original: String,
+    edited: String?,
+    offline: Bool,
+) -> Result<Outcome, LoadError>
+    uses env, fs.read, process
+{
+    let previous = try held_lock(project)
+    let before = previous.map(fn((found, _)) { found })
+    var r = resolution.resolver(
+        project.folder,
+        project.root,
+        file,
+        before,
+        offline,
+        project.input.toolchain,
+        fn(path) { fs.read_only(caps, path) },
+    )
+    let members = try resolution.resolve(&r)
+    var rows = List<lock.Row>()
+    for member in members {
+        if member.fetched {
+            try place(caps, project.tree, ".", member.tree, member.files)
+        }
+        rows.push(try row_of(project, members, member))
+    }
+    let trust = match before {
+        Some(found) =>
+            found
+                .trust
+                .filter(fn(row) { file.steps.any(fn(step) { step.name == row.step }) })
+        None => []
+    }
+    let libraries = match before {
+        Some(found) =>
+            found
+                .libraries
+                .filter(fn(row) { trust.any(fn(step) { step.step == row.step }) })
+        None => []
+    }
+    var acknowledgments = before.map(fn(found) { found.acknowledgments }) ?? []
+    let release = project.input.toolchain.named
+    var candidate = lock.ordered(
+        lock.Lock(
+            toolchain: release,
+            root: file.name,
+            packages: rows,
+            acknowledgments,
+            trust,
+            libraries,
+        ),
+    )
+    candidate = try assessed(caps, project, candidate, edited)
+    let empty = lock.Lock(
+        toolchain: release,
+        root: file.name,
+        packages: [],
+        acknowledgments: [],
+        trust: [],
+        libraries: [],
+    )
+    let report = package_report.diff(
+        before ?? empty,
+        candidate,
+        resolution.direct(members, file),
+        file.policy,
+    )
+    if package_report.denied(report).len() > 0 {
+        return Ok(Outcome.Denied(report))
+    }
+    candidate.acknowledgments = package_report.standing(candidate)
+    let emitted = lock.write(candidate)
+    let relock = previous.map(fn((_, text)) { text }) != Some(emitted)
+    var edits = List<tool_files.InstallFile>()
+    if let Some(text) = edited {
+        edits.push(
+            tool_files.InstallFile(path: "./wzi.toml", original: Some(original.encode_utf8()), source: text),
+        )
+    }
+    if relock {
+        let held = previous.map(fn((_, text)) { text.encode_utf8() })
+        edits.push(tool_files.InstallFile(path: "./wzi.lock", original: held, source: emitted))
+    }
+    if let Err(why) = tool_files.install(caps, project.tree, edits) {
+        return Err(manifest.refusal("cannot-write", "wzi.lock", None, why))
+    }
+    let locked = members.map(fn(member) { (member.identity.name, member.version) })
+    Ok(Outcome.Locked(locked, relock || edited.is_some(), report))
+}
+
+/// The lock row of `member`, with the facts its tree and package file determine; the authority
+/// facts are filled once the whole candidate is checked.
+fn row_of(
+    project: Project,
+    members: List<Member>,
+    member: Member,
+) -> Result<lock.Row, LoadError> {
+    let label = member.path ?? resolution.cache_path(member.tree)
+    let outlines = (try loader.sources(member.files, label)).map(
+        fn((_, text)) {
+            loader.outlined_at(text, project.names, Some(member.file.level))
+        },
+    )
+    let (native, components) = loader.foreign_facts(outlines, member.files)
+    let source = match member.path {
+        Some(path) => lock.Source.Path(path)
+        None => lock.Source.Registry(member.identity.registry)
+    }
+    Ok(
+        lock.Row(
+            name: member.identity.name,
+            version: member.version,
+            source,
+            tree: member.tree,
+            dependencies: resolution.imports(members, member.file),
+            declared: [],
+            inferred: [],
+            native,
+            plugins: member.file.plugin.map(fn(plugin) { plugin.facts }) ?? [],
+            components,
+            provenance: member.provenance,
+            yanked: member.yanked,
+        ),
+    )
+}
+
+/// `candidate` with the effects each package's public functions declare and exercise, read from
+/// the project checked with the candidate lock and package file in place of the saved ones.
+fn assessed(
+    caps: Caps,
+    project: Project,
+    candidate: lock.Lock,
+    edited: String?,
+) -> Result<lock.Lock, LoadError>
+    uses env, fs.read
+{
+    if candidate.packages.len() == 0 {
+        return Ok(candidate)
+    }
+    let here = tool_paths.absolute(".")
+    var buffers = ["{here}/wzi.lock": lock.write(candidate)]
+    if let Some(text) = edited {
+        buffers["{here}/wzi.toml"] = text
+    }
+    let target = query_inputs.Target.Project(".")
+    let snapshot = match query_inputs.open_checked(
+        caps,
+        project.input,
+        target,
+        buffers,
+        true,
+    ) {
+        Ok(snapshot) => snapshot
+        Err(query_inputs.OpenError.Load(error)) => return Err(error)
+        Err(query_inputs.OpenError.Refused(code, why)) =>
+            return Err(LoadError(code, path: ".", message: why))
+        Err(query_inputs.OpenError.Pending(what)) =>
+            return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
+    }
+    let active = snapshot.package.map(fn(found) { found.members }) ?? []
+    var counts = Map<String, Int>()
+    for member in active {
+        counts[member.name] = (counts[member.name] ?? 0) + 1
+    }
+    var declared = Map<String, Set<String>>()
+    var inferred = Map<String, Set<String>>()
+    let found = snapshot.analysis.program.world
+    for index in 0..found.fns.len() {
+        let def = found.fns[index]
+        let derived = match def.conformance {
+            Some(id) => found.conformances[id].derived
+            None => false
+        }
+        if def.module < found.hosts || !def.public || derived {
+            continue
+        }
+        let label = match snapshot.modules.get(def.module - found.hosts) {
+            Some(module) => module.key.package
+            None => ""
+        }
+        if label == "" {
+            continue
+        }
+        let facts = query_authority.function_facts(snapshot, index)
+        if facts.unknown {
+            let module = found.modules[def.module].name
+            let why =
+                "the authority of `{module}.{def.name}` cannot be read: it reaches code that does not resolve"
+            return Err(manifest.refusal("unassessable-authority", ".", None, why))
+        }
+        var held = declared[label] ?? Set<String>()
+        for named in facts.declared ?? [] {
+            held.add(named)
+        }
+        declared[label] = held
+        var exercised = inferred[label] ?? Set<String>()
+        for named in facts.inferred {
+            exercised.add(named)
+        }
+        inferred[label] = exercised
+    }
+    var assessed = candidate
+    for at in 0..assessed.packages.len() {
+        let row = assessed.packages[at]
+        let label = if counts[row.name] == Some(1) {
+            row.name
+        } else {
+            "{row.name}@{row.version.major}"
+        }
+        assessed.packages[at].declared = (declared[label] ?? Set<String>())
+            .to_list()
+            .sorted()
+        assessed.packages[at].inferred = (inferred[label] ?? Set<String>())
+            .to_list()
+            .sorted()
+    }
+    Ok(assessed)
+}
+
+fn place(caps: Caps, tree: toolchain.Tree, root: String, digest: String, files: List<loader.TreeFile>) -> Result<(), LoadError> uses env, process {
+    match tool_files.cache(caps, tree, root, digest, files) {
+        Ok(()) => Ok(())
+        Err(why) => Err(manifest.refusal("cannot-write", resolution.cache_path(digest), None, why))
+    }
+}
+
+pub fn checked(caps: Caps, tree: toolchain.Tree, file: String?, offline: Bool, every: Bool) -> Result<query_inputs.Snapshot, query_inputs.OpenError> uses env, fs.read, process {
+    let target = query_inputs.target_of(caps, file)
+    if !offline {
+        let root = match target {
+            query_inputs.Target.File(path) => query_inputs.package_root(path)
+            query_inputs.Target.Project(root) | query_inputs.Target.Virtual(root) => root
+        }
+        if let Err(error) = prepare(caps, tree, root) {
+            return Err(query_inputs.OpenError.Load(error))
+        }
+    }
+    let input = Input(standard: tree.standard, skill: tree.skill, root: None, toolchain: tree.running)
+    query_inputs.open_checked(caps, input, target, Map<String, String>(), every)
+}
+
+/// Puts every registry package the project's lock pins in `.wzi/cache`, from the registries its
+/// package file names; nothing is fetched that the lock does not pin.
+fn prepare(caps: Caps, tree: toolchain.Tree, named: String) -> Result<(), LoadError> uses env, fs.read, process {
+    let root = if named == "" { "." } else { named }
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) => return Ok(())
+        Err(error) => return Err(loader.cannot_read(root, manifest.reason(error)))
+    }
+    let text = match fs.read_bytes(folder, "wzi.toml") {
+        Ok(bytes) => match bytes.decode_utf8() {
+            Ok(text) => text
+            Err(_) =>
+                return Err(
+                    loader.cannot_read(
+                        tool_paths.under(root, "wzi.toml"),
+                        manifest.not_utf8,
+                    ),
+                )
+        }
+        Err(fs.Error.NotFound(_)) => return Ok(())
+        Err(error) =>
+            return Err(
+                loader.cannot_read(
+                    tool_paths.under(root, "wzi.toml"),
+                    manifest.reason(error),
+                ),
+            )
+    }
+    let file = try manifest.read("wzi.toml", text, true, tree.running)
+    let locked = match fs.read_bytes(folder, "wzi.lock") {
+        Ok(bytes) => match bytes.decode_utf8() {
+            Ok(text) => try lock.read("wzi.lock", text)
+            Err(_) =>
+                return Err(
+                    loader.cannot_read(
+                        tool_paths.under(root, "wzi.lock"),
+                        manifest.not_utf8,
+                    ),
+                )
+        }
+        Err(fs.Error.NotFound(_)) => return Ok(())
+        Err(error) =>
+            return Err(
+                loader.cannot_read(
+                    tool_paths.under(root, "wzi.lock"),
+                    manifest.reason(error),
+                ),
+            )
+    }
+    let open = fn(path: String) { fs.read_only(caps, path) }
+    let reached = loader.reach(folder, root, tree.running, open)
+    var opened = Map<String, Result<registry.Registry, String>>()
+    for row in locked.packages {
+        let name = match row.source {
+            lock.Source.Registry(name) => name
+            lock.Source.Path(_) => continue
+        }
+        if file.registries[name].is_none() {
+            return Err(resolution.unknown_registry(name))
+        }
+        let from = match opened[name] {
+            Some(held) => held
+            None => {
+                let found = match resolution.open_registry(reached, file, name, open) {
+                    Ok(found) => Ok(found)
+                    Err(error) if error.code == "cannot-read" => Err(error.message)
+                    Err(error) => return Err(error)
+                }
+                opened[name] = found
+                found
+            }
+        }
+        if let Ok(found) = from {
+            for listed in try registry.releases(found, row.name) {
+                if listed.version == row.version && listed.tree != row.tree {
+                    let why =
+                        "{row.name} {manifest.shown(row.version)} is pinned to {row.tree} but registry `{name}` indexes it as {listed.tree}: run `wzi update` after checking the registry"
+                    return Err(
+                        manifest.refusal("artifact-mismatch", "wzi.lock", None, why),
+                    )
+                }
+            }
+        }
+        let path = resolution.cache_path(row.tree)
+        if let Ok(present) = fs.stat(folder, path) {
+            if present.kind == fs.Kind.Dir {
+                continue
+            }
+        }
+        let missing =
+            fn(why: String) {
+                manifest.refusal(
+                    "not-cached",
+                    path,
+                    None,
+                    "{row.name} {manifest.shown(row.version)} is not cached and registry `{name}` cannot supply it ({why})",
+                )
+            }
+        let found = match from {
+            Ok(found) => found
+            Err(why) => return Err(missing(why))
+        }
+        if !registry.has_artifact(found, row.tree) {
+            return Err(missing("the registry does not hold it"))
+        }
+        let files = try registry.artifact(found, row.tree)
+        try place(caps, tree, root, row.tree, files)
+    }
+    Ok(())
+}
+
+let add_spec =
+    Spec(
+        command: "add",
+        help: "Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock`\n\nUsage: wzi add [OPTIONS] <NAME>\n\nArguments:\n  <NAME>  The package, which is also the name its modules are imported under\n\nOptions:\n      --version <VERSION>    The minimum version [default: the latest the registry has]\n      --registry <REGISTRY>  The registry in `[registries]` that publishes it [default: main]\n      --non-interactive      Never ask: a change the policy denies exits 1 and lists the commands that accept it\n      --offline              Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                 Print help\n",
+        brief: None,
+        flags: ["--non-interactive", "--offline"],
+        options: [
+            Choice(name: "--version", shown: "--version <VERSION>", values: []),
+            Choice(name: "--registry", shown: "--registry <REGISTRY>", values: []),
+        ],
+        required: ["<NAME>"],
+        optional: Some(0),
+        usage: "[OPTIONS] <NAME>",
+        conflicts: [],
+    )
+
+let update_spec =
+    Spec(
+        command: "update",
+        help: "Resolve `wzi.toml` again and rewrite `wzi.lock`; a name raises that dependency's minimum\n\nUsage: wzi update [OPTIONS] [NAME]\n\nArguments:\n  [NAME]  A dependency of the root package to raise\n\nOptions:\n      --version <VERSION>  The minimum to raise it to [default: the latest the registry has]\n      --non-interactive    Never ask: a change the policy denies exits 1 and lists the commands that accept it\n      --offline            Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help               Print help\n",
+        brief: None,
+        flags: ["--non-interactive", "--offline"],
+        options: [Choice(name: "--version", shown: "--version <VERSION>", values: [])],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [NAME]",
+        conflicts: [],
+    )

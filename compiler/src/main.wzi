@@ -8,6 +8,7 @@ import tool_format
 import tool_interface
 import tool_launch
 import tool_levels
+import tool_package
 import tool_skill
 import toolchain
 
@@ -53,6 +54,8 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random {
         "internal" => internal.run(caps, named, words)
         "check" => tool_check.run(caps, named, words)
         "run" | "test" | "build" => tool_launch.run(caps, named, command, words)
+        "add" => tool_package.add(caps, named, words)
+        "update" => tool_package.update(caps, named, words)
         "fmt" => tool_format.run(caps, named, words)
         "skill" => tool_skill.run(caps, named, words)
         "levels" => tool_levels.run(caps, named, words)

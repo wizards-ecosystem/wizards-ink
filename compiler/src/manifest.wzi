@@ -1,6 +1,7 @@
 // A package file read against its closed schema, refused with stage 0's codes and messages: every
 // table and key is one the schema names, and every value is checked where it is written.
 
+import std.crypto
 import std.fs
 import std.unicode
 import token
@@ -78,16 +79,43 @@ pub struct PackageFile {
     level: String
     pinned: Version?
     dependencies: List<Dependency>
-    registry_keys: Map<String, String>
+    registries: Map<String, Registry>
     policy: Policy
     plugin: Plugin?
     steps: List<Step>
 }
 
+/// A `[registries]` entry: the directory it is read from, relative to the project, and the key
+/// every release it serves must be signed under, when one is pinned.
+pub struct Registry {
+    path: String
+    key: String?
+}
+
+pub enum Disposition {
+    Allow
+    Warn
+    Deny
+}
+
+/// What `[policy]` makes of a change to each fact an acknowledgment covers, in `facts` order, and
+/// the constraints a locked graph must satisfy.
 pub struct Policy {
+    dispositions: List<Disposition>
     max_evidence: Int
     signed: Bool
     from_source: Bool
+}
+
+/// The facts a policy key and an acknowledgment cover, in the order stage 0 sorts them.
+pub let facts = ["declared", "inferred", "native", "provenance", "artifacts"]
+
+/// The key `[registries]` pins for `name`, when it names that registry and pins one.
+pub fn pinned_key(package: PackageFile, name: String) -> String? {
+    match package.registries[name] {
+        Some(found) => found.key
+        None => None
+    }
 }
 
 /// The toolchain running this compiler, as the toolchain that launched it says: its release as
@@ -239,18 +267,13 @@ pub fn read(
             try read_dependencies(path, name, root, section, toolchain.levels)
         None => []
     }
-    let registry_keys = match tables["registries"] {
+    let registries = match tables["registries"] {
         Some(section) => try read_registries(path, section)
-        None => Map<String, String>()
+        None => Map<String, Registry>()
     }
     let policy = match tables["policy"] {
         Some(section) => try read_policy(path, section)
-        None =>
-            Policy(
-                max_evidence: evidence_classes.len() - 1,
-                signed: false,
-                from_source: false,
-            )
+        None => default_policy
     }
     if let Some(section) = tables["audit"] {
         try read_audit(path, section)
@@ -272,7 +295,7 @@ pub fn read(
             level,
             pinned,
             dependencies,
-            registry_keys,
+            registries,
             policy,
             plugin,
             steps: built,
@@ -386,6 +409,10 @@ fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
             _ => Err(wrong(fields, found, "a string"))
         }
     }
+}
+
+pub fn optional(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
+    string(fields, key)
 }
 
 pub fn required(fields: Fields, key: String) -> Result<(String, Pos), LoadError> {
@@ -572,6 +599,34 @@ pub fn reading(name: String) -> String {
     out.join("")
 }
 
+/// Whether two different names read alike or, both at least four bytes, sit one edit apart: an
+/// insertion, a deletion, a substitution or a swap of neighbours.
+pub fn near_name(left: String, right: String) -> Bool {
+    if left == right {
+        return false
+    }
+    if reading(left) == reading(right) {
+        return true
+    }
+    let (a, b) = (left.chars(), right.chars())
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) }
+    if min(left.byte_count(), right.byte_count()) < 4 || long.len() - short.len() > 1 {
+        return false
+    }
+    var at = 0
+    while at < short.len() && short[at] == long[at] {
+        at += 1
+    }
+    if short.len() < long.len() {
+        return short[at..short.len()] == long[at + 1..long.len()]
+    }
+    short[at + 1..short.len()] == long[at + 1..long.len()]
+        || (
+            at + 1 < short.len() && short[at] == long[at + 1] && short[at + 1] == long[at]
+                && short[at + 2..short.len()] == long[at + 2..long.len()]
+        )
+}
+
 fn read_dependencies(
     path: String,
     package: String,
@@ -690,8 +745,8 @@ fn read_requirement(
 fn read_registries(
     path: String,
     section: Section,
-) -> Result<Map<String, String>, LoadError> {
-    var keys = Map<String, String>()
+) -> Result<Map<String, Registry>, LoadError> {
+    var registries = Map<String, Registry>()
     let table = try closed(
         path,
         package_codes,
@@ -718,16 +773,18 @@ fn read_registries(
         if location == "" {
             return Err(invalid(fields, at, "`path` is empty"))
         }
+        var pinned: String? = None
         if let Some((key, at)) = try string(fields, "key") {
             if ed25519_bytes(key, 32).is_none() {
                 let why =
                     "`{key}` is not a key: write `ed25519:` and the base64 of 32 bytes"
                 return Err(invalid(fields, at, why))
             }
-            keys[entry.key] = key
+            pinned = Some(key)
         }
+        registries[entry.key] = Registry(path: location, key: pinned)
     }
-    Ok(keys)
+    Ok(registries)
 }
 
 /// Decode a pinned key or signature. The final symbol's unused bits and the
@@ -762,6 +819,15 @@ pub fn ed25519_bytes(text: String, count: Int) -> Bytes? {
     if held == 0 { Some(out) } else { None }
 }
 
+/// Whether `signature` is the Ed25519 signature of `message` under `key`, both written as a
+/// pinned key is.
+pub fn verifies(key: String, message: Bytes, signature: String) -> Bool {
+    match (ed25519_bytes(key, 32), ed25519_bytes(signature, 64)) {
+        (Some(public), Some(signed)) => crypto.ed25519_verify(public, message, signed)
+        _ => false
+    }
+}
+
 fn sextet(byte: Uint8) -> Int? {
     match byte {
         0x41..=0x5a => Some(Int(byte) - 0x41)
@@ -773,10 +839,17 @@ fn sextet(byte: Uint8) -> Int? {
     }
 }
 
+let default_policy =
+    Policy(
+        dispositions: [Warn, Warn, Warn, Warn, Allow],
+        max_evidence: 3,
+        signed: false,
+        from_source: false,
+    )
+
 /// The constraints a locked graph must satisfy before any package becomes visible.
 fn read_policy(path: String, section: Section) -> Result<Policy, LoadError> {
-    let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"]
-    var allowed = dispositions
+    var allowed = facts
     allowed.extend(["require_provenance", "max_evidence", "build_from_source"])
     let fields = try closed(
         path,
@@ -799,23 +872,29 @@ fn read_policy(path: String, section: Section) -> Result<Policy, LoadError> {
             )
         }
     }
-    var bound = evidence_classes.len() - 1
+    var bound = default_policy.max_evidence
     if let Some((found, at)) = try string(fields, "max_evidence") {
         let why =
             "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
         bound = evidence_classes.index_of(found) ?? return Err(invalid(fields, at, why))
     }
     let from_source = (try flag(fields, "build_from_source")) ?? false
-    for key in dispositions {
-        if let Some((found, at)) = try string(fields, key) {
-            if !["allow", "warn", "deny"].contains(found) {
-                let why =
-                    "`{found}` is not a disposition: write `allow`, `warn` or `deny`"
-                return Err(invalid(fields, at, why))
+    var dispositions = default_policy.dispositions
+    for rank in 0..facts.len() {
+        if let Some((found, at)) = try string(fields, facts[rank]) {
+            dispositions[rank] = match found {
+                "allow" => Allow
+                "warn" => Warn
+                "deny" => Deny
+                _ => {
+                    let why =
+                        "`{found}` is not a disposition: write `allow`, `warn` or `deny`"
+                    return Err(invalid(fields, at, why))
+                }
             }
         }
     }
-    Ok(Policy(max_evidence: bound, signed, from_source))
+    Ok(Policy(dispositions, max_evidence: bound, signed, from_source))
 }
 
 fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
