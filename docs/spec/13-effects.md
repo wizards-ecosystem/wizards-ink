@@ -321,11 +321,13 @@ pub fn present() -> Bool uses ambient, fs.read {
 ```
 
 `ambient` is registered as an effect that no primitive carries, so only a `pub` clause
-introduces it. It is nominal: a caller of such an item gains `ambient`, so a root `main`
-that calls one needs `--allow ambient` in restricted mode, open mode grants it, and
-`--deny-all` refuses it. `wzi capabilities` marks the row as a red flag. The root package
-and private functions are exempt, and a `pub` function that reaches ambient authority
-through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)).
+introduces it. It marks the package boundary in source and in `wzi capabilities`, but
+adds no grant at launch. The launch reads the reachable host operations from the
+verified program. A restricted launch grants the effects those operations reach;
+`--deny-all` refuses any reached host operation. The root package and private functions
+are exempt from the boundary rule, and a `pub` function that reaches ambient authority
+through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md),
+[ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
 ## Network access
 

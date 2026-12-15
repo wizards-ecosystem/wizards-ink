@@ -1145,12 +1145,9 @@ Bootstrap also links and runs a relocated Wasm formatter with a capturing Wizzy
 callback. It checks the output against the VM and replaces the artifact to
 verify that the next run fails before `main`.
 
-For a clean hosted comparison, add the `bootstrap` label to a pull request. The
-[workflow](../../.github/workflows/bootstrap.yml) tests that merge revision once. It
-runs `bootstrap` and `generations`, compares A and B in ABBA order on one logical CPU,
-and keeps the output directory in a tar archive for seven days. A failed run can leave a partial archive.
-Check both steps and the manifest before using the results. The hosted run does not
-establish the reference machine's performance or hold the gate.
+Run `bootstrap` and then `generations` on the same checkout and retained output
+directory. Check both results and the manifest before using them as evidence. The
+bootstrap alone does not establish the reference machine's performance or hold the gate.
 
 The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and runtime,
 copies the compiler, standard sources, and diagnostic explanation catalogue into
@@ -1283,9 +1280,8 @@ and invokes `verify.py bootstrap --against` using the installed Rust tools. The 
 runtime maps registry and versioned vendor source directories to the same virtual path;
 a reference made before that normalization needs to be rebuilt before comparison. A successful
 comparison prints `offline bootstrap replay` and the output directory. Cargo offline mode
-alone leaves build scripts able to use the network. The opt-in pull request workflow
-runs replay in a new network namespace on another hosted runner. It retains the
-archives and both manifests for seven days. This exercises the first hop. Holding
+alone leaves build scripts able to use the network. Run replay in a new network
+namespace when checking network independence. This exercises the first hop. Holding
 G-113 and G-114 also requires the reference host, permanent retention and the other
 checks in ADR-0225.
 
@@ -1298,18 +1294,6 @@ will own it. The seed often writes a temporary and transfers it. Each temporary 
 a last-use release and an edge that executes that release. An exhaustive match in
 either compiler now needs a terminal instruction only if a final test can branch
 to it. A path that reaches that instruction raises a runtime failure at the site.
-
-To time both executables on the same inputs, choose
-an available logical CPU and use the build's release and language levels.
-
-```sh
-python3 scripts/measure_bootstrap.py --out ../wizzy-bootstrap --release 0.3.0 --levels 2026 --cpu 2
-```
-
-The script checks the manifest before timing. It runs A, B, B, A for each workload,
-includes process startup, and reports
-timings and peak memory in JSON. It checks output digests outside the timed interval.
-The compiler image must also match the retained `B.wzm`.
 
 ### The compiler in Wizzy
 

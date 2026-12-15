@@ -13,7 +13,7 @@ The C sources are the vendored zstd and SQLite amalgamations under `crates/wizc/
 
 ```text
 wzi audit --trust
-wzi run --allow io --allow env --allow fs --allow ambient --allow native:sqlite_sys.sqlite_binding.sqlite --allow native:zstd_sys.zstd_binding.zstd -- notes.db out 'put:hello' 'get:<key>'
+wzi run --allow io --allow env --allow fs --allow native:sqlite_sys.sqlite_binding.sqlite --allow native:zstd_sys.zstd_binding.zstd -- notes.db out 'put:hello' 'get:<key>'
 ```
 
 `notes/wzi.lock` pins the shipped `formatter.wasm`. The compiler interop tests substitute other components

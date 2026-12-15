@@ -56,8 +56,8 @@ names the effect reached and offers two fixes: take the capability the module mi
 (`fs.Dir` for the filesystem), which is text, or declare `ambient`, which `wzi fix`
 applies. The root package and private functions are exempt, and a `pub` function is
 covered when a private callee reaches the authority. A program that calls a function
-declaring `ambient` needs `--allow ambient` in restricted mode, and `--deny-all` refuses
-it. See `wzi explain ambient-across-boundary`.
+declaring `ambient` does not add a launch grant. In restricted mode, the reached host
+operations still need their effect grants. See `wzi explain ambient-across-boundary`.
 
 ## Explanations
 
