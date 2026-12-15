@@ -407,7 +407,9 @@ test and every resource's `close`) over a worklist of what those reach, so an im
 reached bodies and its function and constant ids number them alone; test coverage and the memory
 explanation, which report on every function, root every function. It encodes the program and decodes it, so every program
 the VM runs, in `wzi run`, `wzi test` and the corpus, is a decoded image. The VM reads nothing
-of the checker. What a run needs of the checked world is part of the program: names and shapes,
+of the checker. Test bodies carry their declared names. The VM selects root-package tests,
+checks their combined grants and runs those same bodies from one image. Only stack traces
+wrap the name in `test "..."`. What a run needs of the checked world is part of the program: names and shapes,
 the prelude's own types, the entry and the effects it needs as `RunWorld` and the program's
 entry fields, and each module's shown path and source as `Locations`. This is the seam across which a compiler written
 in Wizzy hands its output to the Rust substrate. It is not the

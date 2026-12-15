@@ -334,8 +334,10 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
 
 fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     let declared = l.world.tests[index]
-    let name = "test \"{declared.name}\""
-    let t = l.typed_tests[index] ?? return broken(&l, "{name}, a body no check typed")
+    let name = declared.name
+    let t =
+        l.typed_tests[index]
+            ?? return broken(&l, "test \"{name}\", a body no check typed")
     begin(&l, t, declared.module, [], [])
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())

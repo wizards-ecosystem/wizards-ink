@@ -688,7 +688,7 @@ pub fn compile_mono_unpropagated(
 }
 
 /// Every function lowered, reached or not, for a report on each one's decisions.
-pub(crate) fn compile_every(
+pub fn compile_every(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
 ) -> Result<Program, ExecutionError> {

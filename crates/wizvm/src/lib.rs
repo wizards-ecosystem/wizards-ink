@@ -21,6 +21,7 @@ mod places;
 mod scheduler;
 mod supervise;
 mod tasks;
+pub mod testing;
 mod unwind;
 
 use std::cell::RefCell;

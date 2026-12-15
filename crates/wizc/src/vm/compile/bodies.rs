@@ -87,7 +87,7 @@ impl Compiler<'_> {
         }
         for index in 0..checked.world.tests.len() {
             let info = &checked.world.tests[index];
-            let id = self.reserve(format!("test \"{}\"", info.name), info.module, info.span);
+            let id = self.reserve(info.name.clone(), info.module, info.span);
             self.program.tests.push(id);
             self.pending.push(Pending::Body {
                 id,

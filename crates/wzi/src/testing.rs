@@ -7,7 +7,7 @@ use wizc::interp;
 use wizc::interp::{ModuleUnit, TestOutcome};
 use wizc::vm::fault_matrix::{AggregatePhase, AggregateRefusal, CaseReport, SimulationWorld};
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
-use wizexec::authority::{Allowance, AuditLog, Launch};
+use wizexec::authority::{Allowance, AuditLog};
 use wizexec::execution::ExecutionProfile;
 use wizvm::matrix::MatrixOptions;
 
@@ -108,9 +108,16 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let analyzed = Analyzed::from(session);
 
     let units = units(&analyzed.modules);
-    let total = analyzed.checked.world().tests.len();
-    let selected = interp::selected(&analyzed.checked, filter);
-    let running = selected.len();
+    let observing = run.coverage || run.fault_matrix;
+    let program = if observing {
+        wizc::vm::compile_every(&analyzed.checked, &units)
+    } else {
+        wizc::vm::compile(&analyzed.checked, &units)
+    }
+    .map_err(|error| execution_preparation(error.to_string()))?;
+    let tests = wizvm::testing::Tests::select(&program, filter);
+    let total = tests.total();
+    let running = tests.indices().len();
     // A filter nothing matches must not report a clean run of no tests.
     if let Some(text) = filter
         && running == 0
@@ -124,8 +131,8 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         });
     }
     let launched = locked_sources(run.file.as_deref(), &analyzed.modules)?;
-    let allowance = tests_permitted(&analyzed, &units, &selected, &run.allow, run.deny_all)?
-        .with_locked(launched.sources);
+    let allowance =
+        tests_permitted(&tests, &run.allow, run.deny_all)?.with_locked(launched.sources);
     if !run.json {
         outln!("running {running} test{}", plural(running))?;
     }
@@ -134,13 +141,13 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         .as_ref()
         .map(|_| AuditLog::new(allowance.mode(), &units).acknowledging(launched.acknowledged));
     let passed = (|| -> Result<bool, Failure> {
-        let observations = if run.coverage || run.fault_matrix {
+        let observations = if observing {
             let matrix = run.fault_matrix.then_some((&world, matrix_options));
             let observed = wizc::vm::run_tests_observed_launched(
                 &analyzed.checked,
                 &units,
                 seed,
-                filter,
+                &tests,
                 profile,
                 matrix,
                 &allowance,
@@ -153,16 +160,9 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         };
         let outcome = match &observations {
             Some(observed) => &observed.outcome,
-            None => &wizc::vm::run_tests_launched(
-                &analyzed.checked,
-                &units,
-                seed,
-                filter,
-                profile,
-                &allowance,
-                log.as_mut(),
-            )
-            .map_err(|error| execution_preparation(error.to_string()))?,
+            None => &tests
+                .run(seed, profile, &allowance, log.as_mut())
+                .map_err(|error| execution_preparation(error.to_string()))?,
         };
         let complete = observations.as_ref().is_none_or(observations_complete);
         if run.json {
@@ -243,9 +243,7 @@ fn report_refusing_diagnostics(session: &Session, json: bool) -> Result<bool, Fa
 }
 
 fn tests_permitted(
-    analyzed: &Analyzed,
-    units: &[wizc::interp::ModuleUnit<'_>],
-    selected: &[usize],
+    tests: &wizvm::testing::Tests<'_>,
     allow: &[String],
     deny_all: bool,
 ) -> Result<Allowance, Failure> {
@@ -253,9 +251,7 @@ fn tests_permitted(
         code: "bad-allowance",
         message: allowance_error(&error),
     })?;
-    let program = wizc::vm::compile(&analyzed.checked, units)
-        .map_err(|error| execution_preparation(error.to_string()))?;
-    match Launch::admit_tests(&program, selected, &allowance) {
+    match tests.admit(&allowance) {
         Ok(natives) => {
             super::run::warn_unconfined_child(allowance.mode(), allowance.permits("process"))?;
             super::run::warn_unconfined_native(&natives)?;

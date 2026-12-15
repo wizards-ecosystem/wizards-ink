@@ -54,38 +54,7 @@ impl<'source> ModuleUnit<'source> {
     }
 }
 
-#[derive(Debug)]
-pub struct TestOutcome {
-    /// Every test, in the order they were written.
-    pub tests: Vec<TestRun>,
-}
-
-impl TestOutcome {
-    pub fn passed(&self) -> usize {
-        self.tests
-            .iter()
-            .filter(|test| test.failure.is_none())
-            .count()
-    }
-
-    pub fn failed(&self) -> usize {
-        self.tests
-            .iter()
-            .filter(|test| test.failure.is_some())
-            .count()
-    }
-}
-
-/// One test block, and what running it produced.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct TestRun {
-    pub name: String,
-    /// What this test printed.
-    pub output: String,
-    /// The rendered panic, when it failed.
-    pub failure: Option<String>,
-    pub failure_detail: Option<Panic>,
-}
+pub use wizvm::testing::{TestOutcome, TestRun};
 
 /// The entry module's `fn main()`, with guest stdout on `out` and `seed` fixing every `std.random` draw ([ADR-0030]).
 pub fn run_main(
@@ -213,20 +182,6 @@ pub(super) fn validate_execution(
         return Err(ExecutionError::CheckingErrors);
     }
     Ok(())
-}
-
-/// The test blocks of the root package whose name contains a filter, in written order; `None` selects every one.
-pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
-    let world = &checked.world;
-    (0..world.tests.len())
-        .filter(|&index| {
-            wizir::run_world::owner_of(&world.module(world.tests[index].module).name).is_empty()
-        })
-        .filter(|&index| match filter {
-            Some(text) => checked.world.tests[index].name.contains(text),
-            None => true,
-        })
-        .collect()
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {

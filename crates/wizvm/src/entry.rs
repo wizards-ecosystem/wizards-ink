@@ -212,7 +212,7 @@ impl<'program> Vm<'program> {
         let (module, span, name) = (
             info.module,
             info.span,
-            std::sync::Arc::<str>::from(info.name.as_str()),
+            std::sync::Arc::<str>::from(format!("test \"{}\"", info.name)),
         );
         #[cfg(not(target_family = "wasm"))]
         if let Err(refusal) = self.link(launch) {

@@ -1,7 +1,7 @@
 use crate::check::Checked;
-use crate::interp::{ModuleUnit, TestOutcome, TestRun};
-use wizexec::authority::audit::audited;
-use wizexec::authority::{Allowance, AuditLog, Launch};
+use crate::interp::{ModuleUnit, TestOutcome};
+use wizexec::authority::{Allowance, AuditLog};
+use wizvm::testing::Tests;
 
 use super::compile;
 use super::fault_matrix::{self, MatrixProgram, SimulationWorld, bounds};
@@ -49,14 +49,6 @@ pub fn run_tests(
     )
 }
 
-fn begin_block(audit: Option<&mut AuditLog>, checked: &Checked, index: usize, launch: &Launch) {
-    if let Some(log) = audit {
-        let test = &checked.world.tests[index];
-        log.block(&test.name);
-        log.minted(launch, test.module);
-    }
-}
-
 pub fn run_tests_launched(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -64,37 +56,10 @@ pub fn run_tests_launched(
     filter: Option<&str>,
     profile: wizexec::execution::ExecutionProfile,
     allowance: &Allowance,
-    mut audit: Option<&mut AuditLog>,
+    audit: Option<&mut AuditLog>,
 ) -> Result<TestOutcome, wizexec::interp::ExecutionError> {
     let program = compile(checked, units)?;
-    let mut tests = Vec::new();
-    for index in crate::interp::selected(checked, filter) {
-        let name = checked.world.tests[index].name.clone();
-        let mut captured = Vec::new();
-        let mut stderr = Vec::new();
-        let mut driver =
-            wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::derive_test(&program, index, allowance);
-        begin_block(audit.as_deref_mut(), checked, index, &launch);
-        let prepared = audited(&mut driver, audit.as_deref_mut(), |driver| {
-            super::machine(&program, checked, driver, profile).map(|mut vm| {
-                vm.call_test_launched(index, &launch)
-                    .err()
-                    .map(|failure| *failure)
-            })
-        });
-        // A test's output is captured in memory, whose flush cannot fail.
-        let _ = wizexec::runtime::RuntimeDriver::finish(&mut driver);
-        drop(driver);
-        let failure_detail = prepared?;
-        tests.push(test_run(
-            name,
-            &captured,
-            failure_detail,
-            &program.locations,
-        ));
-    }
-    Ok(TestOutcome { tests })
+    Tests::select(&program, filter).run(seed, profile, allowance, audit)
 }
 
 #[expect(clippy::too_many_arguments, reason = "one launch's inputs")]
@@ -102,89 +67,46 @@ pub fn run_tests_observed_launched(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     seed: u64,
-    filter: Option<&str>,
+    tests: &Tests<'_>,
     profile: wizexec::execution::ExecutionProfile,
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
     allowance: &Allowance,
-    mut audit: Option<&mut AuditLog>,
+    audit: Option<&mut AuditLog>,
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
         world.validate_borrowed()?;
     }
-    // Coverage counts every function, so what no test reaches still shows as unexercised.
-    let program = super::compile_every(checked, units).map_err(|error| error.to_string())?;
-    let selected = crate::interp::selected(checked, filter);
-    let mut coverage = wizvm::coverage::Report::empty(&program, units);
-    let mut tests = Vec::new();
-    for &index in &selected {
-        let name = checked.world.tests[index].name.clone();
-        let mut captured = Vec::new();
-        let mut stderr = Vec::new();
-        let mut driver =
-            wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::derive_test(&program, index, allowance);
-        begin_block(audit.as_deref_mut(), checked, index, &launch);
-        let (failure_detail, report) = audited(&mut driver, audit.as_deref_mut(), |driver| {
-            let mut vm = super::machine(&program, checked, driver, profile)
-                .map_err(|error| error.to_string())?;
-            vm.enable_coverage()?;
-            let failure = vm
-                .call_test_launched(index, &launch)
-                .err()
-                .map(|failure| *failure);
-            Ok::<_, String>((
-                failure,
-                super::take_coverage(&mut vm, checked, units)
-                    .map_err(|error| error.to_string())?
-                    .expect("enabled coverage"),
-            ))
-        })?;
-        // A test's output is captured in memory, whose flush cannot fail.
-        let _ = wizexec::runtime::RuntimeDriver::finish(&mut driver);
-        drop(driver);
-        coverage.merge(report);
-        tests.push(test_run(
-            name,
-            &captured,
-            failure_detail,
-            &program.locations,
-        ));
+    let program = tests.program();
+    if !super::belongs_to(program, checked) {
+        return Err(wizexec::interp::ExecutionError::ProgramMismatch.to_string());
     }
+    crate::interp::validate_execution(checked, units).map_err(|error| error.to_string())?;
+    let (outcome, coverage) = tests.run_with_coverage(units, seed, profile, allowance, audit)?;
     let subject = MatrixProgram {
-        program: &program,
+        program,
         checked,
         units,
     };
     let matrix_runs = matrix
-        .map(|scenario| run_matrices(subject, &selected, (seed, profile, allowance), scenario))
+        .map(|scenario| {
+            run_matrices(
+                subject,
+                tests.indices(),
+                (seed, profile, allowance),
+                scenario,
+            )
+        })
         .transpose()?
         .unwrap_or_default();
     Ok(ObservedTestOutcome {
-        outcome: TestOutcome { tests },
+        outcome,
         coverage,
         matrices: matrix_runs.matrices,
         matrix_refusal: matrix_runs.refusal,
         matrix_interrupted: matrix_runs.interrupted,
         matrix_usage: matrix_runs.usage,
     })
-}
-
-fn test_run(
-    name: String,
-    captured: &[u8],
-    failure_detail: Option<wizexec::interp::Panic>,
-    locations: &wizir::run_world::Locations,
-) -> TestRun {
-    let failure = failure_detail
-        .as_ref()
-        .map(|failure| wizexec::interp::report::render_with(failure, locations));
-    TestRun {
-        name,
-        output: String::from_utf8_lossy(captured).into_owned(),
-        failure,
-        failure_detail,
-    }
 }
 
 fn run_matrices(
