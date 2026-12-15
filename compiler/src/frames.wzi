@@ -355,12 +355,6 @@ fn project(w: inout Walk, ty: Int, step: Proj, place: Bool) -> Int {
 }
 
 fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bool {
-    if actual == never {
-        return true
-    }
-    if !wirm.is_open(w.program, ShapeId(index: template)) {
-        return le(w, actual, template)
-    }
     let made = shape_at(w, template)
     if let ParamShape(index) = made {
         if index >= bound.len() {
@@ -369,8 +363,20 @@ fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bo
         let widened = widen(&w, actual)
         if bound[index] < 0 {
             bound[index] = widened
+            return true
         }
-        return bound[index] == widened
+        let joined = wider(w, bound[index], widened)
+        if joined < 0 {
+            return false
+        }
+        bound[index] = joined
+        return true
+    }
+    if actual == never {
+        return true
+    }
+    if !wirm.is_open(w.program, ShapeId(index: template)) {
+        return le(w, actual, template)
     }
     let actual = widen(&w, actual)
     let held = shape_at(w, actual)

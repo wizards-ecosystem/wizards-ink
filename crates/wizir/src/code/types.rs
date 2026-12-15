@@ -238,10 +238,14 @@ impl Binding {
             .map(|&(_, ty)| ty)
     }
 
-    /// Binds `index`, or answers whether its binding is `ty` already.
-    fn set(&mut self, index: u32, ty: TypeId) -> bool {
-        if let Some(bound) = self.get(index) {
-            bound == ty
+    /// Binds `index`, joining an uninhabited occurrence with a later inhabited one.
+    fn set(&mut self, index: u32, ty: TypeId, types: &mut Types) -> bool {
+        if let Some((_, bound)) = self.0.iter_mut().find(|(slot, _)| *slot == index) {
+            let Some(joined) = types.join(*bound, ty) else {
+                return false;
+            };
+            *bound = joined;
+            true
         } else {
             self.0.push((index, ty));
             true
@@ -438,16 +442,19 @@ impl Types {
         binding: &mut Binding,
         done: &mut std::collections::HashSet<(TypeId, TypeId)>,
     ) -> bool {
-        if self.is_never(actual) || !done.insert((template, actual)) {
+        if !done.insert((template, actual)) {
             return true;
-        }
-        if self.params(template) == 0 {
-            return template == self.widen(actual) || template == actual;
         }
         let shape = self.shape(template).clone();
         if let Shape::Param(index) = shape {
             let actual = self.widen(actual);
-            return binding.set(index, actual);
+            return binding.set(index, actual, self);
+        }
+        if self.is_never(actual) {
+            return true;
+        }
+        if self.params(template) == 0 {
+            return template == self.widen(actual) || template == actual;
         }
         let actual = self.widen(actual);
         let held = self.shape(actual).clone();
