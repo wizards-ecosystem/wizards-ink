@@ -9,7 +9,11 @@ use crate::compiled::layouts::Kind;
 impl Objects<'_> {
     /// # Safety
     /// The buffer is live and the selected list slot has transferred its value.
-    pub(super) unsafe fn retire_index(&mut self, buffer: NonNull<Buffer>, index: u64) -> bool {
+    pub(in crate::compiled) unsafe fn retire_index(
+        &mut self,
+        buffer: NonNull<Buffer>,
+        index: u64,
+    ) -> bool {
         // SAFETY: A move out of an indexed slot separates the backing buffer first.
         let source = unsafe { buffer.as_ref() };
         if source.header.count.get() != 1 || index >= source.len {
