@@ -12,7 +12,7 @@ fn a_named_twin_refuses_a_callback_that_parks() {
 import helper
 import std.time
 
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
@@ -55,7 +55,7 @@ pub fn each(visit: fn(Int) -> Int uses time) -> Int uses time {
 #[test]
 fn a_native_twin_qualifier_requires_its_import() {
     let source = r#"
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
@@ -102,7 +102,7 @@ fn both_nullable_native_handle_spellings_run_from_verified_images() {
     use wizexec::runtime::ProductionDriver;
 
     let source = r#"
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
