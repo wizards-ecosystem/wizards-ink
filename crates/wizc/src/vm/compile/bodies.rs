@@ -452,8 +452,6 @@ impl Compiler<'_> {
         let mut channels = false;
         let mut next = slots;
         for (slot, ty) in info.slot_tys.iter().enumerate().take(slots as usize) {
-            let param = params.get(slot).map(|param| param.mode);
-            let lent = matches!(param, Some(ParamMode::Read | ParamMode::Inout));
             if self.ownership_class(module, ty, bounds) != OwnershipClass::Counted {
                 continue;
             }
@@ -467,17 +465,14 @@ impl Compiler<'_> {
                 (_, closed) => closed,
             };
             match hold {
-                CleanupHold::None => {}
-                CleanupHold::Lexical if lent => channels = true,
-                _ if lent => {}
-                CleanupHold::Tested if param.is_some() || info.cells.contains(&(slot as u32)) => {}
-                CleanupHold::Lexical => {
-                    channels = true;
-                }
-                CleanupHold::Tested => {
+                CleanupHold::Lexical => channels = true,
+                CleanupHold::Tested
+                    if slot >= params.len() && !info.cells.contains(&(slot as u32)) =>
+                {
                     shadows[slot] = Some(next);
                     next += 1;
                 }
+                CleanupHold::None | CleanupHold::Tested => {}
             }
         }
         (shadows, channels)

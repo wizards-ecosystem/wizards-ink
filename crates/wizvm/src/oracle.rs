@@ -93,18 +93,15 @@ impl Check<'_> {
                 let inner = Scope { args, outer: scope };
                 block.id() == id.0
                     && block.len() == info.field_types.len()
-                    && info
-                        .field_types
-                        .iter()
-                        .zip(block.iter())
-                        .enumerate()
-                        .all(|(index, (&field, held))| {
+                    && info.field_types.iter().zip(block.iter()).enumerate().all(
+                        |(index, (&field, held))| {
                             if *id == DIR && index == 0 {
                                 matches!(held, Value::Lease(_))
                             } else {
                                 self.value(held, field, Some(&inner), depth)
                             }
-                        })
+                        },
+                    )
             }
             (Shape::Enum(id, args), Value::Enum(block)) => {
                 let Some(payload) = self

@@ -15,12 +15,6 @@ pub fn run_compiled_main(
     driver: &mut dyn RuntimeDriver,
     profile: ExecutionProfile,
 ) -> RunOutcome {
-    if program.main.is_none() {
-        return finished(
-            driver,
-            RunOutcome::failed("error: the program has no `fn main()`".to_string()),
-        );
-    }
     launch_main(program, launch, driver, profile, None).0
 }
 
@@ -33,15 +27,6 @@ pub fn run_compiled_main_within(
     profile: ExecutionProfile,
     steps: u64,
 ) -> (RunOutcome, bool) {
-    if program.main.is_none() {
-        return (
-            finished(
-                driver,
-                RunOutcome::failed("error: the program has no `fn main()`".to_string()),
-            ),
-            false,
-        );
-    }
     launch_main(program, launch, driver, profile, Some(steps))
 }
 
@@ -52,7 +37,15 @@ fn launch_main(
     profile: ExecutionProfile,
     steps: Option<u64>,
 ) -> (RunOutcome, bool) {
-    let main = program.main.expect("a launched program has a `main`");
+    let Some(main) = program.main else {
+        return (
+            finished(
+                driver,
+                RunOutcome::failed("error: the program has no `fn main()`".to_string()),
+            ),
+            false,
+        );
+    };
     let prepared = Vm::start(program, driver, profile).map(|mut vm| -> Result<_, String> {
         if let Some(steps) = steps {
             vm.bound_matrix(MatrixOptions {
