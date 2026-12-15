@@ -11,7 +11,7 @@ use wizir::code::{
 use wizir::ids::{EnumId, PatId, StructId};
 use wizir::numeric::Exact;
 
-use super::{At, Compiler, moved_or_copied};
+use super::{At, Compiler, Shape, moved_or_copied};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -560,7 +560,13 @@ impl<'checked> Compiler<'checked> {
     fn empty_discard(&mut self, reg: Option<Reg>, class: OwnershipClass, at: At) {
         if let Some(reg) = reg {
             self.note_ownership(reg, class);
-            self.emit(Op::None(reg), at);
+            let never = self.program.types.never();
+            let option = self
+                .program
+                .types
+                .intern(Shape::Enum(self.checked.world.option, vec![never]));
+            let pc = self.emit(Op::None(reg), at);
+            self.narrow(pc, option);
         }
     }
 

@@ -268,6 +268,11 @@ impl State {
 
     fn meet(&mut self, other: &Self) -> bool {
         let mut changed = false;
+        for (ours, theirs) in self.initialized.iter_mut().zip(&other.initialized) {
+            let common = *ours & *theirs;
+            changed |= common != *ours;
+            *ours = common;
+        }
         for (ours, theirs) in self.cells.iter_mut().zip(&other.cells) {
             let common = *ours & *theirs;
             changed |= common != *ours;
@@ -285,16 +290,14 @@ impl State {
         changed
     }
 
-    /// Where paths meet, what is initialized and what is lent are the frame's: the type pass has
-    /// checked every incoming state is within it ([ADR-0228] item 3).
+    /// A type join may leave a definitely initialized drop-only register unreadable. The frame
+    /// still determines which registers are lent.
     fn arrive(&mut self, body: &Body, frame: &Frame) {
-        self.initialized.fill(0);
         self.borrowed.fill(0);
         for shadow in body.shadow_start..body.shadow_end {
             Self::insert(&mut self.initialized, shadow);
         }
         for &(reg, ty) in frame.registers.iter().flatten() {
-            Self::insert(&mut self.initialized, reg);
             if matches!(ty, Type::Lent(_)) && !Self::contains(&self.may_cells, reg) {
                 Self::insert(&mut self.borrowed, reg);
             }
