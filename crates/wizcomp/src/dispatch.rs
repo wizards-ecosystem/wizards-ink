@@ -1,5 +1,6 @@
 //! Shared component dispatch for calls from verified WIR-M.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use wizexec::authority::Enforcer;
@@ -131,7 +132,7 @@ impl Dispatch<'_> {
         fields: &[Value],
         site: Site,
     ) -> Raised<Value> {
-        let imports: Vec<Value> = fields[1..]
+        let imports: Rc<[Value]> = fields[1..]
             .iter()
             .filter_map(|holder| match holder {
                 Value::Struct(fields) => fields.first().cloned(),
@@ -171,7 +172,13 @@ impl Dispatch<'_> {
             let mut serve = |index: usize, params: Vec<Val>| {
                 self.serve_import(declaration, &imports, id, enums, index, &params, site)
             };
-            instantiate(&engine, &prepared, &mut serve, &interrupted)
+            instantiate(
+                &engine,
+                &prepared,
+                Rc::clone(&imports),
+                &mut serve,
+                &interrupted,
+            )
         };
         self.host.observe_foreign(
             Kind::ForeignEnd {
@@ -181,14 +188,13 @@ impl Dispatch<'_> {
             site,
         );
         match driven {
-            Driven::Done(mut live) => {
+            Driven::Done(live) => {
                 self.audit_component(
                     declaration,
                     "instantiate",
                     EventKind::Exercised,
                     Enforcer::ComponentIsolation,
                 );
-                live.imports = imports;
                 self.host.components().put(id, live);
                 Ok(Value::Int(id as i64))
             }
@@ -263,7 +269,7 @@ impl Dispatch<'_> {
             self.host.components().resources.disown(handle);
         }
         self.transferred = true;
-        let imports = live.imports.clone();
+        let imports = Rc::clone(&live.imports);
         let interrupted = self.component_interrupt();
         self.host.observe_foreign(
             Kind::ForeignBegin {
@@ -334,7 +340,7 @@ impl Dispatch<'_> {
             .map_err(|message| self.component_contract(site, &message))?;
         let mut live = self.component_live(declaration, instance, site)?;
         self.host.components().resources.disown(target);
-        let imports = live.imports.clone();
+        let imports = Rc::clone(&live.imports);
         let enums = self.component_enums();
         let interrupted = self.component_interrupt();
         self.host.observe_foreign(

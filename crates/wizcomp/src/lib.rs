@@ -9,6 +9,7 @@ pub mod world;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub use wasmtime::component::Val;
@@ -52,24 +53,36 @@ impl Failure {
 }
 
 /// An instantiated component, its store, and the callables it was handed.
-pub struct Live {
+pub struct Live<Callable = Value> {
     pub prepared: Arc<Prepared>,
-    pub imports: Vec<Value>,
+    pub imports: Rc<[Callable]>,
     instance: Instance,
     store: Store<Link>,
 }
 
-#[derive(Default)]
-pub struct Components {
+pub struct Components<Callable = Value> {
     sources: Option<Sources>,
     engine: Option<Engine>,
     compiled: BTreeMap<Digest32, Arc<Prepared>>,
-    live: BTreeMap<u64, Live>,
+    live: BTreeMap<u64, Option<Live<Callable>>>,
     next: u64,
     pub resources: Resources,
 }
 
-impl std::fmt::Debug for Live {
+impl<Callable> Default for Components<Callable> {
+    fn default() -> Self {
+        Self {
+            sources: None,
+            engine: None,
+            compiled: BTreeMap::new(),
+            live: BTreeMap::new(),
+            next: 0,
+            resources: Resources::default(),
+        }
+    }
+}
+
+impl<Callable> std::fmt::Debug for Live<Callable> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Live")
@@ -78,7 +91,7 @@ impl std::fmt::Debug for Live {
     }
 }
 
-impl std::fmt::Debug for Components {
+impl<Callable> std::fmt::Debug for Components<Callable> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Components")
@@ -87,7 +100,7 @@ impl std::fmt::Debug for Components {
     }
 }
 
-impl Components {
+impl<Callable> Components<Callable> {
     pub fn set_sources(&mut self, sources: Sources) {
         self.sources = Some(sources);
     }
@@ -174,12 +187,16 @@ impl Components {
         self.next
     }
 
-    pub fn take(&mut self, id: u64) -> Option<Live> {
-        self.live.remove(&id)
+    pub fn take(&mut self, id: u64) -> Option<Live<Callable>> {
+        self.live.get_mut(&id)?.take()
     }
 
-    pub fn put(&mut self, id: u64, live: Live) {
-        self.live.insert(id, live);
+    pub fn running(&self, id: u64) -> bool {
+        matches!(self.live.get(&id), Some(None))
+    }
+
+    pub fn put(&mut self, id: u64, live: Live<Callable>) {
+        self.live.insert(id, Some(live));
     }
 
     pub fn forget(&mut self, id: u64) {
@@ -188,12 +205,13 @@ impl Components {
     }
 }
 
-pub fn instantiate<E>(
+pub fn instantiate<Callable, E>(
     engine: &Engine,
     prepared: &Arc<Prepared>,
+    imports: Rc<[Callable]>,
     serve: &mut Serve<'_, E>,
     interrupted: &dyn Fn() -> bool,
-) -> Driven<Live, E> {
+) -> Driven<Live<Callable>, E> {
     let mut store = link::store(engine);
     let linked = Arc::clone(prepared);
     let outcome = drive(&mut store, serve, interrupted, move |store| {
@@ -202,7 +220,7 @@ pub fn instantiate<E>(
     match outcome {
         Driven::Done(instance) => Driven::Done(Live {
             prepared: Arc::clone(prepared),
-            imports: Vec::new(),
+            imports,
             instance,
             store,
         }),
@@ -213,7 +231,7 @@ pub fn instantiate<E>(
     }
 }
 
-impl Live {
+impl<Callable> Live<Callable> {
     pub fn invoke<E>(
         &mut self,
         slot: Slot,

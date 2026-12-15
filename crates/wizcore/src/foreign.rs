@@ -115,7 +115,7 @@ pub enum Target {
 #[derive(Debug)]
 pub struct Raised(pub(crate) Box<crate::machine::Failure>);
 
-pub type Enter<'a> = dyn FnMut(&Value, Vec<Value>) -> Result<Value, ComponentError> + 'a;
+pub type Enter<'entry> = dyn FnMut(&Value, Vec<Value>) -> Result<Value, ComponentError> + 'entry;
 
 pub trait Components {
     fn run(

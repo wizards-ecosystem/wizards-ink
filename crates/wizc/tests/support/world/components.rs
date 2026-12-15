@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use wizc::ast;
@@ -19,13 +20,7 @@ use super::values::Types;
 
 pub(super) struct Instances {
     declarations: BTreeMap<(u32, u32), (String, Arc<Declaration>)>,
-    state: RefCell<State>,
-}
-
-struct State {
-    components: GuestComponents,
-    imports: BTreeMap<u64, Vec<Value>>,
-    active: BTreeSet<u64>,
+    state: RefCell<GuestComponents<Value>>,
 }
 
 impl Instances {
@@ -51,11 +46,7 @@ impl Instances {
         }
         Self {
             declarations,
-            state: RefCell::new(State {
-                components,
-                imports: BTreeMap::new(),
-                active: BTreeSet::new(),
-            }),
+            state: RefCell::new(components),
         }
     }
 
@@ -77,7 +68,7 @@ impl Instances {
                 .filter(|value| matches!(value, Value::Fn(_) | Value::Closure(_)))
                 .cloned()
             })
-            .collect::<Vec<_>>();
+            .collect::<Rc<[_]>>();
         if imports.len() != declaration.imports.len() || supplied.len() != imports.len() {
             return Err(ComponentError::Rejected(
                 "component contract violated: an import is satisfied by a Wizzy function or closure, one for each declared import".to_owned()
@@ -86,26 +77,25 @@ impl Instances {
         let (prepared, engine, instance) = {
             let mut state = self.state.borrow_mut();
             let prepared = state
-                .components
                 .prepare(package, declaration)
                 .map_err(|failure| component_failure(failure, declaration))?;
             let engine = state
-                .components
                 .engine()
                 .ok_or(ComponentError::Invalid(
                     "preparing made no component engine",
                 ))?
                 .clone();
-            let instance = state.components.fresh_id();
+            let instance = state.fresh_id();
             (prepared, engine, instance)
         };
         let mut serve =
             |index, params| serve_import(declaration, &imports, index, params, types, enter);
-        match instantiate(&engine, &prepared, &mut serve, &|| false) {
+        match instantiate(&engine, &prepared, Rc::clone(&imports), &mut serve, &|| {
+            false
+        }) {
             Driven::Done(live) => {
                 let mut state = self.state.borrow_mut();
-                state.components.put(instance, live);
-                state.imports.insert(instance, imports);
+                state.put(instance, live);
                 Ok(Value::Int(instance as i64))
             }
             other => Err(Self::ended(other, declaration, instance)),
@@ -119,40 +109,33 @@ impl Instances {
         transfers: impl IntoIterator<Item = u64>,
         enter: &mut Enter<'_>,
         types: Types,
-        run: impl FnOnce(&mut Live, &mut Serve<'_, ComponentError>) -> Driven<T, ComponentError>,
+        run: impl FnOnce(&mut Live<Value>, &mut Serve<'_, ComponentError>) -> Driven<T, ComponentError>,
     ) -> Result<T, ComponentError> {
-        let (mut live, imports) = {
+        let mut live = {
             let mut state = self.state.borrow_mut();
-            let imports = state
-                .imports
-                .get(&instance)
-                .cloned()
-                .ok_or(ComponentError::Invalid("a live component has its imports"))?;
-            let live = state.components.take(instance).ok_or_else(|| {
+            let live = state.take(instance).ok_or_else(|| {
                 ComponentError::Rejected(format!(
                     "component contract violated: instance {instance} of `{}` is closed, or is already running a call",
                     declaration.name
                 ))
             })?;
             for handle in transfers {
-                state.components.resources.disown(handle);
+                state.resources.disown(handle);
             }
-            state.active.insert(instance);
-            (live, imports)
+            live
         };
+        let imports = Rc::clone(&live.imports);
         let mut serve =
             |index, params| serve_import(declaration, &imports, index, params, types, enter);
         let result = run(&mut live, &mut serve);
         let mut state = self.state.borrow_mut();
-        state.active.remove(&instance);
         match result {
             Driven::Done(value) => {
-                state.components.put(instance, live);
+                state.put(instance, live);
                 Ok(value)
             }
             other => {
-                state.components.forget(instance);
-                state.imports.remove(&instance);
+                state.forget(instance);
                 Err(Self::ended(other, declaration, instance))
             }
         }
@@ -208,10 +191,10 @@ impl Components for Instances {
             } => {
                 let (export, params, transfers) = {
                     let state = self.state.borrow();
-                    let export = Export::resolve(declaration, &state.components, target, member)?;
+                    let export = Export::resolve(declaration, &state, target, member)?;
                     let mut transfers = BTreeSet::new();
                     let params = export
-                        .arguments(types, arguments, &state.components, &mut transfers)
+                        .arguments(types, arguments, &state, &mut transfers)
                         .map_err(|error| match error {
                             ComponentError::Panic(message) => ComponentError::Rejected(message),
                             other => other,
@@ -231,7 +214,6 @@ impl Components for Instances {
                         let id = self
                             .state
                             .borrow_mut()
-                            .components
                             .resources
                             .insert(export.instance, resource);
                         Ok(Value::Int(id as i64))
@@ -241,23 +223,21 @@ impl Components for Instances {
             }
             Action::Close(instance) => {
                 let mut state = self.state.borrow_mut();
-                if state.active.contains(&instance) {
+                if state.running(instance) {
                     return Err(ComponentError::Rejected(format!(
                         "component contract violated: instance {instance} is already running a call"
                     )));
                 }
-                state.components.forget(instance);
-                state.imports.remove(&instance);
+                state.forget(instance);
                 Ok(Value::unit())
             }
             Action::Release(handle) => {
                 let (instance, resource) = {
                     let state = self.state.borrow();
-                    let Some(instance) = state.components.resources.owner(handle) else {
+                    let Some(instance) = state.resources.owner(handle) else {
                         return Ok(Value::unit());
                     };
                     let resource = state
-                        .components
                         .resources
                         .lend(handle, instance)
                         .map_err(|_| ComponentError::Invalid("an owned resource must be live"))?;
@@ -343,7 +323,7 @@ struct Export<'declaration> {
 impl<'declaration> Export<'declaration> {
     fn resolve(
         declaration: &'declaration Declaration,
-        components: &GuestComponents,
+        components: &GuestComponents<Value>,
         target: Target,
         member: usize,
     ) -> Result<Self, ComponentError> {
@@ -392,7 +372,7 @@ impl<'declaration> Export<'declaration> {
         &self,
         types: Types,
         arguments: &[Value],
-        components: &GuestComponents,
+        components: &GuestComponents<Value>,
         transfers: &mut BTreeSet<u64>,
     ) -> Result<Vec<Val>, ComponentError> {
         if self.function.params.len() != arguments.len() + usize::from(self.receiver.is_some()) {
