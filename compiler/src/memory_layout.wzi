@@ -1,7 +1,6 @@
 import memory_report
 import memory_report.Declaration
 import memory_report.Element
-import loader
 import outline.ItemKind
 import query_inputs
 import tool_locations.Location
@@ -11,11 +10,28 @@ import types
 import types.Type
 import types.TypeId
 import view
-import world
 import world.DefKind
 
 pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
     let found = snapshot.analysis.program.world
+    let written = (0..snapshot.count).map(
+        fn(index) {
+            let module = snapshot.modules[index]
+            let items = module.outlined.outline.items
+            var nodes = Map<(Int, String), NodeId>()
+            for row in 0..items.nodes.len() {
+                match items.kinds[row] {
+                    ItemKind.StructDecl | ItemKind.ResourceDecl | ItemKind.EnumDecl => {}
+                    _ => continue
+                }
+                let node = items.nodes[row]
+                if !view.generated(module.outlined.syntax, node) {
+                    nodes[(items.starts[row], items.names[row])] = node
+                }
+            }
+            nodes
+        },
+    )
     var layouts = List<Declaration>()
     for def in found.defs {
         let index = def.module - found.hosts
@@ -23,9 +39,10 @@ pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
             continue
         }
         let module = snapshot.modules[index]
-        if module.key.package == "std" || !written(module, def) {
+        if module.key.package == "std" {
             continue
         }
+        let item = written[index][(def.start, def.name)] ?? continue
         let source = snapshot.units[index]
         let at = Location(source, start: def.name_start, end: def.name_end)
         match def.kind {
@@ -42,7 +59,6 @@ pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
                     layouts.push(Declaration(name: def.name, layout: "no values", at))
                 }
                 let syntax = module.outlined.syntax
-                let item = item_node(module, def) ?? continue
                 let variants = view.children_of(syntax, item, NodeKind.VariantDef)
                 for row in 0..min(def.variants.len(), variants.len()) {
                     let variant = def.variants[row]
@@ -59,30 +75,6 @@ pub fn declarations(snapshot: query_inputs.Snapshot) -> List<Declaration> {
         }
     }
     layouts
-}
-
-fn written(module: loader.Module, def: world.Def) -> Bool {
-    item_node(module, def).is_some()
-}
-
-fn item_node(module: loader.Module, def: world.Def) -> NodeId? {
-    let items = module.outlined.outline.items
-    let syntax = module.outlined.syntax
-    for row in 0..items.nodes.len() {
-        let matches = match (def.kind, items.kinds[row]) {
-            (DefKind.StructDef, ItemKind.StructDecl) => true
-            (DefKind.ResourceDef, ItemKind.ResourceDecl) => true
-            (DefKind.EnumDef, ItemKind.EnumDecl) => true
-            _ => false
-        }
-        if matches && items.starts[row] == def.start && items.names[row] == def.name {
-            let node = items.nodes[row]
-            if !view.generated(syntax, node) {
-                return Some(node)
-            }
-        }
-    }
-    None
 }
 
 pub fn elements(snapshot: query_inputs.Snapshot, index: Int) -> Map<(Int, Int), Element> {
