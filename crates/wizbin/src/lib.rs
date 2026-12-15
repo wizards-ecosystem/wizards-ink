@@ -7,6 +7,7 @@ mod compiled;
 pub mod layout;
 
 pub use boundary::{Core, Extension};
+pub use compiled::wizbin_compiled_main;
 
 use std::ffi::{c_char, c_int};
 use std::io::Write;
