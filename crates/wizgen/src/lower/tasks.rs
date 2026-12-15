@@ -10,9 +10,8 @@ use super::{Compiler, indirect, signatures};
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn spawn(&mut self, dst: Reg, source: Reg) -> Result<(), String> {
-        let closure_ty = match self.typing.before(self.pc, source) {
-            Some(Type::Owned(ty)) => ty,
-            _ => return Err("spawn needs an owned closure".to_owned()),
+        let Some(Type::Owned(closure_ty)) = self.typing.before(self.pc, source) else {
+            return Err("spawn needs an owned closure".to_owned());
         };
         let result = match self.compiler.layouts.types().get(closure_ty) {
             Some(Shape::Closure(params, result)) if params.is_empty() => *result,
