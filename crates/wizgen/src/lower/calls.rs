@@ -32,15 +32,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             abi::CONTEXT_CALLER,
         );
         let site = self.site();
-        self.b.ins().stack_store(
+        let frame = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
             previous,
-            slot,
+            frame,
             std::mem::offset_of!(abi::Caller, previous) as i32,
         );
-        self.b
-            .ins()
-            .stack_store(site, slot, std::mem::offset_of!(abi::Caller, site) as i32);
-        let frame = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            site,
+            frame,
+            std::mem::offset_of!(abi::Caller, site) as i32,
+        );
         self.b.ins().store(
             MemFlagsData::trusted(),
             frame,
