@@ -25,13 +25,16 @@ pub enum Op {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Grant {
+    name: String,
+    connect: Option<Rc<[u16]>>,
+    listen: Option<Rc<[u16]>>,
+    chain: Rc<[usize]>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Capability {
-    Host {
-        name: String,
-        connect: Option<Rc<[u16]>>,
-        listen: Option<Rc<[u16]>>,
-        chain: Rc<[usize]>,
-    },
+    Host(Rc<Grant>),
     Listener {
         handle: u64,
         port: u16,
@@ -46,7 +49,7 @@ pub enum Capability {
 impl Capability {
     pub(super) fn chain_mut(&mut self) -> Option<&mut Rc<[usize]>> {
         match self {
-            Self::Host { chain, .. } => Some(chain),
+            Self::Host(grant) => Some(&mut Rc::make_mut(grant).chain),
             Self::Listener { .. } | Self::Socket { .. } => None,
         }
     }
@@ -98,8 +101,8 @@ fn denied(
     )
 }
 
-fn rights(connect: &Option<Rc<[u16]>>, listen: &Option<Rc<[u16]>>) -> &'static str {
-    match (connect.is_some(), listen.is_some()) {
+fn rights(connect: bool, listen: bool) -> &'static str {
+    match (connect, listen) {
         (true, true) => "net.connect, net.listen",
         (true, false) => "net.connect",
         (false, true) => "net.listen",
@@ -150,7 +153,11 @@ fn bound(target: &str) -> Option<(String, Option<u16>)> {
 }
 
 fn granted(program: &Program, effect: &str, name: &str, listening: bool) -> Option<Rc<[u16]>> {
-    if !program.root.iter().any(|held| held == effect) {
+    if !program
+        .root
+        .iter()
+        .any(|held| held == effect || held == "net")
+    {
         return None;
     }
     let scoped: Vec<_> = program
@@ -216,16 +223,7 @@ fn listener(value: &Value, data: u32) -> Option<(u64, u16, &Rc<[usize]>)> {
     Some((*handle, *port, chain))
 }
 
-fn io_error(program: &Program, operation: &str, cause: io::Error, inout: Vec<Value>) -> Outcome {
-    if cause.kind() == io::ErrorKind::PermissionDenied {
-        return denied(
-            program,
-            operation,
-            &cause.to_string(),
-            "the network grant does not admit that address",
-            inout,
-        );
-    }
+fn io_error(program: &Program, operation: &str, cause: &io::Error, inout: Vec<Value>) -> Outcome {
     let (name, detail) = match cause.kind() {
         io::ErrorKind::NotFound => ("NotFound", cause.to_string()),
         io::ErrorKind::ConnectionRefused => ("Refused", operation.to_string()),
@@ -237,13 +235,12 @@ fn io_error(program: &Program, operation: &str, cause: io::Error, inout: Vec<Val
 }
 
 impl Machine<'_> {
-    fn net_revoked(&self, chain: &[usize]) -> bool {
-        chain.iter().any(|&id| self.revoked[id])
-    }
-
     fn net_host(&self, values: &[Value]) -> Outcome {
         match values {
-            [Value::Capability(Sealed::Root(_)), Value::Str(spelling)] => {
+            [
+                Value::Capability(Sealed::Root(effects)),
+                Value::Str(spelling),
+            ] => {
                 let name = host_name(spelling);
                 if !valid_host(&name) {
                     return error(
@@ -256,34 +253,56 @@ impl Machine<'_> {
                 let connect = granted(self.program, "net.connect", &name, false);
                 let listen = granted(self.program, "net.listen", &name, true);
                 if connect.is_none() && listen.is_none() {
+                    let mut limits = Vec::new();
+                    let held = ["net.connect", "net.listen"].map(|right| {
+                        let present = effects
+                            .iter()
+                            .any(|effect| effect == right || effect == "net");
+                        if present {
+                            limits.extend(
+                                self.program
+                                    .bounds
+                                    .iter()
+                                    .filter(|(effect, _)| effect == right)
+                                    .map(|(_, target)| format!("{right}:{target}")),
+                            );
+                        }
+                        present
+                    });
+                    let granted = if limits.is_empty() {
+                        rights(held[0], held[1]).to_owned()
+                    } else {
+                        limits.join(", ")
+                    };
                     return denied(
                         self.program,
                         &format!("net.host {name:?}"),
                         &format!("net:{name}"),
-                        "nothing for this host",
+                        &granted,
                         vec![],
                     );
                 }
                 result(
                     self.program,
-                    Value::Capability(Sealed::Net(Capability::Host {
+                    Value::Capability(Sealed::Net(Capability::Host(Rc::new(Grant {
                         name,
                         connect,
                         listen,
                         chain: Rc::default(),
-                    })),
+                    })))),
                     vec![],
                 )
             }
             [
-                Value::Capability(Sealed::Net(Capability::Host {
+                Value::Capability(Sealed::Net(Capability::Host(grant))),
+                Value::Int(requested),
+            ] => {
+                let Grant {
                     name,
                     connect,
                     listen,
                     chain,
-                })),
-                Value::Int(requested),
-            ] => {
+                } = grant.as_ref();
                 let Ok(port) = u16::try_from(*requested) else {
                     return error(
                         self.program,
@@ -300,30 +319,40 @@ impl Machine<'_> {
                     .as_ref()
                     .filter(|ports| admits(ports, port))
                     .map(|_| Rc::from([port]));
-                if self.net_revoked(chain)
-                    || (narrowed_connect.is_none() && narrowed_listen.is_none())
-                {
+                let operation = format!("net.host {name:?} port {port}");
+                if self.is_revoked(chain) {
                     return denied(
                         self.program,
-                        &format!("net.host {name:?} port {port}"),
+                        &operation,
+                        "nothing",
+                        "nothing: it was revoked",
+                        vec![],
+                    );
+                }
+                if narrowed_connect.is_none() && narrowed_listen.is_none() {
+                    let mut ports = connect
+                        .iter()
+                        .chain(listen)
+                        .flat_map(|list| list.iter().copied())
+                        .collect::<Vec<_>>();
+                    ports.sort_unstable();
+                    ports.dedup();
+                    return denied(
+                        self.program,
+                        &operation,
                         &format!("port {port}"),
-                        if self.net_revoked(chain) {
-                            "nothing: it was revoked".to_string()
-                        } else {
-                            format!("{} on other ports", rights(connect, listen))
-                        }
-                        .as_str(),
+                        &format!("ports {ports:?}"),
                         vec![],
                     );
                 }
                 result(
                     self.program,
-                    Value::Capability(Sealed::Net(Capability::Host {
+                    Value::Capability(Sealed::Net(Capability::Host(Rc::new(Grant {
                         name: name.clone(),
                         connect: narrowed_connect,
                         listen: narrowed_listen,
                         chain: Rc::clone(chain),
-                    })),
+                    })))),
                     vec![],
                 )
             }
@@ -332,33 +361,37 @@ impl Machine<'_> {
     }
 
     pub(super) fn begin_net(&mut self, op: Op, values: &[Value]) -> Result<HostAction, Stuck> {
-        self.fire(Rule::PNet);
         let ready = |outcome| Ok(HostAction::Ready(outcome));
         match (op, values) {
             (Op::Host, _) => ready(self.net_host(values)),
-            (Op::Name, [Value::Capability(Sealed::Net(Capability::Host { name, .. }))]) => {
-                ready(done(Value::str(name), vec![]))
+            (Op::Name, [Value::Capability(Sealed::Net(Capability::Host(grant)))]) => {
+                ready(done(Value::str(&grant.name), vec![]))
             }
             (
                 Op::Connect | Op::Listen,
                 [
-                    Value::Capability(Sealed::Net(Capability::Host {
-                        name,
-                        connect,
-                        listen,
-                        chain,
-                    })),
+                    Value::Capability(Sealed::Net(Capability::Host(grant))),
                     Value::Int(requested),
                 ],
             ) => {
+                let Grant {
+                    name,
+                    connect,
+                    listen,
+                    chain,
+                } = grant.as_ref();
                 let effect = if op == Op::Connect {
                     "net.connect"
                 } else {
                     "net.listen"
                 };
                 let ports = if op == Op::Connect { connect } else { listen };
-                let operation = format!("{effect} {name}:{requested}");
-                if self.net_revoked(chain) {
+                let operation = if op == Op::Connect {
+                    format!("{effect} {name}")
+                } else {
+                    format!("{effect} {name}:{requested}")
+                };
+                if self.is_revoked(chain) {
                     return ready(denied(
                         self.program,
                         &operation,
@@ -372,35 +405,33 @@ impl Machine<'_> {
                         self.program,
                         &operation,
                         effect,
-                        rights(connect, listen),
+                        rights(connect.is_some(), listen.is_some()),
                         vec![],
                     ));
                 };
-                let Ok(port) = u16::try_from(*requested) else {
-                    return ready(error(
-                        self.program,
-                        "Invalid",
-                        Value::str(&format!("{requested} is not a port")),
-                        vec![],
-                    ));
-                };
-                if !admits(ports, port) {
+                let port = u16::try_from(*requested).ok();
+                if !ports.is_empty() && !port.is_some_and(|value| ports.contains(&value)) {
                     return ready(denied(
                         self.program,
                         &operation,
-                        &format!("port {port}"),
+                        &format!("port {requested}"),
                         &format!("ports {ports:?}"),
                         vec![],
                     ));
                 }
-                if op == Op::Connect && port == 0 {
+                let Some(port) = port.filter(|port| op != Op::Connect || *port != 0) else {
+                    let suffix = if op == Op::Connect {
+                        " to connect to"
+                    } else {
+                        ""
+                    };
                     return ready(error(
                         self.program,
                         "Invalid",
-                        Value::str("0 is not a port to connect to"),
+                        Value::str(&format!("{requested} is not a port{suffix}")),
                         vec![],
                     ));
-                }
+                };
                 Ok(HostAction::Pending(if op == Op::Connect {
                     HostOp::Connect {
                         host: name.clone(),
@@ -418,7 +449,7 @@ impl Machine<'_> {
                 None => Err(self.no_rule(Rule::PNet, "net.local_port without a listener")),
             },
             (Op::Accept, [value]) => match listener(value, self.program.net.listener) {
-                Some((handle, _, chain)) if self.net_revoked(chain) => ready(denied(
+                Some((_, _, chain)) if self.is_revoked(chain) => ready(denied(
                     self.program,
                     "net.accept",
                     "net.accept",
@@ -431,7 +462,7 @@ impl Machine<'_> {
                 None => Err(self.no_rule(Rule::PNet, "net.accept without a listener")),
             },
             (Op::Read, [value, Value::Int(max)]) => match socket(value, self.program.net.socket) {
-                Some((_, chain)) if self.net_revoked(chain) => ready(denied(
+                Some((_, chain)) if self.is_revoked(chain) => ready(denied(
                     self.program,
                     "net.read",
                     "net.read",
@@ -450,7 +481,7 @@ impl Machine<'_> {
             },
             (Op::Write, [value, Value::Bytes(bytes)]) => {
                 match socket(value, self.program.net.socket) {
-                    Some((_, chain)) if self.net_revoked(chain) => ready(denied(
+                    Some((_, chain)) if self.is_revoked(chain) => ready(denied(
                         self.program,
                         "net.write",
                         "net.write",
@@ -468,7 +499,7 @@ impl Machine<'_> {
                 }
             }
             (Op::Shutdown, [value]) => match socket(value, self.program.net.socket) {
-                Some((_, chain)) if self.net_revoked(chain) => ready(denied(
+                Some((_, chain)) if self.is_revoked(chain) => ready(denied(
                     self.program,
                     "net.shutdown_write",
                     "net.shutdown_write",
@@ -483,7 +514,7 @@ impl Machine<'_> {
                             Err(cause) => io_error(
                                 self.program,
                                 "net.shutdown_write",
-                                cause,
+                                &cause,
                                 vec![value.clone()],
                             ),
                         },
@@ -505,12 +536,20 @@ impl Machine<'_> {
         values: &[Value],
         reply: io::Result<Reply>,
     ) -> Outcome {
-        let operation = match op {
-            Op::Connect => "net.connect",
-            Op::Listen => "net.listen",
-            Op::Accept => "net.accept",
-            Op::Read => "net.read",
-            Op::Write => "net.write",
+        let operation = match (op, values) {
+            (Op::Connect, [Value::Capability(Sealed::Net(Capability::Host(host))), _]) => {
+                format!("net.connect {}", host.name)
+            }
+            (
+                Op::Listen,
+                [
+                    Value::Capability(Sealed::Net(Capability::Host(host))),
+                    Value::Int(port),
+                ],
+            ) => format!("net.listen {}:{port}", host.name),
+            (Op::Accept, _) => "net.accept".to_owned(),
+            (Op::Read, _) => "net.read".to_owned(),
+            (Op::Write, _) => "net.write".to_owned(),
             _ => return Outcome::Undefined("a network completion without a wait"),
         };
         let inout = if matches!(op, Op::Accept | Op::Read | Op::Write) {
@@ -519,12 +558,25 @@ impl Machine<'_> {
             vec![]
         };
         let reply = match reply {
+            Ok(Reply::AddressDenied {
+                host,
+                address,
+                reason,
+            }) => {
+                return denied(
+                    self.program,
+                    &operation,
+                    &address.to_string(),
+                    &format!("{host}, which does not admit {reason}"),
+                    inout,
+                );
+            }
             Ok(reply) => reply,
-            Err(cause) => return io_error(self.program, operation, cause, inout),
+            Err(cause) => return io_error(self.program, &operation, &cause, inout),
         };
         let chain = match op {
             Op::Connect | Op::Listen => match &values[0] {
-                Value::Capability(Sealed::Net(Capability::Host { chain, .. })) => Rc::clone(chain),
+                Value::Capability(Sealed::Net(Capability::Host(grant))) => Rc::clone(&grant.chain),
                 _ => return Outcome::Undefined("network wait without its host"),
             },
             Op::Accept => match listener(&values[0], self.program.net.listener) {

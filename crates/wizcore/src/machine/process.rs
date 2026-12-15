@@ -29,21 +29,11 @@ pub enum Op {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Capability {
-    Runner {
-        bound: Rc<[String]>,
-        restricted: bool,
-        id: u64,
-        chain: Rc<[usize]>,
-    },
-}
-
-impl Capability {
-    pub(super) fn chain_mut(&mut self) -> Option<&mut Rc<[usize]>> {
-        match self {
-            Self::Runner { chain, .. } => Some(chain),
-        }
-    }
+pub struct Runner {
+    bound: Rc<[String]>,
+    restricted: bool,
+    id: u64,
+    pub(super) chain: Rc<[usize]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -220,46 +210,26 @@ impl Machine<'_> {
         self.process.next_runner += 1;
         let restricted = !effects.iter().any(|effect| effect == "process") || !bound.is_empty();
         Ok(HostAction::Ready(done(Value::Capability(
-            ValueCapability::Process(Capability::Runner {
+            ValueCapability::Runner(Rc::new(Runner {
                 bound,
                 restricted,
                 id: self.process.next_runner,
                 chain: Rc::default(),
-            }),
+            })),
         ))))
-    }
-
-    fn process_runner_parts<'a>(
-        &self,
-        value: &'a Value,
-    ) -> Option<(&'a [String], bool, u64, &'a [usize])> {
-        let Value::Capability(ValueCapability::Process(Capability::Runner {
-            bound,
-            restricted,
-            id,
-            chain,
-        })) = value
-        else {
-            return None;
-        };
-        Some((bound, *restricted, *id, chain))
-    }
-
-    fn process_revoked(&self, chain: &[usize]) -> bool {
-        chain.iter().any(|&id| self.revoked[id])
     }
 
     fn process_spawn(&mut self, values: &[Value]) -> Result<HostAction, Stuck> {
         let [runner, command_value] = values else {
             return Err(self.no_rule(Rule::PProcess, "process.spawn arguments"));
         };
-        let Some((bound, restricted, runner_id, chain)) = self.process_runner_parts(runner) else {
+        let Value::Capability(ValueCapability::Runner(runner)) = runner else {
             return Err(self.no_rule(Rule::PCap, "process.spawn without a runner"));
         };
         let Some(spec) = command(command_value) else {
             return Err(self.no_rule(Rule::PProcess, "process.spawn without a command"));
         };
-        if self.process_revoked(chain) {
+        if self.is_revoked(&runner.chain) {
             return Ok(HostAction::Ready(denied(
                 self.program,
                 "process.spawn",
@@ -267,7 +237,8 @@ impl Machine<'_> {
                 "nothing: it was revoked",
             )));
         }
-        if restricted && !bound.iter().any(|exe| exe == &spec.exe) {
+        let bound = &runner.bound;
+        if runner.restricted && !bound.iter().any(|exe| exe == &spec.exe) {
             let granted = if bound.is_empty() {
                 "nothing".to_owned()
             } else {
@@ -290,7 +261,7 @@ impl Machine<'_> {
                 self.process.children.insert(
                     spawned.child,
                     Child {
-                        runner: runner_id,
+                        runner: runner.id,
                         identity: None,
                     },
                 );
@@ -359,7 +330,7 @@ impl Machine<'_> {
         let [runner, id_value] = values else {
             return Err(self.no_rule(Rule::PProcess, "process identity operation arguments"));
         };
-        let Some((_, _, runner_id, chain)) = self.process_runner_parts(runner) else {
+        let Value::Capability(ValueCapability::Runner(runner)) = runner else {
             return Err(self.no_rule(Rule::PCap, "process identity operation without a runner"));
         };
         let Some(id) = identity(id_value, self.program.process.identity) else {
@@ -373,7 +344,7 @@ impl Machine<'_> {
         } else {
             "process.terminate"
         };
-        if self.process_revoked(chain) {
+        if self.is_revoked(&runner.chain) {
             return Ok(HostAction::Ready(denied(
                 self.program,
                 name,
@@ -385,7 +356,7 @@ impl Machine<'_> {
             .process
             .children
             .values()
-            .any(|child| child.runner == runner_id && child.identity.as_ref() == Some(&id))
+            .any(|child| child.runner == runner.id && child.identity.as_ref() == Some(&id))
         {
             return Ok(HostAction::Ready(denied(
                 self.program,
@@ -556,7 +527,7 @@ impl Machine<'_> {
                 rest.push(first.clone());
                 Outcome::Failed { fail, rest }
             }
-            other => other,
+            other @ Outcome::Undefined(_) => other,
         }
     }
 

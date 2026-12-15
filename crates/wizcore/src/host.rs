@@ -33,8 +33,19 @@ pub enum Reply {
     Bytes(Vec<u8>),
     Count(u64),
     Exit(ExitStatus),
-    Socket { handle: u64, peer: String },
-    Listening { handle: u64, port: u16 },
+    Socket {
+        handle: u64,
+        peer: String,
+    },
+    Listening {
+        handle: u64,
+        port: u16,
+    },
+    AddressDenied {
+        host: String,
+        address: std::net::IpAddr,
+        reason: &'static str,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

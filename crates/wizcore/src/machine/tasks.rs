@@ -340,7 +340,7 @@ impl Machine<'_> {
                     self.task_mut(task).resume = Some(Resume::Host(result));
                     self.wake(task);
                 } else {
-                    self.discard(result);
+                    self.discard(&result);
                 }
             }
             if block && !completed && !self.host_signal() {
@@ -1238,10 +1238,10 @@ impl Machine<'_> {
         self.raise_holding(call.temps, failure, call.site);
     }
 
-    fn discard(&mut self, reply: std::io::Result<Reply>) {
+    fn discard(&mut self, reply: &std::io::Result<Reply>) {
         if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) = reply {
             self.fire(Rule::PDriver);
-            let _ = self.driver.network(NetRequest::Close { handle });
+            let _ = self.driver.network(NetRequest::Close { handle: *handle });
         }
     }
 
@@ -1250,7 +1250,7 @@ impl Machine<'_> {
         let resume = self.task_mut(me).resume.take();
         if let Some(failure) = self.checkpoint(call.site) {
             if let Some(Resume::Host(reply)) = resume {
-                self.discard(reply);
+                self.discard(&reply);
             }
             self.abort_host(call, failure);
             return Ok(());

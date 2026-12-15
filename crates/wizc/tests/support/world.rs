@@ -7,6 +7,7 @@ use wizexec::runtime::files::{
     OpenMode as HostOpenMode, Removal as HostRemoval,
 };
 use wizexec::runtime::host::{self as runtime_host, HostOp, HostSignal, OpId, ProcRequest, Reply};
+use wizexec::runtime::network::AddressDenied;
 use wizexec::runtime::{NetRequest, RuntimeDriver, SimulationDriver};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
@@ -68,6 +69,19 @@ fn host_op(operation: host::HostOp) -> HostOp {
         host::HostOp::Recv { socket, max } => HostOp::Recv { socket, max },
         host::HostOp::Send { socket, bytes } => HostOp::Send { socket, bytes },
     }
+}
+
+fn core_completion(result: io::Result<Reply>) -> io::Result<host::Reply> {
+    if let Err(error) = &result
+        && let Some(denial) = AddressDenied::of(error)
+    {
+        return Ok(host::Reply::AddressDenied {
+            host: denial.host.clone(),
+            address: denial.address,
+            reason: denial.reason,
+        });
+    }
+    result.map(core_reply)
 }
 
 fn core_reply(reply: Reply) -> host::Reply {
@@ -159,7 +173,7 @@ impl Host for World {
         self.0
             .complete(block)
             .into_iter()
-            .map(|completion| (completion.op.0, completion.result.map(core_reply)))
+            .map(|completion| (completion.op.0, core_completion(completion.result)))
             .collect()
     }
 

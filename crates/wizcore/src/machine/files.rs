@@ -340,7 +340,7 @@ impl Machine<'_> {
         let mut view = value.clone();
         let chain = match &mut view {
             Value::Capability(Capability::Directory { chain, .. }) => Some(chain),
-            Value::Capability(Capability::Process(handle)) => handle.chain_mut(),
+            Value::Capability(Capability::Runner(runner)) => Some(&mut Rc::make_mut(runner).chain),
             Value::Capability(Capability::Net(handle)) => handle.chain_mut(),
             _ => None,
         };
@@ -365,7 +365,7 @@ impl Machine<'_> {
     }
 
     fn revoked_view(&self, op: Op, chain: &[usize]) -> Option<Outcome> {
-        if !chain.iter().any(|&id| self.revoked[id]) {
+        if !self.is_revoked(chain) {
             return None;
         }
         let (name, access) = operation(op);

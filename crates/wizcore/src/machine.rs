@@ -770,6 +770,10 @@ impl<'program> Machine<'program> {
         Tag(self.retired.len() as u64 - 1)
     }
 
+    fn is_revoked(&self, chain: &[usize]) -> bool {
+        chain.iter().any(|&id| self.revoked[id])
+    }
+
     fn retire(&mut self, tag: Tag) -> Stepped {
         let retired = &mut self.retired[tag.0 as usize];
         if *retired {
