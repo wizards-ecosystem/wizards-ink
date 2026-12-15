@@ -1,0 +1,511 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ptr::{self, NonNull};
+
+use corosensei::{Coroutine, CoroutineResult, Yielder};
+
+use crate::execution::{ExecutionProfile, FUEL, TaskKey};
+use crate::runtime::RuntimeDriver;
+use crate::scheduler::{Ready, TaskSlots};
+
+use super::abi::{
+    self, Closure, Context, LayoutId, ScopeAction, SiteId, SpawnEntry, Status, Task, TaskState,
+};
+use super::failure::{Cause, Failure};
+use super::object::Objects;
+use super::{fiber, start};
+
+type Handle = NonNull<Task>;
+type Stack = Coroutine<Resume, Request, Status>;
+
+#[derive(Clone, Copy)]
+pub(super) enum Request {
+    Start,
+    Poll,
+    Yield,
+    Spawn {
+        closure: NonNull<Closure>,
+        entry: SpawnEntry,
+        layout: LayoutId,
+        site: SiteId,
+    },
+    Scope(ScopeAction),
+    Join(Handle),
+    Cancel(Handle),
+}
+
+pub(super) enum Reply {
+    Ready,
+    Spawned(Handle),
+    Retired(Vec<Handle>, Option<Failure>),
+    Failed(Failure),
+}
+
+struct Resume {
+    task: *mut (),
+    reply: Reply,
+    interrupt: bool,
+}
+
+pub(super) unsafe fn switch(context: *mut Context, request: Request) -> Reply {
+    // SAFETY: Only this coroutine can use its yielder. No activation borrow crosses
+    // the suspension. The scheduler supplies a fresh pointer on every resume.
+    unsafe {
+        let yielder = &*(*context).yielder.cast::<Yielder<Resume, Request>>();
+        (*context).task = ptr::null_mut();
+        let resumed = yielder.suspend(request);
+        (*context).task = resumed.task;
+        resumed.reply
+    }
+}
+
+enum Entry {
+    Root(abi::Entry),
+    Child {
+        closure: NonNull<Closure>,
+        entry: SpawnEntry,
+        handle: Handle,
+    },
+}
+
+fn stack(
+    profile: ExecutionProfile,
+    frame: usize,
+    constants: *mut abi::Constant,
+    entry: Entry,
+) -> Result<Stack, Failure> {
+    fiber::create(profile, frame, move |yielder, floor, resume: Resume| {
+        let mut context = Context {
+            depth_limit: profile.max_call_depth(),
+            floor,
+            fuel: FUEL,
+            interrupt: u32::from(resume.interrupt),
+            task: resume.task,
+            constants,
+            yielder: ptr::from_ref(yielder).cast(),
+            ..Context::new()
+        };
+        // SAFETY: The scheduler retains all counts, code and constants through retirement.
+        unsafe {
+            let status = match entry {
+                Entry::Root(body) => body(&mut context),
+                Entry::Child {
+                    closure,
+                    entry,
+                    handle,
+                } => {
+                    let dst = ptr::addr_of_mut!((*handle.as_ptr()).result).cast();
+                    let status = entry(&mut context, closure.as_ptr(), dst);
+                    let released = start::wizzy_cleanup(&mut context, closure.as_ptr().cast());
+                    start::merge(&mut context, status, released)
+                }
+            };
+            start::finish_closes(&mut context, status)
+        }
+    })
+}
+
+#[derive(Default)]
+struct Scope {
+    children: BTreeMap<usize, TaskKey>,
+    handles: Vec<Handle>,
+    failure: Option<Failure>,
+}
+
+impl Scope {
+    fn record(&mut self, failure: Failure) {
+        if let Some(first) = self.failure.as_mut() {
+            first.suppressed.push(failure);
+        } else {
+            self.failure = Some(failure);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Parent {
+    owner: TaskKey,
+    scope: usize,
+    child: usize,
+    handle: Handle,
+    site: SiteId,
+}
+
+struct Runnable {
+    key: TaskKey,
+    parent: Option<Parent>,
+    stack: Stack,
+    state: start::State,
+    request: Request,
+    scopes: Vec<Scope>,
+    cancelling: bool,
+    stalled: bool,
+}
+
+impl Runnable {
+    fn new(key: TaskKey, parent: Option<Parent>, stack: Stack) -> Self {
+        Self {
+            key,
+            parent,
+            stack,
+            state: start::State::default(),
+            request: Request::Start,
+            scopes: Vec::new(),
+            cancelling: false,
+            stalled: false,
+        }
+    }
+    fn children(&self) -> impl Iterator<Item = TaskKey> + '_ {
+        self.scopes
+            .iter()
+            .flat_map(|scope| scope.children.values().copied())
+    }
+}
+
+struct Scheduler<'run, 'data> {
+    tasks: TaskSlots<Runnable>,
+    ready: Ready,
+    profile: ExecutionProfile,
+    frame: usize,
+    constants: *mut abi::Constant,
+    memory: &'run RefCell<Objects<'data>>,
+    driver: &'run mut dyn RuntimeDriver,
+}
+
+pub(super) unsafe fn run(
+    entry: abi::Entry,
+    profile: ExecutionProfile,
+    frame: usize,
+    constants: usize,
+    memory: &RefCell<Objects<'_>>,
+    driver: &mut dyn RuntimeDriver,
+) -> Result<(), Failure> {
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(constants)
+        .map_err(|_| fiber::exhausted())?;
+    slots.resize_with(constants, abi::Constant::default);
+    let constants = slots.as_mut_ptr();
+    let root = Runnable::new(
+        TaskKey::ROOT,
+        None,
+        stack(profile, frame, constants, Entry::Root(entry))?,
+    );
+    let outcome = Scheduler {
+        tasks: TaskSlots::new(root),
+        ready: Ready::default(),
+        profile,
+        frame,
+        constants,
+        memory,
+        driver,
+    }
+    .run();
+    for slot in slots {
+        if let Some(object) = NonNull::new(slot.owner) {
+            // SAFETY: The last task retired. A filled constant slot owns one count.
+            unsafe {
+                memory.borrow_mut().consume(object);
+            }
+        }
+    }
+    outcome
+}
+
+enum Progress {
+    Resume(Reply),
+    Park,
+}
+
+fn failure(cause: Cause) -> Failure {
+    Failure {
+        cause,
+        trace: Vec::new(),
+        suppressed: Vec::new(),
+    }
+}
+
+impl Scheduler<'_, '_> {
+    fn run(&mut self) -> Result<(), Failure> {
+        let mut slot = 0;
+        loop {
+            let mut task = self.tasks[slot].take().expect("a ready task is live");
+            if let Some(status) = self.turn(&mut task) {
+                let outcome = task.state.unwind.finish(status);
+                let Some(parent) = task.parent else {
+                    return outcome;
+                };
+                self.retire(parent, task.key, outcome);
+            } else {
+                self.tasks[slot] = Some(task);
+            }
+            slot = self
+                .ready
+                .next(self.driver)
+                .unwrap_or_else(|| self.stalled());
+        }
+    }
+
+    fn turn(&mut self, task: &mut Runnable) -> Option<Status> {
+        loop {
+            let first = matches!(task.request, Request::Start);
+            let reply = match self.schedule(task) {
+                Progress::Resume(reply) => reply,
+                Progress::Park => return None,
+            };
+            let result = start::activate(&mut task.state, self.memory, self.driver, |activation| {
+                task.stack.resume(Resume {
+                    task: activation,
+                    reply,
+                    interrupt: first && task.cancelling,
+                })
+            });
+            match result {
+                CoroutineResult::Return(status) => return Some(status),
+                CoroutineResult::Yield(Request::Yield) => {
+                    task.request = Request::Poll;
+                    self.ready.enqueue(task.key.slot as usize);
+                    return None;
+                }
+                CoroutineResult::Yield(request) => task.request = request,
+            }
+        }
+    }
+
+    fn spawn(
+        &mut self,
+        task: &mut Runnable,
+        closure: NonNull<Closure>,
+        entry: SpawnEntry,
+        layout: LayoutId,
+        site: SiteId,
+    ) -> Result<Handle, Failure> {
+        let index = task.scopes.len().checked_sub(1).expect("spawn has a scope");
+        let scope = &mut task.scopes[index];
+        scope
+            .handles
+            .try_reserve(1)
+            .map_err(|_| fiber::exhausted())?;
+        let object = self
+            .memory
+            .borrow_mut()
+            .allocate(layout, size_of::<Task>())
+            .map_err(|reason| failure(Cause::Memory(reason)))?;
+        let handle = object.cast::<Task>();
+        // SAFETY: This new, private allocation has space for a Task. No result is live yet.
+        unsafe {
+            let ptr = handle.as_ptr();
+            ptr::addr_of_mut!((*ptr).result).write_bytes(0, 1);
+            ptr::addr_of_mut!((*ptr).state).write(TaskState::Running);
+            ptr::addr_of_mut!((*ptr).slot).write(0);
+            ptr::addr_of_mut!((*ptr).generation).write(0);
+        }
+        let child = match stack(
+            self.profile,
+            self.frame,
+            self.constants,
+            Entry::Child {
+                closure,
+                entry,
+                handle,
+            },
+        ) {
+            Ok(child) => child,
+            Err(error) => {
+                // SAFETY: No task or scope has taken the newly allocated count.
+                unsafe {
+                    self.memory.borrow_mut().consume(object);
+                }
+                return Err(error);
+            }
+        };
+        let key = self.tasks.allocate();
+        // SAFETY: Scope and caller own the two handle counts. The child retains the closure.
+        unsafe {
+            (*handle.as_ptr()).slot = key.slot;
+            (*handle.as_ptr()).generation = key.generation;
+            object.as_ref().count.set(2);
+            let count = &closure.as_ref().header.count;
+            count.set(count.get() + 1);
+        }
+        let parent = Parent {
+            owner: task.key,
+            scope: index,
+            child: scope.handles.len(),
+            handle,
+            site,
+        };
+        scope.children.insert(parent.child, key);
+        scope.handles.push(handle);
+        self.tasks[key.slot as usize] = Some(Runnable::new(key, Some(parent), child));
+        self.ready.enqueue(key.slot as usize);
+        Ok(handle)
+    }
+
+    fn cancel(&mut self, key: TaskKey) {
+        let mut pending = vec![key];
+        while let Some(key) = pending.pop() {
+            let Some(task) = self.tasks.get_task_mut(key) else {
+                continue;
+            };
+            if std::mem::replace(&mut task.cancelling, true) {
+                continue;
+            }
+            pending.extend(task.children());
+            self.ready.enqueue(key.slot as usize);
+        }
+    }
+
+    fn schedule(&mut self, task: &mut Runnable) -> Progress {
+        let request = task.request;
+        if matches!(request, Request::Start) {
+            return Progress::Resume(Reply::Ready);
+        }
+        let leaving = matches!(
+            request,
+            Request::Scope(ScopeAction::Exit | ScopeAction::Unwind)
+        );
+        let shielded = task.state.unwind.active();
+        let mut interrupted = None;
+        if std::mem::take(&mut task.stalled) {
+            interrupted = Some(failure(Cause::Panic(
+                "every task is blocked: the program cannot make progress".to_owned(),
+            )));
+        } else if !shielded {
+            if task.cancelling {
+                interrupted = Some(failure(Cause::Interrupted));
+            } else if let Some(scope) = task.scopes.iter_mut().find(|s| s.failure.is_some()) {
+                interrupted = scope.failure.take();
+            }
+        }
+        if let Some(error) = interrupted {
+            for child in task.children() {
+                self.cancel(child);
+            }
+            if !leaving {
+                return Progress::Resume(Reply::Failed(error));
+            }
+            let scope = task.scopes.last_mut().expect("closing a task scope");
+            if scope.failure.is_none() {
+                scope.record(error);
+            }
+        }
+        let reply = match request {
+            Request::Start | Request::Yield => unreachable!(),
+            Request::Poll => Reply::Ready,
+            Request::Scope(ScopeAction::Enter) => {
+                if task.scopes.try_reserve(1).is_err() {
+                    Reply::Failed(fiber::exhausted())
+                } else {
+                    task.scopes.push(Scope::default());
+                    Reply::Ready
+                }
+            }
+            Request::Scope(action) => {
+                let scope = task.scopes.last().expect("closing a task scope");
+                if !scope.children.is_empty() {
+                    if matches!(action, ScopeAction::Unwind) || scope.failure.is_some() {
+                        for &child in scope.children.values() {
+                            self.cancel(child);
+                        }
+                    }
+                    return Progress::Park;
+                }
+                let scope = task.scopes.pop().expect("closing a task scope");
+                Reply::Retired(scope.handles, scope.failure)
+            }
+            Request::Spawn {
+                closure,
+                entry,
+                layout,
+                site,
+            } => match self.spawn(task, closure, entry, layout, site) {
+                Ok(handle) => Reply::Spawned(handle),
+                Err(error) => Reply::Failed(error),
+            },
+            Request::Join(mut handle) => {
+                // SAFETY: The joiner retains this handle until the request returns.
+                let handle = unsafe { handle.as_mut() };
+                let message = match handle.state {
+                    TaskState::Running => return Progress::Park,
+                    TaskState::Done => {
+                        handle.state = TaskState::Taken;
+                        return Progress::Resume(Reply::Ready);
+                    }
+                    TaskState::Cancelled => "joined a task that its scope cancelled",
+                    TaskState::Taken => "joined a task whose result was already taken",
+                    TaskState::Exited => "joined a task after the scope that started it exited",
+                };
+                Reply::Failed(failure(Cause::Panic(message.to_owned())))
+            }
+            Request::Cancel(handle) => {
+                // SAFETY: The caller retains this handle for the duration of cancellation.
+                let handle = unsafe { handle.as_ref() };
+                if handle.state == TaskState::Running {
+                    self.cancel(TaskKey {
+                        slot: handle.slot,
+                        generation: handle.generation,
+                    });
+                }
+                Reply::Ready
+            }
+        };
+        Progress::Resume(reply)
+    }
+
+    fn retire(&mut self, parent: Parent, key: TaskKey, outcome: Result<(), Failure>) {
+        let owner = self
+            .tasks
+            .get_task_mut(parent.owner)
+            .expect("a child has a live scope owner");
+        let scope = &mut owner.scopes[parent.scope];
+        scope.children.remove(&parent.child);
+        // SAFETY: The parent scope retains the result slot until its last child returns.
+        unsafe {
+            (*parent.handle.as_ptr()).state = if outcome.is_ok() {
+                TaskState::Done
+            } else {
+                TaskState::Cancelled
+            };
+        }
+        if let Err(mut error) = outcome {
+            if matches!(error.cause, Cause::Interrupted) {
+                for cleanup in error.suppressed {
+                    scope.record(cleanup);
+                }
+            } else {
+                error.trace.push(parent.site);
+                scope.record(error);
+            }
+        }
+        let wake = scope.failure.is_some()
+            || match owner.request {
+                Request::Scope(ScopeAction::Exit | ScopeAction::Unwind) => {
+                    scope.children.is_empty()
+                }
+                Request::Join(handle) => handle == parent.handle,
+                _ => false,
+            };
+        if scope.failure.is_some() {
+            let siblings = scope.children.values().copied().collect::<Vec<_>>();
+            for sibling in siblings {
+                self.cancel(sibling);
+            }
+        }
+        if wake {
+            self.ready.enqueue(parent.owner.slot as usize);
+        }
+        self.tasks.retire(key.slot as usize);
+    }
+
+    fn stalled(&mut self) -> usize {
+        let slot = self
+            .tasks
+            .iter()
+            .position(|task| task.as_ref().is_some_and(|t| t.children().next().is_none()))
+            .expect("a stalled task has a leaf");
+        let task = self.tasks[slot].as_mut().expect("a live task");
+        task.stalled = true;
+        slot
+    }
+}

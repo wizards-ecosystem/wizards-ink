@@ -1,0 +1,121 @@
+use std::ptr::{self, NonNull};
+
+use super::abi::{
+    self, Closure, Context, Header, LayoutId, ScopeAction, SiteId, SpawnEntry, Status, Task,
+    TaskState,
+};
+use super::scheduler::{self, Reply, Request};
+use super::start;
+
+unsafe fn perform(context: *mut Context, request: Request) -> Status {
+    // SAFETY: Every operand stays owned by the suspended frame until it receives a reply.
+    unsafe {
+        match scheduler::switch(context, request) {
+            Reply::Ready => abi::RETURNED,
+            Reply::Failed(error) => start::deliver(context, error),
+            _ => unreachable!("a status request has no payload"),
+        }
+    }
+}
+
+pub(super) unsafe fn checkpoint(context: *mut Context, site: SiteId, yield_turn: bool) -> Status {
+    let request = if yield_turn {
+        Request::Yield
+    } else {
+        Request::Poll
+    };
+    // SAFETY: The resumed activation owns the failure and its source location.
+    unsafe {
+        let status = perform(context, request);
+        if status != abi::RETURNED {
+            start::wizzy_trace(context, site);
+        }
+        status
+    }
+}
+
+/// # Safety
+/// The task owns this scope boundary and retires it once on every exit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_scope(context: *mut Context, action: ScopeAction) -> Status {
+    // SAFETY: Only a quiescent scope transfers its handles to the owner for cleanup.
+    unsafe {
+        match scheduler::switch(context, Request::Scope(action)) {
+            Reply::Ready => abi::RETURNED,
+            Reply::Failed(error) => start::deliver(context, error),
+            Reply::Retired(handles, error) => {
+                let mut status =
+                    error.map_or(abi::RETURNED, |error| start::deliver(context, error));
+                for handle in handles {
+                    let task = handle.as_ptr();
+                    if (*task).state == TaskState::Done {
+                        (*task).state = TaskState::Exited;
+                        let id = (*task).header.layout;
+                        let counted = start::inspect(context, None, |table| {
+                            Ok(!table.payload(id, 0).2.is_empty())
+                        })
+                        .expect("task result layout");
+                        if counted {
+                            let slot = ptr::addr_of_mut!((*task).result).cast::<*mut Header>();
+                            let result = slot.replace(ptr::null_mut());
+                            let released = start::wizzy_cleanup(context, result);
+                            status = start::merge(context, status, released);
+                        }
+                    }
+                    let released = start::wizzy_cleanup(context, task.cast());
+                    status = start::merge(context, status, released);
+                }
+                status
+            }
+            Reply::Spawned(_) => unreachable!("a scope returns only retired handles"),
+        }
+    }
+}
+
+/// # Safety
+/// The closure and adapter agree on the zero-argument signature and task result layout.
+/// The caller retains the closure throughout this request.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_spawn(
+    context: *mut Context,
+    closure: NonNull<Closure>,
+    entry: SpawnEntry,
+    layout: LayoutId,
+    site: SiteId,
+) -> *mut Task {
+    // SAFETY: The scheduler takes its own closure count on successful admission.
+    unsafe {
+        match scheduler::switch(
+            context,
+            Request::Spawn {
+                closure,
+                entry,
+                layout,
+                site,
+            },
+        ) {
+            Reply::Spawned(handle) => handle.as_ptr(),
+            Reply::Failed(error) => {
+                start::deliver(context, error);
+                ptr::null_mut()
+            }
+            _ => unreachable!("a spawn returns a handle or a failure"),
+        }
+    }
+}
+
+/// # Safety
+/// The caller holds the task handle until this returns, then moves the result on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_join(context: *mut Context, handle: NonNull<Task>) -> Status {
+    // SAFETY: The caller owns a handle throughout the wait.
+    unsafe { perform(context, Request::Join(handle)) }
+}
+
+/// # Safety
+/// The caller holds the task handle until this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_cancel(context: *mut Context, handle: NonNull<Task>) -> Status {
+    // SAFETY: The caller owns a handle throughout the request.
+    unsafe { perform(context, Request::Cancel(handle)) }
+}

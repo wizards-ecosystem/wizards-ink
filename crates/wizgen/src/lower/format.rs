@@ -66,6 +66,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Form::Sequence { .. } => (Kind::Sequence, None),
             Form::Callable
             | Form::Environment
+            | Form::Task { .. }
             | Form::Cell
             | Form::Erased
             | Form::Dictionary

@@ -23,6 +23,7 @@ pub enum Kind {
     Deque,
     Heap,
     Callable,
+    Task,
 }
 
 #[repr(u32)]

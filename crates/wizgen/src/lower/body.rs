@@ -36,7 +36,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) pc: usize,
     pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
     pub(super) owners: BTreeMap<Reg, Variable>,
-    pub(super) unwind: BTreeMap<u32, Block>,
+    pub(super) unwind: BTreeMap<(u32, Option<usize>), Block>,
     pub(super) selected: HashMap<Place, super::vacancy::Selection>,
     pub(super) failed: Block,
 }
@@ -310,6 +310,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             Op::VariantRef(dst, id, tag) => self.reference(dst, Reference::Variant(id.0, tag)),
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
+            Op::ScopeEnter => self.scope(abi::ScopeAction::Enter),
+            Op::ScopeExit => self.scope(abi::ScopeAction::Exit),
+            Op::Spawn(dst, source) => self.spawn(dst, source),
             Op::Closure(dst, body, captures) => self.make_closure(dst, body, captures),
             Op::Dictionary(dst, conformance, start, count) => {
                 self.dictionary(dst, conformance, start, count)

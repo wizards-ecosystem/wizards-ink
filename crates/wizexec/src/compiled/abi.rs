@@ -48,6 +48,35 @@ pub struct Closure {
     pub code: *const (),
 }
 
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TaskState {
+    Running,
+    Done,
+    Cancelled,
+    Taken,
+    Exited,
+}
+
+#[repr(C)]
+pub struct Task {
+    pub(super) header: Header,
+    pub(super) slot: u32,
+    pub(super) state: TaskState,
+    pub(super) generation: u64,
+    pub(super) result: [std::mem::MaybeUninit<u64>; 3],
+}
+
+pub const TASK_RESULT: i32 = offset_of!(Task, result) as i32;
+pub type SpawnEntry = unsafe extern "C" fn(*mut Context, *mut Closure, *mut u8) -> Status;
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+pub enum ScopeAction {
+    Enter,
+    Exit,
+    Unwind,
+}
+
 pub const CLOSURE_CODE: i32 = offset_of!(Closure, code) as i32;
 
 /// A `List` or `Bytes` value: a window over a counted buffer, which slicing shares.
@@ -114,6 +143,7 @@ pub struct Context {
     pub floor: usize,
     /// The runtime's task, opaque to compiled code.
     pub task: *mut (),
+    pub(super) yielder: *const (),
     pub constants: *mut Constant,
     /// Module, span start and span end for an indirect call to a host builtin.
     pub indirect_source: [u32; 3],
@@ -129,6 +159,7 @@ impl Context {
             fuel: 0,
             floor: usize::MAX,
             task: std::ptr::null_mut(),
+            yielder: std::ptr::null(),
             constants: std::ptr::null_mut(),
             indirect_source: [0; 3],
         }

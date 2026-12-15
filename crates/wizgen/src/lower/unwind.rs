@@ -18,9 +18,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn plan(&mut self, plan: u32) -> Block {
+        self.scoped_plan(plan, self.typing.scope(self.pc))
+    }
+
+    fn scoped_plan(&mut self, plan: u32, scope: Option<usize>) -> Block {
         *self
             .unwind
-            .entry(plan)
+            .entry((plan, scope))
             .or_insert_with(|| self.b.create_block())
     }
 
@@ -123,10 +127,64 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().bor(failed, status)
     }
 
-    fn cleanup(&mut self, plan: u32, unwinding: bool) -> Result<Value, String> {
+    fn scope_call(&mut self, action: abi::ScopeAction) -> Value {
+        let action = self.b.ins().iconst(types::I32, action as i64);
+        let call = self.b.ins().call(self.runtime.scope, &[self.ctx, action]);
+        self.b.inst_results(call)[0]
+    }
+
+    pub(super) fn scope(&mut self, action: abi::ScopeAction) -> Result<(), String> {
+        let scope = match action {
+            abi::ScopeAction::Enter => self.typing.scope(self.pc),
+            abi::ScopeAction::Exit => self.typing.scope(
+                self.typing
+                    .scope(self.pc)
+                    .ok_or("scope exit without entry")?,
+            ),
+            abi::ScopeAction::Unwind => unreachable!(),
+        };
+        let status = self.scope_call(action);
+        let next = self.b.create_block();
+        let refused = self.b.create_block();
+        self.b.ins().brif(status, refused, &[], next, &[]);
+        self.b.switch_to_block(refused);
+        let site = self.site();
+        self.b.ins().call(self.runtime.trace, &[self.ctx, site]);
+        let failed = self.scoped_plan(self.guest().body.unwind[self.pc], scope);
+        self.b.ins().jump(failed, &[]);
+        self.b.switch_to_block(next);
+        Ok(())
+    }
+
+    fn retire_scopes(
+        &mut self,
+        scope: &mut Option<usize>,
+        before: Option<Reg>,
+        mut failed: Value,
+    ) -> Value {
+        while let Some(entry) = *scope {
+            let plan = self.guest().body.unwind[entry];
+            let owners = &self.compiler.program.cleanups[plan as usize].entries;
+            if before.is_some_and(|reg| !owners.iter().any(|owner| owner.slot == reg)) {
+                break;
+            }
+            let status = self.scope_call(abi::ScopeAction::Unwind);
+            failed = self.merge_status(failed, status);
+            *scope = self.typing.scope(entry);
+        }
+        failed
+    }
+
+    fn cleanup(
+        &mut self,
+        plan: u32,
+        unwinding: bool,
+        mut scope: Option<usize>,
+    ) -> Result<Value, String> {
         let plan = &self.compiler.program.cleanups[plan as usize];
         let mut failed = self.b.ins().iconst(types::I32, i64::from(unwinding));
         for drop in &plan.entries {
+            failed = self.retire_scopes(&mut scope, Some(drop.slot), failed);
             for &place in &plan.vacancies {
                 if place.root == Root::Local(drop.slot) {
                     failed = self.retire_index(place, failed)?;
@@ -138,6 +196,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.release(drop.slot);
             }
         }
+        failed = self.retire_scopes(&mut scope, None, failed);
         if let Some(reg) = plan.retiring {
             failed = self.abandon(reg, self.runtime.retire, failed);
         }
@@ -154,7 +213,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn clean(&mut self, plan: u32) -> Result<(), String> {
-        let failed = self.cleanup(plan, false)?;
+        let failed = self.cleanup(plan, false, None)?;
         self.status(failed);
         Ok(())
     }
@@ -191,9 +250,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn exits(&mut self) -> Result<(), String> {
-        for (plan, block) in std::mem::take(&mut self.unwind) {
+        for ((plan, scope), block) in std::mem::take(&mut self.unwind) {
             self.b.switch_to_block(block);
-            self.cleanup(plan, true)?;
+            self.cleanup(plan, true, scope)?;
             self.b.ins().jump(self.failed, &[]);
         }
         self.b.switch_to_block(self.failed);

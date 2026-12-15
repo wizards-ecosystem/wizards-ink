@@ -41,6 +41,10 @@ impl Metadata {
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
                 Form::Erased => Kind::Erased,
+                Form::Task { .. } => {
+                    data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
+                    Kind::Task
+                }
                 Form::Dictionary => {
                     data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
                     Kind::Dictionary

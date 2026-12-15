@@ -1,6 +1,6 @@
 //! Sparse instruction typing for native lowering.
 
-use wizir::code::{Access, Binding, Body, Reg, Shape, Type, TypeId, Types};
+use wizir::code::{Access, Binding, Body, Op, Reg, Shape, Type, TypeId, Types};
 use wizir::types::{self, Event};
 
 #[derive(Default)]
@@ -9,6 +9,7 @@ struct Instruction {
     displaced: Vec<(Reg, Type)>,
     result: Option<Type>,
     continues: bool,
+    scope: Option<usize>,
 }
 
 /// The verified types a lowering actually reads, not a register-by-instruction matrix.
@@ -78,20 +79,38 @@ impl Typing {
             }
         }
         let types = context.types.borrow();
+        if body.code.is_empty() {
+            return Err("native body has no instructions".to_owned());
+        }
         let mut live = vec![false; body.code.len()];
+        let mut scopes: Vec<Option<Option<usize>>> = vec![None; body.code.len()];
+        let mut parents = vec![None; body.code.len()];
+        scopes[0] = Some(None);
         let mut next = vec![0usize];
         while let Some(pc) = next.pop() {
             if live[pc] {
                 continue;
             }
             live[pc] = true;
+            let scope = scopes[pc].expect("a queued instruction has an incoming scope");
             let instruction = instructions[pc]
                 .as_mut()
                 .ok_or("a live instruction has no type state")?;
+            instruction.scope = scope;
             let op = body.code[pc];
-            if let Some(target) = types::branch_target(op) {
-                next.push(target as usize);
-            }
+            let outgoing = match op {
+                Op::ScopeEnter => {
+                    parents[pc] = scope;
+                    Some(pc)
+                }
+                Op::ScopeExit => {
+                    let enter = scope.ok_or_else(|| {
+                        format!("native scope exit at instruction {pc} has no entry")
+                    })?;
+                    parents[enter]
+                }
+                _ => scope,
+            };
             instruction.continues = types::falls_through(op)
                 && !matches!(
                     instruction
@@ -100,8 +119,27 @@ impl Typing {
                         .and_then(|ty| types.get(ty)),
                     Some(Shape::Never)
                 );
+            let mut arrive = |target: usize| -> Result<(), String> {
+                let incoming = scopes
+                    .get_mut(target)
+                    .ok_or_else(|| format!("native branch targets unknown instruction {target}"))?;
+                match incoming {
+                    Some(previous) if *previous != outgoing => Err(format!(
+                        "native scope differs on paths to instruction {target}"
+                    )),
+                    Some(_) => Ok(()),
+                    None => {
+                        *incoming = Some(outgoing);
+                        next.push(target);
+                        Ok(())
+                    }
+                }
+            };
+            if let Some(target) = types::branch_target(op) {
+                arrive(target as usize)?;
+            }
             if instruction.continues && pc + 1 < body.code.len() {
-                next.push(pc + 1);
+                arrive(pc + 1)?;
             }
         }
         for (row, live) in instructions.iter_mut().zip(live) {
@@ -151,6 +189,10 @@ impl Typing {
 
     pub(super) fn reachable(&self, pc: usize) -> bool {
         self.instructions.get(pc).is_some_and(Option::is_some)
+    }
+
+    pub(super) fn scope(&self, pc: usize) -> Option<usize> {
+        self.instructions.get(pc)?.as_ref()?.scope
     }
 
     /// The type a reachable instruction reads from `reg`, including its access checks and selectors.

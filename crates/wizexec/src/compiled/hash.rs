@@ -390,7 +390,8 @@ unsafe fn visit<'data>(
                     )?;
                     return Ok(());
                 }
-                Kind::Callable
+                Kind::Task
+                | Kind::Callable
                 | Kind::Erased
                 | Kind::Dictionary
                 | Kind::Scalar

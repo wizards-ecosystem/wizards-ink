@@ -1,7 +1,5 @@
-use std::convert::Infallible;
-
 use corosensei::stack::{DefaultStack, Stack};
-use corosensei::{CoroutineResult, ScopedCoroutine};
+use corosensei::{Coroutine, Yielder};
 
 use crate::execution::ExecutionProfile;
 
@@ -14,12 +12,12 @@ pub(super) fn recovered(here: usize, floor: usize) -> bool {
     here.saturating_sub(floor) >= HEADROOM / 2
 }
 
-/// Runs the root task on its reserved coroutine stack.
-pub(super) fn run(
+/// Creates a task on its reserved coroutine stack.
+pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
     profile: ExecutionProfile,
     frame: usize,
-    body: impl FnOnce(usize) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+    body: impl FnOnce(&Yielder<I, Y>, usize, I) -> R + 'static,
+) -> Result<Coroutine<I, Y, R>, Failure> {
     let frames = usize::try_from(profile.max_call_depth()).map_err(|_| exhausted())?;
     let guest = frames.checked_mul(frame).ok_or_else(exhausted)?;
     // A rejected call has already built its frame. Keep space below it for the runtime,
@@ -35,14 +33,9 @@ pub(super) fn run(
         .get()
         .checked_sub(usable)
         .ok_or_else(exhausted)?;
-    let coroutine = ScopedCoroutine::<(), Infallible, Result<(), Failure>, _>::with_stack(
-        stack,
-        move |_, ()| body(floor),
-    );
-    coroutine.scope(|mut coroutine| match coroutine.as_mut().resume(()) {
-        CoroutineResult::Return(result) => result,
-        CoroutineResult::Yield(never) => match never {},
-    })
+    Ok(Coroutine::with_stack(stack, move |yielder, input| {
+        body(yielder, floor, input)
+    }))
 }
 
 pub(super) fn exhausted() -> Failure {

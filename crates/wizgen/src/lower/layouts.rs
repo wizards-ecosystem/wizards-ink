@@ -7,7 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::{align_of, size_of};
 
-use wizexec::compiled::abi::{Buffer, Closure, Header, LayoutId, Sequence, Text};
+use wizexec::compiled::abi::{
+    self, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
+};
 use wizexec::compiled::layouts::Kind;
 use wizir::code::{Binding, BodyId, CaptureStorage, Program, Shape, TypeId, Types};
 use wizir::ids::{EnumId, StructId};
@@ -41,6 +43,7 @@ pub enum Form {
     Erased,
     Boxed,
     Dictionary,
+    Task { result: TypeId },
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -300,8 +303,12 @@ impl Layouts {
             let mut children = Vec::new();
             match layout.form {
                 Form::Sequence { element } => children.push(element),
-                Form::Callable | Form::Erased | Form::Dictionary | Form::Scalar(_) | Form::Text => {
-                }
+                Form::Callable
+                | Form::Erased
+                | Form::Dictionary
+                | Form::Task { .. }
+                | Form::Scalar(_)
+                | Form::Text => {}
                 _ => {
                     children.extend(layout.fields.iter().map(|field| field.ty));
                     for variant in &layout.variants {
@@ -447,6 +454,26 @@ impl Layouts {
             Shape::Closure(..) | Shape::Callable(..) => Ok(Self::callable(ty)),
             Shape::Param(_) => Ok(Self::pointer(ty, Form::Erased)),
             Shape::Dict(..) => Ok(Self::pointer(ty, Form::Dictionary)),
+            Shape::Task(result) => {
+                let counted = if matches!(self.types.get(result), Some(Shape::Never)) {
+                    Vec::new()
+                } else if self.value(result)?.2 {
+                    vec![abi::TASK_RESULT as u32]
+                } else {
+                    Vec::new()
+                };
+                Ok(Layout {
+                    ty,
+                    form: Form::Task { result },
+                    value_size: POINTER_SIZE,
+                    value_align: POINTER_ALIGN,
+                    object_size: size_of::<TaskObject>() as u32,
+                    object_align: align_of::<TaskObject>() as u32,
+                    fields: Vec::new(),
+                    variants: Vec::new(),
+                    counted,
+                })
+            }
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -532,7 +559,7 @@ impl Layouts {
                 })
             }
             Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
-            Shape::Never | Shape::Task(_) | Shape::Chan(_) => {
+            Shape::Never | Shape::Chan(_) => {
                 Err(format!("native layout refuses unsupported shape {shape:?}"))
             }
         }
@@ -701,7 +728,8 @@ impl Layouts {
             | Shape::Closure(..)
             | Shape::Callable(..)
             | Shape::Param(_)
-            | Shape::Dict(..) => {
+            | Shape::Dict(..)
+            | Shape::Task(_) => {
                 if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
@@ -712,7 +740,7 @@ impl Layouts {
                 align_of::<Sequence>() as u32,
                 true,
             )),
-            Shape::Never | Shape::Task(_) | Shape::Chan(_) => Err(format!(
+            Shape::Never | Shape::Chan(_) => Err(format!(
                 "native layout refuses unsupported field shape {shape:?}"
             )),
         }

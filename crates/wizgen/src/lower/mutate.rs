@@ -22,6 +22,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.checkpoint();
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
+            (B::TaskJoin | B::TaskCancel, []) => {
+                self.task_handle(dst, start, matches!(kind, B::TaskJoin))
+            }
             (
                 B::Sqrt
                 | B::AbsInt

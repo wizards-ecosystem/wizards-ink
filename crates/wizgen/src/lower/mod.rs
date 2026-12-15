@@ -27,6 +27,7 @@ mod slice;
 mod standalone;
 mod static_data;
 mod tables;
+mod tasks;
 mod text;
 pub use standalone::object;
 mod typing;
@@ -181,6 +182,7 @@ struct Compiler<'module, M> {
     statics: BTreeMap<(u32, Static), DataId>,
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
+    task_entries: BTreeMap<TypeId, FuncId>,
     adapter_frame: usize,
 }
 
@@ -213,6 +215,7 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         statics: BTreeMap::new(),
         references: BTreeMap::new(),
         dispatch: BTreeMap::new(),
+        task_entries: BTreeMap::new(),
         adapter_frame: 0,
     };
     let entry = compiler.declare(id)?;

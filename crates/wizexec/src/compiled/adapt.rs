@@ -4,7 +4,7 @@ use super::Refused;
 use super::abi::{Buffer, Header, LayoutId, Sequence, Store, TrapKind};
 use super::failure::Cause;
 use super::layouts::{Kind, Repr, Slot};
-use super::object::{Objects, Release};
+use super::object::Objects;
 use super::stores;
 
 #[derive(Clone, Copy)]
@@ -99,11 +99,7 @@ impl Objects<'_> {
                 && counted
                 && let Some(header) = NonNull::new(dst.cast::<*mut Header>().read_unaligned())
             {
-                let count = &header.as_ref().count;
-                count.set(count.get() - 1);
-                if count.get() == 0 {
-                    self.drain(Some(header), &mut Vec::new(), Release::Consumed);
-                }
+                self.consume(header);
             }
             result
         }

@@ -582,7 +582,8 @@ unsafe fn pair<'data>(
                             left_len.cmp(&right_len)
                         }
                     }
-                    Kind::Callable
+                    Kind::Task
+                    | Kind::Callable
                     | Kind::Erased
                     | Kind::Dictionary
                     | Kind::Scalar

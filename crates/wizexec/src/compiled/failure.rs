@@ -37,6 +37,11 @@ impl Unwind {
         UNWINDING
     }
 
+    pub(super) fn deliver(&mut self, failure: Failure) -> Status {
+        self.0.push(failure);
+        UNWINDING
+    }
+
     pub(super) fn permanent(&self) -> Option<Failure> {
         let top = self.0.last()?;
         if !matches!(top.cause, Cause::Panic(_) | Cause::Trap(_)) {

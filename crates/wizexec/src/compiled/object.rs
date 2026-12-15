@@ -53,6 +53,17 @@ impl<'data> Objects<'data> {
         self.table
     }
 
+    pub(super) unsafe fn consume(&mut self, object: NonNull<Header>) {
+        // SAFETY: The caller relinquishes one live count after its obligations have been settled.
+        unsafe {
+            let count = &object.as_ref().count;
+            count.set(count.get() - 1);
+            if count.get() == 0 {
+                self.drain(Some(object), &mut Vec::new(), Release::Consumed);
+            }
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         self.pool.stats()
     }
@@ -143,7 +154,8 @@ impl<'data> Extent<'data> {
         let (kind, size, offsets) = table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar | Kind::Erased => unreachable!("a scalar has no header"),
-            Kind::Callable
+            Kind::Task
+            | Kind::Callable
             | Kind::Boxed
             | Kind::Dictionary
             | Kind::Block

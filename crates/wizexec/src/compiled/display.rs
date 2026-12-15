@@ -162,6 +162,7 @@ impl<'data> Renderer<'data> {
                             address: object.cast::<u8>().wrapping_add(slot.offset as usize),
                         })?;
                     }
+                    Kind::Task => emit!(self.out, "task"),
                     Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.

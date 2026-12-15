@@ -14,10 +14,15 @@ struct PendingClose {
     depth: u32,
 }
 
-struct Task<'run, 'data> {
+#[derive(Default)]
+pub(super) struct State {
     pending: Vec<PendingClose>,
+    pub(super) unwind: Unwind,
+}
+
+struct Task<'run, 'data> {
+    state: &'run mut State,
     memory: &'run RefCell<Objects<'data>>,
-    unwind: Unwind,
     driver: &'run mut dyn RuntimeDriver,
 }
 
@@ -26,7 +31,7 @@ impl Task<'_, '_> {
         match result {
             Ok(block) => block.as_ptr(),
             Err(error) => {
-                self.unwind.raise(Cause::Memory(error), None);
+                self.state.unwind.raise(Cause::Memory(error), None);
                 ptr::null_mut()
             }
         }
@@ -47,34 +52,9 @@ pub unsafe fn run(
 ) -> Result<Result<(), Failure>, ConfigurationError> {
     driver.begin_execution(profile)?;
     let memory = RefCell::new(Objects::new(table, limit));
-    let status = super::fiber::run(profile, frame, |floor| {
-        let mut slots = Vec::new();
-        slots
-            .try_reserve_exact(constants)
-            .map_err(|_| super::fiber::exhausted())?;
-        slots.resize_with(constants, abi::Constant::default);
-        enter(&memory, profile, floor, driver, |context| {
-            context.constants = slots.as_mut_ptr();
-            // SAFETY: The entry owns this stack and has a slot for each of its constants.
-            let status = unsafe {
-                let status = entry(context);
-                finish_closes(context, status)
-            };
-            for slot in slots {
-                if let Some(object) = NonNull::new(slot.owner) {
-                    // SAFETY: Each initialized slot holds one count until this run ends.
-                    unsafe {
-                        let count = &object.as_ref().count;
-                        count.set(count.get() - 1);
-                        if count.get() == 0 {
-                            wizzy_free(context, object.as_ptr());
-                        }
-                    }
-                }
-            }
-            status
-        })
-    });
+    // SAFETY: All tasks and constants retire before this run releases its code and table.
+    let status =
+        unsafe { super::scheduler::run(entry, profile, frame, constants, &memory, driver) };
     let stats = memory.borrow().stats();
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
@@ -89,21 +69,37 @@ pub fn enter(
     driver: &mut dyn RuntimeDriver,
     body: impl FnOnce(&mut Context) -> Status,
 ) -> Result<(), Failure> {
+    let mut state = State::default();
+    let status = activate(&mut state, memory, driver, |task| {
+        let mut context = Context {
+            depth_limit: profile.max_call_depth(),
+            fuel: FUEL,
+            floor,
+            task,
+            ..Context::new()
+        };
+        body(&mut context)
+    });
+    state.unwind.finish(status)
+}
+
+pub(super) fn activate<R>(
+    state: &mut State,
+    memory: &RefCell<Objects<'_>>,
+    driver: &mut dyn RuntimeDriver,
+    body: impl FnOnce(*mut ()) -> R,
+) -> R {
     let mut task = Task {
-        pending: Vec::new(),
+        state,
         memory,
         driver,
-        unwind: Unwind::default(),
     };
-    let mut context = Context {
-        depth_limit: profile.max_call_depth(),
-        fuel: FUEL,
-        floor,
-        task: ptr::from_mut(&mut task).cast(),
-        ..Context::new()
-    };
-    let status = body(&mut context);
-    task.unwind.finish(status)
+    body(ptr::from_mut(&mut task).cast())
+}
+
+pub(super) unsafe fn deliver(context: *mut Context, failure: Failure) -> Status {
+    // SAFETY: The resumed coroutine owns the current activation.
+    unsafe { active(context, |task| task.state.unwind.deliver(failure)) }
 }
 
 unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>) -> R) -> R {
@@ -127,6 +123,7 @@ pub(super) unsafe fn output(
             match result {
                 Ok(()) => abi::RETURNED,
                 Err(message) => task
+                    .state
                     .unwind
                     .raise(Cause::Panic(message.to_owned()), Some(site)),
             }
@@ -146,7 +143,7 @@ pub(super) unsafe fn inspect<R>(
             match operation(table) {
                 Ok(result) => Some(result),
                 Err(error) => {
-                    task.unwind.raise(Cause::Memory(error), site);
+                    task.state.unwind.raise(Cause::Memory(error), site);
                     None
                 }
             }
@@ -158,7 +155,7 @@ pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: Stri
     // SAFETY: A runtime entry is called on the running task.
     unsafe {
         active(context, |task| {
-            task.unwind.raise(Cause::Panic(message), Some(site))
+            task.state.unwind.raise(Cause::Panic(message), Some(site))
         })
     }
 }
@@ -169,7 +166,7 @@ pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: Stri
 pub unsafe extern "C" fn wizzy_remember(context: *mut Context, slot: *mut abi::Constant) {
     // SAFETY: The caller owns the slot until publication and a failure is pending.
     unsafe {
-        if let Some(failure) = active(context, |task| task.unwind.permanent()) {
+        if let Some(failure) = active(context, |task| task.state.unwind.permanent()) {
             (*slot).failure = Some(Box::new(failure));
             (*slot).state = abi::RAISED;
         }
@@ -183,7 +180,8 @@ pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::C
     // SAFETY: The state was checked by the generated constant reference.
     unsafe {
         active(context, |task| {
-            task.unwind
+            task.state
+                .unwind
                 .replay((*slot).failure.as_deref().expect("a remembered failure"));
         });
     }
@@ -205,7 +203,7 @@ pub unsafe extern "C" fn wizzy_retire_index(
             if task.memory.borrow_mut().retire_index(buffer, index) {
                 abi::RETURNED
             } else {
-                task.unwind.raise(
+                task.state.unwind.raise(
                     Cause::Panic(crate::interp::value::PlaceError::Vacancy.to_string()),
                     Some(site),
                 )
@@ -286,7 +284,7 @@ pub unsafe extern "C" fn wizzy_splice(
                 .splice(destination, from, removed, &*replacement);
             match result {
                 Ok(()) => abi::RETURNED,
-                Err(error) => task.unwind.raise(Cause::Memory(error), Some(site)),
+                Err(error) => task.state.unwind.raise(Cause::Memory(error), Some(site)),
             }
         })
     }
@@ -328,7 +326,7 @@ pub unsafe extern "C" fn wizzy_reserve(
                 .reserve(&mut *sequence, layout, additional);
             match result {
                 Ok(()) => abi::RETURNED,
-                Err(error) => task.unwind.raise(Cause::Memory(error), None),
+                Err(error) => task.state.unwind.raise(Cause::Memory(error), None),
             }
         })
     }
@@ -356,7 +354,7 @@ pub unsafe extern "C" fn wizzy_adapt(
             let result = task.memory.borrow_mut().adapt(source, src, target, dst);
             match result {
                 Ok(()) => abi::RETURNED,
-                Err(cause) => task.unwind.raise(cause, None),
+                Err(cause) => task.state.unwind.raise(cause, None),
             }
         })
     }
@@ -447,12 +445,14 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
             if ptr::from_ref(&result).addr() <= (*context).floor {
                 let depth = (*context).depth;
                 active(context, |task| {
-                    task.pending.push(PendingClose {
+                    task.state.pending.push(PendingClose {
                         close,
                         value,
                         depth,
                     });
-                    task.unwind.raise(Cause::Memory(Refused::Exhausted), None)
+                    task.state
+                        .unwind
+                        .raise(Cause::Memory(Refused::Exhausted), None)
                 })
             } else {
                 (*context).admission = abi::Admission::Cleanup;
@@ -471,7 +471,7 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
     }
 }
 
-unsafe fn merge(context: *mut Context, earlier: Status, later: Status) -> Status {
+pub(super) unsafe fn merge(context: *mut Context, earlier: Status, later: Status) -> Status {
     if earlier == abi::UNWINDING && later == abi::UNWINDING {
         // SAFETY: Both this failure and the earlier one are still pending.
         unsafe { wizzy_suppress(context) };
@@ -479,13 +479,15 @@ unsafe fn merge(context: *mut Context, earlier: Status, later: Status) -> Status
     earlier | later
 }
 
-unsafe fn finish_closes(context: *mut Context, mut status: Status) -> Status {
+pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) -> Status {
     let mut work = Vec::new();
     loop {
         // SAFETY: Queued closers each hold one intact owner. Resume nested obligations
         // before older siblings with the same permits occupied as at the point of release.
         unsafe {
-            active(context, |task| work.extend(task.pending.drain(..).rev()));
+            active(context, |task| {
+                work.extend(task.state.pending.drain(..).rev())
+            });
             let Some(PendingClose {
                 close,
                 value,
@@ -534,7 +536,7 @@ pub unsafe extern "C" fn wizzy_panic(
             .expect("Wizzy text is UTF-8")
             .to_owned();
         active(context, |task| {
-            task.unwind.raise(Cause::Panic(text), Some(site))
+            task.state.unwind.raise(Cause::Panic(text), Some(site))
         })
     }
 }
@@ -547,7 +549,7 @@ pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: Site
     // SAFETY: The current body holds the active context.
     unsafe {
         active(context, |task| {
-            task.unwind.raise(Cause::Trap(trap), Some(site))
+            task.state.unwind.raise(Cause::Trap(trap), Some(site))
         })
     }
 }
@@ -559,7 +561,8 @@ pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: Site
     // SAFETY: The attempted call has not yet transferred any arguments.
     unsafe {
         active(context, |task| {
-            task.unwind
+            task.state
+                .unwind
                 .raise(Cause::Memory(Refused::Exhausted), Some(site))
         })
     }
@@ -575,7 +578,7 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
             limit: (*context).depth_limit,
             attempted: (*context).depth + 1,
         };
-        active(context, |task| task.unwind.raise(cause, Some(site)))
+        active(context, |task| task.state.unwind.raise(cause, Some(site)))
     }
 }
 
@@ -584,7 +587,7 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
     // SAFETY: The current frame owns the active unwinding context.
-    unsafe { active(context, |task| task.unwind.trace(site)) }
+    unsafe { active(context, |task| task.state.unwind.trace(site)) }
 }
 
 /// # Safety
@@ -592,7 +595,7 @@ pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
     // SAFETY: The cleanup returned to the unwinding frame on this task.
-    unsafe { active(context, |task| task.unwind.suppress()) }
+    unsafe { active(context, |task| task.state.unwind.suppress()) }
 }
 
 /// # Safety
@@ -601,13 +604,18 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
 pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: No guest code runs while the active task is borrowed.
     unsafe {
+        let yield_turn = (*context).fuel == 0;
         (*context).fuel = FUEL;
+        if !(*context).yielder.is_null() {
+            (*context).interrupt = 0;
+            return super::tasks::checkpoint(context, site, yield_turn);
+        }
         active(context, |task| {
-            if (*context).interrupt == 0 || task.unwind.active() {
+            if (*context).interrupt == 0 || task.state.unwind.active() {
                 abi::RETURNED
             } else {
                 (*context).interrupt = 0;
-                task.unwind.raise(Cause::Interrupted, Some(site))
+                task.state.unwind.raise(Cause::Interrupted, Some(site))
             }
         })
     }

@@ -25,6 +25,7 @@ use wizexec::compiled::{
         wizzy_retire_key, wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new,
         wizzy_store_probe, wizzy_store_reserve,
     },
+    tasks::{wizzy_cancel, wizzy_join, wizzy_scope, wizzy_spawn},
     text::{
         wizzy_render, wizzy_text_compare, wizzy_text_join, wizzy_text_length, wizzy_text_match,
         wizzy_text_parts, wizzy_text_repeat, wizzy_text_slice, wizzy_text_transform,
@@ -84,6 +85,10 @@ runtime! {
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
+    spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
+    scope: wizzy_scope(I64, I32) -> I32;
+    join: wizzy_join(I64, I64) -> I32;
+    cancel: wizzy_cancel(I64, I64) -> I32;
     adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
