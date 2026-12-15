@@ -51,24 +51,13 @@ impl Capacity {
 
 /// Bucket chains index insertion positions. Tombstones keep cursors stable until
 /// dead entries outnumber live ones. The oldest entry stays at `front`.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Ordered<T> {
     entries: Vec<Entry<T>>,
     buckets: Vec<Option<usize>>,
     hash: RandomState,
     live: usize,
     front: usize,
-}
-
-impl<T: std::fmt::Debug> std::fmt::Debug for Ordered<T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Ordered")
-            .field("entries", &self.entries)
-            .field("live", &self.live)
-            .field("front", &self.front)
-            .finish()
-    }
 }
 
 impl<T> Default for Ordered<T> {

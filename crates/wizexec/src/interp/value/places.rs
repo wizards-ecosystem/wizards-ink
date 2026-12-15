@@ -255,9 +255,9 @@ fn window(mut steps: &[PlaceStep], len: usize) -> Result<(Range<usize>, &[PlaceS
     Ok((range, steps))
 }
 
-enum Edit<'a> {
+enum Edit<'input> {
     Take,
-    Write(&'a mut Option<Value>),
+    Write(&'input mut Option<Value>),
     Retire,
 }
 
