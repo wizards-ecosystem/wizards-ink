@@ -469,6 +469,7 @@ unsafe fn pair<'data>(
                         left.cmp(right)
                     }
                     Kind::Block
+                    | Kind::Boxed
                     | Kind::Variant
                     | Kind::Desc
                     | Kind::Denial
@@ -581,7 +582,12 @@ unsafe fn pair<'data>(
                             left_len.cmp(&right_len)
                         }
                     }
-                    Kind::Callable | Kind::Scalar | Kind::Buffer | Kind::Bytes => {
+                    Kind::Callable
+                    | Kind::Erased
+                    | Kind::Dictionary
+                    | Kind::Scalar
+                    | Kind::Buffer
+                    | Kind::Bytes => {
                         unreachable!("ordered pointers name values")
                     }
                 }

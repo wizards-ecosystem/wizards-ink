@@ -15,10 +15,11 @@ use wizexec::compiled::{
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     queues::{wizzy_queue_peek, wizzy_queue_pop, wizzy_queue_push},
     start::{
-        wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat, wizzy_depth_exceeded,
-        wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay,
-        wizzy_reserve, wizzy_retire, wizzy_retire_index, wizzy_separate, wizzy_slice_len,
-        wizzy_splice, wizzy_stack_exhausted, wizzy_suppress, wizzy_trace, wizzy_trap,
+        wizzy_adapt, wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat,
+        wizzy_depth_exceeded, wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic,
+        wizzy_remember, wizzy_replay, wizzy_reserve, wizzy_retire, wizzy_retire_index,
+        wizzy_separate, wizzy_slice_len, wizzy_splice, wizzy_stack_exhausted, wizzy_suppress,
+        wizzy_trace, wizzy_trap,
     },
     stores::{
         wizzy_retire_key, wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new,
@@ -83,6 +84,7 @@ runtime! {
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
+    adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
     splice: wizzy_splice(I64,I64,I64,I64,I64,I32) -> I32;

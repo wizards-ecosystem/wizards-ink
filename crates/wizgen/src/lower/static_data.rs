@@ -38,6 +38,12 @@ pub(super) fn define(
         let base = index * size_of::<Layout>();
         write_u32(
             &mut layouts,
+            base + offset_of!(Layout, repr),
+            row.repr as u32,
+        );
+        write_u32(&mut layouts, base + offset_of!(Layout, boxed), row.boxed.0);
+        write_u32(
+            &mut layouts,
             base + offset_of!(Layout, kind),
             row.kind as u32,
         );
@@ -97,6 +103,7 @@ pub(super) fn define(
     let mut slots = vec![0; slot_bytes.max(size_of::<Slot>())];
     for (index, slot) in table.slots.iter().enumerate() {
         let base = index * size_of::<Slot>();
+        write_u32(&mut slots, base + offset_of!(Slot, layout), slot.layout.0);
         write_u32(&mut slots, base + offset_of!(Slot, offset), slot.offset);
         write_u32(&mut slots, base + offset_of!(Slot, repr), slot.repr as u32);
         write_name(&mut slots, base + offset_of!(Slot, label), slot.label);

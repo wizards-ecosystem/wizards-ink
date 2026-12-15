@@ -1,9 +1,9 @@
-use cranelift::codegen::ir::UserFuncName;
-use cranelift::module::{FuncId, Linkage, Module};
+use cranelift::codegen::ir::{MemFlagsData, UserFuncName};
+use cranelift::module::{FuncId, Module};
 use cranelift::prelude::{FunctionBuilder, FunctionBuilderContext, InstBuilder, types};
 use wizexec::compiled::abi;
 use wizir::builtin::Builtin;
-use wizir::code::{Mode, ParamMode, Reg, Shape, Type, TypeId};
+use wizir::code::{BodyId, Mode, ParamMode, Reg, Shape, Type, TypeId};
 use wizir::ids::{BuiltinId, EnumId, FnId, StructId};
 use wizir::run_world::RunWorld;
 
@@ -16,6 +16,14 @@ pub(super) enum Reference {
     Builtin(u32),
     Struct(u32),
     Variant(u32, u32),
+}
+
+#[derive(Clone, Copy)]
+enum Forward {
+    Function(BodyId),
+    Builtin(u32),
+    Struct,
+    Variant(u32),
 }
 
 impl Reference {
@@ -42,7 +50,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         } else {
             let name = target.name(&self.compiler.program.world);
             let layout = self.compiler.layouts.reference(ty, name)?;
-            let adapter = define_adapter(self.compiler, target, ty)?;
+            let (params, result) = match self.compiler.layouts.types().get(ty) {
+                Some(Shape::Callable(params, result) | Shape::Closure(params, result)) => {
+                    (params.clone(), *result)
+                }
+                _ => return Err("function reference needs a callable type".to_owned()),
+            };
+            let forward = match target {
+                Reference::Function(id) => {
+                    Forward::Function(self.compiler.program.fns[id as usize])
+                }
+                Reference::Builtin(id) => Forward::Builtin(id),
+                Reference::Struct(_) => Forward::Struct,
+                Reference::Variant(_, tag) => Forward::Variant(tag),
+            };
+            let adapter = define_adapter(self.compiler, forward, &params, params.len(), result)?;
             self.compiler.references.insert(key, (layout, adapter));
             (layout, adapter)
         };
@@ -52,15 +74,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     fn forward(
         &mut self,
-        target: Reference,
+        target: Forward,
         params: &[TypeId],
+        supplied_count: usize,
         result: TypeId,
         entry: cranelift::prelude::Block,
     ) -> Result<(), String> {
         let program = self.compiler.program;
         let supplied = self.b.block_params(entry).to_vec();
         let mut offset = 2;
-        for (reg, &ty) in params.iter().enumerate() {
+        for (reg, &ty) in params[..supplied_count].iter().enumerate() {
             let layout = self.compiler.layout(ty)?;
             let width = signatures::parts(self.compiler.layouts.layout(layout)).len();
             self.set(reg as Reg, &supplied[offset..offset + width]);
@@ -69,34 +92,39 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             offset += width;
         }
+        for (index, &ty) in params[supplied_count..].iter().enumerate() {
+            if !matches!(self.compiler.layouts.types().get(ty), Some(Shape::Dict(..))) {
+                return Err("a witness needs a dictionary type".to_owned());
+            }
+            let offset = i32::try_from(index)
+                .ok()
+                .and_then(|i| i.checked_mul(8))
+                .and_then(|bytes| bytes.checked_add(abi::DICTIONARY_WITNESSES))
+                .ok_or("dictionary offset exceeds i32")?;
+            let witness =
+                self.b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), supplied[1], offset);
+            self.retain(witness);
+            let reg = (supplied_count + index) as Reg;
+            self.set(reg, &[witness]);
+            self.own(reg, witness);
+        }
         let count = params.len() as Reg;
         let dst = count;
         match target {
-            Reference::Function(id) => {
-                let body = program.fns[id as usize];
+            Forward::Function(body) => {
                 let callee = program.body(body);
-                if callee.site.is_some()
-                    || callee.params.len() != params.len()
-                    || callee.result != result
-                    || callee
-                        .params
-                        .iter()
-                        .any(|param| param.mode == ParamMode::Inout)
-                    || callee
-                        .entry
-                        .iter()
-                        .take(params.len())
-                        .map(|entry| entry.id())
-                        .ne(params.iter().copied().map(Some))
+                if callee
+                    .params
+                    .iter()
+                    .any(|param| param.mode == ParamMode::Inout)
                 {
-                    return Err(format!(
-                        "function reference has a mismatched ABI: {}",
-                        callee.name
-                    ));
+                    return Err("indirect inout parameters require writebacks".to_owned());
                 }
                 self.call(dst, body, 0, count, 0)?;
             }
-            Reference::Builtin(id) => {
+            Forward::Builtin(id) => {
                 let kind = program.world.builtins[id as usize].row.kind;
                 if kind == Builtin::Panic {
                     self.checkpoint();
@@ -104,8 +132,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 }
                 self.builtin(dst, kind, 0, count, 0)?;
             }
-            Reference::Struct(_) => self.construct(dst, 0, 0, count, Mode::Move)?,
-            Reference::Variant(_, tag) => self.construct(dst, tag, 0, count, Mode::Move)?,
+            Forward::Struct => self.construct(dst, 0, 0, count, Mode::Move)?,
+            Forward::Variant(tag) => self.construct(dst, tag, 0, count, Mode::Move)?,
         }
         if !matches!(
             self.compiler.layouts.types().get(result),
@@ -120,26 +148,49 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 }
 
+pub(super) fn method_adapter<M: Module>(
+    compiler: &mut Compiler<'_, M>,
+    arm: u32,
+    params: &[TypeId],
+    result: TypeId,
+) -> Result<FuncId, String> {
+    let program = compiler.program;
+    let target = program.dictionary_calls[arm as usize].function;
+    let body = program.fns[target.0 as usize];
+    let callee = program.body(body);
+    if callee.params.len() < params.len() {
+        return Err("method has fewer parameters than its requirement".to_owned());
+    }
+    let mut all = params.to_vec();
+    for entry in &callee.entry[params.len()..callee.params.len()] {
+        all.push(entry.id().ok_or("untyped method witness")?);
+    }
+    define_adapter(
+        compiler,
+        Forward::Function(body),
+        &all,
+        params.len(),
+        result,
+    )
+}
+
 fn define_adapter<M: Module>(
     compiler: &mut Compiler<'_, M>,
-    target: Reference,
-    ty: TypeId,
+    target: Forward,
+    params: &[TypeId],
+    supplied_count: usize,
+    result: TypeId,
 ) -> Result<FuncId, String> {
-    let (params, result) = match compiler.layouts.types().get(ty) {
-        Some(Shape::Callable(params, result) | Shape::Closure(params, result)) => {
-            (params.clone(), *result)
-        }
-        _ => return Err("function reference needs a callable type".to_owned()),
-    };
-    let signature =
-        indirect::signature(compiler.module, &mut compiler.layouts, compiler.program, ty)?;
+    let signature = indirect::signature(
+        compiler.module,
+        &mut compiler.layouts,
+        compiler.program,
+        &params[..supplied_count],
+        result,
+    )?;
     let adapter = compiler
         .module
-        .declare_function(
-            &format!("wizzy_reference_{}", compiler.references.len()),
-            Linkage::Local,
-            &signature,
-        )
+        .declare_anonymous_function(&signature)
         .map_err(|error| error.to_string())?;
     let mut context = compiler.module.make_context();
     context.func.signature = signature;
@@ -147,9 +198,9 @@ fn define_adapter<M: Module>(
     let runtime = compiler.runtime.imports(compiler.module, &mut context.func);
     let mut frontend = FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut context.func, &mut frontend);
-    let typing = Typing::reference(&params, result);
+    let typing = Typing::reference(params, result);
     let (mut emit, entry) = Emit::begin(compiler, &typing, None, builder, runtime);
-    emit.forward(target, &params, result, entry)?;
+    emit.forward(target, params, supplied_count, result, entry)?;
     emit.exits()?;
     emit.b.seal_all_blocks();
     emit.b.finalize(emit.compiler.module.target_config());

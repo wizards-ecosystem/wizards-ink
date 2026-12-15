@@ -85,6 +85,9 @@ pub(super) fn parts(layout: &Layout) -> Vec<Type> {
         Form::Callable
         | Form::Environment
         | Form::Cell
+        | Form::Erased
+        | Form::Dictionary
+        | Form::Boxed
         | Form::Store(_)
         | Form::Text
         | Form::Tuple

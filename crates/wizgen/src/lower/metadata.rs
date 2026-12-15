@@ -41,6 +41,16 @@ impl Metadata {
             let first = index(data.payloads.len())?;
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
+                Form::Erased => Kind::Erased,
+                Form::Dictionary => {
+                    data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
+                    Kind::Dictionary
+                }
+                Form::Boxed => {
+                    let slots = data.fields(layouts, &entry.fields, &[])?;
+                    data.payload(entry.object_size, &entry.counted, &slots, Name::default())?;
+                    Kind::Boxed
+                }
                 Form::Text => {
                     data.payload(entry.object_size, &[], &[], Name::default())?;
                     Kind::Text
@@ -51,6 +61,7 @@ impl Metadata {
                         format!("native metadata names unknown type {}", element.0)
                     })?;
                     let slot = Slot {
+                        layout: layouts.defined(element).unwrap_or(LayoutId::ABSENT),
                         offset: 0,
                         repr: representation(shape)?,
                         label: Name::default(),
@@ -129,7 +140,18 @@ impl Metadata {
                     }
                 }
             };
+            let repr = match entry.form {
+                Form::Cell | Form::Environment | Form::Boxed => Repr::Pointer,
+                _ => representation(
+                    layouts
+                        .types()
+                        .get(entry.ty)
+                        .ok_or("native layout has no type")?,
+                )?,
+            };
             data.layouts.push(Layout {
+                repr,
+                boxed: layouts.box_layout(entry.ty).unwrap_or(LayoutId::ABSENT),
                 kind,
                 first,
                 variants: index(data.payloads.len())? - first,
@@ -203,6 +225,7 @@ impl Metadata {
                     .get(field.ty)
                     .ok_or_else(|| format!("native metadata names unknown type {}", field.ty.0))?;
                 Ok(Slot {
+                    layout: layouts.defined(field.ty).unwrap_or(LayoutId::ABSENT),
                     offset: field.offset,
                     repr: representation(shape)?,
                     label: labels

@@ -319,6 +319,17 @@ unsafe fn visit<'data>(
                         super::text::text_bytes(object.cast::<Text>())
                     })
                 }
+                Kind::Boxed => {
+                    let slot = table.slots(header.layout, 0)[0];
+                    push(
+                        work,
+                        Step::Value(
+                            slot.repr,
+                            object.cast::<u8>().wrapping_add(slot.offset as usize),
+                        ),
+                    )?;
+                    return Ok(());
+                }
                 Kind::Block
                 | Kind::Variant
                 | Kind::Desc
@@ -327,7 +338,7 @@ unsafe fn visit<'data>(
                 | Kind::Graph => {
                     let slots = table.slots(header.layout, header.tag);
                     let mut state = started(15);
-                    header.layout.0.hash(&mut state);
+                    (kind as u32).hash(&mut state);
                     header.tag.hash(&mut state);
                     slots.len().hash(&mut state);
                     push(
@@ -379,7 +390,12 @@ unsafe fn visit<'data>(
                     )?;
                     return Ok(());
                 }
-                Kind::Callable | Kind::Scalar | Kind::Buffer | Kind::Bytes => {
+                Kind::Callable
+                | Kind::Erased
+                | Kind::Dictionary
+                | Kind::Scalar
+                | Kind::Buffer
+                | Kind::Bytes => {
                     unreachable!("a typed pointer names a value object")
                 }
             }

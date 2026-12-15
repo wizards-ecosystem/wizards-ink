@@ -4,7 +4,7 @@
 //! and sequence element `TypeId`s therefore keep recursive declarations finite; callers define
 //! those entries only when their own code needs them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::{align_of, size_of};
 
 use wizexec::compiled::abi::{Buffer, Closure, Header, LayoutId, Sequence, Text};
@@ -38,6 +38,9 @@ pub enum Form {
     Callable,
     Environment,
     Cell,
+    Erased,
+    Boxed,
+    Dictionary,
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -88,6 +91,8 @@ pub struct Layouts {
     by_type: HashMap<TypeId, LayoutId>,
     by_environment: HashMap<BodyId, LayoutId>,
     by_cell: HashMap<TypeId, LayoutId>,
+    by_boxed: HashMap<TypeId, LayoutId>,
+    by_dictionary: HashMap<(TypeId, u32), LayoutId>,
     entries: Vec<Layout>,
     reference_names: Vec<Option<String>>,
 }
@@ -99,6 +104,8 @@ impl Layouts {
             by_type: HashMap::new(),
             by_environment: HashMap::new(),
             by_cell: HashMap::new(),
+            by_boxed: HashMap::new(),
+            by_dictionary: HashMap::new(),
             entries: Vec::new(),
             reference_names: Vec::new(),
         }
@@ -186,6 +193,181 @@ impl Layouts {
         Ok(layout)
     }
 
+    fn boxed(&mut self, ty: TypeId) -> Result<LayoutId, String> {
+        if let Some(&layout) = self.by_boxed.get(&ty) {
+            return Ok(layout);
+        }
+        let (fields, size, align, counted) = self.fields(vec![ty])?;
+        if fields[0].offset != size_of::<Header>() as u32 {
+            return Err("native boxed field does not follow its header".to_owned());
+        }
+        let layout = self.push(
+            Layout {
+                ty,
+                form: Form::Boxed,
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size,
+                object_align: align,
+                fields,
+                variants: Vec::new(),
+                counted,
+            },
+            None,
+        )?;
+        self.by_boxed.insert(ty, layout);
+        Ok(layout)
+    }
+
+    pub fn dictionary(&mut self, ty: TypeId, bounds: u32) -> Result<LayoutId, String> {
+        if let Some(&layout) = self.by_dictionary.get(&(ty, bounds)) {
+            return Ok(layout);
+        }
+        if !matches!(self.types.get(ty), Some(Shape::Dict(..))) {
+            return Err(format!(
+                "native dictionary needs a dictionary type {}",
+                ty.0
+            ));
+        }
+        let first = (size_of::<Header>() + size_of::<u64>()) as u32;
+        let size = bounds
+            .checked_mul(POINTER_SIZE)
+            .and_then(|bytes| first.checked_add(bytes))
+            .ok_or_else(|| "native dictionary layout exceeds u32".to_owned())?;
+        let mut counted = Vec::new();
+        counted
+            .try_reserve_exact(bounds as usize)
+            .map_err(|_| "native dictionary has too many witnesses".to_owned())?;
+        for index in 0..bounds {
+            counted.push(first + index * POINTER_SIZE);
+        }
+        let layout = self.push(
+            Layout {
+                ty,
+                form: Form::Dictionary,
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size,
+                object_align: POINTER_ALIGN.max(align_of::<Header>() as u32),
+                fields: Vec::new(),
+                variants: Vec::new(),
+                counted,
+            },
+            None,
+        )?;
+        self.by_dictionary.insert((ty, bounds), layout);
+        Ok(layout)
+    }
+
+    pub(super) fn prepare_bridge(
+        &mut self,
+        world: &RunWorld,
+        root: LayoutId,
+    ) -> Result<(), String> {
+        enum Visit {
+            Enter(LayoutId),
+            Leave,
+        }
+
+        let mut pending = vec![Visit::Enter(root)];
+        let mut visited = HashSet::new();
+        let mut active = Vec::new();
+        while let Some(visit) = pending.pop() {
+            let Visit::Enter(id) = visit else {
+                active.pop();
+                continue;
+            };
+            if !visited.insert(id) {
+                continue;
+            }
+            let layout = self
+                .entries
+                .get(id.0 as usize)
+                .cloned()
+                .ok_or_else(|| format!("native bridge names unknown layout {}", id.0))?;
+            let shape = self
+                .types
+                .get(layout.ty)
+                .ok_or_else(|| format!("native bridge names unknown type {}", layout.ty.0))?;
+            if self.expands(layout.ty, &active) {
+                return Err(format!("native bridge recursively expands type {shape:?}"));
+            }
+            if !matches!(shape, Shape::Param(_) | Shape::Dict(..)) {
+                self.boxed(layout.ty)?;
+            }
+            active.push(layout.ty);
+            pending.push(Visit::Leave);
+            let mut children = Vec::new();
+            match layout.form {
+                Form::Sequence { element } => children.push(element),
+                Form::Callable | Form::Erased | Form::Dictionary | Form::Scalar(_) | Form::Text => {
+                }
+                _ => {
+                    children.extend(layout.fields.iter().map(|field| field.ty));
+                    for variant in &layout.variants {
+                        children.extend(variant.fields.iter().map(|field| field.ty));
+                    }
+                }
+            }
+            let layouts = children
+                .into_iter()
+                .map(|ty| self.define(world, ty))
+                .collect::<Result<Vec<_>, _>>()?;
+            pending.extend(layouts.into_iter().rev().map(Visit::Enter));
+        }
+        Ok(())
+    }
+
+    pub(super) fn defined(&self, ty: TypeId) -> Option<LayoutId> {
+        self.by_type.get(&ty).copied()
+    }
+
+    pub(super) fn box_layout(&self, ty: TypeId) -> Option<LayoutId> {
+        self.by_boxed.get(&ty).copied()
+    }
+
+    fn expands(&self, ty: TypeId, active: &[TypeId]) -> bool {
+        let Some(shape) = self.types.get(ty) else {
+            return false;
+        };
+        active.iter().any(|&ancestor| {
+            let Some(previous) = self.types.get(ancestor) else {
+                return false;
+            };
+            let (older, newer) = match (previous, shape) {
+                (Shape::Struct(left, older), Shape::Struct(right, newer)) if left == right => {
+                    (older, newer)
+                }
+                (Shape::Enum(left, older), Shape::Enum(right, newer)) if left == right => {
+                    (older, newer)
+                }
+                _ => return false,
+            };
+            older.len() == newer.len()
+                && older != newer
+                && older
+                    .iter()
+                    .zip(newer)
+                    .all(|(&old, &new)| self.contains_type(new, old))
+        })
+    }
+
+    fn contains_type(&self, whole: TypeId, part: TypeId) -> bool {
+        let mut pending = vec![whole];
+        let mut seen = HashSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == part {
+                return true;
+            }
+            if seen.insert(ty)
+                && let Some(shape) = self.types.get(ty)
+            {
+                pending.extend(shape.components());
+            }
+        }
+        false
+    }
+
     pub(super) fn reference(&mut self, ty: TypeId, name: String) -> Result<LayoutId, String> {
         if !matches!(
             self.types.get(ty),
@@ -254,6 +436,8 @@ impl Layouts {
             Shape::Deque(element) => self.store(ty, Kind::Deque, vec![element]),
             Shape::Heap(element) => self.store(ty, Kind::Heap, vec![element]),
             Shape::Closure(..) | Shape::Callable(..) => Ok(Self::callable(ty)),
+            Shape::Param(_) => Ok(Self::pointer(ty, Form::Erased)),
+            Shape::Dict(..) => Ok(Self::pointer(ty, Form::Dictionary)),
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -339,7 +523,7 @@ impl Layouts {
                 })
             }
             Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
-            Shape::Never | Shape::Task(_) | Shape::Chan(_) | Shape::Param(_) | Shape::Dict(..) => {
+            Shape::Never | Shape::Task(_) | Shape::Chan(_) => {
                 Err(format!("native layout refuses unsupported shape {shape:?}"))
             }
         }
@@ -368,6 +552,20 @@ impl Layouts {
             value_align: POINTER_ALIGN,
             object_size: size_of::<Closure>() as u32,
             object_align: align_of::<Closure>() as u32,
+            fields: Vec::new(),
+            variants: Vec::new(),
+            counted: Vec::new(),
+        }
+    }
+
+    fn pointer(ty: TypeId, form: Form) -> Layout {
+        Layout {
+            ty,
+            form,
+            value_size: POINTER_SIZE,
+            value_align: POINTER_ALIGN,
+            object_size: size_of::<Header>() as u32,
+            object_align: align_of::<Header>() as u32,
             fields: Vec::new(),
             variants: Vec::new(),
             counted: Vec::new(),
@@ -492,7 +690,9 @@ impl Layouts {
             | Shape::Struct(..)
             | Shape::Enum(..)
             | Shape::Closure(..)
-            | Shape::Callable(..) => {
+            | Shape::Callable(..)
+            | Shape::Param(_)
+            | Shape::Dict(..) => {
                 if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
@@ -503,11 +703,9 @@ impl Layouts {
                 align_of::<Sequence>() as u32,
                 true,
             )),
-            Shape::Never | Shape::Task(_) | Shape::Chan(_) | Shape::Param(_) | Shape::Dict(..) => {
-                Err(format!(
-                    "native layout refuses unsupported field shape {shape:?}"
-                ))
-            }
+            Shape::Never | Shape::Task(_) | Shape::Chan(_) => Err(format!(
+                "native layout refuses unsupported field shape {shape:?}"
+            )),
         }
     }
 }

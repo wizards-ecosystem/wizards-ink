@@ -6,6 +6,9 @@ use super::sites::Name;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Scalar,
+    Erased,
+    Boxed,
+    Dictionary,
     Block,
     Variant,
     Desc,
@@ -47,6 +50,7 @@ pub enum Repr {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
+    pub layout: LayoutId,
     pub offset: u32,
     pub repr: Repr,
     pub label: Name,
@@ -55,6 +59,8 @@ pub struct Slot {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
+    pub repr: Repr,
+    pub boxed: LayoutId,
     pub kind: Kind,
     pub first: u32,
     pub variants: u32,

@@ -10,6 +10,13 @@ use std::mem::{offset_of, size_of};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LayoutId(pub u32);
 
+pub const DICTIONARY_SLOT: i32 = size_of::<Header>() as i32;
+pub const DICTIONARY_WITNESSES: i32 = DICTIONARY_SLOT + size_of::<u64>() as i32;
+
+impl LayoutId {
+    pub const ABSENT: Self = Self(u32::MAX);
+}
+
 /// A failure site's entry in the executable's site table: its body and source position.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

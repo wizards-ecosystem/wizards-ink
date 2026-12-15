@@ -303,9 +303,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::VariantRef(dst, id, tag) => self.reference(dst, Reference::Variant(id.0, tag)),
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::Closure(dst, body, captures) => self.make_closure(dst, body, captures),
-            Op::Call(dst, Callee::Value(reg), start, count, writes) => {
-                self.call_value(dst, reg, start, count, writes)
+            Op::Dictionary(dst, conformance, start, count) => {
+                self.dictionary(dst, conformance, start, count)
             }
+            Op::Call(dst, Callee::Dictionary(index), start, count, writes) => {
+                let program = self.compiler.program;
+                let function = program.dictionary_calls[index as usize].function;
+                self.call(dst, program.fns[function.0 as usize], start, count, writes)
+            }
+            Op::Call(
+                dst,
+                callee @ (Callee::Value(_) | Callee::Bound(..)),
+                start,
+                count,
+                writes,
+            ) => self.call_value(dst, callee, start, count, writes),
             Op::Release(reg) => {
                 if !self.cells.contains_key(&reg) {
                     self.release(reg);

@@ -142,7 +142,20 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         } else {
             Some(self.result_layout()?)
         };
-        let width = layout.map_or(0, |id| parts(self.compiler.layouts.layout(id)).len());
+        let returned_layout = if bottom {
+            None
+        } else {
+            Some(self.compiler.layout(callee.result)?)
+        };
+        let width = returned_layout.map_or(0, |id| parts(self.compiler.layouts.layout(id)).len());
+        if !writebacks.is_empty()
+            && let (Some(source), Some(target)) = (returned_layout, layout)
+            && !self.compatible(source, target)
+        {
+            return Err("erased result requires adapted writebacks".to_owned());
+        }
+        let mut converted = self.prepare_arguments(callee, start)?;
+        let mut borrowed = Vec::new();
         let mut offset = 1 + width;
         let mut args = vec![self.ctx];
         let mut lent = Vec::new();
@@ -153,6 +166,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .find(|(_, write, _)| write.param == i as u32)
                     .ok_or("missing inout writeback")?;
                 let target = *destination;
+                let param_layout = self
+                    .compiler
+                    .layout(callee.entry[i].id().ok_or("untyped inout parameter")?)?;
+                if !self.compatible(target.layout, param_layout) {
+                    return Err("erased inout requires an adapted writeback".to_owned());
+                }
                 let values = self.load_target(target)?;
                 *output = offset;
                 offset += values.len();
@@ -167,6 +186,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 continue;
             }
             let reg = start + i as u32;
+            if let Some(values) = converted[i].take() {
+                if let Type::Lent(ty) = callee.entry[i] {
+                    let id = self.compiler.layout(ty)?;
+                    if self.counted_layout(id) {
+                        borrowed.push(values[0]);
+                    }
+                    lent.push(reg);
+                } else {
+                    self.release(reg);
+                }
+                args.extend(values);
+                continue;
+            }
             let values = self.read(reg)?;
             if matches!(callee.entry[i], Type::Lent(_)) {
                 lent.push(reg);
@@ -190,6 +222,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let call = self.b.ins().call(function, &args);
         let returned = self.b.inst_results(call).to_vec();
+        for pointer in borrowed {
+            self.release_pointer(pointer);
+        }
         for reg in lent {
             self.release(reg);
         }
@@ -223,7 +258,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.store_target(target, values)?;
             }
         }
-        self.write(dst, &returned[1..][..width])
+        self.deliver_result(
+            dst,
+            returned_layout.expect("returning call"),
+            &returned[1..][..width],
+            layout,
+        )
     }
 
     fn failed_delivery(

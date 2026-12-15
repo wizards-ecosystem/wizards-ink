@@ -35,6 +35,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 | Form::Callable
                 | Form::Environment
                 | Form::Cell
+                | Form::Erased
+                | Form::Dictionary
+                | Form::Boxed
                 | Form::Store(_)
                 | Form::Tuple
                 | Form::Enum { .. } => {}

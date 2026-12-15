@@ -142,8 +142,10 @@ impl<'data> Extent<'data> {
         let header = unsafe { object.as_ref() };
         let (kind, size, offsets) = table.payload(header.layout, header.tag);
         match kind {
-            Kind::Scalar => unreachable!("a scalar has no header"),
+            Kind::Scalar | Kind::Erased => unreachable!("a scalar has no header"),
             Kind::Callable
+            | Kind::Boxed
+            | Kind::Dictionary
             | Kind::Block
             | Kind::Variant
             | Kind::Desc

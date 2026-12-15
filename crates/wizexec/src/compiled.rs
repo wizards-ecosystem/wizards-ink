@@ -1,4 +1,5 @@
 pub mod abi;
+mod adapt;
 mod alloc;
 pub mod bridge;
 pub mod bytes;

@@ -8,6 +8,8 @@ mod closures;
 mod compare;
 mod constant;
 mod conversion;
+mod dictionaries;
+mod erasure;
 mod format;
 mod host;
 mod indirect;
@@ -171,6 +173,7 @@ struct Compiler<'module, M> {
     pending: Vec<BodyId>,
     statics: BTreeMap<(u32, Static), DataId>,
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
+    dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
     adapter_frame: usize,
 }
 
@@ -202,6 +205,7 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         pending: Vec::new(),
         statics: BTreeMap::new(),
         references: BTreeMap::new(),
+        dispatch: BTreeMap::new(),
         adapter_frame: 0,
     };
     let entry = compiler.declare(id)?;
@@ -223,7 +227,12 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
             if let Form::Struct { declaration } = compiler.layouts.entries()[checked].form
                 && let Some(target) = program.world.structs[declaration.0 as usize].close
             {
-                compiler.declare(close_body(program, target)?)?;
+                let close = close_body(program, target)?;
+                if program.body(close).entry[0].id() != Some(compiler.layouts.entries()[checked].ty)
+                {
+                    return Err("a resource closer needs a specialized argument layout".to_owned());
+                }
+                compiler.declare(close)?;
             }
             checked += 1;
         }

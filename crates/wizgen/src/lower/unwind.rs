@@ -76,6 +76,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(trace);
         let site = self.site();
         self.b.ins().call(self.runtime.trace, &[self.ctx, site]);
+        self.suspended_failure();
+        self.b.switch_to_block(next);
+    }
+
+    pub(super) fn suspended_failure(&mut self) {
         let block = if let Some(guest) = self.guest {
             self.plan(
                 self.compiler
@@ -86,7 +91,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.failed
         };
         self.b.ins().jump(block, &[]);
-        self.b.switch_to_block(next);
     }
 
     pub(super) fn abandon(&mut self, reg: Reg, closer: FuncRef, failed: Value) -> Value {

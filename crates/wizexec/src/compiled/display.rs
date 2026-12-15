@@ -155,6 +155,13 @@ impl<'data> Renderer<'data> {
                 let header = unsafe { &*object };
                 let (kind, payload) = self.table.variant(header.layout, header.tag);
                 match kind {
+                    Kind::Boxed => {
+                        let slot = self.table.slots(header.layout, 0)[0];
+                        self.push(Step::Value {
+                            repr: slot.repr,
+                            address: object.cast::<u8>().wrapping_add(slot.offset as usize),
+                        })?;
+                    }
                     Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.
@@ -242,7 +249,7 @@ impl<'data> Renderer<'data> {
                             ordered,
                         })?;
                     }
-                    Kind::Scalar | Kind::Buffer | Kind::Bytes => {
+                    Kind::Scalar | Kind::Erased | Kind::Dictionary | Kind::Buffer | Kind::Bytes => {
                         unreachable!("a typed pointer names a value object")
                     }
                 }

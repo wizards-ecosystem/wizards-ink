@@ -340,6 +340,29 @@ pub(super) unsafe fn exhausted(context: *mut Context) -> *mut Header {
 }
 
 /// # Safety
+/// The source is an initialized borrowed value. The destination is disjoint writable
+/// storage for the target. It takes ownership only when the call succeeds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_adapt(
+    context: *mut Context,
+    source: LayoutId,
+    src: *const u8,
+    target: LayoutId,
+    dst: *mut u8,
+) -> Status {
+    // SAFETY: Adaptation does not call guest code or retain the task borrow.
+    unsafe {
+        active(context, |task| {
+            let result = task.memory.borrow_mut().adapt(source, src, target, dst);
+            match result {
+                Ok(()) => abi::RETURNED,
+                Err(cause) => task.unwind.raise(cause, None),
+            }
+        })
+    }
+}
+
+/// # Safety
 /// The context is active. The requested size includes the full header and matches the
 /// layout and tag the caller will initialize before any use of the returned object.
 #[unsafe(no_mangle)]
