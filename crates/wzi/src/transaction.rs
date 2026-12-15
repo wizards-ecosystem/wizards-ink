@@ -1074,7 +1074,10 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
-    use super::{CommitChange, Failure, InstallChange, commit_changes, commit_installs};
+    use super::{
+        CommitChange, Failure, InstallChange, InstallInput, commit_changes, commit_installs,
+        commit_installs_with_inputs,
+    };
 
     type Act = fn(&Path) -> std::io::Result<()>;
 
@@ -1170,6 +1173,21 @@ mod tests {
         assert!(result.is_err());
         assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
         assert_eq!(std::fs::read(&files[1]).unwrap(), originals[1]);
+
+        let inputs = [InstallInput {
+            path: files[0].clone(),
+            bytes: originals[0].clone(),
+        }];
+        BEFORE_INSTALL.set(Some((0, |path| {
+            save_by_rename(&path.with_file_name("main.wzi"))
+        })));
+        let stale = commit_installs_with_inputs(&installs, &inputs);
+        BEFORE_INSTALL.set(None);
+        assert_eq!(stale.unwrap_err().code, "stale-source");
+        assert_eq!(std::fs::read(&files[0]).unwrap(), b"saved by an editor\n");
+        assert_eq!(std::fs::read(&files[1]).unwrap(), originals[1]);
+        assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
+        std::fs::write(&files[0], &originals[0]).unwrap();
 
         BEFORE_INSTALL.set(Some((1, save_by_rename)));
         let refused = commit_changes(&changes);
