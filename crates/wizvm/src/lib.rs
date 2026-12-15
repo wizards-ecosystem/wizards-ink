@@ -20,11 +20,14 @@ pub mod matrix;
 #[cfg(feature = "type-oracle")]
 mod oracle;
 mod places;
+mod run;
 mod scheduler;
 mod supervise;
 mod tasks;
 pub mod testing;
 mod unwind;
+
+pub use run::{run_compiled_main, run_compiled_main_within};
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
