@@ -1182,6 +1182,7 @@ impl Walker<'_, '_> {
         let mut types = self.context.types.borrow_mut();
         for (&param, &(argument, _)) in params.iter().zip(arguments) {
             if !types.bind(param, argument, binding) {
+                eprintln!("bind mismatch {} {:?} {:?} {:?} {:?}", self.body.name, types.get(param), types.get(argument), params, arguments);
                 return Err(MISMATCH);
             }
         }
@@ -1190,6 +1191,7 @@ impl Walker<'_, '_> {
                 if types.is_never(argument) {
                     continue;
                 }
+                eprintln!("free mismatch {} {:?} {:?} {:?} {:?}", self.body.name, types.get(param), types.get(argument), params, arguments);
                 return Err(MISMATCH);
             };
             let fits = if inout {
@@ -1198,6 +1200,7 @@ impl Walker<'_, '_> {
                 types.within(argument, param)
             };
             if !fits {
+                eprintln!("fits mismatch {} {:?} {:?} {:?} {:?}", self.body.name, types.get(param), types.get(argument), params, arguments);
                 return Err(MISMATCH);
             }
         }
@@ -1280,6 +1283,7 @@ impl Walker<'_, '_> {
                         .zip(&arguments)
                         .any(|(&param, &(argument, _))| !self.within(argument, param))
                 {
+                    eprintln!("value mismatch {} {:?} {:?}", self.body.name, params, arguments);
                     return Err("a call's argument has its parameter's type");
                 }
                 return Ok(result);
@@ -1397,6 +1401,7 @@ impl Walker<'_, '_> {
         if fits {
             Ok(result)
         } else {
+            eprintln!("bound mismatch {} {:?} {:?}", self.body.name, params, arguments);
             Err("a call's argument has its parameter's type")
         }
     }
