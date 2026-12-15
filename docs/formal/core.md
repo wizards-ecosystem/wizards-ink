@@ -836,7 +836,8 @@ fs-read-bytes(path) | fs-write-bytes(path, octets)
 fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
 fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
 fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
-fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
+fs-file-stat(file) | fs-stat(dir, path, follow) | fs-mkdir(dir, path, all)
+fs-remove(dir, path, file | dir | tree) | fs-replace(dir, path, octets, expected?)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker) | native(call, digest)
 now | monotonic | entropy | secret-bytes(count) | exit(code)
@@ -871,8 +872,9 @@ virtual time to the first one due.
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults, and each reply it gives, a scripted fault's
 included, is a reply of the declared type. Every request and reply appends one indexed
-trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
-byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given; the event for `secret-bytes` records the count and the mark `<redacted>`, never the octets. Replay requires byte-equal events and the recorded chosen task; the first
+trace event. Every write (`fs-write-file`, `fs-write`, `fs-replace` and the ambient text and
+byte writes) records only the octet count for its payload. The event for `secret-bytes`
+records the count and the mark `<redacted>`. Replay requires byte-equal events and the recorded chosen task. The first
 difference is the replay divergence. Finishing before or after the recording is also a
 divergence. The immutable declared limit `L` is part of simulation/replay input identity;
 a replay configured with a different limit is refused before execution, never retried or
@@ -916,9 +918,16 @@ does not serve is refused by name, never answered with a default.
 - each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
   (`[P-CAP]`);
 - filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
-  `Other("{path}: {host-message}")`; writes mutate only on success; a file holds octets,
+  `Other("{path}: {host-message}")`. Ambient writes mutate only on success. A file holds octets,
   `fs-read-bytes` returns them exactly, and `fs-read` of octets that are not UTF-8 is an
   `Other` error;
+- `fs-replace` with no expectation creates exclusively. With a precondition it compares the
+  final entry's kind, size, modification time, identity and read-only flag before checking
+  writability and again just before rename. The destination must be a regular file or
+  absent for creation. Neither form follows a final link. A mismatched regular file
+  gives `Changed` before publication. The comparison and rename are separate operations.
+  `Unsynced` means publication succeeded and cleanup or directory synchronization could
+  not be confirmed;
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
 - sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
