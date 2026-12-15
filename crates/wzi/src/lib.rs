@@ -224,13 +224,16 @@ struct ExecutionArgs {
     /// Maximum simultaneous guest calls per task
     #[arg(long, default_value_t = ExecutionOptions::DEFAULT_MAX_CALL_DEPTH, value_parser = parse_call_depth)]
     max_call_depth: u32,
+    /// Maximum guest memory in bytes
+    #[arg(long, default_value_t = ExecutionOptions::DEFAULT_MAX_MEMORY, value_parser = parse_max_memory)]
+    max_memory: u64,
 }
 
 impl ExecutionArgs {
     fn profile(&self) -> Result<ExecutionProfile, ConfigurationError> {
         ExecutionOptions {
             max_call_depth: self.max_call_depth,
-            ..ExecutionOptions::default()
+            max_memory: self.max_memory,
         }
         .validate()
     }
@@ -746,6 +749,23 @@ fn parse_call_depth(text: &str) -> Result<u32, String> {
     }
     text.parse()
         .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
+}
+
+fn parse_max_memory(text: &str) -> Result<u64, String> {
+    let invalid = || {
+        format!(
+            "max-memory must be a nonnegative decimal u64 from 0 through {}",
+            ExecutionOptions::MAX_SUPPORTED_MEMORY
+        )
+    };
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let memory = text.parse().map_err(|_| invalid())?;
+    if memory > ExecutionOptions::MAX_SUPPORTED_MEMORY {
+        return Err(invalid());
+    }
+    Ok(memory)
 }
 
 // A failure renders under the default limits; one too large for them is answered by the limit it hit, in the same format.

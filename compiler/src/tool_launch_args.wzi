@@ -65,19 +65,27 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
     for name in [
         "--seed",
         "--max-call-depth",
+        "--max-memory",
         "--matrix-steps-per-phase",
         "--matrix-max-cases",
         "--matrix-total-steps-per-phase",
         "--matrix-report-bytes",
     ] {
         if let Some(value) = parsed.values[name] {
-            if tool_args
-                .unsigned(value, if name == "--max-call-depth" { 32 } else { 64 })
-                .is_none() {
+            let number =
+                tool_args.unsigned(value, if name == "--max-call-depth" { 32 } else { 64 })
+            if number.is_none() {
                 let shown = diagnostics.visible(value)
                 tool_args.invalid(
                     choice(name, "{name} <VALUE>", []),
                     "invalid value '{shown}' for '{name}': expected a nonnegative decimal integer",
+                )
+            }
+            if name == "--max-memory" && (number ?? Uint64(0)) > Uint64(2147483648) {
+                let shown = diagnostics.visible(value)
+                tool_args.invalid(
+                    choice(name, "{name} <VALUE>", []),
+                    "invalid value '{shown}' for '{name}': expected 0 through 2147483648",
                 )
             }
         }
@@ -87,6 +95,7 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         "--seed",
         "--observations",
         "--max-call-depth",
+        "--max-memory",
         "--filter",
         "--audit",
         "--simulation",
@@ -150,11 +159,12 @@ fn choice(name: String, shown: String, values: List<String>) -> Choice {
 fn repl_spec() -> Spec {
     Spec(
         command: "repl",
-        help: "An interactive session on the bytecode VM\n\nUsage: wzi repl [OPTIONS]\n\nOptions:\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the session may do, exactly as for `run`: an entry that would need more than the grant is refused before it runs\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the session used to this new file at its end\n  -h, --help\n          Print help\n",
+        help: "An interactive session on the bytecode VM\n\nUsage: wzi repl [OPTIONS]\n\nOptions:\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --max-memory <MAX_MEMORY>\n          Maximum guest memory in bytes [default: 2147483648]\n      --allow <ALLOW>\n          Shrink what the session may do, exactly as for `run`: an entry that would need more than the grant is refused before it runs\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the session used to this new file at its end\n  -h, --help\n          Print help\n",
         brief: None,
         flags: ["--deny-all"],
         options: [
             choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--max-memory", "--max-memory <MAX_MEMORY>", []),
             choice("--allow", "--allow <ALLOW>", []),
             choice("--audit", "--audit <AUDIT>", []),
         ],
@@ -175,6 +185,7 @@ fn run_spec() -> Spec {
             choice("--seed", "--seed <SEED>", []),
             choice("--observations", "--observations <OBSERVATIONS>", []),
             choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--max-memory", "--max-memory <MAX_MEMORY>", []),
             choice("--allow", "--allow <ALLOW>", []),
             choice("--audit", "--audit <AUDIT>", []),
         ],
@@ -220,6 +231,7 @@ fn test_spec() -> Spec {
         options: [
             choice("--seed", "--seed <SEED>", []),
             choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--max-memory", "--max-memory <MAX_MEMORY>", []),
             choice("--allow", "--allow <ALLOW>", []),
             choice("--filter", "--filter <FILTER>", []),
             choice("--audit", "--audit <AUDIT>", []),
@@ -249,7 +261,7 @@ fn test_spec() -> Spec {
 }
 
 let run_help =
-    "Run a program's `fn main()`\n\nUsage: wzi run [OPTIONS] [FILE] [-- <ARGS>...]\n\nArguments:\n  [FILE]     Entry file, or a whole project when omitted\n  [ARGS]...  Program arguments, after `--` (read via std.env)\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --observations <OBSERVATIONS>\n          Write source-linked runtime observations and a human latency summary\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the program may do: `--allow io --allow fs.read`. A grant is a namespace, so `--allow fs` covers both halves of it\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the program used to this new file\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n"
+    "Run a program's `fn main()`\n\nUsage: wzi run [OPTIONS] [FILE] [-- <ARGS>...]\n\nArguments:\n  [FILE]     Entry file, or a whole project when omitted\n  [ARGS]...  Program arguments, after `--` (read via std.env)\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --observations <OBSERVATIONS>\n          Write source-linked runtime observations and a human latency summary\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --max-memory <MAX_MEMORY>\n          Maximum guest memory in bytes [default: 2147483648]\n      --allow <ALLOW>\n          Shrink what the program may do: `--allow io --allow fs.read`. A grant is a namespace, so `--allow fs` covers both halves of it\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the program used to this new file\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n"
 
 let build_help =
     "Build a native executable, portable bytecode image or core WebAssembly module\n\nUsage: wzi build [OPTIONS] --output <OUTPUT> [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n  -o, --output <OUTPUT>\n          New output path; an existing destination is never replaced\n\n      --emit <EMIT>\n          What to write\n\n          Possible values:\n          - exe:   A standalone native executable\n          - image: The portable bytecode image that `wizrun` runs\n          - wasm:  A core WebAssembly module for the scalar target\n          \n          [default: exe]\n\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task in the executable\n\n      --allow <ALLOW>\n          Shrink what the executable may do, as for `run`\n\n      --deny-all\n          Grant the executable nothing at all\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
@@ -258,4 +270,4 @@ let build_brief =
     "Build a native executable, portable bytecode image or core WebAssembly module\n\nUsage: wzi build [OPTIONS] --output <OUTPUT> [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n  -o, --output <OUTPUT>\n          New output path; an existing destination is never replaced\n      --emit <EMIT>\n          What to write [default: exe] [possible values: exe, image, wasm]\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task in the executable\n      --allow <ALLOW>\n          Shrink what the executable may do, as for `run`\n      --deny-all\n          Grant the executable nothing at all\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help (see more with '--help')\n"
 
 let test_help =
-    "Run test blocks: of one file, or of the whole project\n\nUsage: wzi test [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the tests may do, exactly as for `run`: a test that needs more than the grant stops the run before any test starts\n      --deny-all\n          Grant nothing at all\n      --filter <FILTER>\n          Run only the tests whose name contains this\n      --nocapture\n          Show what tests printed even when they pass\n      --json\n          Emit the results as JSON\n      --audit <AUDIT>\n          Write a run report of the authority the tests used to this new file, aggregated per test block\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --coverage\n          Report VM instructions, branches and compiler-declared failure paths\n      --fault-matrix\n          Run fresh simulated single-fault cases and independently replay them\n      --simulation <SIMULATION>\n          Initial simulation world JSON for the fault matrix\n      --matrix-steps-per-phase <MATRIX_STEPS_PER_PHASE>\n          Instruction quota for each ordinary and shielded-cleanup matrix phase\n      --matrix-max-cases <MATRIX_MAX_CASES>\n          Maximum injected case/replay pairs across all selected matrices\n      --matrix-total-steps-per-phase <MATRIX_TOTAL_STEPS_PER_PHASE>\n          Cumulative instruction quota for each ordinary and shielded-cleanup phase\n      --matrix-report-bytes <MATRIX_REPORT_BYTES>\n          Maximum logical retained matrix payload bytes (not host memory)\n  -h, --help\n          Print help\n"
+    "Run test blocks: of one file, or of the whole project\n\nUsage: wzi test [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --max-memory <MAX_MEMORY>\n          Maximum guest memory in bytes [default: 2147483648]\n      --allow <ALLOW>\n          Shrink what the tests may do, exactly as for `run`: a test that needs more than the grant stops the run before any test starts\n      --deny-all\n          Grant nothing at all\n      --filter <FILTER>\n          Run only the tests whose name contains this\n      --nocapture\n          Show what tests printed even when they pass\n      --json\n          Emit the results as JSON\n      --audit <AUDIT>\n          Write a run report of the authority the tests used to this new file, aggregated per test block\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --coverage\n          Report VM instructions, branches and compiler-declared failure paths\n      --fault-matrix\n          Run fresh simulated single-fault cases and independently replay them\n      --simulation <SIMULATION>\n          Initial simulation world JSON for the fault matrix\n      --matrix-steps-per-phase <MATRIX_STEPS_PER_PHASE>\n          Instruction quota for each ordinary and shielded-cleanup matrix phase\n      --matrix-max-cases <MATRIX_MAX_CASES>\n          Maximum injected case/replay pairs across all selected matrices\n      --matrix-total-steps-per-phase <MATRIX_TOTAL_STEPS_PER_PHASE>\n          Cumulative instruction quota for each ordinary and shielded-cleanup phase\n      --matrix-report-bytes <MATRIX_REPORT_BYTES>\n          Maximum logical retained matrix payload bytes (not host memory)\n  -h, --help\n          Print help\n"

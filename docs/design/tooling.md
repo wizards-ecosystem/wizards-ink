@@ -492,7 +492,16 @@ supports exactly 0 through 65,536, with typed host profiles and the CLI option o
 owns the current fault-matrix surface; there is no standalone simulation or replay CLI
 command. [STATUS.md](../../STATUS.md) states what holds today.
 
-Each selected test is a fresh execution. A REPL entry charges one root while active;
+[ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)
+adds `--max-memory N` to `wzi run`, `wzi test` and `wzi repl`. Supply a decimal
+byte count from 0 through 2,147,483,648. The default is 2 GiB. Tasks share
+the execution's limit. Each selected test has a new account. A REPL keeps
+the account while saved values live between entries. Replay requires the
+same limit. A refused allocation reports `guest-memory`, the limit and the
+attempted live byte count. The [runtime description](compiler-architecture.md#calls-ownership-and-suspension-in-native-code)
+lists the allocation paths currently covered.
+
+A REPL entry charges one root while active;
 saved locals hold no permit between entries. Failure cannot resume a partially executed
 call, and saved-main rollback/ownership rules remain. Host/JSON output exposes typed
 `resource-limit` with the payload and human rendering of [spec/07](../spec/07-errors.md#guest-call-depth-budget),
