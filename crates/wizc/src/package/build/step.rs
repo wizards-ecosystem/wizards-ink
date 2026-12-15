@@ -76,7 +76,7 @@ pub(super) fn run(
     decl: &PluginDecl,
     root: &Path,
     sources: &[(String, String)],
-    inputs: &Files,
+    inputs: &[(String, Vec<u8>)],
 ) -> Result<Files, CompilerError> {
     let session = Session::open_project_hashed_with_request(request, root, sources)?;
     if let Some(error) = session
@@ -116,7 +116,7 @@ pub(super) fn run_image(
     step: &BuildStep,
     decl: &PluginDecl,
     program: &wizir::code::Program,
-    inputs: &Files,
+    inputs: &[(String, Vec<u8>)],
 ) -> Result<Files, CompilerError> {
     if !program
         .main
@@ -188,7 +188,7 @@ fn outputs(
     request: &CompilerRequest,
     stage: &Stage,
     step: &BuildStep,
-    inputs: &Files,
+    inputs: &[(String, Vec<u8>)],
 ) -> Result<Files, CompilerError> {
     let given: HashMap<&str, &[u8]> = inputs
         .iter()

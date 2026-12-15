@@ -477,7 +477,7 @@ pub(super) fn write_files(
     request: &CompilerRequest,
     dir: &Dir,
     label: &str,
-    files: &Files,
+    files: &[(String, Vec<u8>)],
 ) -> Result<(), CompilerError> {
     Created::default().write(request, dir, label, files)
 }

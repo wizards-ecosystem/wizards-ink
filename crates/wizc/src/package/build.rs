@@ -23,7 +23,7 @@ pub fn run_image_plugin(
     program: &wizir::code::Program,
     step: &BuildStep,
     declaration: &PluginDecl,
-    inputs: Vec<(String, Vec<u8>)>,
+    inputs: &[(String, Vec<u8>)],
 ) -> Result<Vec<(String, Vec<u8>)>, CompilerError> {
     if declaration.tools.len() > MAX_LIST
         || declaration.environment.len() > MAX_LIST
@@ -49,7 +49,7 @@ pub fn run_image_plugin(
     }
     let mut bytes = 0usize;
     let mut seen = HashSet::new();
-    for (path, content) in &inputs {
+    for (path, content) in inputs {
         if let Some(why) = path_problem(path, false) {
             return Err(super::refuse(
                 "invalid-input",
@@ -103,7 +103,7 @@ pub fn run_image_plugin(
         }
     }
     let project = super::store::Project::ambient(std::path::Path::new("."))?;
-    step::run_image(request, &project, step, declaration, program, &inputs)
+    step::run_image(request, &project, step, declaration, program, inputs)
 }
 
 #[cfg(not(target_family = "wasm"))]
