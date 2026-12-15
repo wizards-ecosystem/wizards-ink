@@ -3,12 +3,15 @@ import driver
 import fix_edits
 import format_check
 import query_inputs
+import query_inputs.Input
 import query_inputs.Snapshot
+import query_rename
 import report.Diagnostic
 import report.Edit
 
 pub struct Change {
     path: String
+    destination: String?
     original: String
     source: String
 }
@@ -34,7 +37,15 @@ fn refused(code: String, message: String) -> Refusal {
     Refusal(code, message)
 }
 
-pub fn make(opened: Snapshot, complete: Bool) -> Result<Plan, Refusal> {
+pub fn make(
+    caps: Caps,
+    input: Input,
+    root: String,
+    opened: Snapshot,
+    complete: Bool,
+) -> Result<Plan, Refusal>
+    uses env, fs.read
+{
     if let Some(what) = opened.analysis.pending {
         return Err(refused("not-yet", "not-yet {what}"))
     }
@@ -142,16 +153,33 @@ pub fn make(opened: Snapshot, complete: Bool) -> Result<Plan, Refusal> {
             Err(why) => return Err(refused("fix-broke-the-file", why))
         }
     }
+    var moved = Map<Int, String>()
+    if complete {
+        let canonical = match query_rename.canonical(caps, input, current) {
+            Ok(found) => found
+            Err(why) => return Err(refused("not-renamable", why))
+        }
+        current = canonical.after
+        moved = canonical.moved
+    }
     try safe(opened, current, complete)
     var changes = List<Change>()
     var withheld = List<Withheld>()
+    var touched = Set<Int>()
     for index in 0..current.count {
         let module = current.modules[index]
         if module.key.package == "" {
             let source = module.outlined.text
             let original = opened.modules[index].outlined.text
-            if source != original {
-                changes.push(Change(path: module.path, original, source))
+            let old_path = opened.modules[index].path
+            let destination = if module.path == old_path {
+                None
+            } else {
+                Some(module.path)
+            }
+            if source != original || destination.is_some() {
+                changes.push(Change(path: old_path, destination, original, source))
+                touched.add(index)
             }
         } else {
             let issues = diagnostics
@@ -171,6 +199,38 @@ pub fn make(opened: Snapshot, complete: Bool) -> Result<Plan, Refusal> {
                         issues,
                     ),
                 )
+            }
+        }
+    }
+    if complete && touched.len() > 0 {
+        let first = moved.keys().sorted().get(0)
+        let checks = if let Some(index) = first { [Some(index)] } else { [None] }
+        for renamed in checks {
+            if let Err(why) = query_inputs.verify_rename_sources(
+                caps,
+                input,
+                root,
+                opened,
+                Map<String, String>(),
+                touched,
+                renamed,
+            ) {
+                return Err(refused("rename-source-changed", why))
+            }
+        }
+        for index in moved.keys() {
+            let old = opened.modules[index].path
+            let path = moved[index] ?? continue
+            match query_inputs.vacant(caps, input, path) {
+                Ok(true) => {}
+                Ok(false) =>
+                    return Err(
+                        refused(
+                            "rename-destination-exists",
+                            "cannot rename {old} to {path} because the destination exists",
+                        ),
+                    )
+                Err(why) => return Err(refused("rename-destination-unreadable", why))
             }
         }
     }
@@ -208,8 +268,8 @@ fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal
             if complete && issue.code == "noncanonical-name" {
                 return Err(
                     refused(
-                        "not-yet",
-                        "fixing canonical names in {after.modules[index].path} needs a project-wide rename, which this toolchain does not yet carry. Nothing was written.",
+                        "not-renamable",
+                        "the noncanonical name in {after.modules[index].path} has no safe canonical spelling. Nothing was written.",
                     ),
                 )
             }

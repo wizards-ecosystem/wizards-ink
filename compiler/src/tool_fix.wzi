@@ -6,6 +6,7 @@ import fix_plan.Change
 import fix_plan.Plan
 import fix_plan.Withheld
 import query_inputs
+import query_inputs.Input
 import tool_args
 import tool_args.Choice
 import tool_args.Spec
@@ -44,9 +45,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         )
         exit(1)
     }
-    let complete = match query_inputs.target_of(caps, parsed.positionals.get(0)) {
-        query_inputs.Target.Project(_) => true
-        _ => false
+    let (complete, root) = match query_inputs.target_of(caps, parsed.positionals.get(0)) {
+        query_inputs.Target.Project(root) => (true, root)
+        query_inputs.Target.File(path) => (false, query_inputs.package_root(path))
+        query_inputs.Target.Virtual(_) => (false, ".")
     }
     let opened = match tool_package.checked(
         caps,
@@ -62,7 +64,13 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    let planned = match fix_plan.make(opened, complete) {
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let planned = match fix_plan.make(caps, input, root, opened, complete) {
         Ok(plan) => plan
         Err(error) => {
             refuse(machine, error.code, error.message)
@@ -90,7 +98,9 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
 
 fn show(plan: Plan, check: Bool, machine: Bool) uses io {
     if machine {
-        let fixed = plan.changes.map(fn(change) { json.Value.Text(change.path) })
+        let fixed = plan
+            .changes
+            .map(fn(change) { json.Value.Text(change.destination ?? change.path) })
         let withheld = plan.withheld.map(shown_held)
         let report = tool_json.object(
             [
@@ -102,7 +112,7 @@ fn show(plan: Plan, check: Bool, machine: Bool) uses io {
         io.write("{tool_json.pretty(report)}\n")
     } else {
         for change in plan.changes {
-            io.write("{change.path}\n")
+            io.write("{change.destination ?? change.path}\n")
         }
         let count = plan.changes.len()
         let suffix = if count == 1 { "" } else { "s" }
@@ -126,13 +136,15 @@ fn show(plan: Plan, check: Bool, machine: Bool) uses io {
 }
 
 fn replacement(change: Change) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("path", json.Value.Text(change.path)),
-            tool_json.member("original", json.Value.Text(change.original)),
-            tool_json.member("source", json.Value.Text(change.source)),
-        ],
-    )
+    var fields = [
+        tool_json.member("path", json.Value.Text(change.path)),
+        tool_json.member("original", json.Value.Text(change.original)),
+        tool_json.member("source", json.Value.Text(change.source)),
+    ]
+    if let Some(path) = change.destination {
+        fields.push(tool_json.member("destination", json.Value.Text(path)))
+    }
+    tool_json.object(fields)
 }
 
 fn shown_held(held: Withheld) -> json.Value {

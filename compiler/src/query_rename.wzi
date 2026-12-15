@@ -33,6 +33,123 @@ pub struct Change {
     renames: List<FileRename>
 }
 
+pub struct Canonical {
+    after: Snapshot
+    moved: Map<Int, String>
+}
+
+pub fn canonical(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+) -> Result<Canonical, String>
+    uses env, fs.read
+{
+    let occurrences = rename_index.collect(snapshot)
+    var names_to_change = Map<Identity, String>()
+    for occurrence in occurrences {
+        if !occurrence.declaration || occurrence.unit >= snapshot.count
+            || snapshot.modules[occurrence.unit].key.package != "" {
+            continue
+        }
+        if let Some(name) = names.canonicalize(occurrence.word.text, occurrence.class) {
+            if name != occurrence.word.text {
+                names_to_change[occurrence.id] = name
+            }
+        }
+    }
+    for occurrence in occurrences {
+        if occurrence.declaration
+            && (
+                occurrence.unit >= snapshot.count
+                    || snapshot.modules[occurrence.unit].key.package != ""
+            ) {
+            let _ = names_to_change.remove(occurrence.id)
+        }
+    }
+    var moves = Map<Int, (String, String)>()
+    var moved = Map<Int, String>()
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        if module.key.package != "" {
+            continue
+        }
+        let (_, file) = tool_paths.split(module.path)
+        let stem = tool_paths.source_name(file) ?? continue
+        let name = names.canonicalize(stem, NameClass.Snake) ?? continue
+        if name == stem {
+            continue
+        }
+        if let Some((_, path)) = try module_move(caps, input, snapshot, index, name) {
+            moves[index] = (name, path)
+            moved[index] = path
+            names_to_change[Identity.Module(index)] = name
+        }
+    }
+    if names_to_change.len() == 0 {
+        return Ok(Canonical(after: snapshot, moved))
+    }
+    try rename_check.ready(snapshot)
+    let edits = try collect_batch_edits(snapshot, occurrences, names_to_change)
+    var texts = Map<Int, String>()
+    for (index, entries) in edits {
+        texts[index] = try apply(snapshot.units[index].bytes, entries)
+    }
+    let after = try verify_candidate(snapshot, texts, moves)
+    Ok(Canonical(after, moved))
+}
+
+fn collect_batch_edits(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    changes: Map<Identity, String>,
+) -> Result<Map<Int, List<Edit>>, String> {
+    var grouped = Map<Int, List<(Int, Int, Int, String)>>()
+    for (primary, name) in changes {
+        let selected = following(occurrences, primary)
+        for occurrence in occurrences {
+            if !selected.contains(occurrence.id) || occurrence.word.text == name {
+                continue
+            }
+            if occurrence.unit >= snapshot.count
+                || snapshot.modules[occurrence.unit].key.package != "" {
+                return Err(
+                    "not-renamable: the change would edit a source outside the writable package",
+                )
+            }
+            let (priority, edit) = replacement(occurrence, primary, name)
+            var entries = grouped[occurrence.unit] ?? []
+            entries.push((edit.start, edit.end, priority, edit.replacement))
+            grouped[occurrence.unit] = entries
+        }
+    }
+    var found = Map<Int, List<Edit>>()
+    for (index, entries) in grouped {
+        var edits = List<Edit>()
+        var previous: (Int, Int, Int, String)? = None
+        for entry in entries.sorted() {
+            let (start, end, priority, text) = entry
+            if let Some((lo, hi, rank, shown)) = previous {
+                if start == lo && end == hi {
+                    if priority == rank && text != shown {
+                        return Err(
+                            "overlapping-renames: one occurrence has incompatible replacements",
+                        )
+                    }
+                    continue
+                }
+                if start < hi {
+                    return Err("overlapping-renames: the workspace edits overlap")
+                }
+            }
+            edits.push(Edit(start, end, replacement: text))
+            previous = Some(entry)
+        }
+        found[index] = edits
+    }
+    Ok(found)
+}
+
 pub fn at(
     caps: Caps,
     input: Input,
@@ -95,9 +212,7 @@ pub fn at(
         moves[index] = (name, path)
     }
     if texts.len() > 0 || moves.len() > 0 {
-        let after = try candidate(snapshot, texts, moves)
-        try rename_check.verify(snapshot, after)
-        try same_entry_order(after)
+        let _ = try verify_candidate(snapshot, texts, moves)
         let renamed = moved.map(fn((index, _)) { index })
         var touched = texts.keys().to_set()
         if let Some(index) = renamed {
@@ -329,6 +444,17 @@ fn candidate(
         Ok(after) => Ok(after)
         Err(why) => Err("rename-collision: {why}")
     }
+}
+
+fn verify_candidate(
+    snapshot: Snapshot,
+    texts: Map<Int, String>,
+    moves: Map<Int, (String, String)>,
+) -> Result<Snapshot, String> {
+    let after = try candidate(snapshot, texts, moves)
+    try rename_check.verify(snapshot, after)
+    try same_entry_order(after)
+    Ok(after)
 }
 
 fn same_entry_order(snapshot: Snapshot) -> Result<(), String> {
