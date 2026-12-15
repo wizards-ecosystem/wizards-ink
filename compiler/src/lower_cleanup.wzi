@@ -64,17 +64,14 @@ pub fn own(l: inout Lowering, slot: Int, at: Int) {
     if !needs_release(&l, ty) {
         return
     }
-    l
-        .b
-        .bindings
-        .push(
-            wirm.ScopeBinding(
-                slot,
-                at,
-                held: lower.class(&l, ty) == Counted,
-                temporary: false,
-            ),
-        )
+    let held = lower.class(&l, ty) == Counted
+    if held && slot < l.b.persistent {
+        let main = l.session_main ?? panic("only a session main has persistent locals")
+        if Some(l.scopes[innermost].node) == l.world.fns[main].body {
+            return
+        }
+    }
+    l.b.bindings.push(wirm.ScopeBinding(slot, at, held, temporary: false))
     if !l.scopes[innermost].bound.contains(slot) {
         l.scopes[innermost].bound.push(slot)
     }

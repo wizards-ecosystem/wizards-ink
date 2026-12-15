@@ -79,6 +79,7 @@ pub enum Value {
 pub struct Lowering {
     program: wirm.Program
     world: World
+    session_main: Int?
     domains: lower_world.DomainAccess?
     held: Holds
     solved: traits.Solved
@@ -130,6 +131,7 @@ pub fn lower(
     solved: traits.Solved,
     units: List<Unit>,
     checked: List<typed.Body>,
+    session_main: Int?,
 ) -> Result<wirm.Program, Unlowered> {
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
@@ -153,6 +155,7 @@ pub fn lower(
     var l = Lowering(
         program,
         world: found,
+        session_main,
         domains: lower_world.access(found),
         held,
         solved,
@@ -269,6 +272,13 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
     l.b = wirm.body(l.program.table, f.name, f.module, span, params, slots)
     l.b.generics = if l.erased { f.generics.names.len() } else { 0 }
     l.b.entry = entry
+    if l.session_main == Some(index) {
+        l.b.persistent = t.slots.len()
+        for slot in entry.len()..t.slots.len() {
+            let ty = shape(&l, t.slots[slot])
+            l.b.entry.push(wirm.Type.Owned(ty))
+        }
+    }
     l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
     l.b.result = shape(&l, f.signature.result)
     for index in 0..hidden {

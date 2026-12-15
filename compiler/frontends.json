@@ -313,6 +313,11 @@
   }
 },
 {
+  "name": "the session keeps a captured value across a failed entry",
+  "args": ["repl"],
+  "stdin": "let n = 40\nlet get = fn() { n }\npanic(\"stop\")\nprint(\"{get()}\")\n:source\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",

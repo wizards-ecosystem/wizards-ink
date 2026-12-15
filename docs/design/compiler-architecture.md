@@ -1467,6 +1467,17 @@ The compiler needs original byte comparisons and rollback across files. It keeps
 that work in the transaction host, which returns a diagnostic code and message
 to the frontend on failure.
 
+For `repl`, Wizzy builds the session source, infers the effects of the generated
+`main` and checks the file with that clause. Its image names the persistent
+locals and their types. A private `wizhost repl` process keeps their values.
+It verifies each image, checks the previous declarations and checks the new
+instruction suffix against the occupied slots. A rejected entry or a panic
+leaves the prior source and values available at the next prompt.
+
+The two processes exchange length-prefixed messages over pipes. Guest reads
+of standard input see EOF. A child may use piped output or discard it.
+Inheriting standard output would mix its bytes into the session replies.
+
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.
 The query catalogue lists the implemented questions. For example, in `builds/first`:

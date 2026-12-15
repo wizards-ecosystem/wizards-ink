@@ -9,7 +9,6 @@ import lower_world.Unlowered
 import traits
 import typed
 import wirm
-import world.World
 
 pub fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Error>
     uses fs.read
@@ -59,6 +58,13 @@ fn build(
     }
     var made = wirm.new(table)
     try lower_world.lower_world(&made, program.world, modules, root, every)
+    let session = if persistent {
+        let main =
+            program.world.main ?? return Err(Unlowered.Broken("a session has no main"))
+        Some(main.function)
+    } else {
+        None
+    }
     var lowered = try lower.lower(
         made,
         program.world,
@@ -66,38 +72,8 @@ fn build(
         solved,
         units,
         bodies,
+        session,
     )
-    if persistent {
-        try retain_main(&lowered, program.world, bodies)
-    }
     frames.settle(&lowered)
     Ok(lowered)
-}
-
-fn retain_main(
-    program: inout wirm.Program,
-    found: World,
-    bodies: List<typed.Body>,
-) -> Result<(), Unlowered> {
-    let main = found.main ?? return Err(Unlowered.Broken("a session has no main"))
-    let entry =
-        program.main ?? return Err(Unlowered.Broken("a session has no main image"))
-    let function = program.functions[entry.function.index]
-    let checked =
-        bodies
-            .filter(fn(body) { body.owner == typed.Owner.OfFunction(main.function) })
-            .get(0)
-            ?? return Err(Unlowered.Broken("a session main has no typed body"))
-    let id = function.body.index
-    var body = program.bodies[id]
-    if checked.slots.len() < body.entry.len() {
-        return Err(Unlowered.Broken("a session main has fewer slots than parameters"))
-    }
-    body.persistent = checked.slots.len()
-    for index in body.entry.len()..body.persistent {
-        let shape = lower_world.shape(&program, found, checked.slots[index], true)
-        body.entry.push(wirm.Type.Owned(shape))
-    }
-    program.bodies[id] = body
-    Ok(())
 }
