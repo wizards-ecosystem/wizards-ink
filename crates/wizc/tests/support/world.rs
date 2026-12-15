@@ -2,13 +2,17 @@ use std::io;
 
 use wizcore::files::{Failure, Files, Kind, Metadata, OpenMode, Removal, Request};
 use wizcore::host::{self, Host};
+use wizcore::value::{Raw, Value, Width};
+use wizexec::foreign::native::dispatch::{DigestArg, digest_args};
 use wizexec::runtime::files::{
     FsFailure, FsReply, FsRequest, Kind as HostKind, Metadata as HostMetadata,
     OpenMode as HostOpenMode, Removal as HostRemoval,
 };
 use wizexec::runtime::host::{self as runtime_host, HostOp, HostSignal, OpId, ProcRequest, Reply};
 use wizexec::runtime::network::AddressDenied;
-use wizexec::runtime::{NetRequest, RuntimeDriver, SimulationDriver};
+use wizexec::runtime::{NativeAnswer, NetRequest, RuntimeDriver, SimulationDriver};
+use wizir::foreign::evidence::EvidenceClass;
+use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
 /// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.
@@ -164,6 +168,36 @@ fn core_process(reply: runtime_host::ProcReply) -> host::ProcReply {
     }
 }
 
+fn native_digest(arguments: &[Value]) -> String {
+    digest_args(arguments.iter().map(|argument| match argument {
+        Value::Str(value) => DigestArg::Text(value),
+        Value::Bytes(bytes) => DigestArg::Bytes(bytes),
+        Value::Datum(_) | Value::Fn(_) | Value::Closure(_) => DigestArg::Callable,
+        Value::Fixed(width, bits) => {
+            let kind = match width {
+                Width::I8 => IntKind::I8,
+                Width::I16 => IntKind::I16,
+                Width::I32 => IntKind::I32,
+                Width::I128 => IntKind::I128,
+                Width::U8 => IntKind::U8,
+                Width::U16 => IntKind::U16,
+                Width::U32 => IntKind::U32,
+                Width::U64 => IntKind::U64,
+                Width::U128 => IntKind::U128,
+            };
+            DigestArg::Fixed(FixedInt::wrap(kind, *bits as u128))
+        }
+        Value::Raw(raw) => {
+            let (kind, bits) = match raw {
+                Raw::F32(bits) => (FloatKind::F32, u64::from(*bits)),
+                Raw::F64(bits) => (FloatKind::F64, *bits),
+            };
+            DigestArg::Raw(RawFloat::from_bits(kind, bits))
+        }
+        other => DigestArg::Other(other),
+    }))
+}
+
 impl Host for World {
     fn submit(&mut self, operation: host::HostOp) -> u64 {
         self.0.submit(host_op(operation)).0
@@ -301,6 +335,24 @@ impl Files for World {
 }
 
 impl wizcore::Driver for World {
+    fn native(
+        &mut self,
+        call: &str,
+        trust: wizcore::foreign::Trust,
+        arguments: &[Value],
+    ) -> io::Result<wizcore::foreign::Answer> {
+        let class = match trust {
+            wizcore::foreign::Trust::Trusted => EvidenceClass::TrustedNative,
+            wizcore::foreign::Trust::Opaque => EvidenceClass::OpaqueNative,
+        };
+        self.0
+            .native(call, class, &|| native_digest(arguments))
+            .map(|answer| match answer {
+                NativeAnswer::Twin => wizcore::foreign::Answer::Twin,
+                NativeAnswer::Library => wizcore::foreign::Answer::Library,
+            })
+    }
+
     fn stdout(&mut self, octets: &[u8]) -> Result<(), wizcore::HostError> {
         self.0.stdout(octets).map_err(|error| failed(&error))
     }

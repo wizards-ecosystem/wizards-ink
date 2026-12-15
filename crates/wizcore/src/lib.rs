@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod files;
+pub mod foreign;
 pub mod host;
 pub mod machine;
 mod prim;

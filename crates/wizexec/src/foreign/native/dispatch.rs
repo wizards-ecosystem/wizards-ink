@@ -9,6 +9,7 @@ use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
 use wizir::ids::ModuleId;
+use wizir::numeric::{FixedInt, RawFloat};
 use wizir::span::Span;
 
 use crate::authority::Launch;
@@ -357,24 +358,50 @@ fn operand(fields: &[Value], at: usize) -> Option<i64> {
     }
 }
 
+pub enum DigestArg<'a> {
+    Text(&'a str),
+    Bytes(&'a [u8]),
+    Callable,
+    Fixed(FixedInt),
+    Raw(RawFloat),
+    Other(&'a dyn std::fmt::Debug),
+}
+
 /// A stable name for the arguments a call was made with: the trace holds this, never the bytes.
-fn digest(args: &[Value]) -> String {
+pub fn digest_args<'a>(args: impl IntoIterator<Item = DigestArg<'a>>) -> String {
     let mut text = String::new();
     for arg in args {
         match arg {
-            Value::Str(value) => {
-                let _ = write!(text, "s{}:{};", value.as_str().len(), value.as_str());
+            DigestArg::Text(value) => {
+                let _ = write!(text, "s{}:{value};", value.len());
             }
-            Value::Bytes(bytes) => {
+            DigestArg::Bytes(bytes) => {
                 let _ = write!(text, "b{}:", bytes.len());
-                text.extend(bytes.as_slice().iter().map(|byte| char::from(*byte)));
+                text.extend(bytes.iter().map(|byte| char::from(*byte)));
                 text.push(';');
             }
-            Value::Struct(_) | Value::Fn(_) | Value::Closure(_) => text.push_str("fn;"),
-            other => {
-                let _ = write!(text, "{other:?};");
+            DigestArg::Callable => text.push_str("fn;"),
+            DigestArg::Fixed(value) => {
+                let _ = write!(text, "Fixed({value:?});");
+            }
+            DigestArg::Raw(value) => {
+                let _ = write!(text, "Raw({value:?});");
+            }
+            DigestArg::Other(value) => {
+                let _ = write!(text, "{value:?};");
             }
         }
     }
     crate::sha256::sha256_hex(text.as_bytes())[..32].to_string()
+}
+
+fn digest(args: &[Value]) -> String {
+    digest_args(args.iter().map(|arg| match arg {
+        Value::Str(value) => DigestArg::Text(value.as_str()),
+        Value::Bytes(bytes) => DigestArg::Bytes(bytes.as_slice()),
+        Value::Struct(_) | Value::Fn(_) | Value::Closure(_) => DigestArg::Callable,
+        Value::Fixed(value) => DigestArg::Fixed(*value),
+        Value::Raw(value) => DigestArg::Raw(*value),
+        other => DigestArg::Other(other),
+    }))
 }

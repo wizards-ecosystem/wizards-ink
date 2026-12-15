@@ -15,7 +15,6 @@ use wizc::check::{
     PatRes,
 };
 use wizc::project::ModuleData;
-use wizcore::Rule;
 use wizcore::machine::{net, process};
 use wizcore::term::{
     Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
@@ -24,6 +23,7 @@ use wizcore::term::{
 };
 use wizcore::term::{CapabilityTypes, Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
+use wizcore::{Rule, foreign};
 use wizexec::authority::RootGrant;
 use wizir::builtin::{Builtin, CapOp};
 use wizir::bytes::{self, Operation};
@@ -300,6 +300,7 @@ pub(crate) fn elaborate(
             fs_error,
             capabilities,
             files,
+            bindings: bindings(modules)?,
             process,
             net,
             fault_kind,
@@ -314,6 +315,66 @@ pub(crate) fn elaborate(
         },
         fired,
     })
+}
+
+fn native_parameter(cross: &wizir::foreign::binding::Cross) -> foreign::Parameter {
+    use wizcore::foreign::Parameter;
+    use wizir::foreign::binding::{Cross, Scalar};
+    match cross {
+        Cross::Scalar(Scalar::Bool) => Parameter::Bool,
+        Cross::Scalar(Scalar::Int(kind)) => Parameter::Integer(width(*kind)),
+        Cross::Scalar(Scalar::Float) => Parameter::Float,
+        Cross::Scalar(Scalar::F32) => Parameter::F32,
+        Cross::Scalar(Scalar::F64) => Parameter::F64,
+        Cross::View { .. } => Parameter::Bytes,
+        Cross::Text => Parameter::Text,
+        Cross::Handle => Parameter::Handle,
+        Cross::Callback(_) => Parameter::Callback,
+    }
+}
+
+fn bindings(modules: &[ModuleData]) -> Done<Vec<foreign::Binding>> {
+    use wizir::foreign::evidence::EvidenceClass;
+    let mut bindings = Vec::new();
+    for (index, module) in modules.iter().enumerate() {
+        let ast = module.ast();
+        for (item, declaration) in ast.items.iter().enumerate() {
+            let ast::Item::Foreign(def) = declaration else {
+                continue;
+            };
+            let Some(binding) = wizc::foreign::binding::read(def, ast) else {
+                continue;
+            };
+            let trust = match binding.class {
+                EvidenceClass::TrustedNative => foreign::Trust::Trusted,
+                EvidenceClass::OpaqueNative => foreign::Trust::Opaque,
+                _ => return outside("a binding without a native trust class"),
+            };
+            let functions = binding
+                .functions
+                .into_iter()
+                .map(|function| foreign::Member {
+                    name: function.name,
+                    parameters: function.params.iter().map(native_parameter).collect(),
+                });
+            let cleanups = binding
+                .resources
+                .into_iter()
+                .map(|resource| foreign::Member {
+                    name: format!("{}.close", resource.name),
+                    parameters: vec![foreign::Parameter::Handle],
+                });
+            bindings.push(foreign::Binding {
+                module: (index + std_modules()) as u32,
+                item: item as u32,
+                name: binding.name,
+                trust,
+                twin: binding.twin.is_some(),
+                members: functions.chain(cleanups).collect(),
+            });
+        }
+    }
+    Ok(bindings)
 }
 
 /// Each module shown by a path that does not depend on the checkout, as the engines show it.
@@ -2842,6 +2903,8 @@ impl<'checked> Elaborator<'checked> {
             CallTarget::Builtin(builtin) => {
                 let kind = self.world.builtin(*builtin).written.kind;
                 let prim = match kind {
+                    Builtin::NativeTwin => Prim::NativeTwin(body.module.0),
+                    Builtin::NativeCall => Prim::NativeCall,
                     Builtin::Cap(CapOp::Delegate) => Prim::Delegate(self.data_struct(DELEGATED)?),
                     _ => primitive(kind)?,
                 };

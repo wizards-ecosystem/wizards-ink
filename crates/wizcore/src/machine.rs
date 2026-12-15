@@ -48,6 +48,12 @@ pub trait Driver: crate::files::Files + crate::host::Host {
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
     fn revoke(&mut self, id: i64);
+    fn native(
+        &mut self,
+        call: &str,
+        trust: crate::foreign::Trust,
+        arguments: &[Value],
+    ) -> std::io::Result<crate::foreign::Answer>;
     /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
     fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
     /// `stdin-read(count, until)`: at most `count` octets of standard input, through the first `until`

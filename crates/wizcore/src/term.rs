@@ -23,6 +23,7 @@ pub struct Program {
     pub fs_error: u32,
     pub capabilities: CapabilityTypes,
     pub files: FileTypes,
+    pub bindings: Vec<crate::foreign::Binding>,
     pub process: crate::machine::process::Types,
     pub net: crate::machine::net::Types,
     pub fault_kind: u32,
@@ -362,6 +363,8 @@ pub enum Prim {
     Revocable,
     Revoke,
     Files(FileOp),
+    NativeTwin(u32),
+    NativeCall,
     Process(crate::machine::process::Op),
     Net(crate::machine::net::Op),
     /// `xs[range]` read as a value.

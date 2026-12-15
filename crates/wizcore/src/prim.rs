@@ -97,6 +97,7 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Monotonic
         | Prim::Now
         | Prim::RandomInt => Rule::PHost,
+        Prim::NativeTwin(_) | Prim::NativeCall => Rule::PNative,
         Prim::Process(_) => Rule::PProcess,
         Prim::Net(_) => Rule::PNet,
         Prim::Mint(_)
@@ -151,7 +152,7 @@ pub(crate) fn done(value: Value) -> Outcome {
     }
 }
 
-fn panic(message: String) -> Outcome {
+pub(crate) fn panic(message: String) -> Outcome {
     Outcome::Failed {
         fail: Fail::Panic(message),
         rest: Vec::new(),
@@ -349,6 +350,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
     let mut args = args.into_iter();
     let mut next = || args.next().unwrap_or(Value::Hole);
     match prim {
+        Prim::NativeTwin(module) => {
+            crate::foreign::native_twin(program, host.driver(), module, args.as_slice())
+        }
+        Prim::NativeCall => Outcome::Undefined("a library call after the simulation chose a twin"),
         Prim::Print => {
             let line = format!("{}\n", text(&next()));
             emitted(
