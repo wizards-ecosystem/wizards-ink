@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -45,6 +45,28 @@ pub(in crate::interp) struct NetHost {
     pub listen: Vec<i64>,
 }
 
+impl NetHost {
+    fn storage_bytes(&self) -> usize {
+        self.name
+            .capacity()
+            .saturating_add(
+                self.chain
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<i64>()),
+            )
+            .saturating_add(
+                self.connect
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<i64>()),
+            )
+            .saturating_add(
+                self.listen
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<i64>()),
+            )
+    }
+}
+
 pub(in crate::interp) enum HostValue {
     Root(RootGrant),
     Dir {
@@ -70,7 +92,7 @@ pub(in crate::interp) enum HostValue {
     },
     Child {
         handle: u64,
-        pipes: [Option<u64>; 3],
+        pipes: [Cell<Option<u64>>; 3],
     },
     Pipe(u64),
     Net(NetHost),
@@ -90,6 +112,33 @@ pub struct Handle(Option<HostValue>);
 impl Handle {
     fn held(&self) -> &HostValue {
         self.0.as_ref().expect("a live host value")
+    }
+
+    pub(super) fn storage_bytes(&self) -> usize {
+        match self.held() {
+            HostValue::Root(root) => root.storage_bytes(),
+            HostValue::Dir { chain, .. }
+            | HostValue::File { chain, .. }
+            | HostValue::Listener { chain, .. }
+            | HostValue::Socket { chain, .. } => {
+                chain.capacity().saturating_mul(std::mem::size_of::<i64>())
+            }
+            HostValue::Vars(Some(names))
+            | HostValue::Runner {
+                exes: Some(names), ..
+            } => string_storage(names, names.capacity()),
+            HostValue::Net(host) => host.storage_bytes(),
+            HostValue::Vars(None)
+            | HostValue::Runner { exes: None, .. }
+            | HostValue::Clock
+            | HostValue::Random
+            | HostValue::Console
+            | HostValue::Secrets
+            | HostValue::Revoker(_)
+            | HostValue::Delegated(_)
+            | HostValue::Child { .. }
+            | HostValue::Pipe(_) => 0,
+        }
     }
 
     pub fn id(&self) -> StructId {
@@ -119,6 +168,13 @@ impl Handle {
             _ => None,
         }
     }
+}
+
+fn string_storage(values: &[String], capacity: usize) -> usize {
+    values.iter().fold(
+        capacity.saturating_mul(std::mem::size_of::<String>()),
+        |bytes, value| bytes.saturating_add(value.capacity()),
+    )
 }
 
 impl fmt::Debug for Handle {

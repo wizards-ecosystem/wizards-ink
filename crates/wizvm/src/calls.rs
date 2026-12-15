@@ -622,6 +622,11 @@ impl Vm<'_> {
                         });
                     }
                 }
+                if primary.is_none()
+                    && let Err(limit) = success.value.admit_host(&self.memory, self.current_key())
+                {
+                    primary = Some(self.allocation_failure(limit, site));
+                }
                 (Some(success.value), success.owned, primary)
             }
             Err(failure) => (None, failure.owned, Some(failure.panic)),

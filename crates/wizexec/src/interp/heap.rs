@@ -48,7 +48,7 @@ static LITERALS: LazyLock<Mutex<HashMap<&'static str, Rooted>>> = LazyLock::new(
 #[repr(C)]
 struct Header {
     word: Cell<usize>,
-    charge: Option<MemoryCharge>,
+    charge: Cell<Option<MemoryCharge>>,
 }
 
 #[repr(C)]
@@ -785,6 +785,33 @@ impl<T: 'static> Heap<T> {
         })
     }
 
+    pub(super) fn admitted(&self) -> bool {
+        if self.word() == IMMORTAL {
+            return true;
+        }
+        // SAFETY: All handles of this live non-immortal node stay on the execution thread.
+        let charge = unsafe { &self.ptr.as_ref().header.charge };
+        let existing = charge.take();
+        let admitted = existing.is_some();
+        charge.set(existing);
+        admitted
+    }
+
+    pub(super) fn admit(
+        &self,
+        memory: &GuestMemory,
+        task: TaskKey,
+        storage: impl FnOnce(&T) -> usize,
+    ) -> Result<(), MemoryLimit> {
+        if !self.admitted() {
+            let bytes = size_of::<Node<T>>().saturating_add(storage(self));
+            let charge = memory.reserve(task, bytes)?;
+            // SAFETY: This node is live, thread-confined and has no existing charge.
+            unsafe { self.ptr.as_ref().header.charge.set(Some(charge)) };
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_storage<E>(
         &mut self,
         storage_bytes: usize,
@@ -802,7 +829,7 @@ impl<T: 'static> Heap<T> {
             return Ok(());
         }
         // SAFETY: The only owner may extend the charge before growing its backing storage.
-        let charge = unsafe { &mut (*self.ptr.as_ptr()).header.charge };
+        let charge = unsafe { (*self.ptr.as_ptr()).header.charge.get_mut() };
         let bytes = size_of::<Node<T>>().saturating_add(storage_bytes);
         if let Some(current) = charge {
             if let Some(extra) = bytes.checked_sub(current.bytes()).filter(|&n| n > 0) {
@@ -817,7 +844,7 @@ impl<T: 'static> Heap<T> {
     pub(crate) fn storage_committed(&mut self, storage_bytes: usize) {
         assert!(self.is_unique(), "only a unique node can change capacity");
         // SAFETY: The only owner has finished replacing the payload's buffer.
-        if let Some(charge) = unsafe { &mut (*self.ptr.as_ptr()).header.charge } {
+        if let Some(charge) = unsafe { (*self.ptr.as_ptr()).header.charge.get_mut() } {
             charge.truncate(size_of::<Node<T>>().saturating_add(storage_bytes));
         }
     }
@@ -848,7 +875,7 @@ impl<T: 'static> Heap<T> {
         unsafe {
             if reused.is_some_and(|block| block.initialized) {
                 let node = &mut *ptr.as_ptr();
-                debug_assert!(node.header.charge.is_none());
+                debug_assert!(node.header.charge.get_mut().is_none());
                 node.header.word.set(1);
                 node.drain = drain;
                 node.reset = reset;
@@ -857,12 +884,12 @@ impl<T: 'static> Heap<T> {
                 } else {
                     reset(&mut node.value, value);
                 }
-                node.header.charge = charge;
+                node.header.charge.set(charge);
             } else {
                 ptr.as_ptr().write(Node {
                     header: Header {
                         word: Cell::new(1),
-                        charge,
+                        charge: Cell::new(charge),
                     },
                     drain,
                     reset,
@@ -1427,6 +1454,21 @@ impl Block {
         // SAFETY: the caller guarantees a live block, whose count this borrow does not own.
         let borrowed = ManuallyDrop::new(unsafe { Self::from_raw(raw) });
         Self::clone(&borrowed)
+    }
+
+    pub(super) fn admitted(&self) -> bool {
+        let header = self.header();
+        header.len == 0 || header.owner.attached()
+    }
+
+    pub(super) fn admit(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {
+        if !self.admitted() {
+            let header = self.header();
+            header
+                .owner
+                .assign(memory.reserve(task, block_layout(header.len).size())?);
+        }
+        Ok(())
     }
 
     pub fn id(&self) -> u32 {
@@ -2034,7 +2076,7 @@ fn record_release() {
 
 fn retire_node<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool) {
     // SAFETY: The last owner holds the initialized header even if the payload was taken.
-    unsafe { (*ptr.as_ptr()).header.charge = None };
+    unsafe { (*ptr.as_ptr()).header.charge.set(None) };
     let block = FreeBlock {
         ptr: ptr.cast(),
         layout: Layout::new::<Node<T>>(),
@@ -2101,7 +2143,7 @@ fn literal_candidate(text: &str) -> UnpublishedNode<String> {
     candidate.fill(Node {
         header: Header {
             word: Cell::new(IMMORTAL),
-            charge: None,
+            charge: Cell::new(None),
         },
         drain: super::value::drain_payload::<String>,
         reset: super::value::reset_payload::<String>,
@@ -2156,6 +2198,30 @@ fn offer_to_frame(key: ReuseKey, block: FreeBlock) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_result_can_be_retried_after_partial_admission() {
+        let memory = GuestMemory::new(4096);
+        let task = TaskKey::ROOT;
+        let child = Value::new_tuple([Value::Int(7)]);
+        let result = Value::new_tuple([child.clone(), Value::str("host reply"), child.clone()]);
+        let held = memory
+            .reserve(task, memory.limit() as usize - block_layout(1).size())
+            .unwrap();
+        assert!(result.admit_host(&memory, task).is_err());
+        assert_eq!(memory.live(), memory.limit());
+        drop(held);
+        let child_bytes = memory.live();
+        result.admit_host(&memory, task).unwrap();
+        let total = memory.live();
+        assert!(total > child_bytes);
+        result.admit_host(&memory, task).unwrap();
+        assert_eq!(memory.live(), total);
+        drop(result);
+        assert_eq!(memory.live(), child_bytes);
+        drop(child);
+        assert_eq!(memory.live(), 0);
+    }
 
     #[test]
     fn a_panicking_aggregate_initializer_releases_the_partial_block() {

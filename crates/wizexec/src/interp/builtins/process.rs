@@ -149,18 +149,13 @@ impl dyn Host + '_ {
                     C::ProcTakeStdout => 1,
                     _ => 2,
                 };
-                let HostValue::Child { handle, pipes } = args[0].held() else {
+                let HostValue::Child { pipes, .. } = args[0].held() else {
                     unreachable!("a checked process.Child")
                 };
-                let mut pipes = *pipes;
                 let Some(pipe) = pipes[at].take() else {
                     return Ok((self.none_value(), Some(args.swap_remove(0))));
                 };
-                let child = Value::hold(HostValue::Child {
-                    handle: *handle,
-                    pipes,
-                });
-                args.swap_remove(0);
+                let child = args.swap_remove(0);
                 Ok((
                     self.some_value(Value::hold(HostValue::Pipe(pipe))),
                     Some(child),
@@ -206,7 +201,7 @@ impl dyn Host + '_ {
                 let HostValue::Child { handle, pipes } = args[0].held() else {
                     unreachable!("a checked process.Child")
                 };
-                let (handle, pipes) = (*handle, *pipes);
+                let (handle, pipes) = (*handle, pipes.each_ref().map(std::cell::Cell::take));
                 args.swap_remove(0);
                 self.capability_state().forget_child(handle);
                 self.close_handle(handle);
@@ -356,7 +351,8 @@ impl dyn Host + '_ {
                 self.capability_state().spawned(spawned.child, *id);
                 self.ok_value(Value::hold(HostValue::Child {
                     handle: spawned.child,
-                    pipes: [spawned.stdin, spawned.stdout, spawned.stderr],
+                    pipes: [spawned.stdin, spawned.stdout, spawned.stderr]
+                        .map(std::cell::Cell::new),
                 }))
             }
             Ok(_) => unreachable!("a spawn request answers a spawn"),

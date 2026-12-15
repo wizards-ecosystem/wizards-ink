@@ -171,6 +171,9 @@ unsafe fn pointer(
         match value {
             Value::Host(_) | Value::Secret(_) => {
                 assert_eq!(table.layouts[layout.0 as usize].kind, Kind::Handle);
+                value
+                    .admit_host(memory.memory(), memory.task())
+                    .map_err(|limit| Refused::Limit(Box::new(limit)))?;
                 let owner = memory.allocate(layout, size_of::<Handle>())?;
                 let handle = owner.cast::<Handle>().as_ptr();
                 ptr::addr_of_mut!((*handle).value).write(value.clone());

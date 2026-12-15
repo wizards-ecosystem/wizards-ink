@@ -339,7 +339,7 @@ impl Vm<'_> {
             .entry
             .take()
             .expect("a child reserves its root before publication");
-        let permit = self.admit_frame(body, captures.len(), Ok(ownership), site.into());
+        let permit = self.admit_frame(body, captures.len(), Ok(ownership), site.into(), &[]);
         if permit.is_ok() {
             self.fuel = self.fuel.saturating_sub(1);
         }

@@ -208,8 +208,8 @@ pub(super) unsafe fn reserve_storage(context: *mut Context, bytes: usize) -> Opt
     // SAFETY: The reservation belongs to the current execution and may outlive this task.
     unsafe {
         active(context, |task| {
-            let key = task.state.identity.map_or(TaskKey::ROOT, |(key, _)| key);
-            let charge = task.memory.borrow().memory().reserve(key, bytes);
+            let objects = task.memory.borrow();
+            let charge = objects.memory().reserve(objects.task(), bytes);
             match charge {
                 Ok(charge) => Some(charge),
                 Err(limit) => {

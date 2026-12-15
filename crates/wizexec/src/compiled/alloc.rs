@@ -37,7 +37,7 @@ struct Class {
 #[derive(Debug)]
 pub(super) struct Pool {
     pub(super) memory: GuestMemory,
-    task: TaskKey,
+    pub(super) task: TaskKey,
     stats: Stats,
     classes: [Class; CLASSES],
     pages: Vec<NonNull<u8>>,

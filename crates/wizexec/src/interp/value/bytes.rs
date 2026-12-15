@@ -3,7 +3,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use crate::execution::MemoryCharge;
+use crate::execution::{GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 use crate::interp::heap::{record_byte_slice, record_bytes_copied};
 use wizir::numeric::{FixedInt, IntKind};
 
@@ -20,6 +20,10 @@ pub struct WzBytes {
 }
 
 impl WzBytes {
+    pub(super) fn admit(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {
+        self.storage.admit(memory, task, Vec::capacity)
+    }
+
     pub fn try_from_slice<E>(
         bytes: &[u8],
         reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,

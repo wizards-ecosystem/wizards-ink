@@ -134,7 +134,7 @@ thread_local! {
 
 #[repr(transparent)]
 #[derive(Debug, Default)]
-pub(crate) struct BlockOwner([u8; 3]);
+pub(crate) struct BlockOwner(Cell<[u8; 3]>);
 
 impl BlockOwner {
     pub(crate) fn attach(charge: MemoryCharge) -> Self {
@@ -166,11 +166,20 @@ impl BlockOwner {
             std::alloc::handle_alloc_error(std::alloc::Layout::new::<MemoryCharge>());
         }
         let [a, b, c, _] = (index as u32 + 1).to_le_bytes();
-        Self([a, b, c])
+        Self(Cell::new([a, b, c]))
+    }
+
+    pub(crate) fn attached(&self) -> bool {
+        self.0.get() != [0; 3]
+    }
+
+    pub(crate) fn assign(&self, charge: MemoryCharge) {
+        debug_assert!(!self.attached());
+        self.0.set(Self::attach(charge).0.into_inner());
     }
 
     pub(crate) fn release(&self, bytes: usize) {
-        let [a, b, c] = self.0;
+        let [a, b, c] = self.0.take();
         let Some(index) = u32::from_le_bytes([a, b, c, 0]).checked_sub(1) else {
             return;
         };

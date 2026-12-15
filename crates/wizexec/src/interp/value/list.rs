@@ -6,7 +6,7 @@ use std::ops::Range;
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::{Heap, HeapPayload, Value, buffer_fits};
-use crate::execution::MemoryCharge;
+use crate::execution::{GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 
 /// The kinds of element a list stores flat, each at its own width ([ADR-0216]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -482,6 +482,19 @@ pub struct WzList {
 }
 
 impl WzList {
+    pub(super) fn host_fields(&self) -> &[Value] {
+        if !self.storage.admitted()
+            && let Elements::Values(values) = &*self.storage
+        {
+            return values;
+        }
+        &[]
+    }
+
+    pub(super) fn admit(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {
+        self.storage.admit(memory, task, Elements::storage_bytes)
+    }
+
     pub fn try_from_values<E>(
         values: impl ExactSizeIterator<Item = Value>,
         flat: Option<Scalar>,
@@ -969,8 +982,6 @@ mod tests {
 
     #[test]
     fn a_denied_window_growth_keeps_both_lists_and_releases_its_later_charge() {
-        use crate::execution::{GuestMemory, TaskKey};
-
         let memory = GuestMemory::new(4096);
         let reserve = |bytes| memory.reserve(TaskKey::ROOT, bytes).map(Some);
         let source = WzList::try_from_values(

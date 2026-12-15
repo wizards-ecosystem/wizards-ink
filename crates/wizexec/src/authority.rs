@@ -52,6 +52,27 @@ impl RootGrant {
     pub fn bounds(&self) -> &[Bound] {
         &self.bounds
     }
+
+    pub(crate) fn storage_bytes(&self) -> usize {
+        let effects = self
+            .effects
+            .capacity()
+            .saturating_mul(std::mem::size_of::<String>());
+        let effects = self.effects.iter().fold(effects, |bytes, effect| {
+            bytes.saturating_add(effect.capacity())
+        });
+        let bounds = self
+            .bounds
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Bound>());
+        self.bounds
+            .iter()
+            .fold(effects.saturating_add(bounds), |bytes, bound| {
+                bytes
+                    .saturating_add(bound.effect.capacity())
+                    .saturating_add(bound.target.capacity())
+            })
+    }
 }
 
 /// A launch that was authorized, which may mint a root capability.

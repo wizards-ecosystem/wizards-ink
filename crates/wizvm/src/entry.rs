@@ -155,7 +155,7 @@ impl<'program> Vm<'program> {
             ownership,
             memory,
             mut cells,
-        } = match self.admit_frame(body, 0, depth, FailureSite::HostEntry) {
+        } = match self.admit_frame(body, 0, depth, FailureSite::HostEntry, &[]) {
             Ok(permit) => permit,
             Err(failure) => {
                 Rc::make_mut(&mut self.stack).pop();

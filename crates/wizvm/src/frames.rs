@@ -72,7 +72,12 @@ impl Vm<'_> {
             site.into()
         };
         let depth = self.task_mut(self.current).depth.enter(admission);
-        let permit = self.admit_frame(body, captures.len(), depth, failure_site);
+        let host_args = if ret.caller_base == usize::MAX && admission == CallAdmission::Guest {
+            args.as_slice()
+        } else {
+            &[]
+        };
+        let permit = self.admit_frame(body, captures.len(), depth, failure_site, host_args);
         if admission == CallAdmission::Guest {
             let anchor = if ret.caller_base == usize::MAX {
                 Some(crate::coverage::CodeAnchor {
@@ -207,6 +212,7 @@ impl Vm<'_> {
         captures: usize,
         depth: Result<CallOwnership, DepthRefusal>,
         site: FailureSite,
+        host_args: &[Slot],
     ) -> Trap<FramePermit> {
         let task = self.current_key();
         let ownership = depth.map_err(|refusal| self.depth_failure(refusal, task, body, site))?;
@@ -218,33 +224,32 @@ impl Vm<'_> {
                 .saturating_add(registers.saturating_mul(size_of::<Slot>()))
                 .saturating_add(captures.saturating_mul(size_of::<Capture>()))
         };
-        let memory = match self.memory.reserve(task, bytes) {
-            Ok(memory) => memory,
-            Err(refusal) => {
-                ownership.retire(&mut self.task_mut(self.current).depth);
-                return Err(self.limit_failure(refusal.at(site, self.callee_identity(body))));
-            }
-        };
         let cells = if matches!(&ownership, CallOwnership::Cleanup) {
-            Nodes::default()
+            0
         } else {
-            match Heap::<RefCell<Value>>::reserve_nodes(
-                &self.memory,
-                task,
-                self.program.body(body).cells.len(),
-            ) {
-                Ok(cells) => cells,
-                Err(refusal) => {
-                    ownership.retire(&mut self.task_mut(self.current).depth);
-                    return Err(self.limit_failure(refusal.at(site, self.callee_identity(body))));
+            self.program.body(body).cells.len()
+        };
+        let reserve = || {
+            let memory = self.memory.reserve(task, bytes)?;
+            let cells = Heap::<RefCell<Value>>::reserve_nodes(&self.memory, task, cells)?;
+            for arg in host_args {
+                if let Slot::Direct(value) = arg {
+                    value.admit_host(&self.memory, task)?;
                 }
             }
+            Ok::<_, MemoryLimit>((memory, cells))
         };
-        Ok(FramePermit {
-            ownership,
-            memory,
-            cells,
-        })
+        match reserve() {
+            Ok((memory, cells)) => Ok(FramePermit {
+                ownership,
+                memory,
+                cells,
+            }),
+            Err(refusal) => {
+                ownership.retire(&mut self.task_mut(self.current).depth);
+                Err(self.limit_failure(refusal.at(site, self.callee_identity(body))))
+            }
+        }
     }
 
     fn callee_identity(&self, body: BodyId) -> CallableIdentity {

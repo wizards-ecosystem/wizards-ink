@@ -15,6 +15,10 @@ impl ZeroedBytes {
         &self.0
     }
 
+    pub(super) fn storage_bytes(&self) -> usize {
+        self.0.capacity()
+    }
+
     fn wipe(&mut self) {
         for byte in &mut self.0 {
             // SAFETY: `byte` is a valid, aligned, exclusive reference.

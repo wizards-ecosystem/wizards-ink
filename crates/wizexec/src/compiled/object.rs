@@ -74,6 +74,10 @@ impl<'data> Objects<'data> {
         &self.pool.memory
     }
 
+    pub(super) fn task(&self) -> crate::execution::TaskKey {
+        self.pool.task
+    }
+
     pub(super) fn frame_refusal(&self, bytes: usize) -> crate::execution::MemoryLimit {
         self.pool.frame_refusal(bytes)
     }

@@ -10,8 +10,8 @@ mod secret;
 pub use super::heap::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE};
 pub use super::heap::{Block, Heap};
 pub use super::key::MapKey;
-use crate::execution::MemoryCharge;
 pub use crate::execution::TaskKey;
+use crate::execution::{GuestMemory, MemoryCharge, MemoryLimit};
 pub use bytes::WzBytes;
 pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan, retired_leaves};
 pub use collections::SliceRequest;
@@ -347,6 +347,64 @@ impl From<Number> for Value {
 }
 
 impl Value {
+    /// Before publication, attach the host result's storage to this execution.
+    /// An admitted aggregate always owns admitted fields, even if a later sibling fails.
+    pub fn admit_host(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {
+        let mut parents = Vec::new();
+        let mut value = self;
+        loop {
+            let mut fields = value.host_fields().iter();
+            if let Some(first) = fields.next() {
+                parents.push((value, fields));
+                value = first;
+                continue;
+            }
+            value.admit_storage(memory, task)?;
+            loop {
+                let Some((parent, rest)) = parents.last_mut() else {
+                    return Ok(());
+                };
+                if let Some(next) = rest.next() {
+                    value = next;
+                    break;
+                }
+                parent.admit_storage(memory, task)?;
+                parents.pop();
+            }
+        }
+    }
+
+    fn host_fields(&self) -> &[Self] {
+        match self {
+            Self::Tuple(fields) | Self::Struct(fields) | Self::Enum(fields)
+                if !fields.admitted() =>
+            {
+                fields
+            }
+            Self::List(list) => list.host_fields(),
+            Self::Host(handle) if !handle.admitted() => {
+                handle.delegated().map_or(&[], std::slice::from_ref)
+            }
+            _ => &[],
+        }
+    }
+
+    fn admit_storage(&self, memory: &GuestMemory, task: TaskKey) -> Result<(), MemoryLimit> {
+        match self {
+            Self::Str(WzString {
+                repr: StringRepr::Heap(text),
+            }) => text.admit(memory, task, String::capacity),
+            Self::Bytes(bytes) => bytes.admit(memory, task),
+            Self::Tuple(fields) | Self::Struct(fields) | Self::Enum(fields) => {
+                fields.admit(memory, task)
+            }
+            Self::List(list) => list.admit(memory, task),
+            Self::Host(handle) => handle.admit(memory, task, Handle::storage_bytes),
+            Self::Secret(bytes) => bytes.admit(memory, task, ZeroedBytes::storage_bytes),
+            _ => Ok(()),
+        }
+    }
+
     pub fn secret(bytes: Vec<u8>) -> Self {
         Self::Secret(Heap::new(ZeroedBytes::new(bytes)))
     }
