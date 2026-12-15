@@ -132,7 +132,10 @@ def build_frontend(seed: Path) -> None:
     first.unlink()
 
 
-def stage(root: Path, binary_target: str | None, *, archives_only: bool = False, wizzy_frontend: bool = False) -> None:
+def stage(
+    root: Path, binary_target: str | None, *, archives_only: bool = False,
+    wizzy_frontend: bool = False, rehearsal_level: bool = False,
+) -> None:
     if root.exists() or root.is_symlink():
         sys.exit(f"{root} already exists")
     target = TARGETS.get((platform.system(), platform.machine()))
@@ -154,6 +157,8 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False,
             sys.exit(f"stage Windows with the pinned {target} Rust host toolchain and rust-mingw component "
                      f"(missing {', '.join(missing)})")
     binaries = ["-p", "wzi", "-p", "wizrun", "--features", "wzi/image-host"]
+    if rehearsal_level:
+        binaries.extend(("--features", "wzi/rehearsal-level"))
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target], cwd=ROOT
     ))
@@ -252,8 +257,15 @@ def main() -> None:
     mode.add_argument("--archives-only", action="store_true", help="build only the runtime archives for comparison")
     mode.add_argument("--frontend", choices=("stage0", "wizzy"), default="stage0",
                       help="install the seed or the compiler rebuilt by the Wizzy frontend")
+    parser.add_argument("--rehearsal-level", action="store_true",
+                        help="enable the test-only language level for a disposable migration rehearsal")
     args = parser.parse_args()
-    stage(args.root.absolute(), args.target, archives_only=args.archives_only, wizzy_frontend=args.frontend == "wizzy")
+    if args.archives_only and args.rehearsal_level:
+        parser.error("--rehearsal-level needs a compiler and cannot be used with --archives-only")
+    stage(
+        args.root.absolute(), args.target, archives_only=args.archives_only,
+        wizzy_frontend=args.frontend == "wizzy", rehearsal_level=args.rehearsal_level,
+    )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Rehearse the compiler package's synthetic language-level transition.
 
-Use a wzi built with the rehearsal-level feature and a reviewed Git patch whose
+Use a toolchain reading the rehearsal level and a reviewed Git patch whose
 paths are relative to compiler/. The patch resolves the targeted diagnostics at
 2026. The ordinary migration command then moves the package to rehearsal.
 """
@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 from bootstrap_artifacts import fingerprint, tree_fingerprint
+from toolchain import EXE, IMAGE_HOST
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +28,21 @@ print(place)
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def toolchain_inputs(wzi):
+    inputs = fingerprint(wzi)
+    root = wzi.parent.parent
+    library = root / "lib" / "wizzy"
+    metadata = library / "toolchain.toml"
+    if metadata.is_file():
+        inputs["installation"] = {
+            "toolchain.toml": fingerprint(metadata),
+            "std": tree_fingerprint(library / "std"),
+            "wizhost": fingerprint(root / IMAGE_HOST),
+            "wizfiles": fingerprint(root / "bin" / f"wizfiles{EXE}"),
+        }
+    return inputs
 
 
 def rehearse(wzi, resolutions, out):
@@ -47,12 +63,12 @@ def rehearse(wzi, resolutions, out):
         require(result.returncode == status, f"{label} exited {result.returncode}, expected {status}")
         return result
 
-    compiler = fingerprint(wzi)
+    compiler = toolchain_inputs(wzi)
     version = run("toolchain", wzi, "--version").stdout.decode().strip()
     levels = json.loads(run("levels", wzi, "levels", "--json").stdout)
     require(
         levels["current"] == "2026" and "rehearsal" in levels["supported"],
-        "use a 2026 toolchain built with the rehearsal-level feature",
+        "use a 2026 toolchain that reads the rehearsal level",
     )
 
     def level():
@@ -105,7 +121,7 @@ def rehearse(wzi, resolutions, out):
     require(after != resolved, "the migration did not change the source tree")
     check("check-after")
     require(probe("probe-after") == reference, "the migrated compiler's output changed")
-    require(compiler == fingerprint(wzi), "the toolchain changed during the rehearsal")
+    require(compiler == toolchain_inputs(wzi), "the toolchain changed during the rehearsal")
 
     report = {
         "kind": "wizzy-migration-rehearsal-v1",
@@ -124,7 +140,7 @@ def rehearse(wzi, resolutions, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wzi", type=Path, required=True, help="wzi built with rehearsal-level")
+    parser.add_argument("--wzi", type=Path, required=True, help="wzi that reads the rehearsal level")
     parser.add_argument(
         "--resolutions", type=Path, required=True, help="reviewed Git patch with paths relative to compiler/"
     )

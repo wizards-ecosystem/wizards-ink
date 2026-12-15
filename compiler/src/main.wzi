@@ -49,7 +49,12 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
         "-V" | "--version" if words.len() == 0 => {
             match toolchain.locate(caps, named) {
                 Ok(tree) => {
-                    io.write("wzi {tree.running.named}\n")
+                    let label = if tree.running.levels.contains("rehearsal") {
+                        " (rehearsal-level: test-only, never shipped)"
+                    } else {
+                        ""
+                    }
+                    io.write("wzi {tree.running.named}{label}\n")
                     io.flush()
                 }
                 Err(why) => {

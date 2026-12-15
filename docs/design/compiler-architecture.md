@@ -1353,7 +1353,8 @@ The [Wizzy compiler](../../compiler) finds its toolchain tree beside its own exe
 `toolchain.toml` stating `release`, `target`, `current`, an optional `previous` and the
 supported `levels`. The compiler validates this list before loading packages.
 The current level is `2026` and has no predecessor. Only a rehearsal tree adds
-`rehearsal` after it. A package that omits its level always means `2026`.
+`rehearsal` after it. In that tree, `wzi --version` marks the compiler as
+test-only. A package that omits its level always means `2026`.
 Source outside a package uses the current level.
 `scripts/toolchain.py` writes the tree. Before publishing it, the
 installed stage 0 runs `check --std --deny-warnings`, checks every standard body and
@@ -1380,11 +1381,22 @@ python3 scripts/rehearse_migration.py --wzi target/release/wzi \
     --resolutions ../resolutions.diff --out ../migration
 ```
 
+To run the same transition with the compiler written in Wizzy, stage a
+disposable installation and pass its executable and a fresh output directory.
+
+```sh
+python3 scripts/toolchain.py ../rehearsal --frontend wizzy --rehearsal-level
+python3 scripts/rehearse_migration.py --wzi ../rehearsal/bin/wzi \
+    --resolutions ../resolutions.diff --out ../migration-wizzy
+```
+
 The [rehearsal](../../scripts/rehearse_migration.py) verifies that refusal
 and preview leave the copy unchanged, applies the preview, then checks the
 migrated compiler. It compares the syntax and formatting of the same Unicode
 program before and after migration. The output directory retains the reports,
-source and toolchain fingerprints, and the migrated package.
+source and toolchain fingerprints, and the migrated package. With an installed
+Wizzy compiler, the rehearsal also checks that `toolchain.toml`, the standard
+sources, `wizfiles` and `wizhost` stay unchanged.
 
 Staging defaults to stage 0 for bootstrap and comparison runs. To stage the
 Wizzy frontend, run `python3 scripts/toolchain.py toolchain --frontend wizzy`.
