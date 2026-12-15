@@ -317,6 +317,11 @@ fn result_at(w: inout Walk, template: Int, bound: List<Int>, known: Int) -> Int 
         if known < 0 || !bind(&w, template, known, &binding) {
             panic("a result its operands leave unbound needs an instance annotation")
         }
+        for index in 0..bound.len() {
+            if bound[index] >= 0 && binding[index] != bound[index] {
+                panic("an annotation changes a bound type parameter")
+            }
+        }
         w.annotated = true
     }
     let result = instantiate(&w, template, binding)
@@ -355,6 +360,16 @@ fn project(w: inout Walk, ty: Int, step: Proj, place: Bool) -> Int {
 }
 
 fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bool {
+    bind_at(&w, template, actual, &bound, true)
+}
+
+fn bind_at(
+    w: inout Walk,
+    template: Int,
+    actual: Int,
+    bound: inout List<Int>,
+    whole: Bool,
+) -> Bool {
     let made = shape_at(w, template)
     if let ParamShape(index) = made {
         if index >= bound.len() {
@@ -365,12 +380,15 @@ fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bo
             bound[index] = widened
             return true
         }
-        let joined = wider(w, bound[index], widened)
-        if joined < 0 {
-            return false
+        if whole {
+            let joined = wider(w, bound[index], widened)
+            if joined < 0 {
+                return false
+            }
+            bound[index] = joined
+            return true
         }
-        bound[index] = joined
-        return true
+        return bound[index] == widened
     }
     if actual == never {
         return true
@@ -396,7 +414,7 @@ fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bo
         return false
     }
     for at in 0..templates.len() {
-        if !bind(&w, templates[at], actuals[at], &bound) {
+        if !bind_at(&w, templates[at], actuals[at], &bound, false) {
             return false
         }
     }
@@ -1210,7 +1228,7 @@ fn call_template(
     }
     for at in 0..params.len() {
         let actual = arguments[at] ?? never
-        if !le(w, actual, instantiate(&w, params[at], bound)) {
+        if actual != never && !le(w, actual, instantiate(&w, params[at], bound)) {
             panic("a call argument does not fit its parameter")
         }
     }

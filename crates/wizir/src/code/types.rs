@@ -239,13 +239,17 @@ impl Binding {
     }
 
     /// Binds `index`, joining an uninhabited occurrence with a later inhabited one.
-    fn set(&mut self, index: u32, ty: TypeId, types: &mut Types) -> bool {
+    fn set(&mut self, index: u32, ty: TypeId, types: &mut Types, whole: bool) -> bool {
         if let Some((_, bound)) = self.0.iter_mut().find(|(slot, _)| *slot == index) {
-            let Some(joined) = types.join(*bound, ty) else {
-                return false;
-            };
-            *bound = joined;
-            true
+            if whole {
+                let Some(joined) = types.join(*bound, ty) else {
+                    return false;
+                };
+                *bound = joined;
+                true
+            } else {
+                *bound == ty
+            }
         } else {
             self.0.push((index, ty));
             true
@@ -432,7 +436,7 @@ impl Types {
     /// actual Never matches anything. Each pair is compared once.
     pub fn bind(&mut self, template: TypeId, actual: TypeId, binding: &mut Binding) -> bool {
         let mut done = std::collections::HashSet::new();
-        self.bind_in(template, actual, binding, &mut done)
+        self.bind_in(template, actual, binding, &mut done, true)
     }
 
     fn bind_in(
@@ -441,6 +445,7 @@ impl Types {
         actual: TypeId,
         binding: &mut Binding,
         done: &mut std::collections::HashSet<(TypeId, TypeId)>,
+        whole: bool,
     ) -> bool {
         if !done.insert((template, actual)) {
             return true;
@@ -448,7 +453,7 @@ impl Types {
         let shape = self.shape(template).clone();
         if let Shape::Param(index) = shape {
             let actual = self.widen(actual);
-            return binding.set(index, actual, self);
+            return binding.set(index, actual, self, whole);
         }
         if self.is_never(actual) {
             return true;
@@ -464,7 +469,7 @@ impl Types {
         let pairs: Vec<(TypeId, TypeId)> = shape.components().zip(held.components()).collect();
         pairs
             .into_iter()
-            .all(|(template, actual)| self.bind_in(template, actual, binding, done))
+            .all(|(template, actual)| self.bind_in(template, actual, binding, done, false))
     }
 }
 

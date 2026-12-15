@@ -648,7 +648,13 @@ impl Walker<'_, '_> {
         }
         let annotation = annotation.ok_or("a result its operands leave unbound is annotated")?;
         *taken = true;
+        let established = (0..types.params(template))
+            .filter_map(|index| binding.get(index).map(|ty| (index, ty)))
+            .collect::<Vec<_>>();
         let instance = types.bind(template, annotation, &mut binding)
+            && established
+                .iter()
+                .all(|&(index, ty)| binding.get(index) == Some(ty))
             && types.instantiate(template, &binding) == Some(annotation);
         instance
             .then_some(annotation)
