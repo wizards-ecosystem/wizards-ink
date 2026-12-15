@@ -1,0 +1,173 @@
+import std.io
+import std.json
+import diagnostics
+import fix_plan
+import fix_plan.Change
+import fix_plan.Plan
+import fix_plan.Withheld
+import query_inputs
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+import tool_cli
+import tool_files
+import tool_json
+import tool_package
+import toolchain
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let machine = parsed.flags.contains("--json")
+    let check = parsed.flags.contains("--check")
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            refuse(machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    if let Some(level) = parsed.values["--to"] {
+        if !tree.running.levels.contains(level) {
+            refuse(
+                machine,
+                "unsupported-level",
+                "toolchain {tree.running.named} reads language level {tree.running.levels.join(", ")}, not `{level}`",
+            )
+            exit(1)
+        }
+        refuse(
+            machine,
+            "no-such-migration",
+            "the root package has no supported next language level to migrate to",
+        )
+        exit(1)
+    }
+    let complete = match query_inputs.target_of(caps, parsed.positionals.get(0)) {
+        query_inputs.Target.Project(_) => true
+        _ => false
+    }
+    let opened = match tool_package.checked(
+        caps,
+        tree,
+        parsed.positionals.get(0),
+        parsed.flags.contains("--offline"),
+        true,
+    ) {
+        Ok(snapshot) => snapshot
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            refuse(machine, code, message)
+            exit(1)
+        }
+    }
+    let planned = match fix_plan.make(opened, complete) {
+        Ok(plan) => plan
+        Err(error) => {
+            refuse(machine, error.code, error.message)
+            exit(1)
+        }
+    }
+    if !check && planned.changes.len() > 0 {
+        let changes = planned.changes.map(replacement)
+        let request = tool_json.object(
+            [
+                tool_json.member("version", tool_json.number(1)),
+                tool_json.member("changes", json.Value.Array(changes)),
+            ],
+        )
+        if let Err(why) = tool_files.transact(caps, tree, request) {
+            refuse(machine, "commit-failed", why)
+            exit(1)
+        }
+    }
+    show(planned, check, machine)
+    if planned.withheld.len() > 0 || (check && planned.changes.len() > 0) {
+        exit(1)
+    }
+}
+
+fn show(plan: Plan, check: Bool, machine: Bool) uses io {
+    if machine {
+        let fixed = plan.changes.map(fn(change) { json.Value.Text(change.path) })
+        let withheld = plan.withheld.map(shown_held)
+        let report = tool_json.object(
+            [
+                tool_json.member("applied", json.Value.Bool(!check)),
+                tool_json.member("fixed", json.Value.Array(fixed)),
+                tool_json.member("withheld", json.Value.Array(withheld)),
+            ],
+        )
+        io.write("{tool_json.pretty(report)}\n")
+    } else {
+        for change in plan.changes {
+            io.write("{change.path}\n")
+        }
+        let count = plan.changes.len()
+        let suffix = if count == 1 { "" } else { "s" }
+        if check {
+            if count > 0 {
+                io.eprint("{count} file{suffix} would be fixed\n")
+            }
+        } else {
+            io.write("fixed {count} file{suffix}\n")
+        }
+        for held in plan.withheld {
+            let source = diagnostics.source(held.path, held.source.encode_utf8())
+            for issue in held.issues {
+                io.eprint(
+                    "{diagnostics.render(source, issue)}\n  = note: not applied: package `{held.package}` owns this file, so fix it there\n\n",
+                )
+            }
+        }
+    }
+    io.flush()
+}
+
+fn replacement(change: Change) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(change.path)),
+            tool_json.member("original", json.Value.Text(change.original)),
+            tool_json.member("source", json.Value.Text(change.source)),
+        ],
+    )
+}
+
+fn shown_held(held: Withheld) -> json.Value {
+    let source = diagnostics.source(held.path, held.source.encode_utf8())
+    tool_json.object(
+        [
+            tool_json.member("file", json.Value.Text(held.path)),
+            tool_json.member("package", json.Value.Text(held.package)),
+            tool_json.member(
+                "diagnostics",
+                json
+                    .Value
+                    .Array(
+                        held
+                            .issues
+                            .map(fn(issue) { diagnostics.structured(source, issue) }),
+                    ),
+            ),
+        ],
+    )
+}
+
+fn refuse(machine: Bool, code: String, message: String) uses io {
+    tool_cli.fail(machine, code, message)
+}
+
+let accepted =
+    Spec(
+        command: "fix",
+        help: "Apply the compiler's machine-applicable fixes: above all, `uses` clauses\n\nUsage: wzi fix [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --check       Report what would change instead of rewriting\n      --to <LEVEL>  Move the project to the next supported language level\n      --json        Emit the fixed and withheld files as JSON\n      --offline     Never reach a registry\n  -h, --help        Print help\n",
+        brief: None,
+        flags: ["--check", "--json", "--offline"],
+        options: [Choice(name: "--to", shown: "--to <LEVEL>", values: [])],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [FILE]",
+        conflicts: [],
+    )
