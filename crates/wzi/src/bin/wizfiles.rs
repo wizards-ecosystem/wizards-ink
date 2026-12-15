@@ -97,6 +97,7 @@ fn commit() -> Result<(), String> {
 #[cfg(not(target_family = "wasm"))]
 fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
     use std::collections::HashSet;
+    use wzi::transaction::{InstallChange, commit_installs};
 
     let mut destinations = HashSet::new();
     for file in &mut files {
@@ -107,6 +108,11 @@ fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
                 file.path.display()
             ));
         }
+    }
+    for file in &files {
+        ensure_parent(&file.path, false)?;
+    }
+    for file in &files {
         match (
             std::fs::symlink_metadata(&file.path),
             file.original.as_deref(),
@@ -148,17 +154,17 @@ fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
         }
     }
     for file in &files {
-        prepare_parent(&file.path)?;
+        ensure_parent(&file.path, true)?;
     }
-    for file in files {
-        let contents = file.source.as_bytes();
-        let written = match file.original {
-            Some(original) => wzi::transaction::publish(&file.path, contents, Some(&original)),
-            None => wzi::transaction::publish_new(&file.path, contents, None),
-        };
-        written.map_err(|failure| format!("{}: {}", failure.code, failure.message))?;
-    }
-    Ok(())
+    let changes: Vec<_> = files
+        .into_iter()
+        .map(|file| InstallChange {
+            path: file.path,
+            original: file.original,
+            source: file.source.into_bytes(),
+        })
+        .collect();
+    commit_installs(&changes).map_err(|failure| format!("{}: {}", failure.code, failure.message))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -177,7 +183,10 @@ fn absolute_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                let _ = absolute.pop();
+                return Err(format!(
+                    "cannot-write: {} contains parent traversal",
+                    path.display()
+                ));
             }
             _ => absolute.push(part.as_os_str()),
         }
@@ -192,7 +201,7 @@ fn absolute_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn prepare_parent(path: &std::path::Path) -> Result<(), String> {
+fn ensure_parent(path: &std::path::Path, create: bool) -> Result<(), String> {
     use std::path::Component;
 
     let parent = absolute_path(path.parent().unwrap_or(std::path::Path::new(".")))?;
@@ -210,10 +219,11 @@ fn prepare_parent(path: &std::path::Path) -> Result<(), String> {
                     part_path.display()
                 ));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
                 std::fs::create_dir(&part_path)
                     .map_err(|error| format!("cannot-write: {}: {error}", part_path.display()))?;
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(format!("cannot-write: {}: {error}", part_path.display()));
             }

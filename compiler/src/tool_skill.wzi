@@ -245,7 +245,11 @@ fn target_directories(
     uses fs.read, io, proc
 {
     if let Some(path) = values["--to"] {
-        return [path.replace("\\", "/")]
+        let normalized = path.replace("\\", "/")
+        if normalized.split("/").contains("..") {
+            fail("the install directory `{path}` contains parent traversal")
+        }
+        return [normalized]
     }
     let explicit = flags.contains("--claude") || flags.contains("--codex")
     let claude = flags.contains("--claude") || !explicit && directory(caps, ".claude")
