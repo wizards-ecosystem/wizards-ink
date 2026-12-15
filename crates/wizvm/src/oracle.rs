@@ -4,7 +4,7 @@
 
 use wizexec::interp::value::Value;
 use wizir::code::{Shape, TypeId, Types};
-use wizir::prelude::{FAULT, SECRET};
+use wizir::prelude::{DIR, FAULT, SECRET};
 use wizir::run_world::RunWorld;
 
 /// How deep into a value, and how many elements of a sequence, the check looks.
@@ -97,7 +97,14 @@ impl Check<'_> {
                         .field_types
                         .iter()
                         .zip(block.iter())
-                        .all(|(&field, held)| self.value(held, field, Some(&inner), depth))
+                        .enumerate()
+                        .all(|(index, (&field, held))| {
+                            if *id == DIR && index == 0 {
+                                matches!(held, Value::Lease(_))
+                            } else {
+                                self.value(held, field, Some(&inner), depth)
+                            }
+                        })
             }
             (Shape::Enum(id, args), Value::Enum(block)) => {
                 let Some(payload) = self
