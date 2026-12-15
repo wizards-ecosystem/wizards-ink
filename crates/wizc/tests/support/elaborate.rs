@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
-use wizc::check::types::{InterfaceId, Ty};
+use wizc::check::types::{InterfaceId, Ty, display};
 use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
@@ -17,9 +17,9 @@ use wizc::check::{
 use wizc::project::ModuleData;
 use wizcore::Rule;
 use wizcore::term::{
-    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Encoding,
-    Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj,
-    Radix, Root, Site, Stmt, T, Term, UnOp,
+    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
+    Draw, Encoding, Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim,
+    Program, Proj, Radix, Root, Site, Stmt, T, Term, UnOp,
 };
 use wizcore::value::{Raw, RawWidth, Value, Width};
 use wizexec::authority::RootGrant;
@@ -114,8 +114,8 @@ struct Body<'checked> {
     default: bool,
     captures: Vec<Option<Ty>>,
     moved: HashMap<u32, u32>,
-    /// The receiver of an optional access or call, bound to the payload of its `Some`.
-    bound: HashMap<ExprId, (u32, Ty)>,
+    /// The receiver of an optional access or call: the place of the payload of its `Some`.
+    bound: HashMap<ExprId, (Place, Ty)>,
 }
 
 impl Body<'_> {
@@ -195,6 +195,29 @@ pub(super) fn elaborate(
     let fs_error = elaborator.data_enum(world.fs_error);
     let fault_kind = elaborator.data_enum(world.fault_kind);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
+    let domains = match world.domains {
+        Some(domains) => {
+            let Some(ends) = world
+                .struct_info(domains.graph)
+                .fields
+                .iter()
+                .position(|(name, _)| name == "ends")
+            else {
+                return stuck("a Graph with no ends in the prelude");
+            };
+            Some(Domains {
+                arena: elaborator.data_struct(domains.arena)?,
+                graph: elaborator.data_struct(domains.graph)?,
+                tag: domains.tag,
+                marks: domains.marks,
+                values: domains.values,
+                nodes: domains.nodes,
+                links: domains.links,
+                ends: ends as u32,
+            })
+        }
+        None => None,
+    };
     let entry = elaborator.code_for(main.function, Vec::new())?;
     while let Some(job) = elaborator.jobs.pop_front() {
         elaborator.current = Some(match &job {
@@ -248,6 +271,7 @@ pub(super) fn elaborate(
             fault_kind,
             utf8_error,
             root: root.effects().iter().cloned().collect(),
+            domains,
         },
         fired,
     })
@@ -298,9 +322,9 @@ fn position(path: &str, source: &str, start: usize) -> String {
     format!("{path}:{}:{column}", lines + 1)
 }
 
-fn width(kind: IntKind) -> Done<Option<Width>> {
-    Ok(Some(match kind {
-        IntKind::I64 => return Ok(None),
+fn width(kind: IntKind) -> Option<Width> {
+    Some(match kind {
+        IntKind::I64 => return None,
         IntKind::I8 => Width::I8,
         IntKind::I16 => Width::I16,
         IntKind::I32 => Width::I32,
@@ -309,8 +333,8 @@ fn width(kind: IntKind) -> Done<Option<Width>> {
         IntKind::U16 => Width::U16,
         IntKind::U32 => Width::U32,
         IntKind::U64 => Width::U64,
-        IntKind::U128 => return outside("Uint128"),
-    }))
+        IntKind::U128 => Width::U128,
+    })
 }
 
 fn raw(kind: FloatKind) -> RawWidth {
@@ -330,9 +354,14 @@ fn exact(value: numeric::Exact) -> Done<i128> {
 }
 
 fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
+    if let Some(Ty::Fixed(IntKind::U128)) = ty
+        && !value.is_negative()
+    {
+        return Ok(Value::Fixed(Width::U128, value.magnitude() as i128));
+    }
     let value = exact(value)?;
     Ok(match ty {
-        Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind)?, value),
+        Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind), value),
         Some(Ty::Raw(_)) => return outside("a raw float"),
         _ => Value::Int(i64::try_from(value).or_else(|_| outside("an Int literal past Int"))?),
     })
@@ -394,16 +423,19 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Panic => Prim::Panic,
         Builtin::Exit => Prim::Exit,
         Builtin::EnvArgs => Prim::Args,
+        Builtin::EnvExecutable => Prim::Executable,
         Builtin::EnvVar => Prim::EnvVar,
         Builtin::FsReadText => Prim::FsRead,
         Builtin::FsWriteText => Prim::FsWrite,
+        Builtin::FsReadBytes => Prim::FsReadBytes,
+        Builtin::FsWriteBytes => Prim::FsWriteBytes,
         Builtin::FsExists => Prim::FsExists,
         Builtin::FsListDir => Prim::FsList,
         Builtin::Integer(kind, op) => Prim::Integer(family(kind), int_op(op)),
         Builtin::Convert {
             to: Target::Int(kind),
             checked,
-        } => Prim::Convert(width(kind)?, checked),
+        } => Prim::Convert(width(kind), checked),
         Builtin::Convert {
             to: Target::Float,
             checked,
@@ -430,7 +462,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
                 Operation::Push => Access::Push,
             },
             match target {
-                Target::Int(kind) => Encoding::Int(width(kind)?),
+                Target::Int(kind) => Encoding::Int(width(kind)),
                 Target::Raw(kind) => Encoding::Raw(raw(kind)),
                 Target::Float => return outside("a Float at an offset"),
             },
@@ -476,14 +508,20 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::BytesNew => Prim::BytesNew,
         Builtin::IoReadLine => Prim::ReadLine,
         Builtin::IoReadBytes => Prim::ReadBytes,
+        Builtin::IoReadUntil => Prim::ReadUntil,
         Builtin::IoWriteBytes => Prim::WriteBytes,
         Builtin::IoFlush => Prim::Flush,
         Builtin::TimeMonotonicMs => Prim::Monotonic,
+        Builtin::TimeNowMs => Prim::Now,
         Builtin::RandomInt => Prim::RandomInt,
         Builtin::Cap(CapOp::IoConsole) => Prim::Mint(Mint::Console),
         Builtin::Cap(CapOp::EnvVars) => Prim::Mint(Mint::Vars),
         Builtin::Cap(CapOp::TimeClock) => Prim::Mint(Mint::Clock),
         Builtin::Cap(CapOp::RandomSource) => Prim::Mint(Mint::Source),
+        Builtin::Cap(CapOp::SecretsSource) => Prim::Mint(Mint::Secrets),
+        Builtin::Cap(CapOp::SecretToken { source }) => Prim::SecretDraw(Draw::Token, source),
+        Builtin::Cap(CapOp::SecretBytes { source }) => Prim::SecretDraw(Draw::Bytes, source),
+        Builtin::Cap(CapOp::SecretInt { source }) => Prim::SecretDraw(Draw::Int, source),
         Builtin::Cap(CapOp::IoPrint) => Prim::Through(Held::Print),
         Builtin::Cap(CapOp::IoEprint) => Prim::Through(Held::Eprint),
         Builtin::Cap(CapOp::IoWrite) => Prim::Through(Held::Write),
@@ -491,6 +529,8 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::IoFlush) => Prim::Through(Held::Flush),
         Builtin::Cap(CapOp::IoReadLine) => Prim::Through(Held::ReadLine),
         Builtin::Cap(CapOp::IoReadBytes) => Prim::Through(Held::ReadBytes),
+        Builtin::Cap(CapOp::IoReadUntil) => Prim::Through(Held::ReadUntil),
+        Builtin::Cap(CapOp::TimeNow) => Prim::Through(Held::Now),
         Builtin::Cap(CapOp::TimeMonotonic) => Prim::Through(Held::Monotonic),
         Builtin::Cap(CapOp::RandomInt) => Prim::Through(Held::RandomInt),
         Builtin::Cap(CapOp::EnvOnly) => Prim::EnvOnly,
@@ -1196,11 +1236,8 @@ impl<'checked> Elaborator<'checked> {
         let ast = body.ast;
         let expr = ast.expr(id);
         let site = self.site(body.module, expr.span);
-        if let Some((slot, _)) = body.bound.get(&id) {
-            let payload = Place {
-                root: Root::Local(*slot),
-                path: Vec::new(),
-            };
+        if let Some((payload, _)) = body.bound.get(&id) {
+            let payload = payload.clone();
             return Ok(self.read_or_move(body, id, payload));
         }
         Ok(match &expr.kind {
@@ -1266,14 +1303,18 @@ impl<'checked> Elaborator<'checked> {
                 } else if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
-                    if !self.copy(Self::ty(body, *base).as_ref()) {
-                        return outside("a field of a temporary that holds a resource");
-                    }
-                    let Some(field) = body.tables.field_resolutions.get(&id) else {
+                    let Some(field) = body.tables.field_resolutions.get(&id).copied() else {
                         return outside("an unresolved field");
                     };
-                    let base = self.expr(body, *base)?;
-                    term(Term::Field(base, *field))
+                    if self.copy(Self::ty(body, *base).as_ref()) {
+                        let base = self.expr(body, *base)?;
+                        term(Term::Field(base, field))
+                    } else {
+                        self.held(body, *base, site, |elaborator, body, mut place| {
+                            place.path.push(Proj::Field(field));
+                            Ok(elaborator.read_or_move(body, id, place))
+                        })?
+                    }
                 }
             }
             ExprKind::MethodCall {
@@ -1309,6 +1350,24 @@ impl<'checked> Elaborator<'checked> {
                                 &self.world.fn_info(function).return_type,
                                 &theta,
                             ))
+                        }
+                        Some(CallTarget::Value) => {
+                            let field = body.tables.field_resolutions.get(&id).copied();
+                            match (
+                                field,
+                                &Self::payload(self.world.option, Self::ty(body, *base).as_ref()),
+                            ) {
+                                (Some(field), Some(Ty::Struct(owner, args))) => self
+                                    .world
+                                    .struct_info(*owner)
+                                    .fields
+                                    .get(field as usize)
+                                    .and_then(|(_, ty)| match &substitute(ty, args) {
+                                        Ty::Fn(_, result, _) => Some((**result).clone()),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            }
                         }
                         _ => None,
                     };
@@ -1462,6 +1521,8 @@ impl<'checked> Elaborator<'checked> {
 
     /// `[E-EXPR]`'s optional field or call: one `match` on the receiver, `None => None` and
     /// `Some(x) => Some(...)` with `x` in the receiver's place, or the member itself when it is an `Option`.
+    /// A linear receiver that is a place is borrowed, as the checker reads it: its `Some` is tested through a
+    /// loan and the member reaches the payload in place, `p.field(0)`, the place's indices evaluated once.
     fn optional(
         &mut self,
         body: &mut Body<'checked>,
@@ -1474,35 +1535,112 @@ impl<'checked> Elaborator<'checked> {
         let Some(payload) = Self::payload(option, Self::ty(body, base).as_ref()) else {
             return outside("an optional receiver that is no Option");
         };
+        let data = self.data_enum(option);
+        let site = self.site(body.module, body.ast.expr(id).span);
+        let some = |value: T| {
+            if flattens {
+                value
+            } else {
+                term(Term::Ctor(data, 0, vec![(0, value)]))
+            }
+        };
+        let none = term(Term::Ctor(data, 1, Vec::new()));
+        if !self.copy(Self::ty(body, base).as_ref())
+            && let Some(place) = self.place(body, base)?
+            && !matches!(place.path.last(), Some(Proj::Key(..)))
+        {
+            let mut indices = Vec::new();
+            let mut place = Self::indices_bound(body, place, &mut indices, site);
+            let probe = term(Term::Primitive(
+                Prim::OptIsSome,
+                vec![Arg {
+                    param: 0,
+                    kind: ArgKind::Loan(Rc::new(place.clone())),
+                }],
+                site,
+            ));
+            place.path.push(Proj::Field(0));
+            body.bound.insert(base, (place, payload));
+            let value = inner(self, body);
+            body.bound.remove(&base);
+            let tested = term(Term::If(probe, some(value?), none));
+            return Ok(term(Term::Block(indices, tested, site)));
+        }
         let scrutinee = self.operand(body, base)?;
         let slot = body.fresh();
-        body.bound.insert(base, (slot, payload));
+        let bound = Place {
+            root: Root::Local(slot),
+            path: Vec::new(),
+        };
+        body.bound.insert(base, (bound, payload));
         let value = inner(self, body);
         body.bound.remove(&base);
         let value = value?;
-        let data = self.data_enum(option);
-        let site = self.site(body.module, body.ast.expr(id).span);
         Ok(term(Term::Match(
             scrutinee,
             vec![
                 Arm {
                     pat: Pat::Ctor(data, 0, vec![Pat::Bind(slot)]),
                     guard: None,
-                    body: if flattens {
-                        value
-                    } else {
-                        term(Term::Ctor(data, 0, vec![(0, value)]))
-                    },
+                    body: some(value),
                     site,
                 },
                 Arm {
                     pat: Pat::Ctor(data, 1, Vec::new()),
                     guard: None,
-                    body: term(Term::Ctor(data, 1, Vec::new())),
+                    body: none,
                     site,
                 },
             ],
         )))
+    }
+
+    /// A temporary bound to a fresh local for the extent of `inner`, which reaches it as a place: what
+    /// `inner` does not move out of it is released when that block ends (ADR-0209).
+    fn held(
+        &mut self,
+        body: &mut Body<'checked>,
+        temporary: ExprId,
+        site: Site,
+        inner: impl FnOnce(&mut Self, &mut Body<'checked>, Place) -> Done<T>,
+    ) -> Done<T> {
+        let value = self.operand(body, temporary)?;
+        let slot = body.fresh();
+        let place = Place {
+            root: Root::Local(slot),
+            path: Vec::new(),
+        };
+        let tail = inner(self, body, place)?;
+        Ok(term(Term::Block(
+            vec![Stmt::Bind(Pat::Bind(slot), value, site)],
+            tail,
+            site,
+        )))
+    }
+
+    /// The place with each index and key it evaluates bound first to a fresh local, so the place can be
+    /// formed more than once and evaluates them once.
+    fn indices_bound(
+        body: &mut Body<'checked>,
+        mut place: Place,
+        binds: &mut Vec<Stmt>,
+        site: Site,
+    ) -> Place {
+        for proj in &mut place.path {
+            let (Proj::Index(index, _) | Proj::Key(index, _)) = proj else {
+                continue;
+            };
+            let slot = body.fresh();
+            let evaluated = std::mem::replace(
+                index,
+                term(Term::Read(Rc::new(Place {
+                    root: Root::Local(slot),
+                    path: Vec::new(),
+                }))),
+            );
+            binds.push(Stmt::Bind(Pat::Bind(slot), evaluated, site));
+        }
+        place
     }
 
     fn operand(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<T> {
@@ -1671,11 +1809,8 @@ impl<'checked> Elaborator<'checked> {
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
     fn place(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<Option<Place>> {
-        if let Some((slot, _)) = body.bound.get(&id) {
-            return Ok(Some(Place {
-                root: Root::Local(*slot),
-                path: Vec::new(),
-            }));
+        if let Some((payload, _)) = body.bound.get(&id) {
+            return Ok(Some(payload.clone()));
         }
         let expr = body.ast.expr(id);
         Ok(match &expr.kind {
@@ -1714,6 +1849,15 @@ impl<'checked> Elaborator<'checked> {
                 place.path.push(Proj::Key(key, site));
                 Some(place)
             }
+            ExprKind::Index { base, index }
+                if body
+                    .tables
+                    .index_kind
+                    .get(&id)
+                    .is_some_and(|kind| kind.is_domain()) =>
+            {
+                Some(self.domain_place(body, id, *base, *index)?)
+            }
             ExprKind::Index { base, .. }
                 if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice)
                     && !matches!(Self::ty(body, *base), Some(Ty::Bytes)) =>
@@ -1721,16 +1865,6 @@ impl<'checked> Elaborator<'checked> {
                 None
             }
             ExprKind::Index { base, index } => {
-                if body
-                    .tables
-                    .index_kind
-                    .get(&id)
-                    .is_some_and(|kind| kind.is_domain())
-                {
-                    return outside(
-                        "a graph-domain index: every inout call on a domain copies it whole in this oracle",
-                    );
-                }
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
                 };
@@ -1747,6 +1881,92 @@ impl<'checked> Elaborator<'checked> {
             }
             _ => None,
         })
+    }
+
+    /// `a[h]`, `g[n]` and `g[l]`: the payload of the `Some` in the slot the prelude's `slot_of` finds for
+    /// the handle in the domain's `tag` and `marks`, which panics naming the place for a stale handle.
+    fn domain_place(
+        &mut self,
+        body: &mut Body<'checked>,
+        id: ExprId,
+        base: ExprId,
+        index: ExprId,
+    ) -> Done<Place> {
+        let Some(domains) = self.world.domains else {
+            return stuck("a domain index with no domains in the prelude");
+        };
+        let Some(place) = self.place(body, base)? else {
+            return outside("a domain index of a temporary");
+        };
+        let mut fields = Vec::with_capacity(place.path.len() + 1);
+        for proj in &place.path {
+            match proj {
+                Proj::Field(field) => fields.push(*field),
+                _ => return outside("a domain index below an index or a key"),
+            }
+        }
+        let kind = body.tables.index_kind[&id];
+        match kind {
+            IndexKind::Node => fields.push(domains.nodes),
+            IndexKind::Link => fields.push(domains.links),
+            _ => {}
+        }
+        let Some(Ty::Struct(_, theta)) = &Self::ty(body, index) else {
+            return outside("a domain index by an untyped handle");
+        };
+        let theta = theta.clone();
+        let locate = if kind == IndexKind::Link {
+            domains.link_slot_of
+        } else {
+            domains.slot_of
+        };
+        let locate = self.code_for(locate, theta)?;
+        let unit = &self.modules[body.module.0 as usize - std_modules()];
+        let span = body.ast.expr(base).span;
+        let Some(written) = unit.source.get(span.start as usize..span.end as usize) else {
+            return stuck("a domain index whose base lies outside its source");
+        };
+        let shown = match body.tables.expr_tys.get(&base) {
+            Some(ty) => format!("{written}: {}", display(ty, self.world)),
+            None => return outside("a domain index of an untyped base"),
+        };
+        let root = place.root;
+        let part = |field: u32| {
+            let path = fields
+                .iter()
+                .chain([&field])
+                .map(|field| Proj::Field(*field))
+                .collect();
+            term(Term::Read(Rc::new(Place { root, path })))
+        };
+        let handle = self.operand(body, index)?;
+        let site = self.site(body.module, body.ast.expr(id).span);
+        let args = vec![
+            Arg {
+                param: 2,
+                kind: ArgKind::Value(handle),
+            },
+            Arg {
+                param: 0,
+                kind: ArgKind::Value(part(domains.tag)),
+            },
+            Arg {
+                param: 1,
+                kind: ArgKind::Value(part(domains.marks)),
+            },
+            Arg {
+                param: 3,
+                kind: ArgKind::Value(term(Term::Value(Value::str(&shown)))),
+            },
+        ];
+        let slot = term(Term::Call(Callee::Fn(locate), args, site));
+        let mut path: Vec<Proj> = fields.into_iter().map(Proj::Field).collect();
+        path.extend([
+            Proj::Field(domains.values),
+            Proj::Index(slot, site),
+            Proj::Field(0),
+        ]);
+        Ok(Place { root, path })
     }
 
     fn string(&mut self, body: &mut Body<'checked>, parts: &[StrPart]) -> Done<T> {
@@ -2529,10 +2749,13 @@ impl<'checked> Elaborator<'checked> {
                                 place.path.push(Proj::Field(field));
                                 term(Term::Read(Rc::new(place)))
                             }
-                            None if !self.copy(Self::ty(body, base).as_ref()) => {
-                                return outside("a field of a temporary that holds a resource");
+                            None => {
+                                return self.held(body, base, site, |_, _, mut place| {
+                                    place.path.push(Proj::Field(field));
+                                    let callee = term(Term::Read(Rc::new(place)));
+                                    Ok(term(Term::Call(Callee::Value(callee), elaborated, site)))
+                                });
                             }
-                            None => term(Term::Field(self.operand(body, base)?, field)),
                         }
                     }
                     (None, None) => return outside("a value call with no callee"),
@@ -2544,6 +2767,9 @@ impl<'checked> Elaborator<'checked> {
 
     /// Whether an expression is a binding or a field path through one, which a `read` parameter borrows.
     fn field_path(body: &Body<'checked>, id: ExprId) -> bool {
+        if body.bound.contains_key(&id) {
+            return true;
+        }
         match &body.ast.expr(id).kind {
             ExprKind::Name(_) => matches!(
                 body.tables.name_resolutions.get(&id),

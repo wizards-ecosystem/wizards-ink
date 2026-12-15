@@ -1219,8 +1219,8 @@ parameter follows the same rule. No borrowed value type is introduced.
 | Boolean | the corresponding value |
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
-| field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
-| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)) |
+| field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))`; a field of a temporary of linear type is `block(bind x = E(base), E(local(x).field(i)))`, and a callable field called on any temporary is `block(bind x = E(base), call(read(local(x).field(i)), E(args)))`, which lends it to the call; what the field does not take of the temporary is released when that block ends ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)) |
+| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)); a receiver of linear type that is a place `p` is borrowed, not moved: its indices are bound first, then `if(is_some(loan(p)), Some(...), None)` with `p.field(0)` in the receiver's place |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; read arguments follow `[E-PLACE]`; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
 | struct update `T(..b, f: e, ...)` | `block` that binds a fresh `x = E(b)`, then binds each replacement `E(e)` left to right, then builds `ctor` in field order from the replacements and `move(local(x).field(i))` or `read(local(x).field(i))` for each kept field; replaced fields are never linear, so no old value needs cleanup |
@@ -1333,8 +1333,9 @@ before that failure propagates.
 
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
-bindings, abandons by `[R-DROP]` every linear part its wildcards matched, in reverse
-structural order, and evaluates the body. A `bind` statement, a parameter, a loop binder
+bindings, abandons by `[R-DROP]` every linear part its wildcards matched, at any depth and
+including what a `..` leaves, as one sequence in reverse structural order (the order
+`[S-CLEANUP-PLAN]` gives the value with the bound parts removed), and evaluates the body. A `bind` statement, a parameter, a loop binder
 and a closure parameter abandon what their wildcards match in the same way when they
 bind, before the code after them runs. `return`, `break`, and `continue` become their signal.
 `loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,

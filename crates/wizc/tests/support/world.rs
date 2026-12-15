@@ -36,6 +36,10 @@ impl wizcore::Driver for World {
         self.0.args().to_vec()
     }
 
+    fn executable(&mut self) -> Option<String> {
+        self.0.executable()
+    }
+
     fn fs_read(&mut self, path: &str) -> Result<String, wizcore::HostError> {
         self.0
             .fs_read_text(&path.into())
@@ -48,6 +52,18 @@ impl wizcore::Driver for World {
             .map_err(|error| failed(&error))
     }
 
+    fn fs_read_bytes(&mut self, path: &str) -> Result<Vec<u8>, wizcore::HostError> {
+        self.0
+            .fs_read_bytes(&path.into())
+            .map_err(|error| failed(&error))
+    }
+
+    fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), wizcore::HostError> {
+        self.0
+            .fs_write_bytes(&path.into(), octets)
+            .map_err(|error| failed(&error))
+    }
+
     fn fs_exists(&mut self, path: &str) -> bool {
         self.0.fs_exists(&path.into())
     }
@@ -56,9 +72,13 @@ impl wizcore::Driver for World {
         self.0.read_line().map_err(|error| failed(&error))
     }
 
-    fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, wizcore::HostError> {
+    fn stdin_read(
+        &mut self,
+        count: usize,
+        until: Option<u8>,
+    ) -> Result<Option<Vec<u8>>, wizcore::HostError> {
         self.0
-            .read_bytes(count, None)
+            .read_bytes(count, until)
             .map_err(|error| failed(&error))
     }
 
@@ -74,8 +94,16 @@ impl wizcore::Driver for World {
         self.0.monotonic_ms()
     }
 
+    fn now(&mut self) -> i64 {
+        self.0.now_ms()
+    }
+
     fn entropy(&mut self) -> u64 {
         self.0.entropy()
+    }
+
+    fn secret_bytes(&mut self, count: usize) -> Result<Vec<u8>, wizcore::HostError> {
+        self.0.secret_bytes(count).map_err(|error| failed(&error))
     }
 
     fn exit(&mut self, code: u8) {
