@@ -16,6 +16,7 @@ import query_inputs.Snapshot
 import report.Edit
 import token.TokenKind
 import tool_paths
+import toolchain
 
 pub struct Migration {
     plan: Plan
@@ -36,19 +37,19 @@ fn refused(code: String, message: String) -> Refusal {
 
 pub fn prepare(
     caps: Caps,
-    input: Input,
+    tree: toolchain.Tree,
     root: String,
     target: query_inputs.Target,
     to: String,
 ) -> Result<Intent, Refusal>
     uses fs.read
 {
-    if !input.toolchain.levels.contains(to) {
-        let listed = input.toolchain.levels.map(fn(level) { "`{level}`" }).join(", ")
+    if !tree.supported.contains(to) {
+        let listed = tree.supported.map(fn(level) { "`{level}`" }).join(", ")
         return Err(
             refused(
                 "unsupported-level",
-                "toolchain {input.toolchain.named} reads language level {listed}, not `{to}`",
+                "toolchain {tree.running.named} reads language level {listed}, not `{to}`",
             ),
         )
     }
@@ -81,16 +82,15 @@ pub fn prepare(
                 ),
             )
     }
-    let package = match manifest.read("wzi.toml", original, true, input.toolchain) {
+    let package = match manifest.read("wzi.toml", original, true, tree.running) {
         Ok(found) => found
         Err(error) => return Err(refused(error.code, error.message))
     }
     let from = package.level
-    let next = if input.toolchain.levels.len() == 2 && input.toolchain.levels[1] == from {
-        Some(input.toolchain.levels[0])
-    } else {
-        None
-    }
+    let level =
+        tree.supported.index_of(from)
+            ?? return Err(refused("unsupported-level", "unknown package level `{from}`"))
+    let next = tree.supported.get(level + 1)
     if next != Some(to) {
         let shown = match next {
             Some(level) => "`{level}`"
@@ -103,7 +103,7 @@ pub fn prepare(
             ),
         )
     }
-    let rewritten = try manifest_level(original, to, input.toolchain)
+    let rewritten = try manifest_level(original, to, tree.running)
     Ok(Intent(path, original, rewritten, from, to))
 }
 

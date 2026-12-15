@@ -1419,8 +1419,19 @@ pinned versions and fetch missing artifacts. The loader verifies cached
 files against the lock in either mode. `add` and `update` select the
 greatest required minimum for each package identity, assess the new lock
 against policy and commit the changed manifest and lock together.
-The Wizzy frontend supports `audit` and `audit --acknowledge`. It refuses
-`audit --trust` until it can run and verify build steps.
+
+`audit --trust` compiles each plugin from the sources covered by the locked
+tree digest. The host checks the image and runs it with the declared grants
+in a fresh directory containing the step inputs. Only the declared outputs
+may leave the stage. A reproducible plugin must produce identical trees on
+two runs. A cached tree must match the digest in the lock and the build key
+must cover the toolchain, plugin, inputs, tools, declared environment and
+output names. An external tool runs with the host's authority.
+
+The driver checks the package, lock, inputs and tool identities again before
+publication. It sends lengths and raw file contents to `wizfiles` so the
+transaction can publish binary libraries, generated sources and their trust
+rows together.
 
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
@@ -1442,7 +1453,9 @@ boundary for signing keys.
 
 Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
 for source edits and skill installation. `fix` checks the candidate workspace
-before committing edits and module renames. `merge` combines changes to
+before committing edits and module renames. `fix --to` moves only the root
+package to the next supported level. It rechecks the transformed modules at
+that level before committing them with the manifest. `merge` combines changes to
 `uses` clauses only when the resulting declarations parse and preserve the
 public contract. Other changes go through a three-way text merge.
 It holds file identities across publication, checks the original contents and
@@ -1687,8 +1700,10 @@ It checks the tree, release signature and registry pin, recorded dependency edge
 build-step inputs and outputs before it projects the graph onto a target. Only reachable
 versions affect module labels. Signature verification covers the publisher's release
 message under the key in the lock. It makes no freshness claim about the registry.
-A build step that names external tools still needs host executable resolution. The
-loader refuses it before exposing the package or emitting an image.
+For steps that declare external tools the loader requests their names from
+the verified graph. The command driver resolves them through the same host
+search as `process.spawn` and supplies their digests. A read-only query
+without that authority refuses the load.
 
 The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
 in place, it can turn last-use copies into moves. A temporary that can reach a channel

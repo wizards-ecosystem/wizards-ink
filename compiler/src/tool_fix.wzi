@@ -43,7 +43,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         toolchain: tree.running,
     )
     let migration = match parsed.values["--to"] {
-        Some(level) => match fix_migrate.prepare(caps, input, root, target, level) {
+        Some(level) => match fix_migrate.prepare(caps, tree, root, target, level) {
             Ok(intent) => Some(intent)
             Err(error) => {
                 refuse(machine, error.code, error.message)
