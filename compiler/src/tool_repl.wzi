@@ -1,0 +1,186 @@
+import std.bytes
+import std.fs
+import std.io
+import std.json
+import std.process
+import driver
+import language.Language
+import manifest
+import program_image
+import repl_compile
+import repl_input
+import tool_cli
+import tool_files
+import tool_launch_args
+import tool_stage
+import tool_wire
+import toolchain
+import wirm
+
+struct Reply {
+    accepted: Bool
+    text: String
+}
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let options = tool_launch_args.parse("repl", words) ?? return
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(false, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    match start(caps, tree, options) {
+        Ok(0) => {}
+        Ok(code) => exit(code)
+        Err(why) => {
+            tool_cli.fail(false, "repl", why)
+            exit(1)
+        }
+    }
+}
+
+fn start(
+    caps: Caps,
+    tree: toolchain.Tree,
+    options: tool_launch_args.Options,
+) -> Result<Int, String>
+    uses env, fs.read, io, process
+{
+    let standard = match fs.read_only(caps, tree.standard) {
+        Ok(directory) => directory
+        Err(error) => return Err("cannot open standard sources: {manifest.reason(error)}")
+    }
+    let language = match driver.language_of(standard) {
+        Ok(result) => try result
+        Err(error) => return Err("cannot read language.toml: {manifest.reason(error)}")
+    }
+    let table = match program_image.table_of(standard) {
+        Ok(result) => try result
+        Err(error) =>
+            return Err("cannot read instructions.toml: {manifest.reason(error)}")
+    }
+    let host = tool_stage.host(tree)
+    var argv = [host, "repl"]
+    argv.extend(options.host)
+    let command = process.Command(
+        exe: host,
+        argv,
+        cwd: ".",
+        env: tool_stage.environment(caps),
+        stdin: process.Stdio.Piped,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Inherit,
+    )
+    var child = match process.spawn(process.runner(caps), command) {
+        Ok(child) => child
+        Err(error) => return Err("cannot start `{host}`: {error}")
+    }
+    let sent = process.take_stdin(&child) ?? return Err("the session host has no input")
+    let received =
+        process.take_stdout(&child) ?? return Err("the session host has no output")
+    let result = interact(
+        standard,
+        language,
+        table,
+        options.audit.is_some(),
+        sent,
+        received,
+    )
+    match process.wait(child) {
+        Ok(process.Status.Exited(0)) => {
+            try result
+            Ok(0)
+        }
+        Ok(process.Status.Exited(code)) => Ok(code)
+        Ok(process.Status.Signaled(signal)) =>
+            Err("session host terminated by signal {signal}")
+        Err(error) => Err("cannot wait for the session host: {error}")
+    }
+}
+
+fn reply(pipe: inout process.Pipe) -> Result<Reply, String> uses process {
+    let header = try tool_files.read_exact(&pipe, 4)
+    let count = Int(bytes.read_uint32_le(header, 0) ?? return Err("short session header"))
+    if count > tool_wire.message_limit {
+        return Err("the session reply exceeds the message limit")
+    }
+    let raw = try tool_files.read_exact(&pipe, count)
+    let text = match raw.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("the session reply is not UTF-8")
+    }
+    let parsed: Result<Reply, json.Error> = json.parse(text)
+    match parsed {
+        Ok(reply) => Ok(reply)
+        Err(error) => Err("invalid session reply: {error.message()}")
+    }
+}
+
+fn send(pipe: inout process.Pipe, header: Bytes) -> Result<(), String> uses process {
+    var length = Bytes()
+    bytes.push_uint32_le(&length, Uint32(header.len()))
+    try tool_files.write_bytes(&pipe, length)
+    tool_files.write_bytes(&pipe, header)
+}
+
+fn interact(
+    standard: fs.Dir,
+    language: Language,
+    table: wirm.Instructions,
+    audit: Bool,
+    sent: process.Pipe,
+    received: process.Pipe,
+) -> Result<(), String>
+    uses fs.read, io, process
+{
+    var input = sent
+    var output = received
+    let ready = try reply(&output)
+    if !ready.accepted {
+        return Err(ready.text)
+    }
+    var session = repl_input.empty()
+    while let Some(line) = try repl_input.read() {
+        match line.trim() {
+            ":quit" | ":q" => break
+            ":source" => {
+                io.write(repl_input.formatted(session))
+            }
+            ":help" => {
+                io.write(help)
+            }
+            "" => {}
+            _ => {
+                let candidate = match repl_compile.compile(
+                    standard,
+                    language,
+                    table,
+                    session,
+                    line,
+                    audit,
+                ) {
+                    Ok(candidate) => candidate
+                    Err(issue) => {
+                        print(issue.text)
+                        continue
+                    }
+                }
+                try send(&input, candidate.header)
+                try tool_files.write_bytes(&input, candidate.image)
+                let answer = try reply(&output)
+                if answer.accepted {
+                    session = candidate.session
+                }
+                io.write(answer.text)
+            }
+        }
+    }
+    send(&input, Bytes())
+}
+
+let help =
+    ":source  the session as one file\n:quit    leave\n\nAnything else is Wizzy: a declaration is remembered, a statement runs, an\nexpression runs and prints. A name written again takes over, and what held\nit keeps its value under a new one.\n"

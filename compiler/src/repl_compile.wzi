@@ -1,0 +1,280 @@
+import std.fs
+import std.json
+import diagnostics
+import effect_rows
+import entry.Selection
+import image
+import language.Language
+import loader
+import lower_world.Unlowered
+import program_image
+import query_accounting
+import query_accounting.Request
+import query_authority
+import query_inputs
+import query_inputs.Snapshot
+import repl_input
+import repl_input.Session
+import repl_names
+import report.Diagnostic
+import resolve.ModuleKey
+import tool_json
+import tree
+import tree.NodeKind
+import wirm
+
+pub struct Candidate {
+    session: Session
+    header: Bytes
+    image: Bytes
+}
+
+pub struct Rejection {
+    code: String
+    text: String
+}
+
+struct Checked {
+    session: Session
+    snapshot: Snapshot
+}
+
+fn rejected(text: String) -> Rejection {
+    Rejection(code: "", text)
+}
+
+fn errors(text: String, found: List<Diagnostic>) -> Rejection {
+    let source = diagnostics.source("repl", text.encode_utf8())
+    let rows = found.map(fn(issue) { diagnostics.render(source, issue) })
+    Rejection(code: found[0].code, text: rows.join("\n\n"))
+}
+
+fn check(
+    standard: fs.Dir,
+    language: Language,
+    request: inout Request,
+    session: Session,
+) -> Result<Snapshot, Rejection>
+    uses fs.read
+{
+    let text = repl_input.source(session)
+    if let Err(why) = query_accounting.admit(&request, "repl.wzi", text) {
+        return Err(rejected(why))
+    }
+    let outlined = loader.outlined(text, language.names)
+    if outlined.has_syntax_issues {
+        return Err(errors(text, outlined.shown))
+    }
+    let key = ModuleKey(package: "", name: "repl")
+    let module = loader.Module(key, path: "repl.wzi", outlined)
+    let loaded = match query_inputs.complete(standard, [module], language.names) {
+        Ok(found) => found
+        Err(error) => {
+            let (_, message) = query_inputs.error_detail(error)
+            return Err(rejected(message))
+        }
+    }
+    match query_inputs.snapshot(standard, loaded, language, Selection.Explicit, true) {
+        Ok(snapshot) => Ok(snapshot)
+        Err(why) => Err(rejected(why))
+    }
+}
+
+fn returns(snapshot: Snapshot) -> Bool {
+    let found = snapshot.analysis.program.world
+    let main = found.main ?? return false
+    let body = found.fns[main.function].body ?? return false
+    let syntax = snapshot.modules[0].outlined.syntax
+    var pending = [body]
+    while let Some(node) = pending.pop() {
+        match tree.kind(syntax.tree, node) {
+            NodeKind.ReturnStmt => return true
+            NodeKind.SpawnExpr | NodeKind.ClosureExpr => {}
+            _ => {
+                pending.extend(tree.children(syntax.tree, node))
+            }
+        }
+    }
+    false
+}
+
+fn complaints(snapshot: Snapshot, infer: Bool) -> List<Diagnostic> {
+    let found = snapshot.analysis.program.world
+    var errors = List<Diagnostic>()
+    for issue in snapshot.analysis.issues[0] {
+        if issue.warning {
+            continue
+        }
+        if infer && issue.code == "missing-effect" {
+            if let Some(main) = found.main {
+                let generated = found.fns[main.function]
+                if issue.start == generated.start && issue.end == generated.end {
+                    continue
+                }
+            }
+        }
+        errors.push(issue)
+    }
+    errors
+}
+
+fn prepare(
+    standard: fs.Dir,
+    language: Language,
+    request: inout Request,
+    prior: Session,
+    proposed: Session,
+) -> Result<Checked, Rejection>
+    uses fs.read
+{
+    var session = proposed
+    var snapshot = try check(standard, language, &request, session)
+    if returns(snapshot) {
+        return Err(
+            rejected(
+                "error: `return` would end the session, which keeps going: bind the value instead",
+            ),
+        )
+    }
+    var issues = complaints(snapshot, true)
+    let lead = issues.get(0)
+    let taken = match lead {
+        Some(issue) if issue.code == "duplicate-binding"
+            || issue.code == "duplicate-name" =>
+            Some(snapshot.modules[0].outlined.text.byte_slice(issue.start..issue.end))
+        _ => None
+    }
+    let item = session.items.len() > prior.items.len()
+    if taken.is_some() || item && issues.len() == 0 {
+        let kept = if item && taken.is_some() {
+            Some(try check(standard, language, &request, Session(..prior, clause: "")))
+        } else {
+            None
+        }
+        if let Some((items, statements)) = repl_names.takeover(
+            snapshot,
+            kept,
+            session.items,
+            session.statements,
+            prior.items.len(),
+            prior.statements.len(),
+            taken,
+        ) {
+            let renamed = Session(items, statements, clause: "")
+            let revised = try check(standard, language, &request, renamed)
+            let revised_issues = complaints(revised, true)
+            if revised_issues.len() == 0 || taken.is_none() {
+                session = renamed
+                snapshot = revised
+                issues = revised_issues
+            }
+        }
+    }
+    if issues.len() > 0 {
+        if let Err(why) = query_accounting.diagnostics(&request, issues.len()) {
+            return Err(rejected(why))
+        }
+        return Err(errors(snapshot.modules[0].outlined.text, issues))
+    }
+    let found = snapshot.analysis.program.world
+    let main = found.main ?? return Err(rejected("the session has no main"))
+    let ground = snapshot.analysis.effects.functions[main.function].ground
+    let clause = effect_rows.clause(found, effect_rows.canonical(found, ground))
+    if clause != "" {
+        session.clause = clause
+        snapshot = try check(standard, language, &request, session)
+        let refused = complaints(snapshot, false)
+        if refused.len() != 0 {
+            return Err(errors(snapshot.modules[0].outlined.text, refused))
+        }
+    }
+    if let Some(what) = snapshot.analysis.pending {
+        return Err(rejected("not-yet {what}"))
+    }
+    Ok(Checked(session, snapshot))
+}
+
+fn entry(
+    standard: fs.Dir,
+    language: Language,
+    prior: Session,
+    line: String,
+) -> Result<Checked, Rejection>
+    uses fs.read
+{
+    if prior.statements.len() > 0 && repl_input.continues(line) {
+        return Err(
+            rejected(
+                "error: this line continues the entry before it, and that one has already run\n  = help: end the previous line with the operator so the session buffers it",
+            ),
+        )
+    }
+    var request = query_accounting.new(query_accounting.v1)
+    var proposed = Session(..prior, clause: "")
+    if repl_input.item(line) {
+        proposed.items.push(line)
+        return prepare(standard, language, &request, prior, proposed)
+    }
+    proposed.statements.push(line)
+    match prepare(standard, language, &request, prior, proposed) {
+        Err(issue) if issue.code == "unused-result" => {
+            let name = repl_names.fresh(repl_input.source(proposed), "_result")
+            var bound = Session(..prior, clause: "")
+            bound.statements.push("let {name} = {line}")
+            var shown = bound
+            shown.statements.push("print(\"{{{name}}}\")")
+            match prepare(standard, language, &request, prior, shown) {
+                Ok(checked) => Ok(checked)
+                Err(_) => prepare(standard, language, &request, prior, bound)
+            }
+        }
+        other => other
+    }
+}
+
+pub fn compile(
+    standard: fs.Dir,
+    language: Language,
+    table: wirm.Instructions,
+    prior: Session,
+    line: String,
+    audit: Bool,
+) -> Result<Candidate, Rejection>
+    uses fs.read
+{
+    let checked = try entry(standard, language, prior, line)
+    let snapshot = checked.snapshot
+    let session = checked.session
+    let program = match program_image.session(
+        snapshot.analysis,
+        snapshot.modules,
+        snapshot.declarations,
+        snapshot.solved,
+        table,
+    ) {
+        Ok(program) => program
+        Err(Unlowered.Broken(why)) => return Err(rejected("defect {why}"))
+        Err(Unlowered.NotYet(what)) => return Err(rejected("not-yet {what}"))
+    }
+    let bytes = image.encode(program)
+    let start = if session.statements.len() == prior.statements.len() {
+        json.Value.Null
+    } else {
+        tool_json.number(
+            repl_input.through(session, prior.statements.len()).byte_count() + 4,
+        )
+    }
+    var fields = [
+        tool_json.member("bytes", tool_json.number(bytes.len())),
+        tool_json.member("start", start),
+        tool_json.member("source", json.Value.Text(snapshot.modules[0].outlined.text)),
+    ]
+    if audit {
+        let manifest = query_authority.manifest_fields(
+            query_authority.capabilities(snapshot),
+        )
+        fields.push(tool_json.member("manifest", tool_json.object(manifest)))
+    }
+    let header = json.write(tool_json.object(fields)).encode_utf8()
+    Ok(Candidate(session, header, image: bytes))
+}

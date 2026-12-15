@@ -1,0 +1,337 @@
+import lexer
+import outline.ItemKind
+import query_facts.Cursor
+import query_inputs.Snapshot
+import query_symbols
+import rename_index
+import rename_index.Identity
+import rename_index.Occurrence
+import rename_index.Spelling
+import report.Edit
+import token.TokenKind
+import view
+
+pub fn fresh(source: String, name: String) -> String {
+    let tokens = lexer.lex(source).tokens
+    for suffix in 1..tokens.kinds.len() + 2 {
+        let candidate = "{name}{suffix}"
+        var used = false
+        for at in 0..tokens.kinds.len() {
+            if tokens.kinds[at] == TokenKind.Ident
+                && source.byte_slice(tokens.starts[at]..tokens.starts[at + 1])
+                    == candidate {
+                used = true
+                break
+            }
+        }
+        if !used {
+            return candidate
+        }
+    }
+    panic("the source has fewer identifiers than occupied suffixes")
+}
+
+pub fn takeover(
+    snapshot: Snapshot,
+    kept: Snapshot?,
+    items: List<String>,
+    statements: List<String>,
+    kept_items: Int,
+    kept_statements: Int,
+    taken: String?,
+) -> (List<String>, List<String>)? {
+    if items.len() > kept_items {
+        if let Some(name) = taken {
+            let previous = kept ?? return None
+            let prior = items[0..kept_items]
+            let positions = old_items(previous, prior, name)
+            let (renamed, statements) =
+                changed(previous, prior, statements, positions) ?? return None
+            var updated = renamed
+            updated.extend(items[kept_items..items.len()])
+            return Some((updated, statements))
+        }
+        return changed(
+            snapshot,
+            items,
+            statements,
+            local_functions(snapshot, items, kept_items),
+        )
+    }
+    if taken.is_none() || statements.len() <= kept_statements {
+        return None
+    }
+    changed(
+        snapshot,
+        items,
+        statements,
+        earlier_bindings(snapshot, items, statements, kept_statements),
+    )
+}
+
+fn old_items(
+    snapshot: Snapshot,
+    items: List<String>,
+    name: String,
+) -> List<(Identity, String)> {
+    let limit = items_length(items)
+    let replacement = fresh(snapshot.modules[0].outlined.text, name)
+    var found = List<(Identity, String)>()
+    for occurrence in rename_index.collect(snapshot) {
+        if occurrence.unit == 0 && occurrence.declaration && occurrence.word.start < limit
+            && occurrence.word.text == name
+            && !found.any(fn((identity, _)) { identity == occurrence.id }) {
+            found.push((occurrence.id, replacement))
+        }
+    }
+    found
+}
+
+fn earlier_bindings(
+    snapshot: Snapshot,
+    items: List<String>,
+    statements: List<String>,
+    kept: Int,
+) -> List<(Identity, String)> {
+    let source = snapshot.modules[0].outlined.text
+    let limit = statement_offset(items, statements, kept)
+    let occurrences = rename_index.collect(snapshot)
+    var found = List<(Identity, String)>()
+    var reserved = source
+    for issue in snapshot.analysis.issues[0] {
+        if issue.code != "duplicate-binding" || issue.start < limit {
+            continue
+        }
+        let name = source.byte_slice(issue.start..issue.end)
+        let visible = query_symbols.bindings(
+            snapshot,
+            Cursor(index: 0, offset: issue.start),
+        )
+        for symbol in visible {
+            if symbol.name != name {
+                continue
+            }
+            let declaration = symbol.location ?? continue
+            if declaration.start >= limit {
+                continue
+            }
+            if let Some(identity) = binding_at(occurrences, declaration.start) {
+                if !found.any(fn((held, _)) { held == identity }) {
+                    let replacement = fresh(reserved, name)
+                    reserved = "{reserved}\n{replacement}"
+                    found.push((identity, replacement))
+                }
+                break
+            }
+        }
+    }
+    found
+}
+
+fn local_functions(
+    snapshot: Snapshot,
+    items: List<String>,
+    kept: Int,
+) -> List<(Identity, String)> {
+    let outlined = snapshot.modules[0].outlined
+    let declarations = outlined.outline.items
+    let threshold = items_length(items[0..kept])
+    var main_end = -1
+    for at in 0..declarations.kinds.len() {
+        if declarations.kinds[at] == ItemKind.FnDecl && declarations.names[at] == "main" {
+            main_end = declarations.ends[at] - 1
+        }
+    }
+    if main_end < 0 {
+        return []
+    }
+    let live = query_symbols.bindings(snapshot, Cursor(index: 0, offset: main_end))
+    let occurrences = rename_index.collect(snapshot)
+    var found = List<(Identity, String)>()
+    var reserved = outlined.text
+    for at in 0..declarations.kinds.len() {
+        if declarations.kinds[at] != ItemKind.FnDecl
+            || declarations.starts[at] < threshold
+            || declarations.names[at] == "main"
+            || view.generated(outlined.syntax, declarations.nodes[at]) {
+            continue
+        }
+        let name = declarations.names[at]
+        for symbol in live {
+            if symbol.name != name || symbol.kind != "binding" {
+                continue
+            }
+            let declaration = symbol.location ?? continue
+            if let Some(identity) = binding_at(occurrences, declaration.start) {
+                if !found.any(fn((held, _)) { held == identity }) {
+                    let replacement = fresh(reserved, name)
+                    reserved = "{reserved}\n{replacement}"
+                    found.push((identity, replacement))
+                }
+                break
+            }
+        }
+    }
+    found
+}
+
+fn binding_at(occurrences: List<Occurrence>, start: Int) -> Identity? {
+    for occurrence in occurrences {
+        if occurrence.unit == 0 && occurrence.declaration
+            && occurrence.word.start == start {
+            if let Identity.Binding(_, _, _, _) = occurrence.id {
+                return Some(occurrence.id)
+            }
+        }
+    }
+    None
+}
+
+fn changed(
+    snapshot: Snapshot,
+    items: List<String>,
+    statements: List<String>,
+    renames: List<(Identity, String)>,
+) -> (List<String>, List<String>)? {
+    if renames.len() == 0 {
+        return None
+    }
+    let occurrences = rename_index.collect(snapshot)
+    var proposed = List<(Int, Int, Int, String)>()
+    for (identity, name) in renames {
+        var spans = Set<(Int, Int)>()
+        for occurrence in occurrences {
+            if occurrence.unit == 0 && occurrence.id == identity
+                && occurrence.spelling == Spelling.Plain {
+                spans.add((occurrence.word.start, occurrence.word.end))
+            }
+        }
+        var selected = [identity].to_set()
+        for occurrence in occurrences {
+            if occurrence.unit == 0 {
+                if let Spelling.Implicit(_) = occurrence.spelling {
+                    if spans.contains((occurrence.word.start, occurrence.word.end)) {
+                        selected.add(occurrence.id)
+                    }
+                }
+            }
+        }
+        for occurrence in occurrences {
+            if occurrence.unit != 0 || !selected.contains(occurrence.id)
+                || occurrence.word.text == name {
+                continue
+            }
+            proposed.push(replacement(occurrence, identity, name))
+        }
+    }
+    proposed.sort()
+    var edits = List<Edit>()
+    var previous: (Int, Int, Int, String)? = None
+    for next in proposed {
+        let (start, end, priority, text) = next
+        if let Some((low, high, rank, written)) = previous {
+            if start == low && end == high {
+                if priority == rank && text != written {
+                    return None
+                }
+                continue
+            }
+            if start < high {
+                return None
+            }
+        }
+        edits.push(Edit(start, end, replacement: text))
+        previous = Some(next)
+    }
+    if edits.len() == 0 {
+        return None
+    }
+    apply(items, statements, edits)
+}
+
+fn replacement(
+    at: Occurrence,
+    primary: Identity,
+    name: String,
+) -> (Int, Int, Int, String) {
+    let word = at.word
+    match at.spelling {
+        Spelling.Explicit(last, end) if last == name => (end, word.end, 0, "")
+        Spelling.Implicit(last) if at.id == primary =>
+            (word.start, word.end, 0, "{last} as {name}")
+        Spelling.ValueOf(label) => (word.start, word.end, 0, "{label}: {name}")
+        Spelling.LabelOf(value) => (word.start, word.end, 0, "{name}: {value}")
+        _ => (word.start, word.end, 1, name)
+    }
+}
+
+fn apply(
+    items: List<String>,
+    statements: List<String>,
+    edits: List<Edit>,
+) -> (List<String>, List<String>)? {
+    var changed_items = List<String>()
+    var changed_statements = List<String>()
+    var applied = 0
+    var at = 0
+    for item in items {
+        let (text, count) = edited(item, at, edits) ?? return None
+        changed_items.push(text)
+        applied += count
+        at += item.byte_count() + 2
+    }
+    at = statement_offset(items, [], 0)
+    for statement in statements {
+        let (text, count) = edited(statement, at, edits) ?? return None
+        changed_statements.push(text)
+        applied += count
+        at += statement.byte_count() + 5
+    }
+    if applied != edits.len() {
+        return None
+    }
+    Some((changed_items, changed_statements))
+}
+
+fn edited(text: String, offset: Int, edits: List<Edit>) -> (String, Int)? {
+    let source = text.encode_utf8()
+    var result = Bytes()
+    var copied = 0
+    var count = 0
+    for edit in edits {
+        if edit.start < offset || edit.start >= offset + source.len() {
+            continue
+        }
+        let start = edit.start - offset
+        let end = edit.end - offset
+        if start < copied || end > source.len() {
+            return None
+        }
+        result.extend(source[copied..start])
+        result.extend(edit.replacement.encode_utf8())
+        copied = end
+        count += 1
+    }
+    result.extend(source[copied..source.len()])
+    let updated = match result.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return None
+    }
+    Some((updated, count))
+}
+
+fn items_length(items: List<String>) -> Int {
+    var length = 0
+    for item in items {
+        length += item.byte_count() + 2
+    }
+    length
+}
+
+fn statement_offset(items: List<String>, statements: List<String>, kept: Int) -> Int {
+    var at = items_length(items) + "fn main() {{\n".byte_count() + 4
+    for statement in statements[0..kept] {
+        at += statement.byte_count() + 5
+    }
+    at
+}

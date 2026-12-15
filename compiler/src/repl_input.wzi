@@ -1,0 +1,155 @@
+import std.io
+import format
+import format_check
+import lexer
+import parser
+import token.TokenKind
+import token.Tokens
+import tree
+
+pub struct Session {
+    items: List<String>
+    statements: List<String>
+    clause: String
+}
+
+pub fn empty() -> Session {
+    Session(items: [], statements: [], clause: "")
+}
+
+pub fn through(session: Session, count: Int) -> String {
+    var lines = session.items.map(fn(item) { "{item}\n\n" })
+    let effects = if session.clause == "" { "" } else { " {session.clause}" }
+    lines.push("fn main(){effects} {{\n")
+    for index in 0..count {
+        lines.push("    {session.statements[index]}\n")
+    }
+    lines.join("")
+}
+
+pub fn source(session: Session) -> String {
+    let prefix = through(session, session.statements.len())
+    "{prefix}}}\n"
+}
+
+pub fn formatted(session: Session) -> String {
+    let text = source(session)
+    let input = format_check.read(text)
+    if input.lexed.diagnostics.len() != 0 || input.parsed.diagnostics.len() != 0 {
+        return text
+    }
+    format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
+}
+
+pub fn item(text: String) -> Bool {
+    let head = text.trim_start()
+    [
+        "fn ",
+        "pub ",
+        "struct ",
+        "enum ",
+        "resource ",
+        "opaque ",
+        "import ",
+        "effect ",
+        "test ",
+        "interface ",
+        "conform ",
+    ].any(fn(keyword) { head.starts_with(keyword) })
+}
+
+pub fn read() -> Result<String?, String> uses io {
+    var text = ""
+    loop {
+        io.write(if text == "" { "> " } else { "... " })
+        io.flush()
+        let line = match io.read_line() {
+            Ok(Some(line)) => line
+            Ok(None) => {
+                print("")
+                return Ok(None)
+            }
+            Err(_) => return Err("the session input is not UTF-8")
+        }
+        text = if text == "" { line } else { "{text}\n{line}" }
+        if !incomplete(text, lexer.lex(text).tokens) {
+            return Ok(Some(text.trim_end()))
+        }
+    }
+}
+
+fn significant(kind: TokenKind) -> Bool {
+    !tree.is_trivia(kind) && kind != Newline && kind != Eof
+}
+
+pub fn continues(text: String) -> Bool {
+    let tokens = lexer.lex(text).tokens
+    for index in 0..tokens.kinds.len() {
+        let kind = tokens.kinds[index]
+        if significant(kind) {
+            let next = tokens.kinds.get(index + 1) ?? Eof
+            return parser.continues_before(kind, significant(next))
+        }
+    }
+    false
+}
+
+fn continuing(kind: TokenKind) -> Bool {
+    match kind {
+        Eq |
+            FatArrow |
+            Comma |
+            Arrow |
+            PlusEq |
+            MinusEq |
+            StarEq |
+            SlashEq |
+            PercentEq |
+            Dot |
+            QuestionDot => true
+        _ => parser.binding_power(kind) > 0
+    }
+}
+
+fn incomplete(text: String, tokens: Tokens) -> Bool {
+    var multiline = 0
+    var depth = 0
+    var head = TokenKind.Eof
+    var last = TokenKind.Eof
+    var closed = false
+    for index in 0..tokens.kinds.len() {
+        let kind = tokens.kinds[index]
+        if !significant(kind) {
+            continue
+        }
+        if head == Eof && kind != Pub {
+            head = kind
+        }
+        last = kind
+        match kind {
+            StringOpen | StringClose => {
+                let token = text.byte_slice(
+                    tokens.starts[index]..tokens.starts[index + 1],
+                )
+                if token.ends_with("\"\"\"") {
+                    multiline += if kind == StringOpen { 1 } else { -1 }
+                }
+            }
+            Lbrace | Lparen | Lbracket => {
+                depth += 1
+            }
+            Rbrace | Rparen | Rbracket => {
+                depth -= 1
+                closed = closed || kind == Rbrace
+            }
+            _ => {}
+        }
+    }
+    if multiline > 0 || depth > 0 || continuing(last) {
+        return true
+    }
+    match head {
+        Fn | Test | Struct | Enum | Resource | Opaque | Interface | Conform => !closed
+        _ => false
+    }
+}

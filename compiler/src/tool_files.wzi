@@ -248,17 +248,17 @@ pub fn read_batch(pipe: inout process.Pipe) -> Result<Bytes, String> uses proces
     read_exact(&pipe, count)
 }
 
-fn read_exact(pipe: inout process.Pipe, count: Int) -> Result<Bytes, String>
+pub fn read_exact(pipe: inout process.Pipe, count: Int) -> Result<Bytes, String>
     uses process
 {
     var data = Bytes()
     while data.len() < count {
-        let chunk = match process.read(&pipe, count - data.len()) {
+        let chunk = match process.read(&pipe, min(65536, count - data.len())) {
             Ok(chunk) => chunk
-            Err(error) => return Err("cannot read the editor input stream: {error}")
+            Err(error) => return Err("cannot read the host stream: {error}")
         }
         if chunk.len() == 0 {
-            return Err("the editor input stream ended early")
+            return Err("the host stream ended early")
         }
         if chunk.len() == count {
             return Ok(chunk)
@@ -346,6 +346,14 @@ fn read_reply(stream: process.Pipe, limit: Int) -> Result<Bytes, String> uses pr
 
 fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses process {
     var stream = stream
+    try write_bytes(&stream, bytes)
+    stream.close()
+    Ok(())
+}
+
+pub fn write_bytes(stream: inout process.Pipe, bytes: Bytes) -> Result<(), String>
+    uses process
+{
     var at = 0
     while at < bytes.len() {
         let stop = min(bytes.len(), at + 65536)
@@ -358,6 +366,5 @@ fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses proc
         }
         at += count
     }
-    stream.close()
     Ok(())
 }

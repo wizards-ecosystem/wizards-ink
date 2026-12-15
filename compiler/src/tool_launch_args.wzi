@@ -16,6 +16,7 @@ pub struct Options {
 
 pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
     let accepted = match command {
+        "repl" => repl_spec()
         "run" => run_spec()
         "build" => build_spec()
         "test" => test_spec()
@@ -144,6 +145,24 @@ fn output_aliases(words: List<String>) -> List<String> {
 
 fn choice(name: String, shown: String, values: List<String>) -> Choice {
     Choice(name: name, shown: shown, values: values)
+}
+
+fn repl_spec() -> Spec {
+    Spec(
+        command: "repl",
+        help: "An interactive session on the bytecode VM\n\nUsage: wzi repl [OPTIONS]\n\nOptions:\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the session may do, exactly as for `run`: an entry that would need more than the grant is refused before it runs\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the session used to this new file at its end\n  -h, --help\n          Print help\n",
+        brief: None,
+        flags: ["--deny-all"],
+        options: [
+            choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--allow", "--allow <ALLOW>", []),
+            choice("--audit", "--audit <AUDIT>", []),
+        ],
+        required: [],
+        optional: Some(0),
+        usage: "[OPTIONS]",
+        conflicts: [],
+    )
 }
 
 fn run_spec() -> Spec {
