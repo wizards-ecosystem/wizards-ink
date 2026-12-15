@@ -138,7 +138,7 @@ pub fn fn_item(f: inout Formatter, node: NodeId) -> Int {
     }
     let block = match body {
         Some(child) => format.block(&f, child, false, true, true)
-        None => layout.nil(&f.d)
+        None => layout.nil()
     }
     format.concat(&f, [head, block])
 }
@@ -177,15 +177,15 @@ fn signature_with_uses(
     // A comment after the clause joins the header, wherever a newline put it.
     let trailing = format.trailing_comment_before_break(&f)
     var below = List<Int>()
-    var after = layout.nil(&f.d)
+    var after = layout.nil()
     match stray {
         Some(comments) => {
             for comment in comments {
-                let lead = layout.hard_line(&f.d)
+                let lead = layout.hard_line()
                 push_row_comment(&f, lead, comment, &below)
             }
             if trailing >= 0 {
-                below.push(layout.hard_line(&f.d))
+                below.push(layout.hard_line())
                 below.push(trailing)
             }
         }
@@ -195,11 +195,11 @@ fn signature_with_uses(
             }
         }
     }
-    let line = layout.line(&f.d)
+    let line = layout.line()
     var inner = format.concat(&f, [line, row, after])
     inner = format.indent(&f, inner)
     // A requirement has no body, so no break is owed after the clause.
-    var tail = if has_body { layout.line(&f.d) } else { layout.nil(&f.d) }
+    var tail = if has_body { layout.line() } else { layout.nil() }
     if below.len() > 0 {
         below.push(tail)
         tail = format.concat(&f, below)
@@ -235,18 +235,14 @@ pub fn uses_clause(f: inout Formatter, node: NodeId) -> (Int, List<String>?) {
     // line, so one goes after and the rest below.
     if parenthesised {
         for index in 0..stray.len() {
-            let lead = if index == 0 {
-                layout.soft_space(&f.d)
-            } else {
-                layout.hard_line(&f.d)
-            }
+            let lead = if index == 0 { layout.soft_space() } else { layout.hard_line() }
             push_row_comment(&f, lead, stray[index], &row)
         }
         parts.push(parenthesised_row(&f, row))
     } else {
         parts.push(bare_row(&f, row))
         if stray.len() > 0 {
-            let lead = layout.soft_space(&f.d)
+            let lead = layout.soft_space()
             push_row_comment(&f, lead, stray[0], &parts)
             var rest = stray
             let _ = rest.remove(0)
@@ -272,7 +268,7 @@ fn uses_keyword(f: inout Formatter, index: Int, parts: inout List<Int>) {
     format.collect_comments(&f, index, &before)
     for comment in before {
         parts.push(layout.text(&f.d, comment))
-        parts.push(layout.hard_line(&f.d))
+        parts.push(layout.hard_line())
     }
     format.push_token(&f, &parts, index)
 }
@@ -300,7 +296,7 @@ fn effect_row(f: inout Formatter, paths: List<String>) -> List<Int> {
             row.push(text)
         } else {
             let comma = layout.text(&f.d, ",")
-            let line = layout.line(&f.d)
+            let line = layout.line()
             row.push(format.concat(&f, [comma, line, text]))
         }
     }
@@ -315,7 +311,7 @@ fn push_row_comment(
 ) {
     parts.push(lead)
     parts.push(layout.text(&f.d, comment))
-    parts.push(layout.break_parent(&f.d))
+    parts.push(layout.break_parent())
 }
 
 fn parenthesised_row(f: inout Formatter, row: List<Int>) -> Int {
@@ -324,10 +320,10 @@ fn parenthesised_row(f: inout Formatter, row: List<Int>) -> Int {
     }
     let row = format.concat(&f, row)
     let open = layout.text(&f.d, " (")
-    let first = layout.soft_line(&f.d)
+    let first = layout.soft_line()
     var inner = format.concat(&f, [first, row])
     inner = format.indent(&f, inner)
-    let last = layout.soft_line(&f.d)
+    let last = layout.soft_line()
     let close = layout.text(&f.d, ")")
     let all = format.concat(&f, [open, inner, last, close])
     format.group(&f, all)

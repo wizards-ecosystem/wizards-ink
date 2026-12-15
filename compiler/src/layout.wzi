@@ -166,35 +166,35 @@ pub fn multiline(d: inout Docs, text: String) -> Int {
     add(&d, Multiline, text, 0, 0, false)
 }
 
-pub fn line(d: inout Docs) -> Int {
+pub fn line() -> Int {
     line_doc
 }
 
-pub fn soft_line(d: inout Docs) -> Int {
+pub fn soft_line() -> Int {
     soft_line_doc
 }
 
-pub fn hard_line(d: inout Docs) -> Int {
+pub fn hard_line() -> Int {
     hard_line_doc
 }
 
-pub fn blank(d: inout Docs) -> Int {
+pub fn blank() -> Int {
     blank_doc
 }
 
-pub fn break_parent(d: inout Docs) -> Int {
+pub fn break_parent() -> Int {
     break_parent_doc
 }
 
-pub fn soft_space(d: inout Docs) -> Int {
+pub fn soft_space() -> Int {
     soft_space_doc
 }
 
-pub fn broken_comma(d: inout Docs) -> Int {
+pub fn broken_comma() -> Int {
     broken_comma_doc
 }
 
-pub fn nil(d: inout Docs) -> Int {
+pub fn nil() -> Int {
     nil_doc
 }
 

@@ -245,7 +245,7 @@ pub fn token_or(f: inout Formatter, index: Int, missing: String) -> Int {
     } else if missing != "" {
         layout.text(&f.d, missing)
     } else {
-        layout.nil(&f.d)
+        layout.nil()
     }
 }
 
@@ -285,7 +285,7 @@ pub fn indent(f: inout Formatter, doc: Int) -> Int {
 
 /// `doc` on a line of its own when its group breaks, indented.
 pub fn hanging(f: inout Formatter, doc: Int) -> Int {
-    let line = layout.line(&f.d)
+    let line = layout.line()
     let inner = concat(&f, [line, doc])
     indent(&f, inner)
 }
@@ -364,7 +364,7 @@ fn comment_text(f: Formatter, index: Int) -> String {
 
 /// Comments mid-construct; the printed line decides on a space or a break.
 pub fn gap_doc(f: inout Formatter, target: Int) -> Int {
-    comments_before(&f, target) ?? layout.nil(&f.d)
+    comments_before(&f, target) ?? layout.nil()
 }
 
 fn comments_before(f: inout Formatter, target: Int) -> Int? {
@@ -375,22 +375,22 @@ fn comments_before(f: inout Formatter, target: Int) -> Int? {
     var parts = List<Int>()
     for comment in found.comments {
         let lead = if !comment.own_line {
-            layout.soft_space(&f.d)
+            layout.soft_space()
         } else if comment.blank_before {
-            layout.blank(&f.d)
+            layout.blank()
         } else {
-            layout.hard_line(&f.d)
+            layout.hard_line()
         }
         parts.push(lead)
         parts.push(layout.text(&f.d, comment.text))
-        parts.push(layout.hard_line(&f.d))
+        parts.push(layout.hard_line())
     }
     Some(concat(&f, parts))
 }
 
 pub fn leading_doc(f: inout Formatter, child: NodeId) -> Int {
     let first = first_token(f, child)
-    if first >= 0 { gap_doc(&f, first) } else { layout.nil(&f.d) }
+    if first >= 0 { gap_doc(&f, first) } else { layout.nil() }
 }
 
 /// Comments before a closing delimiter, or -1, which tells `( // note )` from `()`.
@@ -401,13 +401,7 @@ pub fn closing_comments(f: inout Formatter, target: Int) -> Int {
     }
     var parts = List<Int>()
     for comment in found.comments {
-        parts.push(
-            if comment.blank_before {
-                layout.blank(&f.d)
-            } else {
-                layout.hard_line(&f.d)
-            },
-        )
+        parts.push(if comment.blank_before { layout.blank() } else { layout.hard_line() })
         parts.push(layout.text(&f.d, comment.text))
     }
     concat(&f, parts)
@@ -420,7 +414,7 @@ pub fn closing_doc(f: inout Formatter, close: Int) -> Int {
             return doc
         }
     }
-    layout.nil(&f.d)
+    layout.nil()
 }
 
 /// The comments before `target` as pieces of their own, and how many line breaks follow the last.
@@ -429,7 +423,7 @@ pub fn leading_pieces(f: inout Formatter, target: Int, pieces: inout List<Piece>
     for comment in found.comments {
         let text = layout.text(&f.d, comment.text)
         // A comment runs to the end of its line, so what holds one cannot measure as flat.
-        let breaks = layout.break_parent(&f.d)
+        let breaks = layout.break_parent()
         pieces.push(
             Piece(doc: concat(&f, [text, breaks]), blank_before: comment.blank_before),
         )
@@ -443,7 +437,7 @@ pub fn trailing_comment(f: inout Formatter) -> Int {
     if comment < 0 {
         return -1
     }
-    let line_end = layout.hard_line(&f.d)
+    let line_end = layout.hard_line()
     concat(&f, [comment, line_end])
 }
 
@@ -468,9 +462,9 @@ pub fn trailing_comment_before_break(f: inout Formatter) -> Int {
             Comment | DocComment => {
                 let text = comment_text(f, index)
                 f.cursor = index + 1
-                let lead = layout.soft_space(&f.d)
+                let lead = layout.soft_space()
                 let body = layout.text(&f.d, text)
-                let breaks = layout.break_parent(&f.d)
+                let breaks = layout.break_parent()
                 return concat(&f, [lead, body, breaks])
             }
             _ => return -1
@@ -481,7 +475,7 @@ pub fn trailing_comment_before_break(f: inout Formatter) -> Int {
 
 pub fn trailing_comment_or_nil(f: inout Formatter) -> Int {
     let comment = trailing_comment_before_break(&f)
-    if comment >= 0 { comment } else { layout.nil(&f.d) }
+    if comment >= 0 { comment } else { layout.nil() }
 }
 
 pub fn collect_comments(f: inout Formatter, target: Int, comments: inout List<String>) {
@@ -555,9 +549,9 @@ pub fn join_pieces(f: inout Formatter, pieces: List<Piece>) -> Int {
         if index > 0 {
             parts.push(
                 if pieces[index].blank_before {
-                    layout.blank(&f.d)
+                    layout.blank()
                 } else {
-                    layout.hard_line(&f.d)
+                    layout.hard_line()
                 },
             )
         }
@@ -586,16 +580,16 @@ pub fn braced(
         return concat(&f, [open, closing])
     }
     let body = join_pieces(&f, pieces)
-    let first_break = block_break(&f, inline)
+    let first_break = block_break(inline)
     var inner = concat(&f, [first_break, body])
     inner = indent(&f, inner)
-    let last_break = block_break(&f, inline)
+    let last_break = block_break(inline)
     let doc = concat(&f, [open, inner, last_break, closing])
     if inline && grouped { group(&f, doc) } else { doc }
 }
 
-fn block_break(f: inout Formatter, inline: Bool) -> Int {
-    if inline { layout.line(&f.d) } else { layout.hard_line(&f.d) }
+fn block_break(inline: Bool) -> Int {
+    if inline { layout.line() } else { layout.hard_line() }
 }
 
 pub fn block(
@@ -726,7 +720,7 @@ pub fn list(
         let close = token_or(&f, marks.close, marks.close_text)
         let doc = if inside >= 0 {
             let inner = indent(&f, inside)
-            let line = layout.soft_line(&f.d)
+            let line = layout.soft_line()
             concat(&f, [open, inner, line, close])
         } else {
             concat(&f, [open, close])
@@ -739,7 +733,7 @@ pub fn list(
     for index in 0..elements.len() {
         let element = elements[index]
         if index > 0 && !ended_line {
-            parts.push(layout.line(&f.d))
+            parts.push(layout.line())
         }
         ended_line = false
         var piece = List<Int>()
@@ -755,7 +749,7 @@ pub fn list(
         if index < last || marks.keep_trailing_comma {
             piece.push(layout.text(&f.d, ","))
         } else {
-            piece.push(layout.broken_comma(&f.d))
+            piece.push(layout.broken_comma())
         }
         let trailing = if index == last {
             trailing_comment_before_break(&f)
@@ -770,10 +764,10 @@ pub fn list(
     }
     let body = concat(&f, parts)
     let inside = closing_doc(&f, marks.close)
-    let first_line = layout.soft_line(&f.d)
+    let first_line = layout.soft_line()
     var inner = concat(&f, [first_line, body, inside])
     inner = indent(&f, inner)
-    let last_line = layout.soft_line(&f.d)
+    let last_line = layout.soft_line()
     let close = token_or(&f, marks.close, marks.close_text)
     let doc = concat(&f, [open, inner, last_line, close])
     if grouped { group(&f, doc) } else { doc }

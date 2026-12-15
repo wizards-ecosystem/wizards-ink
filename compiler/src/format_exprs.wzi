@@ -70,7 +70,7 @@ fn source_text(f: Formatter, first: Int, last: Int) -> String {
 }
 
 fn paren(f: inout Formatter, node: NodeId) -> Int {
-    var open = layout.nil(&f.d)
+    var open = layout.nil()
     var close = -1
     var inner = List<Int>()
     for part in format.parts_of(f, node) {
@@ -90,12 +90,12 @@ fn paren(f: inout Formatter, node: NodeId) -> Int {
     }
     let inside = format.closing_doc(&f, close)
     let closing = format.token_or(&f, close, "")
-    var pieces = [layout.soft_line(&f.d)]
+    var pieces = [layout.soft_line()]
     pieces.extend(inner)
     pieces.push(inside)
     let joined = format.concat(&f, pieces)
     let body = format.indent(&f, joined)
-    let line = layout.soft_line(&f.d)
+    let line = layout.soft_line()
     let doc = format.concat(&f, [open, body, line, closing])
     format.group(&f, doc)
 }
@@ -135,7 +135,7 @@ fn binary(f: inout Formatter, node: NodeId) -> Int {
             return format.concat(&f, head)
         }
     }
-    var after = [layout.line(&f.d)]
+    var after = [layout.line()]
     after.extend(operator)
     format.push_space(&f, &after)
     after.push(value)
@@ -202,7 +202,7 @@ fn postfix(f: inout Formatter, node: NodeId) -> Int {
     var line_ended = false
     for each in made {
         if each.dot && !line_ended {
-            parts.push(layout.soft_line(&f.d))
+            parts.push(layout.soft_line())
         }
         parts.push(each.doc)
         line_ended = each.ended_line
@@ -479,7 +479,7 @@ fn or_pattern(f: inout Formatter, node: NodeId) -> Int {
             Tok(index) => {
                 format.push_space(&f, &rest)
                 format.push_token(&f, &rest, index)
-                rest.push(layout.line(&f.d))
+                rest.push(layout.line())
             }
             Sub(child) => {
                 let doc = pattern(&f, child)
@@ -491,7 +491,7 @@ fn or_pattern(f: inout Formatter, node: NodeId) -> Int {
             }
         }
     }
-    let first = if head >= 0 { head } else { layout.nil(&f.d) }
+    let first = if head >= 0 { head } else { layout.nil() }
     let joined = format.concat(&f, rest)
     let indented = format.indent(&f, joined)
     let doc = format.concat(&f, [first, indented])
