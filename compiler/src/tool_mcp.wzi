@@ -623,7 +623,9 @@ fn modern_reply(
     tool_rpc.result(id, tool_json.object(result))
 }
 
-fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String> uses fs.read {
+pub fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String>
+    uses fs.read
+{
     let folder = match fs.read_only(caps, skill) {
         Ok(folder) => folder
         Err(error) => return Err("cannot read the skill: {error}")
@@ -649,6 +651,34 @@ fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String> uses f
 
 fn mime_type(name: String) -> String {
     if name.to_lower().ends_with(".md") { "text/markdown" } else { "text/plain" }
+}
+
+pub fn skill_text(
+    caps: Caps,
+    skill: String,
+    name: String,
+    release: String,
+    level: String,
+) -> Result<String, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, skill) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read the skill: {error}")
+    }
+    let text = match fs.read_text(folder, name) {
+        Ok(text) => text
+        Err(error) => return Err("cannot read the skill: {error}")
+    }
+    let parts = text.split(skill_scope)
+    if name == "references/language.md" && parts.len() > 1 {
+        let rest = parts[1..parts.len()].join(skill_scope)
+        Ok(
+            "{parts[0]}This copy tracks Wizzy toolchain {release}, language level {level}.{rest}",
+        )
+    } else {
+        Ok(text)
+    }
 }
 
 fn resources(caps: Caps, skill: String) -> Result<json.Value, String> uses fs.read {
@@ -701,21 +731,10 @@ fn read_resource(
     if !names.contains(name) {
         return Err(missing)
     }
-    let folder = match fs.read_only(caps, skill) {
-        Ok(folder) => folder
-        Err(error) => return Err((-32603, "cannot read the skill: {error}"))
-    }
-    let text = match fs.read_text(folder, name) {
-        Ok(text) => text
-        Err(error) => return Err((-32603, "cannot read the skill: {error}"))
-    }
     let level = connection.input.toolchain.levels.get(0) ?? ""
-    let parts = text.split(skill_scope)
-    let published = if name == "references/language.md" && parts.len() > 1 {
-        let rest = parts[1..parts.len()].join(skill_scope)
-        "{parts[0]}This copy tracks Wizzy toolchain {connection.release}, language level {level}.{rest}"
-    } else {
-        text
+    let published = match skill_text(caps, skill, name, connection.release, level) {
+        Ok(text) => text
+        Err(why) => return Err((-32603, why))
     }
     Ok(
         tool_json.object(

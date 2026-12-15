@@ -1,0 +1,298 @@
+import std.fs
+import std.io
+import std.json
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+import tool_files
+import tool_json
+import tool_mcp
+import tool_paths
+import toolchain
+
+struct InstallFile {
+    path: String
+    source: String
+    original: Bytes?
+}
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let command = words.get(0) ?? ""
+    if command == "help" && words.len() > 1 {
+        match words[1] {
+            "show" => show(caps, named, ["--help"])
+            "install" => install(caps, named, ["--help"])
+            _ => fail("unknown skill command `{words[1]}`")
+        }
+        return
+    }
+    if command == "" || command == "--help" || command == "-h" || command == "help" {
+        io.write(help)
+        io.flush()
+        return
+    }
+    let arguments = words[1..words.len()]
+    match command {
+        "show" => show(caps, named, arguments)
+        "install" => install(caps, named, arguments)
+        _ => fail("unknown skill command `{command}`")
+    }
+}
+
+fn show(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
+    let parsed = tool_args.parse(show_spec, words) ?? return
+    let name = parsed.positionals.get(0) ?? "SKILL.md"
+    let tree = locate(caps, named)
+    let names = match tool_mcp.skill_names(caps, tree.skill) {
+        Ok(names) => names
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    if !names.contains(name) {
+        fail("no skill file `{name}`; choose {names.join(", ")}")
+    }
+    let level = tree.running.levels.get(0) ?? ""
+    let text = match tool_mcp.skill_text(
+        caps,
+        tree.skill,
+        name,
+        tree.running.named,
+        level,
+    ) {
+        Ok(text) => text
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    io.write(text)
+    io.flush()
+}
+
+fn install(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let parsed = tool_args.parse(install_spec, words) ?? return
+    let tree = locate(caps, named)
+    let names = match tool_mcp.skill_names(caps, tree.skill) {
+        Ok(names) => names
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    let targets = target_directories(caps, parsed.flags, parsed.values)
+    let level = tree.running.levels.get(0) ?? ""
+    var files = List<InstallFile>()
+    var differing = List<String>()
+    var current = List<String>()
+    for target in targets {
+        var unchanged = true
+        for name in names {
+            let source = match tool_mcp.skill_text(
+                caps,
+                tree.skill,
+                name,
+                tree.running.named,
+                level,
+            ) {
+                Ok(source) => source
+                Err(why) => {
+                    io.eprint("error: {why}\n")
+                    exit(1)
+                }
+            }
+            let path = tool_paths.join(target, name)
+            let prior = inspect(caps, path, source.encode_utf8())
+            match prior {
+                Some(Some(original)) => {
+                    unchanged = false
+                    differing.push(path)
+                    files.push(
+                        InstallFile(path: path, source: source, original: Some(original)),
+                    )
+                }
+                Some(None) => {
+                    unchanged = false
+                    files.push(InstallFile(path: path, source: source, original: None))
+                }
+                None => {}
+            }
+        }
+        if unchanged {
+            current.push(target)
+        }
+    }
+    if differing.len() > 0 && !parsed.flags.contains("--force") {
+        fail(
+            "nothing was written: {differing.join(", ")} differ from this toolchain's skill; rerun with `--force` to replace them",
+        )
+    }
+    if files.len() > 0 {
+        let request = tool_json.object(
+            [
+                tool_json.member("version", tool_json.number(1)),
+                tool_json.member("installs", json.Value.Array(files.map(install_value))),
+            ],
+        )
+        match tool_files.transact(caps, tree, request) {
+            Ok(()) => {}
+            Err(why) => fail(why)
+        }
+    }
+    for target in current {
+        io.write("{target} is up to date\n")
+    }
+    for file in files {
+        io.write("wrote {file.path}\n")
+    }
+    io.flush()
+}
+
+fn inspect(caps: Caps, path: String, source: Bytes) -> Option<Bytes?>
+    uses fs.read, io, proc
+{
+    let (parent, name) = tool_paths.split(path)
+    let folder = match fs.read_only(caps, parent) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) => return Some(None)
+        Err(error) => {
+            io.eprint("error: cannot inspect {path}: {error}\n")
+            exit(1)
+        }
+    }
+    let found = match fs.lstat(folder, name) {
+        Ok(found) => found
+        Err(fs.Error.NotFound(_)) => return Some(None)
+        Err(error) => {
+            io.eprint("error: cannot inspect {path}: {error}\n")
+            exit(1)
+        }
+    }
+    if found.kind != fs.Kind.File {
+        fail("{path} is not a regular file (a link is not followed); nothing was written")
+    }
+    let current = match fs.read_bytes(folder, name) {
+        Ok(current) => current
+        Err(error) => {
+            io.eprint("error: cannot read {path}: {error}\n")
+            exit(1)
+        }
+    }
+    if current == source { None } else { Some(Some(current)) }
+}
+
+fn target_directories(
+    caps: Caps,
+    flags: Set<String>,
+    values: Map<String, String>,
+) -> List<String>
+    uses fs.read, io, proc
+{
+    if let Some(path) = values["--to"] {
+        return [path.replace("\\", "/")]
+    }
+    let explicit = flags.contains("--claude") || flags.contains("--codex")
+    let claude = flags.contains("--claude") || !explicit && directory(caps, ".claude")
+    let codex =
+        flags.contains("--codex")
+            || !explicit && (directory(caps, ".agents") || directory(caps, ".codex"))
+    var targets = List<String>()
+    if claude {
+        targets.push(".claude/skills/wizzy-language")
+    }
+    if codex {
+        targets.push(".agents/skills/wizzy-language")
+    }
+    if targets.len() == 0 {
+        fail(
+            "this directory has no `.claude`, `.agents` or `.codex`; name the agent with `--claude` or `--codex`, or a directory with `--to DIR`",
+        )
+    }
+    targets
+}
+
+fn directory(caps: Caps, name: String) -> Bool uses fs.read {
+    let folder = match fs.read_only(caps, ".") {
+        Ok(folder) => folder
+        Err(_) => return false
+    }
+    match fs.lstat(folder, name) {
+        Ok(found) => found.kind == fs.Kind.Dir
+        Err(_) => false
+    }
+}
+
+fn install_value(file: InstallFile) -> json.Value {
+    let original = match file.original {
+        Some(bytes) => {
+            var encoded = List<json.Value>()
+            for byte in bytes {
+                encoded.push(tool_json.number(Int(byte)))
+            }
+            json.Value.Array(encoded)
+        }
+        None => json.Value.Null
+    }
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(file.path)),
+            tool_json.member("source", json.Value.Text(file.source)),
+            tool_json.member("original", original),
+        ],
+    )
+}
+
+fn locate(caps: Caps, named: String?) -> toolchain.Tree uses env, fs.read, io, proc {
+    match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+}
+
+fn fail(why: String) uses io, proc {
+    io.eprint("error: {why}\n")
+    exit(1)
+}
+
+let show_spec =
+    Spec(
+        command: "skill show",
+        help: show_help,
+        brief: None,
+        flags: [],
+        options: [],
+        required: [],
+        optional: Some(1),
+        usage: "[FILE]",
+        conflicts: [],
+    )
+
+let install_spec =
+    Spec(
+        command: "skill install",
+        help: install_help,
+        brief: None,
+        flags: ["--claude", "--codex", "--force"],
+        options: [Choice(name: "--to", shown: "--to <DIR>", values: [])],
+        required: [],
+        optional: Some(0),
+        usage: "[OPTIONS]",
+        conflicts: [("--to", "--claude"), ("--to", "--codex")],
+    )
+
+let help =
+    "The agent skill for writing Wizzy, as this toolchain carries it\n\nUsage: wzi skill <COMMAND>\n\nCommands:\n  install  Install the skill for a local coding agent\n  show     Print one skill file\n  help     Print this message or the help of the given subcommand(s)\n"
+
+let show_help =
+    "Print one skill file\n\nUsage: wzi skill show [FILE]\n\nArguments:\n  [FILE]  Skill file to print [default: SKILL.md]\n\nOptions:\n  -h, --help  Print help\n"
+
+let install_help =
+    "Install the skill for a local coding agent\n\nUsage: wzi skill install [OPTIONS]\n\nOptions:\n      --claude    Install for Claude Code in .claude/skills\n      --codex     Install for Codex in .agents/skills\n      --to <DIR>  Install into this directory\n      --force     Replace skill files edited since installation\n  -h, --help      Print help\n"
