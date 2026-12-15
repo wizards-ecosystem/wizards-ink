@@ -1152,6 +1152,17 @@ impl RuntimeDriver for ObservedDriver<'_> {
         self.inner.signal()
     }
     fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
+        if let crate::runtime::host::HostOp::Stdin { line, .. } = &op {
+            let operation = if *line {
+                HostOperation::ReadLine
+            } else {
+                HostOperation::ReadStdin
+            };
+            let interval = HostInterval::new(&mut self.collector, self.site, self.task, operation);
+            let id = self.inner.submit(op);
+            interval.finish(HostOutcome::Returned);
+            return id;
+        }
         if matches!(op, crate::runtime::host::HostOp::Sleep { .. }) {
             return host!(self, Sleep, self.inner.submit(op), |_| {
                 HostOutcome::Returned
@@ -1164,6 +1175,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn abandon(&mut self, op: crate::runtime::host::OpId) {
         self.inner.abandon(op);
+    }
+    fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        self.inner.restore_stdin(bytes);
     }
     fn process(
         &mut self,

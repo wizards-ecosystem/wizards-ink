@@ -132,6 +132,7 @@ impl SimulationDriver {
         let never = matches!(op, HostOp::Accept { .. }) && claim.is_none();
         let delay = match &op {
             HostOp::Sleep { ms } => *ms,
+            HostOp::Stdin { .. } => 0,
             HostOp::Read { pipe, .. } | HostOp::Write { pipe, .. } => self
                 .pipe_child(*pipe)
                 .map_or(0, |child| self.scripted.children[&child].delay_ms),
@@ -237,6 +238,24 @@ impl SimulationDriver {
         };
         match op {
             HostOp::Sleep { .. } => Ok(Reply::Done),
+            HostOp::Stdin { count, until, line } => {
+                let limit = if line {
+                    usize::MAX
+                } else {
+                    usize::try_from(count.min(limit)).unwrap_or(usize::MAX)
+                };
+                if limit == 0 {
+                    return Ok(Reply::Stdin(Some(Vec::new())));
+                }
+                let window = limit.min(self.stdin.len());
+                let marker = if line { Some(b'\n') } else { until };
+                let taken = marker
+                    .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
+                    .map_or(window, |at| at + 1);
+                Ok(Reply::Stdin(
+                    (taken > 0).then(|| self.stdin.drain(..taken).collect()),
+                ))
+            }
             HostOp::Read { pipe, max } => {
                 let Some(Pipe::Output { child, stream }) = self.scripted.pipes.get(&pipe) else {
                     return Err(invalid("not a readable pipe"));
@@ -299,6 +318,7 @@ impl SimulationDriver {
                         HostOp::Read { pipe, .. } | HostOp::Write { pipe, .. } => pipe != handle,
                         HostOp::Wait { child } => child != handle,
                         HostOp::Sleep { .. }
+                        | HostOp::Stdin { .. }
                         | HostOp::Connect { .. }
                         | HostOp::Listen { .. }
                         | HostOp::Accept { .. }

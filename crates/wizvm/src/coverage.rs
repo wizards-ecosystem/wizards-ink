@@ -878,6 +878,9 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
     fn abandon(&mut self, op: wizexec::runtime::host::OpId) {
         self.inner.abandon(op);
     }
+    fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        self.inner.restore_stdin(bytes);
+    }
     fn process(
         &mut self,
         request: wizexec::runtime::host::ProcRequest,

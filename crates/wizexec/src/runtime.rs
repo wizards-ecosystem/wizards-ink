@@ -230,7 +230,9 @@ impl ScriptedFault {
     /// The fault the matrix injects at `target`: a short read, a late exit, or an error.
     pub fn for_occurrence(target: &HostOccurrence) -> Result<Self, String> {
         let shape = match &target.request {
-            HostRequest::Op(HostOp::Read { .. } | HostOp::Recv { .. }) => Shape::Short(1),
+            HostRequest::Op(
+                HostOp::Stdin { line: false, .. } | HostOp::Read { .. } | HostOp::Recv { .. },
+            ) => Shape::Short(1),
             HostRequest::Op(HostOp::Wait { .. }) => Shape::Delay(DELAYED_EXIT_MS),
             _ => Shape::Error,
         };
@@ -366,6 +368,8 @@ pub trait RuntimeDriver {
     fn complete(&mut self, block: bool) -> Vec<Completion>;
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
+    /// Return input from a completion abandoned after the host read it.
+    fn restore_stdin(&mut self, bytes: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
     fn network(&mut self, request: NetRequest) -> NetOutcome;
     fn entropy(&mut self) -> u64;
@@ -715,6 +719,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn abandon(&mut self, op: OpId) {
         self.host.abandon(op);
         trace!(self, format!("host.abandon:#{}", op.0));
+    }
+
+    fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        self.host.restore_stdin(bytes);
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
@@ -1522,6 +1530,12 @@ impl RuntimeDriver for SimulationDriver {
     fn abandon(&mut self, op: OpId) {
         self.sim_abandon(op);
         self.event(format!("host.abandon:#{}", op.0));
+    }
+
+    fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        for byte in bytes.into_iter().rev() {
+            self.stdin.push_front(byte);
+        }
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {

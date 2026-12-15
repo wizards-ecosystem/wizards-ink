@@ -60,21 +60,59 @@ impl HostSignal {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(tag = "op", rename_all = "camelCase"))]
 pub enum HostOp {
-    Sleep { ms: u64 },
-    Read { pipe: Handle, max: u64 },
-    Write { pipe: Handle, bytes: Vec<u8> },
-    Wait { child: Handle },
-    Connect { host: String, port: u16 },
-    Listen { host: String, port: u16 },
-    Accept { listener: Handle },
-    Recv { socket: Handle, max: u64 },
-    Send { socket: Handle, bytes: Vec<u8> },
+    Sleep {
+        ms: u64,
+    },
+    Stdin {
+        count: u64,
+        until: Option<u8>,
+        line: bool,
+    },
+    Read {
+        pipe: Handle,
+        max: u64,
+    },
+    Write {
+        pipe: Handle,
+        bytes: Vec<u8>,
+    },
+    Wait {
+        child: Handle,
+    },
+    Connect {
+        host: String,
+        port: u16,
+    },
+    Listen {
+        host: String,
+        port: u16,
+    },
+    Accept {
+        listener: Handle,
+    },
+    Recv {
+        socket: Handle,
+        max: u64,
+    },
+    Send {
+        socket: Handle,
+        bytes: Vec<u8>,
+    },
 }
 
 impl HostOp {
     pub fn operation(&self) -> String {
         match self {
             Self::Sleep { ms } => format!("time.sleep_ms:{ms}"),
+            Self::Stdin { count, until, line } => {
+                if *line {
+                    "stdin.read_line".to_string()
+                } else if let Some(byte) = until {
+                    format!("stdin.read_until:{byte:#04x}:{count}")
+                } else {
+                    format!("stdin.read_bytes:{count}")
+                }
+            }
             Self::Read { pipe, max } => format!("process.read:#{pipe}:{max}"),
             Self::Write { pipe, bytes } => format!("process.write:#{pipe}:{} bytes", bytes.len()),
             Self::Wait { child } => format!("process.wait:#{child}"),
@@ -96,6 +134,7 @@ pub enum ExitStatus {
 #[derive(Debug)]
 pub enum Reply {
     Done,
+    Stdin(Option<Vec<u8>>),
     Bytes(Vec<u8>),
     Count(u64),
     Exit(ExitStatus),
@@ -112,14 +151,20 @@ pub struct Completion {
 impl Completion {
     /// Gives back a handle whose completion never reached a guest value.
     pub fn discard(self, driver: &mut dyn RuntimeDriver) {
-        if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) = self.result {
-            let _ = driver.network(NetRequest::Close { handle });
+        match self.result {
+            Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
+                let _ = driver.network(NetRequest::Close { handle });
+            }
+            Ok(Reply::Stdin(Some(bytes))) => driver.restore_stdin(bytes),
+            _ => {}
         }
     }
 
     pub fn render(&self) -> String {
         let outcome = match &self.result {
             Ok(Reply::Done) => "Ok".to_string(),
+            Ok(Reply::Stdin(Some(bytes))) => format!("Ok({} stdin bytes)", bytes.len()),
+            Ok(Reply::Stdin(None)) => "Ok(stdin EOF)".to_string(),
             Ok(Reply::Bytes(bytes)) => format!("Ok({} bytes)", bytes.len()),
             Ok(Reply::Count(count)) => format!("Ok({count})"),
             Ok(Reply::Exit(ExitStatus::Exited(code))) => format!("Ok(Exited({code}))"),
@@ -268,19 +313,27 @@ impl HostIo {
         id
     }
 
-    /// A finished connect or listen nobody will take still holds its handle, so abandoning it closes that.
+    /// Abandoning a completed operation closes its new handle or restores its input.
     pub fn abandon(&mut self, op: OpId) {
         self.timers.retain(|(_, timer)| *timer != op);
         for completion in std::mem::take(&mut self.ready) {
             if completion.op != op {
                 self.ready.push_back(completion);
-            } else if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) =
-                completion.result
-            {
-                let _ = self.os.network(&NetRequest::Close { handle });
+            } else {
+                match completion.result {
+                    Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
+                        let _ = self.os.network(&NetRequest::Close { handle });
+                    }
+                    Ok(Reply::Stdin(Some(bytes))) => self.os.restore_stdin(bytes),
+                    _ => {}
+                }
             }
         }
         self.os.abandon(op);
+    }
+
+    pub fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        self.os.restore_stdin(bytes);
     }
 
     pub fn complete(&mut self, block: bool) -> Vec<Completion> {

@@ -41,6 +41,8 @@ impl Os {
 
     pub(super) fn abandon(&mut self, _: OpId) {}
 
+    pub(super) fn restore_stdin(&mut self, _: Vec<u8>) {}
+
     pub(super) fn pending(&self) -> usize {
         0
     }

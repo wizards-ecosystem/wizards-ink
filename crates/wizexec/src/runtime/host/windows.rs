@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{OsStr, c_void};
 use std::io;
 use std::mem::{size_of, zeroed};
@@ -70,6 +70,7 @@ pub(super) struct Os {
     children: BTreeMap<Handle, Process>,
     inflight: HashMap<usize, Box<Inflight>>,
     waits: Vec<(OpId, Handle)>,
+    stdin_backlog: VecDeque<u8>,
     net: Net,
 }
 
@@ -437,6 +438,37 @@ impl Os {
 
     pub(super) fn start(&mut self, op: OpId, request: &HostOp) -> io::Result<Option<Reply>> {
         match request {
+            HostOp::Stdin { count, until, line } => {
+                use std::io::{BufRead as _, Read as _};
+                let limit = if *line {
+                    usize::MAX
+                } else {
+                    usize::try_from(*count).unwrap_or(usize::MAX)
+                };
+                if limit == 0 {
+                    return Ok(Some(Reply::Stdin(Some(Vec::new()))));
+                }
+                let mut bytes = Vec::new();
+                let marker = if *line { Some(b'\n') } else { *until };
+                while bytes.len() < limit {
+                    if let Some(byte) = self.stdin_backlog.pop_front() {
+                        bytes.push(byte);
+                        if marker == Some(byte) {
+                            break;
+                        }
+                        continue;
+                    }
+                    let mut input = std::io::stdin().lock().take((limit - bytes.len()) as u64);
+                    let read = match marker {
+                        Some(byte) => input.read_until(byte, &mut bytes)?,
+                        None => input.read_to_end(&mut bytes)?,
+                    };
+                    if read == 0 || marker.is_none() || bytes.last() == marker.as_ref() {
+                        break;
+                    }
+                }
+                Ok(Some(Reply::Stdin((!bytes.is_empty()).then_some(bytes))))
+            }
             HostOp::Read { pipe, max } => {
                 let buffer = vec![0; (*max).min(READ_CHUNK) as usize];
                 self.transfer(op, *pipe, false, buffer)
@@ -460,6 +492,12 @@ impl Os {
                 self.net.start(port, op, request)
             }
             HostOp::Sleep { .. } => unreachable!("timers belong to the engine"),
+        }
+    }
+
+    pub(super) fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        for byte in bytes.into_iter().rev() {
+            self.stdin_backlog.push_front(byte);
         }
     }
 
