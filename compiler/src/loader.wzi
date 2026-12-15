@@ -1696,7 +1696,7 @@ fn tree_digest(files: List<TreeFile>) -> String {
     hex(crypto.sha256(listing))
 }
 
-fn hex(bytes: Bytes) -> String {
+pub fn hex(bytes: Bytes) -> String {
     var digits = List<String>()
     for byte in bytes {
         digits.push("{Int(byte):02x}")

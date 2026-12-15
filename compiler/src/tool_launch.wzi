@@ -1,0 +1,257 @@
+import std.crypto
+import std.env
+import std.fs
+import std.io
+import std.json
+import std.process
+import std.random
+import diagnostics
+import loader
+import lower_world.Unlowered
+import manifest
+import program_image
+import query_authority
+import query_inputs
+import query_inputs.Snapshot
+import tool_cli
+import tool_json
+import tool_launch_args
+import tool_launch_args.Options
+import tool_paths
+import tool_sarif
+import toolchain
+
+pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
+    uses env, fs, io, proc, process, random
+{
+    let options = tool_launch_args.parse(command, words) ?? return
+    if options.emit == "image" {
+        tool_cli.fail(
+            false,
+            "unsupported-output",
+            "portable bytecode is not available in this frontend",
+        )
+        exit(1)
+    }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(options.machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    let input = query_inputs.Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let target = query_inputs.target_of(caps, options.file)
+    let checked = match query_inputs.open_checked(
+        caps,
+        input,
+        target,
+        Map<String, String>(),
+        true,
+    ) {
+        Ok(checked) => checked
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            tool_cli.fail(options.machine, code, message)
+            exit(1)
+        }
+    }
+    if !accept(checked, options.machine) {
+        exit(1)
+    }
+    let entry = options.file ?? "."
+    if command != "test" && checked.analysis.program.world.main.is_none() {
+        let reason = if command == "run" {
+            "`wzi test` runs a file's test blocks"
+        } else {
+            "an executable starts at `main`"
+        }
+        tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
+        exit(1)
+    }
+    match execute(caps, tree, checked, command, options) {
+        Ok(0) => {}
+        Ok(code) => exit(code)
+        Err(why) => {
+            tool_cli.fail(options.machine, "execution-preparation", why)
+            exit(1)
+        }
+    }
+}
+
+fn accept(checked: Snapshot, machine: Bool) -> Bool uses io {
+    let rows = match tool_sarif.checked_rows(checked) {
+        Ok(rows) => rows
+        Err(why) => {
+            tool_cli.fail(machine, "not-yet", why)
+            return false
+        }
+    }
+    let clean = rows.all(fn(row) { row.issue.warning })
+    if !machine {
+        for row in rows {
+            io.eprint("{diagnostics.render(row.source, row.issue)}\n\n")
+        }
+    } else if !clean {
+        let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
+        let report = tool_json.object(
+            [tool_json.member("diagnostics", json.Value.Array(found))],
+        )
+        io.write("{tool_json.pretty(report)}\n")
+        io.flush()
+    }
+    clean
+}
+
+fn compile(
+    caps: Caps,
+    standard: String,
+    checked: Snapshot,
+    every: Bool,
+) -> Result<Bytes, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, standard) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot open standard sources: {manifest.reason(error)}")
+    }
+    let table = match program_image.table_of(folder) {
+        Ok(result) => try result
+        Err(error) =>
+            return Err("cannot read instructions.toml: {manifest.reason(error)}")
+    }
+    match program_image.encode(
+        checked.analysis,
+        checked.modules,
+        checked.declarations,
+        checked.solved,
+        table,
+        checked.package.map(fn(package) { package.root }),
+        every,
+    ) {
+        Ok(bytes) => Ok(bytes)
+        Err(Broken(why)) => Err("defect {why}")
+        Err(NotYet(what)) => Err("not-yet {what}")
+    }
+}
+
+fn execute(
+    caps: Caps,
+    tree: toolchain.Tree,
+    checked: Snapshot,
+    command: String,
+    options: Options,
+) -> Result<Int, String>
+    uses env, fs, process, random
+{
+    let every =
+        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
+    let image = try compile(caps, tree.standard, checked, every)
+    let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
+    let host = tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
+    var flags = options.host
+    if let Some(package) = checked.package {
+        flags.push("--project={package.root}")
+    }
+    var bytes = if options.audit.is_some() {
+        let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
+        let report = json.write(tool_json.object(facts)).encode_utf8()
+        flags.push("--manifest-bytes={report.len()}")
+        report
+    } else {
+        Bytes()
+    }
+    bytes.extend(image)
+    if command == "run" {
+        let entry = options.file ?? "."
+        flags.push("--entry={entry}")
+        flags.push("--")
+        flags.extend(options.args)
+    }
+    let directory = env.var("TMPDIR") ?? (env.var("TEMP") ?? "/tmp")
+    let dir = match fs.read_write(caps, directory) {
+        Ok(dir) => dir
+        Err(error) => return Err("cannot open {directory}: {manifest.reason(error)}")
+    }
+    let name = ".wzi-{random.int(0, 2147483647)}-{random.int(0, 2147483647)}.wzm"
+    let file = match fs.create_private(dir, name) {
+        Ok(file) => file
+        Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
+    }
+    let identity = match fs.stat(file) {
+        Ok(seen) => seen.identity
+        Err(error) =>
+            return Err("cannot identify staged program: {manifest.reason(error)}")
+    }
+    let result = match write(file, bytes) {
+        Err(why) => Err(why)
+        Ok(()) => {
+            let path = tool_paths.join(directory, name)
+            let digest = loader.hex(crypto.sha256(bytes))
+            var argv = [host, command, path, "--sha256={digest}"]
+            argv.extend(flags)
+            invoke(caps, host, argv)
+        }
+    }
+    match fs.lstat(dir, name) {
+        Ok(seen) if seen.identity == identity => match fs.remove_file(dir, name) {
+            Ok(()) => result
+            Err(error) => Err("cannot remove staged program: {manifest.reason(error)}")
+        }
+        _ => Err("the staged program changed during execution")
+    }
+}
+
+fn write(file: fs.File, bytes: Bytes) -> Result<(), String> uses fs.write {
+    var file = file
+    var at = 0
+    while at < bytes.len() {
+        let end = min(at + 65536, bytes.len())
+        let count = match fs.write(&file, bytes[at..end]) {
+            Ok(count) => count
+            Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
+        }
+        if count <= 0 || count > end - at {
+            return Err("the staged program was not fully written")
+        }
+        at += count
+    }
+    file.close()
+    Ok(())
+}
+
+fn invoke(caps: Caps, host: String, argv: List<String>) -> Result<Int, String>
+    uses env, process
+{
+    let vars = env.vars(caps)
+    var inherited = List<(String, String)>()
+    for name in env.names(vars) {
+        if let Some(value) = env.get(vars, name) {
+            inherited.push((name, value))
+        }
+    }
+    let command = process.Command(
+        exe: host,
+        argv,
+        cwd: ".",
+        env: inherited,
+        stdin: process.Stdio.Inherit,
+        stdout: process.Stdio.Inherit,
+        stderr: process.Stdio.Inherit,
+    )
+    let child = match process.spawn(process.runner(caps), command) {
+        Ok(child) => child
+        Err(error) => return Err("cannot start `{host}`: {error}")
+    }
+    match process.wait(child) {
+        Ok(process.Status.Exited(code)) => Ok(code)
+        Ok(process.Status.Signaled(signal)) =>
+            Err("the program host was terminated by signal {signal}")
+        Err(error) => Err("cannot wait for the program host: {error}")
+    }
+}

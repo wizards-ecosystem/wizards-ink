@@ -102,13 +102,11 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         "--output",
     ] {
         if let Some(value) = parsed.values[name] {
-            host.push(name)
-            host.push(value)
+            host.push("{name}={value}")
         }
     }
     for grant in parsed.repeated["--allow"] ?? [] {
-        host.push("--allow")
-        host.push(grant)
+        host.push("--allow={grant}")
     }
     for name in ["--deny-all", "--nocapture", "--json", "--coverage", "--fault-matrix"] {
         if parsed.flags.contains(name) {

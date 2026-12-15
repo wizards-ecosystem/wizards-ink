@@ -27,6 +27,7 @@ pub fn encode(
     solved: traits.Solved,
     table: wirm.Instructions,
     root: String?,
+    every: Bool,
 ) -> Result<Bytes, Unlowered> {
     let program = analysis.program
     var bodies = List<typed.Body>()
@@ -34,7 +35,7 @@ pub fn encode(
         bodies.extend(checked.bodies)
     }
     var made = wirm.new(table)
-    try lower_world.lower_world(&made, program.world, modules, root)
+    try lower_world.lower_world(&made, program.world, modules, root, every)
     var lowered = try lower.lower(
         made,
         program.world,

@@ -46,6 +46,7 @@ pub fn lower_world(
     found: World,
     modules: List<Module>,
     root: String?,
+    every: Bool,
 ) -> Result<(), Unlowered> {
     var names = List<String>()
     for at in 0..found.hosts {
@@ -58,6 +59,11 @@ pub fn lower_world(
             wirm.Location(path: shown(module, root), source: module.outlined.text)
         },
     )
+    if every {
+        for index in 0..found.fns.len() {
+            let _ = erased(&program, found, index)
+        }
+    }
     if let Some(entry) = found.main {
         let item = found.fns[entry.function].item
         let function = wirm.function(&program, entry.function, Some([]), item)

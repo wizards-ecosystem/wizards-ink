@@ -788,6 +788,7 @@ fn image_of(
         d.declared.solved,
         table,
         root,
+        false,
     ) {
         Ok(bytes) => Encoded(bytes)
         Err(Broken(why)) => Refused("defect {why}")
@@ -835,7 +836,7 @@ fn sample(
     }
     checked.main = Some(world.MainEntry(function: main, abi: world.MainAbi.Ambient))
     var lowered = wirm.new(table)
-    match lower_world.lower_world(&lowered, checked, modules, None) {
+    match lower_world.lower_world(&lowered, checked, modules, None, false) {
         Ok(()) => {}
         Err(Unlowered.Broken(why)) => return Ok(Err("defect {why}"))
         Err(Unlowered.NotYet(what)) => return Ok(Err("not-yet {what}"))
