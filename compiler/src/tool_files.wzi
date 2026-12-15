@@ -56,7 +56,21 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
                 )
         }
         match claimed(dir, name, edits[index]) {
-            Ok(seen) => places.push(Place(dir, name, seen))
+            Ok(seen) => {
+                if places.any(fn(place) { place.seen.identity == seen.identity }) {
+                    return Err(
+                        unclaimed(
+                            path,
+                            Unclaimed.Refused(
+                                "duplicate-source",
+                                "is named by more than one edit",
+                            ),
+                            [],
+                        ),
+                    )
+                }
+                places.push(Place(dir, name, seen))
+            }
             Err(why) => return Err(unclaimed(path, why, []))
         }
     }
@@ -65,6 +79,13 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
     for index in 0..edits.len() {
         let place = places[index]
         let edit = edits[index]
+        match claimed(place.dir, place.name, edit) {
+            Ok(now) if now == place.seen => {}
+            Ok(_) =>
+                return Err(unclaimed(edit.path, stale(), restore(places, edits, done)))
+            Err(why) =>
+                return Err(unclaimed(edit.path, why, restore(places, edits, done)))
+        }
         let bytes = edit.source.encode_utf8()
         let why = match fs.replace(place.dir, place.name, bytes, Some(place.seen)) {
             Ok(()) => {
@@ -76,11 +97,7 @@ pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
                 unsynced.push(why)
                 continue
             }
-            Err(fs.Error.Changed(_)) =>
-                Unclaimed.Refused(
-                    "stale-source",
-                    "changed while edits were being prepared",
-                )
+            Err(fs.Error.Changed(_)) => stale()
             Err(error) => Unclaimed.Failed(manifest.reason(error))
         }
         return Err(unclaimed(edit.path, why, restore(places, edits, done)))
@@ -114,32 +131,52 @@ fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<fs.Metadata, Unclaim
     if found.read_only {
         return Err(Unclaimed.Refused("source-read-only", "is read-only"))
     }
-    match fs.read_bytes(dir, name) {
-        Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(found)
-        Ok(_) =>
-            Err(
-                Unclaimed.Refused(
-                    "stale-source",
-                    "changed while edits were being prepared",
-                ),
-            )
-        Err(error) => Err(Unclaimed.Failed(manifest.reason(error)))
+    match contents(dir, name, found, edit.original.encode_utf8()) {
+        Ok(true) => Ok(found)
+        Ok(false) => Err(stale())
+        Err(reason) => Err(Unclaimed.Failed(reason))
+    }
+}
+
+fn stale() -> Unclaimed {
+    Unclaimed.Refused("stale-source", "changed while edits were being prepared")
+}
+
+fn contents(
+    dir: fs.Dir,
+    name: String,
+    seen: fs.Metadata,
+    bytes: Bytes,
+) -> Result<Bool, String>
+    uses fs.read
+{
+    var file = try reasoned(fs.open_entry(dir, name))
+    if try reasoned(fs.stat(file)) != seen {
+        return Ok(false)
+    }
+    var at = 0
+    loop {
+        let chunk = try reasoned(fs.read(&file, bytes.len() - at + 1))
+        if chunk.len() == 0 {
+            return Ok(at == bytes.len() && try reasoned(fs.lstat(dir, name)) == seen)
+        }
+        let end = at + chunk.len()
+        if end > bytes.len() || chunk != bytes[at..end] {
+            return Ok(false)
+        }
+        at = end
     }
 }
 
 fn unclaimed(path: String, why: Unclaimed, rollback: List<String>) -> LoadError {
     let restored = if rollback.len() == 0 {
-        "original files were restored"
+        "no edits were committed"
     } else {
         "rollback also failed: {rollback.join("; ")}"
     }
     match why {
         Unclaimed.Refused(code, reason) =>
-            LoadError(
-                code,
-                path,
-                message: "{path} {reason}; {restored}; no edits were committed",
-            )
+            LoadError(code, path, message: "{path} {reason}; {restored}")
         Unclaimed.Failed(reason) => commit_failure(path, "{reason}; {restored}")
     }
 }
@@ -161,25 +198,27 @@ fn restore(places: List<Place>, edits: List<Edit>, done: List<Int>) -> List<Stri
     for index in done.reversed() {
         let place = places[index]
         let edit = edits[index]
-        let original = edit.original.encode_utf8()
-        let restored = match fs.read_bytes(place.dir, place.name) {
-            Ok(bytes) if bytes == original => Ok(())
-            Ok(bytes) if bytes == edit.source.encode_utf8() =>
-                put_back(place, original)
-            Ok(_) => Err("installed file {edit.path} does not hold the bytes written")
-            Err(error) => Err(manifest.reason(error))
-        }
-        if let Err(reason) = restored {
+        if let Err(reason) = put_back(place, edit) {
             failures.push("restore {edit.path}: {reason}")
         }
     }
     failures
 }
 
-fn put_back(place: Place, original: Bytes) -> Result<(), String> uses fs {
+fn put_back(place: Place, edit: Edit) -> Result<(), String> uses fs {
     let now = try reasoned(fs.lstat(place.dir, place.name))
+    let original = edit.original.encode_utf8()
+    if now.kind != fs.Kind.File {
+        return Err("it is no longer a regular file")
+    }
+    if try contents(place.dir, place.name, now, original) {
+        return Ok(())
+    }
+    if !try contents(place.dir, place.name, now, edit.source.encode_utf8()) {
+        return Err("it changed after this commit wrote it")
+    }
     match fs.replace(place.dir, place.name, original, Some(now)) {
-        Ok(()) | Err(fs.Error.Unsynced(_)) => Ok(())
+        Ok(()) => Ok(())
         Err(fs.Error.Changed(_)) => Err("it changed after this commit wrote it")
         Err(error) => Err(manifest.reason(error))
     }
@@ -206,7 +245,7 @@ pub fn scaffold(
         Err(error) => return Err(scaffold_failure(root, manifest.reason(error), []))
     }
     var claims = List<Claim>()
-    if let Err(reason) = claim(here, &claims, root, None) {
+    if let Err(reason) = claim_dir(here, &claims, root) {
         return Err(scaffold_failure(root, reason, ["{root} unverified"]))
     }
     if let Err(reason) = populate(here, &claims, &unsynced, root, files) {
@@ -231,6 +270,7 @@ fn populate(
         let parts = path.split("/")
         var at = root
         for part in parts[0..parts.len() - 1] {
+            try verify_directories(here, claims)
             at = "{at}/{part}"
             if !claims.any(fn(made) { made.path == at }) {
                 match fs.mkdir(here, at) {
@@ -238,11 +278,12 @@ fn populate(
                     Err(fs.Error.Unsynced(why)) => unsynced.push(why)
                     Err(error) => return Err(manifest.reason(error))
                 }
-                try claim(here, &claims, at, None)
+                try claim_dir(here, &claims, at)
             }
         }
         let target = "{at}/{parts.last() ?? ""}"
         let bytes = text.encode_utf8()
+        try verify_directories(here, claims)
         try create(here, &claims, target, bytes)
     }
     for made in claims {
@@ -264,7 +305,11 @@ fn create(
         Ok(file) => file
         Err(error) => return Err(manifest.reason(error))
     }
-    let found = try reasoned(fs.stat(file))
+    let found = match fs.stat(file) {
+        Ok(found) => found
+        Err(error) =>
+            return Err("created {path} but could not verify it: {manifest.reason(error)}")
+    }
     let claim_index = claims.len()
     claims.push(Claim(path, identity: found.identity, contents: Some(Bytes())))
     var at = 0
@@ -281,16 +326,25 @@ fn create(
     Ok(())
 }
 
-fn claim(
-    here: fs.Dir,
-    claims: inout List<Claim>,
-    path: String,
-    contents: Bytes?,
-) -> Result<(), String>
+fn claim_dir(here: fs.Dir, claims: inout List<Claim>, path: String) -> Result<(), String>
     uses fs.read
 {
     let found = try reasoned(fs.lstat(here, path))
-    claims.push(Claim(path, identity: found.identity, contents))
+    if found.kind != fs.Kind.Dir {
+        return Err("{path} is no longer a directory")
+    }
+    claims.push(Claim(path, identity: found.identity, contents: None))
+    Ok(())
+}
+
+fn verify_directories(here: fs.Dir, claims: List<Claim>) -> Result<(), String>
+    uses fs.read
+{
+    for made in claims {
+        if made.contents.is_none() {
+            try held(here, made)
+        }
+    }
     Ok(())
 }
 
@@ -304,7 +358,7 @@ fn held(here: fs.Dir, made: Claim) -> Result<(), String> uses fs.read {
         return Err("{made.path} changed identity while it was being scaffolded")
     }
     if let Some(bytes) = made.contents {
-        if try reasoned(fs.read_bytes(here, made.path)) != bytes {
+        if !try contents(here, made.path, found, bytes) {
             return Err("{made.path} changed contents while it was being scaffolded")
         }
     }
@@ -332,14 +386,14 @@ fn abandon(here: fs.Dir, claims: List<Claim>) -> List<String> uses fs {
             continue
         }
         if let Some(bytes) = made.contents {
-            match fs.read_bytes(here, made.path) {
-                Ok(current) if current == bytes => {}
-                Ok(_) => {
+            match contents(here, made.path, found, bytes) {
+                Ok(true) => {}
+                Ok(false) => {
                     kept.push("{made.path} changed contents")
                     continue
                 }
-                Err(error) => {
-                    kept.push("{made.path}: {manifest.reason(error)}")
+                Err(reason) => {
+                    kept.push("{made.path}: {reason}")
                     continue
                 }
             }

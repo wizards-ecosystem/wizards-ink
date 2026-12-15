@@ -259,79 +259,95 @@ impl HostFiles {
     }
 }
 
-/// The bytes are written and synced under a fresh sibling name, which takes the target's name
-/// in one rename once the name is seen to still hold what `expected` describes. An existing
-/// file's permissions carry over, and the sibling is private to its owner until they do.
 fn replace(
     dir: &Dir,
     path: &Path,
     bytes: &[u8],
     expected: Option<&Metadata>,
 ) -> Result<(), FsFailure> {
-    static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if path.file_name().is_none() {
-        return Err(FsFailure::Io(io::Error::new(
+    let leaf = path.file_name().map(Path::new).ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} names no file", path.display()),
-        )));
-    }
-    let found = observe(dir, path)?;
-    let permissions = match &found {
-        Some(found) if found.kind == Kind::File && found.read_only => {
-            return Err(FsFailure::Io(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is read-only", path.display()),
-            )));
-        }
-        Some(found) if found.kind == Kind::File => Some(dir.symlink_metadata(path)?.permissions()),
-        Some(_) => {
+        )
+    })?;
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent)?,
+        _ => dir.try_clone()?,
+    };
+    let found = match parent.symlink_metadata(leaf) {
+        Ok(found) if !found.is_file() => {
             return Err(FsFailure::Io(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("{} is not a regular file", path.display()),
             )));
         }
-        None => None,
+        Ok(found) if found.permissions().readonly() => {
+            return Err(FsFailure::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is read-only", path.display()),
+            )));
+        }
+        Ok(found) => {
+            let id = identity(&parent, leaf, &found, false)?;
+            Some((measure(&found, id), found.permissions()))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
     };
-    if found.as_ref() != expected {
+    if found.as_ref().map(|(metadata, _)| metadata) != expected {
         return Err(changed(path));
     }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if permissions.is_some() {
-        cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    let (staged, mut file) = loop {
-        let count = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let staged = path.with_file_name(format!(".wzi-{}-{count}", std::process::id()));
-        match dir.open_with(&staged, &options) {
-            Ok(file) => break (staged, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
+    let mut nonce = [0; 16];
+    crate::runtime::fill_secret(&mut nonce)?;
+    let stage = format!(".wzi-{:032x}", u128::from_le_bytes(nonce));
+    let staged = Path::new(&stage);
+    let file = create_private(&parent, &HostPath::from(stage.as_str()))?;
+    let id = file_identity(&file, &cap_std::fs::Metadata::from_file(&file)?)?;
+    let mut file = cap_std::fs::File::from_std(file);
+    let owned = || -> Result<bool, FsFailure> {
+        Ok(observe(&parent, staged)?
+            .is_some_and(|entry| entry.kind == Kind::File && entry.identity == id))
     };
-    let written = file
-        .write_all(bytes)
-        .and_then(|()| match permissions {
-            Some(permissions) => file.set_permissions(permissions),
-            None => Ok(()),
-        })
-        .and_then(|()| file.sync_all());
-    drop(file);
-    let installed = written.map_err(FsFailure::from).and_then(|()| {
-        if observe(dir, path)?.as_ref() == expected {
-            Ok(dir.rename(&staged, dir, path)?)
-        } else {
-            Err(changed(path))
+    let install = || -> Result<(), FsFailure> {
+        file.write_all(bytes)?;
+        if let Some((_, permissions)) = found {
+            file.set_permissions(permissions)?;
         }
-    });
-    if let Err(failure) = installed {
-        return Err(match dir.remove_file(&staged) {
-            Ok(()) => failure,
-            Err(cleanup) => noted(failure, &format!("{} remains: {cleanup}", staged.display())),
+        file.sync_all()?;
+        if !owned()? || observe(&parent, leaf)?.as_ref() != expected {
+            return Err(changed(path));
+        }
+        if expected.is_some() {
+            parent.rename(staged, &parent, leaf)?;
+        } else if let Err(error) = parent.hard_link(staged, &parent, leaf) {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Err(changed(path));
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    };
+    let installed = install();
+    if installed.is_err() || expected.is_none() {
+        let cleanup = owned().and_then(|ours| {
+            if ours {
+                parent.remove_file(staged)?;
+            }
+            Ok(())
         });
+        if let Err(error) = cleanup {
+            let note = format!("could not clean up {stage}: {error:?}");
+            return Err(match installed {
+                Ok(()) => {
+                    FsFailure::Unsynced(format!("{} was written, but {note}", path.display()))
+                }
+                Err(failure) => noted(failure, &note),
+            });
+        }
     }
-    sync_parent(dir, path).map_err(|error| unsynced(path, &error))
+    installed?;
+    sync_parent(&parent, leaf).map_err(|error| unsynced(path, &error))
 }
 
 /// What the name holds now, its last component never followed; `None` when it holds nothing.
