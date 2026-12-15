@@ -173,7 +173,7 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
 
 pub(super) unsafe fn access<R>(
     context: *mut Context,
-    operation: impl FnOnce(&mut Objects<'_>, &mut Services, &mut dyn RuntimeDriver) -> R,
+    operation: impl FnOnce(&mut Objects<'_>, &mut Services<'_>, &mut dyn RuntimeDriver) -> R,
 ) -> R {
     // SAFETY: The access ends before reentry, suspension or another task can run.
     unsafe {
