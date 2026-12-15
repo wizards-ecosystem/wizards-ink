@@ -137,7 +137,7 @@ pub(super) fn location<'data>(
 
 fn frame(rendered: &mut String, failure: &Failure, index: usize, sites: &[Site], names: &str) {
     if index < failure.supervisors.len() {
-        let site = failure.supervisors[failure.supervisors.len() - 1 - index];
+        let site = failure.supervisors[index];
         let at = site_at(sites, site).location.text(names);
         writeln!(rendered, "  in supervise at {at}").expect("a String accepts every write");
         return;

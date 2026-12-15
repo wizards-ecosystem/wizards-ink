@@ -16,7 +16,7 @@ pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
-    pub(super) supervisors: Vec<SiteId>,
+    pub(super) supervisors: Box<[SiteId]>,
     parents: Vec<(usize, SiteId, u32)>,
 }
 
@@ -26,7 +26,7 @@ impl Failure {
             cause,
             trace: Vec::new(),
             suppressed: Vec::new(),
-            supervisors: Vec::new(),
+            supervisors: Box::default(),
             parents: Vec::new(),
         }
     }
@@ -68,7 +68,7 @@ impl Unwind {
                 .into_iter()
                 .collect(),
             suppressed: Vec::new(),
-            supervisors: Vec::new(),
+            supervisors: Box::default(),
             parents: Vec::new(),
         });
         UNWINDING
@@ -86,7 +86,7 @@ impl Unwind {
         }
         let mut failure = top.clone();
         failure.trace.truncate(1);
-        failure.supervisors.clear();
+        failure.supervisors = Box::default();
         failure.parents.clear();
         Some(failure)
     }

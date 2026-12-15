@@ -95,7 +95,9 @@ pub unsafe extern "C" fn wizzy_fault_text(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_fault_propagate(context: *mut Context, fault: &Fault) -> Status {
     let mut raised = fault.failure.clone();
-    raised.supervisors.push(fault.supervisor);
+    raised.supervisors = std::iter::once(fault.supervisor)
+        .chain(fault.failure.supervisors.iter().copied())
+        .collect();
     // SAFETY: The active frame transfers an independent copy of this failure.
     unsafe { start::deliver(context, raised) }
 }
