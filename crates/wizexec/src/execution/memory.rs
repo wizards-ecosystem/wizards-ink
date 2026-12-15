@@ -53,7 +53,7 @@ impl GuestMemory {
         }))
     }
 
-    pub fn reserve(&self, task: TaskKey, bytes: usize) -> Result<MemoryCharge, Box<MemoryLimit>> {
+    pub fn reserve(&self, task: TaskKey, bytes: usize) -> Result<MemoryCharge, MemoryLimit> {
         self.charge(task, bytes)?;
         Ok(MemoryCharge {
             memory: self.clone(),
@@ -61,15 +61,15 @@ impl GuestMemory {
         })
     }
 
-    pub(crate) fn refusal(&self, task: TaskKey, bytes: usize) -> Box<MemoryLimit> {
-        Box::new(MemoryLimit {
+    pub(crate) fn refusal(&self, task: TaskKey, bytes: usize) -> MemoryLimit {
+        MemoryLimit {
             limit: self.0.limit,
             attempted: self.live().saturating_add(bytes as u64),
             task,
-        })
+        }
     }
 
-    pub(crate) fn charge(&self, task: TaskKey, bytes: usize) -> Result<(), Box<MemoryLimit>> {
+    pub(crate) fn charge(&self, task: TaskKey, bytes: usize) -> Result<(), MemoryLimit> {
         let remaining = self
             .0
             .remaining

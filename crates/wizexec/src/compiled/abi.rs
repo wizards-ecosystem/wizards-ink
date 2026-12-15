@@ -268,7 +268,6 @@ pub type Reserve = unsafe extern "C" fn(*mut Context, *mut Sequence, LayoutId, u
 pub type Panic = unsafe extern "C" fn(*mut Context, *mut Text, SiteId) -> Status;
 /// A failure the runtime words: overflow, division by zero, an index out of range, a failed narrowing.
 pub type Trap = unsafe extern "C" fn(*mut Context, u32, SiteId) -> Status;
-/// The call depth budget refused the body entered at the site.
 pub type MemoryExceeded = unsafe extern "C" fn(*mut Context, usize, SiteId) -> Status;
 pub type DepthExceeded = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 /// A frame the unwinding failure passes through, in the order the frames return.

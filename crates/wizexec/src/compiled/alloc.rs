@@ -65,7 +65,7 @@ impl Pool {
     }
 
     pub(super) fn refused(&self, bytes: usize) -> Refused {
-        Refused::Limit(self.memory.refusal(self.task, bytes))
+        Refused::Limit(Box::new(self.memory.refusal(self.task, bytes)))
     }
 
     pub(super) fn allocate(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {
@@ -74,7 +74,7 @@ impl Pool {
         }
         self.memory
             .charge(self.task, bytes)
-            .map_err(Refused::Limit)?;
+            .map_err(|limit| Refused::Limit(Box::new(limit)))?;
         let block = match class_for(bytes) {
             Some((index, size)) => self.small(index, size),
             None => self.system(bytes),
