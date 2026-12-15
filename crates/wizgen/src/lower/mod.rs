@@ -44,6 +44,7 @@ use std::mem::{self, ManuallyDrop};
 use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::prelude::FunctionBuilderContext;
 use wizexec::authority::Launch;
+use wizexec::authority::record::VerifiedLaunch;
 use wizexec::compiled::abi::{self, LayoutId, SiteId};
 use wizexec::compiled::failure::Failure;
 use wizexec::compiled::start;
@@ -125,7 +126,8 @@ impl Executable {
 
 pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Executable, String> {
     let mut module = JitCode(ManuallyDrop::new(super::jit_module(optimized)?));
-    let code = lower(program, launch, &mut *module)?;
+    let verified = VerifiedLaunch::new(program, launch).map_err(|error| error.to_string())?;
+    let code = lower(verified, &mut *module)?;
     module
         .finalize_definitions()
         .map_err(|error| error.to_string())?;
@@ -226,37 +228,10 @@ struct Compiler<'module, M> {
     adapter_frame: usize,
 }
 
-fn validate_launch(program: &Program, launch: &Launch) -> Result<(), String> {
-    let root = launch.root();
-    let required = Launch::unflagged_for(program);
-    if root == required.root() {
-        return Ok(());
-    }
-    let mut grants = root
-        .bounds()
-        .iter()
-        .map(|b| format!("{}:{}", b.effect, b.target))
-        .collect::<Vec<_>>();
-    grants.extend(
-        root.effects()
-            .iter()
-            .filter(|effect| !root.bounds().iter().any(|b| &b.effect == *effect))
-            .cloned(),
-    );
-    let allowance = wizexec::authority::Allowance::parse(&grants, true)
-        .map_err(|error| format!("invalid launch grants: {error}"))?;
-    if Launch::derive(program, &allowance).is_ok_and(|derived| derived.root() == root) {
-        Ok(())
-    } else {
-        Err("launch grants do not match the verified entry".to_owned())
-    }
-}
-
-fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result<Code, String> {
-    let (_, types) = wizir::verify::verify(program).map_err(|error| error.to_string())?;
+fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code, String> {
+    let (program, types) = verified.into_parts();
     let main = program.main.ok_or("native program needs a main function")?;
     let id = program.fns[main.function.0 as usize];
-    validate_launch(program, launch)?;
     let analysis = program.context();
     analysis.types.replace(types.clone());
     let runtime = Runtime::declare(module)?;

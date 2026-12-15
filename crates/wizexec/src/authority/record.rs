@@ -127,39 +127,73 @@ impl LaunchRecord {
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl LaunchRecord {
-    /// Makes a record from a launch already authorized against checked source. The image identifies
-    /// the exact program the launch may start; it supplies no grants.
-    pub fn encode_for_image(
-        &self,
-        image: &[u8],
-        policy: ForeignPolicy,
-    ) -> Result<Vec<u8>, RecordError> {
-        if !self.has_foreign() {
-            return self.encode();
-        }
-        let program = wizir::image::decode(image).map_err(RecordError::Image)?;
-        let (record, _) = self.selected_for(&program, policy)?;
-        if !record.has_foreign() {
-            return record.encode();
-        }
-        let mut out = MAGIC.to_vec();
-        out.extend_from_slice(&FOREIGN_VERSION.to_le_bytes());
-        out.extend_from_slice(&sha256(image));
-        record.write_root(&mut out);
-        record.write_foreign(&mut out)?;
-        Ok(out)
-    }
+#[derive(Debug)]
+pub struct VerifiedLaunch<'a> {
+    program: &'a Program,
+    launch: &'a Launch,
+    types: wizir::code::Types,
+}
 
-    pub fn encode_executable(
-        &self,
-        program: &Program,
-        policy: ForeignPolicy,
-    ) -> Result<Vec<u8>, RecordError> {
-        wizir::verify::verify(program)
+#[cfg(not(target_family = "wasm"))]
+impl<'a> VerifiedLaunch<'a> {
+    pub fn new(program: &'a Program, launch: &'a Launch) -> Result<Self, RecordError> {
+        let (_, types) = wizir::verify::verify(program)
             .map_err(wizir::image::ImageError::Unverified)
             .map_err(RecordError::Image)?;
-        let (record, has_sites) = self.selected_for(program, policy)?;
+        let matches = |other: Launch| {
+            other.root == launch.root
+                && other.opens == launch.opens
+                && other.natives == launch.natives
+        };
+        if !matches(Launch::unflagged_for(program)) {
+            let root = launch.root();
+            let mut grants = root
+                .bounds()
+                .iter()
+                .map(|b| format!("{}:{}", b.effect, b.target))
+                .collect::<Vec<_>>();
+            grants.extend(
+                root.effects()
+                    .iter()
+                    .filter(|effect| !root.bounds().iter().any(|b| &b.effect == *effect))
+                    .cloned(),
+            );
+            grants.extend(
+                launch
+                    .natives
+                    .iter()
+                    .map(|native| format!("native:{}", native.binding)),
+            );
+            let allowance = super::Allowance::parse(&grants, true)
+                .map_err(|_| RecordError::Foreign("invalid launch grants"))?;
+            if !Launch::derive(program, &allowance).is_ok_and(matches) {
+                return Err(RecordError::Foreign(
+                    "launch grants do not match the verified entry",
+                ));
+            }
+        }
+        Ok(Self {
+            program,
+            launch,
+            types,
+        })
+    }
+
+    pub fn into_parts(self) -> (&'a Program, wizir::code::Types) {
+        (self.program, self.types)
+    }
+
+    pub fn encode(
+        &self,
+        profile: ExecutionProfile,
+        policy: ForeignPolicy,
+    ) -> Result<Vec<u8>, RecordError> {
+        let program = self.program;
+        let launch = LaunchRecord {
+            launch: self.launch.clone(),
+            profile,
+        };
+        let (record, has_sites) = launch.selected_for(program, policy)?;
         if !has_sites {
             return record.encode();
         }
@@ -175,10 +209,37 @@ impl LaunchRecord {
         record.write_foreign(&mut out)?;
         Ok(out)
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl LaunchRecord {
+    /// Makes a record from a launch already authorized against checked source. The image identifies
+    /// the exact program the launch may start; it supplies no grants.
+    pub fn encode_for_image(
+        &self,
+        image: &[u8],
+        policy: ForeignPolicy,
+    ) -> Result<Vec<u8>, RecordError> {
+        if !self.has_foreign() {
+            return self.encode();
+        }
+        let program = wizir::image::decode(image).map_err(RecordError::Image)?;
+        let (record, _) = self.clone().selected_for(&program, policy)?;
+        if !record.has_foreign() {
+            return record.encode();
+        }
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&FOREIGN_VERSION.to_le_bytes());
+        out.extend_from_slice(&sha256(image));
+        record.write_root(&mut out);
+        record.write_foreign(&mut out)?;
+        Ok(out)
+    }
 
     pub fn decode_executable(
         bytes: &[u8],
-        trusted_root: &Path,
+        policy: ForeignPolicy,
+        trusted_root: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<(Self, wizir::image::Declarations), RecordError> {
         let mut reader = Reader { bytes, at: 0 };
         match reader.version()? {
@@ -191,7 +252,10 @@ impl LaunchRecord {
                 let declarations = wizir::image::decode_declarations(reader.blob()?)
                     .map_err(RecordError::Image)?;
                 let mut record = reader.root()?;
-                reader.foreign(&mut record.launch, trusted_root)?;
+                let root = trusted_root().ok_or(RecordError::Foreign(
+                    "cannot locate the executable directory",
+                ))?;
+                reader.foreign(&mut record.launch, &root)?;
                 reader.end()?;
                 let selected = ForeignSites::from_sites(
                     &record.launch,
@@ -204,7 +268,7 @@ impl LaunchRecord {
                         reader.error("an empty executable descriptor must use the plain format")
                     );
                 }
-                selected.validate(&record.launch, ForeignPolicy::BindingsAndComponents)?;
+                selected.validate(&record.launch, policy)?;
                 Ok((record, declarations))
             }
             _ => Err(reader.error("a launch record version this runtime does not read")),
@@ -212,11 +276,11 @@ impl LaunchRecord {
     }
 
     fn selected_for(
-        &self,
+        self,
         program: &Program,
         policy: ForeignPolicy,
     ) -> Result<(Self, bool), RecordError> {
-        let mut record = self.clone();
+        let mut record = self;
         record.launch.natives.sort();
         let selected = ForeignSites::new(&record.launch, program)?;
         let has_sites = !selected.libraries.is_empty() || !selected.components.is_empty();

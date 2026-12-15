@@ -57,16 +57,18 @@ pub unsafe fn entry(
     table.sites = unsafe { slice::from_raw_parts(sites, header.site_count) };
     // SAFETY: The serialized launch record immediately follows its fixed descriptor.
     let record = unsafe { slice::from_raw_parts(launch.add(1).cast::<u8>(), header.record_bytes) };
-    let executable = match std::env::current_exe() {
-        Ok(executable) => executable,
-        Err(error) => {
-            return super::refused(&mut stderr, &format!("cannot locate executable: {error}"));
-        }
+    let policy = if cfg!(target_env = "musl") {
+        ForeignPolicy::ComponentsOnly
+    } else {
+        ForeignPolicy::BindingsAndComponents
     };
-    let Some(root) = executable.parent() else {
-        return super::refused(&mut stderr, "cannot locate executable directory");
-    };
-    let (record, declarations) = match LaunchRecord::decode_executable(record, root) {
+    let decoded = LaunchRecord::decode_executable(record, policy, || {
+        std::env::current_exe()
+            .ok()?
+            .parent()
+            .map(std::path::Path::to_owned)
+    });
+    let (record, declarations) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => return super::refused(&mut stderr, &error.to_string()),
     };
@@ -74,22 +76,6 @@ pub unsafe fn entry(
         return super::refused(
             &mut stderr,
             "the selected runtime does not support components",
-        );
-    }
-    let policy = if cfg!(target_env = "musl") {
-        ForeignPolicy::ComponentsOnly
-    } else {
-        ForeignPolicy::BindingsAndComponents
-    };
-    if policy == ForeignPolicy::ComponentsOnly
-        && declarations
-            .bindings
-            .iter()
-            .any(|site| record.launch.opens(site.module.0, site.item))
-    {
-        return super::refused(
-            &mut stderr,
-            "the selected runtime cannot open a native binding",
         );
     }
     // SAFETY: All code and data came from the same verified program.
