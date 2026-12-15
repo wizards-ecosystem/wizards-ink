@@ -10,13 +10,14 @@ use wizexec::compiled::{
     numeric::wizzy_numeric,
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     start::{
-        wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
-        wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay, wizzy_reserve,
-        wizzy_retire, wizzy_separate, wizzy_slice_len, wizzy_suppress, wizzy_trace, wizzy_trap,
+        wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat, wizzy_depth_exceeded,
+        wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay,
+        wizzy_reserve, wizzy_retire, wizzy_separate, wizzy_slice_len, wizzy_suppress, wizzy_trace,
+        wizzy_trap,
     },
     text::{
-        wizzy_render, wizzy_text_compare, wizzy_text_length, wizzy_text_match, wizzy_text_repeat,
-        wizzy_text_slice, wizzy_text_transform,
+        wizzy_render, wizzy_text_compare, wizzy_text_join, wizzy_text_length, wizzy_text_match,
+        wizzy_text_parts, wizzy_text_repeat, wizzy_text_slice, wizzy_text_transform,
     },
 };
 
@@ -64,6 +65,9 @@ runtime! {
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
+    concat: wizzy_concat(I64,I64,I64) -> I64;
+    text_parts: wizzy_text_parts(I64,I32,I32,I64,I64,I32,I32) -> I64;
+    text_join: wizzy_text_join(I64,I32,I64,I64,I32) -> I64;
     reserve: wizzy_reserve(I64, I64, I32, I64) -> I32;
     separate: wizzy_separate(I64, I64) -> I64;
     free: wizzy_free(I64, I64);

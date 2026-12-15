@@ -220,6 +220,23 @@ pub unsafe extern "C" fn wizzy_slice_len(
 }
 
 /// # Safety
+/// Both windows borrow initialized buffers of the same element type for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_concat(
+    context: *mut Context,
+    left: *const abi::Sequence,
+    right: *const abi::Sequence,
+) -> *mut abi::Buffer {
+    // SAFETY: The two source windows stay live until the result owns its child counts.
+    unsafe {
+        active(context, |task| {
+            let result = task.memory.borrow_mut().concat(&*left, &*right);
+            task.allocated(result.map(NonNull::cast)).cast()
+        })
+    }
+}
+
+/// # Safety
 /// The caller owns the given window of a live buffer with the specified layout.
 /// Any elements outside the window are copyable.
 #[unsafe(no_mangle)]

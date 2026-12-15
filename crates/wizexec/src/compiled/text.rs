@@ -8,7 +8,7 @@ use wizir::expr::{Align, FmtKind, FormatSpec};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::Refused;
-use super::abi::{Context, LayoutId, Text};
+use super::abi::{Buffer, Context, LayoutId, Sequence, SiteId, Text};
 use super::layouts::{Repr, Table};
 use super::start::{exhausted, wizzy_alloc};
 use crate::interp::value::{FormatInput, SliceRequest, format_input};
@@ -135,6 +135,200 @@ pub unsafe extern "C" fn wizzy_text_repeat(
         for _ in 0..count {
             ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
             dst = dst.add(bytes.len());
+        }
+    }
+    result.as_ptr()
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Parts {
+    Chars,
+    Lines,
+    Split,
+}
+
+enum Pieces<'text> {
+    Chars(&'text str, std::str::CharIndices<'text>),
+    Lines(std::str::Lines<'text>),
+    Split(std::str::Split<'text, &'text str>),
+}
+
+impl<'text> Iterator for Pieces<'text> {
+    type Item = &'text str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Chars(text, chars) => {
+                let source = *text;
+                chars
+                    .next()
+                    .map(|(offset, character)| &source[offset..offset + character.len_utf8()])
+            }
+            Self::Lines(lines) => lines.next(),
+            Self::Split(parts) => parts.next(),
+        }
+    }
+}
+
+fn pieces<'text>(text: &'text str, separator: &'text str, mode: Parts) -> Pieces<'text> {
+    match mode {
+        Parts::Chars => Pieces::Chars(text, text.char_indices()),
+        Parts::Lines => Pieces::Lines(text.lines()),
+        Parts::Split => Pieces::Split(text.split(separator)),
+    }
+}
+
+unsafe fn failed_parts(context: *mut Context, buffer: *mut Buffer) {
+    // SAFETY: Only initialized children below `len` belong to this unpublished buffer.
+    unsafe {
+        (*buffer).header.count.set(0);
+        super::start::wizzy_free(context, buffer.cast());
+    }
+}
+
+unsafe fn text_refusal(context: *mut Context, site: SiteId) {
+    // SAFETY: The active task records the allocation refusal and its call-site frame.
+    unsafe {
+        exhausted(context);
+        super::start::wizzy_trace(context, site);
+    }
+}
+
+/// # Safety
+/// The active task lends a live UTF-8 `text` and a live `separator` for Split.
+/// The layouts describe a List<String> buffer and a String object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_parts(
+    context: *mut Context,
+    buffer_layout: LayoutId,
+    text_layout: LayoutId,
+    text: *const Text,
+    separator: *const Text,
+    mode: Parts,
+    site: SiteId,
+) -> *mut Buffer {
+    // SAFETY: The caller keeps both source objects live for the operation.
+    let text = unsafe { text_str(text) };
+    let separator = if mode == Parts::Split {
+        // SAFETY: Split supplies a live separator object.
+        unsafe { text_str(separator) }
+    } else {
+        ""
+    };
+    if mode == Parts::Split && separator.is_empty() {
+        // SAFETY: The active task records the language panic at this site.
+        unsafe {
+            super::start::panic_at(context, site, "split separator must not be empty".into())
+        };
+        return ptr::null_mut();
+    }
+    let count = pieces(text, separator, mode).count();
+    let Some(bytes) = count
+        .checked_mul(size_of::<*mut Text>())
+        .and_then(|size| size.checked_add(size_of::<Buffer>()))
+        .filter(|&size| size <= isize::MAX as usize)
+        .and_then(|size| u64::try_from(size).ok())
+    else {
+        // SAFETY: The size cannot be represented by a live native buffer.
+        unsafe { text_refusal(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The allocation covers the buffer prefix and every pointer element.
+    let buffer = unsafe { wizzy_alloc(context, buffer_layout, bytes).cast::<Buffer>() };
+    let Some(buffer) = NonNull::new(buffer) else {
+        // SAFETY: Allocation refusal has a pending memory failure.
+        unsafe { super::start::wizzy_trace(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The fresh buffer owns no initialized elements yet.
+    unsafe {
+        (*buffer.as_ptr()).len = 0;
+        (*buffer.as_ptr()).capacity = count as u64;
+    }
+    for part in pieces(text, separator, mode) {
+        // SAFETY: The part borrows the live source text until the copy completes.
+        let child = unsafe { copy_text(context, text_layout, part.as_bytes(), site) };
+        if child.is_null() {
+            // SAFETY: The initialized prefix owns each child exactly once.
+            unsafe { failed_parts(context, buffer.as_ptr()) };
+            return ptr::null_mut();
+        }
+        // SAFETY: The next pointer slot lies within the allocated capacity.
+        unsafe {
+            let len = (*buffer.as_ptr()).len as usize;
+            buffer
+                .as_ptr()
+                .add(1)
+                .cast::<*mut Text>()
+                .add(len)
+                .write(child);
+            (*buffer.as_ptr()).len += 1;
+        }
+    }
+    buffer.as_ptr()
+}
+
+/// # Safety
+/// The active task lends a live List<String> window and a live separator text.
+/// `layout` describes the String result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_join(
+    context: *mut Context,
+    layout: LayoutId,
+    list: *const Sequence,
+    separator: *const Text,
+    site: SiteId,
+) -> *mut Text {
+    // SAFETY: The caller keeps the window, buffer and separator live for the operation.
+    let (list, separator) = unsafe { (&*list, text_bytes(separator)) };
+    // SAFETY: The live List<String> buffer stores one text pointer per element.
+    let elements = unsafe {
+        let count = (*list.buffer).len;
+        assert!(list.start <= count && list.len <= count - list.start);
+        let first = list
+            .buffer
+            .add(1)
+            .cast::<*const Text>()
+            .add(list.start as usize);
+        slice::from_raw_parts(first, list.len as usize)
+    };
+    let mut content = separator
+        .len()
+        .checked_mul(elements.len().saturating_sub(1));
+    for &element in elements {
+        // SAFETY: Each pointer belongs to the lent, initialized window.
+        let part = unsafe { text_bytes(element) };
+        content = content.and_then(|length| length.checked_add(part.len()));
+    }
+    let Some(total) = content
+        .and_then(|length| length.checked_add(size_of::<Text>()))
+        .filter(|&size| size <= isize::MAX as usize)
+        .and_then(|size| u64::try_from(size).ok())
+    else {
+        // SAFETY: The requested text is too large for a native object.
+        unsafe { text_refusal(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The allocation includes the prefix and all concatenated UTF-8 bytes.
+    let result = unsafe { wizzy_alloc(context, layout, total).cast::<Text>() };
+    let Some(result) = NonNull::new(result) else {
+        // SAFETY: Allocation refusal has a pending memory failure.
+        unsafe { super::start::wizzy_trace(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The result is fresh, and the measured lengths fit its allocated extent.
+    unsafe {
+        (*result.as_ptr()).len = total - size_of::<Text>() as u64;
+        let mut target = result.as_ptr().add(1).cast::<u8>();
+        for (index, &element) in elements.iter().enumerate() {
+            if index > 0 {
+                ptr::copy_nonoverlapping(separator.as_ptr(), target, separator.len());
+                target = target.add(separator.len());
+            }
+            let part = text_bytes(element);
+            ptr::copy_nonoverlapping(part.as_ptr(), target, part.len());
+            target = target.add(part.len());
         }
     }
     result.as_ptr()

@@ -22,6 +22,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
+            (B::ListConcat | B::BytesConcat, []) if count == 2 => {
+                let left = self.borrowed(start)?;
+                let right = self.borrowed(start + 1)?;
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.runtime.concat, &[self.ctx, left, right]);
+                let buffer = self.b.inst_results(call)[0];
+                self.allocated(buffer);
+                self.full_buffer(dst, buffer)?;
+            }
             (B::ListLen | B::BytesLen, []) => self.iter_len(dst, start)?,
             (
                 B::ListContains | B::ListIndexOf | B::ListMin | B::ListMax | B::ListInsertionPoint,
@@ -162,7 +173,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(sequence)
     }
 
-    fn element_layout(&mut self, layout: LayoutId) -> Result<LayoutId, String> {
+    pub(super) fn element_layout(&mut self, layout: LayoutId) -> Result<LayoutId, String> {
         let Form::Sequence { element } = self.compiler.layouts.layout(layout).form else {
             return Err("expected a native sequence".to_owned());
         };

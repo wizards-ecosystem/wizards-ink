@@ -9,6 +9,15 @@ use super::layouts::Form;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
+    pub(super) fn full_buffer(&mut self, dst: Reg, buffer: Value) -> Result<(), String> {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let len = self
+            .b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), buffer, abi::BUFFER_LEN);
+        self.write(dst, &[buffer, zero, len])
+    }
+
     pub(super) fn list(&mut self, dst: Reg, start: Reg, count: u32) -> Result<(), String> {
         let layout = self.result_layout()?;
         let Form::Sequence { element } = self.compiler.layouts.layout(layout).form else {

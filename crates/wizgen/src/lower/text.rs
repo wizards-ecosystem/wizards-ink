@@ -1,7 +1,7 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, Value, types};
-use wizexec::compiled::text::Transform;
+use wizexec::compiled::text::{Parts, Transform};
 use wizir::builtin::Builtin as B;
 use wizir::code::Reg;
 
@@ -17,6 +17,50 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         count: u32,
     ) -> Result<(), String> {
         match kind {
+            B::ListJoin if count == 2 => {
+                let layout = self.result_layout()?;
+                let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));
+                let list = self.borrowed(start)?;
+                let separator = self.single(start + 1)?;
+                let site = self.site();
+                let call = self.b.ins().call(
+                    self.runtime.text_join,
+                    &[self.ctx, layout, list, separator, site],
+                );
+                let result = self.b.inst_results(call)[0];
+                self.text_result(dst, result)
+            }
+            B::StrChars | B::StrLines | B::StrSplit
+                if count == 1 + u32::from(kind == B::StrSplit) =>
+            {
+                let mode = match kind {
+                    B::StrChars => Parts::Chars,
+                    B::StrLines => Parts::Lines,
+                    _ => Parts::Split,
+                };
+                let layout = self.result_layout()?;
+                let element = self.element_layout(layout)?;
+                if self.compiler.layouts.layout(element).form != Form::Text {
+                    return Err("string parts require List<String>".to_owned());
+                }
+                let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));
+                let element = self.b.ins().iconst(types::I32, i64::from(element.0));
+                let text = self.single(start)?;
+                let separator = if mode == Parts::Split {
+                    self.single(start + 1)?
+                } else {
+                    self.b.ins().iconst(types::I64, 0)
+                };
+                let mode = self.b.ins().iconst(types::I32, mode as i64);
+                let site = self.site();
+                let call = self.b.ins().call(
+                    self.runtime.text_parts,
+                    &[self.ctx, layout, element, text, separator, mode, site],
+                );
+                let buffer = self.b.inst_results(call)[0];
+                self.require_text_result(buffer);
+                self.full_buffer(dst, buffer)
+            }
             B::StrLen | B::StrByteCount if count == 1 => {
                 let text = self.single(start)?;
                 let mode = self
@@ -133,12 +177,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     fn text_result(&mut self, dst: Reg, result: Value) -> Result<(), String> {
+        self.require_text_result(result);
+        self.write(dst, &[result])
+    }
+
+    fn require_text_result(&mut self, result: Value) {
         let next = self.b.create_block();
         let failed = self.b.create_block();
         self.b.ins().brif(result, next, &[], failed, &[]);
         self.b.switch_to_block(failed);
         self.propagate();
         self.b.switch_to_block(next);
-        self.write(dst, &[result])
     }
 }

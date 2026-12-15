@@ -8,6 +8,56 @@ use crate::compiled::layouts::Kind;
 
 impl Objects<'_> {
     /// # Safety
+    /// Both windows borrow live initialized buffers of the same layout for this call. Their
+    /// lengths and starts are within the buffers' initialized elements, and every counted
+    /// element owns its recorded child counts.
+    pub unsafe fn concat(
+        &mut self,
+        left: &Sequence,
+        right: &Sequence,
+    ) -> Result<NonNull<Buffer>, Refused> {
+        let left_buffer = NonNull::new(left.buffer).expect("a sequence has an initialized buffer");
+        let right_buffer =
+            NonNull::new(right.buffer).expect("a sequence has an initialized buffer");
+        // SAFETY: Both borrowed windows keep their buffers live throughout the call.
+        let (left_source, right_source) = unsafe { (left_buffer.as_ref(), right_buffer.as_ref()) };
+        let layout = left_source.header.layout;
+        assert_eq!(right_source.header.layout, layout);
+        let (kind, stride, offsets) = self.table.payload(layout, 0);
+        assert!(matches!(kind, Kind::Buffer | Kind::Bytes));
+        let (left_start, left_bytes) = window(left, left_source, stride)?;
+        let (right_start, right_bytes) = window(right, right_source, stride)?;
+        let len = left.len.checked_add(right.len).ok_or(Refused::Exhausted)?;
+        let bytes = buffer_bytes(len, stride)?;
+        let count = usize::try_from(len).map_err(|_| Refused::Exhausted)?;
+
+        let result = self.allocate(layout, bytes)?.cast::<Buffer>();
+        // SAFETY: The new allocation is disjoint from both live source buffers and spans
+        // exactly the two copied windows, including the zero-width element case.
+        unsafe {
+            (*result.as_ptr()).len = len;
+            (*result.as_ptr()).capacity = len;
+            let destination = result.as_ptr().add(1).cast::<u8>();
+            let left_data = left_buffer.as_ptr().add(1).cast::<u8>().add(left_start);
+            let right_data = right_buffer.as_ptr().add(1).cast::<u8>().add(right_start);
+            ptr::copy_nonoverlapping(left_data, destination, left_bytes);
+            ptr::copy_nonoverlapping(right_data, destination.add(left_bytes), right_bytes);
+            let copied = Extent {
+                bytes,
+                base: size_of::<Buffer>(),
+                count,
+                stride,
+                offsets,
+            };
+            copied.children(result.cast::<Header>(), |child| {
+                let count = &child.as_ref().count;
+                count.set(count.get() + 1);
+            });
+        }
+        Ok(result)
+    }
+
+    /// # Safety
     /// `sequence` owns one count of an initialized buffer of `layout`. Its window is within
     /// the buffer's initialized length. A partial window contains no elements requiring a
     /// guest closer when its excluded elements retire.
@@ -87,6 +137,17 @@ impl Objects<'_> {
         }
         Ok(())
     }
+}
+
+fn window(sequence: &Sequence, buffer: &Buffer, stride: usize) -> Result<(usize, usize), Refused> {
+    assert!(sequence.start <= buffer.len);
+    assert!(sequence.len <= buffer.len - sequence.start);
+    assert!(buffer.len <= buffer.capacity);
+    buffer_bytes(buffer.capacity, stride)?;
+    Ok((
+        element_bytes(sequence.start, stride)?,
+        element_bytes(sequence.len, stride)?,
+    ))
 }
 
 impl Objects<'_> {
