@@ -59,11 +59,18 @@ pub fn failure(limits: Limits, field: String) -> (String, String) {
     }
 }
 
+pub struct ModuleVersion {
+    package: String
+    name: String
+    path: String
+    source: String
+}
+
 pub struct Request {
     limits: Limits
     admitted: Set<(String, String)>
     operation_source_bytes: Int
-    targets: List<(Int, List<(String, String)>)>
+    targets: List<(Int, List<ModuleVersion>)>
     stopped: String?
 }
 
@@ -113,7 +120,7 @@ pub fn diagnostics(request: inout Request, count: Int) -> Result<(), String> {
 pub fn target(
     request: inout Request,
     entry: Int,
-    sources: List<(String, String)>,
+    sources: List<ModuleVersion>,
 ) -> Result<(), String> {
     let target = (entry, sources)
     if !request.targets.contains(target) {

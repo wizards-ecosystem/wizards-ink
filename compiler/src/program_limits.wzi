@@ -3,6 +3,7 @@ import names
 import names.NameClass
 import outline.Import
 import query_accounting
+import query_accounting.ModuleVersion
 import query_accounting.Request
 import resolve.ModuleKey
 import resolve.Program
@@ -13,11 +14,18 @@ pub fn admit(
     program: Program,
     entry: Int,
 ) -> Result<(), String> {
-    var sources = List<(String, String)>()
+    var sources = List<ModuleVersion>()
     for module in modules {
         let text = module.outlined.text
         try query_accounting.admit(&request, module.path, text)
-        sources.push((module.path, text))
+        sources.push(
+            ModuleVersion(
+                package: module.key.package,
+                name: module.key.name,
+                path: module.path,
+                source: text,
+            ),
+        )
     }
     let limits = request.limits
     if let Some(field) = exceeded(
