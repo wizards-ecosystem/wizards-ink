@@ -1,0 +1,25 @@
+[package]
+name = "wizwasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Core WebAssembly code generation for Wizzy scalar programs"
+readme = "README.md"
+keywords = ["wizzy", "compiler", "wasm"]
+categories = ["compilers", "wasm"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wizrt.workspace = true
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+wizc.workspace = true
+wasmtime.workspace = true

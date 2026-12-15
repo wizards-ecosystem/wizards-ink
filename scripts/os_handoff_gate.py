@@ -22,7 +22,8 @@ HOST_BUDGET = {
         "ed25519-compact",
     },
     "wzi": HOST_TOOLING
-    | {"wizc", "wizexec", "wizgen", "wizir", "wizvm", "wizrt", "clap", "serde", "serde_json", "getrandom", "same-file"},
+    | {"wizc", "wizexec", "wizgen", "wizir", "wizvm", "wizrt", "wizwasm", "clap", "serde", "serde_json", "getrandom", "same-file"},
+    "wizwasm": {"wizrt", "wasm-encoder", "wasmparser"},
 }
 # ADR-0230 item 6: each runtime crate's dependencies, and those only an optional feature may add.
 RUNTIME_BUDGET = {

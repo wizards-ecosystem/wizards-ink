@@ -1849,6 +1849,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wizwasm"
+version = "0.3.0"
+dependencies = [
+ "wasm-encoder 0.261.0",
+ "wasmparser 0.261.0",
+ "wasmtime",
+ "wizc",
+ "wizrt",
+]
+
+[[package]]
 name = "wzi"
 version = "0.3.0"
 dependencies = [
@@ -1864,6 +1875,7 @@ dependencies = [
  "wizir",
  "wizrt",
  "wizvm",
+ "wizwasm",
 ]
 
 [[package]]
