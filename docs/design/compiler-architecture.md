@@ -247,7 +247,13 @@ A native frame costs the bytes between the previous stack position and its
 own, including the task's initial stack setup on the first call. A suspended
 task keeps its charges. The VM reserves each frame, its register window and
 captures before entry. In both engines an implicit close may enter at the
-limit. Its allocations and the helpers it calls still need room. VM heap storage and command-line limits remain open under
+limit. Its allocations and the helpers it calls still need room.
+
+The VM reserves space for struct and variant constructors, tuples and
+dictionaries before taking their fields. Aliases share one charge until
+the final release. The REPL keeps the account with its saved locals.
+Heap nodes, collection buffers, copy-on-write and command-line limits
+remain open under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 
 A task runs on a reserved stack. Its size includes the declared call depth

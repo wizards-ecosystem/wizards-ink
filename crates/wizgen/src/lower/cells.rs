@@ -56,7 +56,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             for (_, cell) in pending.iter().rev() {
                 self.release_pointer(cell.object);
             }
-            self.entry_failure();
+            self.entry_failure(true);
             self.b.switch_to_block(valid);
             let cell = self.cell_slot(object, ty)?;
             if self.counted_layout(cell.layout) {

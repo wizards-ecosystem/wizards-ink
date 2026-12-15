@@ -130,6 +130,16 @@ impl<'program> Vm<'program> {
         let name = self.fn_name(lowered);
         let body = self.program.fns[lowered.0 as usize];
         let registers = self.program.body(body).registers as usize;
+        if let Some(memory) = &state.memory {
+            if memory.limit() != self.memory.limit() {
+                return Err(self.raise_boxed(
+                    module,
+                    span,
+                    "a resumed session must keep its memory limit".into(),
+                ));
+            }
+            self.memory = memory.clone();
+        }
         assert!(
             state.slots.len() <= slots,
             "a resumed main cannot lose locals while its source only grows"

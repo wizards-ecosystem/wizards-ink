@@ -3,6 +3,7 @@
 mod depth;
 mod memory;
 
+pub(crate) use memory::BlockOwner;
 pub use memory::{GuestMemory, MemoryCharge, MemoryLimit};
 
 pub use depth::{CallDepth, CallOwnership, CallPermit, DepthRefusal};

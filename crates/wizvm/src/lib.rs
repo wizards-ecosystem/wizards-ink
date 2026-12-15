@@ -41,8 +41,9 @@ use wizexec::execution::{
 use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
-    BLOCK_TUPLE, Block, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
-    compare_values, drain_deferred, float_binary, format_value, render_display, values_equal,
+    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet,
+    checked_float, compare_values, drain_deferred, float_binary, format_value, render_display,
+    values_equal,
 };
 use wizexec::interp::{ConstantCache, Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
@@ -136,6 +137,7 @@ impl Slot {
 /// The locals left by one REPL entry; only non-escaping closures share cells, so none outlives it.
 #[derive(Default, Debug)]
 pub struct MainState {
+    memory: Option<GuestMemory>,
     slots: Vec<Option<Value>>,
 }
 
@@ -960,12 +962,21 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::List(list));
             }
             Op::Tuple(dst, start, count) => {
-                let items = self.collect_block(base, start, count, (BLOCK_TUPLE, 0, 0));
+                let items = self.collect_block(
+                    base,
+                    start,
+                    count,
+                    (BLOCK_TUPLE, 0, 0),
+                    Site { module, span },
+                )?;
                 self.set_reg(base, dst, Value::Tuple(items));
             }
             Op::Dictionary(dst, conformance, start, count) => {
+                let memory = self.memory.clone();
+                let task = self.current_key();
                 let witnesses = (0..count).map(|offset| self.take_reg(base, start + offset));
-                let dictionary = Block::dictionary(conformance, witnesses);
+                let dictionary = Block::dictionary(&memory, task, conformance, witnesses)
+                    .map_err(|limit| self.allocation_failure(limit, Site { module, span }))?;
                 self.set_reg(base, dst, Value::Tuple(dictionary));
             }
             Op::Set(dst) => {
@@ -1225,27 +1236,22 @@ impl Vm<'_> {
                             root: Root::Local(src),
                             path: 0,
                         },
-                    mode: OperandMode::Copy,
+                    mode: mode @ (OperandMode::Copy | OperandMode::Move),
                 },
             ) => {
-                let inner = self.read_reg(base, src);
-                let value = Value::new_enum(self.program.world.option, 0, [inner]);
-                self.set_reg(base, dst, value);
-            }
-            Op::Some(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => {
-                let inner = self.take_reg(base, src);
-                let value = Value::new_enum(self.program.world.option, 0, [inner]);
-                self.set_reg(base, dst, value);
+                let memory = self.memory.clone();
+                let task = self.current_key();
+                let option = self.program.world.option;
+                let inner = std::iter::once_with(|| {
+                    if mode == OperandMode::Move {
+                        self.take_reg(base, src)
+                    } else {
+                        self.read_reg(base, src)
+                    }
+                });
+                let payload = Block::try_new(&memory, task, BLOCK_ENUM, option.0, 0, inner)
+                    .map_err(|limit| self.allocation_failure(limit, Site { module, span }))?;
+                self.set_reg(base, dst, Value::Enum(payload));
             }
             Op::None(dst) => {
                 let value = Value::new_enum(self.program.world.option, 1, []);

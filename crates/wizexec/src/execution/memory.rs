@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::{Budget, CallableIdentity, FailureSite, ResourceLimit, TaskKey};
@@ -85,11 +85,82 @@ impl GuestMemory {
         self.0.remaining.set(self.0.remaining.get() + bytes as u64);
     }
 
+    pub fn limit(&self) -> u64 {
+        self.0.limit
+    }
+
     pub fn live(&self) -> u64 {
         self.0.limit - self.0.remaining.get()
     }
 
     pub(crate) fn remaining_ptr(&self) -> *mut u64 {
         self.0.remaining.as_ptr()
+    }
+}
+
+// A block has three bytes free in its fixed header. One slot holds the
+// combined charges of all live blocks from an execution on this thread.
+thread_local! {
+    static BLOCKS: RefCell<Vec<Option<MemoryCharge>>> = const { RefCell::new(Vec::new()) };
+}
+
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub(crate) struct BlockOwner([u8; 3]);
+
+impl BlockOwner {
+    pub(crate) fn attach(mut charge: MemoryCharge) -> Self {
+        BLOCKS.with_borrow_mut(|slots| {
+            let mut vacant = None;
+            for (index, slot) in slots.iter_mut().enumerate() {
+                if let Some(total) = slot {
+                    if Rc::ptr_eq(&total.memory.0, &charge.memory.0) {
+                        total.bytes += std::mem::take(&mut charge.bytes);
+                        return Self::at(index);
+                    }
+                } else {
+                    vacant = Some(index);
+                }
+            }
+            let index = vacant.unwrap_or(slots.len());
+            let owner = Self::at(index);
+            if index == slots.len() {
+                slots.push(Some(charge));
+            } else {
+                slots[index] = Some(charge);
+            }
+            owner
+        })
+    }
+
+    fn at(index: usize) -> Self {
+        if index >= 0xff_ffff {
+            std::alloc::handle_alloc_error(std::alloc::Layout::new::<MemoryCharge>());
+        }
+        let [a, b, c, _] = (index as u32 + 1).to_le_bytes();
+        Self([a, b, c])
+    }
+
+    pub(crate) fn release(&self, bytes: usize) {
+        let [a, b, c] = self.0;
+        let Some(index) = u32::from_le_bytes([a, b, c, 0]).checked_sub(1) else {
+            return;
+        };
+        let _ = BLOCKS.try_with(|blocks| {
+            let mut slots = blocks.borrow_mut();
+            let slot = &mut slots[index as usize];
+            let total = slot.as_mut().expect("a live block retains its account");
+            total.bytes = total
+                .bytes
+                .checked_sub(bytes)
+                .expect("each block retires once");
+            total.memory.release(bytes);
+            if total.bytes == 0 {
+                *slot = None;
+                while slots.last().is_some_and(Option::is_none) {
+                    slots.pop();
+                }
+            }
+        });
     }
 }

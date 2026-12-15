@@ -20,6 +20,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use wizir::run_world::RunWorld;
 
+use crate::execution::{BlockOwner, GuestMemory, MemoryLimit, TaskKey};
 use crate::runtime::observations::Crossing;
 
 use super::value::Value;
@@ -989,7 +990,7 @@ pub struct BlockHeader {
     variant: u32,
     len: u32,
     kind: u8,
-    spare: [u8; 3],
+    owner: BlockOwner,
 }
 
 const _: () = assert!(std::mem::size_of::<BlockHeader>() == 24);
@@ -1059,9 +1060,11 @@ pub struct Block {
 
 impl Block {
     pub fn dictionary(
+        memory: &GuestMemory,
+        task: TaskKey,
         conformance: u32,
         mut witnesses: impl ExactSizeIterator<Item = Value>,
-    ) -> Self {
+    ) -> Result<Self, MemoryLimit> {
         let count = witnesses
             .len()
             .checked_add(1)
@@ -1073,7 +1076,24 @@ impl Block {
                 witnesses.next().expect("one field for each witness")
             }
         });
-        Self::new(BLOCK_TUPLE, 0, 0, fields)
+        Self::try_new(memory, task, BLOCK_TUPLE, 0, 0, fields)
+    }
+
+    pub fn try_new(
+        memory: &GuestMemory,
+        task: TaskKey,
+        kind: u8,
+        id: u32,
+        variant: u32,
+        values: impl ExactSizeIterator<Item = Value>,
+    ) -> Result<Self, MemoryLimit> {
+        let len = u32::try_from(values.len()).expect("a block's field count fits its header");
+        let owner = if len == 0 {
+            BlockOwner::default()
+        } else {
+            BlockOwner::attach(memory.reserve(task, block_layout(len).size())?)
+        };
+        Ok(Self::build(kind, id, variant, values, owner))
     }
 
     pub fn new(
@@ -1081,6 +1101,16 @@ impl Block {
         id: u32,
         variant: u32,
         values: impl ExactSizeIterator<Item = Value>,
+    ) -> Self {
+        Self::build(kind, id, variant, values, BlockOwner::default())
+    }
+
+    fn build(
+        kind: u8,
+        id: u32,
+        variant: u32,
+        values: impl ExactSizeIterator<Item = Value>,
+        owner: BlockOwner,
     ) -> Self {
         let len = u32::try_from(values.len()).expect("a block's field count fits its header");
         if len == 0 {
@@ -1100,7 +1130,7 @@ impl Block {
                 variant,
                 len,
                 kind,
-                spare: [0; 3],
+                owner,
             });
         }
         let mut unfilled = UnfilledBlock { ptr, written: 0 };
@@ -1147,7 +1177,7 @@ impl Block {
                             variant,
                             len: 0,
                             kind,
-                            spare: [0; 3],
+                            owner: BlockOwner::default(),
                         });
                     }
                     RootedBlock(ptr)
@@ -1382,10 +1412,13 @@ fn allocate_block(layout: Layout) -> NonNull<BlockHeader> {
 
 fn retire_block(ptr: NonNull<BlockHeader>) {
     // SAFETY: the caller moved every field out and owns the header.
-    let len = unsafe { (*ptr.as_ptr()).len };
+    let header = unsafe { ptr.as_ref() };
+    let len = header.len;
+    let layout = block_layout(len);
+    header.owner.release(layout.size());
     let block = FreeBlock {
         ptr: ptr.cast(),
-        layout: block_layout(len),
+        layout,
         drop_value: drop_nothing,
         initialized: false,
     };
@@ -1927,8 +1960,10 @@ mod tests {
 
     #[test]
     fn a_panicking_aggregate_initializer_releases_the_partial_block() {
+        let memory = GuestMemory::new(block_layout(2).size() as u64);
+        let task = TaskKey::ROOT;
         reset_counters();
-        let failure = std::panic::catch_unwind(|| {
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let fields = (0..2).map(|index| {
                 if index == 0 {
                     Value::new_tuple([Value::str("already initialized")])
@@ -1936,8 +1971,26 @@ mod tests {
                     panic!("field initializer failed");
                 }
             });
-            drop(Block::new(BLOCK_TUPLE, 0, 0, fields));
-        });
+            drop(Block::try_new(&memory, task, BLOCK_TUPLE, 0, 0, fields).unwrap());
+        }));
+        assert_eq!(memory.live(), 0);
+        let make = || {
+            Block::try_new(
+                &memory,
+                task,
+                BLOCK_TUPLE,
+                0,
+                0,
+                [Value::Int(1), Value::Int(2)].into_iter(),
+            )
+        };
+        let block = make().unwrap();
+        let alias = block.clone();
+        drop(block);
+        assert_eq!(make().unwrap_err().attempted, 2 * memory.limit());
+        drop(alias);
+        drop(make().unwrap());
+        assert_eq!(memory.live(), 0);
         let after = counters();
         stop_counters();
         assert!(failure.is_err());

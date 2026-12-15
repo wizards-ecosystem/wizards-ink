@@ -137,7 +137,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b
             .ins()
             .call(self.runtime.memory, &[self.ctx, bytes, site]);
-        self.entry_failure();
+        self.entry_failure(false);
         self.b.switch_to_block(entered);
         self.b.def_var(charge, bytes);
         let remaining = self.b.ins().isub(remaining, bytes);
@@ -183,7 +183,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(refused);
         let site = self.site();
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
-        self.entry_failure();
+        self.entry_failure(false);
         self.b.switch_to_block(entered);
         self.admit_stack(admission);
         self.b

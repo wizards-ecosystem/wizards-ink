@@ -255,7 +255,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(())
     }
 
-    pub(super) fn entry_failure(&mut self) {
+    pub(super) fn entry_failure(&mut self, entered: bool) {
         let mut failed = self.b.ins().iconst(types::I32, 1);
         for (i, param) in self.guest().body.params.iter().enumerate().rev() {
             let reg = i as Reg;
@@ -263,7 +263,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 continue;
             }
             if param.ownership.holds_resource() {
-                failed = self.abandon(reg, self.runtime.cleanup, failed);
+                let closer = if entered && self.guest().body.retires_argument {
+                    self.runtime.retire
+                } else {
+                    self.runtime.cleanup
+                };
+                failed = self.abandon(reg, closer, failed);
             } else {
                 self.release(reg);
             }

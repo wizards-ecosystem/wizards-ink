@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::coverage::{Outcome, Phase};
 use wizexec::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite,
-    MemoryCharge, ResourceLimit,
+    MemoryCharge, MemoryLimit, ResourceLimit,
 };
 use wizexec::interp::heap::FrameContext;
 use wizexec::interp::value::{Capture, Heap, TaskKey, Value};
@@ -222,6 +222,15 @@ impl Vm<'_> {
             span: info.span,
             name: info.name.clone(),
         }
+    }
+
+    pub(super) fn allocation_failure(&self, refusal: MemoryLimit, site: Site) -> Box<Panic> {
+        let body = self
+            .frames
+            .last()
+            .expect("a guest allocation has a frame")
+            .body;
+        self.limit_failure(refusal.at(site.into(), self.callee_identity(body)))
     }
 
     fn limit_failure(&self, cause: ResourceLimit) -> Box<Panic> {
@@ -721,7 +730,10 @@ impl Vm<'_> {
                 .iter()
                 .map(|slot| (!matches!(slot, Slot::Uninit)).then(|| self.slot_value(slot)))
                 .collect();
-            self.saved_main = Some(MainState { slots });
+            self.saved_main = Some(MainState {
+                slots,
+                memory: Some(self.memory.clone()),
+            });
         }
         self.regs.truncate(frame.base);
         frame.heap.finish();

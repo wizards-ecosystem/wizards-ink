@@ -129,17 +129,28 @@ impl Vm<'_> {
                 let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(frame, base, dst, writebacks, site, called)
             }
-            Callee::Struct(id) => {
-                let fields = self.collect_block(base, start, count, (BLOCK_STRUCT, id.0, 0));
-                self.set_reg(base, dst, Value::Struct(fields));
-                Ok(None)
-            }
-            Callee::Variant(enumeration, variant) => {
-                let payload =
-                    self.collect_block(base, start, count, (BLOCK_ENUM, enumeration.0, variant));
-                self.set_reg(base, dst, Value::Enum(payload));
-                Ok(None)
-            }
+            Callee::Struct(id) => self.construct(
+                DeliveryTarget {
+                    frame,
+                    base,
+                    dst,
+                    site,
+                },
+                call,
+                (BLOCK_STRUCT, id.0, 0),
+                Value::Struct,
+            ),
+            Callee::Variant(id, variant) => self.construct(
+                DeliveryTarget {
+                    frame,
+                    base,
+                    dst,
+                    site,
+                },
+                call,
+                (BLOCK_ENUM, id.0, variant),
+                Value::Enum,
+            ),
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
             Callee::Value(reg) => self.call_value(frame, base, call, reg, site),
             Callee::Bound(dictionary, index) => {
@@ -201,6 +212,20 @@ impl Vm<'_> {
             writebacks,
         } = call;
         let value = self.read_reg(base, reg);
+        let constructor = match value {
+            Value::StructCtor(id) => Some(Callee::Struct(id)),
+            Value::VariantCtor(id, variant) => Some(Callee::Variant(id, variant)),
+            _ => None,
+        };
+        if let Some(callee) = constructor {
+            return self.call(
+                frame,
+                base,
+                Invocation { callee, ..call },
+                site,
+                CallAdmission::Guest,
+            );
+        }
         // A scheduling builtin behind a value parks and re-runs this
         // instruction, so its argument window must survive the retry.
         let restartable = matches!(&value, Value::Builtin(id)
@@ -277,19 +302,43 @@ impl Vm<'_> {
         result.map(|(value, _)| value)
     }
 
+    fn construct(
+        &mut self,
+        target: DeliveryTarget,
+        call: Invocation,
+        shape: (u8, u32, u32),
+        wrap: fn(Block) -> Value,
+    ) -> Trap<Option<Value>> {
+        match self.collect_block(target.base, call.start, call.count, shape, target.site) {
+            Ok(block) => {
+                self.set_reg(target.base, target.dst, wrap(block));
+                Ok(None)
+            }
+            Err(failure) => {
+                let owned = self.collect(target.base, call.start, call.count, false);
+                self.finish_delivery(target, owned, None, Some(failure), CallOwnership::Synthetic)
+            }
+        }
+    }
+
     pub(super) fn collect_block(
         &mut self,
         base: usize,
         start: Reg,
         count: u32,
         (kind, id, variant): (u8, u32, u32),
-    ) -> Block {
-        Block::new(
+        site: Site,
+    ) -> Trap<Block> {
+        let memory = self.memory.clone();
+        Block::try_new(
+            &memory,
+            self.current_key(),
             kind,
             id,
             variant,
             (0..count).map(|offset| self.take_reg(base, start + offset)),
         )
+        .map_err(|refusal| self.allocation_failure(refusal, site))
     }
 
     pub(super) fn materialize_closure(
@@ -647,10 +696,6 @@ impl Vm<'_> {
                 }
                 let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
-            }
-            Value::StructCtor(id) => Ok(Some(Value::new_struct(id, args))),
-            Value::VariantCtor(enumeration, variant) => {
-                Ok(Some(Value::new_enum(enumeration, variant, args)))
             }
             other => unreachable!("calling {other:?} survived checking"),
         }
