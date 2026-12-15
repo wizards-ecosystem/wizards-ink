@@ -58,9 +58,9 @@ impl Scaffold {
         })
     }
 
-    fn directory(&mut self, path: PathBuf) -> std::io::Result<()> {
+    fn directory(&mut self, path: &Path) -> std::io::Result<()> {
         self.verify_all()?;
-        self.directories.push(ClaimedPath::directory(&path)?);
+        self.directories.push(ClaimedPath::directory(path)?);
         Ok(())
     }
 
@@ -284,7 +284,7 @@ fn populate(scaffold: &mut Scaffold, root: &Path, files: &[File]) -> std::io::Re
             path.push(part);
             let claimed = scaffold.directories.iter().any(|claim| claim.path == path);
             if parts.peek().is_some() && !claimed {
-                scaffold.directory(path.clone())?;
+                scaffold.directory(&path)?;
             }
         }
         scaffold.file(path, &file.contents)?;
