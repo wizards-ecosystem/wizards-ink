@@ -8,8 +8,8 @@ use crate::rule::Rule;
 use crate::seq::{Holds, Seq};
 use crate::table::Table;
 use crate::term::{
-    ArgKind, BinOp, Callee, Closer, Code, Definition, Loop, Mode, Pat, Place, Prim, Program, Proj,
-    Root, Site, Stmt, T, Term, UnOp,
+    ArgKind, BinOp, Callee, Closer, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site,
+    Stmt, T, Term, UnOp,
 };
 use crate::value::{
     Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, integer_order,
@@ -697,8 +697,12 @@ impl<'program> Machine<'program> {
         self.stuck(rule, Monitor::NoRule, what.to_string())
     }
 
-    fn code(&mut self, id: u32) -> Result<Rc<Code>, Stuck> {
-        if let Definition::Deferred(_) = self.program.code[id as usize] {
+    fn code(&self, id: u32) -> &Code {
+        &self.program.code[id as usize]
+    }
+
+    fn body(&mut self, id: u32) -> Result<T, Stuck> {
+        if self.code(id).body.is_none() {
             self.source
                 .instantiate(self.program, id)
                 .map_err(|reason| match reason {
@@ -708,28 +712,25 @@ impl<'program> Machine<'program> {
             self.consts
                 .resize(self.program.consts.len(), Forced::Unforced);
         }
-        match &self.program.code[id as usize] {
-            Definition::Ready(code) => Ok(Rc::clone(code)),
-            Definition::Deferred(_) => {
-                Err(self.no_rule(Rule::EProgram, "the requested instance has no body"))
-            }
-        }
+        self.code(id)
+            .body
+            .clone()
+            .ok_or_else(|| self.no_rule(Rule::EProgram, "the requested instance has no body"))
     }
 
     fn start(&mut self) -> Stepped {
         self.fire(Rule::GMachine);
         self.frames.push(Frame::Main);
         let entry = self.program.entry;
-        let code = self.code(entry)?;
+        let site = self.code(entry).site;
         let mut root = Vec::new();
-        if !code.params.is_empty() {
+        if !self.code(entry).params.is_empty() {
             self.fire(Rule::ERoot);
             root.push(Slot::Val(Value::Capability(Capability::Root(Rc::clone(
                 &self.program.root,
             )))));
         }
-        self.enter(&code, None, root, Vec::new(), Vec::new(), code.site, false);
-        Ok(())
+        self.enter(entry, None, root, Vec::new(), Vec::new(), site, false)
     }
 
     fn advance(&mut self) -> Result<(), Stop> {
@@ -1642,9 +1643,8 @@ impl<'program> Machine<'program> {
         self.frames.push(Frame::Clean(clean));
         match close {
             Closer::Function(code) => {
-                let target = self.code(code)?;
-                self.enter(
-                    &target,
+                return self.enter(
+                    code,
                     None,
                     vec![Slot::Val(leaf)],
                     Vec::new(),
@@ -1652,7 +1652,6 @@ impl<'program> Machine<'program> {
                     site,
                     true,
                 );
-                return Ok(());
             }
             Closer::Process => self.close_process(datum)?,
             Closer::Net => self.close_net(datum)?,
@@ -2137,13 +2136,12 @@ impl<'program> Machine<'program> {
                     }
                 };
                 let slots = params.into_iter().map(|(_, slot)| slot).collect();
-                let target = self.code(code)?;
+                let target = self.code(code);
                 let writeback = writeback
                     .into_iter()
                     .map(|(fixed, param, _)| (fixed, target.params[param as usize].slot))
                     .collect();
-                self.enter(&target, closure, slots, writeback, temps, site, false);
-                Ok(())
+                self.enter(code, closure, slots, writeback, temps, site, false)
             }
             _ => unreachable!("arguments belong to a call"),
         }
@@ -2156,14 +2154,21 @@ impl<'program> Machine<'program> {
     )]
     fn enter(
         &mut self,
-        target: &Code,
+        code: u32,
         closure: Option<Rc<Closure>>,
         args: Vec<Slot>,
         writeback: Vec<(Fixed, u32)>,
         temps: Vec<Value>,
         site: Site,
         exempt: bool,
-    ) {
+    ) -> Stepped {
+        let admitted = exempt || self.calls < self.input.limit;
+        let body = if admitted {
+            Some(self.body(code)?)
+        } else {
+            None
+        };
+        let target = &self.program.code[code as usize];
         let base = self.store.len();
         self.store.resize(base + target.slots as usize, Slot::Empty);
         let mut declared = Vec::new();
@@ -2179,7 +2184,6 @@ impl<'program> Machine<'program> {
         }
         self.acts.push(Act { base, closure });
         self.stack.push((Rc::clone(&target.name), site));
-        let admitted = exempt || self.calls < self.input.limit;
         self.frames.push(Frame::Return(Return {
             writeback,
             temps,
@@ -2195,12 +2199,12 @@ impl<'program> Machine<'program> {
             },
         }));
         self.fire(Rule::RCall);
-        if admitted {
+        if let Some(body) = body {
             if !exempt {
                 self.calls += 1;
             }
             self.tick();
-            self.control = Control::Eval(Rc::clone(&target.body));
+            self.control = Control::Eval(body);
         } else {
             let kind = Kind::Limit {
                 limit: self.input.limit,
@@ -2209,6 +2213,7 @@ impl<'program> Machine<'program> {
             let failure = Box::new(self.failure(kind, String::new(), site));
             self.raise(failure);
         }
+        Ok(())
     }
 
     /// `[R-CALL]` step 4: write back left to right, retire the permit, then the read temporaries.

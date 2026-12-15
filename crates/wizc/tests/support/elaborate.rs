@@ -17,9 +17,9 @@ use wizc::check::{
 use wizc::project::ModuleData;
 use wizcore::machine::{net, process};
 use wizcore::term::{
-    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data,
-    Definition, Domains, Draw, Encoding, Endian, Family, Format, FormatKind, Held, IntOp, Loop,
-    Mint, Mode, Param, Pat, Place, Prim, Program, Proj, Root, Site, Stmt, T, Term, UnOp,
+    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
+    Draw, Encoding, Endian, Family, Format, FormatKind, Held, IntOp, Loop, Mint, Mode, Param, Pat,
+    Place, Prim, Program, Proj, Root, Site, Stmt, T, Term, UnOp,
 };
 use wizcore::term::{CapabilityTypes, Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
@@ -94,20 +94,14 @@ struct Instance<'checked> {
 
 /// The body a `Code` was asked for by, and the function instance it is when it is one.
 struct Origin {
-    instance: Option<(FnId, Rc<[Ty]>)>,
+    instance: InstanceKey,
     parent: Option<u32>,
 }
 
-enum Job<'checked> {
-    Function(FnId, Rc<[Ty]>, u32),
-    Closure {
-        module: ModuleId,
-        expr: ExprId,
-        instance: Instance<'checked>,
-        code: u32,
-        captures: Vec<Option<Ty>>,
-        thunk: bool,
-    },
+enum InstanceKey {
+    Function(FnId, Rc<[Ty]>),
+    Oversized,
+    Local,
 }
 
 /// One body being elaborated: its module's tables, the instance it belongs to, the next slot free
@@ -151,11 +145,11 @@ struct Elaborator<'checked> {
     shown: Vec<String>,
     data: Vec<Data>,
     data_of: HashMap<DataKey, u32>,
-    code: Vec<Definition>,
+    code: Vec<Rc<Code>>,
     origins: Vec<Origin>,
     current: Option<u32>,
     code_of: HashMap<FnId, Instances>,
-    jobs: VecDeque<Job<'checked>>,
+    jobs: VecDeque<u32>,
     consts: Vec<Constant>,
     const_of: HashMap<ConstId, Option<u32>>,
     sites: Vec<Rc<str>>,
@@ -830,13 +824,17 @@ fn children(ty: &Ty) -> Vec<&Ty> {
     }
 }
 
-fn exceeds_instance(ty: &Ty) -> bool {
+fn exceeds_instance<'ty>(ty: &'ty Ty, theta: &'ty [Ty]) -> bool {
     let mut pending = vec![ty];
     for _ in 0..MAX_TYPE_NODES {
         let Some(part) = pending.pop() else {
             return false;
         };
-        pending.extend(children(part));
+        let closed = match part {
+            Ty::Param(index) => theta.get(*index as usize).unwrap_or(part),
+            _ => part,
+        };
+        pending.extend(children(closed));
     }
     !pending.is_empty()
 }
@@ -858,15 +856,7 @@ fn modes(params: &[ParamSig]) -> Vec<Mode> {
 
 impl wizcore::machine::Instantiate for Elaborator<'_> {
     fn instantiate(&mut self, program: &mut Program, code: u32) -> Done<()> {
-        let Some((id, theta)) = self.origins[code as usize].instance.clone() else {
-            return stuck("a deferred body without a function instance");
-        };
-        if theta.iter().any(exceeds_instance) {
-            return outside(format!(
-                "a demanded recursive type argument exceeds {MAX_TYPE_NODES} nodes"
-            ));
-        }
-        self.jobs.push_back(Job::Function(id, theta, code));
+        self.jobs.push_back(code);
         self.exchange(program);
         let result = self.expand();
         self.exchange(program);
@@ -883,22 +873,19 @@ impl<'checked> Elaborator<'checked> {
     }
 
     fn expand(&mut self) -> Done<()> {
-        while let Some(job) = self.jobs.pop_front() {
-            self.current = Some(match &job {
-                Job::Function(_, _, code) | Job::Closure { code, .. } => *code,
-            });
-            let (code, body) = match job {
-                Job::Function(id, theta, code) => (code, self.function(id, theta)?),
-                Job::Closure {
-                    module,
-                    expr,
-                    instance,
-                    code,
-                    captures,
-                    thunk,
-                } => (code, self.closure(module, expr, instance, captures, thunk)?),
+        while let Some(code) = self.jobs.pop_front() {
+            self.current = Some(code);
+            let (id, theta) = match &self.origins[code as usize].instance {
+                InstanceKey::Function(id, theta) => (*id, Rc::clone(theta)),
+                InstanceKey::Oversized => {
+                    return outside(format!(
+                        "a demanded recursive type argument exceeds {MAX_TYPE_NODES} nodes"
+                    ));
+                }
+                InstanceKey::Local => return stuck("a deferred body without a function instance"),
             };
-            self.code[code as usize] = Definition::Ready(Rc::new(body));
+            let body = self.function(id, theta)?;
+            self.code[code as usize] = Rc::new(body);
         }
         self.current = None;
         Ok(())
@@ -1072,42 +1059,70 @@ impl<'checked> Elaborator<'checked> {
         {
             return Ok(*code);
         }
-        let mut recursive = false;
-        let mut asking = self.current;
-        while let Some(code) = asking {
-            let origin = &self.origins[code as usize];
-            if origin
-                .instance
-                .as_ref()
-                .is_some_and(|(function, _)| *function == id)
-            {
-                recursive = true;
-                break;
-            }
-            asking = origin.parent;
+        let recursive = self.recursive(id);
+        if recursive && theta.iter().any(|ty| exceeds_instance(ty, &[])) {
+            return Ok(self.declare(id, InstanceKey::Oversized));
         }
         let theta: Rc<[Ty]> = theta.into();
-        let code = self.reserve(Some((id, Rc::clone(&theta))));
-        self.code_of
-            .entry(id)
-            .or_default()
-            .push((Rc::clone(&theta), code));
+        let code = self.declare(id, InstanceKey::Function(id, Rc::clone(&theta)));
+        self.code_of.entry(id).or_default().push((theta, code));
         if !recursive {
-            self.jobs.push_back(Job::Function(id, theta, code));
+            self.jobs.push_back(code);
         }
         Ok(code)
     }
 
-    fn reserve(&mut self, instance: Option<(FnId, Rc<[Ty]>)>) -> u32 {
-        let name = instance
-            .as_ref()
-            .map_or("fn(..)", |(id, _)| self.world.fn_info(*id).name.as_str());
-        self.code.push(Definition::Deferred(Rc::from(name)));
+    fn recursive(&self, id: FnId) -> bool {
+        let mut asking = self.current;
+        while let Some(code) = asking {
+            let origin = &self.origins[code as usize];
+            if matches!(origin.instance, InstanceKey::Function(function, _) if function == id) {
+                return true;
+            }
+            asking = origin.parent;
+        }
+        false
+    }
+
+    fn reserve(&mut self, instance: InstanceKey, code: Code) -> u32 {
+        self.code.push(Rc::new(code));
         self.origins.push(Origin {
             instance,
             parent: self.current,
         });
         self.code.len() as u32 - 1
+    }
+
+    fn declare(&mut self, id: FnId, instance: InstanceKey) -> u32 {
+        let info = self.world.fn_info(id);
+        let tables = self.checked.tables(info.module);
+        let ast = self.ast(info.module);
+        let mut slots = tables.bodies.get(&info.body).map_or(0, |info| info.slots);
+        let params = info
+            .params
+            .iter()
+            .zip(modes(&info.params))
+            .map(|(param, mode)| {
+                let slot = Self::binding_slot(tables, ast, param.pattern).unwrap_or_else(|| {
+                    slots += 1;
+                    slots - 1
+                });
+                Param { slot, mode }
+            })
+            .collect();
+        let site = self.site(info.module, info.span);
+        self.reserve(
+            instance,
+            Code {
+                name: Rc::from(info.name.as_str()),
+                params,
+                slots,
+                body: None,
+                site,
+                retiring: None,
+                entry: Vec::new(),
+            },
+        )
     }
 
     fn scope_for(
@@ -1171,7 +1186,7 @@ impl<'checked> Elaborator<'checked> {
             name: Rc::from(info.name.as_str()),
             params,
             slots: body.next_slot,
-            body: body_term,
+            body: Some(body_term),
             site,
             retiring,
             entry: Vec::new(),
@@ -1226,11 +1241,20 @@ impl<'checked> Elaborator<'checked> {
             name: Rc::from("fn(..)"),
             params: slots,
             slots: scope.next_slot,
-            body: body_term,
+            body: Some(body_term),
             site,
             retiring: None,
             entry,
         })
+    }
+
+    fn binding_slot(tables: &ModuleTables, ast: &ast::Module, pat: PatId) -> Option<u32> {
+        if let Some(PatRes::Binding(slot)) = tables.pattern_resolutions.get(&pat)
+            && matches!(ast.pat(pat).kind, PatKind::Path { args: None, .. })
+        {
+            return Some(*slot);
+        }
+        None
     }
 
     /// A parameter lands in its binding's slot, or in a fresh one its pattern then destructures.
@@ -1240,10 +1264,8 @@ impl<'checked> Elaborator<'checked> {
         pat: PatId,
         prologue: &mut Vec<Stmt>,
     ) -> Done<u32> {
-        if let Some(PatRes::Binding(slot)) = body.tables.pattern_resolutions.get(&pat)
-            && matches!(body.ast.pat(pat).kind, PatKind::Path { args: None, .. })
-        {
-            return Ok(*slot);
+        if let Some(slot) = Self::binding_slot(body.tables, body.ast, pat) {
+            return Ok(slot);
         }
         let slot = body.fresh();
         let pattern = self.pattern(body, pat)?;
@@ -1980,16 +2002,18 @@ impl<'checked> Elaborator<'checked> {
                 })))
             })
             .collect();
-        let code = self.reserve(None);
-        self.code[code as usize] = Definition::Ready(Rc::new(Code {
-            name: Rc::from(name),
-            params,
-            slots: arity as u32,
-            body: term(body(values)),
-            site,
-            retiring: None,
-            entry: Vec::new(),
-        }));
+        let code = self.reserve(
+            InstanceKey::Local,
+            Code {
+                name: Rc::from(name),
+                params,
+                slots: arity as u32,
+                body: Some(term(body(values))),
+                site,
+                retiring: None,
+                entry: Vec::new(),
+            },
+        );
         term(Term::Value(Value::Fn(code)))
     }
 
@@ -2662,15 +2686,8 @@ impl<'checked> Elaborator<'checked> {
                 moved,
             });
         }
-        let code = self.reserve(None);
-        self.jobs.push_back(Job::Closure {
-            module: body.module,
-            expr: id,
-            instance: body.instance.clone(),
-            code,
-            captures: types,
-            thunk,
-        });
+        let function = self.closure(body.module, id, body.instance.clone(), types, thunk)?;
+        let code = self.reserve(InstanceKey::Local, function);
         Ok(term(Term::Closure(code, captures)))
     }
 
@@ -2784,6 +2801,14 @@ impl<'checked> Elaborator<'checked> {
             _ => vec![Mode::Value; resolution.args.len()],
         };
         let defaults = match &resolution.target {
+            CallTarget::Fn(_)
+                if !resolution
+                    .args
+                    .iter()
+                    .any(|source| matches!(source, ArgSource::Default(_))) =>
+            {
+                (body.module, body.instance.clone())
+            }
             CallTarget::Fn(function) => {
                 let info = self.world.fn_info(*function);
                 let instance = Instance {
@@ -2908,7 +2933,15 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Ctor(stride, 0, vec![(0, Rc::clone(window))]))
             }
             CallTarget::Fn(function) => {
-                let code = self.code_for(*function, Self::type_args(body, id))?;
+                let code = if self.recursive(*function)
+                    && body.tables.call_type_args.get(&id).is_some_and(|args| {
+                        args.iter()
+                            .any(|ty| exceeds_instance(ty, &body.instance.theta))
+                    }) {
+                    self.declare(*function, InstanceKey::Oversized)
+                } else {
+                    self.code_for(*function, Self::type_args(body, id))?
+                };
                 term(Term::Call(Callee::Fn(code), elaborated, site))
             }
             CallTarget::Requirement {

@@ -416,12 +416,9 @@ impl Machine<'_> {
                 .regs
                 .as_ref()
                 .map_or_else(Vec::new, |regs| regs.stack.clone());
-            let crate::term::Definition::Ready(entry) =
-                &self.program.code[self.program.entry as usize]
-            else {
-                unreachable!("the root has started")
-            };
-            let site = stack.last().map_or(entry.site, |(_, site)| *site);
+            let site = stack
+                .last()
+                .map_or(self.code(self.program.entry).site, |(_, site)| *site);
             self.fire(Rule::GSignal);
             self.driver.exit(130);
             self.fire(Rule::PDriver);
@@ -754,7 +751,8 @@ impl Machine<'_> {
     /// entry fuel, then the checkpoint a resumption is.
     fn start_task(&mut self, start: Start) -> Stepped {
         let Start { mut thunk, stack } = start;
-        let code = self.code(thunk.code)?;
+        let body = self.body(thunk.code)?;
+        let code = Rc::clone(&self.program.code[thunk.code as usize]);
         self.frames = vec![Frame::TaskRoot];
         self.stack = stack;
         self.store = vec![Slot::Empty; code.slots as usize];
@@ -795,7 +793,7 @@ impl Machine<'_> {
         }));
         self.fire(Rule::RCall);
         self.tick();
-        self.control = Control::Eval(Rc::clone(&code.body));
+        self.control = Control::Eval(body);
         if let Some(failure) = self.checkpoint(code.site) {
             self.raise(failure);
         }

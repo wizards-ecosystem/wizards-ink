@@ -76,6 +76,11 @@ impl OracleTally {
                     ("fails".to_string(), Some(failure))
                 }
             }
+            Judgement::NotJudged(why) if case.claims.iter().any(|rule| rule == "E-PROGRAM") => {
+                self.failed += 1;
+                let failure = format!("claims E-PROGRAM but Core could not judge it: {why}");
+                ("fails".to_string(), Some(failure))
+            }
             Judgement::NotJudged(why) => {
                 let verdict = format!("not judged: {why}");
                 self.not_judged.insert(case.label.clone(), why);
@@ -661,7 +666,7 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
             return Err(Explored::Skipped("it has one schedule".to_string()));
         }
         Err(wizcore::Stop::Outside(why)) => return Err(Explored::Skipped(why)),
-        Ok(_) | Err(wizcore::Stop::Stuck(_)) => {}
+        Ok(_) => {}
         Err(wizcore::Stop::Budget { .. }) => {
             return Err(Explored::Skipped(format!(
                 "its FIFO run takes more than {SCHEDULE_STEPS} steps"

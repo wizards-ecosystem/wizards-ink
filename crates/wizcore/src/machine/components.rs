@@ -92,9 +92,7 @@ impl Machine<'_> {
                 ));
             }
         };
-        let target = self
-            .code(code)
-            .map_err(|stuck| ComponentError::Stopped(Box::new(stuck.into())))?;
+        let target = self.code(code);
         if args.len() != target.params.len() {
             return Err(ComponentError::Invalid(
                 "an import receives its declared arguments",
@@ -118,16 +116,10 @@ impl Machine<'_> {
             held: held.to_vec(),
         });
         self.fire(Rule::RDirty);
-        self.enter(
-            &target,
-            closure,
-            params,
-            Vec::new(),
-            Vec::new(),
-            site,
-            false,
-        );
-        let result = self.run_import(floor);
+        let result = self
+            .enter(code, closure, params, Vec::new(), Vec::new(), site, false)
+            .map_err(|stuck| ComponentError::Stopped(Box::new(stuck.into())))
+            .and_then(|()| self.run_import(floor));
         self.dirty.pop();
         result
     }
