@@ -1,6 +1,6 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
-use cranelift::prelude::{AbiParam, InstBuilder, Signature, Value, types};
+use cranelift::prelude::{AbiParam, InstBuilder, Signature, types};
 use wizexec::compiled::abi;
 use wizir::code::{Program, Reg, Shape, Type, TypeId};
 
