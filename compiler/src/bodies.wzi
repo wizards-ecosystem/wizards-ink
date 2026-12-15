@@ -985,7 +985,7 @@ fn finish(c: inout Checker) {
                 let node = entry.node ?? return false
                 match view.kind(c.s, node) {
                     ErrorTree => entry.end > entry.start
-                    RejectedStringHole | RejectedStringExpr => true
+                    LetStmt | WhileStmt | RejectedStringHole | RejectedStringExpr => true
                     _ => false
                 }
             },

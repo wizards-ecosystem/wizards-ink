@@ -731,6 +731,7 @@
     {"send": {"method": "edit", "params": {"file": "{dir}/work/src/main.wzi", "source": "fn main() {\n    let value: Int = \n}\n"}, "id": "missing-value"}},
     {"send": {"method": "expectedType", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-type"}},
     {"send": {"method": "fits", "params": {"file": "{dir}/work/src/main.wzi", "line": 1, "column": 21}, "id": "recovered-fits"}},
+    {"send": {"method": "diagnostics", "id": "recovered-diagnostics"}},
     {"send": {"method": "shutdown", "id": 10}}
   ]
 },
