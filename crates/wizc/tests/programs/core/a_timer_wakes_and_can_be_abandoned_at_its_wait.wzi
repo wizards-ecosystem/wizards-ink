@@ -28,4 +28,7 @@ fn main() uses io, time {
         Ok(_) => print("unexpected success")
         Err(fault) => print("failed: {fault.message()}")
     }
+
+    let never: Channel<Int> = channel(0)
+    let _ = never.receive()
 }

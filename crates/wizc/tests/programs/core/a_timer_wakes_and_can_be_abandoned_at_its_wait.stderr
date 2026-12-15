@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_timer_wakes_and_can_be_abandoned_at_its_wait.wzi:33:13
+  in main at a_timer_wakes_and_can_be_abandoned_at_its_wait.wzi:11:1
+
