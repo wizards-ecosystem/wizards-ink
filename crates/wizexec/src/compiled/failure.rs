@@ -31,7 +31,7 @@ impl Failure {
         }
     }
 
-    pub(super) fn inherit<'a>(&mut self, ancestors: impl Iterator<Item = &'a [SiteId]>) {
+    pub(super) fn inherit<'stack>(&mut self, ancestors: impl Iterator<Item = &'stack [SiteId]>) {
         if !self.supervisors.is_empty() || !self.parents.is_empty() {
             return;
         }

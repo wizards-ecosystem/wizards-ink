@@ -249,7 +249,7 @@ impl Scheduler<'_, '_> {
                 let Some(parent) = task.parent else {
                     return outcome;
                 };
-                self.retire(parent, task.key, outcome);
+                self.retire(&parent, task.key, outcome);
             } else {
                 self.tasks[slot] = Some(task);
             }
@@ -525,10 +525,10 @@ impl Scheduler<'_, '_> {
         Progress::Resume(reply)
     }
 
-    fn retire(&mut self, parent: Parent, key: TaskKey, outcome: Result<(), Failure>) {
+    fn retire(&mut self, parent: &Parent, key: TaskKey, outcome: Result<(), Failure>) {
         let mut outcome = outcome;
         if let Err(error) = &mut outcome {
-            let ancestors = std::iter::successors(Some(&parent), |p| {
+            let ancestors = std::iter::successors(Some(parent), |p| {
                 self.tasks.get_task(p.owner)?.parent.as_ref()
             });
             error.inherit(ancestors.map(|p| p.frames.as_slice()));
