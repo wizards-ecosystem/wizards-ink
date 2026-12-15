@@ -546,6 +546,7 @@ jobs:
           publish_once wizgen
           publish_once wizvm
           publish_once wizc
+          publish_once wizwasm
           publish_once wizrun
           cargo package -p wzi --locked
           publish_once wzi

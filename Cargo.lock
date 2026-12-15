@@ -1857,6 +1857,7 @@ dependencies = [
  "wasmtime",
  "wizc",
  "wizrt",
+ "wizrt-target-witness",
 ]
 
 [[package]]

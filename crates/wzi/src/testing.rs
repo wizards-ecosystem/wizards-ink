@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use wizc::api::Session;
-use wizc::check::Checked;
 use wizc::interp::TestOutcome;
 use wizc::vm::fault_matrix::{AggregatePhase, AggregateRefusal, CaseReport, SimulationWorld};
 use wizc::vm::{ObservedTestOutcome, TestMatrix};

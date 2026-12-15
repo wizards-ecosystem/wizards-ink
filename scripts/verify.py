@@ -47,7 +47,7 @@ PORTABLE = (
     "crates/wizc/tests/fixtures/embedded/programs/artifact/"
     "compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
 )
-PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizc", "wizrun", "wzi")
+PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizc", "wizwasm", "wizrun", "wzi")
 LICENCE_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE")
 WRANGLER = "wrangler@4.129.0"
 

@@ -22,4 +22,5 @@ wasmparser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 wizc.workspace = true
+wizrt-target-witness = { path = "../wizrt-target-witness" }
 wasmtime.workspace = true

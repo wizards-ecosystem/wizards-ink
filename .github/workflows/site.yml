@@ -17,6 +17,7 @@ on:
       - "crates/wizc/**"
       - "crates/wizexec/**"
       - "crates/wizgen/**"
+      - "crates/wizwasm/**"
       - "crates/wizir/**"
       - "crates/wizrt/**"
       - "crates/wizrun/**"
