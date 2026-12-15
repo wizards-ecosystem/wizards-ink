@@ -190,23 +190,25 @@ struct RetainedRegisters<'body> {
 }
 
 impl RetainedRegisters<'_> {
+    fn unretained(&self, src: Reg) -> bool {
+        shadow_in(self.shadows, src).is_none()
+            && self.borrowed_values[src as usize].is_empty()
+            && !self.cells.contains(&src)
+            && !self.cleanup_slots.contains(&src)
+            && !self.borrowed_roots.contains(&src)
+    }
+
     /// The register a dead copy may move out of instead: one nothing reads again, not even a plan.
     fn dead_copy(&self, source: Operand, live: &[bool]) -> Option<Reg> {
         let local_operand!(src, _, OperandMode::Copy) = source else {
             return None;
         };
-        (!live[src as usize]
-            && shadow_in(self.shadows, src).is_none()
-            && src >= self.params
-            && self.borrowed_values[src as usize].is_empty()
-            && !self.cells.contains(&src)
-            && !self.cleanup_slots.contains(&src)
-            && !self.borrowed_roots.contains(&src))
-        .then_some(src)
+        (!live[src as usize] && src >= self.params && self.unretained(src)).then_some(src)
     }
 }
 
-pub fn optimize(program: &mut Program) {
+pub fn optimize(program: &mut Program, movable_inouts: &[Vec<Reg>]) {
+    assert_eq!(movable_inouts.len(), program.bodies.len());
     let borrowable = borrowable_params(&program.bodies, program.tables());
     let load_classes: Vec<_> = program
         .bodies
@@ -232,7 +234,7 @@ pub fn optimize(program: &mut Program) {
         bound_calls,
         dictionary_calls,
     };
-    for (body, load_classes) in bodies.iter_mut().zip(&load_classes) {
+    for (index, (body, load_classes)) in bodies.iter_mut().zip(&load_classes).enumerate() {
         optimize_body(
             body,
             tables,
@@ -240,6 +242,7 @@ pub fn optimize(program: &mut Program) {
             dictionary_calls,
             load_classes,
             &borrowable,
+            &movable_inouts[index],
         );
     }
 }
@@ -537,6 +540,7 @@ fn optimize_body(
     dictionary_calls: &[DictionaryCallDecl],
     load_classes: &[OwnershipClass],
     borrowable: &[Vec<bool>],
+    movable_inouts: &[Reg],
 ) {
     let unwound = plan_owned_registers(tables, body);
     let flows = body_flows(body, tables);
@@ -554,12 +558,16 @@ fn optimize_body(
             owned: &unwound,
         },
     );
-    let (_, plan_live_out) = solve_liveness(
-        &body.code,
-        &plan_flows(body, tables),
-        body.registers as usize,
+    let planned = plan_flows(body, tables);
+    let (_, plan_live_out) = solve_liveness(&body.code, &planned, body.registers as usize);
+    strengthen_copies(
+        body,
+        tables,
+        &planned,
+        &plan_live_out,
+        movable_inouts,
+        &unwound,
     );
-    strengthen_copies(body, tables, &plan_live_out);
     // The rewrites preserve liveness: a moving load's added definition is also a use.
     borrow_projection_bases(body, tables, &live_out, &unwound);
     insert_releases(body, tables, &unwound);
@@ -617,7 +625,14 @@ fn cleaned_slots(body: &Body, tables: Tables<'_>) -> Vec<Reg> {
 }
 
 /// `live_out` counts plan reads: a copy whose source a later plan still names stays a copy.
-fn strengthen_copies(body: &mut Body, tables: Tables<'_>, live_out: &[Vec<bool>]) {
+fn strengthen_copies(
+    body: &mut Body,
+    tables: Tables<'_>,
+    flows: &[liveness::Flow],
+    live_out: &[Vec<bool>],
+    movable_inouts: &[Reg],
+    unwound: &[Reg],
+) {
     let retained = RetainedRegisters {
         params: body.param_count(),
         cells: &body.cells,
@@ -627,15 +642,72 @@ fn strengthen_copies(body: &mut Body, tables: Tables<'_>, live_out: &[Vec<bool>]
         borrowed_roots: borrowed_roots(&body.code).collect(),
         borrowed_values: borrowed_values(&body.code, body.registers as usize),
     };
+    let replacements: BTreeMap<Reg, Vec<bool>> = movable_inouts
+        .iter()
+        .copied()
+        .filter(|&reg| {
+            body.params.get(reg as usize).is_some_and(|param| {
+                param.mode == ParamMode::Inout && param.ownership == OwnershipClass::Counted
+            }) && !unwound.contains(&reg)
+                && retained.unretained(reg)
+        })
+        .map(|reg| (reg, must_replace(body, flows, reg)))
+        .collect();
     for (pc, op) in body.code.iter_mut().enumerate() {
         #[cfg(debug_assertions)]
         let before = *op;
         *op = strengthen_copy(*op, &live_out[pc], &retained);
+        if let Op::Load(dst, source) | Op::Assign(dst, source) = op
+            && let local_operand!(src, OperandMode::Copy) = *source
+            && *dst != src
+            && !live_out[pc][src as usize]
+            && replacements
+                .get(&src)
+                .is_some_and(|proof| proof.get(pc + 1) == Some(&true))
+        {
+            source.mode = OperandMode::Move;
+        }
         #[cfg(debug_assertions)]
         assert!(
             invariants::is_safe_rewrite(before, *op),
             "ownership strengthening relation"
         );
+    }
+}
+
+fn must_replace(body: &Body, flows: &[liveness::Flow], reg: Reg) -> Vec<bool> {
+    let mut proven = vec![false; body.code.len()];
+    loop {
+        let mut changed = false;
+        for pc in (0..body.code.len()).rev() {
+            if proven[pc] {
+                continue;
+            }
+            let flow = &flows[pc];
+            if matches!(body.code[pc], Op::Store(local_place!(target), _) if target == reg)
+                && !flow.uses.contains(&reg)
+            {
+                proven[pc] = true;
+                changed = true;
+                continue;
+            }
+            if flow.uses.contains(&reg) || flow.defs.contains(&reg) {
+                continue;
+            }
+            let successors = verify::successors(body.code[pc], pc + 1);
+            let mut next = successors.into_iter().flatten();
+            if let Some(first) = next.next()
+                && first < proven.len()
+                && proven[first]
+                && next.all(|pc| pc < proven.len() && proven[pc])
+            {
+                proven[pc] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return proven;
+        }
     }
 }
 

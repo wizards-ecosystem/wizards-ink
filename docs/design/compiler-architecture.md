@@ -105,6 +105,13 @@ REPL candidate is published, its retained closure-site declarations must agree w
 the last successful program. These declaration checks are `implemented` and `tested`
 in [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-07-ownership-declarations-migration-step-2).
 
+A return reads every `inout` parameter for writeback. The optimizer may move
+a whole counted input into a different register when every continuation
+replaces it before another read. The proof works back from whole stores.
+An early return, a field update or a loop without a proven store stops it.
+Cells, borrows, cleanup obligations and values that could reach channels
+keep their existing owners. Both compilers discard the proof after lowering.
+
 Explicit operands distinguish copying, borrowing and moving a selected place. The
 independently authored ownership validator derives live owners, moved paths, index
 vacancies and call-delivery state from those operations before and after ownership

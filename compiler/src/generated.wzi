@@ -135,7 +135,8 @@ pub fn build(
 
 /// The declaration value is the generated tag constructor, placed at its declaration.
 pub fn value_tree(s: inout Syntax, built: Item, kind: String) -> NodeId {
-    var b = synthetic.take(&s, Word(text: built.name, start: built.start, end: built.end))
+    let origin = Word(text: built.name, start: built.start, end: built.end)
+    var b = synthetic.Builder(syntax: s, origin, ordinal: 0)
     let constant = b.mark()
     b.token(Let, "let")
     b.token(Ident, built.name)
@@ -153,7 +154,7 @@ pub fn value_tree(s: inout Syntax, built: Item, kind: String) -> NodeId {
     let _ = b.node(args, ArgList)
     let _ = b.node(call, CallExpr)
     let result = b.node(constant, ConstItem)
-    b.give(&s)
+    s = b.syntax
     result
 }
 

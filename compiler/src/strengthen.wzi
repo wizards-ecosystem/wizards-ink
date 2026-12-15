@@ -24,6 +24,13 @@ pub fn sites(b: Body, kept: Set<Int>) -> Map<Int, List<(Int, Int)>> {
             || (name != "Load" && source.place.path.index != 0) {
             continue
         }
+        if reg.index < b.params.len()
+            && (
+                (name != "Load" && name != "Assign") || source.place.path.index != 0
+                    || b.words[b.starts[pc]] == reg.index
+            ) {
+            continue
+        }
         if name == "Store" {
             let target = wirm.place_at(b.words, b.starts[pc])
             if target.path.index != 0 || target.root == source.place.root {
@@ -37,10 +44,53 @@ pub fn sites(b: Body, kept: Set<Int>) -> Map<Int, List<(Int, Int)>> {
     candidates
 }
 
-pub fn retained(program: wirm.Program, b: Body) -> Set<Int> {
+/// A loop cannot prove its own overwrite. Start at whole stores and work
+/// back through instructions whose every continuation already has a store.
+pub fn replaced_before_use(
+    b: Body,
+    indexed: ownership_flow.Liveness,
+    next: List<List<Int>>,
+    reg: Int,
+) -> Set<Int> {
+    var pending = List<Int>()
+    for pc in 0..b.ops.len() {
+        let flow = indexed.flows[pc]
+        if b.table.rows[b.ops[pc]].name == "Store" && flow.replaced.contains(reg)
+            && !flow.reads.contains(reg) {
+            pending.push(pc)
+        }
+    }
+    var proven = pending.to_set()
+    while let Some(pc) = pending.pop() {
+        for previous in indexed.previous[pc] {
+            if proven.contains(previous) {
+                continue
+            }
+            let flow = indexed.flows[previous]
+            if !flow.reads.contains(reg) && !flow.replaced.contains(reg)
+                && !flow.updated.contains(reg)
+                && next[previous].all(fn(successor) { proven.contains(successor) }) {
+                proven.add(previous)
+                pending.push(previous)
+            }
+        }
+    }
+    proven
+}
+
+pub fn retained(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
     var kept = Set<Int>()
+    if movable.len() > 0 {
+        for reg in ownership_flow.plan_registers(program, b) {
+            if reg < b.params.len() {
+                kept.add(reg)
+            }
+        }
+    }
     for reg in 0..b.params.len() {
-        kept.add(reg)
+        if !movable.contains(reg) {
+            kept.add(reg)
+        }
     }
     for reg in b.cells {
         kept.add(reg)

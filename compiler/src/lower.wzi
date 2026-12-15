@@ -522,13 +522,34 @@ pub fn capture_root(l: Lowering, index: Int) -> wirm.Root {
     l.captured[index].root
 }
 
+fn movable_inputs(l: inout Lowering) -> Set<Int> {
+    var inputs = Set<Int>()
+    for slot in 0..l.b.params.len() {
+        let parameter = l.b.params[slot]
+        if parameter.mode != wirm.ParamMode.ByInout || parameter.class != Counted {
+            continue
+        }
+        let ty = l.typed.slots[slot]
+        if holds.release(l.world, l.held, ty) != holds.Release.Unordered {
+            continue
+        }
+        let instance = closed(&l, ty)
+        if instance == ty
+            || holds.release(l.world, l.held, instance) == holds.Release.Unordered {
+            inputs.add(slot)
+        }
+    }
+    inputs
+}
+
 fn finish(l: inout Lowering, id: wirm.BodyId) {
     if l.missing.is_some() {
         return
     }
     seating.seat(&l.program, &l.b, l.pinned)
     disposition.annotate(&l.program, &l.b, l.pattern_cleanups)
-    releases.last_uses(l.program, &l.b)
+    let movable = movable_inputs(&l)
+    releases.last_uses(l.program, &l.b, movable)
     wirm.complete(&l.program, id, l.b)
 }
 

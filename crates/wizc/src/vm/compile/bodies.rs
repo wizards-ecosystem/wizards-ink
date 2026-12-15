@@ -218,6 +218,7 @@ impl Compiler<'_> {
     }
 
     pub(super) fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
+        self.movable_inouts.push(Vec::new());
         self.program.bodies.push(Body {
             failure_metadata: None,
             name,
@@ -440,20 +441,21 @@ impl Compiler<'_> {
     /// holds a channel, a by-value parameter and a shared cell, none of which is released early,
     /// by its own register; another whose type is a function or a type parameter by a shadow that
     /// keeps the value only when it reaches a channel at run time ([ADR-0209]). A `read` or
-    /// `inout` parameter is the caller's, though one whose type holds a channel still keeps its
-    /// body off the native tier.
+    /// `inout` parameter is the caller's. Only a counted input free of channels both before
+    /// and after substitution may be moved before a proven replacement.
     fn copy_holds(
         &self,
         module: ModuleId,
         info: Option<&crate::check::BodyInfo>,
         bounds: &[crate::check::traits::TraitSet],
         (slots, params): (u32, &[ParamDecl]),
-    ) -> (Vec<Option<Reg>>, bool) {
+    ) -> (Vec<Option<Reg>>, bool, Vec<Reg>) {
         let Some(info) = info else {
-            return (Vec::new(), false);
+            return (Vec::new(), false, Vec::new());
         };
         let mut shadows = vec![None; slots as usize];
         let mut channels = false;
+        let mut movable_inouts = Vec::new();
         let mut next = slots;
         for (slot, ty) in info.slot_tys.iter().enumerate().take(slots as usize) {
             if self.ownership_class(module, ty, bounds) != OwnershipClass::Counted {
@@ -461,10 +463,17 @@ impl Compiler<'_> {
             }
             // The checker's plans name a generically tested copy from its declaration on, which
             // only a shadow, filled when it is written, can own.
-            let hold = match (
-                self.checked.world.cleanup_hold(ty),
-                self.checked.world.cleanup_hold(&self.close(ty)),
-            ) {
+            let declared = self.checked.world.cleanup_hold(ty);
+            let closed = self.checked.world.cleanup_hold(&self.close(ty));
+            if params
+                .get(slot)
+                .is_some_and(|param| param.mode == ParamMode::Inout)
+                && declared == CleanupHold::None
+                && closed == CleanupHold::None
+            {
+                movable_inouts.push(slot as Reg);
+            }
+            let hold = match (declared, closed) {
                 (CleanupHold::Tested, CleanupHold::Lexical) => CleanupHold::Tested,
                 (_, closed) => closed,
             };
@@ -479,7 +488,7 @@ impl Compiler<'_> {
                 CleanupHold::None | CleanupHold::Tested => {}
             }
         }
-        (shadows, channels)
+        (shadows, channels, movable_inouts)
     }
 
     fn new_frame(&mut self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
@@ -494,8 +503,9 @@ impl Compiler<'_> {
         let info = self.tables(module).bodies.get(&info_key);
         let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
         let slots = info.map_or(0, |info| info.slots);
-        let (shadows, holds_channels) =
+        let (shadows, holds_channels, movable_inouts) =
             self.copy_holds(module, info, &param_bounds, (slots, &plan.params));
+        self.movable_inouts[id.0 as usize] = movable_inouts;
         let shadow_count = shadows.iter().flatten().count() as u32;
         let slot_ownership = info
             .map(|info| {

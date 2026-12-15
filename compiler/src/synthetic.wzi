@@ -1,9 +1,6 @@
 import token.TokenKind
-import token.Tokens
-import tree
 import tree.NodeId
 import tree.NodeKind
-import tree.Spans
 import view.Reference
 import view.Syntax
 import view.Word
@@ -12,28 +9,6 @@ pub struct Builder {
     syntax: Syntax
     origin: Word
     ordinal: Int
-}
-
-/// A builder that holds `s` alone, leaving its place empty until `give`: a parameter is never
-/// moved from, so a builder made from one would copy the whole syntax at its first write.
-pub fn take(s: inout Syntax, origin: Word) -> Builder {
-    let held = s
-    s = Syntax(
-        source: Bytes(),
-        tokens: Tokens(kinds: [], starts: []),
-        tree: tree.empty(),
-        spans: Spans(starts: [], ends: []),
-        level: None,
-        written_nodes: 0,
-        written_tokens: 0,
-        generated_tokens: Map<Int, Word>(),
-        protected: Map<NodeId, Reference>(),
-    )
-    Builder(syntax: held, origin, ordinal: 0)
-}
-
-pub fn give(b: Builder, s: inout Syntax) {
-    s = b.syntax
 }
 
 pub struct Mark {

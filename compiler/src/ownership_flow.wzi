@@ -151,14 +151,37 @@ pub fn flows_with_plans(program: wirm.Program, b: Body) -> List<Flow> {
     var flows = List<Flow>()
     for pc in 0..b.ops.len() {
         var f = flow(program, b, pc)
-        let plan = program.plans.items[b.unwind[pc]]
-        read_plan(program, plan, &f)
-        if let PendingCall(resume) = plan.kind {
-            read_plan(program, program.plans.items[resume.index], &f)
-        }
+        read_plans(program, b.unwind[pc], &f)
         flows.push(f)
     }
     flows
+}
+
+pub fn writebacks_at(program: wirm.Program, b: Body, pc: Int) -> List<wirm.Writeback> {
+    let operands = disposition.derived(b, pc, "call") ?? return []
+    program.writebacks.items[b.words[disposition.word_of(b, pc, operands[3])]]
+}
+
+pub fn plan_registers(program: wirm.Program, b: Body) -> Set<Int> {
+    var plans = b.unwind.to_set()
+    for pc in 0..b.ops.len() {
+        for writeback in writebacks_at(program, b, pc) {
+            plans.add(writeback.return_plan.index)
+        }
+    }
+    var f = Flow(reads: [], replaced: [], updated: [])
+    for id in plans {
+        read_plans(program, id, &f)
+    }
+    f.reads.to_set()
+}
+
+fn read_plans(program: wirm.Program, id: Int, f: inout Flow) {
+    let plan = program.plans.items[id]
+    read_plan(program, plan, &f)
+    if let PendingCall(resume) = plan.kind {
+        read_plan(program, program.plans.items[resume.index], &f)
+    }
 }
 
 fn read_plan(program: wirm.Program, plan: wirm.Plan, f: inout Flow) {
@@ -178,6 +201,14 @@ fn read_plan(program: wirm.Program, plan: wirm.Plan, f: inout Flow) {
 pub fn flow(program: wirm.Program, b: Body, pc: Int) -> Flow {
     var f = Flow(reads: [], replaced: [], updated: [])
     let row = b.table.rows[b.ops[pc]]
+    if row.name == "Return" {
+        for slot in 0..b.params.len() {
+            if b.params[slot].mode == wirm.ParamMode.ByInout
+                && slot != b.words[b.starts[pc]] {
+                f.reads.push(slot)
+            }
+        }
+    }
     for written in row.effects {
         match written {
             Plain(at, access) => {

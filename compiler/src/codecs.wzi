@@ -51,12 +51,10 @@ pub fn build(s: inout Syntax, def: Def, written: NodeId) -> List<NodeId> {
         cases: variants,
         enumeration: def.kind == EnumDef,
     )
-    var b = synthetic.take(
-        &s,
-        Word(text: def.name, start: def.name_start, end: def.name_end),
-    )
+    let origin = Word(text: def.name, start: def.name_start, end: def.name_end)
+    var b = synthetic.Builder(syntax: s, origin, ordinal: 0)
     let nodes = [encode(&b, codec), decode(&b, codec), absent(&b, codec), emits_null(&b)]
-    b.give(&s)
+    s = b.syntax
     nodes
 }
 

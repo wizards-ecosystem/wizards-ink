@@ -24,7 +24,7 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
             let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
             borrows = borrows || source.mode == Borrowed
         }
-        for writeback in writebacks_at(program, b, pc) {
+        for writeback in ownership_flow.writebacks_at(program, b, pc) {
             if writeback.source.mode == Copied {
                 calls.push(pc)
                 break
@@ -173,11 +173,6 @@ fn step_loan(b: Body, pc: Int, flow: Flow, state: inout Map<Int, List<Root>>) {
     if let Some((dst, roots)) = produced {
         state[dst] = roots
     }
-}
-
-fn writebacks_at(program: wirm.Program, b: Body, pc: Int) -> List<wirm.Writeback> {
-    let operands = disposition.derived(b, pc, "call") ?? return []
-    program.writebacks.items[b.words[disposition.word_of(b, pc, operands[3])]]
 }
 
 fn slices(program: wirm.Program, place: Place) -> Bool {

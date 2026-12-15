@@ -163,6 +163,7 @@ struct Compiler<'checked> {
     checked: &'checked Checked,
     units: &'checked [ModuleUnit<'checked>],
     program: Program,
+    movable_inouts: Vec<Vec<Reg>>,
     plans: HashMap<CleanupPlan, u32>,
     paths: HashMap<Vec<Proj>, u32>,
     frames: Vec<FrameBuilder>,
@@ -724,7 +725,7 @@ fn compile_validated(
     units: &[ModuleUnit<'_>],
     build: Build,
 ) -> Result<Program, ExecutionError> {
-    let mut program = lower(checked, units, build)?;
+    let (mut program, movable_inouts) = lower(checked, units, build)?;
     if build == Build::Session
         && let (Some(main), Some(entry)) = (checked.main_fn(), program.main)
     {
@@ -745,7 +746,7 @@ fn compile_validated(
     }
     wizir::types::settle(&mut program);
     wizir::verify::verify(&program)?;
-    wizir::memory::optimize(&mut program);
+    wizir::memory::optimize(&mut program, &movable_inouts);
     if !matches!(build, Build::Unpropagated | Build::MonoUnpropagated) {
         wizir::memory::propagate(&mut program);
     }
@@ -824,7 +825,7 @@ fn lower(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     build: Build,
-) -> Result<Program, ExecutionError> {
+) -> Result<(Program, Vec<Vec<Reg>>), ExecutionError> {
     // The checker adds the prelude whether or not a caller did, so its module needs a unit too.
     assert_eq!(
         units.len(),
@@ -844,7 +845,7 @@ fn lower(
     );
     wizir::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();
-    Ok(compiler.program)
+    Ok((compiler.program, compiler.movable_inouts))
 }
 
 /// Each conformance as dictionaries see it, over its own type parameters.
@@ -917,6 +918,7 @@ fn new_compiler<'checked>(
             conformance_slots,
             ..Program::default()
         },
+        movable_inouts: Vec::new(),
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
         paths: HashMap::from([(Vec::new(), 0)]),
         frames: Vec::new(),
