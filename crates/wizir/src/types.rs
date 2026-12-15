@@ -32,6 +32,7 @@ pub struct Context<'program> {
     pub conformances: &'program [ConformanceDecl],
     /// Each body's parameter types and result.
     pub signatures: Vec<(Vec<TypeId>, TypeId)>,
+    pub parameter_modes: Vec<Vec<ParamMode>>,
     /// Each body's type parameter count and capture declarations, which a closure of it meets.
     pub closures: Vec<(u32, Vec<CaptureDecl>)>,
     /// The program's types and every type derived from them.
@@ -74,6 +75,11 @@ impl Program {
             consts: &self.consts,
             conformances: &self.conformances,
             signatures: signatures(&self.bodies),
+            parameter_modes: self
+                .bodies
+                .iter()
+                .map(|body| body.params.iter().map(|param| param.mode).collect())
+                .collect(),
             closures: closures(&self.bodies),
             types: RefCell::new(self.types.clone()),
             builtins: RefCell::new(HashMap::new()),
@@ -107,6 +113,10 @@ impl<'program> Context<'program> {
             consts,
             conformances,
             signatures: signatures(bodies),
+            parameter_modes: bodies
+                .iter()
+                .map(|body| body.params.iter().map(|param| param.mode).collect())
+                .collect(),
             closures: closures(bodies),
             types: RefCell::new(types.clone()),
             builtins: RefCell::new(HashMap::new()),
@@ -1205,6 +1215,14 @@ impl Walker<'_, '_> {
     ) -> Checked<TypeId> {
         let context = self.context;
         let arguments = self.arguments(state, window, writebacks)?;
+        for (slot, &(_, writeback)) in arguments.iter().enumerate() {
+            if !writeback
+                && matches!(state.get(window.0 as usize + slot), Some(Type::Lent(_)))
+                && !self.read_parameter(callee, slot)
+            {
+                return Err("a by-value call argument is owned");
+            }
+        }
         let mut binding = Binding::default();
         let (params, result) = match callee {
             Callee::Fn(_) | Callee::Dictionary(_) => {
@@ -1279,6 +1297,41 @@ impl Walker<'_, '_> {
         }
         self.instantiate_call(&params, &arguments, &mut binding)?;
         self.result(result, binding, annotation, taken)
+    }
+
+    fn read_parameter(&self, callee: Callee, slot: usize) -> bool {
+        let context = self.context;
+        match callee {
+            Callee::Fn(id) => {
+                context
+                    .fns
+                    .get(id.0 as usize)
+                    .and_then(|body| context.parameter_modes.get(body.0 as usize))
+                    .and_then(|modes| modes.get(slot))
+                    == Some(&ParamMode::Read)
+            }
+            Callee::Dictionary(index) => context
+                .tables
+                .dictionary_calls
+                .get(index as usize)
+                .and_then(|call| call.params.get(slot))
+                .is_some_and(|param| param.mode == ParamMode::Read),
+            Callee::Bound(_, index) => context
+                .tables
+                .bound_calls
+                .get(index as usize)
+                .and_then(|call| call.params.get(slot))
+                .is_some_and(|param| param.mode == ParamMode::Read),
+            Callee::Builtin(id) => {
+                slot == 0
+                    && context
+                        .world
+                        .builtins
+                        .get(id.0 as usize)
+                        .is_some_and(|builtin| builtin.row.first_read)
+            }
+            Callee::Value(_) | Callee::Struct(_) | Callee::Variant(..) => false,
+        }
     }
 
     /// A requirement call through a dictionary of its interface: the requirement's types at the
@@ -1415,6 +1468,9 @@ impl Walker<'_, '_> {
             }
             Op::Return(source) => {
                 let held = Self::value(state, source)?;
+                if !matches!(state.get(source as usize), Some(Type::Owned(_))) {
+                    return Err("a return delivers an owned value");
+                }
                 if !self.within(held, self.body.result) {
                     return Err("a return delivers its body's result type");
                 }
