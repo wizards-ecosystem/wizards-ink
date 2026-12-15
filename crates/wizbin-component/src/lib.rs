@@ -36,7 +36,9 @@ pub unsafe extern "C" fn wizbin_component_main(
     unsafe { wizbin::entry::<Runtime>(argc, argv, entries, image, launch) }
 }
 
-struct Runtime(Components);
+/// The runtime that gives an executable's components their instances.
+#[derive(Debug)]
+pub struct Runtime(Components);
 
 impl Extension for Runtime {
     const COMPONENTS: bool = true;

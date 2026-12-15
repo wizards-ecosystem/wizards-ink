@@ -3,8 +3,6 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Type, Value
 
 use crate::SlotTag;
 use crate::calls::emit_tag_in;
-use crate::dataflow::unique_reaching_assignment;
-use crate::guards::ListGuard;
 use crate::registers::NativeRegisters;
 use crate::sign::SignFacts;
 use crate::state::{STATE_FRAME_DEPTH, VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
@@ -12,16 +10,14 @@ use crate::{
     BORROWED_TAGS, CLEARED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
     SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_GUARD_FAILED,
-    ScalarType,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
 };
 use wizexec::native::{BLOCK_LOAN_FRAME_SHIFT, block_loan_tag};
 use wizir::code::Reg;
 
 use super::blocks::{direct_scalar_kind_at, emit_block_release, emit_release_held};
 use super::{
-    EmitContext, emit_raising_helper_call, emit_state_helper_call, exit_if, fallback_if,
-    store_scalar_result,
+    EmitContext, emit_raising_helper_call, emit_state_helper_call, fallback_if, store_scalar_result,
 };
 
 #[derive(Clone, Copy)]
@@ -87,26 +83,22 @@ pub(super) fn emit_borrow_reg(
         .brif(classes.object_like, objects, &[], scalars, &[]);
 
     builder.switch_to_block(objects);
-    let block_tag = if context.standalone {
-        let depth = builder.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            context.state,
-            STATE_FRAME_DEPTH,
-        );
-        let depth = builder.ins().uextend(types::I64, depth);
-        let frame = builder
-            .ins()
-            .ishl_imm_u(depth, i64::from(BLOCK_LOAN_FRAME_SHIFT));
-        let local_loan = builder.ins().bor_imm_u(frame, block_loan_tag(0, src));
-        let existing = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
-        let inherited = regs.raw_tag(builder, src);
-        builder.ins().select(existing, inherited, local_loan)
-    } else {
-        builder.ins().iconst(types::I64, SLOT_BLOCK_BORROWED)
-    };
+    let depth = builder.ins().load(
+        types::I32,
+        MemFlagsData::trusted(),
+        context.state,
+        STATE_FRAME_DEPTH,
+    );
+    let depth = builder.ins().uextend(types::I64, depth);
+    let frame = builder
+        .ins()
+        .ishl_imm_u(depth, i64::from(BLOCK_LOAN_FRAME_SHIFT));
+    let local_loan = builder.ins().bor_imm_u(frame, block_loan_tag(0, src));
+    let existing = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
+    let inherited = regs.raw_tag(builder, src);
+    let block_tag = builder.ins().select(existing, inherited, local_loan);
     let borrowed = emit_borrowed_tag(builder, classes, block_tag);
     regs.set(builder, dst, value, borrowed);
     builder.ins().jump(joined, &[]);
@@ -116,37 +108,6 @@ pub(super) fn emit_borrow_reg(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-}
-
-/// The owner holds an integer list, shared or not, of at least the length the accesses need.
-pub(crate) fn emit_int_list_guard(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    guard: ListGuard,
-) {
-    let EmitContext {
-        state, regs, exit, ..
-    } = context;
-    let tag = regs.tag(builder, guard.owner);
-    let list = emit_tag_in(
-        builder,
-        tag,
-        &[SLOT_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_OBJECT],
-    );
-    let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, list, 0);
-    exit_if(builder, regs, unsupported, exit, pc, STATUS_GUARD_FAILED);
-    let view = regs.value(builder, guard.owner);
-    let pointer = builder.func.dfg.value_type(state);
-    let view = resize_integer(builder, view, pointer);
-    let len = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let too_short =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::UnsignedLessThan, len, guard.minimum_len as i64);
-    exit_if(builder, regs, too_short, exit, pc, STATUS_GUARD_FAILED);
 }
 
 pub(super) fn emit_int_list_check(
@@ -206,7 +167,6 @@ pub(super) fn emit_int_list_read(
     let EmitContext {
         state,
         regs,
-        guarded_lists,
         helpers,
         kinds,
         ..
@@ -226,15 +186,6 @@ pub(super) fn emit_int_list_read(
                 pc as i64,
             ],
         );
-        return;
-    }
-    if let Some(owner) = guarded_lists[pc] {
-        let pointer = builder.func.dfg.value_type(state);
-        let element = emit_guarded_element(builder, regs, pointer, owner, index);
-        let value = builder
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), element, 0);
-        store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
         return;
     }
     let slow = builder.create_block();
@@ -302,7 +253,6 @@ pub(super) fn emit_int_list_write(
     let EmitContext {
         state,
         regs,
-        guarded_lists,
         helpers,
         kinds,
         ..
@@ -321,25 +271,6 @@ pub(super) fn emit_int_list_write(
         );
         builder.ins().jump(joined, &[]);
     };
-    // The guard licenses the bounds; sharing is the owner's tag, which every helper that can share it reloads.
-    if let Some(owner) = guarded_lists[pc] {
-        let tag = regs.tag(builder, owner);
-        let unique = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
-        builder.set_cold_block(slow);
-        builder.ins().brif(unique, fast, &[], slow, &[]);
-
-        builder.switch_to_block(fast);
-        let pointer = builder.func.dfg.value_type(state);
-        let element = emit_guarded_element(builder, regs, pointer, owner, index);
-        emit_element_store(builder, regs, element, value, joined);
-
-        builder.switch_to_block(slow);
-        write_helper(builder);
-        builder.switch_to_block(joined);
-        return;
-    }
     let candidate = builder.create_block();
     let tag = regs.tag(builder, root);
     let owned = builder
@@ -586,11 +517,7 @@ pub(super) fn emit_release_register(
     reg: Reg,
 ) {
     let EmitContext { regs, helpers, .. } = context;
-    if direct_scalar_kind_at(context, pc, reg).is_some()
-        || (context.guarded_borrows.contains(&true)
-            && unique_reaching_assignment(context.body, context.program, pc, reg)
-                .is_some_and(|(at, _)| context.guarded_borrows[at]))
-    {
+    if direct_scalar_kind_at(context, pc, reg).is_some() {
         regs.clear(builder, reg);
         return;
     }
@@ -770,22 +697,6 @@ fn emit_view_element(
     let data = builder
         .ins()
         .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-    emit_element_at(builder, pointer, data, index)
-}
-
-fn emit_guarded_element(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    pointer: Type,
-    owner: Reg,
-    index: Reg,
-) -> Value {
-    let view = regs.value(builder, owner);
-    let view = resize_integer(builder, view, pointer);
-    let data = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-    let index = regs.value(builder, index);
     emit_element_at(builder, pointer, data, index)
 }
 

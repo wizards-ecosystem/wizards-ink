@@ -86,7 +86,7 @@ runs its checks.
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
 each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block a program declares on the VM, and
-checks that the VM and the native tier agree on each `main`. A sample of the run programs, and all of them in the
+checks that the VM and the program's native code, loaded in process, agree on each `main`. A sample of the run programs, and all of them in the
 ignored soak run, must also agree with frame reuse off and as unoptimized native code, the configuration differential
 of Csmith (Yang et al., PLDI 2011) and wasmtime's fuzzing. Each sampled concurrent program also runs under PCT
 schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must end with no internal error and no

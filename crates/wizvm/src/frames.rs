@@ -153,16 +153,6 @@ impl Vm<'_> {
             plan: 0,
             taken: Vec::new(),
             call_site: site,
-            #[cfg(not(target_family = "wasm"))]
-            native: None,
-            #[cfg(not(target_family = "wasm"))]
-            native_resident: false,
-            #[cfg(not(target_family = "wasm"))]
-            native_suppressed_pc: None,
-            #[cfg(not(target_family = "wasm"))]
-            native_refused: Vec::new(),
-            #[cfg(not(target_family = "wasm"))]
-            native_chunk: None,
         });
         for (index, slot) in args.drain(..).enumerate() {
             let index = index as u32;
@@ -243,8 +233,6 @@ impl Vm<'_> {
             Slot::Bool(value) => Slot::Bool(*value),
             Slot::Unit => Slot::Unit,
             Slot::Direct(value) => Slot::Direct(value.clone()),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(value) => Slot::Native(value.clone()),
             Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
             Slot::BorrowedPlace { owner, path } => {
                 Slot::from_value(self.read_borrowed_place(*owner, path))
@@ -271,8 +259,6 @@ impl Vm<'_> {
         match self.resolved_slot(owner) {
             Slot::Direct(value) => value.copy_selected(path),
             Slot::Cell(cell) => cell.borrow().copy_selected(path),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(value) => value.clone().into_value().copy_selected(path),
             _ => None,
         }
     }
@@ -339,8 +325,6 @@ impl Vm<'_> {
             Slot::Bool(value) => Value::Bool(*value),
             Slot::Unit => Value::Unit,
             Slot::Direct(value) => value.clone(),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
         })
@@ -462,7 +446,6 @@ impl Vm<'_> {
         #[cfg(not(target_family = "wasm"))]
         fn tag(slot: &Slot) -> Option<(wizir::ids::EnumId, u32)> {
             match slot {
-                Slot::Native(value) => value.enum_tag(),
                 Slot::Direct(value) => value.variant_of(),
                 _ => None,
             }
@@ -539,8 +522,6 @@ impl Vm<'_> {
             Slot::Bool(value) => Value::Bool(value),
             Slot::Unit => Value::Unit,
             Slot::Direct(value) => value,
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(value) => value.into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(owner),
             Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(owner, &path),
@@ -555,8 +536,6 @@ impl Vm<'_> {
             Slot::Bool(value) => Value::Bool(*value),
             Slot::Unit => Value::Unit,
             Slot::Direct(value) => value.clone(),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(*owner),
             Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
@@ -596,8 +575,6 @@ impl Vm<'_> {
         let reaches = match &self.regs[at] {
             Slot::Direct(value) => value.reaches_channel(),
             Slot::Cell(cell) => cell.borrow().reaches_channel(),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(_) => true,
             _ => false,
         };
         if reaches {

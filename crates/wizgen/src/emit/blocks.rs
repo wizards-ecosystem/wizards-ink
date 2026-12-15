@@ -1,19 +1,16 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, Value, types};
 
-use crate::SlotTag;
 use crate::aggregates::Shape;
 use crate::calls::emit_tag_in;
 use crate::dataflow::unique_reaching_assignment;
-use crate::guarded_returns::DirectPredicate;
 use crate::preparation::scalar_kind_at;
-use crate::state::{STATE_RELEASES, STATE_RETAINS};
 use crate::{OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, ScalarType};
 use wizexec::interp::heap::{
     BLOCK_COUNT_MASK, BLOCK_ENUM, BLOCK_FIELDS, BLOCK_ID, BLOCK_IMMORTAL, BLOCK_KIND, BLOCK_LEN,
     BLOCK_REACH_MASK, BLOCK_VARIANT, BLOCK_WORD,
 };
-use wizexec::interp::value::{Block, VALUE_PAYLOAD, VALUE_SIZE, value_kind};
+use wizexec::interp::value::{VALUE_PAYLOAD, VALUE_SIZE, value_kind};
 use wizir::code::{Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 use wizir::ids::EnumId;
 
@@ -108,11 +105,11 @@ pub(super) fn emit_block_field_load(
     });
     if let Some(field_block) = field_block {
         match mode {
-            OperandMode::Move => emit_block_take(builder, context, block, at, field_block),
+            OperandMode::Move => emit_block_take(builder, block, at, field_block),
             // A lent field is retained: a borrowed register must name the register whose
             // count keeps its block alive, and a field's block has no register of its own.
             OperandMode::Copy | OperandMode::Borrow => {
-                emit_block_retain(builder, context, field_block);
+                emit_block_retain(builder, field_block);
             }
         }
     }
@@ -214,13 +211,7 @@ fn emit_expected_kind(builder: &mut FunctionBuilder<'_>, kind: Value, scalar: Op
 
 /// A move out of a block nothing else holds leaves `Unit` in the field and forgets the block's
 /// cached reach, as `make_mut` does; a shared one is copied.
-fn emit_block_take(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    block: Value,
-    at: i32,
-    field_block: Value,
-) {
+fn emit_block_take(builder: &mut FunctionBuilder<'_>, block: Value, at: i32, field_block: Value) {
     let word = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), block, BLOCK_WORD);
@@ -243,18 +234,14 @@ fn emit_block_take(
     builder.ins().jump(taken, &[]);
 
     builder.switch_to_block(share);
-    emit_block_retain(builder, context, field_block);
+    emit_block_retain(builder, field_block);
     builder.ins().jump(taken, &[]);
 
     builder.switch_to_block(taken);
 }
 
 /// One more count on a block; an immortal block, which other threads read, is never written.
-pub(super) fn emit_block_retain(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    block: Value,
-) {
+pub(super) fn emit_block_retain(builder: &mut FunctionBuilder<'_>, block: Value) {
     let word = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), block, BLOCK_WORD);
@@ -268,7 +255,6 @@ pub(super) fn emit_block_retain(
     builder
         .ins()
         .store(MemFlagsData::trusted(), counted, block, BLOCK_WORD);
-    emit_count(builder, context, STATE_RETAINS);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -304,24 +290,9 @@ pub(crate) fn emit_block_release(
     builder
         .ins()
         .store(MemFlagsData::trusted(), word, block, BLOCK_WORD);
-    emit_count(builder, context, STATE_RELEASES);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-}
-
-/// One inline count operation for the runtime's counters, which only a hosted run can turn on.
-fn emit_count(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, offset: i32) {
-    if context.standalone {
-        return;
-    }
-    let total = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), context.state, offset);
-    let total = builder.ins().iadd_imm_s(total, 1);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), total, context.state, offset);
 }
 
 pub(super) fn emit_field_path_helper(
@@ -387,17 +358,6 @@ pub(super) fn emit_block_construct(
         body,
         ..
     } = context;
-    if count == 0 && !context.standalone {
-        if context.owners[pc][dst as usize] {
-            emit_release_held(builder, context, pc, dst);
-        }
-        let value = builder
-            .ins()
-            .iconst(types::I64, Block::fieldless_raw(kind, id, variant));
-        let tag = builder.ins().iconst(types::I64, SLOT_BLOCK_OBJECT);
-        regs.set(builder, dst, value, tag);
-        return;
-    }
     let args = [
         state,
         regs.base,
@@ -419,53 +379,6 @@ pub(super) fn emit_block_construct(
         exit,
         pc,
     );
-}
-
-pub(crate) fn emit_direct_predicate(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    start: Reg,
-    predicate: DirectPredicate,
-) -> Value {
-    let EmitContext { regs, .. } = context;
-    match predicate {
-        DirectPredicate::ScalarEq { param, value } => {
-            let source = start + param;
-            let source_value = regs.value(builder, source);
-            let same_value = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, source_value, value.bits());
-            if direct_scalar_kind_at(context, pc, source) == Some(value.kind()) {
-                return same_value;
-            }
-            let source_tag = regs.tag(builder, source);
-            let same_tag = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, source_tag, value.kind().tag());
-            builder.ins().band(same_value, same_tag)
-        }
-        DirectPredicate::Variant { param, id, variant } => {
-            let source = start + param;
-            let tag = regs.tag(builder, source);
-            let block = emit_is_block(builder, tag);
-            let read_header = builder.create_block();
-            let joined = builder.create_block();
-            let result = builder.append_block_param(joined, types::I8);
-            let not_block = builder.ins().iconst(types::I8, 0);
-            builder
-                .ins()
-                .brif(block, read_header, &[], joined, &[not_block.into()]);
-
-            builder.switch_to_block(read_header);
-            let pointer = regs.value(builder, source);
-            let matches = emit_block_variant_match(builder, pointer, id, variant);
-            builder.ins().jump(joined, &[matches.into()]);
-
-            builder.switch_to_block(joined);
-            result
-        }
-    }
 }
 
 pub(crate) fn direct_scalar_kind_at(

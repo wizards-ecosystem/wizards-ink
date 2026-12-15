@@ -150,18 +150,17 @@ an instruction the lowering does not compile yet; `wzi build --emit image` write
 frontend monomorphizes the program, Cranelift lowers the mono image into an object linked
 against a runtime archive with no checker in its dependencies, the image travels in the
 executable as its metadata beside a launch computed at build from the checked source, and an
-instruction the lowering cannot compile refuses the build instead of falling back. Two more
-executors exist and neither is part of the product. The hot-region native tier, the current
-form of that lowering, compiles regions inside a VM run and is reachable only from tests and
-from the benchmark and allocation runners that link the library. The tree walker interprets the typed AST as a
+instruction the lowering cannot compile refuses the build instead of falling back.
+`wizgen::load(program, launch)` places the same lowering in Cranelift's JIT and runs it in
+process on the executable's own runtime, for tests and for the benchmark and allocation
+runners; there is no second lowering. The tree walker interprets the typed AST as a
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
 `wizgen::object(program, launch, target)` takes a verified mono program, a source-authorized
 launch record and the target. It serializes the record against the image it embeds. It produces the same relocatable object for the same inputs at ADR-0230's
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
-Object emission runs the hot-region tier's lowering with every body entered at its
-first instruction, and refuses the program, naming each body and instruction class, when any
+Object emission compiles every body, entered at its first instruction, and refuses the program, naming each body and instruction class, when any
 instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision, channel
 operations hand scheduling requests to `wizexec`. A channel constructor passed as a function
 value uses the same request as a direct call. Timer, socket connect and listener setup calls
@@ -242,7 +241,7 @@ before Float arithmetic can produce a non-finite value.
 
 G-027's shared admission owner tracks semantic call permits independently of diagnostic
 traces and register frames. The native lowering keeps one heap-continuation driver, the
-call trampoline, for both VM-hosted and standalone native execution: a call request names a
+call trampoline: a call request names a
 target, argument owner, source site and caller continuation; admission precedes body
 execution and return resumes that continuation. A call between compiled bodies runs
 directly when it can. Each direct body also has a direct entry that takes its arguments and
@@ -262,15 +261,12 @@ calls use at most the budget, plus one direct frame, plus the deepest helper tha
 calls, and never come nearer the thread's low bound than the guard; Cranelift probes every
 frame larger than a guard page. Any other call, and any call deeper than the 256 register
 windows one entry has, also goes to the trampoline. When a directly called
-body leaves compiled code, to yield, fall back to the VM, trap, request a call, or hand an
+body leaves compiled code, to yield, trap, request a call, or hand an
 instruction that needs the state's own register window to its resumable entry, each caller
 on the way out copies its register window into the state as a trampoline frame and the
 trampoline gives every such frame the permit its inline admission counted, so the
-continuation resumes exactly where it stopped, with the same permits. Guarded-return
-summaries admit and release their call inline on the same conditions. Ordinary
-arithmetic/loops remain native. VM fallback transfers live values, cleanup and permits
-without replay or recharge. Unsupported semantic operations remain explicit eligibility
-refusals. The stack floor and the window count are representation guards, never the
+continuation resumes exactly where it stopped, with the same permits. Unsupported semantic
+operations remain explicit refusals at build. The stack floor and the window count are representation guards, never the
 declared limit
 ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
 continuation controls, independent transition reference and portable countdown retain
@@ -1048,8 +1044,7 @@ The [2026-10-09 reference extension](https://github.com/wizards-ecosystem/wizard
 adds independent observations beside the pass-contract table. Standard-library-only
 models admit 57 capture cases and 14 owner-delivery cases, including ordered
 cleanup on ordinary and abnormal exits. Typed primary and suppressed failures and output
-are compared with the tree walker, VM and native-enabled VM, `tested`. The latter may
-fall back to VM execution and supplies no complete-native claim for those cases.
+are compared with the tree walker, VM and native code, `tested`.
 
 A finite scheduler model enumerates legal blocking, wakeup, shielded cleanup and nested
 join transitions. Declared-depth and cleanup profiles run under FIFO and four seeds on

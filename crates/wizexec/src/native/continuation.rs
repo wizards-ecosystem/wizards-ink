@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::NonNull;
 
@@ -7,9 +6,8 @@ use crate::execution::{
 };
 use crate::interp::heap::deactivate_frame;
 use crate::interp::value::{
-    Capture, Heap, PlaceError, TaskResult, Value as GuestValue, cleanup_plan, cleanup_values,
+    Capture, Heap, PlaceError, Value as GuestValue, cleanup_plan, cleanup_values,
 };
-use crate::native::SlotTag;
 use wizir::code::{BodyId, Callee, Mode, Op, ParamMode, Place, Program, Reg, Root};
 use wizir::ids::ConstId;
 use wizir::span::Span;
@@ -19,22 +17,19 @@ use super::hosted::{
     call_builtin, place_steps, with_mut_place_root, with_place_root, write_selected_place,
 };
 use super::objects::{
-    NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
-    NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
+    NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeSlot,
 };
 use super::state::{NativeState, is_owned_tag};
-use super::tasks::NativeScalarTask;
 use super::{
-    CompiledBody, CompiledProgram, HELPER_DELIVERY, HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS,
-    LocalWriteback, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule,
-    NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
-    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_KIND_MASK, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED,
-    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN,
-    STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
-    ScheduleOp, TRAP_RAISED, block_loan_origin, count_transition, direct_stack_floor, stack,
+    CompiledBody, CompiledProgram, HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS, LocalWriteback,
+    NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule, NativeTrap,
+    NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
+    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_KIND_MASK, SLOT_OBJECT,
+    SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
+    STATUS_CLEANUP, STATUS_FINISHED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_RETIRE,
+    STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK,
+    STATUS_YIELDED, ScheduleOp, TRAP_RAISED, block_loan_origin, direct_stack_floor, stack,
 };
 
 enum ReturnedWriteback {
@@ -97,9 +92,6 @@ impl CompiledProgram {
         captures: Vec<Capture>,
     ) -> Result<NativeState, String> {
         let body = program.closure_target(module, site, instance);
-        if !self.supports_region(body, 0) {
-            return Err(format!("spawned body {} has no compiled entry", body.0));
-        }
         let mut state = self.start_region(body)?;
         state.set_captures(captures);
         Ok(state)
@@ -115,13 +107,6 @@ impl CompiledProgram {
         let chunk = self.drive_chunk(state, host, task, fuel);
         if state.reuse_frames {
             deactivate_frame();
-        }
-        match chunk {
-            Ok((NativeChunk::VmFallback | NativeChunk::GuardFailed, _)) => {
-                count_transition(|count| count.vm_fallbacks += 1);
-            }
-            Ok((NativeChunk::Yielded, _)) => count_transition(|count| count.yields += 1),
-            _ => {}
         }
         chunk
     }
@@ -143,22 +128,12 @@ impl CompiledProgram {
             }
             let compiled = self.compiled(state.body)?;
             state.activate_heap_frame(compiled.reuse_capacity);
-            let summary = state.summary.take();
-            let exit = if summary.is_some() {
-                NativeExit {
-                    fuel: remaining,
-                    ..NativeExit::default()
-                }
-            } else {
-                self.enter_machine(compiled, state, host, remaining)?
-            };
+            let exit = self.enter_machine(compiled, state, host, remaining)?;
             let active = state.body;
-            let compiled = self.compiled(active)?;
             state.pc = exit.pc;
             remaining = exit.fuel;
             match exit.status {
                 STATUS_CALL => {
-                    count_transition(|count| count.call_exits += 1);
                     if let Some(refused) =
                         self.enter_call_exit(state, host, task, &exit, Vec::new())
                     {
@@ -168,7 +143,6 @@ impl CompiledProgram {
                     continue;
                 }
                 STATUS_VALUE_CALL => {
-                    count_transition(|count| count.call_exits += 1);
                     if let Some(refused) = self.enter_value_call(state, host, task, &exit) {
                         return Ok((refused, remaining));
                     }
@@ -182,7 +156,6 @@ impl CompiledProgram {
                     continue;
                 }
                 STATUS_SPAWN => {
-                    count_transition(|count| count.spawn_exits += 1);
                     return Ok((
                         NativeChunk::Spawn {
                             dst: exit.dst,
@@ -237,7 +210,6 @@ impl CompiledProgram {
                 STATUS_YIELDED if state.evaluating_constant() => continue,
                 STATUS_YIELDED => return Ok((NativeChunk::Yielded, remaining)),
                 STATUS_VM_FALLBACK => return Ok((NativeChunk::VmFallback, remaining)),
-                STATUS_GUARD_FAILED => return Ok((NativeChunk::GuardFailed, remaining)),
                 STATUS_INVALID_PC => {
                     return Err(format!(
                         "body {} resumed at invalid native instruction {}",
@@ -252,9 +224,7 @@ impl CompiledProgram {
                     ));
                 }
             }
-            if let Some(chunk) =
-                self.finished_chunk(compiled, state, host, active, &exit, summary)?
-            {
+            if let Some(chunk) = self.finished_chunk(state, host, active, &exit)? {
                 return Ok((chunk, remaining));
             }
         }
@@ -315,7 +285,6 @@ impl CompiledProgram {
             super::invariants::unique_tags_hold(state),
             "compiled code writes in place only through storage nothing else shares"
         );
-        state.flush_counts();
         state.machine_base = std::ptr::null_mut();
         state.machine_end = std::ptr::null_mut();
         drop(windows);
@@ -335,17 +304,12 @@ impl CompiledProgram {
     ) -> Option<NativeChunk> {
         let active = state.body;
         let target = BodyId(exit.target);
-        let Some(callee) = self
-            .bodies
-            .get(target.0 as usize)
-            .and_then(Option::as_ref)
-            .filter(|callee| callee.facts.entries.first() == Some(&true))
-        else {
+        let Some(callee) = self.bodies.get(target.0 as usize) else {
             return Some(NativeChunk::VmFallback);
         };
         let writebacks = self.bodies[active.0 as usize]
-            .as_ref()
-            .and_then(|caller| caller.writebacks.get(&exit.pc))
+            .writebacks
+            .get(&exit.pc)
             .map_or(&[][..], Vec::as_slice);
         if writebacks.iter().any(|entry| entry.fields.is_none()) {
             let program = host.program();
@@ -429,9 +393,6 @@ impl CompiledProgram {
             let Some(target) = program.callee_body(Callee::Dictionary(declaration)) else {
                 return Some(NativeChunk::VmFallback);
             };
-            if !self.supports_region(target, 0) {
-                return Some(NativeChunk::VmFallback);
-            }
             let call = NativeExit {
                 target: target.0,
                 dst,
@@ -505,9 +466,6 @@ impl CompiledProgram {
             }
             _ => return Some(NativeChunk::VmFallback),
         };
-        if !self.supports_region(target, 0) {
-            return Some(NativeChunk::VmFallback);
-        }
         for reg in start..end {
             if state.borrowed(reg) {
                 let value = state.take_value(reg).expect("a checked borrowed argument");
@@ -553,9 +511,6 @@ impl CompiledProgram {
         let Ok(callee) = self.compiled(target) else {
             return Some(NativeChunk::VmFallback);
         };
-        if callee.facts.entries.first() != Some(&true) {
-            return Some(NativeChunk::VmFallback);
-        }
         let call = NativeExit {
             target: target.0,
             dst,
@@ -570,12 +525,10 @@ impl CompiledProgram {
     /// The chunk for a finished body; `None` when a returning frame continues in its caller.
     fn finished_chunk(
         &self,
-        compiled: &CompiledBody,
         state: &mut NativeState,
         host: &mut dyn NativeHost,
         active: BodyId,
         exit: &NativeExit,
-        summary: Option<(i64, i64)>,
     ) -> Result<Option<NativeChunk>, String> {
         if exit.trap == TRAP_RAISED {
             return state
@@ -597,11 +550,8 @@ impl CompiledProgram {
                 active.0, exit.trap
             ));
         }
-        let source = summary.is_none().then_some(exit.result);
-        let (value, tag) = summary.unwrap_or_else(|| {
-            let [value, tag] = state.registers.as_chunks::<2>().0[exit.result as usize];
-            (value, tag)
-        });
+        let source = exit.result;
+        let [value, tag] = state.registers.as_chunks::<2>().0[source as usize];
         if matches!(tag, SLOT_UNINIT | SLOT_OPAQUE) {
             return Ok(Some(NativeChunk::VmFallback));
         }
@@ -615,7 +565,6 @@ impl CompiledProgram {
                 return Ok(Some(NativeChunk::VmFallback));
             }
             if writebacks.iter().any(|entry| entry.fields.is_none()) {
-                let source = source.expect("a projected inout call returns a register");
                 return Ok(state.finish_projected_call(source, host, writebacks));
             }
             let (dst, cache_const) = (caller.dst, caller.cache_const);
@@ -628,18 +577,7 @@ impl CompiledProgram {
             }
             return Ok(None);
         }
-        if compiled
-            .facts
-            .result
-            .is_some_and(|expected| Some(expected) != ScalarType::from_tag(tag))
-        {
-            return Err(format!(
-                "body {} returned a different native scalar kind",
-                active.0
-            ));
-        }
-        let register = source.ok_or_else(|| format!("body {} returned no register", active.0))?;
-        Ok(Some(NativeChunk::Returned(register)))
+        Ok(Some(NativeChunk::Returned(source)))
     }
 }
 
@@ -826,23 +764,19 @@ impl NativeState {
         self.body = BodyId(exit.target);
         self.pc = 0;
         self.activate_heap_frame(callee.reuse_capacity);
-        self.summary =
-            (exit.tag != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.tag)));
     }
 
     fn finish_call(
         &mut self,
         value: i64,
         tag: i64,
-        source: Option<Reg>,
+        source: Reg,
         depth: &mut CallDepth,
         writebacks: &[LocalWriteback],
     ) {
-        let returned_inout = writebacks.iter().find(|entry| Some(entry.param) == source);
-        if let Some(reg) = source
-            && returned_inout.is_none()
-        {
-            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+        let returned_inout = writebacks.iter().find(|entry| entry.param == source);
+        if returned_inout.is_none() {
+            self.registers[source as usize * 2 + 1] = SLOT_UNINIT;
         }
         let finals: Vec<_> = writebacks
             .iter()
@@ -1012,84 +946,11 @@ impl NativeState {
         }
     }
 
-    pub fn has_started_tasks(&self) -> bool {
-        !self.started.is_empty()
-    }
-
-    pub fn take_started_tasks(&mut self) -> Vec<NativeStartedTask> {
-        std::mem::take(&mut self.started)
-    }
-
-    pub(super) fn start_task(&mut self, dst: Reg, src: Reg, pc: u32) -> i32 {
-        let mut depth = CallDepth::new(self.task_profile);
-        let Ok(permit) = depth.admit() else {
-            return HELPER_FALLBACK;
-        };
-        let Some(spawn) = self.take_spawn(dst, src) else {
-            depth.retire(permit);
-            return HELPER_FALLBACK;
-        };
-        let handle = self.publish_spawn(spawn.dst);
-        self.started.push(NativeStartedTask {
-            body: spawn.body,
-            captures: spawn.captures,
-            caller_body: spawn.caller_body,
-            pc,
-            handle,
-            depth,
-            ownership: CallOwnership::Guest(permit),
-        });
-        HELPER_SUCCESS
-    }
-
-    pub fn take_spawn(&mut self, dst: Reg, src: Reg) -> Option<NativeSpawn> {
-        if [dst, src]
-            .into_iter()
-            .any(|reg| reg as usize >= self.register_count())
-        {
-            return None;
-        }
-        if !self
-            .object_handle(src)
-            .and_then(|handle| self.objects[handle].as_ref())
-            .is_some_and(|object| matches!(object, NativeObject::ScalarClosure(_)))
-        {
-            return None;
-        }
-        let Some(NativeObject::ScalarClosure(closure)) = self.take_native_object(src) else {
-            unreachable!("a validated native spawn consumes its closure")
-        };
-        Some(NativeSpawn {
-            body: closure.plan.body,
-            captures: closure.captures(),
-            caller_body: self.body,
-            pc: self.pc,
-            dst: NativeSpawnDestination {
-                register: dst,
-                result_scalar: closure.plan.result_scalar,
-            },
-        })
-    }
-
-    pub fn publish_spawn(&mut self, destination: NativeSpawnDestination) -> NativePendingHandle {
-        let dst = destination.register;
-        if destination.result_scalar.is_none() {
-            let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
-            self.write_guest(dst, GuestValue::Task(handle.clone()));
-            NativePendingHandle::Heap(handle)
-        } else {
-            let handle = NativeScalarTask::new(self.task_arena());
-            self.write_object(dst, NativeObject::ScalarTask(handle.clone()));
-            NativePendingHandle::Compact(handle)
-        }
-    }
-
     pub fn resume_spawn(&mut self, pc: u32) {
         self.pc = pc;
     }
 
     pub fn into_continuation(mut self) -> NativeContinuation {
-        count_transition(|count| count.exports += 1);
         let mut windows = std::mem::take(&mut self.call_frames)
             .into_iter()
             .map(|frame| ExportedWindow {
@@ -1234,26 +1095,6 @@ impl NativeState {
         copy.extend_from_slice(slots);
         Some(copy)
     }
-}
-
-/// A refused admission starts nothing, and the spawn leaves compiled code for the VM's ordinary refusal.
-#[expect(
-    clippy::missing_safety_doc,
-    reason = "the helper ABI: compiled code is the only caller, passing what the SAFETY comments rely on"
-)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_spawn(
-    state: *mut NativeState,
-    dst: u32,
-    src: u32,
-    pc: u32,
-) -> i32 {
-    // SAFETY: the native entry ABI passes an exclusive pointer to its live
-    // state and suspends that borrow for the complete helper call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    state.start_task(dst, src, pc)
 }
 
 /// The first call also hands over the innermost callee; the call from the entry's own frame completes the chain.

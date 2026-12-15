@@ -4,7 +4,7 @@ use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::ScalarType;
-use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
+use super::dataflow::{entry_reaches_without_write, reaching_writes};
 
 type Query = (usize, Reg);
 
@@ -88,29 +88,6 @@ pub(super) fn scalar_kind_at(
         }
     }
     result
-}
-
-pub(super) fn borrowed_list_origin(
-    body: &Body,
-    program: &Program,
-    mut before: usize,
-    mut reg: Reg,
-) -> Option<(usize, Reg)> {
-    let mut visiting = HashSet::new();
-    loop {
-        if !visiting.insert((before, reg)) {
-            return None;
-        }
-        let (pc, op) = unique_reaching_assignment(body, program, before, reg)?;
-        match op {
-            Op::Load(_, local_operand!(owner, OperandMode::Borrow)) => return Some((pc, owner)),
-            Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
-                before = pc;
-                reg = src;
-            }
-            _ => return None,
-        }
-    }
 }
 
 /// The register a copy writes and the one it reads.

@@ -35,20 +35,10 @@ pub(super) struct PendingTask {
     pub(super) stack: Rc<Vec<StackEntry>>,
 }
 
-#[cfg(not(target_family = "wasm"))]
-pub(super) struct PendingNativeTask {
-    pub(super) body: BodyId,
-    pub(super) captures: Vec<wizexec::native::NativeValue>,
-    pub(super) site: Site,
-    pub(super) stack: Rc<Vec<StackEntry>>,
-}
-
 /// Where a live scheduler slot is; a finished task's answer moved into the handle callers hold.
 pub(super) enum TaskState {
     Running,
     ReadyStart(PendingTask),
-    #[cfg(not(target_family = "wasm"))]
-    ReadyNative(PendingNativeTask),
     Ready(Saved),
     Blocked(Saved, WaitReason),
     Waiting(Saved, WaitReason),
@@ -131,7 +121,7 @@ pub(super) struct Task {
     pub(super) key: TaskKey,
     pub(super) depth: CallDepth,
     pub(super) entry: Option<CallOwnership>,
-    pub(super) heap: Option<TaskContext>,
+    pub(super) heap: TaskContext,
     pub(super) state: TaskState,
     /// The scope that waits for it. `main` is the one task without one.
     pub(super) scope: Option<usize>,
@@ -277,14 +267,12 @@ impl Vm<'_> {
         self.tasks.allocate()
     }
 
-    /// A native closure task gets its heap context only if it comes to need a frame.
     pub(super) fn register_task_state(
         &mut self,
         prepared: PreparedTask,
         state: TaskState,
         handle: SchedulerTaskHandle,
         holds_resource: bool,
-        heap: bool,
     ) {
         let PreparedTask {
             key,
@@ -303,7 +291,7 @@ impl Vm<'_> {
             key,
             depth,
             entry: Some(ownership),
-            heap: heap.then(|| TaskContext::new(TaskActivation::Inactive)),
+            heap: TaskContext::new(TaskActivation::Inactive),
             state,
             scope: Some(scope),
             open: Vec::new(),
@@ -402,19 +390,6 @@ impl Vm<'_> {
         let results = self.scope_mut(scope).results.exit_results();
         retire_results(results);
         self.free_scope(scope);
-    }
-
-    /// Whether the current task has a cancellation or failed scope to take, so a yielding
-    /// continuation unwinds.
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn failure_pending(&self) -> bool {
-        let task = self.task(self.current);
-        let floor = self.cleanup_floor().min(task.open.len());
-        self.dirty.is_empty()
-            && ((task.cancelling && !self.cleanup_shielded())
-                || task.open[floor..]
-                    .iter()
-                    .any(|scope| self.scope(*scope).raises_failure()))
     }
 
     /// The scope still running under a failed scope, whose raise waits until it ends.
@@ -694,7 +669,6 @@ impl Vm<'_> {
             state,
             SchedulerTaskHandle::Heap(handle),
             holds_resource,
-            true,
         );
         Ok(())
     }
@@ -738,9 +712,7 @@ impl Vm<'_> {
             "a pending root is cleaned before task retirement"
         );
         assert_eq!(task.depth.active(), 0, "a retired task has no live calls");
-        if let Some(heap) = &mut task.heap {
-            heap.finish();
-        }
+        task.heap.finish();
         // Pay a budget here too, so the queue drains at the rate tasks retire.
         drain_deferred(DEFERRED_DROP_BUDGET);
         self.tasks.retire(id);
