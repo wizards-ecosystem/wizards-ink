@@ -1437,6 +1437,13 @@ The `new NAME` command checks the package name against the toolchain's levels, w
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
 
+For `add` and `update`, the resolver supplies the selected package identities,
+trees and dependencies. The loader verifies each tree and outlines its sources
+once. Those outlines supply both the modules for analysis and the foreign
+declarations for the new lock. When reading a saved lock, the loader compares
+the recorded facts with those derived from the verified tree. Both paths
+check the graph, import scopes and plugin declarations before assessment.
+
 When policy denies a change, `add` and `update` ask for confirmation only if
 `--non-interactive` is absent and `wizfiles terminal` confirms that the
 inherited input is a terminal. The host reads no input. The driver asks once

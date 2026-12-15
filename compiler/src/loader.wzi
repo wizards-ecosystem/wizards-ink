@@ -649,19 +649,66 @@ fn package_graph(
     Ok(Some(describe(package, resolved, locked_text, Some(toolchain.target))))
 }
 
+pub struct Pin {
+    name: String
+    version: Version
+    source: lock.Source
+    tree: String
+    dependencies: List<String>
+    provenance: lock.Provenance?
+    yanked: Bool
+}
+
+pub enum Plan {
+    Saved((lock.Lock, String)?)
+    Update(lock.Lock, List<Pin>)
+}
+
+pub struct Assessment {
+    held: lock.Lock?
+    active: Package
+    direct: List<String>
+    loaded: Loaded?
+}
+
 pub fn assessment(
     root: Root,
     standard: fs.Dir,
     toolchain: Toolchain,
     names: world.Names,
     package: PackageFile,
-    held: lock.Lock?,
-    locked_text: String?,
-) -> Result<(Package, List<String>, Loaded?), Unloaded>
+    plan: Plan,
+) -> Result<Assessment, Unloaded>
     uses fs.read
 {
     let sources = Map<String, String>()
-    let (resolved, _) = try verified(root, toolchain, names, sources, package, held)
+    let (resolved, held, locked_text) = match plan {
+        Plan.Saved(previous) => {
+            let held = previous.map(fn((found, _)) { found })
+            let text = previous.map(fn((_, raw)) { raw })
+            let (resolved, _) = try verified(
+                root,
+                toolchain,
+                names,
+                sources,
+                package,
+                held,
+            )
+            (resolved, held, text)
+        }
+        Plan.Update(base, pins) => {
+            let (candidate, resolved) = try proposed(
+                root,
+                package,
+                base,
+                pins,
+                toolchain,
+                names,
+            )
+            let _ = try check_scope(root, sources, package, resolved)
+            (resolved, Some(candidate), None)
+        }
+    }
     try check_declared_steps(package, held)
     let active = describe(package, resolved, locked_text, Some(toolchain.target))
     let direct = resolved
@@ -673,7 +720,7 @@ pub fn assessment(
             },
         )
     if resolved.members.len() == 0 {
-        return Ok((active.package, direct, None))
+        return Ok(Assessment(held, active: active.package, direct, loaded: None))
     }
     let graph = describe(package, resolved, None, None)
     let loaded = try project_modules(
@@ -684,7 +731,14 @@ pub fn assessment(
         sources,
         Some(graph),
     )
-    Ok((active.package, direct.sorted(), Some(loaded)))
+    Ok(
+        Assessment(
+            held,
+            active: active.package,
+            direct: direct.sorted(),
+            loaded: Some(loaded),
+        ),
+    )
 }
 
 fn verified(
@@ -705,6 +759,17 @@ fn verified(
         Some(found) => try locked(root, package, found, toolchain, names)
         None => Resolution(members: [], roots: [], edges: [])
     }
+    Ok((resolved, try check_scope(root, sources, package, resolved)))
+}
+
+fn check_scope(
+    root: Root,
+    sources: Map<String, String>,
+    package: PackageFile,
+    resolved: Resolution,
+) -> Result<Map<String, Int>, Unloaded>
+    uses fs.read
+{
     try check_shadows(package.name, package, try root_stems(root.folder, sources))
     for member in resolved.members {
         let stems = member.sources.map(fn(name) { stem(name) }).to_set()
@@ -715,7 +780,7 @@ fn verified(
         direct[resolved.members[at].name] = at
     }
     try check_plugins(package, resolved.members, direct)
-    Ok((resolved, direct))
+    Ok(direct)
 }
 
 fn describe(
@@ -756,6 +821,47 @@ struct Resolution {
     edges: List<List<Int>>
 }
 
+fn proposed(
+    root: Root,
+    package: PackageFile,
+    base: lock.Lock,
+    pins: List<Pin>,
+    toolchain: Toolchain,
+    names: world.Names,
+) -> Result<(lock.Lock, Resolution), Unloaded>
+    uses fs.read
+{
+    var entries = List<(lock.Row, Member)>()
+    for pin in pins {
+        let member = try locked_member(root, package, pin, toolchain, names)
+        let row = lock.Row(
+            name: pin.name,
+            version: pin.version,
+            source: pin.source,
+            tree: pin.tree,
+            dependencies: pin.dependencies,
+            declared: [],
+            inferred: [],
+            native: member.native,
+            plugins: member.file.plugin.map(fn(plugin) { plugin.facts }) ?? [],
+            components: member.components,
+            provenance: pin.provenance,
+            yanked: pin.yanked,
+        )
+        entries.push((row, member))
+    }
+    entries.sort_by_key(fn((row, _)) { lock.row_order(row) })
+    let members = entries.map(fn((_, member)) { member })
+    let rows = entries.map(fn((row, _)) { row })
+    let candidate = lock.Lock(
+        ..base,
+        toolchain: toolchain.named,
+        root: package.name,
+        packages: rows,
+    )
+    Ok((candidate, try check_graph(package, members, rows)))
+}
+
 /// The members a lock pins, sorted by name, read from their trees and held to the package file:
 /// every row and its recorded facts, then the build list the root's own requirements reach, the
 /// imports each row records and the evidence the root admits.
@@ -774,10 +880,27 @@ fn locked(
     }
     var members = List<Member>()
     for row in held.packages {
-        let member = try locked_member(root, package, row, toolchain, names)
+        let pin = Pin(
+            name: row.name,
+            version: row.version,
+            source: row.source,
+            tree: row.tree,
+            dependencies: row.dependencies,
+            provenance: row.provenance,
+            yanked: row.yanked,
+        )
+        let member = try locked_member(root, package, pin, toolchain, names)
         try check_recorded_facts(row, member)
         members.push(member)
     }
+    check_graph(package, members, held.packages)
+}
+
+fn check_graph(
+    package: PackageFile,
+    members: List<Member>,
+    rows: List<lock.Row>,
+) -> Result<Resolution, Unloaded> {
     let (roots, edges) = try verify(package, members)
     for at in 0..members.len() {
         var recorded = List<String>()
@@ -785,7 +908,7 @@ fn locked(
             let member = members[target]
             recorded.push("{member.name}@{manifest.shown(member.version)}")
         }
-        let row = held.packages[at]
+        let row = rows[at]
         if row.dependencies != recorded.sorted() {
             let why =
                 "the imports it records for {row.name} {manifest.shown(row.version)} are not the package's own"
@@ -871,7 +994,7 @@ fn active_dependencies(file: PackageFile, all: List<Int>, target: String?) -> Li
 fn locked_member(
     root: Root,
     package: PackageFile,
-    row: lock.Row,
+    row: Pin,
     toolchain: Toolchain,
     names: world.Names,
 ) -> Result<Member, Unloaded>
@@ -996,7 +1119,7 @@ fn locked_member(
 
 /// What the outlined sources of a tree declare foreign: each declaration's native fact, and each
 /// component artifact the tree ships as `artifact:sha256`, both sorted.
-pub fn foreign_facts(
+fn foreign_facts(
     outlines: List<Outlined>,
     files: List<TreeFile>,
 ) -> (List<String>, List<String>) {
@@ -1812,7 +1935,7 @@ pub fn member_file(
 }
 
 /// The `.wzi` files directly under a tree's `src/`, by file name, with their text.
-pub fn sources(
+fn sources(
     files: List<TreeFile>,
     label: String,
 ) -> Result<List<(String, String)>, LoadError> {

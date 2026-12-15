@@ -176,7 +176,7 @@ fn out_of_order(path: String, section: Section) -> LoadError {
 }
 
 /// A package row's sort key: its name, its major, then its source, a registry before a path.
-fn row_order(row: Row) -> (String, Int, Source) {
+pub fn row_order(row: Row) -> (String, Int, Source) {
     (row.name, row.version.major, row.source)
 }
 

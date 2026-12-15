@@ -373,8 +373,11 @@ pub fn audit(
     let (_, file) = try root_text(project)
     let previous = try held_lock(project)
     let held = previous.map(fn((found, _)) { found })
-    let text = previous.map(fn((_, raw)) { raw })
-    let (checked, active, direct) = try assessed(project, file, held, text)
+    let (checked, active, direct) = try assessed(
+        project,
+        file,
+        loader.Plan.Saved(previous),
+    )
     let empty = empty_lock(project, file)
     let found = held ?? empty
     for at in 0..found.packages.len() {
@@ -682,20 +685,22 @@ fn lock_project(
         fn(path) { fs.read_only(caps, path) },
     )
     let members = try resolution.resolve(&r)
-    var rows = List<lock.Row>()
+    var pins = List<loader.Pin>()
     for member in members {
         if member.fetched {
             try place(caps, project.tree, ".", member.tree, member.files)
         }
-        rows.push(try row_of(project, members, member))
+        pins.push(pin_of(members, member))
     }
     let empty = empty_lock(project, file)
     var base = declared_trust(file, before ?? empty)
     base.acknowledgments.extend(request.accepted)
-    let proposed = lock.ordered(
-        lock.Lock(..base, toolchain: empty.toolchain, root: file.name, packages: rows),
+    let header = lock.ordered(lock.Lock(..base, packages: []))
+    let (checked, _, direct) = try assessed(
+        project,
+        file,
+        loader.Plan.Update(header, pins),
     )
-    let (checked, _, direct) = try assessed(project, file, Some(proposed), None)
     let report = package_report.diff(before ?? empty, checked, direct, file.policy)
     if package_report.denied(report).len() > 0 {
         return Ok(Outcome.Denied(report))
@@ -747,39 +752,19 @@ fn publish(
     Ok(relock)
 }
 
-/// The lock row of `member`, with the facts its tree and package file determine; the authority
-/// facts are filled once the whole candidate is checked.
-fn row_of(
-    project: Project,
-    members: List<Member>,
-    member: Member,
-) -> Result<lock.Row, LoadError> {
-    let label = member.path ?? resolution.cache_path(member.tree)
-    let outlines = (try loader.sources(member.files, label)).map(
-        fn((_, text)) {
-            loader.outlined_at(text, project.language.names, Some(member.file.level))
-        },
-    )
-    let (native, components) = loader.foreign_facts(outlines, member.files)
+fn pin_of(members: List<Member>, member: Member) -> loader.Pin {
     let source = match member.path {
         Some(path) => lock.Source.Path(path)
         None => lock.Source.Registry(member.identity.registry)
     }
-    Ok(
-        lock.Row(
-            name: member.identity.name,
-            version: member.version,
-            source,
-            tree: member.tree,
-            dependencies: resolution.imports(members, member.file),
-            declared: [],
-            inferred: [],
-            native,
-            plugins: member.file.plugin.map(fn(plugin) { plugin.facts }) ?? [],
-            components,
-            provenance: member.provenance,
-            yanked: member.yanked,
-        ),
+    loader.Pin(
+        name: member.identity.name,
+        version: member.version,
+        source,
+        tree: member.tree,
+        dependencies: resolution.imports(members, member.file),
+        provenance: member.provenance,
+        yanked: member.yanked,
     )
 }
 
@@ -788,19 +773,17 @@ fn row_of(
 fn assessed(
     project: Project,
     file: PackageFile,
-    held: lock.Lock?,
-    text: String?,
+    plan: loader.Plan,
 ) -> Result<(lock.Lock, loader.Package, List<String>), LoadError>
     uses fs.read
 {
-    let (active, direct, loaded) = match loader.assessment(
+    let assessment = match loader.assessment(
         project.root,
         project.standard,
         project.tree.running,
         project.language.names,
         file,
-        held,
-        text,
+        plan,
     ) {
         Ok(found) => found
         Err(loader.Unloaded.Refused(error)) => return Err(error)
@@ -809,8 +792,10 @@ fn assessed(
         Err(loader.Unloaded.NotYet(what)) =>
             return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
     }
-    let candidate = held ?? empty_lock(project, file)
-    let modules = loaded ?? return Ok((candidate, active, direct))
+    let candidate = assessment.held ?? empty_lock(project, file)
+    let active = assessment.active
+    let direct = assessment.direct
+    let modules = assessment.loaded ?? return Ok((candidate, active, direct))
     let snapshot = match query_inputs.snapshot(
         project.standard,
         modules,
