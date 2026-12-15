@@ -1,14 +1,5 @@
 use std::process::ExitCode;
 
-#[cfg(not(target_family = "wasm"))]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InstallFile {
-    path: std::path::PathBuf,
-    source: String,
-    original: Option<Vec<u8>>,
-}
-
 #[cfg(target_family = "wasm")]
 fn main() -> ExitCode {
     eprintln!("file transactions require a native host");
@@ -28,7 +19,6 @@ fn run() -> Result<(), String> {
         version: u32,
         changes: Option<Vec<Replacement>>,
         scaffold: Option<Scaffold>,
-        installs: Option<Vec<InstallFile>>,
         publish: Option<Publication>,
     }
 
@@ -70,6 +60,7 @@ fn run() -> Result<(), String> {
             return input().map_err(|error| format!("cannot forward standard input: {error}"));
         }
         (Some(name), None) if name == "cache" => return cache(),
+        (Some(name), None) if name == "install" => return install(),
         (Some(name), None) if name == "registry" => {
             return wzi::transaction::registry::transact(
                 std::io::stdin().lock(),
@@ -84,13 +75,8 @@ fn run() -> Result<(), String> {
     if version != 1 {
         return Err(format!("unknown file transaction version {version}"));
     }
-    let result = match (
-        request.changes,
-        request.scaffold,
-        request.installs,
-        request.publish,
-    ) {
-        (None, Some(project), None, None) => {
+    let result = match (request.changes, request.scaffold, request.publish) {
+        (None, Some(project), None) => {
             use wzi::transaction::scaffold::{self, File};
             let files: Vec<_> = project
                 .files
@@ -102,7 +88,7 @@ fn run() -> Result<(), String> {
                 .collect();
             scaffold::project(&project.root, &files)
         }
-        (Some(replacements), None, None, None) => {
+        (Some(replacements), None, None) => {
             let changes: Vec<_> = replacements
                 .into_iter()
                 .map(|change| CommitChange {
@@ -114,8 +100,7 @@ fn run() -> Result<(), String> {
                 .collect();
             commit_changes(&changes)
         }
-        (None, None, Some(files), None) => return install_files(files),
-        (None, None, None, Some(file)) => wzi::transaction::publish(
+        (None, None, Some(file)) => wzi::transaction::publish(
             &file.path,
             file.source.as_bytes(),
             file.expected.as_deref().map(str::as_bytes),
@@ -252,18 +237,81 @@ fn cache() -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn install_files(files: Vec<InstallFile>) -> Result<(), String> {
+fn install() -> Result<(), String> {
+    use std::io::{BufRead, Read};
     use wzi::transaction::{InstallChange, commit_installs};
 
-    let changes: Vec<_> = files
-        .into_iter()
-        .map(|file| InstallChange {
-            path: file.path,
-            original: file.original,
-            source: file.source.into_bytes(),
-        })
-        .collect();
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Header {
+        files: Vec<Entry>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        path: std::path::PathBuf,
+        source_length: u64,
+        original_length: Option<u64>,
+    }
+
+    let profile = wizc::compiler_control::CompilerProfile::default();
+    let mut input = std::io::stdin().lock();
+    let mut header = Vec::new();
+    (&mut input)
+        .take(profile.limits().answer_bytes)
+        .read_until(b'\n', &mut header)
+        .map_err(|error| error.to_string())?;
+    if header.last() != Some(&b'\n') {
+        return Err("missing or oversized file transaction header".to_string());
+    }
+    let request: Header = serde_json::from_slice(&header)
+        .map_err(|error| format!("invalid file transaction header: {error}"))?;
+    if request.files.len() > 4096 {
+        return Err("file transaction exceeds the file count limit".to_string());
+    }
+    let mut remaining = profile.limits().operation_source_bytes;
+    let mut changes = Vec::with_capacity(request.files.len());
+    for entry in request.files {
+        let combined = entry
+            .source_length
+            .checked_add(entry.original_length.unwrap_or(0))
+            .ok_or("file transaction exceeds the byte limit")?;
+        remaining = remaining
+            .checked_sub(combined)
+            .ok_or("file transaction exceeds the byte limit")?;
+        let original = entry
+            .original_length
+            .map(|length| read_payload(&mut input, length))
+            .transpose()?;
+        let source = read_payload(&mut input, entry.source_length)?;
+        changes.push(InstallChange {
+            path: entry.path,
+            original,
+            source,
+        });
+    }
+    if !input
+        .fill_buf()
+        .map_err(|error| error.to_string())?
+        .is_empty()
+    {
+        return Err("extra bytes after the file transaction".to_string());
+    }
     commit_installs(&changes).map_err(|failure| format!("{}: {}", failure.code, failure.message))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn read_payload(input: &mut impl std::io::Read, length: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    input
+        .take(length)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 != length {
+        return Err("incomplete file transaction payload".to_string());
+    }
+    Ok(bytes)
 }
 
 #[cfg(not(target_family = "wasm"))]

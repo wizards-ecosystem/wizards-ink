@@ -15,6 +15,8 @@ use crate::{
     testing::{ObservationArgs, TestOptions},
 };
 
+mod plugin;
+
 #[derive(Parser)]
 #[command(name = "wizhost")]
 struct Host {
@@ -24,6 +26,15 @@ struct Host {
 
 #[derive(Subcommand)]
 enum Command {
+    Plugin {
+        #[arg(value_name = "IMAGE")]
+        image: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
+    Tools {
+        names: Vec<String>,
+    },
     Run(Run),
     Test {
         #[command(flatten)]
@@ -178,7 +189,13 @@ impl LaunchArgs {
 
 pub fn host() -> ExitCode {
     let command = Host::parse().command;
+    match &command {
+        Command::Plugin { image, sha256 } => return plugin::run(image, sha256),
+        Command::Tools { names } => return plugin::tools(names),
+        _ => {}
+    }
     let (input, format, report) = match &command {
+        Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
         Command::Run(run) => (&run.launch.image, Format::Human, Some(&run.report)),
         Command::Test {
             image,
@@ -212,6 +229,7 @@ pub fn host() -> ExitCode {
         .map(|(name, (path, source))| Module { name, path, source })
         .collect::<Vec<_>>();
     match command {
+        Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
         Command::Test {
             image,
             options,

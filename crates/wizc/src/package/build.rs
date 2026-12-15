@@ -17,6 +17,121 @@ mod trust;
 #[cfg(not(target_family = "wasm"))]
 pub(super) use trust::{Trusted, check_plugins, trust, undeclared_trust, verify_trust};
 
+#[cfg(not(target_family = "wasm"))]
+pub fn run_image_plugin(
+    request: &CompilerRequest,
+    program: &wizir::code::Program,
+    step: &BuildStep,
+    declaration: &PluginDecl,
+    inputs: Vec<(String, Vec<u8>)>,
+) -> Result<Vec<(String, Vec<u8>)>, CompilerError> {
+    if declaration.tools.len() > MAX_LIST
+        || declaration.environment.len() > MAX_LIST
+        || !declaration.tools.iter().all(|name| is_tool(name))
+        || !declaration.environment.iter().all(|name| is_variable(name))
+        || step.outputs.is_empty()
+        || step.outputs.len() > MAX_LIST
+    {
+        return Err(super::refuse(
+            "invalid-plugin-request",
+            &step.name,
+            None,
+            format_args!("invalid output list, tool or environment declaration"),
+        ));
+    }
+    if inputs.len() > 4096 {
+        return Err(super::refuse(
+            "invalid-input",
+            &step.name,
+            None,
+            format_args!("a build stage holds at most 4096 input files"),
+        ));
+    }
+    let mut bytes = 0usize;
+    let mut seen = HashSet::new();
+    for (path, content) in &inputs {
+        if let Some(why) = path_problem(path, false) {
+            return Err(super::refuse(
+                "invalid-input",
+                path,
+                None,
+                format_args!("{why}"),
+            ));
+        }
+        if !seen.insert(path) {
+            return Err(super::refuse(
+                "invalid-input",
+                path,
+                None,
+                format_args!("the input appears twice"),
+            ));
+        }
+        bytes = bytes.checked_add(content.len()).ok_or_else(|| {
+            super::refuse(
+                "invalid-input",
+                path,
+                None,
+                format_args!("the input set exceeds the build stage limit"),
+            )
+        })?;
+    }
+    if bytes > 64 << 20 {
+        return Err(super::refuse(
+            "invalid-input",
+            &step.name,
+            None,
+            format_args!("the input set exceeds the build stage limit"),
+        ));
+    }
+    let mut outputs = HashSet::new();
+    for output in &step.outputs {
+        if let Some(why) = path_problem(output, false) {
+            return Err(super::refuse(
+                "invalid-output",
+                output,
+                None,
+                format_args!("{why}"),
+            ));
+        }
+        if !outputs.insert(output) {
+            return Err(super::refuse(
+                "duplicate-output",
+                output,
+                None,
+                format_args!("the output appears twice"),
+            ));
+        }
+    }
+    let project = super::store::Project::ambient(std::path::Path::new("."))?;
+    step::run_image(request, &project, step, declaration, program, &inputs)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn executable_digests(
+    request: &CompilerRequest,
+    names: &[String],
+) -> Result<Vec<String>, CompilerError> {
+    if names.len() > MAX_LIST * MAX_LIST {
+        return Err(super::refuse(
+            "invalid-tool",
+            "tools",
+            None,
+            format_args!("the build names too many tools"),
+        ));
+    }
+    for name in names {
+        if !is_tool(name) {
+            return Err(super::refuse(
+                "invalid-tool",
+                name,
+                None,
+                format_args!("write a bare executable name"),
+            ));
+        }
+    }
+    inputs::tools(request, names)
+}
+
 pub(super) const PLUGIN_ENTRY: &str = "main";
 const MAX_LIST: usize = 64;
 const MAX_NAME_BYTES: usize = 64;

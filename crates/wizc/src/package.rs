@@ -30,6 +30,8 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::LoadError;
 
 pub use build::{BuildStep, Determinism, PluginDecl};
+#[cfg(not(target_family = "wasm"))]
+pub use build::{executable_digests, run_image_plugin};
 pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Section, emit};

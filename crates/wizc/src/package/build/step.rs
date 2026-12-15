@@ -78,18 +78,6 @@ pub(super) fn run(
     sources: &[(String, String)],
     inputs: &Files,
 ) -> Result<Files, CompilerError> {
-    let stage = Stage::create(project)?;
-    let dir = stage.dir()?;
-    store::write_files(request, &dir, STAGES, inputs)?;
-    for parent in step
-        .outputs
-        .iter()
-        .filter_map(|output| output.rsplit_once('/'))
-    {
-        dir.create_dir_all(parent.0)
-            .map_err(|error| store::cannot_write(STAGES, &error))?;
-    }
-    drop(dir);
     let session = Session::open_project_hashed_with_request(request, root, sources)?;
     if let Some(error) = session
         .diagnostics_with_request(request)?
@@ -107,27 +95,6 @@ pub(super) fn run(
         ));
     }
     let checked = &session.checked;
-    if !checked
-        .main_entry()
-        .is_some_and(|entry| entry.abi == MainAbi::RootCaps)
-    {
-        return Err(refuse(
-            "invalid-plugin",
-            &step.name,
-            None,
-            format_args!(
-                "the plugin of step `{}` has no `fn {PLUGIN_ENTRY}(caps: Caps)`",
-                step.name
-            ),
-        ));
-    }
-    let allowance = Allowance::parse(&decl.grants(), false).map_err(|error| {
-        launch_refused(
-            step,
-            "declares more than this toolchain provides",
-            &error.to_string(),
-        )
-    })?;
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(checked, &units).map_err(|error| {
         refuse(
@@ -140,7 +107,51 @@ pub(super) fn run(
             ),
         )
     })?;
-    let launch = Launch::derive(&program, &allowance).map_err(|refusal| {
+    run_image(request, project, step, decl, &program, inputs)
+}
+
+pub(super) fn run_image(
+    request: &CompilerRequest,
+    project: &Project,
+    step: &BuildStep,
+    decl: &PluginDecl,
+    program: &wizir::code::Program,
+    inputs: &Files,
+) -> Result<Files, CompilerError> {
+    if !program
+        .main
+        .is_some_and(|entry| entry.abi == MainAbi::RootCaps)
+    {
+        return Err(refuse(
+            "invalid-plugin",
+            &step.name,
+            None,
+            format_args!(
+                "the plugin of step `{}` has no `fn {PLUGIN_ENTRY}(caps: Caps)`",
+                step.name
+            ),
+        ));
+    }
+    let stage = Stage::create(project)?;
+    let dir = stage.dir()?;
+    store::write_files(request, &dir, STAGES, inputs)?;
+    for parent in step
+        .outputs
+        .iter()
+        .filter_map(|output| output.rsplit_once('/'))
+    {
+        dir.create_dir_all(parent.0)
+            .map_err(|error| store::cannot_write(STAGES, &error))?;
+    }
+    drop(dir);
+    let allowance = Allowance::parse(&decl.grants(), false).map_err(|error| {
+        launch_refused(
+            step,
+            "declares more than this toolchain provides",
+            &error.to_string(),
+        )
+    })?;
+    let launch = Launch::derive(program, &allowance).map_err(|refusal| {
         launch_refused(
             step,
             "exercises more than its `[plugin]` declares",
@@ -151,7 +162,7 @@ pub(super) fn run(
     let outcome = {
         let mut driver = ProductionDriver::new(vec![step.plugin.clone()], 0, &mut out, &mut err)
             .below(stage.path.clone());
-        crate::vm::run_compiled_main(&program, &launch, &mut driver, ExecutionProfile::default())
+        crate::vm::run_compiled_main(program, &launch, &mut driver, ExecutionProfile::default())
     };
     if let Some(text) = outcome
         .entry_error
