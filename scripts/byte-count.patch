@@ -222,15 +222,15 @@
  fn fill(w: inout Writer) {
 --- a/src/query_accounting.wzi
 +++ b/src/query_accounting.wzi
-@@ -88,7 +88,7 @@
+@@ -99,7 +99,7 @@
      if let Some(field) = request.stopped {
-         return stop_field(&request, field)
+         return Err(failure(request.limits, field))
      }
 -    let bytes = source.byte_count()
 +    let bytes = source.encode_utf8().len()
      let source_limit = request.limits.source_bytes
      if bytes > source_limit {
-         return stop_field(&request, "source_bytes")
+         return Err(stop(&request, "source_bytes"))
 --- a/src/query_explanations.wzi
 +++ b/src/query_explanations.wzi
 @@ -22,7 +22,7 @@

@@ -15,6 +15,8 @@ import manifest.Version
 import outline
 import outline.Outline
 import parser
+import query_accounting
+import query_accounting.Request
 import report
 import resolve
 import resolve.ModuleKey
@@ -343,7 +345,15 @@ pub fn load_project(
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
-    load_project_with_sources(root, standard, toolchain, names, Map<String, String>())
+    var request = query_accounting.new(query_accounting.v1)
+    load_project_with_sources(
+        root,
+        standard,
+        toolchain,
+        names,
+        Map<String, String>(),
+        &request,
+    )
 }
 
 pub fn load_project_with_sources(
@@ -352,11 +362,12 @@ pub fn load_project_with_sources(
     toolchain: Toolchain,
     names: world.Names,
     sources: Map<String, String>,
+    request: inout Request,
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
     let graph = try package_graph(root, toolchain, names, sources)
-    Ok(try project_modules(root, standard, names, sources, graph))
+    Ok(try project_modules(root, standard, names, sources, graph, &request))
 }
 
 fn project_modules(
@@ -365,21 +376,31 @@ fn project_modules(
     names: world.Names,
     sources: Map<String, String>,
     graph: Graph?,
+    request: inout Request,
 ) -> Result<Loaded, LoadError>
     uses fs.read
 {
     let level = graph.map(fn(found) { found.package.level })
     var modules = List<Module>()
+    var paths = Map<ModuleKey, String>()
     for directory in ["src", "tests"] {
-        try load_directory(
-            root.folder,
-            directory,
-            tool_paths.under(root.shown, directory),
-            &modules,
-            names,
-            sources,
-            level,
-        )
+        let shown = tool_paths.under(root.shown, directory)
+        let files = try source_names(root.folder, "./{directory}", sources)
+        for name in files.sorted() {
+            let relative = "./{directory}/{name}"
+            let path = tool_paths.under(shown, name)
+            let key = ModuleKey(package: "", name: stem(name))
+            if let Some(previous) = paths[key] {
+                return Err(duplicate_module(resolve.qualified(key), previous, path))
+            }
+            paths[key] = path
+            let text = match sources[relative] {
+                Some(text) => text
+                None => try read_source(root.folder, relative, path)
+            }
+            try admit_source(&request, path, text)
+            modules.push(Module(key, path, outlined: outlined_at(text, names, level)))
+        }
     }
     if modules.len() == 0 {
         return Err(no_sources(root.shown))
@@ -438,36 +459,15 @@ fn is_source(name: String) -> Bool {
     name.ends_with(".wzi") && name != ".wzi"
 }
 
-/// The `.wzi` files directly in `directory` of `folder`, shown under `shown`, in path order, as
-/// modules of the root package.
-fn load_directory(
-    folder: fs.Dir,
-    directory: String,
-    shown: String,
-    modules: inout List<Module>,
-    names: world.Names,
-    sources: Map<String, String>,
-    level: String?,
-) -> Result<(), LoadError>
-    uses fs.read
-{
-    let files = try source_names(folder, "./{directory}", sources)
-    for name in files.sorted() {
-        let relative = "./{directory}/{name}"
-        let path = tool_paths.under(shown, name)
-        let key = ModuleKey(package: "", name: stem(name))
-        for known in modules {
-            if known.key == key {
-                return Err(duplicate_module(resolve.qualified(key), known.path, path))
-            }
-        }
-        let text = match sources[relative] {
-            Some(text) => text
-            None => try read_source(folder, relative, path)
-        }
-        modules.push(Module(key, path, outlined: outlined_at(text, names, level)))
+pub fn admit_source(
+    request: inout Request,
+    path: String,
+    text: String,
+) -> Result<(), LoadError> {
+    match query_accounting.admit_source(&request, path, text) {
+        Ok(()) => Ok(())
+        Err((code, message)) => Err(LoadError(code, path, message))
     }
-    Ok(())
 }
 
 pub fn duplicate_module(name: String, first: String, second: String) -> LoadError {
@@ -685,7 +685,15 @@ pub fn assessment(
         return Ok(Assessment(held, active: active.package, direct, loaded: None))
     }
     let graph = describe(package, resolved, None, None)
-    let loaded = try project_modules(root, standard, names, sources, Some(graph))
+    var request = query_accounting.new(query_accounting.v1)
+    let loaded = try project_modules(
+        root,
+        standard,
+        names,
+        sources,
+        Some(graph),
+        &request,
+    )
     Ok(
         Assessment(
             held,

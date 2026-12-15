@@ -86,6 +86,12 @@ pub fn project_directory(target: Target) -> String {
     }
 }
 
+conform manifest.LoadError to ConvertsTo<OpenError> {
+    fn convert(error: manifest.LoadError) -> OpenError {
+        OpenError.Load(error)
+    }
+}
+
 pub fn error_detail(error: OpenError) -> (String, String) {
     match error {
         Load(found) => (found.code, found.message)
@@ -169,7 +175,16 @@ pub fn open_with_tools(
     let (sources, language) = try standard_sources(caps, input)
     let loaded = match target {
         Project(root) =>
-            try load_project(caps, input, root, sources, language, buffers, tools)
+            try unloaded(
+                loader.load_project_with_sources(
+                    try project_root(caps, input, root, tools),
+                    sources,
+                    input.toolchain,
+                    language.names,
+                    relative_buffers(root, buffers),
+                    &request,
+                ),
+            )
         File(path) =>
             try load_file(caps, input, path, sources, language, buffers, tools, &request)
         Virtual(uri) => {
@@ -178,6 +193,7 @@ pub fn open_with_tools(
                     ?? return Err(
                         OpenError.Refused("not-open", "document `{uri}` is not open"),
                     )
+            try loader.admit_source(&request, uri, text)
             let key = ModuleKey(package: "", name: "main")
             let module = Module(
                 key,
@@ -246,29 +262,6 @@ fn analyzed(
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
     }
-}
-
-fn load_project(
-    caps: Caps,
-    input: Input,
-    root: String,
-    standard: fs.Dir,
-    language: language.Language,
-    buffers: Map<String, String>,
-    tools: Map<String, String>,
-) -> Result<loader.Loaded, OpenError>
-    uses env, fs.read
-{
-    let reach = try project_root(caps, input, root, tools)
-    unloaded(
-        loader.load_project_with_sources(
-            reach,
-            standard,
-            input.toolchain,
-            language.names,
-            relative_buffers(root, buffers),
-        ),
-    )
 }
 
 /// The project at `root`, reaching no further than it and the path dependencies it names.
@@ -343,7 +336,7 @@ fn load_file(
         ),
     )
     let level = graph.map(fn(found) { found.package.level })
-    let text = try read(caps, input, buffers, path)
+    let text = try read_source(caps, input, buffers, path, &request)
     var search = [(parent, Some(try directory(caps, input, parent)))]
     let (_, folder) = tool_paths.split(parent)
     if folder == "tests" {
@@ -383,7 +376,7 @@ fn load_file(
             }
             visited.add(wanted)
             if let Some(found) = try find_module(search, buffers, wanted) {
-                let source = try read(caps, input, buffers, found)
+                let source = try read_source(caps, input, buffers, found, &request)
                 modules.push(
                     try file_module(
                         wanted,
@@ -438,9 +431,6 @@ fn file_module(
     size: inout program_limits.Size,
     request: inout Request,
 ) -> Result<Module, OpenError> {
-    if let Err(why) = query_accounting.admit(&request, path, text) {
-        return Err(OpenError.Refused("analysis-failed", why))
-    }
     let key = ModuleKey(package: "", name)
     let module = Module(key, path, outlined: loader.outlined_at(text, names, level))
     if let Err(why) = program_limits.count(&size, module, &request) {
@@ -461,6 +451,20 @@ fn local_source(folder: fs.Dir, name: String) -> Bool uses fs.read {
         Ok(found) => found.kind != fs.Kind.Dir
         Err(_) => false
     }
+}
+
+fn read_source(
+    caps: Caps,
+    input: Input,
+    buffers: Map<String, String>,
+    path: String,
+    request: inout Request,
+) -> Result<String, OpenError>
+    uses env, fs.read
+{
+    let text = try read(caps, input, buffers, path)
+    try loader.admit_source(&request, path, text)
+    Ok(text)
 }
 
 pub fn read(

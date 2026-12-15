@@ -85,13 +85,24 @@ pub fn new(limits: Limits) -> Request {
 }
 
 pub fn admit(request: inout Request, file: String, source: String) -> Result<(), String> {
+    match admit_source(&request, file, source) {
+        Ok(()) => Ok(())
+        Err((code, message)) => Err("{code}: {message}")
+    }
+}
+
+pub fn admit_source(
+    request: inout Request,
+    file: String,
+    source: String,
+) -> Result<(), (String, String)> {
     if let Some(field) = request.stopped {
-        return stop_field(&request, field)
+        return Err(failure(request.limits, field))
     }
     let bytes = source.byte_count()
     let source_limit = request.limits.source_bytes
     if bytes > source_limit {
-        return stop_field(&request, "source_bytes")
+        return Err(stop(&request, "source_bytes"))
     }
     let version = (file, source)
     if request.admitted.contains(version) {
@@ -99,7 +110,7 @@ pub fn admit(request: inout Request, file: String, source: String) -> Result<(),
     }
     let operation_limit = request.limits.operation_source_bytes
     if bytes > operation_limit - request.operation_source_bytes {
-        return stop_field(&request, "operation_source_bytes")
+        return Err(stop(&request, "operation_source_bytes"))
     }
     request.admitted.add(version)
     request.operation_source_bytes += bytes
@@ -133,8 +144,12 @@ pub fn target(
 }
 
 pub fn stop_field(request: inout Request, field: String) -> Result<(), String> {
+    let (code, message) = stop(&request, field)
+    Err("{code}: {message}")
+}
+
+fn stop(request: inout Request, field: String) -> (String, String) {
     let first = request.stopped ?? field
     request.stopped = Some(first)
-    let (code, message) = failure(request.limits, first)
-    Err("{code}: {message}")
+    failure(request.limits, first)
 }
