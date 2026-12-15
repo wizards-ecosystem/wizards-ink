@@ -125,6 +125,9 @@ impl Image {
             .split_at_checked(manifest_bytes)
             .ok_or_else(|| invalid("the source manifest is incomplete"))?;
         let program = decode(image).map_err(|error| invalid(&error.to_string()))?;
+        if program.bodies.iter().any(|body| body.persistent != 0) {
+            return Err(invalid("a session image requires its saved locals"));
+        }
         let manifest = if report.is_empty() {
             None
         } else {

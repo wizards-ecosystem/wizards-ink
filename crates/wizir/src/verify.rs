@@ -115,6 +115,19 @@ impl BodyVerifier<'_> {
             "instruction indices fit the bytecode representation",
         )?;
         self.site.require(
+            body.shadow_start == body.shadow_end || body.shadow_start as usize >= body.entry.len(),
+            "shadow registers are disjoint from entry values",
+        )?;
+        self.site.require(
+            body.persistent == 0
+                || self
+                    .program
+                    .main_fn()
+                    .and_then(|id| self.program.fn_body(id))
+                    == self.site.body.map(BodyId),
+            "only a session main can have persistent locals",
+        )?;
+        self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.annotations.len()
                 && body.code.len() == body.result_ownership.len(),
