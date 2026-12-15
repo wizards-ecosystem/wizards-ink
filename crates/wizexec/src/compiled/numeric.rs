@@ -19,14 +19,17 @@ const OPERATIONS: [NumOp; 12] = [
     NumOp::BitNot,
 ];
 
+const F32: u32 = IntKind::ALL.len() as u32;
+const F64: u32 = F32 + 1;
+
 pub fn opcode(numeric: Numeric) -> u32 {
     let kind = match numeric.kind {
         NumKind::Int(kind) => IntKind::ALL
             .iter()
             .position(|&candidate| candidate == kind)
             .expect("every integer kind has an opcode") as u32,
-        NumKind::Raw(FloatKind::F32) => IntKind::ALL.len() as u32,
-        NumKind::Raw(FloatKind::F64) => IntKind::ALL.len() as u32 + 1,
+        NumKind::Raw(FloatKind::F32) => F32,
+        NumKind::Raw(FloatKind::F64) => F64,
     };
     let operation = OPERATIONS
         .iter()
@@ -54,7 +57,7 @@ pub unsafe extern "C" fn wizzy_numeric(
     let left_bits = u128::from(left_low) | (u128::from(left_high) << 64);
     let right_bits = u128::from(right_low) | (u128::from(right_high) << 64);
     let bits = match domain {
-        0..=9 => {
+        0..F32 => {
             let kind = IntKind::ALL[domain as usize];
             let left = FixedInt::wrap(kind, left_bits);
             let result = if matches!(operation, NumOp::Neg | NumOp::BitNot) {
@@ -75,8 +78,8 @@ pub unsafe extern "C" fn wizzy_numeric(
                 }
             }
         }
-        10 | 11 => {
-            let kind = if domain == 10 {
+        F32 | F64 => {
+            let kind = if domain == F32 {
                 FloatKind::F32
             } else {
                 FloatKind::F64

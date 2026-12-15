@@ -128,7 +128,7 @@ pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::C
     unsafe {
         active(context, |task| {
             task.unwind
-                .replay((*slot).failure.as_deref().expect("a remembered failure"))
+                .replay((*slot).failure.as_deref().expect("a remembered failure"));
         });
     }
 }
