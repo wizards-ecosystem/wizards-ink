@@ -53,7 +53,7 @@ impl Host for Caller {
     }
 
     fn invoke_import(&mut self, callable: Value, args: Vec<Value>) -> Result<Value, Box<Panic>> {
-        Self::invoke(self, callable, args)
+        Self::invoke(self, &callable, &args)
     }
 
     fn task_key(&self) -> TaskKey {

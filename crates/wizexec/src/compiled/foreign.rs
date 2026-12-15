@@ -198,7 +198,7 @@ impl Caller {
         });
     }
 
-    pub fn invoke(&mut self, callable: Value, args: Vec<Value>) -> Result<Value, Box<Panic>> {
+    pub fn invoke(&mut self, callable: &Value, args: &[Value]) -> Result<Value, Box<Panic>> {
         if let Some(failure) = &self.failure {
             return Err(self.raise(super::sites::message(&failure.cause)));
         }
@@ -212,7 +212,7 @@ impl Caller {
                 &mut (*ctx).indirect_source,
                 [self.site.module.0, self.site.span.start, self.site.span.end],
             );
-            let result = super::callbacks::invoke(ctx, &callable, &args);
+            let result = super::callbacks::invoke(ctx, callable, args);
             (*ctx).indirect_source = source;
             (*ctx).dirty = was_dirty;
             result
@@ -258,7 +258,7 @@ impl dispatch::Host for Caller {
         args: Vec<Value>,
         _: Site,
     ) -> Result<Value, Box<Panic>> {
-        self.invoke(callable, args)
+        self.invoke(&callable, &args)
     }
     fn raise(&self, _: Site, message: String) -> Box<Panic> {
         self.raise(message)
