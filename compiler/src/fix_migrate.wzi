@@ -147,18 +147,7 @@ pub fn plan(
         program,
         package: Some(loader.Package(..previous, level: to)),
     )
-    let standard = match fs.read_only(caps, input.standard) {
-        Ok(folder) => folder
-        Err(error) =>
-            return Err(
-                refused(
-                    "cannot-read",
-                    "cannot read the standard sources: {manifest.reason(error)}",
-                ),
-            )
-    }
     let migrated = match query_inputs.snapshot_for(
-        standard,
         loaded,
         opened.language,
         opened.selection,

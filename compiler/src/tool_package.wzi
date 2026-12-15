@@ -784,7 +784,6 @@ fn assessed(
     let direct = assessment.direct
     let modules = assessment.loaded ?? return Ok((candidate, active, direct))
     let snapshot = match query_inputs.snapshot(
-        project.standard,
         modules,
         project.language,
         Selection.ProjectMain,

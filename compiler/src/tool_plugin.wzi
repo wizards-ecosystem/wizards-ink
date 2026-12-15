@@ -8,6 +8,7 @@ import loader.Build
 import loader.TreeFile
 import manifest
 import manifest.LoadError
+import query_accounting
 import query_inputs
 import tool_files
 import tool_program
@@ -135,19 +136,25 @@ pub fn compile(
                 "the plugin of step `{step}` does not check: {why}",
             )
         }
-    let loaded = match query_inputs.complete(standard, build.modules, language.names) {
+    var budget = query_accounting.new(query_accounting.v1)
+    let loaded = match query_inputs.complete(
+        standard,
+        build.modules,
+        language.names,
+        &budget,
+    ) {
         Ok(loaded) => loaded
         Err(error) => {
             let (_, why) = query_inputs.error_detail(error)
             return Err(refuse(why))
         }
     }
-    let checked = match query_inputs.snapshot(
-        standard,
+    let checked = match query_inputs.snapshot_for(
         loaded,
         language,
         Selection.ProjectMain,
         true,
+        &budget,
     ) {
         Ok(checked) => checked
         Err(why) => return Err(refuse(why))

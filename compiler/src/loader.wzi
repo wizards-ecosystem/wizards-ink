@@ -68,16 +68,6 @@ pub fn add_standard(
 ) -> Result<List<Module>, fs.Error>
     uses fs.read
 {
-    add_retained_standard(standard, &program, Map<String, Module>())
-}
-
-pub fn add_retained_standard(
-    standard: fs.Dir,
-    program: inout Program,
-    retained: Map<String, Module>,
-) -> Result<List<Module>, fs.Error>
-    uses fs.read
-{
     var wanted = List<String>()
     for (_, found) in program.outlines {
         standard_imports(found, program.written, &wanted)
@@ -87,12 +77,7 @@ pub fn add_retained_standard(
         if program.outlines.contains_key(ModuleKey(package: "std", name)) {
             continue
         }
-        if let Some(module) = retained[name] {
-            program.outlines[module.key] = module.outlined.outline
-            added.push(module)
-        } else {
-            added.push(try standard_module(standard, name, "<std.{name}>", &program))
-        }
+        added.push(try standard_module(standard, name, "<std.{name}>", &program))
     }
     Ok(added)
 }
@@ -125,10 +110,14 @@ pub fn written(standard: fs.Dir) -> Result<List<String>, fs.Error> uses fs.read 
 }
 
 /// The standard package itself: every standard module written in Wizzy, by name, then the prelude.
-pub fn load_standard(standard: fs.Dir, names: world.Names) -> Result<Loaded, fs.Error>
+pub fn load_standard(
+    standard: fs.Dir,
+    names: world.Names,
+    request: inout Request,
+) -> Result<Loaded, LoadError>
     uses fs.read
 {
-    let known = try written(standard)
+    let known = try readable(written(standard))
     var program = Program(
         outlines: Map<ModuleKey, Outline>(),
         packages: None,
@@ -136,10 +125,14 @@ pub fn load_standard(standard: fs.Dir, names: world.Names) -> Result<Loaded, fs.
         names,
     )
     var modules = List<Module>()
-    for name in known {
-        modules.push(try standard_module(standard, name, "std/{name}.wzi", &program))
+    var order = known
+    order.push("prelude")
+    for name in order {
+        let path = "std/{name}.wzi"
+        let text = try readable(fs.read_text(standard, standard_filename(name)))
+        try admit_source(&request, path, text)
+        modules.push(insert_standard(name, path, text, &program))
     }
-    modules.push(try standard_module(standard, "prelude", "std/prelude.wzi", &program))
     Ok(Loaded(modules, standard: [], program, package: None))
 }
 
@@ -378,7 +371,7 @@ pub fn load_project(
     uses fs.read
 {
     var request = query_accounting.new(query_accounting.v1)
-    load_project_with_sources(
+    var loaded = try project_sources(
         root,
         standard,
         toolchain,
@@ -386,9 +379,11 @@ pub fn load_project(
         Map<String, String>(),
         &request,
     )
+    loaded.standard = try readable(add_standard(standard, &loaded.program))
+    Ok(loaded)
 }
 
-pub fn load_project_with_sources(
+pub fn project_sources(
     root: Root,
     standard: fs.Dir,
     toolchain: Toolchain,
@@ -437,9 +432,7 @@ fn project_modules(
     if modules.len() == 0 {
         return Err(no_sources(root.shown))
     }
-    var loaded = try ordinary_modules(modules, graph, standard, names)
-    try complete_standard(standard, &loaded)
-    Ok(loaded)
+    ordinary_modules(modules, graph, standard, names, &request)
 }
 
 /// A project with no module, which is also what a root that does not exist holds.
@@ -453,6 +446,7 @@ pub fn ordinary_modules(
     graph: Graph?,
     standard: fs.Dir,
     names: world.Names,
+    request: inout Request,
 ) -> Result<Loaded, LoadError>
     uses fs.read
 {
@@ -468,6 +462,7 @@ pub fn ordinary_modules(
         names,
     )
     for module in modules {
+        try admit_source(&request, module.path, module.outlined.text)
         program.outlines[module.key] = module.outlined.outline
     }
     Ok(
@@ -480,12 +475,58 @@ pub fn ordinary_modules(
     )
 }
 
-pub fn complete_standard(standard: fs.Dir, loaded: inout Loaded) -> Result<(), LoadError>
+pub fn complete_standard(
+    standard: fs.Dir,
+    loaded: inout Loaded,
+    request: inout Request,
+) -> Result<(), LoadError>
     uses fs.read
 {
-    let added = try readable(add_standard(standard, &loaded.program))
+    let added = try add_retained_standard(
+        standard,
+        loaded.modules,
+        &loaded.program,
+        Map<String, Module>(),
+        &request,
+    )
     loaded.standard.extend(added)
     Ok(())
+}
+
+pub fn add_retained_standard(
+    standard: fs.Dir,
+    modules: List<Module>,
+    program: inout Program,
+    retained: Map<String, Module>,
+    request: inout Request,
+) -> Result<List<Module>, LoadError>
+    uses fs.read
+{
+    var wanted = ["prelude"]
+    for module in modules {
+        standard_imports(module.outlined.outline, program.written, &wanted)
+    }
+    var added = List<Module>()
+    var cursor = 0
+    while let Some(name) = wanted.get(cursor) {
+        cursor += 1
+        let key = ModuleKey(package: "std", name)
+        if let Some(found) = program.outlines[key] {
+            standard_imports(found, program.written, &wanted)
+            continue
+        }
+        let module = match retained[name] {
+            Some(known) => {
+                try admit_source(&request, known.path, known.outlined.text)
+                program.outlines[key] = known.outlined.outline
+                known
+            }
+            None => try read_standard(standard, name, &program, &request)
+        }
+        standard_imports(module.outlined.outline, program.written, &wanted)
+        added.push(module)
+    }
+    Ok(added)
 }
 
 fn readable<T>(found: Result<T, fs.Error>) -> Result<T, LoadError> {
@@ -727,7 +768,7 @@ pub fn assessment(
     }
     let graph = describe(package, resolved, None, None)
     var request = query_accounting.new(query_accounting.v1)
-    let loaded = try project_modules(
+    var loaded = try project_modules(
         root,
         standard,
         names,
@@ -735,6 +776,7 @@ pub fn assessment(
         Some(graph),
         &request,
     )
+    try complete_standard(standard, &loaded, &request)
     Ok(
         Assessment(
             held,

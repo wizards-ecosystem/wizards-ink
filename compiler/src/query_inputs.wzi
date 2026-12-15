@@ -11,7 +11,6 @@ import lower_world.Unlowered
 import manifest
 import names
 import names.NameClass
-import outline.Outline
 import program_limits
 import query_accounting
 import query_accounting.Request
@@ -171,9 +170,9 @@ pub fn open_with_tools(
 {
     let (sources, language) = try standard_sources(caps, input)
     let loaded = match target {
-        Project(root) =>
-            try unloaded(
-                loader.load_project_with_sources(
+        Project(root) => {
+            var loaded = try unloaded(
+                loader.project_sources(
                     try project_root(caps, input, root, tools),
                     sources,
                     input.toolchain,
@@ -182,6 +181,9 @@ pub fn open_with_tools(
                     &request,
                 ),
             )
+            try loader.complete_standard(sources, &loaded, &request)
+            loaded
+        }
         File(path) =>
             try load_file(caps, input, path, sources, language, buffers, tools, &request)
         Virtual(uri) => {
@@ -197,14 +199,14 @@ pub fn open_with_tools(
                 path: uri,
                 outlined: loader.outlined(text, language.names),
             )
-            try complete(sources, [module], language.names)
+            try file_program([module], None, sources, language.names, &request)
         }
     }
     let selection = match target {
         Project(_) => Selection.ProjectMain
         _ => Selection.Explicit
     }
-    analyzed(sources, loaded, language, selection, every_body, &request)
+    analyzed(loaded, language, selection, every_body, &request)
 }
 
 /// The standard package itself, as a request that names it reads it: every body typed, and every
@@ -217,11 +219,8 @@ pub fn open_standard(
     uses fs.read
 {
     let (sources, language) = try standard_sources(caps, input)
-    match loader.load_standard(sources, language.names) {
-        Ok(loaded) =>
-            analyzed(sources, loaded, language, Selection.Explicit, true, &request)
-        Err(error) => Err(unreadable_standard(error))
-    }
+    let loaded = try loader.load_standard(sources, language.names, &request)
+    analyzed(loaded, language, Selection.Explicit, true, &request)
 }
 
 fn standard_sources(
@@ -246,16 +245,13 @@ fn unreadable_standard(error: fs.Error) -> OpenError {
 }
 
 fn analyzed(
-    sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
     selection: Selection,
     every_body: Bool,
     request: inout Request,
-) -> Result<Snapshot, OpenError>
-    uses fs.read
-{
-    match snapshot_for(sources, loaded, language, selection, every_body, &request) {
+) -> Result<Snapshot, OpenError> {
+    match snapshot_for(loaded, language, selection, every_body, &request) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
     }
@@ -388,8 +384,21 @@ fn load_file(
             }
         }
     }
-    var loaded = try loader.ordinary_modules(modules, graph, standard, language.names)
-    var reach = match program_limits.reached(loaded.program, Some(first.key), &request) {
+    file_program(modules, graph, standard, language.names, &request)
+}
+
+fn file_program(
+    modules: List<Module>,
+    graph: loader.Graph?,
+    standard: fs.Dir,
+    names: world.Names,
+    request: inout Request,
+) -> Result<loader.Loaded, OpenError>
+    uses fs.read
+{
+    var loaded = try loader.ordinary_modules(modules, graph, standard, names, &request)
+    let entry = modules.get(0).map(fn(module) { module.key })
+    var reach = match program_limits.reached(loaded.program, entry, &request) {
         Ok(found) => found
         Err(why) => return Err(OpenError.Refused("analysis-failed", why))
     }
@@ -408,7 +417,7 @@ fn load_file(
         loaded.standard.push(module)
     }
     if loaded.modules.len() > modules.len() {
-        try loader.complete_standard(standard, &loaded)
+        try loader.complete_standard(standard, &loaded, &request)
     }
     Ok(loaded)
 }
@@ -561,84 +570,56 @@ pub fn complete(
     standard: fs.Dir,
     modules: List<Module>,
     names: world.Names,
+    request: inout Request,
 ) -> Result<loader.Loaded, OpenError>
     uses fs.read
 {
-    let known = match loader.written(standard) {
-        Ok(known) => known
-        Err(error) => return Err(unreadable_standard(error))
-    }
-    var program = Program(
-        outlines: Map<ModuleKey, Outline>(),
-        packages: None,
-        written: known,
-        names,
-    )
-    for module in modules {
-        program.outlines[module.key] = module.outlined.outline
-    }
-    match loader.add_standard(standard, &program) {
-        Ok(standard) => Ok(loader.Loaded(modules, standard, program, package: None))
-        Err(error) => Err(unreadable_standard(error))
-    }
+    var loaded = try loader.ordinary_modules(modules, None, standard, names, &request)
+    try loader.complete_standard(standard, &loaded, &request)
+    Ok(loaded)
 }
 
 pub fn snapshot(
-    sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
     selection: Selection,
     every_body: Bool,
-) -> Result<Snapshot, String>
-    uses fs.read
-{
+) -> Result<Snapshot, String> {
     var request = query_accounting.new(query_accounting.v1)
-    snapshot_for(sources, loaded, language, selection, every_body, &request)
+    snapshot_for(loaded, language, selection, every_body, &request)
 }
 
 pub fn snapshot_for(
-    sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
     selection: Selection,
     every_body: Bool,
     request: inout Request,
-) -> Result<Snapshot, String>
-    uses fs.read
-{
-    analyze_loaded(sources, loaded, language, selection, every_body, true, &request)
+) -> Result<Snapshot, String> {
+    analyze_loaded(loaded, language, selection, every_body, true, &request)
 }
 
 pub fn speculate(
-    sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
     request: inout Request,
-) -> Result<Snapshot, String>
-    uses fs.read
-{
-    analyze_loaded(sources, loaded, language, Selection.Explicit, true, false, &request)
+) -> Result<Snapshot, String> {
+    analyze_loaded(loaded, language, Selection.Explicit, true, false, &request)
 }
 
 fn analyze_loaded(
-    sources: fs.Dir,
     loaded: loader.Loaded,
     language: language.Language,
     selection: Selection,
     every_body: Bool,
     published: Bool,
     request: inout Request,
-) -> Result<Snapshot, String>
-    uses fs.read
-{
+) -> Result<Snapshot, String> {
     var modules = loaded.modules
     let count = modules.len()
-    var program = loaded.program
+    let program = loaded.program
     if !program.outlines.contains_key(ModuleKey(package: "std", name: "prelude")) {
-        match loader.add_prelude(sources, &program) {
-            Ok(prelude) => modules.push(prelude)
-            Err(error) => return Err("cannot read the standard prelude: {error}")
-        }
+        return Err("the loaded program has no standard prelude")
     }
     modules.extend(loaded.standard)
     checked(
@@ -797,18 +778,9 @@ pub fn recheck_standard(
         let _ = program.outlines.remove(module.key)
     }
     modules = modules[0..first]
-    loop {
-        let loaded = match loader.add_retained_standard(standard, &program, retained) {
-            Ok(loaded) => loaded
-            Err(error) => return Err("cannot read the standard sources: {error}")
-        }
-        if loaded.len() == 0 {
-            break
-        }
-        for module in loaded {
-            try query_accounting.admit(&request, module.path, module.outlined.text)
-        }
-        modules.extend(loaded)
+    match loader.add_retained_standard(standard, modules, &program, retained, &request) {
+        Ok(loaded) => modules.extend(loaded)
+        Err(error) => return Err(error.message)
     }
     checked_replacement(snapshot, modules, program, false, &request)
 }

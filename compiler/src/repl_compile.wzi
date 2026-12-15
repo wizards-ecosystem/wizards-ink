@@ -66,14 +66,19 @@ fn check(
     }
     let key = ModuleKey(package: "", name: "main")
     let module = loader.Module(key, path: "main.wzi", outlined)
-    let loaded = match query_inputs.complete(standard, [module], language.names) {
+    let loaded = match query_inputs.complete(
+        standard,
+        [module],
+        language.names,
+        &request,
+    ) {
         Ok(found) => found
         Err(error) => {
             let (_, message) = query_inputs.error_detail(error)
             return Err(rejected(message))
         }
     }
-    match query_inputs.speculate(standard, loaded, language, &request) {
+    match query_inputs.speculate(loaded, language, &request) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(rejected(why))
     }
