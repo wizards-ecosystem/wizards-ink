@@ -10,7 +10,10 @@ use wizir::code::Program;
 use wizir::foreign::evidence::EvidenceClass;
 use wizir::image::{MAX_IMAGE_BYTES, decode};
 
-use crate::{Emit, ExecutionArgs, Failure, Format, fail, run, testing::TestOptions};
+use crate::{
+    Emit, ExecutionArgs, Failure, Format, fail, run,
+    testing::{ObservationArgs, TestOptions},
+};
 
 #[derive(Parser)]
 #[command(name = "wizhost")]
@@ -41,6 +44,8 @@ enum Command {
         #[command(flatten)]
         options: TestOptions,
         #[command(flatten)]
+        observation: ObservationArgs,
+        #[command(flatten)]
         report: Report,
     },
     Build {
@@ -53,7 +58,8 @@ enum Command {
 
 #[derive(clap::Args)]
 struct Image {
-    image: PathBuf,
+    #[arg(value_name = "IMAGE")]
+    path: PathBuf,
     #[arg(long)]
     project: Option<PathBuf>,
     #[arg(long)]
@@ -100,16 +106,16 @@ impl Image {
                 .take((MAX_IMAGE_BYTES + manifest_bytes) as u64 + 1)
                 .read_to_end(&mut bytes)
         };
-        if self.image == Path::new("-") {
+        if self.path == Path::new("-") {
             read(&mut std::io::stdin().lock())
         } else {
-            std::fs::File::open(&self.image).and_then(|mut file| read(&mut file))
+            std::fs::File::open(&self.path).and_then(|mut file| read(&mut file))
         }
         .map_err(|error| Failure::Message {
             code: "image-read",
             message: format!(
                 "cannot read {}: {}",
-                self.image.display(),
+                self.path.display(),
                 wizexec::io::io_reason(&error)
             ),
         })?;
@@ -179,6 +185,7 @@ pub fn host() -> ExitCode {
         Command::Test {
             image,
             options,
+            observation: _,
             report,
         } => (image, options.format(), Some(report)),
         Command::Build { launch, .. } => (&launch.image, Format::Human, None),
@@ -209,6 +216,7 @@ pub fn host() -> ExitCode {
         Command::Test {
             image,
             options,
+            observation,
             report,
         } => options
             .image(
@@ -216,6 +224,7 @@ pub fn host() -> ExitCode {
                 &sources,
                 || image.sources(&program),
                 report.audit.as_deref().zip(manifest),
+                &observation,
             )
             .unwrap_or_else(|error| fail(format, error)),
         Command::Run {
@@ -234,7 +243,7 @@ pub fn host() -> ExitCode {
                 Ok(admitted) => admitted,
                 Err(code) => return code,
             };
-            let name = entry.unwrap_or_else(|| launch.image.image.display().to_string());
+            let name = entry.unwrap_or_else(|| launch.image.path.display().to_string());
             let args = std::iter::once(name).chain(args).collect();
             let audit = report
                 .audit

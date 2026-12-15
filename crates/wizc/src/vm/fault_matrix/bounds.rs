@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use crate::check::Checked;
-use crate::interp::ModuleUnit;
 use wizexec::interp::Panic;
 use wizexec::runtime::ScriptedNetwork;
 use wizexec::runtime::files::{FsRequest, HostPath};
@@ -11,7 +9,6 @@ use wizexec::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
 use wizexec::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
-use wizir::language::std_modules;
 
 use super::{
     CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
@@ -84,18 +81,6 @@ pub struct AggregateRefusal {
     pub completed_pairs: usize,
     pub pending_tests: usize,
     pub cleanup_incomplete: bool,
-}
-
-impl AggregateRefusal {
-    /// The path of the unit the refused test is declared in.
-    pub fn test_source<'units>(
-        &self,
-        checked: &Checked,
-        units: &'units [ModuleUnit<'_>],
-    ) -> &'units str {
-        let module = checked.world().tests[self.test].module.0 as usize - std_modules();
-        &units[module].path
-    }
 }
 
 pub(in crate::vm) struct Ledger {

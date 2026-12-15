@@ -71,10 +71,6 @@ pub fn run_tests_observed_launched(
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
     audit: Option<&mut AuditLog>,
 ) -> Result<ObservedTestOutcome, String> {
-    if let Some((world, options)) = matrix {
-        options.validate()?;
-        world.validate_borrowed()?;
-    }
     let tests = launch.selection();
     let program = tests.program();
     if !super::belongs_to(program, checked) {
@@ -91,6 +87,22 @@ pub fn run_tests_observed_launched(
             "coverage requires every function, including those no test reaches".to_string(),
         );
     }
+    run_tests_observed_image(seed, launch, profile, matrix, audit)
+}
+
+pub fn run_tests_observed_image(
+    seed: u64,
+    launch: &AdmittedTests<'_>,
+    profile: wizexec::execution::ExecutionProfile,
+    matrix: Option<(&SimulationWorld, MatrixOptions)>,
+    audit: Option<&mut AuditLog>,
+) -> Result<ObservedTestOutcome, String> {
+    if let Some((world, options)) = matrix {
+        options.validate()?;
+        world.validate_borrowed()?;
+    }
+    let tests = launch.selection();
+    let program = tests.program();
     let (outcome, coverage) = launch.run_with_coverage(seed, profile, audit)?;
     let matrix_runs = matrix
         .map(|scenario| {

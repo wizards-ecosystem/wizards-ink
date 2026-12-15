@@ -3,8 +3,7 @@ use std::process::ExitCode;
 
 use wizc::api::Session;
 use wizc::check::Checked;
-use wizc::interp;
-use wizc::interp::{ModuleUnit, TestOutcome};
+use wizc::interp::TestOutcome;
 use wizc::vm::fault_matrix::{AggregatePhase, AggregateRefusal, CaseReport, SimulationWorld};
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
 use wizexec::authority::{Allowance, AuditLog};
@@ -28,11 +27,17 @@ pub(super) struct TestRun {
     audit: Option<PathBuf>,
     #[arg(long, help = super::OFFLINE)]
     offline: bool,
+    #[command(flatten)]
+    observation: ObservationArgs,
+}
+
+#[derive(clap::Args)]
+pub(super) struct ObservationArgs {
     /// Report VM instructions, branches and compiler-declared failure paths
     #[arg(long)]
     coverage: bool,
     /// Run fresh simulated single-fault cases and independently replay them
-    #[arg(long)]
+    #[arg(long, conflicts_with = "audit")]
     fault_matrix: bool,
     /// Initial simulation world JSON for the fault matrix
     #[arg(long, requires = "fault_matrix")]
@@ -93,8 +98,8 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
 }
 
 fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
-    let matrix_options = matrix_options(run)?;
-    let world = simulation_world(run)?;
+    let matrix_options = matrix_options(&run.observation)?;
+    let world = simulation_world(&run.observation)?;
     let profile = run.options.execution.profile()?;
     let filter = run.options.filter.as_deref();
     let seed = run
@@ -117,7 +122,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let analyzed = Analyzed::from(session);
 
     let units = units(&analyzed.modules);
-    let observing = run.coverage || run.fault_matrix;
+    let observing = run.observation.coverage || run.observation.fault_matrix;
     let program = if observing {
         wizc::vm::compile_every(&analyzed.checked, &units)
     } else {
@@ -134,7 +139,10 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         if !observing {
             return run.options.execute(&launch, seed, profile, log.as_mut());
         }
-        let matrix = run.fault_matrix.then_some((&world, matrix_options));
+        let matrix = run
+            .observation
+            .fault_matrix
+            .then_some((&world, matrix_options));
         let observed = wizc::vm::run_tests_observed_launched(
             &analyzed.checked,
             &units,
@@ -145,13 +153,8 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
             log.as_mut(),
         )
         .map_err(execution_preparation)?;
-        let passed =
-            run.options
-                .report(&launch, &observed.outcome, Some(&observed), seed, profile)?;
-        if !run.options.json {
-            print_observations(&observed, &analyzed.checked, &units, seed)?;
-        }
-        Ok(passed)
+        run.options
+            .observed(&launch, &observed, &program, seed, profile)
     })();
     let written = match (&run.audit, log, manifest) {
         (Some(path), Some(log), Some(manifest)) => audit::write(path, &log.report(manifest)),
@@ -173,7 +176,10 @@ impl TestOptions {
         units: &[impl wizexec::interp::LoadedModule],
         sources: impl FnOnce() -> Result<wizc::package::Launched, wizc::compiler_control::CompilerError>,
         report: Option<(&std::path::Path, serde_json::Value)>,
+        observation: &ObservationArgs,
     ) -> Result<ExitCode, Failure> {
+        let matrix_options = matrix_options(observation)?;
+        let world = simulation_world(observation)?;
         let profile = self.execution.profile()?;
         let seed = self.seed.unwrap_or_else(wizexec::runtime::fresh_seed);
         let tests = selected_tests(program, self.filter.as_deref())?;
@@ -182,11 +188,35 @@ impl TestOptions {
         let mut log = report.as_ref().map(|_| {
             AuditLog::new(admitted.allowance().mode(), units).acknowledging(launched.acknowledged)
         });
-        let result = self.execute(&admitted, seed, profile, log.as_mut());
+        let result = (|| {
+            if !observation.coverage && !observation.fault_matrix {
+                return self.execute(&admitted, seed, profile, log.as_mut());
+            }
+            let matrix = observation.fault_matrix.then_some((&world, matrix_options));
+            let observed =
+                wizc::vm::run_tests_observed_image(seed, &admitted, profile, matrix, log.as_mut())
+                    .map_err(execution_preparation)?;
+            self.observed(&admitted, &observed, program, seed, profile)
+        })();
         if let (Some((path, manifest)), Some(log)) = (report, log) {
             audit::write(path, &log.report(manifest))?;
         }
         result.map(exit_code)
+    }
+
+    fn observed(
+        &self,
+        launch: &wizvm::testing::AdmittedTests<'_>,
+        observed: &ObservedTestOutcome,
+        program: &wizir::code::Program,
+        seed: u64,
+        profile: ExecutionProfile,
+    ) -> Result<bool, Failure> {
+        let passed = self.report(launch, &observed.outcome, Some(observed), seed, profile)?;
+        if !self.json {
+            print_observations(observed, program, seed)?;
+        }
+        Ok(passed)
     }
 
     fn admit<'program>(
@@ -246,22 +276,22 @@ impl TestOptions {
     }
 }
 
-fn matrix_options(run: &TestRun) -> Result<MatrixOptions, Failure> {
+fn matrix_options(observation: &ObservationArgs) -> Result<MatrixOptions, Failure> {
     let options = MatrixOptions {
-        steps_per_phase: run
+        steps_per_phase: observation
             .matrix_steps_per_phase
             .unwrap_or(MatrixOptions::DEFAULT_STEPS_PER_PHASE),
-        max_fault_cases: run
+        max_fault_cases: observation
             .matrix_max_cases
             .unwrap_or(MatrixOptions::DEFAULT_MAX_FAULT_CASES),
-        aggregate_steps_per_phase: run
+        aggregate_steps_per_phase: observation
             .matrix_total_steps_per_phase
             .unwrap_or(MatrixOptions::DEFAULT_AGGREGATE_STEPS),
-        max_report_bytes: run
+        max_report_bytes: observation
             .matrix_report_bytes
             .unwrap_or(MatrixOptions::DEFAULT_REPORT_BYTES),
     };
-    if run.fault_matrix
+    if observation.fault_matrix
         && let Err(message) = options.validate()
     {
         return Err(Failure::Message {
@@ -272,8 +302,8 @@ fn matrix_options(run: &TestRun) -> Result<MatrixOptions, Failure> {
     Ok(options)
 }
 
-fn simulation_world(run: &TestRun) -> Result<SimulationWorld, Failure> {
-    let Some(path) = run.simulation.as_ref() else {
+fn simulation_world(observation: &ObservationArgs) -> Result<SimulationWorld, Failure> {
+    let Some(path) = observation.simulation.as_ref() else {
         return Ok(SimulationWorld::default());
     };
     std::fs::read(path)
@@ -448,18 +478,20 @@ fn print_results(
 
 fn print_observations(
     observed: &ObservedTestOutcome,
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
+    program: &wizir::code::Program,
     seed: u64,
 ) -> Result<(), WriteFailure> {
     print_coverage(&observed.coverage, seed)?;
     if let Some(refusal) = &observed.matrix_refusal {
-        print_matrix_refusal(refusal, checked, units)?;
+        print_matrix_refusal(refusal, program)?;
     }
     if let Some(facts) = &observed.matrix_interrupted {
         if let Some(failure) = &facts.failure {
             outln!("  interrupted guest failure:")?;
-            print_indented(&interp::render_panic(failure, units))?;
+            print_indented(&wizexec::interp::report::render_with(
+                failure,
+                &program.locations,
+            ))?;
         }
         outln!(
             "  interrupted cleanup complete {}; unfinished bodies {:?}; publication: unassessed (incomplete facts)",
@@ -468,7 +500,7 @@ fn print_observations(
         )?;
     }
     for entry in &observed.matrices {
-        print_matrix(entry, units)?;
+        print_matrix(entry, &program.locations)?;
     }
     Ok(())
 }
@@ -515,8 +547,7 @@ fn print_coverage(report: &wizvm::coverage::Report, seed: u64) -> Result<(), Wri
 
 fn print_matrix_refusal(
     refusal: &AggregateRefusal,
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
+    program: &wizir::code::Program,
 ) -> Result<(), WriteFailure> {
     let phase = match refusal.phase {
         AggregatePhase::Baseline => "baseline",
@@ -524,8 +555,12 @@ fn print_matrix_refusal(
         AggregatePhase::Replay => "replay",
         AggregatePhase::ReportAdmission => "report admission",
     };
-    let test = &checked.world().tests[refusal.test];
-    let source = refusal.test_source(checked, units);
+    let test = program.body(program.tests[refusal.test]);
+    let source = program
+        .locations
+        .module(test.module)
+        .map(|(path, _)| path)
+        .expect("a verified test has a source location");
     out!(
         "fault matrix refused: {} at test {} ({} in {source}); phase {phase}",
         refusal.reason.code(),
@@ -557,7 +592,10 @@ fn print_matrix_refusal(
     Ok(())
 }
 
-fn print_matrix(entry: &TestMatrix, units: &[ModuleUnit<'_>]) -> Result<(), WriteFailure> {
+fn print_matrix(
+    entry: &TestMatrix,
+    locations: &wizir::run_world::Locations,
+) -> Result<(), WriteFailure> {
     outln!(
         "fault matrix {}: {} cases; {} uncovered; {}",
         entry.test,
@@ -575,7 +613,7 @@ fn print_matrix(entry: &TestMatrix, units: &[ModuleUnit<'_>]) -> Result<(), Writ
         }
     )?;
     for case in std::iter::once(&entry.matrix.baseline).chain(&entry.matrix.cases) {
-        print_matrix_case(case, units)?;
+        print_matrix_case(case, locations)?;
     }
     Ok(())
 }
@@ -626,7 +664,10 @@ fn unexercised_sites(report: &wizvm::coverage::Report, kind: &str) -> Result<(),
     Ok(())
 }
 
-fn print_matrix_case(case: &CaseReport, units: &[ModuleUnit<'_>]) -> Result<(), WriteFailure> {
+fn print_matrix_case(
+    case: &CaseReport,
+    locations: &wizir::run_world::Locations,
+) -> Result<(), WriteFailure> {
     if let Some(target) = &case.target {
         outln!(
             "  injected occurrence {}: {:?}",
@@ -638,7 +679,7 @@ fn print_matrix_case(case: &CaseReport, units: &[ModuleUnit<'_>]) -> Result<(), 
     }
     if let Some(failure) = &case.facts.failure {
         outln!("  guest failure:")?;
-        print_indented(&interp::render_panic(failure, units))?;
+        print_indented(&wizexec::interp::report::render_with(failure, locations))?;
     }
     if case.uncovered {
         outln!("  uncovered: the test passed with the baseline output and exits")?;
