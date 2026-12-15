@@ -12,14 +12,14 @@ use wizir::types::{branch_target, falls_through};
 use super::layouts::{Form, Scalar};
 use super::{Compiler, Runtime, Typing, arithmetic, signatures};
 
-pub(super) struct Emit<'f, 'c, 'p, M> {
-    pub(super) b: FunctionBuilder<'f>,
-    pub(super) compiler: &'c mut Compiler<'p, M>,
+pub(super) struct Emit<'function, 'compile, 'program, M> {
+    pub(super) b: FunctionBuilder<'function>,
+    pub(super) compiler: &'compile mut Compiler<'program, M>,
     pub(super) runtime: Runtime<FuncRef>,
     pub(super) ctx: Value,
     pub(super) id: BodyId,
-    pub(super) body: &'p Body,
-    pub(super) typing: &'c Typing,
+    pub(super) body: &'program Body,
+    pub(super) typing: &'compile Typing,
     pub(super) pc: usize,
     pub(super) sites: u32,
     pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
@@ -71,7 +71,7 @@ pub(super) fn emit<M: Module>(
         failed,
     };
     emit.bind(entry)?;
-    emit.enter()?;
+    emit.enter();
     emit.instructions()?;
     emit.exits()?;
     emit.b.seal_all_blocks();
@@ -117,7 +117,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         self.set(reg, &[next]);
                     }
                     if target as usize <= pc {
-                        self.checkpoint(true)?;
+                        self.checkpoint(true);
                     }
                     self.b.ins().jump(blocks[&target], &[]);
                 }
@@ -128,7 +128,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         blocks[&target],
                         matches!(op, Op::JumpIfTrue(..)),
                         target as usize <= pc,
-                    )?;
+                    );
                 }
                 Op::JumpIfIntGe(left, right, target) => {
                     let (left, right) = (self.single(left)?, self.single(right)?);
@@ -136,7 +136,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         .b
                         .ins()
                         .icmp(IntCC::SignedGreaterThanOrEqual, left, right);
-                    self.branch(cond, blocks[&target], true, target as usize <= pc)?;
+                    self.branch(cond, blocks[&target], true, target as usize <= pc);
                 }
                 Op::Return(reg) => self.finish(reg)?,
                 Op::Panic(reg) => {
@@ -166,24 +166,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(())
     }
 
-    fn branch(
-        &mut self,
-        condition: Value,
-        target: Block,
-        when: bool,
-        back: bool,
-    ) -> Result<(), String> {
+    fn branch(&mut self, condition: Value, target: Block, when: bool, back: bool) {
         let next = self.b.create_block();
         let taken = if back { self.b.create_block() } else { target };
         let (yes, no) = if when { (taken, next) } else { (next, taken) };
         self.b.ins().brif(condition, yes, &[], no, &[]);
         if back {
             self.b.switch_to_block(taken);
-            self.checkpoint(true)?;
+            self.checkpoint(true);
             self.b.ins().jump(target, &[]);
         }
         self.b.switch_to_block(next);
-        Ok(())
     }
 
     fn instruction(&mut self, op: Op) -> Result<(), String> {

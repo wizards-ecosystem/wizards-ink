@@ -6,7 +6,10 @@ use cranelift::prelude::{
     types::{F64, I32, I64},
 };
 use wizexec::compiled::{
-    start::*,
+    start::{
+        wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
+        wizzy_free, wizzy_panic, wizzy_retire, wizzy_suppress, wizzy_trace, wizzy_trap,
+    },
     text::{wizzy_concat, wizzy_text_compare},
 };
 

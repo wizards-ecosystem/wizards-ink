@@ -46,6 +46,26 @@ fn a_program_builds_to_identical_object_bytes_twice() {
             .expect("the program compiles")
     };
     assert!(emit() == emit(), "rebuilding changes the object bytes");
+
+    let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
+    let compiled = wizgen::lower::load(&program, true).expect("typed scalar lowering");
+    let run = |max_call_depth| {
+        let profile = wizexec::execution::ExecutionOptions { max_call_depth }
+            .validate()
+            .unwrap();
+        // SAFETY: This scalar program has small frames and the run is capped at 32 frames.
+        unsafe { compiled.run(profile, 0, 0) }
+    };
+    run(32).expect("native loops and recursive calls");
+    let failure = run(2).expect_err("recursive call exceeds the profile");
+    assert_eq!(
+        failure.cause,
+        wizexec::compiled::failure::Cause::Depth {
+            limit: 2,
+            attempted: 3
+        }
+    );
+    assert_eq!(failure.trace.len(), 3);
 }
 
 #[test]

@@ -115,9 +115,9 @@ struct Code {
     entry: FuncId,
 }
 
-struct Compiler<'a, M> {
-    program: &'a Program,
-    module: &'a mut M,
+struct Compiler<'module, M> {
+    program: &'module Program,
+    module: &'module mut M,
     runtime: Runtime<FuncId>,
     layouts: Layouts,
     functions: BTreeMap<BodyId, FuncId>,

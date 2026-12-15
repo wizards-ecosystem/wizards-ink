@@ -92,7 +92,7 @@ pub unsafe extern "C" fn wizzy_concat(
 
 /// # Safety
 /// `text` names a live text object whose initialized byte extent is its length.
-unsafe fn text_bytes<'a>(text: *const Text) -> &'a [u8] {
+unsafe fn text_bytes<'text>(text: *const Text) -> &'text [u8] {
     // SAFETY: The caller keeps the object live and its byte extent initialized.
     unsafe { slice::from_raw_parts(text.add(1).cast::<u8>(), (*text).len as usize) }
 }

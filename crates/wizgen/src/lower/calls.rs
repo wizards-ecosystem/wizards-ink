@@ -14,7 +14,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .load(types::I32, MemFlagsData::trusted(), self.ctx, offset)
     }
 
-    pub(super) fn enter(&mut self) -> Result<(), String> {
+    pub(super) fn enter(&mut self) {
         let depth = self.context_word(abi::CONTEXT_DEPTH);
         let depth = self.b.ins().iadd_imm(depth, 1);
         self.b
@@ -30,10 +30,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure();
         self.b.switch_to_block(entered);
-        self.checkpoint(false)
+        self.checkpoint(false);
     }
 
-    pub(super) fn checkpoint(&mut self, tick: bool) -> Result<(), String> {
+    pub(super) fn checkpoint(&mut self, tick: bool) {
         let mut needed = self.context_word(abi::CONTEXT_INTERRUPT);
         if tick {
             let fuel = self.context_word(abi::CONTEXT_FUEL);
@@ -58,7 +58,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let plan = self.plan(self.body.unwind[self.pc]);
         self.b.ins().brif(status, plan, &[], done, &[]);
         self.b.switch_to_block(done);
-        Ok(())
     }
 
     pub(super) fn call(
@@ -76,7 +75,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let id = self.compiler.declare(target)?;
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
-        self.checkpoint(true)?;
+        self.checkpoint(true);
         let mut args = vec![self.ctx];
         let mut writebacks = Vec::new();
         let mut lent = Vec::new();
