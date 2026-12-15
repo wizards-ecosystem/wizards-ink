@@ -356,7 +356,7 @@ fn names(found: World, ids: List<Int>) -> List<String> {
     ids.map(fn(id) { found.effects[id].path }).sorted()
 }
 
-fn incomplete(summary: Summary) -> Bool {
+pub fn incomplete(summary: Summary) -> Bool {
     summary.incomplete || summary.pending.is_some()
 }
 
@@ -364,16 +364,7 @@ pub fn is_fip(summary: Summary) -> Bool {
     !incomplete(summary) && summary.behavior & effect_rows.allocates == 0
 }
 
-fn callable(
-    found: World,
-    summary: Summary,
-    declared: List<String>?,
-    forwards: List<String>,
-    cleanup: List<String>,
-) -> Callable {
-    let inferred = names(found, effect_rows.canonical(found, summary.ground))
-    let reserved = (declared ?? []).filter(fn(name) { !inferred.contains(name) })
-    let behavior = behavior_names(summary.behavior)
+pub fn origins(found: World, summary: Summary) -> List<(String, String, String)> {
     let provenance = summary
         .origins
         .map(
@@ -387,12 +378,25 @@ fn callable(
                 (module, row.path, origin)
             },
         )
+    provenance.sorted()
+}
+
+fn callable(
+    found: World,
+    summary: Summary,
+    declared: List<String>?,
+    forwards: List<String>,
+    cleanup: List<String>,
+) -> Callable {
+    let inferred = names(found, effect_rows.canonical(found, summary.ground))
+    let reserved = (declared ?? []).filter(fn(name) { !inferred.contains(name) })
+    let behavior = behavior_names(summary.behavior)
     Callable(
         inferred,
         declared,
         behavior,
         unknown: incomplete(summary),
-        origins: provenance.sorted(),
+        origins: origins(found, summary),
         reserved,
         forwards,
         cleanup,

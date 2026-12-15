@@ -49,6 +49,21 @@ pub struct Frame {
     types: List<Int>
 }
 
+pub enum Ownership {
+    Live
+    Borrowed
+    Moved
+    PartiallyMoved
+    MaybeMoved
+}
+
+pub struct Observed {
+    start: Int
+    end: Int
+    ty: TypeId
+    ownership: Ownership
+}
+
 /// How a place takes part: a linear value it owns, or one a `read` or an `inout` parameter lends.
 enum Hold {
     Untracked
@@ -80,6 +95,7 @@ struct ClosureEntry {
     node: NodeId
     captures: List<TypeId>
     owned: List<Int>
+    names: List<(Int, Int)?>
 }
 
 struct SendReads {
@@ -102,7 +118,11 @@ struct Walk {
     captures: List<TypeId>
     pending: List<ClosureEntry>
     holds: Map<Int, Hold>
+    names: Map<Int, (Int, Int)>
     moves: Moves
+    observe_at: Int?
+    observe_owner: NodeId?
+    observed: List<Observed>?
     /// The slots and owned captures of this frame as places.
     places: Places
     /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
@@ -136,42 +156,18 @@ pub fn check(
     var out = Linear(diagnostics: [], cleanup: Map<Int, List<Frame>>())
     var unbounded: List<Reach>? = None
     for body in bodies {
-        let (bounds, closing) = match body.owner {
-            OfFunction(id) =>
-                (found.fns[id].generics.bounds, holds.retired_resource(found, id))
-            OfTest(_) => (List<Int>(), None)
-            OfConstant(_) => continue
+        if let OfConstant(_) = body.owner {
+            continue
         }
-        var w = Walk(
+        var w = begin(
+            found,
+            solved.storage.readers,
             s,
             body,
-            found,
-            owner: body.root,
-            send_reads: None,
-            readers: solved.storage.readers,
-            unbounded,
             copy,
             transfer,
-            bounds,
-            slots: body.slots,
-            captures: [],
-            pending: [],
-            holds: Map<Int, Hold>(),
-            places: storage.places(),
-            moves: linear_moves.new(),
-            live: [],
-            abandoned: Set<Int>(),
-            unwind_roots: Set<Int>(),
-            unwound_whole: Set<Int>(),
-            restored: [],
-            scopes: [],
-            loops: [],
-            loans: [],
-            guard: false,
-            closing,
-            diverged: false,
-            diagnostics: [],
-            linear: Map<Int, Bool>(),
+            unbounded,
+            None,
         )
         let frames = walk_body(&w)
         unbounded = w.unbounded
@@ -182,6 +178,162 @@ pub fn check(
         }
     }
     out
+}
+
+pub fn observe(
+    found: World,
+    solved: traits.Solved,
+    s: Syntax,
+    module: Int,
+    body: typed.Body,
+    offset: Int,
+) -> List<Observed>? {
+    if let OfConstant(_) = body.owner {
+        return None
+    }
+    let block = view.child(s, body.root, Block) ?? return None
+    if offset <= view.start(s, block) || offset >= view.end(s, block) {
+        return None
+    }
+    let copy = traits.table(solved, world.Trait.Copy, module)
+    let transfer = traits.table(solved, world.Trait.Transfer, module)
+    var w = begin(
+        found,
+        solved.storage.readers,
+        s,
+        body,
+        copy,
+        transfer,
+        None,
+        Some(offset),
+    )
+    let _ = walk_body(&w)
+    w.observed
+}
+
+fn begin(
+    found: World,
+    readers: List<List<Int>>,
+    s: Syntax,
+    body: typed.Body,
+    copy: traits.Table,
+    transfer: traits.Table,
+    unbounded: List<Reach>?,
+    offset: Int?,
+) -> Walk {
+    let (bounds, closing) = match body.owner {
+        OfFunction(id) =>
+            (found.fns[id].generics.bounds, holds.retired_resource(found, id))
+        _ => (List<Int>(), None)
+    }
+    Walk(
+        s,
+        body,
+        found,
+        owner: body.root,
+        send_reads: None,
+        readers,
+        unbounded,
+        copy,
+        transfer,
+        bounds,
+        slots: body.slots,
+        captures: [],
+        pending: [],
+        holds: Map<Int, Hold>(),
+        names: Map<Int, (Int, Int)>(),
+        moves: linear_moves.new(),
+        observe_at: offset,
+        observe_owner: offset.map(fn(at) { observation_owner(s, body, at) }),
+        observed: None,
+        places: storage.places(),
+        live: [],
+        abandoned: Set<Int>(),
+        unwind_roots: Set<Int>(),
+        unwound_whole: Set<Int>(),
+        restored: [],
+        scopes: [],
+        loops: [],
+        loans: [],
+        guard: false,
+        closing,
+        diverged: false,
+        diagnostics: [],
+        linear: Map<Int, Bool>(),
+    )
+}
+
+fn closure_body(s: Syntax, node: NodeId) -> NodeId? {
+    let parts = view.children(s, node)
+    match view.kind(s, node) {
+        SpawnExpr => parts.get(0)
+        SuperviseExpr => parts.last()
+        _ => view.child(s, node, Block)
+    }
+}
+
+fn observation_owner(s: Syntax, body: typed.Body, offset: Int) -> NodeId {
+    var owner = body.root
+    var width = view.end(s, body.root) - view.start(s, body.root)
+    for at in 0..body.closures.len() {
+        if body.closures[at].is_none() {
+            continue
+        }
+        let node = NodeId(index: body.first + at)
+        let inner = closure_body(s, node) ?? continue
+        if view.start(s, inner) < offset && offset < view.end(s, inner) {
+            let inner_width = view.end(s, inner) - view.start(s, inner)
+            if inner_width < width {
+                owner = node
+                width = inner_width
+            }
+        }
+    }
+    owner
+}
+
+fn observe_from(w: inout Walk, at: Int) {
+    let offset = w.observe_at ?? return
+    if w.observed.is_none() && w.observe_owner == Some(w.owner) && at >= offset {
+        observe_state(&w)
+    }
+}
+
+fn observe_within(w: inout Walk, node: NodeId) {
+    let offset = w.observe_at ?? return
+    if w.observed.is_none() && w.observe_owner == Some(w.owner)
+        && view.start(w.s, node) < offset
+        && offset < view.end(w.s, node) {
+        observe_state(&w)
+    }
+}
+
+fn observe_state(w: inout Walk) {
+    var observed = List<Observed>()
+    for place in w.live {
+        let hold = w.holds[place] ?? continue
+        if hold == Untracked {
+            continue
+        }
+        let slot = match w.places.steps[place] {
+            Root(_, slot) => slot
+            _ => continue
+        }
+        let (start, end) = w.names[slot] ?? continue
+        let ownership = if hold == Lent || hold == Hold.Borrowed {
+            Ownership.Borrowed
+        } else {
+            match w.moves.get(place) {
+                Status.Moved(_, _) => Ownership.Moved
+                Status.Maybe(_, _) => Ownership.MaybeMoved
+                Status.Live if w.moves.maybe_moved_below(place) => Ownership.MaybeMoved
+                Status.Live if w.moves.partly_moved(place) => Ownership.PartiallyMoved
+                Status.Live => Ownership.Live
+            }
+        }
+        observed.push(Observed(start, end, ty: binding_type(w, place), ownership))
+    }
+    w.observed = Some(observed)
 }
 
 fn walk_body(w: inout Walk) -> List<Frame> {
@@ -199,6 +351,9 @@ fn walk_body(w: inout Walk) -> List<Frame> {
     while let Some(next) = pending.pop() {
         var child = closure_walk(w, next)
         walk_closure(&child, next)
+        if w.observed.is_none() {
+            w.observed = child.observed
+        }
         w.found.types = child.found.types
         w.send_reads = child.send_reads
         w.unbounded = child.unbounded
@@ -223,6 +378,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         captures: entry.captures,
         pending: [],
         holds: Map<Int, Hold>(),
+        names: Map<Int, (Int, Int)>(),
         moves: linear_moves.new(),
         places: storage.places(),
         live: [],
@@ -242,14 +398,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
 
 fn walk_closure(w: inout Walk, entry: ClosureEntry) {
     let node = entry.node
-    let parts = view.children(w.s, node)
-    let inner =
-        match view.kind(w.s, node) {
-            SpawnExpr => parts.get(0)
-            SuperviseExpr => parts.last()
-            _ => view.child(w.s, node, Block)
-        }
-            ?? return
+    let inner = closure_body(w.s, node) ?? return
     w.scopes.push(0)
     if let Some(list) = view.child(w.s, node, ParamList) {
         for param in view.children_of(w.s, list, Param) {
@@ -258,7 +407,11 @@ fn walk_closure(w: inout Walk, entry: ClosureEntry) {
         }
     }
     for index in entry.owned {
-        declare(&w, capture_slot(w, index), Owned)
+        let slot = capture_slot(w, index)
+        declare(&w, slot, Owned)
+        if let Some(name) = entry.names.get(index) ?? None {
+            w.names[slot] = name
+        }
     }
     expr(&w, inner, Value)
     close_scope(&w, inner)
@@ -290,10 +443,16 @@ fn parameters(w: inout Walk, id: Int) {
             Read =>
                 if is_linear(&w, param.ty) {
                     declare(&w, at, Lent)
+                    if w.observe_at.is_some() {
+                        w.names[at] = (view.start(w.s, pattern), view.end(w.s, pattern))
+                    }
                 }
             Passing.Inout =>
                 if is_linear(&w, param.ty) {
-                    declare(&w, at, Borrowed)
+                    declare(&w, at, Hold.Borrowed)
+                    if w.observe_at.is_some() {
+                        w.names[at] = (view.start(w.s, pattern), view.end(w.s, pattern))
+                    }
                 }
         }
     }
@@ -352,6 +511,8 @@ fn bind(w: inout Walk, pattern: NodeId, site: NodeId) {
             declare(&w, slot, Owned)
             if wildcard {
                 wildcards.push(place_of(w, slot) ?? continue)
+            } else if w.observe_at.is_some() && w.names[slot].is_none() {
+                w.names[slot] = (view.start(w.s, node), view.end(w.s, node))
             }
         }
     }
@@ -359,7 +520,7 @@ fn bind(w: inout Walk, pattern: NodeId, site: NodeId) {
     let site_end = view.end(w.s, site)
     for place in wildcards {
         abandon(&w, place)
-        w.moves.set(w.places, place, Moved(site_start, site_end))
+        w.moves.set(w.places, place, Status.Moved(site_start, site_end))
     }
 }
 
@@ -374,7 +535,7 @@ fn is_linear(w: inout Walk, ty: TypeId) -> Bool {
 
 fn tracks(w: Walk, place: Int) -> Bool {
     match w.holds[place] ?? Untracked {
-        Owned | Lent | Borrowed => true
+        Owned | Lent | Hold.Borrowed => true
         _ => false
     }
 }
@@ -403,6 +564,9 @@ fn each(w: inout Walk, parts: List<NodeId>, usage: Use) {
 fn expr(w: inout Walk, node: NodeId, usage: Use) {
     if w.diverged {
         return
+    }
+    if w.observe_at.is_some() {
+        observe_from(&w, view.start(w.s, node))
     }
     let parts = view.children(w.s, node)
     let kind = view.kind(w.s, node)
@@ -472,7 +636,7 @@ fn closure(w: inout Walk, node: NodeId, kind: NodeKind, parts: List<NodeId>) {
     if restarted {
         expr(&w, parts[0], Value)
     }
-    var entry = ClosureEntry(node, captures: [], owned: [])
+    var entry = ClosureEntry(node, captures: [], owned: [], names: [])
     for source in made.captures {
         let (slot, ty) = match source {
             CapturesSlot(slot) => (slot, w.slots[slot])
@@ -480,6 +644,9 @@ fn closure(w: inout Walk, node: NodeId, kind: NodeKind, parts: List<NodeId>) {
         }
         let index = entry.captures.len()
         entry.captures.push(ty)
+        if w.observe_at.is_some() {
+            entry.names.push(w.names[slot])
+        }
         let place = place_of(w, slot) ?? continue
         if !tracks(w, place) {
             continue
@@ -576,7 +743,7 @@ fn take(w: inout Walk, place: Int, node: NodeId, retires: Bool) {
         )
     }
     if argument(w) == Some(place) && !retires && hold == Owned
-        && w.moves.get(place) == Live {
+        && w.moves.get(place) == Status.Live {
         refuse(
             &w,
             "resource-close-escape",
@@ -585,9 +752,9 @@ fn take(w: inout Walk, place: Int, node: NodeId, retires: Bool) {
             "a resource's own `close` cannot move its argument away: wherever it went, cleanup would hand it back to this `close`",
             "take it apart with the resource's own constructor pattern in a `match` or `let`",
         )
-        return w.moves.set(w.places, place, Moved(start, end))
+        return w.moves.set(w.places, place, Status.Moved(start, end))
     }
-    if hold == Borrowed {
+    if hold == Hold.Borrowed {
         return refuse(
             &w,
             "resource-moved-out-of-borrow",
@@ -618,7 +785,7 @@ fn take(w: inout Walk, place: Int, node: NodeId, retires: Bool) {
         )
     }
     if !moved_use(&w, place, start, end) {
-        w.moves.set(w.places, place, Moved(start, end))
+        w.moves.set(w.places, place, Status.Moved(start, end))
     }
 }
 
@@ -630,13 +797,14 @@ fn moved_use(w: inout Walk, place: Int, start: Int, end: Int) -> Bool {
     let (prior, status) = w.moves.conflict(w.places, place) ?? return false
     let whole = w.places.parents[prior] < 0
     let (message, from, to) = match status {
-        Moved(from, to) if whole => ("this linear value was already moved", from, to)
-        Moved(from, to) => ("this part of the value was already moved", from, to)
-        Maybe(from, to) if whole =>
+        Status.Moved(from, to) if whole =>
+            ("this linear value was already moved", from, to)
+        Status.Moved(from, to) => ("this part of the value was already moved", from, to)
+        Status.Maybe(from, to) if whole =>
             ("this linear value may already have been moved", from, to)
-        Maybe(from, to) =>
+        Status.Maybe(from, to) =>
             ("this part of the value may already have been moved", from, to)
-        Live => return false
+        Status.Live => return false
     }
     move_error(&w, start, end, from, to, message)
     true
@@ -677,7 +845,7 @@ fn refuse_maybe(w: inout Walk, places: List<Int>) {
         if !tracks(w, storage.root_of(w.places, place)) {
             continue
         }
-        if let Maybe(start, end) = w.moves.get(place) {
+        if let Status.Maybe(start, end) = w.moves.get(place) {
             if argument(w) == Some(place) {
                 refuse(
                     &w,
@@ -697,7 +865,7 @@ fn refuse_maybe(w: inout Walk, places: List<Int>) {
                     "move it on every path, or move the consuming operation outside the branch",
                 )
             }
-            w.moves.set(w.places, place, Moved(start, end))
+            w.moves.set(w.places, place, Status.Moved(start, end))
         }
     }
 }
@@ -714,7 +882,7 @@ fn abandon(w: inout Walk, place: Int) {
     let ty = binding_type(w, place)
     var pending = [(place, ty)]
     while let Some((part, ty)) = pending.pop() {
-        if w.moves.get(part) != Live || !is_linear(&w, ty) {
+        if w.moves.get(part) != Status.Live || !is_linear(&w, ty) {
             continue
         }
         let retiring = part == place && argument(w) == Some(place)
@@ -790,7 +958,7 @@ fn leaving(w: inout Walk, node: NodeId, from: Int) {
     while at > from {
         at -= 1
         let place = w.live[at]
-        if w.holds[place] != Some(Owned) || w.moves.get(place) != Live {
+        if w.holds[place] != Some(Owned) || w.moves.get(place) != Status.Live {
             continue
         }
         if Some(place) == closed {
@@ -850,6 +1018,9 @@ fn block(w: inout Walk, node: NodeId) {
 }
 
 fn close_scope(w: inout Walk, node: NodeId) {
+    if w.observe_at.is_some() {
+        observe_within(&w, node)
+    }
     let start = w.scopes.pop() ?? return
     if !w.diverged {
         leaving(&w, node, start)
@@ -861,6 +1032,9 @@ fn close_scope(w: inout Walk, node: NodeId) {
 }
 
 fn walk_statement(w: inout Walk, node: NodeId) {
+    if w.observe_at.is_some() {
+        observe_from(&w, view.start(w.s, node))
+    }
     let parts = view.children(w.s, node)
     match view.kind(w.s, node) {
         ExprStmt => {
@@ -997,19 +1171,19 @@ fn restore_place(w: inout Walk, node: NodeId) {
     let end = view.end(w.s, node)
     if let Some((prior, status)) = w.moves.covering(w.places, w.places.parents[place]) {
         let (message, from, to) = match status {
-            Moved(from, to) if w.places.parents[prior] < 0 =>
+            Status.Moved(from, to) if w.places.parents[prior] < 0 =>
                 ("the containing value is not available to assign through", from, to)
-            Maybe(from, to) if w.places.parents[prior] < 0 =>
+            Status.Maybe(from, to) if w.places.parents[prior] < 0 =>
                 ("the containing value is not available to assign through", from, to)
-            Moved(from, to) => ("the containing part was already moved", from, to)
-            Maybe(from, to) =>
+            Status.Moved(from, to) => ("the containing part was already moved", from, to)
+            Status.Maybe(from, to) =>
                 ("the containing part may already have been moved", from, to)
-            Live => return
+            Status.Live => return
         }
         return move_error(&w, start, end, from, to, message)
     }
     let root = storage.root_of(w.places, place)
-    if w.holds[root] == Some(Borrowed) || w.holds[root] == Some(Lent) {
+    if w.holds[root] == Some(Hold.Borrowed) || w.holds[root] == Some(Lent) {
         return w
             .diagnostics
             .push(
@@ -1047,9 +1221,9 @@ fn linear_parts_moved(w: inout Walk, place: Int, ty: TypeId) -> Bool {
             continue
         }
         match w.moves.get(part) {
-            Moved(_, _) => continue
-            Maybe(_, _) => return false
-            Live => {}
+            Status.Moved(_, _) => continue
+            Status.Maybe(_, _) => return false
+            Status.Live => {}
         }
         if !w.moves.partly_moved(part) {
             return false
@@ -1133,7 +1307,8 @@ fn run_loop(
         for pass in passes {
             let after = pass.ends[place] ?? before
             match (before, after) {
-                (Live, Moved(start, end)) | (Live, Maybe(start, end)) => {
+                (Status.Live, Status.Moved(start, end)) |
+                    (Status.Live, Status.Maybe(start, end)) => {
                     refuse(
                         &w,
                         "resource-moved-in-loop",
@@ -1145,7 +1320,7 @@ fn run_loop(
                     flagged.push((place, start, end))
                     break
                 }
-                (Moved(_, _), Live) => {
+                (Status.Moved(_, _), Status.Live) => {
                     let (start, end) = restored[place] ?? continue
                     refuse(
                         &w,
@@ -1172,7 +1347,7 @@ fn run_loop(
     }
     let joined = w.moves.join(w.places, arms)
     for (place, start, end) in flagged {
-        w.moves.set(w.places, place, Moved(start, end))
+        w.moves.set(w.places, place, Status.Moved(start, end))
     }
     refuse_maybe(&w, joined)
     w.diverged = arms.len() == 0

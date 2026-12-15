@@ -1,4 +1,7 @@
 import std.json
+import linear
+import linear.Ownership
+import query_authority
 import query_accounting.Request
 import query_facts
 import query_facts.Cursor
@@ -9,7 +12,6 @@ import query_symbols.Meaning
 import query_symbols.Symbol
 import tool_json
 import tool_locations
-import traits
 import typed
 import types
 import types.Type
@@ -212,6 +214,8 @@ fn fit_json(snapshot: Snapshot, fit: Fit) -> json.Value {
     )
 }
 
+let outside = "the position is not inside a function or test body"
+
 fn contextual(
     snapshot: Snapshot,
     index: Int,
@@ -228,13 +232,21 @@ fn contextual(
         typed.Owner.OfConstant(_) => None
     }
     let in_body = summary.is_some()
-    let outside = "the position is not inside a function or test body"
-    let authority = if in_body {
-        "a hole or unresolved code leaves the enclosing summary a known lower bound"
-    } else {
-        outside
+    let authority = match summary {
+        None => evidence("origins", Some(outside), [])
+        Some(facts) => {
+            let reason = if query_authority.incomplete(facts) {
+                Some(
+                    "a hole or unresolved code leaves the enclosing summary a known lower bound",
+                )
+            } else {
+                None
+            }
+            let origins = query_authority.origins(snapshot.analysis.program.world, facts)
+            evidence("origins", reason, origins.map(query_authority.origin_json))
+        }
     }
-    let linear = ownership_reason(snapshot, index, enclosing, result.names, in_body)
+    let (ownership, cleanup) = ownership_facts(snapshot, index, result.hole, in_body)
     let suspension = tool_json.object(
         [
             tool_json.member(
@@ -262,48 +274,123 @@ fn contextual(
         ),
         tool_json.member("related", json.Value.Array(related(snapshot, index, result))),
         tool_json.member("revision", tool_json.number(revision)),
-        tool_json.member("authority", evidence("origins", Some(authority))),
-        tool_json.member("cleanup", evidence("obligations", linear)),
-        tool_json.member("ownership", evidence("bindings", linear)),
+        tool_json.member("authority", authority),
+        tool_json.member("cleanup", cleanup),
+        tool_json.member("ownership", ownership),
         tool_json.member("suspension", suspension),
     ]
 }
 
-fn ownership_reason(
+fn ownership_at(
     snapshot: Snapshot,
     index: Int,
-    enclosing: Int?,
-    names: List<Symbol>,
+    hole: Hole,
     in_body: Bool,
-) -> String? {
+) -> Result<(List<linear.Observed>, List<String>), String> {
     if !in_body {
-        return Some("the position is not inside a function or test body")
+        return Err(outside)
     }
-    if snapshot
-        .analysis
-        .issues
-        .any(fn(items) { items.any(fn(issue) { !issue.warning }) }) {
-        return Some("a mark in the program leaves linear checking incomplete")
+    let analysis = snapshot.analysis
+    if analysis.issues.any(fn(items) { items.any(fn(issue) { !issue.warning }) }) {
+        return Err("a mark in the program leaves linear checking incomplete")
     }
-    let found = snapshot.analysis.program.world
-    let module = found.hosts + index
-    let table = traits.table(snapshot.solved, world.Trait.Copy, module)
-    let bounds = enclosing.map(fn(id) { found.fns[id].generics.bounds }) ?? []
-    for symbol in names {
-        if symbol.kind == "binding" || symbol.kind == "parameter" {
-            if let Meaning.Value(ty, _) = symbol.meaning {
-                if !traits.holds(found, table, ty, bounds) {
-                    return Some(
-                        "position-specific ownership for the live linear bindings is unavailable",
-                    )
-                }
-            }
+    let found = analysis.program.world
+    let syntax = snapshot.modules[index].outlined.syntax
+    for body in analysis.program.modules[index].bodies {
+        if body.owner == hole.owner {
+            let observed =
+                linear.observe(
+                    found,
+                    snapshot.solved,
+                    syntax,
+                    found.hosts + index,
+                    body,
+                    hole.at.start,
+                )
+                    ?? return Err("the enclosing body never reaches the position")
+            return Ok((observed, query_facts.generics(found, body)))
         }
     }
-    None
+    Err(outside)
 }
 
-fn evidence(field: String, reason: String?) -> json.Value {
+fn describe_ownership(found: World, binding: linear.Observed) -> (String, String?) {
+    match binding.ownership {
+        Ownership.Moved => ("moved", None)
+        Ownership.Borrowed => ("borrowed", None)
+        Ownership.MaybeMoved => ("maybeMoved", Some("conditional"))
+        Ownership.PartiallyMoved => ("partiallyMoved", Some("structural"))
+        Ownership.Live => {
+            if let Type.Nominal(id, _) = found.types.kind(binding.ty) {
+                if found.defs[id].kind == world.DefKind.ResourceDef {
+                    return ("live", Some("close"))
+                }
+            }
+            ("live", Some("structural"))
+        }
+    }
+}
+
+fn ownership_facts(
+    snapshot: Snapshot,
+    index: Int,
+    hole: Hole,
+    in_body: Bool,
+) -> (json.Value, json.Value) {
+    let (observed, generics) = match ownership_at(snapshot, index, hole, in_body) {
+        Ok(facts) => facts
+        Err(why) =>
+            return (
+                evidence("bindings", Some(why), []),
+                evidence("obligations", Some(why), []),
+            )
+    }
+    let found = snapshot.analysis.program.world
+    let source = snapshot.units[index]
+    var bindings = List<json.Value>()
+    var obligations = List<json.Value>()
+    var reason: String? = None
+    for binding in observed {
+        let location = tool_locations.Location(
+            source,
+            start: binding.start,
+            end: binding.end,
+        )
+        let name = match source.bytes[binding.start..binding.end].decode_utf8() {
+            Ok(name) => name
+            Err(_) => panic("a binding name splits a UTF-8 character")
+        }
+        let ty = found.display(generics, binding.ty)
+        let (state, cleanup) = describe_ownership(found, binding)
+        bindings.push(
+            tool_json.object(
+                [
+                    tool_json.member("name", json.Value.Text(name)),
+                    tool_json.member("ty", json.Value.Text(ty)),
+                    tool_json.member("ownership", json.Value.Text(state)),
+                    tool_json.member("declared_at", tool_locations.structured(location)),
+                ],
+            ),
+        )
+        if let Some(kind) = cleanup {
+            if binding.ownership == Ownership.MaybeMoved {
+                reason = Some("a binding is moved on some paths only")
+            }
+            obligations.push(
+                tool_json.object(
+                    [
+                        tool_json.member("name", json.Value.Text(name)),
+                        tool_json.member("ty", json.Value.Text(ty)),
+                        tool_json.member("cleanup", json.Value.Text(kind)),
+                    ],
+                ),
+            )
+        }
+    }
+    (evidence("bindings", None, bindings), evidence("obligations", reason, obligations))
+}
+
+fn evidence(field: String, reason: String?, items: List<json.Value>) -> json.Value {
     tool_json.object(
         [
             tool_json.member(
@@ -311,7 +398,7 @@ fn evidence(field: String, reason: String?) -> json.Value {
                 json.Value.Text(if reason.is_some() { "unknown" } else { "known" }),
             ),
             tool_json.member("reason", reason.map(json.Value.Text) ?? json.Value.Null),
-            tool_json.member(field, json.Value.Array([])),
+            tool_json.member(field, json.Value.Array(items)),
         ],
     )
 }

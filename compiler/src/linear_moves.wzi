@@ -69,6 +69,16 @@ pub fn partly_moved(moves: Moves, place: Int) -> Bool {
     moves.below.get(place).map(fn(paths) { paths.len() > 0 }) ?? false
 }
 
+pub fn maybe_moved_below(moves: Moves, place: Int) -> Bool {
+    let below = moves.below.get(place) ?? return false
+    for part in below {
+        if let Maybe(_, _) = moves.get(part) {
+            return true
+        }
+    }
+    false
+}
+
 pub fn set(moves: inout Moves, places: Places, place: Int, status: Status) {
     let before = moves.get(place)
     if before != status {

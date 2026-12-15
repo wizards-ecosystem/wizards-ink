@@ -720,6 +720,8 @@
     {"send": {"method": "contextFor", "params": {"file": "{dir}/work/gaps.wzi", "line": 3, "column": 25}, "id": "before"}},
     {"send": {"method": "edit", "params": {"file": "{dir}/work/gaps.wzi", "source": "fn make() -> Int { 2 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n"}, "id": "change-gaps"}},
     {"send": {"method": "contextFor", "params": {"file": "{dir}/work/gaps.wzi", "line": 3, "column": 25}, "id": "after"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/work/gaps.wzi", "source": "import std.io\n\nresource Ticket {\n    id: Int\n}\n\nfn close(ticket: Ticket) uses io {\n    let Ticket(id: id) = ticket\n    print(\"{id}\")\n}\n\nfn select(a: Ticket, b: Ticket, c: read Ticket) -> Int uses io {\n    close(a)\n    print(\"waiting\")\n    let chosen: Int = ???\n    let _ = c.id\n    close(b)\n    chosen\n}\n"}, "id": "move-ticket"}},
+    {"send": {"method": "contextFor", "params": {"file": "{dir}/work/gaps.wzi", "line": 14, "column": 23}, "id": "ownership"}},
     {"send": {"method": "open", "params": {"file": "{dir}/candidate.wzi"}, "id": "open-prefix"}},
     {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 0, "file": "{dir}/candidate.wzi"}, "id": "possible"}},
     {"send": {"method": "prefixTypability", "params": {"line": 1, "column": 15, "expectedRevision": 1, "file": "{dir}/candidate.wzi"}, "id": "stale"}},
