@@ -1448,8 +1448,7 @@ fn wide(family: Family, op: IntOp, a: u128, b: u128) -> Option<u128> {
         IntOp::Rem => a.checked_rem(b),
         IntOp::Neg => (a == 0).then_some(0),
         IntOp::Abs => Some(a),
-        IntOp::Pow => power_by(a, b, u128::checked_mul),
-        IntOp::Shl | IntOp::Shr => None,
+        IntOp::Shl | IntOp::Shr | IntOp::Pow => None,
     };
     match family {
         Family::Checked => exact,
@@ -1458,7 +1457,6 @@ fn wide(family: Family, op: IntOp, a: u128, b: u128) -> Option<u128> {
             IntOp::Sub => a.wrapping_sub(b),
             IntOp::Mul => a.wrapping_mul(b),
             IntOp::Neg => a.wrapping_neg(),
-            IntOp::Pow => power_by(a, b, |x, y| Some(x.wrapping_mul(y))).unwrap_or_default(),
             _ => a,
         })),
         Family::Saturating => Some(exact.unwrap_or(match op {
@@ -1466,25 +1464,6 @@ fn wide(family: Family, op: IntOp, a: u128, b: u128) -> Option<u128> {
             _ => u128::MAX,
         })),
     }
-}
-
-/// `base` to the power `exponent` by squaring, `None` once `times` overflows.
-fn power_by(
-    mut base: u128,
-    mut exponent: u128,
-    times: impl Fn(u128, u128) -> Option<u128>,
-) -> Option<u128> {
-    let mut product: u128 = 1;
-    while exponent > 0 {
-        if exponent & 1 == 1 {
-            product = times(product, base)?;
-        }
-        exponent >>= 1;
-        if exponent > 0 {
-            base = times(base, base)?;
-        }
-    }
-    Some(product)
 }
 
 fn fits(width: Option<Width>, value: i128) -> bool {
@@ -1579,14 +1558,26 @@ fn saturated(width: Option<Width>, op: IntOp, left: i128, right: i128) -> i128 {
     if up { high } else { low }
 }
 
-fn power(width: Option<Width>, base: i128, exponent: i128) -> Option<i128> {
-    let mut product: i128 = 1;
-    for _ in 0..exponent {
-        product = product
-            .checked_mul(base)
-            .filter(|value| fits(width, *value))?;
+fn power(width: Option<Width>, family: Family, base: i128, exponent: u32) -> Option<i128> {
+    if width == Some(Width::U128) {
+        let base = base as u128;
+        return match family {
+            Family::Checked => base.checked_pow(exponent),
+            Family::Wrapping => Some(base.wrapping_pow(exponent)),
+            Family::Saturating => Some(base.saturating_pow(exponent)),
+        }
+        .map(|value| value as i128);
     }
-    Some(product)
+    match family {
+        Family::Checked => base
+            .checked_pow(exponent)
+            .filter(|&value| fits(width, value)),
+        Family::Wrapping => Some(from_pattern(width, (base as u128).wrapping_pow(exponent))),
+        Family::Saturating => Some(
+            base.saturating_pow(exponent)
+                .clamp(lowest(width), highest(width)),
+        ),
+    }
 }
 
 fn shifted(width: Option<Width>, op: IntOp, value: i128, count: i64) -> Option<i128> {
@@ -1609,24 +1600,15 @@ fn family_op(program: &Program, family: Family, op: IntOp, left: &Value, right: 
     let zero = matches!(op, IntOp::Div | IntOp::Rem) && b == 0;
     let answer = match op {
         IntOp::Shl | IntOp::Shr => shifted(width, op, a, int(right)),
+        IntOp::Pow => {
+            let Ok(exponent) = u32::try_from(b) else {
+                return panic("an exponent must be a Uint32".to_string());
+            };
+            power(width, family, a, exponent)
+        }
         _ if width == Some(Width::U128) && !zero => {
             wide(family, op, a as u128, b as u128).map(|value| value as i128)
         }
-        IntOp::Pow => match family {
-            Family::Checked => power(width, a, b),
-            Family::Wrapping => {
-                let mut product = 1;
-                for _ in 0..b {
-                    product = wrapped(width, IntOp::Mul, product, a);
-                }
-                Some(product)
-            }
-            Family::Saturating => Some(power(width, a, b).unwrap_or(if a < 0 && b % 2 == 1 {
-                lowest(width)
-            } else {
-                highest(width)
-            })),
-        },
         _ if zero => None,
         _ => match family {
             Family::Checked => exact(op, a, b).filter(|value| fits(width, *value)),
