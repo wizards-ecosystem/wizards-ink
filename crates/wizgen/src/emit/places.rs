@@ -24,7 +24,7 @@ use super::collections::{
 };
 use super::{
     EmitContext, Targets, emit_helper_call, emit_raising_helper_call, emit_state_helper_call,
-    fallback_if, lost_scalar_eligibility, store_reg, store_scalar_result,
+    fallback_if, lost_scalar_eligibility, store_scalar_result,
 };
 
 pub(super) fn emit_place_op(
@@ -191,15 +191,16 @@ fn copy_reg(
         emit_cloning_copy(builder, context, pc, dst, src, releases_dst);
         return;
     }
-    if let Some(kind) = kind {
+    if kind.is_some() {
         let value = regs.value(builder, src);
+        let tag = regs.raw_tag(builder, src);
         if take {
             regs.clear(builder, src);
         }
         if releases_dst {
             emit_release_held(builder, context, pc, dst);
         }
-        store_reg(builder, regs, dst, value, kind);
+        regs.set(builder, dst, value, tag);
         return;
     }
     let tag = regs.tag(builder, src);

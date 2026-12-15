@@ -679,6 +679,14 @@ pub fn compile_mono(
     compile_validated(checked, units, Build::Mono)
 }
 
+pub fn compile_mono_unpropagated(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units, Build::MonoUnpropagated)
+}
+
 /// Every function lowered, reached or not, for a report on each one's decisions.
 pub(crate) fn compile_every(
     checked: &Checked,
@@ -695,6 +703,7 @@ enum Build {
     Unpropagated,
     Every,
     Mono,
+    MonoUnpropagated,
 }
 
 fn is_scalar_ty(ty: &Ty) -> bool {
@@ -736,7 +745,7 @@ fn compile_validated(
     wizir::types::settle(&mut program);
     wizir::verify::verify(&program)?;
     wizir::memory::optimize(&mut program);
-    if build != Build::Unpropagated {
+    if !matches!(build, Build::Unpropagated | Build::MonoUnpropagated) {
         wizir::memory::propagate(&mut program);
     }
     wizir::types::settle(&mut program);
@@ -801,7 +810,7 @@ fn lower(
         "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
     );
     let mut compiler = new_compiler(checked, units)?;
-    if build == Build::Mono {
+    if matches!(build, Build::Mono | Build::MonoUnpropagated) {
         compiler.mono = Some(instances::Mono::new(crate::mono::discover(checked, units)?));
     }
     compiler.reserve_roots(build == Build::Every);

@@ -22,9 +22,7 @@ use std::rc::Rc;
 use cranelift::jit::{JITBuilder, JITModule};
 use cranelift::module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift::prelude::{AbiParam, Configurable, settings};
-use wizbin::Extension;
 use wizexec::authority::record::LaunchRecord;
-use wizexec::interp::RunOutcome;
 use wizexec::native::tasks::ScalarClosurePlan;
 use wizexec::native::{
     BORROWED_TAGS, CLEARED_TAGS, CompiledParts, CompiledProgram, EXIT_COUNT, EXIT_DST, EXIT_FUEL,
@@ -38,7 +36,6 @@ use wizexec::native::{
     STATUS_INVALID_PC, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
     SlotTag, TRAP_RAISED, aggregates, continuation, helpers, hosted, state, tasks,
 };
-use wizexec::runtime::RuntimeDriver;
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, ScalarType};
 
@@ -95,9 +92,8 @@ pub struct Loaded<'program> {
 }
 
 impl Loaded<'_> {
-    /// `main` run as an executable of the program runs it, on `driver`'s host.
-    pub fn run<E: Extension>(&self, driver: &mut dyn RuntimeDriver) -> RunOutcome {
-        wizbin::run_program::<E>(self.program, &self.native, self.record, driver)
+    pub fn run_inputs(&self) -> (&Program, &CompiledProgram, &LaunchRecord) {
+        (self.program, &self.native, self.record)
     }
 }
 
