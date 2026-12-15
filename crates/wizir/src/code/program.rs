@@ -238,7 +238,6 @@ impl Program {
         crate::verify::verify_enum_variant_arities(self)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub fn enum_variant_arity(&self, id: crate::ids::EnumId, variant: u32) -> Option<u32> {
         let payload = self
             .world
