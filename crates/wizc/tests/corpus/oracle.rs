@@ -418,7 +418,7 @@ fn locked_components() -> BTreeSet<Rule> {
     let case = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
     let mut session = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
     session.claims.push(Rule::RDirty.id().to_owned());
-    session.source = r#"component tally from "tally.wasm" {
+    r#"component tally from "tally.wasm" {
     world "wizzy:example/tally"
     import measure(n: Int32) -> Int32 uses io
     resource Session {
@@ -441,7 +441,7 @@ fn main() uses io {
     print("{last.width()}")
 }
 "#
-    .to_owned();
+    .clone_into(&mut session.source);
     let mut raised = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
     raised.claims.clone_from(&session.claims);
     raised.source = session.source.replace(

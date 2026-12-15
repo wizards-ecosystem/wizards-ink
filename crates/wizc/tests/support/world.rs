@@ -359,7 +359,7 @@ impl Files for World {
 
 impl wizcore::Driver for World {
     fn components(&self) -> Rc<dyn Components> {
-        self.instances.clone()
+        Rc::<components::Instances>::clone(&self.instances)
     }
 
     fn native(
