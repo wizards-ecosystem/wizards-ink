@@ -11,6 +11,7 @@ pub(super) fn signature(
     layouts: &mut Layouts,
     world: &RunWorld,
     body: &Body,
+    receiver: Option<TypeId>,
 ) -> Result<Signature, String> {
     let pointer = module.target_config().pointer_type();
     if pointer != types::I64 {
@@ -31,7 +32,7 @@ pub(super) fn signature(
             .and_then(wizir::code::Type::id)
             .ok_or_else(|| format!("native body parameter {index} has no entry type"))?;
         signature.params.extend(
-            parts_for(layouts, world, ty)?
+            parts_for(layouts, world, receiver.unwrap_or(ty))?
                 .into_iter()
                 .map(AbiParam::new),
         );

@@ -398,6 +398,15 @@ impl Layouts {
         &self.entries
     }
 
+    pub(super) fn specialize(
+        &mut self,
+        typing: &mut super::Typing,
+        template: TypeId,
+        receiver: TypeId,
+    ) -> Result<(), String> {
+        typing.specialize(&mut self.types, template, receiver)
+    }
+
     pub fn types(&self) -> &Types {
         &self.types
     }

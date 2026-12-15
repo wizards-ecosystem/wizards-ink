@@ -7,7 +7,7 @@ use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{BodyId, Program};
 use wizir::ids::ModuleId;
 
-use super::{Metadata, close_body, lower, static_data};
+use super::{Metadata, lower, static_data};
 use crate::Target;
 use crate::object::{NativeObject, Runtime, define, define_main, object_module};
 
@@ -21,7 +21,7 @@ pub fn object(
     let mut metadata = Metadata::unlinked(&code.layouts, &program.world)?;
     let mut closers = Vec::new();
     for &(index, target) in &metadata.closers {
-        closers.push((index, code.functions[&close_body(program, target)?]));
+        closers.push((index, code.closers[&target]));
     }
     let sites = locations(program, &code.sites, &mut metadata)?;
     let names = define(

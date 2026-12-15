@@ -18,6 +18,7 @@ pub(super) struct Guest<'program> {
     pub(super) body: &'program Body,
     pub(super) id: BodyId,
     pub(super) sites: u32,
+    pub(super) receiver: Option<wizir::code::TypeId>,
 }
 
 pub(super) const TEMPORARY: Reg = Reg::MAX;
@@ -93,26 +94,33 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
 pub(super) fn emit<M: Module>(
     compiler: &mut Compiler<'_, M>,
     frontend: &mut FunctionBuilderContext,
-    id: BodyId,
+    instance: super::Instance,
     typing: &Typing,
     sites: u32,
 ) -> Result<usize, String> {
+    let id = instance.body;
     let body = compiler.program.body(id);
     if body.persistent != 0 {
         return Err("native sessions need persistent storage".to_owned());
     }
-    let function = compiler.functions[&id];
+    let function = instance.function;
     let mut context = compiler.module.make_context();
     context.func.signature = signatures::signature(
         compiler.module,
         &mut compiler.layouts,
         &compiler.program.world,
         body,
+        instance.receiver,
     )?;
     context.func.name = UserFuncName::user(0, function.as_u32());
     let runtime = compiler.runtime.imports(compiler.module, &mut context.func);
     let b = FunctionBuilder::new(&mut context.func, frontend);
-    let guest = Guest { body, id, sites };
+    let guest = Guest {
+        body,
+        id,
+        sites,
+        receiver: instance.receiver,
+    };
     let (mut emit, entry) = Emit::begin(compiler, typing, Some(guest), b, runtime);
     emit.bind(entry)?;
     emit.enter()?;

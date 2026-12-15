@@ -125,7 +125,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let params = self.b.block_params(entry).to_vec();
         let mut next = 1 + usize::from(self.closure.is_some());
         for i in 0..self.guest().body.params.len() {
-            let ty = self.guest().body.entry[i];
+            let ty = self
+                .guest()
+                .receiver
+                .map(Type::Owned)
+                .unwrap_or(self.guest().body.entry[i]);
             let layout = self.compiler.layout(ty.id().ok_or("untyped parameter")?)?;
             let width = parts(self.compiler.layouts.layout(layout)).len();
             self.set(i as Reg, &params[next..next + width]);

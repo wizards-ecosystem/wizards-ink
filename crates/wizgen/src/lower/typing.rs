@@ -1,6 +1,6 @@
 //! Sparse instruction typing for native lowering.
 
-use wizir::code::{Access, Body, Reg, Shape, Type};
+use wizir::code::{Access, Binding, Body, Reg, Shape, Type, TypeId, Types};
 use wizir::types::{self, Event};
 
 #[derive(Default)]
@@ -110,6 +110,37 @@ impl Typing {
             }
         }
         Ok(Self { instructions })
+    }
+
+    pub(super) fn specialize(
+        &mut self,
+        types: &mut Types,
+        template: TypeId,
+        receiver: TypeId,
+    ) -> Result<(), String> {
+        let mut binding = Binding::default();
+        if !types.bind(template, receiver, &mut binding) {
+            return Err("closer does not accept its concrete receiver".to_owned());
+        }
+        let mut resolved = std::collections::HashMap::new();
+        for instruction in self.instructions.iter_mut().flatten() {
+            for ty in instruction
+                .before
+                .iter_mut()
+                .chain(&mut instruction.displaced)
+                .map(|(_, ty)| ty)
+                .chain(&mut instruction.result)
+            {
+                let Some(id) = ty.id() else {
+                    continue;
+                };
+                let actual = *resolved
+                    .entry(id)
+                    .or_insert_with(|| types.instantiate(id, &binding));
+                *ty = ty.with(actual.ok_or("unbound type in a resource closer")?);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn continues(&self, pc: usize) -> bool {

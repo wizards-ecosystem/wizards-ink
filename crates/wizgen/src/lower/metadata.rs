@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 use wizexec::compiled::abi::{Close, LayoutId};
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
 use wizexec::compiled::sites::Name;
-use wizir::code::Shape;
-use wizir::ids::Close as Target;
+use wizir::code::{Shape, TypeId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::prelude::DENIAL;
 use wizir::run_world::RunWorld;
@@ -14,7 +13,7 @@ use super::layouts::{Field, Form, Layouts};
 #[derive(Debug, Default)]
 pub struct Metadata {
     layouts: Vec<Layout>,
-    pub(super) closers: Vec<(u32, Target)>,
+    pub(super) closers: Vec<(u32, TypeId)>,
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
     slots: Vec<Slot>,
@@ -26,7 +25,7 @@ impl Metadata {
     pub fn new(
         layouts: &Layouts,
         world: &RunWorld,
-        mut resolve: impl FnMut(Target) -> Result<Close, String>,
+        mut resolve: impl FnMut(TypeId) -> Result<Close, String>,
     ) -> Result<Self, String> {
         let mut data = Self::unlinked(layouts, world)?;
         for &(index, target) in &data.closers {
@@ -97,8 +96,8 @@ impl Metadata {
                     let info = world.structs.get(declaration.0 as usize).ok_or_else(|| {
                         format!("native metadata names unknown struct {}", declaration.0)
                     })?;
-                    if let Some(close) = info.close {
-                        data.closers.push((index(data.layouts.len())?, close));
+                    if info.close.is_some() {
+                        data.closers.push((index(data.layouts.len())?, entry.ty));
                     }
                     let name = data.intern_name(&info.name)?;
                     let slots = data.fields(layouts, &entry.fields, &info.fields)?;

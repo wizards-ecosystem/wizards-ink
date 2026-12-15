@@ -113,8 +113,7 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
     let entry =
         unsafe { mem::transmute::<*const u8, Entry>(module.get_finalized_function(code.entry)) };
     let metadata = Metadata::new(&code.layouts, &program.world, |target| {
-        let body = close_body(program, target)?;
-        let address = module.get_finalized_function(code.functions[&body]);
+        let address = module.get_finalized_function(code.closers[&target]);
         // SAFETY: This body takes only the concrete resource object and returns status.
         Ok(unsafe { mem::transmute::<*const u8, abi::Close>(address) })
     })?;
@@ -148,9 +147,16 @@ fn close_body(program: &Program, target: Close) -> Result<BodyId, String> {
     Ok(id)
 }
 
+#[derive(Clone, Copy)]
+struct Instance {
+    body: BodyId,
+    receiver: Option<TypeId>,
+    function: FuncId,
+}
+
 struct Code {
     layouts: Layouts,
-    functions: BTreeMap<BodyId, FuncId>,
+    closers: BTreeMap<TypeId, FuncId>,
     sites: Vec<(BodyId, u32)>,
     entry: FuncId,
     frame: usize,
@@ -170,7 +176,7 @@ struct Compiler<'module, M> {
     runtime: Runtime<FuncId>,
     layouts: Layouts,
     functions: BTreeMap<BodyId, FuncId>,
-    pending: Vec<BodyId>,
+    pending: Vec<Instance>,
     statics: BTreeMap<(u32, Static), DataId>,
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
@@ -213,14 +219,33 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
     let mut sites = Vec::new();
     let mut checked = 0;
     let mut frame = 0;
-    while let Some(id) = compiler.pending.pop() {
+    let mut closers = BTreeMap::new();
+    while let Some(instance) = compiler.pending.pop() {
+        let id = instance.body;
         let body = program.body(id);
-        let typing = Typing::new(&analysis, body)?;
+        let mut typing = Typing::new(&analysis, body)?;
+        if let Some(receiver) = instance.receiver {
+            if !body.cells.is_empty()
+                || body
+                    .code
+                    .iter()
+                    .any(|op| matches!(op, wizir::code::Op::Closure(..)))
+            {
+                return Err(
+                    "specialized resource closer requires a bound closure environment".to_owned(),
+                );
+            }
+            compiler.layouts.specialize(
+                &mut typing,
+                body.entry[0].id().ok_or("missing resource receiver")?,
+                receiver,
+            )?;
+        }
         let start = u32::try_from(sites.len()).map_err(|_| "too many native sites")?;
         let length = u32::try_from(body.code.len()).map_err(|_| "native body exceeds u32")?;
         start.checked_add(length).ok_or("too many native sites")?;
         sites.extend((0..length).map(|pc| (id, pc)));
-        let bytes = body::emit(&mut compiler, &mut builder, id, &typing, start)
+        let bytes = body::emit(&mut compiler, &mut builder, instance, &typing, start)
             .map_err(|error| format!("native body {}: {error}", body.name))?;
         frame = frame.max(bytes);
         while checked < compiler.layouts.entries().len() {
@@ -228,11 +253,13 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
                 && let Some(target) = program.world.structs[declaration.0 as usize].close
             {
                 let close = close_body(program, target)?;
-                if program.body(close).entry[0].id() != Some(compiler.layouts.entries()[checked].ty)
-                {
-                    return Err("a resource closer needs a specialized argument layout".to_owned());
-                }
-                compiler.declare(close)?;
+                let ty = compiler.layouts.entries()[checked].ty;
+                let function = if program.body(close).entry[0].id() == Some(ty) {
+                    compiler.declare(close)?
+                } else {
+                    compiler.define_instance(close, Some(ty))?
+                };
+                closers.insert(ty, function);
             }
             checked += 1;
         }
@@ -242,7 +269,7 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
             .checked_add(compiler.adapter_frame)
             .ok_or("native adapter and body frame sizes overflow")?,
         layouts: compiler.layouts,
-        functions: compiler.functions,
+        closers,
         entry,
         sites,
     })
@@ -253,16 +280,34 @@ impl<M: Module> Compiler<'_, M> {
         if let Some(&func) = self.functions.get(&id) {
             return Ok(func);
         }
-        let body = self.program.body(id);
-        let signature =
-            signatures::signature(self.module, &mut self.layouts, &self.program.world, body)?;
-        let func = self
-            .module
-            .declare_function(&format!("wizzy_body_{}", id.0), Linkage::Local, &signature)
-            .map_err(|error| error.to_string())?;
+        let func = self.define_instance(id, None)?;
         self.functions.insert(id, func);
-        self.pending.push(id);
         Ok(func)
+    }
+
+    fn define_instance(&mut self, id: BodyId, receiver: Option<TypeId>) -> Result<FuncId, String> {
+        let body = self.program.body(id);
+        let signature = signatures::signature(
+            self.module,
+            &mut self.layouts,
+            &self.program.world,
+            body,
+            receiver,
+        )?;
+        let name = match receiver {
+            Some(ty) => format!("wizzy_close_{}_{}", id.0, ty.0),
+            None => format!("wizzy_body_{}", id.0),
+        };
+        let function = self
+            .module
+            .declare_function(&name, Linkage::Local, &signature)
+            .map_err(|error| error.to_string())?;
+        self.pending.push(Instance {
+            body: id,
+            receiver,
+            function,
+        });
+        Ok(function)
     }
 
     fn layout(&mut self, ty: TypeId) -> Result<LayoutId, String> {
