@@ -1,0 +1,167 @@
+use std::cell::RefCell;
+use std::ptr::{self, NonNull};
+
+use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
+use super::failure::{Cause, Failure, Unwind};
+use super::object::Objects;
+use crate::execution::{ExecutionProfile, FUEL};
+
+struct Task<'run, 'data> {
+    memory: &'run RefCell<Objects<'data>>,
+    unwind: Unwind,
+}
+
+pub fn enter(
+    memory: &RefCell<Objects<'_>>,
+    profile: ExecutionProfile,
+    floor: usize,
+    body: impl FnOnce(&mut Context) -> Status,
+) -> Result<(), Failure> {
+    let mut task = Task {
+        memory,
+        unwind: Unwind::default(),
+    };
+    let mut context = Context {
+        depth_limit: profile.max_call_depth(),
+        fuel: FUEL,
+        floor,
+        task: ptr::from_mut(&mut task).cast(),
+        ..Context::new()
+    };
+    let status = body(&mut context);
+    task.unwind.finish(status)
+}
+
+unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>) -> R) -> R {
+    // SAFETY: enter keeps the task at this address until the last return. Runtime entries
+    // borrow it only while compiled code is stopped and release it before invoking guest code.
+    unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
+}
+
+/// # Safety
+/// The context is active. The requested size includes the full header and matches the
+/// layout and tag the caller will initialize before any use of the returned object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_alloc(
+    context: *mut Context,
+    layout: LayoutId,
+    bytes: u64,
+) -> *mut Header {
+    // SAFETY: The caller holds the running context exclusively.
+    unsafe {
+        active(context, |task| {
+            let allocation = task.memory.borrow_mut().allocate(layout, bytes as usize);
+            match allocation {
+                Ok(object) => object.as_ptr(),
+                Err(error) => {
+                    task.unwind.raise(Cause::Memory(error), None);
+                    ptr::null_mut()
+                }
+            }
+        })
+    }
+}
+
+/// # Safety
+/// The context is active. The caller just decremented the object's last count to zero.
+/// The object's initialized fields and live child counts match its layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) {
+    let root = NonNull::new(object).expect("a counted object");
+    // SAFETY: The last count transfers this object to the active task's pool.
+    unsafe { active(context, |task| task.memory.borrow_mut().free(root)) }
+}
+
+/// # Safety
+/// The context is active and owns one count of an initialized object with valid child counts.
+/// A null return leaves the original count with the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_separate(context: *mut Context, object: *mut Header) -> *mut Header {
+    let source = NonNull::new(object).expect("a counted object");
+    // SAFETY: The current task owns the source count for the duration of this copy.
+    unsafe {
+        active(context, |task| {
+            let copy = task.memory.borrow_mut().separate(source);
+            match copy {
+                Ok(fresh) => fresh.as_ptr(),
+                Err(error) => {
+                    task.unwind.raise(Cause::Memory(error), None);
+                    ptr::null_mut()
+                }
+            }
+        })
+    }
+}
+
+/// # Safety
+/// The context is active. The message is borrowed UTF-8 text, live through this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_panic(
+    context: *mut Context,
+    message: *mut Text,
+    site: SiteId,
+) -> Status {
+    // SAFETY: Text's length counts initialized UTF-8 bytes immediately following the header.
+    unsafe {
+        let bytes =
+            std::slice::from_raw_parts(message.add(1).cast::<u8>(), (*message).len as usize);
+        let text = std::str::from_utf8(bytes)
+            .expect("Wizzy text is UTF-8")
+            .to_owned();
+        active(context, |task| {
+            task.unwind.raise(Cause::Panic(text), Some(site))
+        })
+    }
+}
+
+/// # Safety
+/// The context is active and the trap belongs to this body's site.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: SiteId) -> Status {
+    let trap = TrapKind::from_raw(kind).expect("a compiled trap");
+    // SAFETY: The current body holds the active context.
+    unsafe {
+        active(context, |task| {
+            task.unwind.raise(Cause::Trap(trap), Some(site))
+        })
+    }
+}
+
+/// # Safety
+/// The context is active, with the rejected entry included in its depth.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteId) -> Status {
+    // SAFETY: The caller has just updated the active context's depth.
+    unsafe {
+        let cause = Cause::Depth {
+            limit: (*context).depth_limit,
+            attempted: (*context).depth,
+        };
+        active(context, |task| task.unwind.raise(cause, Some(site)))
+    }
+}
+
+/// # Safety
+/// The context is active and a failure is returning across this call site.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
+    // SAFETY: The current frame owns the active unwinding context.
+    unsafe { active(context, |task| task.unwind.trace(site)) }
+}
+
+/// # Safety
+/// The context is active. A cleanup has failed while another failure was already unwinding.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
+    // SAFETY: The cleanup returned to the unwinding frame on this task.
+    unsafe { active(context, |task| task.unwind.suppress()) }
+}
+
+const _: abi::Alloc = wizzy_alloc;
+const _: abi::Free = wizzy_free;
+const _: abi::Separate = wizzy_separate;
+const _: abi::Panic = wizzy_panic;
+const _: abi::Trap = wizzy_trap;
+const _: abi::DepthExceeded = wizzy_depth_exceeded;
+const _: abi::Trace = wizzy_trace;
+const _: abi::Suppress = wizzy_suppress;

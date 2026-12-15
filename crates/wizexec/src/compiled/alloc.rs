@@ -1,0 +1,181 @@
+use std::alloc::{Layout, alloc, dealloc};
+use std::collections::HashMap;
+use std::ptr::NonNull;
+
+const PAGE_BYTES: usize = 64 << 10;
+const PAGE_ALIGN: usize = 16;
+const SMALL_CLASSES: usize = 32;
+const CLASSES: usize = SMALL_CLASSES + 6;
+const MAX_CLASS_BYTES: usize = 32 << 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub allocations: u64,
+    pub frees: u64,
+    pub live: u64,
+    pub peak: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    Limit { limit: u64, attempted: u64 },
+    Exhausted,
+}
+
+#[derive(Default, Debug)]
+struct Class {
+    free: Option<NonNull<u8>>,
+    page: Option<NonNull<u8>>,
+    used: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct Pool {
+    limit: u64,
+    stats: Stats,
+    classes: [Class; CLASSES],
+    pages: Vec<NonNull<u8>>,
+    large: HashMap<NonNull<u8>, Layout>,
+}
+
+impl Pool {
+    pub(super) fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            stats: Stats::default(),
+            classes: std::array::from_fn(|_| Class::default()),
+            pages: Vec::new(),
+            large: HashMap::new(),
+        }
+    }
+
+    pub(super) fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    pub(super) fn allocate(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {
+        let charge = u64::try_from(bytes).map_err(|_| Refused::Limit {
+            limit: self.limit,
+            attempted: u64::MAX,
+        })?;
+        let attempted = self.stats.live.saturating_add(charge);
+        if charge > self.limit - self.stats.live {
+            return Err(Refused::Limit {
+                limit: self.limit,
+                attempted,
+            });
+        }
+        if self.stats.allocations == u64::MAX {
+            return Err(Refused::Exhausted);
+        }
+        let ptr = match class_for(bytes) {
+            Some((index, size)) => self.small(index, size)?,
+            None => self.system(bytes)?,
+        };
+        self.stats.live += charge;
+        self.stats.peak = self.stats.peak.max(self.stats.live);
+        self.stats.allocations += 1;
+        Ok(ptr)
+    }
+
+    /// # Safety
+    /// `ptr` must be a live allocation from this pool, used on its owner thread, and `bytes`
+    /// must equal the request that produced it. No reference to the allocation may remain.
+    pub(super) unsafe fn free(&mut self, ptr: NonNull<u8>, bytes: usize) {
+        let charge = u64::try_from(bytes).expect("a charged request fits in u64");
+        assert!(
+            self.stats.live >= charge,
+            "a charged allocation is still live"
+        );
+        assert!(
+            self.stats.frees < self.stats.allocations,
+            "an allocation is freed once"
+        );
+        if let Some((index, _)) = class_for(bytes) {
+            let class = &mut self.classes[index];
+            let next = class.free.map_or(std::ptr::null_mut(), NonNull::as_ptr);
+            // SAFETY: every small block is at least 16 bytes and aligned for a pointer.
+            unsafe { ptr.as_ptr().cast::<*mut u8>().write(next) };
+            class.free = Some(ptr);
+        } else {
+            let layout = self
+                .large
+                .remove(&ptr)
+                .expect("the large allocation belongs to this pool");
+            assert_eq!(
+                layout.size(),
+                bytes,
+                "the original allocation size is required"
+            );
+            // SAFETY: `ptr` was allocated with this exact layout and is no longer live.
+            unsafe { dealloc(ptr.as_ptr(), layout) };
+        }
+        self.stats.live -= charge;
+        self.stats.frees += 1;
+    }
+
+    fn small(&mut self, index: usize, size: usize) -> Result<NonNull<u8>, Refused> {
+        let class = &mut self.classes[index];
+        if let Some(ptr) = class.free.take() {
+            // SAFETY: `free` is an intrusive link inside a block of this class.
+            let next = unsafe { ptr.as_ptr().cast::<*mut u8>().read() };
+            class.free = NonNull::new(next);
+            return Ok(ptr);
+        }
+        if class.page.is_none_or(|_| class.used + size > PAGE_BYTES) {
+            self.pages.try_reserve(1).map_err(|_| Refused::Exhausted)?;
+            let layout = page_layout();
+            // SAFETY: `layout` has a nonzero size and valid alignment.
+            let raw = unsafe { alloc(layout) };
+            let page = NonNull::new(raw).ok_or(Refused::Exhausted)?;
+            self.pages.push(page);
+            class.page = Some(page);
+            class.used = 0;
+        }
+        let page = class.page.expect("a class has its new page");
+        // SAFETY: `used + size <= PAGE_BYTES` and both the page and offset are 16-byte aligned.
+        let ptr = unsafe { page.add(class.used) };
+        class.used += size;
+        Ok(ptr)
+    }
+
+    fn system(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {
+        let layout = Layout::from_size_align(bytes, PAGE_ALIGN).map_err(|_| Refused::Exhausted)?;
+        self.large.try_reserve(1).map_err(|_| Refused::Exhausted)?;
+        // SAFETY: `layout` has a nonzero size and valid alignment.
+        let raw = unsafe { alloc(layout) };
+        let ptr = NonNull::new(raw).ok_or(Refused::Exhausted)?;
+        self.large.insert(ptr, layout);
+        Ok(ptr)
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for (ptr, layout) in self.large.drain() {
+            // SAFETY: this pool owns each large allocation until it is freed or dropped.
+            unsafe { dealloc(ptr.as_ptr(), layout) };
+        }
+        let layout = page_layout();
+        for ptr in self.pages.drain(..) {
+            // SAFETY: this pool owns each page from allocation until drop.
+            unsafe { dealloc(ptr.as_ptr(), layout) };
+        }
+    }
+}
+
+fn class_for(bytes: usize) -> Option<(usize, usize)> {
+    if bytes <= 512 {
+        let size = bytes.max(1).div_ceil(16) * 16;
+        Some((size / 16 - 1, size))
+    } else if bytes <= MAX_CLASS_BYTES {
+        let size = bytes.next_power_of_two();
+        Some((SMALL_CLASSES + size.ilog2() as usize - 10, size))
+    } else {
+        None
+    }
+}
+
+fn page_layout() -> Layout {
+    Layout::from_size_align(PAGE_BYTES, PAGE_ALIGN).expect("a 64 KiB aligned page")
+}

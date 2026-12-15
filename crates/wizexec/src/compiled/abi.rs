@@ -140,3 +140,57 @@ pub type Suppress = unsafe extern "C" fn(*mut Context);
 pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 /// A host operation through the generic bridge: arguments and result laid out by the builtin's signature.
 pub type HostCall = unsafe extern "C" fn(*mut Context, u32, *const u8, *mut u8, SiteId) -> Status;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum TrapKind {
+    AddOverflow = 1,
+    SubOverflow,
+    MulOverflow,
+    DivByZero,
+    DivOverflow,
+    RemByZero,
+    NegOverflow,
+    FloatAddOverflow,
+    FloatSubOverflow,
+    FloatMulOverflow,
+    FloatDivOverflow,
+    Unreachable,
+}
+
+impl TrapKind {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::AddOverflow => "Int overflow in `+`",
+            Self::SubOverflow => "Int overflow in `-`",
+            Self::MulOverflow => "Int overflow in `*`",
+            Self::DivByZero => "division by zero",
+            Self::DivOverflow => "Int overflow in `/`",
+            Self::RemByZero => "modulo by zero",
+            Self::NegOverflow => "Int overflow in negation",
+            Self::FloatAddOverflow => "Float overflow in `+`",
+            Self::FloatSubOverflow => "Float overflow in `-`",
+            Self::FloatMulOverflow => "Float overflow in `*`",
+            Self::FloatDivOverflow => "Float overflow in `/`",
+            Self::Unreachable => crate::execution::INVALID_CONTROL_FLOW,
+        }
+    }
+
+    pub(crate) fn from_raw(raw: u32) -> Option<Self> {
+        Some(match raw {
+            1 => Self::AddOverflow,
+            2 => Self::SubOverflow,
+            3 => Self::MulOverflow,
+            4 => Self::DivByZero,
+            5 => Self::DivOverflow,
+            6 => Self::RemByZero,
+            7 => Self::NegOverflow,
+            8 => Self::FloatAddOverflow,
+            9 => Self::FloatSubOverflow,
+            10 => Self::FloatMulOverflow,
+            11 => Self::FloatDivOverflow,
+            12 => Self::Unreachable,
+            _ => return None,
+        })
+    }
+}

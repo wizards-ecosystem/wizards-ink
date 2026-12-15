@@ -1,0 +1,59 @@
+use super::abi::{SiteId, Status, TrapKind, UNWINDING};
+use super::alloc::Refused;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Cause {
+    Panic(String),
+    Trap(TrapKind),
+    Depth { limit: u32, attempted: u32 },
+    Memory(Refused),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub cause: Cause,
+    pub trace: Vec<SiteId>,
+    pub suppressed: Vec<Self>,
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Unwind(Vec<Failure>);
+
+impl Unwind {
+    pub(super) fn raise(&mut self, cause: Cause, site: Option<SiteId>) -> Status {
+        self.0.push(Failure {
+            cause,
+            trace: site.into_iter().collect(),
+            suppressed: Vec::new(),
+        });
+        UNWINDING
+    }
+
+    pub(super) fn trace(&mut self, site: SiteId) {
+        self.0
+            .last_mut()
+            .expect("a failure is unwinding")
+            .trace
+            .push(site);
+    }
+
+    pub(super) fn suppress(&mut self) {
+        let secondary = self.0.pop().expect("a failed cleanup");
+        self.0
+            .last_mut()
+            .expect("a primary failure")
+            .suppressed
+            .push(secondary);
+    }
+
+    pub(super) fn finish(mut self, status: Status) -> Result<(), Failure> {
+        assert_eq!(self.0.len(), usize::from(status == UNWINDING));
+        match self.0.pop() {
+            Some(failure) => Err(failure),
+            None => {
+                assert_eq!(status, super::abi::RETURNED);
+                Ok(())
+            }
+        }
+    }
+}
