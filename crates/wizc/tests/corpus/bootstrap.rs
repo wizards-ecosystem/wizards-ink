@@ -97,6 +97,23 @@ fn main() {
 ))]
 #[test]
 fn both_nullable_native_handle_spellings_run_from_verified_images() {
+    let _ = native_core_coverage();
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) fn native_core_coverage() -> &'static BTreeSet<Rule> {
+    static COVERAGE: OnceLock<BTreeSet<Rule>> = OnceLock::new();
+    COVERAGE.get_or_init(run_native_core_coverage)
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn run_native_core_coverage() -> BTreeSet<Rule> {
     use wizexec::foreign::native::libraries::host_triple;
     use wizexec::foreign::sources::{LockedLibrary, Sources};
     use wizexec::runtime::ProductionDriver;
@@ -202,7 +219,7 @@ fn main() {
         .expect("compile the native fixture");
     assert!(status.success(), "cc exited with {status}");
     let sha256 = wizexec::sha256::sha256(&fs::read(&library).unwrap());
-    let launch = Launch::unflagged_for(&wizzy).with_components(Sources {
+    let sources = Sources {
         root: root.clone(),
         components: Vec::new(),
         libraries: vec![LockedLibrary {
@@ -211,7 +228,8 @@ fn main() {
             sha256,
             path,
         }],
-    });
+    };
+    let launch = Launch::unflagged_for(&wizzy).with_components(sources.clone());
     for (name, program) in [("seed", &seed), ("Wizzy", &wizzy)] {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -233,7 +251,95 @@ fn main() {
             String::from_utf8_lossy(&stderr)
         );
     }
+    let callback_source = r#"
+pub enum CbError {
+    Other(Int)
+}
+
+pub fn from_code(code: Int64) -> CbError {
+    Other(code)
+}
+
+binding cb from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CbError
+
+    fn each(n: Int, visit: fn(Int, Int) -> Int uses io) -> Result<Int, CbError>
+        symbol "cb_each"
+        returns size-or-error
+        callbacks visit via 2 abort 1
+        reentrancy none
+}
+
+fn main() uses io {
+    let completed = cb.each(3, fn(index: Int, value: Int) -> Int {
+        print("visit {index} {value}")
+        0
+    })
+    print("{completed}")
+    let _ = cb.each(3, fn(index: Int, value: Int) -> Int {
+        print("stop {index} {value}")
+        if index == 1 { panic("callback stopped") }
+        0
+    })
+    print("unreachable")
+}
+"#;
+    let callback_modules = project::with_prelude(vec![analyzed_at(
+        "main",
+        "native_callback.wzi",
+        callback_source.into(),
+        Level::CURRENT,
+    )])
+    .unwrap();
+    let callback_checked = project::check_modules(&callback_modules, 0).unwrap();
+    let callback_units: Vec<_> = callback_modules.iter().map(ModuleData::unit).collect();
+    let callback_image = vm::compile_mono(&callback_checked, &callback_units).unwrap();
+    let denied = Allowance::parse(&[], true).unwrap();
+    let withheld = Launch::derive(&callback_image, &denied)
+        .unwrap_err()
+        .withheld;
+    assert_eq!(withheld.effects, ["io"]);
+    assert_eq!(
+        withheld.native,
+        [wizexec::authority::NativeReach {
+            binding: "main.cb".into(),
+            class: wizir::foreign::evidence::EvidenceClass::TrustedNative,
+        }]
+    );
+    let allowed = Allowance::parse(&["io".into(), "native:main.cb".into()], false).unwrap();
+    let callback_launch = Launch::derive(&callback_image, &allowed)
+        .unwrap()
+        .with_components(sources);
+    let mut callback_stdout = Vec::new();
+    let mut callback_stderr = Vec::new();
+    let callback_outcome = {
+        let mut driver =
+            ProductionDriver::new(Vec::new(), 7, &mut callback_stdout, &mut callback_stderr);
+        vm::run_compiled_main(
+            &callback_image,
+            &callback_launch,
+            &mut driver,
+            ExecutionProfile::default(),
+        )
+    };
+    assert_eq!(
+        String::from_utf8(callback_stdout).unwrap(),
+        "visit 0 0\nvisit 1 1\nvisit 2 4\nOk(3)\nstop 0 0\nstop 1 1\n"
+    );
+    assert!(callback_stderr.is_empty());
+    assert!(
+        callback_outcome
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("callback stopped")),
+        "{callback_outcome:?}"
+    );
     fs::remove_dir_all(&root).unwrap();
+    BTreeSet::from([Rule::GEvidence, Rule::RDirty])
 }
 
 #[test]

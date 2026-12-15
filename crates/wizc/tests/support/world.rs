@@ -1,5 +1,11 @@
 use std::io;
 
+use wizcore::files::{Failure, Files, Kind, Metadata, OpenMode, Removal, Request};
+use wizexec::runtime::files::{
+    FsFailure, FsReply, FsRequest, Kind as HostKind, Metadata as HostMetadata,
+    OpenMode as HostOpenMode, Removal as HostRemoval,
+};
+use wizexec::runtime::host::{HostOp, OpId, Reply};
 use wizexec::runtime::{RuntimeDriver, SimulationDriver};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
@@ -16,6 +22,143 @@ fn failed(error: &io::Error) -> wizcore::HostError {
     wizcore::HostError {
         kind,
         message: error.to_string(),
+    }
+}
+
+fn host_metadata(found: Metadata) -> HostMetadata {
+    HostMetadata {
+        kind: match found.kind {
+            Kind::File => HostKind::File,
+            Kind::Dir => HostKind::Dir,
+            Kind::Link => HostKind::Link,
+            Kind::Other => HostKind::Other,
+        },
+        size: found.size,
+        modified_ms: found.modified_ms,
+        identity: found.identity,
+        read_only: found.read_only,
+    }
+}
+
+fn core_metadata(found: HostMetadata) -> Metadata {
+    Metadata {
+        kind: match found.kind {
+            HostKind::File => Kind::File,
+            HostKind::Dir => Kind::Dir,
+            HostKind::Link => Kind::Link,
+            HostKind::Other => Kind::Other,
+        },
+        size: found.size,
+        modified_ms: found.modified_ms,
+        identity: found.identity,
+        read_only: found.read_only,
+    }
+}
+
+impl Files for World {
+    fn fs(&mut self, request: Request) -> Result<wizcore::files::Reply, Failure> {
+        let request = match request {
+            Request::OpenDir {
+                parent,
+                path,
+                bounds,
+            } => FsRequest::OpenDir {
+                parent,
+                path: path.into(),
+                bounds,
+            },
+            Request::ReadFile { dir, path } => FsRequest::ReadFile {
+                dir,
+                path: path.into(),
+            },
+            Request::WriteFile { dir, path, bytes } => FsRequest::WriteFile {
+                dir,
+                path: path.into(),
+                bytes,
+            },
+            Request::ListDir { dir, path } => FsRequest::ListDir {
+                dir,
+                path: path.into(),
+            },
+            Request::Open { dir, path, mode } => FsRequest::Open {
+                dir,
+                path: path.into(),
+                mode: match mode {
+                    OpenMode::Read => HostOpenMode::Read,
+                    OpenMode::Entry => HostOpenMode::Entry,
+                    OpenMode::Truncate => HostOpenMode::Truncate,
+                    OpenMode::Append => HostOpenMode::Append,
+                    OpenMode::CreateNew => HostOpenMode::CreateNew,
+                },
+            },
+            Request::CreatePrivate { dir, path } => FsRequest::CreatePrivate {
+                dir,
+                path: path.into(),
+            },
+            Request::Read { file, max } => FsRequest::Read { file, max },
+            Request::Write { file, bytes } => FsRequest::Write { file, bytes },
+            Request::Sync { file } => FsRequest::Sync { file },
+            Request::FileStat { file } => FsRequest::FileStat { file },
+            Request::Stat { dir, path, follow } => FsRequest::Stat {
+                dir,
+                path: path.into(),
+                follow,
+            },
+            Request::Mkdir { dir, path, all } => FsRequest::Mkdir {
+                dir,
+                path: path.into(),
+                all,
+            },
+            Request::Remove { dir, path, what } => FsRequest::Remove {
+                dir,
+                path: path.into(),
+                what: match what {
+                    Removal::File => HostRemoval::File,
+                    Removal::Dir => HostRemoval::Dir,
+                    Removal::Tree => HostRemoval::Tree,
+                },
+            },
+            Request::Replace {
+                dir,
+                path,
+                bytes,
+                expected,
+            } => FsRequest::Replace {
+                dir,
+                path: path.into(),
+                bytes,
+                expected: expected.map(host_metadata),
+            },
+            Request::Rename { dir, from, to } => FsRequest::Rename {
+                dir,
+                from: from.into(),
+                to: to.into(),
+            },
+            Request::Lock { file } => FsRequest::Lock { file },
+            Request::Close { handle } => FsRequest::Close { handle },
+        };
+        self.0
+            .fs(request)
+            .map(|reply| match reply {
+                FsReply::Handle(handle) => wizcore::files::Reply::Handle(handle),
+                FsReply::Bytes(bytes) => wizcore::files::Reply::Bytes(bytes),
+                FsReply::Names(names) => wizcore::files::Reply::Names(names),
+                FsReply::Count(count) => wizcore::files::Reply::Count(count),
+                FsReply::Flag(flag) => wizcore::files::Reply::Flag(flag),
+                FsReply::Metadata(found) => wizcore::files::Reply::Metadata(core_metadata(found)),
+                FsReply::Done => wizcore::files::Reply::Done,
+            })
+            .map_err(|failure| match failure {
+                FsFailure::Io(error) => Failure::Io(failed(&error)),
+                FsFailure::Escape(message) => Failure::Escape(message),
+                FsFailure::Unsupported(what) => Failure::Unsupported(what.to_owned()),
+                FsFailure::Changed(message) => Failure::Changed(message),
+                FsFailure::Unsynced(message) => Failure::Unsynced(message),
+            })
+    }
+
+    fn release_directory(&mut self, handle: u64) {
+        self.0.release_directory(handle);
     }
 }
 
@@ -92,6 +235,33 @@ impl wizcore::Driver for World {
 
     fn monotonic(&mut self) -> i64 {
         self.0.monotonic_ms()
+    }
+
+    fn submit_sleep(&mut self, milliseconds: u64) -> u64 {
+        self.0.submit(HostOp::Sleep { ms: milliseconds }).0
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<(u64, Result<(), wizcore::HostError>)> {
+        self.0
+            .complete(block)
+            .into_iter()
+            .map(|completion| {
+                let result = completion.result.map_err(|error| failed(&error));
+                (
+                    completion.op.0,
+                    result.map(|reply| {
+                        assert!(
+                            matches!(reply, Reply::Done),
+                            "Core submitted only sleep operations"
+                        );
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    fn abandon(&mut self, operation: u64) {
+        self.0.abandon(OpId(operation));
     }
 
     fn now(&mut self) -> i64 {

@@ -5,13 +5,14 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use super::{
-    Act, CleanMode, Control, Failure, Frame, Kind, Machine, Pending, Regs, Return, SLICE, Schedule,
-    Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of, registers_tags,
+    Act, CleanMode, Control, Failure, Frame, HostError, Kind, Machine, Pending, Regs, Return,
+    SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of,
+    registers_tags,
 };
 use crate::render;
 use crate::rule::Rule;
-use crate::term::{Prim, Site};
-use crate::value::{Captured, ChanRef, Closure, Fault, Tag, Value, tags};
+use crate::term::{Held, Prim, Site};
+use crate::value::{Capability, Captured, ChanRef, Closure, Fault, Tag, Value, tags};
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 const CANCELLED: &str = "task cancelled";
@@ -70,6 +71,7 @@ enum State {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Wait {
+    Host(u64),
     Send(u32),
     Receive(u32),
     Join(u32),
@@ -79,6 +81,7 @@ pub(super) enum Wait {
 /// What another task's step delivered to a parked one.
 #[derive(Debug)]
 enum Resume {
+    Slept(Result<(), HostError>),
     Sent,
     Received(Option<Value>),
 }
@@ -118,6 +121,10 @@ pub(super) struct Chan {
 /// An operation that may park its task; a woken task performs it again from here.
 #[derive(Debug)]
 pub(super) enum Op {
+    Sleep {
+        held: Vec<Value>,
+        site: Site,
+    },
     /// `value` is absent while the channel's sender queue holds it.
     Send {
         chan: Rc<ChanRef>,
@@ -155,6 +162,11 @@ pub(super) enum Op {
 impl Op {
     pub(super) fn tags(&self, found: &mut Vec<Tag>) {
         match self {
+            Self::Sleep { held, .. } => {
+                for value in held {
+                    tags(value, found);
+                }
+            }
             Self::Send { value, held, .. } => {
                 for value in value.iter().chain(held) {
                     tags(value, found);
@@ -174,7 +186,9 @@ impl Op {
 pub(super) fn concurrent(prim: Prim) -> bool {
     matches!(
         prim,
-        Prim::ChanNew
+        Prim::Sleep
+            | Prim::Through(Held::Sleep)
+            | Prim::ChanNew
             | Prim::ChanSend
             | Prim::ChanReceive
             | Prim::ChanClose
@@ -318,7 +332,20 @@ impl Machine<'_> {
 
     /// `[R-SCHEDULE]` with no task current: `D.choose` names one of the ready tasks, or `[R-DEADLOCK]`.
     pub(super) fn schedule(&mut self) -> Stepped {
+        let block = self.ready.is_empty() && !self.host_waits.is_empty();
+        if !self.ready.is_empty() || block {
+            for (operation, result) in self.driver.complete(block) {
+                self.fire(Rule::PDriver);
+                if let Some(task) = self.host_waits.remove(&operation) {
+                    self.task_mut(task).resume = Some(Resume::Slept(result));
+                    self.wake(task);
+                }
+            }
+        }
         if self.ready.is_empty() {
+            if !self.host_waits.is_empty() {
+                return Ok(());
+            }
             return self.deadlock();
         }
         self.fire(Rule::RSchedule);
@@ -411,6 +438,12 @@ impl Machine<'_> {
     /// Takes a parked task off the list it waits on; a sender takes its value back.
     fn unlink(&mut self, id: u32, wait: Wait) {
         match wait {
+            Wait::Host(operation) => {
+                if self.host_waits.remove(&operation).is_some() {
+                    self.driver.abandon(operation);
+                    self.fire(Rule::PDriver);
+                }
+            }
             Wait::Send(chan) => {
                 let Some(Some(state)) = self.chans.get_mut(chan as usize) else {
                     return;
@@ -1074,6 +1107,7 @@ impl Machine<'_> {
             return Err(self.no_rule(Rule::GMachine, "a retry with no parked operation"));
         };
         match op {
+            Op::Sleep { held, site } => self.finish_sleep(held, site),
             Op::Send {
                 chan,
                 value,
@@ -1102,6 +1136,31 @@ impl Machine<'_> {
         }
     }
 
+    fn finish_sleep(&mut self, held: Vec<Value>, site: Site) -> Stepped {
+        let me = self.me();
+        let resume = self.task_mut(me).resume.take();
+        if let Some(failure) = self.checkpoint(site) {
+            self.raise_holding(held, failure, site);
+            return Ok(());
+        }
+        match resume {
+            Some(Resume::Slept(Ok(()))) => {
+                self.unwind_values(held, site, Pending::Value(Value::unit()));
+                Ok(())
+            }
+            Some(Resume::Slept(Err(error))) => {
+                let failure = Box::new(self.failure(
+                    Kind::Panic,
+                    format!("sleep failed: {}", error.message),
+                    site,
+                ));
+                self.raise_holding(held, failure, site);
+                Ok(())
+            }
+            _ => Err(self.no_rule(Rule::PDriver, "a sleep resumed without its completion")),
+        }
+    }
+
     /// The primitives of section 6 and `Fault`'s builtins; `held` is what the call releases once it is done.
     pub(super) fn concurrent(
         &mut self,
@@ -1119,6 +1178,39 @@ impl Machine<'_> {
             Ok(())
         };
         match prim {
+            Prim::Sleep | Prim::Through(Held::Sleep) => {
+                let duration = if prim == Prim::Sleep {
+                    first
+                } else {
+                    if !matches!(first, Value::Capability(Capability::Clock)) {
+                        return Err(self
+                            .no_rule(Rule::PCap, "a sleep through a capability without a clock"));
+                    }
+                    values.next().unwrap_or(Value::Hole)
+                };
+                let Value::Int(milliseconds) = duration else {
+                    return Err(self.no_rule(Rule::PHost, "a sleep duration that is no Int"));
+                };
+                if milliseconds < 0 {
+                    let failure = Box::new(self.failure(
+                        Kind::Panic,
+                        "sleep_ms needs a duration >= 0".to_string(),
+                        site,
+                    ));
+                    self.raise_holding(held, failure, site);
+                    return Ok(());
+                }
+                if let Some(failure) = self.checkpoint(site) {
+                    self.raise_holding(held, failure, site);
+                    return Ok(());
+                }
+                let operation = self.driver.submit_sleep(milliseconds as u64);
+                self.fire(Rule::PDriver);
+                let me = self.me();
+                self.host_waits.insert(operation, me);
+                self.block(Op::Sleep { held, site }, Wait::Host(operation));
+                Ok(())
+            }
             Prim::ChanNew => {
                 let Value::Int(capacity) = first else {
                     return Err(self.no_rule(Rule::RChannel, "a capacity that is no Int"));

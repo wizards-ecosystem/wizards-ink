@@ -15,6 +15,7 @@ use crate::value::{
     Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
 };
 
+mod files;
 mod tasks;
 
 use tasks::{Chan, Handle, Op, ScopeState, Task};
@@ -31,7 +32,7 @@ pub struct Input {
 
 /// `[P-DRIVER]`'s host requests the machine issues, each answered by the world the run was given; the
 /// machine maps every reply to a guest value by `[P-HOST]`. A path is the text the guest named.
-pub trait Driver {
+pub trait Driver: crate::files::Files {
     fn stdout(&mut self, octets: &[u8]) -> Result<(), HostError>;
     fn stderr(&mut self, text: &str) -> Result<(), HostError>;
     fn flush(&mut self) -> Result<(), HostError>;
@@ -55,6 +56,9 @@ pub trait Driver {
     /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
     fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String>;
     fn monotonic(&mut self) -> i64;
+    fn submit_sleep(&mut self, milliseconds: u64) -> u64;
+    fn complete(&mut self, block: bool) -> Vec<(u64, Result<(), HostError>)>;
+    fn abandon(&mut self, operation: u64);
     /// The wall clock in milliseconds since the Unix epoch.
     fn now(&mut self) -> i64;
     fn entropy(&mut self) -> u64;
@@ -529,6 +533,7 @@ struct Machine<'program> {
     tasks: Vec<Option<Task>>,
     current: Option<u32>,
     ready: VecDeque<u32>,
+    host_waits: BTreeMap<u64, u32>,
     decisions: Vec<u32>,
     offered: Vec<Vec<u32>>,
     scopes: Vec<Option<ScopeState>>,
@@ -543,6 +548,7 @@ struct Machine<'program> {
     stdout: Vec<u8>,
     stderr: String,
     remembered: Vec<String>,
+    directories: Vec<(u64, std::rc::Weak<u64>)>,
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
@@ -574,6 +580,7 @@ impl<'program> Machine<'program> {
             tasks: vec![Some(Task::root())],
             current: Some(0),
             ready: VecDeque::new(),
+            host_waits: BTreeMap::new(),
             decisions: Vec::new(),
             offered: Vec::new(),
             scopes: Vec::new(),
@@ -587,6 +594,7 @@ impl<'program> Machine<'program> {
             stdout: Vec::new(),
             stderr: String::new(),
             remembered: Vec::new(),
+            directories: Vec::new(),
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
@@ -662,6 +670,7 @@ impl<'program> Machine<'program> {
         }?;
         if self.current.is_some() {
             self.release_channels();
+            self.release_directories();
         }
         Ok(())
     }
@@ -1520,6 +1529,12 @@ impl<'program> Machine<'program> {
         };
         let site = clean.site;
         self.frames.push(Frame::Clean(clean));
+        let crate::term::Closer::Function(close) = close else {
+            self.fire(Rule::RClean);
+            self.release_file(datum)?;
+            self.control = Control::Value(Value::unit());
+            return Ok(());
+        };
         self.enter(
             close,
             None,
@@ -2135,17 +2150,22 @@ impl<'program> Machine<'program> {
         if tasks::concurrent(prim) {
             return self.concurrent(prim, values, temps, site);
         }
-        let mut host = crate::prim::Host::new(
-            self.program,
-            &mut *self.driver,
-            &mut self.stdout,
-            &mut self.stderr,
-            &mut self.remembered,
-        );
-        let outcome = crate::prim::apply(&mut host, prim, values);
-        if host.requested() {
-            self.fire(Rule::PDriver);
-        }
+        let outcome = if let Prim::Files(op) = prim {
+            self.file_operation(op, &values)?
+        } else {
+            let mut host = crate::prim::Host::new(
+                self.program,
+                &mut *self.driver,
+                &mut self.stdout,
+                &mut self.stderr,
+                &mut self.remembered,
+            );
+            let outcome = crate::prim::apply(&mut host, prim, values);
+            if host.requested() {
+                self.fire(Rule::PDriver);
+            }
+            outcome
+        };
         match outcome {
             Outcome::Done { value, inout, rest } => {
                 for ((fixed, _), value) in writeback.into_iter().zip(inout) {

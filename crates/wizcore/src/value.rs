@@ -87,8 +87,17 @@ impl Raw {
 /// A sealed value of `[P-CAP]`, which only its minting primitive builds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Capability {
-    /// The `Caps` a launch hands `main` (`[E-ROOT]`): the entry's ground effects, sorted; an open launch has no bounds.
+    /// The grant's bounds are fixed for the run and live on the program.
     Root(Rc<[String]>),
+    Directory {
+        lease: Rc<u64>,
+        read: bool,
+        write: bool,
+    },
+    File {
+        handle: u64,
+        write: bool,
+    },
     Console,
     /// `env.Vars`: the names it may see, every name when `None`.
     Vars(Option<Rc<BTreeSet<String>>>),

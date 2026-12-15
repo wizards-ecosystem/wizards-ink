@@ -36,7 +36,8 @@
 //! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. Every id of
 //! `wizcore::Rule` must be claimed by a passing program, a static `S-` rule in any mode and every other only by a
-//! `run` program or project, unless `RUST_TESTED` exempts it (STATUS.md says why). And the reference
+//! `run` program or project. Native-only rules are covered by the production callback case on Linux.
+//! Other platforms cannot run that case. And the reference
 //! oracle (`crates/wizcore`) runs every program that claims a rule and a third of the rest from the rules alone:
 //! a program inside its coverage must agree with the VM, each dynamic rule it claims that the oracle implements
 //! must have fired, and each rule the oracle implements must fire somewhere.
@@ -100,7 +101,7 @@ mod shrink;
 use oracle::{
     Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,
 };
-use rules::{RUST_TESTED, match_named, rules_written};
+use rules::{UNSUPPORTED_NATIVE, match_named, rules_written};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -1727,9 +1728,18 @@ fn every_program_behaves_as_recorded() {
         ));
     }
     let claimed = claimed.into_inner().unwrap();
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    let claimed = {
+        let mut observed = claimed;
+        observed.extend(frontend::native_core_coverage());
+        observed
+    };
     let unclaimed: BTreeSet<_> = Rule::ALL
         .iter()
-        .filter(|rule| !claimed.contains(*rule) && !RUST_TESTED.contains(*rule))
+        .filter(|rule| !claimed.contains(*rule) && !UNSUPPORTED_NATIVE.contains(*rule))
         .map(|rule| rule.id())
         .collect();
     if !unclaimed.is_empty() {

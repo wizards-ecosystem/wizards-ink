@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::machine::{Driver, HostError, HostErrorKind};
@@ -92,10 +93,12 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::ReadUntil
         | Prim::WriteBytes
         | Prim::Flush
+        | Prim::Sleep
         | Prim::Monotonic
         | Prim::Now
         | Prim::RandomInt => Rule::PHost,
         Prim::Mint(_)
+        | Prim::Files(_)
         | Prim::Through(_)
         | Prim::EnvOnly
         | Prim::EnvGet
@@ -301,7 +304,7 @@ fn byte_slice(whole: &str, range: &Value) -> Outcome {
 
 /// `[P-HOST]`'s filesystem result: `NotFound`, `PermissionDenied` and `Unsupported` carry the requested path,
 /// `Other` carries `"{path}: {host-message}"`.
-fn fs_result(program: &Program, path: &str, reply: Result<Value, HostError>) -> Outcome {
+pub(crate) fn fs_result(program: &Program, path: &str, reply: Result<Value, HostError>) -> Outcome {
     match reply {
         Ok(value) => done(Value::datum(program.result, 0, vec![value])),
         Err(error) => {
@@ -757,10 +760,18 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         }
         Prim::Mint(mint) => match (mint, next()) {
             (Mint::Vars, Value::Capability(Capability::Root(effects))) => {
-                let seen = if effects.iter().any(|effect| effect == "env") {
+                let names: BTreeSet<_> = program
+                    .bounds
+                    .iter()
+                    .filter(|(effect, _)| effect == "env")
+                    .flat_map(|(_, target)| target.split(',').map(str::to_owned))
+                    .collect();
+                let seen = if !effects.iter().any(|effect| effect == "env") {
+                    Some(Rc::default())
+                } else if names.is_empty() {
                     None
                 } else {
-                    Some(Rc::default())
+                    Some(Rc::new(names))
                 };
                 done(Value::Capability(Capability::Vars(seen)))
             }
@@ -1272,7 +1283,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
             matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
         )),
-        Prim::ChanNew
+        Prim::Files(_) => unreachable!("the machine owns directory leases and file cleanup"),
+        Prim::Sleep
+        | Prim::ChanNew
         | Prim::ChanSend
         | Prim::ChanReceive
         | Prim::ChanClose

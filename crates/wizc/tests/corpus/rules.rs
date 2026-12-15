@@ -1,7 +1,13 @@
 use super::*;
 
-// Only a native library's callbacks reach these, and no corpus program loads one (STATUS.md).
-pub(super) const RUST_TESTED: &[Rule] = &[Rule::GEvidence, Rule::RDirty];
+pub(super) const UNSUPPORTED_NATIVE: &[Rule] = if cfg!(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)) {
+    &[]
+} else {
+    &[Rule::GEvidence, Rule::RDirty]
+};
 
 macro_rules! core_rules {
     ($rules:ident, $named:ident, $ty:ty, { $($pattern:pat => [$($rule:ident),+]),+ $(,)? }) => {

@@ -21,6 +21,7 @@ use wizcore::term::{
     Draw, Encoding, Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim,
     Program, Proj, Radix, Root, Site, Stmt, T, Term, UnOp,
 };
+use wizcore::term::{Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
 use wizexec::authority::RootGrant;
 use wizir::builtin::{Builtin, CapOp};
@@ -151,7 +152,7 @@ struct Elaborator<'checked> {
     fired: BTreeSet<Rule>,
 }
 
-/// The program under a launch whose root is `root`; the oracle's root holds effects and no bound (`[E-ROOT]` of an open launch).
+/// Elaborate the effects and bounds of the admitted launch along with the entry.
 pub(crate) fn elaborate(
     checked: &Checked,
     modules: &[ModuleData],
@@ -160,8 +161,12 @@ pub(crate) fn elaborate(
     let Some(main) = checked.main_entry() else {
         return outside("no main");
     };
-    if !root.bounds().is_empty() {
-        return outside("a root a scoped grant bounds");
+    if let Some(bound) = root
+        .bounds()
+        .iter()
+        .find(|bound| !matches!(bound.effect.as_str(), "fs.read" | "fs.write" | "env"))
+    {
+        return outside(format!("a scoped `{}` grant", bound.effect));
     }
     let world = checked.world();
     let mut elaborator = Elaborator {
@@ -193,6 +198,13 @@ pub(crate) fn elaborate(
     let desc = elaborator.data_enum(world.desc);
     let parse_error = elaborator.data_enum(world.parse_error);
     let fs_error = elaborator.data_enum(world.fs_error);
+    let files = FileTypes {
+        file: elaborator.data_struct(wizir::prelude::FILE)?,
+        metadata: elaborator.data_struct(wizir::prelude::METADATA)?,
+        kind: elaborator.data_enum(wizir::prelude::FS_KIND),
+        denial: elaborator.data_struct(wizir::prelude::DENIAL)?,
+        enforcer: elaborator.data_enum(wizir::prelude::ENFORCER),
+    };
     let fault_kind = elaborator.data_enum(world.fault_kind);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
     let domains = match world.domains {
@@ -268,9 +280,15 @@ pub(crate) fn elaborate(
             desc,
             parse_error,
             fs_error,
+            files,
             fault_kind,
             utf8_error,
             root: root.effects().iter().cloned().collect(),
+            bounds: root
+                .bounds()
+                .iter()
+                .map(|bound| (bound.effect.clone(), bound.target.clone()))
+                .collect(),
             domains,
         },
         fired,
@@ -431,6 +449,34 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::FsWriteBytes => Prim::FsWriteBytes,
         Builtin::FsExists => Prim::FsExists,
         Builtin::FsListDir => Prim::FsList,
+        Builtin::Cap(CapOp::OpenDir { write }) => Prim::Files(FileOp::OpenDir { write }),
+        Builtin::Cap(CapOp::ReadText) => Prim::Files(FileOp::ReadText),
+        Builtin::Cap(CapOp::WriteText) => Prim::Files(FileOp::WriteText),
+        Builtin::Cap(CapOp::ReadBytes) => Prim::Files(FileOp::ReadBytes),
+        Builtin::Cap(CapOp::WriteBytes) => Prim::Files(FileOp::WriteBytes),
+        Builtin::Cap(CapOp::Exists) => Prim::Files(FileOp::Exists),
+        Builtin::Cap(CapOp::ListDir) => Prim::Files(FileOp::ListDir),
+        Builtin::Cap(CapOp::Stat) => Prim::Files(FileOp::Stat),
+        Builtin::Cap(CapOp::Lstat) => Prim::Files(FileOp::Lstat),
+        Builtin::Cap(CapOp::Mkdir) => Prim::Files(FileOp::Mkdir),
+        Builtin::Cap(CapOp::MkdirAll) => Prim::Files(FileOp::MkdirAll),
+        Builtin::Cap(CapOp::RemoveFile) => Prim::Files(FileOp::RemoveFile),
+        Builtin::Cap(CapOp::RemoveDir) => Prim::Files(FileOp::RemoveDir),
+        Builtin::Cap(CapOp::RemoveDirAll) => Prim::Files(FileOp::RemoveDirAll),
+        Builtin::Cap(CapOp::RenameReplace) => Prim::Files(FileOp::RenameReplace),
+        Builtin::Cap(CapOp::Replace) => Prim::Files(FileOp::Replace),
+        Builtin::Cap(CapOp::OpenRead) => Prim::Files(FileOp::OpenRead),
+        Builtin::Cap(CapOp::OpenEntry) => Prim::Files(FileOp::OpenEntry),
+        Builtin::Cap(CapOp::OpenWrite) => Prim::Files(FileOp::OpenWrite),
+        Builtin::Cap(CapOp::OpenAppend) => Prim::Files(FileOp::OpenAppend),
+        Builtin::Cap(CapOp::CreateNew) => Prim::Files(FileOp::CreateNew),
+        Builtin::Cap(CapOp::CreatePrivate) => Prim::Files(FileOp::CreatePrivate),
+        Builtin::Cap(CapOp::FileRead) => Prim::Files(FileOp::FileRead),
+        Builtin::Cap(CapOp::FileWrite) => Prim::Files(FileOp::FileWrite),
+        Builtin::Cap(CapOp::FileSync) => Prim::Files(FileOp::FileSync),
+        Builtin::Cap(CapOp::FileStat) => Prim::Files(FileOp::FileStat),
+        Builtin::Cap(CapOp::TryLock) => Prim::Files(FileOp::TryLock),
+        Builtin::Cap(CapOp::FileRelease) => Prim::Files(FileOp::FileRelease),
         Builtin::Integer(kind, op) => Prim::Integer(family(kind), int_op(op)),
         Builtin::Convert {
             to: Target::Int(kind),
@@ -513,6 +559,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::IoFlush => Prim::Flush,
         Builtin::TimeMonotonicMs => Prim::Monotonic,
         Builtin::TimeNowMs => Prim::Now,
+        Builtin::TimeSleepMs => Prim::Sleep,
         Builtin::RandomInt => Prim::RandomInt,
         Builtin::Cap(CapOp::IoConsole) => Prim::Mint(Mint::Console),
         Builtin::Cap(CapOp::EnvVars) => Prim::Mint(Mint::Vars),
@@ -532,6 +579,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::IoReadUntil) => Prim::Through(Held::ReadUntil),
         Builtin::Cap(CapOp::TimeNow) => Prim::Through(Held::Now),
         Builtin::Cap(CapOp::TimeMonotonic) => Prim::Through(Held::Monotonic),
+        Builtin::Cap(CapOp::TimeSleep) => Prim::Through(Held::Sleep),
         Builtin::Cap(CapOp::RandomInt) => Prim::Through(Held::RandomInt),
         Builtin::Cap(CapOp::EnvOnly) => Prim::EnvOnly,
         Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
@@ -830,7 +878,8 @@ impl<'checked> Elaborator<'checked> {
                 Some(Close::Fn(close)) if self.world.fn_info(close).generics > 0 => {
                     return outside("the close of a generic resource");
                 }
-                Some(Close::Fn(close)) => self.code_for(close, Vec::new())?,
+                Some(Close::Fn(close)) => Closer::Function(self.code_for(close, Vec::new())?),
+                Some(Close::Builtin(_)) if id == wizir::prelude::FILE => Closer::File,
                 Some(Close::Builtin(_)) => return outside("a compiler-owned resource"),
                 None => return outside("a resource without its close"),
             };

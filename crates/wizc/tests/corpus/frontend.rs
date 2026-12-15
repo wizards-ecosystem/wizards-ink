@@ -2,6 +2,11 @@ use super::*;
 
 #[path = "bootstrap.rs"]
 mod bootstrap;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(super) use bootstrap::native_core_coverage;
 #[path = "mutated_self_images.rs"]
 mod mutated_self_images;
 #[path = "packages.rs"]

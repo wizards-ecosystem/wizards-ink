@@ -21,10 +21,12 @@ pub struct Program {
     pub desc: u32,
     pub parse_error: u32,
     pub fs_error: u32,
+    pub files: FileTypes,
     pub fault_kind: u32,
     pub utf8_error: u32,
     /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
     pub root: Rc<[String]>,
+    pub bounds: Vec<(String, String)>,
     /// The prelude's graph domains, which spec/03 shows by their slots, where the prelude has them.
     pub domains: Option<Domains>,
 }
@@ -50,7 +52,7 @@ pub struct Data {
     pub structure: bool,
     pub resource: bool,
     /// `Close[d]` of a resource datatype.
-    pub close: Option<u32>,
+    pub close: Option<Closer>,
 }
 
 #[derive(Debug)]
@@ -280,6 +282,53 @@ impl BinOp {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct FileTypes {
+    pub file: u32,
+    pub metadata: u32,
+    pub kind: u32,
+    pub denial: u32,
+    pub enforcer: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Closer {
+    Function(u32),
+    File,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileOp {
+    OpenDir { write: bool },
+    ReadText,
+    WriteText,
+    ReadBytes,
+    WriteBytes,
+    Exists,
+    ListDir,
+    Stat,
+    Lstat,
+    Mkdir,
+    MkdirAll,
+    RemoveFile,
+    RemoveDir,
+    RemoveDirAll,
+    RenameReplace,
+    Replace,
+    OpenRead,
+    OpenEntry,
+    OpenWrite,
+    OpenAppend,
+    CreateNew,
+    CreatePrivate,
+    FileRead,
+    FileWrite,
+    FileSync,
+    FileStat,
+    TryLock,
+    FileRelease,
+}
+
 /// The primitives of `[P-PURE]` and `[P-HOST]` this machine defines.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Prim {
@@ -299,6 +348,7 @@ pub enum Prim {
     FsWriteBytes,
     FsExists,
     FsList,
+    Files(FileOp),
     /// `xs[range]` read as a value.
     ListSlice,
     /// Interpolation: one value shown, then the pieces joined.
@@ -378,6 +428,7 @@ pub enum Prim {
     ReadUntil,
     WriteBytes,
     Flush,
+    Sleep,
     Monotonic,
     Now,
     RandomInt,
@@ -497,6 +548,7 @@ pub enum Held {
     ReadLine,
     ReadBytes,
     ReadUntil,
+    Sleep,
     Monotonic,
     Now,
     RandomInt,
@@ -513,6 +565,7 @@ impl Held {
             Self::ReadLine => Prim::ReadLine,
             Self::ReadBytes => Prim::ReadBytes,
             Self::ReadUntil => Prim::ReadUntil,
+            Self::Sleep => Prim::Sleep,
             Self::Monotonic => Prim::Monotonic,
             Self::Now => Prim::Now,
             Self::RandomInt => Prim::RandomInt,
@@ -522,7 +575,7 @@ impl Held {
     /// The capability that holds the call's effect.
     pub fn holder(self) -> Mint {
         match self {
-            Self::Monotonic | Self::Now => Mint::Clock,
+            Self::Sleep | Self::Monotonic | Self::Now => Mint::Clock,
             Self::RandomInt => Mint::Source,
             _ => Mint::Console,
         }
