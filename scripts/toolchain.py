@@ -3,12 +3,11 @@
     python3 scripts/toolchain.py <root>
     python3 scripts/toolchain.py <root> --frontend wizzy
 
-<root>/bin/wzi finds the rest beside itself: lib/wizzy/bin/rust-lld (and on Linux the LLVM library it
-loads, in lib/wizzy/lib), lib/wizzy/<target>/ holding the core and component archives with the C
-library and start files the Rust toolchain ships for the host's executable target, the standard sources
-in lib/wizzy/std/, the agent skill in lib/wizzy/skill/, and lib/wizzy/toolchain.toml stating the
-release, target and language levels. Both archive SHA-256
-digests are printed for the build log. Linux staging needs a musl C compiler for Wasmtime's helper.
+<root>/bin/wzi finds wizhost and rust-lld in lib/wizzy/bin/ and the Linux LLVM library in
+lib/wizzy/lib/. The target directory under lib/wizzy/ holds the core and component archives,
+C library and start files. The same installation includes std/, skill/ and toolchain.toml
+with the release, target and language levels. Staging prints both archive SHA-256 digests.
+Linux staging needs a musl C compiler for Wasmtime's helper.
 Windows staging needs the pinned Windows GNU host toolchain's MinGW component.
 """
 
@@ -27,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = ".exe" if os.name == "nt" else ""
+IMAGE_HOST = Path("lib") / "wizzy" / "bin" / f"wizhost{EXE}"
 TARGETS = {
     ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
     ("Windows", "AMD64"): "x86_64-pc-windows-gnu",
@@ -215,7 +215,7 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False,
             directory.mkdir(parents=True)
         for binary in (f"wzi{EXE}", f"wizrun{EXE}", f"wizfiles{EXE}"):
             shutil.copy2(binary_directory / "release" / binary, stage_root / "bin")
-        shutil.copy2(binary_directory / "release" / f"wizhost{EXE}", wizzy / "bin")
+        shutil.copy2(binary_directory / "release" / IMAGE_HOST.name, stage_root / IMAGE_HOST)
         rustlib = sysroot / "lib" / "rustlib"
         shutil.copy2(rustlib / host / "bin" / f"rust-lld{EXE}", wizzy / "bin")
         for notice in ("COPYRIGHT.html", "COPYRIGHT-library.html"):

@@ -1239,9 +1239,12 @@ python3 scripts/verify.py bootstrap --out ../repeated --against ../wizzy-bootstr
 This checks the compiler and standard sources, retained toolchain pin and lockfile, target,
 linker files, runtime archives and each A, B and C output. The two input files are copied
 before building and checked against the checkout again before the manifest is written.
-The manifest records the Rust host and the staged host tools separately.
-The generation checks rehash both before executing them. Comparing runs alone does not establish the provenance of the Rust
-archives or prove that the seed can build offline.
+Each manifest also records the stage 0 compiler, the tools in `bin/` and the
+`wizhost` executable beside the linker. The generation checks verify these
+host tools against their own run before executing them. Independent builds
+can use different host binaries. The linker and its libraries must match.
+Comparing runs alone cannot establish the provenance of the Rust archives
+or prove that the seed can build offline.
 
 To exercise the retained compilers, use the same checkout and directory.
 

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from toolchain import EXE, ROOT, RUNTIME_ARCHIVES, TARGETS
+from toolchain import EXE, IMAGE_HOST, ROOT, RUNTIME_ARCHIVES, TARGETS
 
 
 def fingerprint(path):
@@ -40,7 +40,7 @@ def provenance():
     return {**source, "dirty": bool(dirty)}
 
 
-def tree_fingerprint(root):
+def tree_fingerprint(root, *, exclude_file=None):
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"expected a source directory: {root}")
     digest = hashlib.sha256()
@@ -49,6 +49,8 @@ def tree_fingerprint(root):
         if path.is_symlink():
             raise ValueError(f"symlink in bootstrap inputs: {path}")
         if path.is_file():
+            if path == exclude_file:
+                continue
             relative = path.relative_to(root).as_posix().encode("utf-8")
             digest.update(len(relative).to_bytes(8, "big"))
             digest.update(relative)
@@ -74,7 +76,7 @@ def artifacts(out):
         "compiler": tree_fingerprint(first / "compiler"),
         "toolchain": tree_fingerprint(first / "toolchain"),
         "rust-lld": fingerprint(linker),
-        "linker-bin": tree_fingerprint(substrate.parent / "bin"),
+        "linker-bin": tree_fingerprint(substrate.parent / "bin", exclude_file=out / "toolchain" / IMAGE_HOST),
         "linker-libraries": tree_fingerprint(substrate.parent / "lib"),
         **{f"link/{path.name}": fingerprint(path) for path in sorted(substrate.iterdir())
            if path.name not in RUNTIME_ARCHIVES.values()},
@@ -136,6 +138,8 @@ def verify_retained(out: Path):
         raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
     if tree_fingerprint(out / "toolchain" / "bin") != manifest.get("host_tools"):
         raise ValueError("the retained host tools differ from the bootstrap manifest")
+    if fingerprint(out / "toolchain" / IMAGE_HOST) != manifest.get("image_host"):
+        raise ValueError("the retained image host differs from the bootstrap manifest")
     return manifest
 
 
@@ -144,11 +148,11 @@ def record(out, source, reference):
     if source != provenance():
         raise ValueError("the checkout changed during bootstrap")
     items = artifacts(out)
-    # The host tool is provenance only. Compare its outputs and both runtime archives.
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
     data = {
         "kind": "wizzy-bootstrap-v1", "host": host, "source": source, "artifacts": items,
         "host_tools": tree_fingerprint(out / "toolchain" / "bin"),
+        "image_host": fingerprint(out / "toolchain" / IMAGE_HOST),
     }
     if reference is not None:
         differences = sorted(
