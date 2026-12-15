@@ -855,6 +855,18 @@ The LSP keeps exact client URI spellings as transport identities, validates URI 
 and positions before querying, republishes every close-affected program, and negotiates
 position/workspace-edit representations explicitly
 ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
+
+The Wizzy LSP reader hands each frame to the server through a rendezvous.
+One queue accounts for both the frame count and the byte limit. Cancellation
+can mark a pending request or interrupt a query on an immutable snapshot.
+Operations that need file authority stay with the owner. It computes their
+new state and replies together and discards both if cancellation arrives
+before publication. It cannot interrupt a synchronous file operation.
+
+On Unix, a guest waiting for standard input parks in the scheduler. A
+cancelled read returns its unconsumed bytes to the driver. Windows still
+reads standard input synchronously.
+
 The MCP frontend is dual-era: initialization-era clients retain their negotiated implicit
 service, while modern `2026-07-28` requests are independently self-describing and name
 compiler state with an explicit bounded workspace handle. Query parameter names, scalar

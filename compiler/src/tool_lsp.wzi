@@ -92,7 +92,7 @@ struct WorkspaceEdits {
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
     uses env, fs.read, io
 {
-    let events: Channel<Event> = channel(64)
+    let events: Channel<Event> = channel(0)
     scope {
         var server = Server(
             phase: Phase.AwaitingInitialize,

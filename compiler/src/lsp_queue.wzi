@@ -1,5 +1,6 @@
 import std.json
 import lsp_wire.Frame
+import tool_wire
 
 pub struct Pending {
     frame: Frame
@@ -18,7 +19,7 @@ pub fn empty() -> Queue {
 
 pub fn push(queue: inout Queue, frame: Frame, id: json.Value?) -> Bool {
     let bytes = size(frame)
-    if queue.entries.len() >= 64 || queue.bytes + bytes > 67108864 {
+    if queue.entries.len() >= 64 || queue.bytes + bytes > tool_wire.message_limit {
         return false
     }
     queue.entries.push(Pending(frame, id, cancelled: false))
