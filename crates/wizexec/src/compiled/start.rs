@@ -5,11 +5,13 @@ use super::Refused;
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
 use super::failure::{Cause, Failure, Unwind};
 use super::object::{Objects, Release};
-use crate::execution::{ExecutionProfile, FUEL};
+use crate::execution::{ConfigurationError, ExecutionProfile, FUEL};
+use crate::runtime::RuntimeDriver;
 
 struct Task<'run, 'data> {
     memory: &'run RefCell<Objects<'data>>,
     unwind: Unwind,
+    driver: &'run mut dyn RuntimeDriver,
 }
 
 impl Task<'_, '_> {
@@ -34,15 +36,17 @@ pub unsafe fn run(
     frame: usize,
     constants: usize,
     limit: u64,
-) -> Result<(), Failure> {
-    let mut slots = Vec::new();
-    slots
-        .try_reserve_exact(constants)
-        .map_err(|_| super::fiber::exhausted())?;
-    slots.resize_with(constants, abi::Constant::default);
+    driver: &mut dyn RuntimeDriver,
+) -> Result<Result<(), Failure>, ConfigurationError> {
+    driver.begin_execution(profile)?;
     let memory = RefCell::new(Objects::new(table, limit));
     let status = super::fiber::run(profile, frame, |floor| {
-        enter(&memory, profile, floor, |context| {
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(constants)
+            .map_err(|_| super::fiber::exhausted())?;
+        slots.resize_with(constants, abi::Constant::default);
+        enter(&memory, profile, floor, driver, |context| {
             context.constants = slots.as_mut_ptr();
             // SAFETY: The entry owns this stack and has a slot for each of its constants.
             let status = unsafe { entry(context) };
@@ -64,17 +68,20 @@ pub unsafe fn run(
     let stats = memory.borrow().stats();
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
-    status
+    let _ = driver.finish();
+    Ok(status)
 }
 
 pub fn enter(
     memory: &RefCell<Objects<'_>>,
     profile: ExecutionProfile,
     floor: usize,
+    driver: &mut dyn RuntimeDriver,
     body: impl FnOnce(&mut Context) -> Status,
 ) -> Result<(), Failure> {
     let mut task = Task {
         memory,
+        driver,
         unwind: Unwind::default(),
     };
     let mut context = Context {
@@ -92,6 +99,28 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     // SAFETY: enter keeps the task at this address until the last return. Runtime entries
     // borrow it only while compiled code is stopped and release it before invoking guest code.
     unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
+}
+
+pub(super) unsafe fn output(
+    context: *mut Context,
+    site: SiteId,
+    source: crate::runtime::observations::SourceSite,
+    output: crate::interp::builtins::Output<'_>,
+) -> Status {
+    // SAFETY: No guest code can reenter the current task during a driver write.
+    unsafe {
+        active(context, |task| {
+            task.driver.observation_site(Some(source));
+            let result = output.send(task.driver);
+            task.driver.observation_site(None);
+            match result {
+                Ok(()) => abi::RETURNED,
+                Err(message) => task
+                    .unwind
+                    .raise(Cause::Panic(message.to_owned()), Some(site)),
+            }
+        })
+    }
 }
 
 pub(super) unsafe fn inspect<R>(
@@ -417,6 +446,7 @@ const _: abi::Alloc = wizzy_alloc;
 const _: abi::Free = wizzy_free;
 const _: abi::Close = wizzy_cleanup;
 const _: abi::Close = wizzy_retire;
+const _: abi::Reserve = wizzy_reserve;
 const _: abi::Separate = wizzy_separate;
 const _: abi::Panic = wizzy_panic;
 const _: abi::Trap = wizzy_trap;

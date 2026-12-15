@@ -431,19 +431,11 @@ impl dyn Host + '_ {
             }
             C::IoPrint => {
                 self.driver().through("io.Console");
-                let line = format!("{}\n", args.text(1));
-                self.driver()
-                    .stdout(line.as_bytes())
-                    .map_err(|_| self.panic_at(module, span, super::STDOUT_FAILED))?;
-                plain(Value::unit())
+                self.output(super::Output::Line(args.text(1)), module, span)
             }
             C::IoEprint => {
                 self.driver().through("io.Console");
-                let text = args.text(1);
-                self.driver()
-                    .stderr(text)
-                    .map_err(|_| self.panic_at(module, span, super::STDERR_FAILED))?;
-                plain(Value::unit())
+                self.output(super::Output::Error(args.text(1)), module, span)
             }
             C::IoReadLine => {
                 let read = self.read_through_console();
@@ -451,15 +443,15 @@ impl dyn Host + '_ {
             }
             C::IoWrite => {
                 self.driver().through("io.Console");
-                self.write_out(args.text(1).as_bytes(), module, span)
+                self.output(super::Output::Bytes(args.text(1).as_bytes()), module, span)
             }
             C::IoWriteBytes => {
                 self.driver().through("io.Console");
-                self.write_out(args.bytes(1).as_slice(), module, span)
+                self.output(super::Output::Bytes(args.bytes(1).as_slice()), module, span)
             }
             C::IoFlush => {
                 self.driver().through("io.Console");
-                self.flush_out(module, span)
+                self.output(super::Output::Flush, module, span)
             }
             C::IoReadBytes => {
                 self.driver().through("io.Console");

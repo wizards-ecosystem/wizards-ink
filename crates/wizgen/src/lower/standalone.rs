@@ -17,7 +17,7 @@ pub fn object(
     target: Target,
 ) -> Result<NativeObject, String> {
     let mut module = object_module(target)?;
-    let code = lower(program, &mut module)?;
+    let code = lower(program, &record.launch, &mut module)?;
     let metadata = Metadata::unlinked(&code.layouts, &program.world)?;
     let mut closers = Vec::new();
     for &(index, target) in &metadata.closers {

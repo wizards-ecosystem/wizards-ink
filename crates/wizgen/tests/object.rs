@@ -48,12 +48,19 @@ fn a_program_builds_to_identical_object_bytes_twice() {
     assert!(emit() == emit(), "rebuilding changes the object bytes");
 
     let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
-    let compiled = wizgen::lower::load(&program, true).expect("typed scalar lowering");
+    let compiled = wizgen::lower::load(&program, &launch(&program).launch, true)
+        .expect("typed scalar lowering");
     let run = |max_call_depth| {
         let profile = wizexec::execution::ExecutionOptions { max_call_depth }
             .validate()
             .unwrap();
-        compiled.run(profile, 0)
+        compiled
+            .run(
+                profile,
+                0,
+                &mut wizexec::runtime::SimulationDriver::with_profile(0, profile),
+            )
+            .unwrap()
     };
     run(32).expect("native loops and recursive calls");
     let failure = run(2).expect_err("recursive call exceeds the profile");
@@ -114,41 +121,47 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     let bytes = |id| u64::from(layouts.layout(id).object_size);
     let limit = bytes(pair) + 2 * bytes(ticket) + bytes(text) + 2 * bytes(record);
     let memory = RefCell::new(Objects::new(data.table(), limit));
-    let failure = enter(&memory, ExecutionProfile::default(), 0, |ctx| {
-        // SAFETY: Each allocation is within the budget up to the deliberately refused
-        // copy. Every initialized child transfers one count to the containing object.
-        unsafe {
-            let tickets = wizzy_alloc(ctx, pair, bytes(pair));
-            assert!(!tickets.is_null());
-            for (i, field) in layouts.layout(pair).fields.iter().enumerate() {
-                let child = wizzy_alloc(ctx, ticket, bytes(ticket));
-                assert!(!child.is_null());
-                child.add(1).cast::<i64>().write(i as i64);
-                tickets
-                    .byte_add(field.offset as usize)
-                    .cast::<*mut Header>()
-                    .write(child);
+    let failure = enter(
+        &memory,
+        ExecutionProfile::default(),
+        0,
+        &mut wizexec::runtime::SimulationDriver::new(0),
+        |ctx| {
+            // SAFETY: Each allocation is within the budget up to the deliberately refused
+            // copy. Every initialized child transfers one count to the containing object.
+            unsafe {
+                let tickets = wizzy_alloc(ctx, pair, bytes(pair));
+                assert!(!tickets.is_null());
+                for (i, field) in layouts.layout(pair).fields.iter().enumerate() {
+                    let child = wizzy_alloc(ctx, ticket, bytes(ticket));
+                    assert!(!child.is_null());
+                    child.add(1).cast::<i64>().write(i as i64);
+                    tickets
+                        .byte_add(field.offset as usize)
+                        .cast::<*mut Header>()
+                        .write(child);
+                }
+                let string = wizzy_alloc(ctx, text, bytes(text)).cast::<Text>();
+                assert!(!string.is_null());
+                (*string).len = 0;
+                let value = wizzy_alloc(ctx, record, bytes(record));
+                assert!(!value.is_null());
+                value.add(1).cast::<*mut Text>().write(string);
+                (*value).count.set(3);
+                let copy = wizzy_separate(ctx, value);
+                assert!(!copy.is_null() && copy != value);
+                assert!(wizzy_separate(ctx, value).is_null());
+                assert_eq!((*value).count.get(), 2);
+                assert_eq!((*string).header.count.get(), 2);
+                for owner in [copy, value, value] {
+                    assert_eq!(wizzy_cleanup(ctx, owner), 0);
+                }
+                assert_eq!(wizzy_cleanup(ctx, tickets), UNWINDING);
+                wizzy_suppress(ctx);
+                UNWINDING
             }
-            let string = wizzy_alloc(ctx, text, bytes(text)).cast::<Text>();
-            assert!(!string.is_null());
-            (*string).len = 0;
-            let value = wizzy_alloc(ctx, record, bytes(record));
-            assert!(!value.is_null());
-            value.add(1).cast::<*mut Text>().write(string);
-            (*value).count.set(3);
-            let copy = wizzy_separate(ctx, value);
-            assert!(!copy.is_null() && copy != value);
-            assert!(wizzy_separate(ctx, value).is_null());
-            assert_eq!((*value).count.get(), 2);
-            assert_eq!((*string).header.count.get(), 2);
-            for owner in [copy, value, value] {
-                assert_eq!(wizzy_cleanup(ctx, owner), 0);
-            }
-            assert_eq!(wizzy_cleanup(ctx, tickets), UNWINDING);
-            wizzy_suppress(ctx);
-            UNWINDING
-        }
-    })
+        },
+    )
     .unwrap_err();
     assert_eq!(
         failure.cause,

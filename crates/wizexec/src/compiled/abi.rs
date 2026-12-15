@@ -170,7 +170,13 @@ pub type Suppress = unsafe extern "C" fn(*mut Context);
 /// The delivery the context's `interrupt` announced, or a yield when its fuel ran out.
 pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 /// A host operation through the generic bridge: arguments and result laid out by the builtin's signature.
-pub type HostCall = unsafe extern "C" fn(*mut Context, u32, *const u8, *mut u8, SiteId) -> Status;
+pub type HostCall = unsafe extern "C" fn(
+    *mut Context,
+    super::bridge::Operation,
+    *const super::bridge::Arguments,
+    *mut u8,
+    SiteId,
+) -> Status;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]

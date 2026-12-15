@@ -35,6 +35,29 @@ pub const STDOUT_FAILED: &str = "write to standard output failed";
 const STDERR_FAILED: &str = "write to standard error failed";
 const STDIN_FAILED: &str = "read from standard input failed";
 
+pub(crate) enum Output<'a> {
+    Line(&'a str),
+    Error(&'a str),
+    Bytes(&'a [u8]),
+    Flush,
+}
+
+impl Output<'_> {
+    pub(crate) fn send(
+        self,
+        driver: &mut dyn crate::runtime::RuntimeDriver,
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Line(text) => driver
+                .stdout(format!("{text}\n").as_bytes())
+                .map_err(|_| STDOUT_FAILED),
+            Self::Error(text) => driver.stderr(text).map_err(|_| STDERR_FAILED),
+            Self::Bytes(bytes) => driver.stdout(bytes).map_err(|_| STDOUT_FAILED),
+            Self::Flush => driver.flush().map_err(|_| STDOUT_FAILED),
+        }
+    }
+}
+
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
     fn world(&self) -> &RunWorld;
@@ -393,13 +416,7 @@ impl dyn Host + '_ {
             B::MapNew => plain(Value::Map(Heap::new(WzMap::default()))),
             B::SetNew => plain(Value::Set(Heap::new(WzSet::default()))),
             B::DequeNew => plain(Value::Deque(Heap::new(VecDeque::new()))),
-            B::Print => {
-                let text = args.text(0);
-                self.driver()
-                    .stdout(format!("{text}\n").as_bytes())
-                    .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
-                plain(Value::unit())
-            }
+            B::Print => self.output(Output::Line(args.text(0)), module, span),
             B::Panic => {
                 let text = args.text(0);
                 Err(self.panic_at(module, span, text.to_string()))
@@ -896,16 +913,10 @@ impl dyn Host + '_ {
                 let read = self.driver().read_line();
                 self.line_read(read, module, span)
             }
-            B::IoEprint => {
-                let text = args.text(0);
-                self.driver()
-                    .stderr(text)
-                    .map_err(|_| self.panic_at(module, span, STDERR_FAILED))?;
-                plain(Value::unit())
-            }
-            B::IoWrite => self.write_out(args.text(0).as_bytes(), module, span),
-            B::IoWriteBytes => self.write_out(args.bytes(0).as_slice(), module, span),
-            B::IoFlush => self.flush_out(module, span),
+            B::IoEprint => self.output(Output::Error(args.text(0)), module, span),
+            B::IoWrite => self.output(Output::Bytes(args.text(0).as_bytes()), module, span),
+            B::IoWriteBytes => self.output(Output::Bytes(args.bytes(0).as_slice()), module, span),
+            B::IoFlush => self.output(Output::Flush, module, span),
             B::IoReadBytes => self.read_in(args.int(0), None, module, span),
             B::IoReadUntil => self.read_in(args.int(1), Some(args[0].as_byte()), module, span),
             B::Exit => self.exit(args, module, span),
@@ -939,18 +950,10 @@ impl dyn Host + '_ {
         self.raise(module, span, message.into())
     }
 
-    /// Standard output exactly, as `io.write` and `io.write_bytes` give it ([ADR-0215]).
-    fn write_out(&mut self, bytes: &[u8], module: ModuleId, span: Span) -> RawOutcome {
-        self.driver()
-            .stdout(bytes)
-            .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
-        Ok((Value::unit(), None))
-    }
-
-    fn flush_out(&mut self, module: ModuleId, span: Span) -> RawOutcome {
-        self.driver()
-            .flush()
-            .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
+    fn output(&mut self, output: Output<'_>, module: ModuleId, span: Span) -> RawOutcome {
+        output
+            .send(self.driver())
+            .map_err(|error| self.panic_at(module, span, error))?;
         Ok((Value::unit(), None))
     }
 

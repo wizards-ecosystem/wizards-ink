@@ -5,6 +5,7 @@ mod calls;
 mod compare;
 mod constant;
 mod format;
+mod host;
 pub mod layouts;
 pub mod metadata;
 mod mutate;
@@ -25,10 +26,12 @@ use std::mem::{self, ManuallyDrop};
 
 use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::prelude::FunctionBuilderContext;
+use wizexec::authority::Launch;
 use wizexec::compiled::abi::{self, LayoutId, SiteId};
 use wizexec::compiled::failure::Failure;
 use wizexec::compiled::start;
-use wizexec::execution::ExecutionProfile;
+use wizexec::execution::{ConfigurationError, ExecutionProfile};
+use wizexec::runtime::RuntimeDriver;
 use wizir::code::{BodyId, Program, Shape, TypeId};
 use wizir::ids::{Close, MainAbi};
 
@@ -64,7 +67,12 @@ impl Executable {
         self.sites[id.0 as usize]
     }
 
-    pub fn run(&self, profile: ExecutionProfile, limit: u64) -> Result<(), Failure> {
+    pub fn run(
+        &self,
+        profile: ExecutionProfile,
+        limit: u64,
+        driver: &mut dyn RuntimeDriver,
+    ) -> Result<Result<(), Failure>, ConfigurationError> {
         // SAFETY: The verified module owns this entry, all closers and the data
         // describing its objects for the full duration of the call.
         unsafe {
@@ -75,14 +83,15 @@ impl Executable {
                 self.frame,
                 self.constants,
                 limit,
+                driver,
             )
         }
     }
 }
 
-pub fn load(program: &Program, optimized: bool) -> Result<Executable, String> {
+pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Executable, String> {
     let mut module = JitCode(ManuallyDrop::new(super::jit_module(optimized)?));
-    let code = lower(program, &mut *module)?;
+    let code = lower(program, launch, &mut *module)?;
     module
         .finalize_definitions()
         .map_err(|error| error.to_string())?;
@@ -151,7 +160,7 @@ struct Compiler<'module, M> {
     statics: BTreeMap<(u32, Static), DataId>,
 }
 
-fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
+fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result<Code, String> {
     let (_, types) = wizir::verify::verify(program).map_err(|error| error.to_string())?;
     let main = program.main.ok_or("native program needs a main function")?;
     let id = program.fns[main.function.0 as usize];
@@ -162,6 +171,10 @@ fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
         || !matches!(types.get(root.result), Some(Shape::Unit))
     {
         return Err("native entry requires fn main() returning Unit".to_owned());
+    }
+    let required = Launch::unflagged_for(program);
+    if launch.root() != required.root() {
+        return Err("launch grants do not match the verified ambient entry".to_owned());
     }
     let analysis = program.context();
     analysis.types.replace(types.clone());

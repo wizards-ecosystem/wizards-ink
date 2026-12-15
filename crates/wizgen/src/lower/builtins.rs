@@ -6,6 +6,7 @@ use cranelift::prelude::{
     types::{F64, I8, I32, I64},
 };
 use wizexec::compiled::{
+    bridge::wizzy_host_call,
     numeric::wizzy_numeric,
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     start::{
@@ -56,6 +57,7 @@ runtime! {
     depth: wizzy_depth_exceeded(I64, I32) -> I32;
     checkpoint: wizzy_checkpoint(I64, I32) -> I32;
     trace: wizzy_trace(I64, I32);
+    host: wizzy_host_call(I64,I32,I64,I64,I32) -> I32;
     numeric: wizzy_numeric(I64, I32, I64, I64, I64, I64, I64, I32) -> I32;
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);
