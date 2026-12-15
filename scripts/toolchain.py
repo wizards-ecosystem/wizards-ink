@@ -1,6 +1,7 @@
 """Stage a toolchain that `wzi build` links executables with, from this checkout and the pinned Rust toolchain.
 
     python3 scripts/toolchain.py <root>
+    python3 scripts/toolchain.py <root> --frontend wizzy
 
 <root>/bin/wzi finds the rest beside itself: lib/wizzy/bin/rust-lld (and on Linux the LLVM library it
 loads, in lib/wizzy/lib), lib/wizzy/<target>/ holding the core and component archives with the C
@@ -93,7 +94,29 @@ def toolchain_file(wzi: Path) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def stage(root: Path, binary_target: str | None, *, archives_only: bool = False) -> None:
+def check_standard(compiler: Path) -> None:
+    checked = subprocess.run(
+        [str(compiler), "check", "--std", "--deny-warnings"],
+        capture_output=True, text=True,
+    )
+    if checked.returncode:
+        sys.exit(f"{compiler.name} refused the staged standard library:\n{checked.stdout}{checked.stderr}")
+
+
+def build_frontend(seed: Path) -> None:
+    first = seed.with_name(f"A{EXE}")
+    candidate = seed.with_name(f"B{EXE}")
+    for compiler, output in ((seed, first), (first, candidate)):
+        subprocess.run(
+            [str(compiler), "build", "--offline", "--output", str(output)],
+            cwd=ROOT / "compiler", check=True,
+        )
+    check_standard(candidate)
+    candidate.replace(seed)
+    first.unlink()
+
+
+def stage(root: Path, binary_target: str | None, *, archives_only: bool = False, wizzy_frontend: bool = False) -> None:
     if root.exists() or root.is_symlink():
         sys.exit(f"{root} already exists")
     target = TARGETS.get((platform.system(), platform.machine()))
@@ -198,19 +221,17 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False)
         ):
             shutil.copy2(source, standard)
         shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
-        (wizzy / "toolchain.toml").write_text(toolchain_file(stage_root / "bin" / f"wzi{EXE}"), encoding="utf-8")
-        checked = subprocess.run(
-            [str(stage_root / "bin" / f"wzi{EXE}"), "check", "--std", "--deny-warnings"],
-            capture_output=True, text=True,
-        )
-        if checked.returncode:
-            sys.exit(f"the staged standard library does not check clean:\n{checked.stdout}{checked.stderr}")
+        seed = stage_root / "bin" / f"wzi{EXE}"
+        (wizzy / "toolchain.toml").write_text(toolchain_file(seed), encoding="utf-8")
+        check_standard(seed)
         digests = {}
         for name in RUNTIME_ARCHIVES.values():
             archive = files / name
             shutil.copy2(cargo_target / target / "release" / name, archive)
             with archive.open("rb") as data:
                 digests[name] = hashlib.file_digest(data, "sha256").hexdigest()
+        if wizzy_frontend:
+            build_frontend(seed)
         stage_root.rename(root)
     for name, digest in digests.items():
         print(f"{name} {target} sha256 {digest}")
@@ -221,9 +242,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage a toolchain that `wzi build` links executables with.")
     parser.add_argument("root", type=Path)
     parser.add_argument("--target", help="Cargo target for the host binaries")
-    parser.add_argument("--archives-only", action="store_true", help="build only the runtime archives for comparison")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--archives-only", action="store_true", help="build only the runtime archives for comparison")
+    mode.add_argument("--frontend", choices=("stage0", "wizzy"), default="stage0",
+                      help="install the seed or the compiler rebuilt by the Wizzy frontend")
     args = parser.parse_args()
-    stage(args.root.absolute(), args.target, archives_only=args.archives_only)
+    stage(args.root.absolute(), args.target, archives_only=args.archives_only, wizzy_frontend=args.frontend == "wizzy")
 
 
 if __name__ == "__main__":
