@@ -9,14 +9,20 @@ use wizexec::compiled::{
     bridge::wizzy_host_call,
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
     characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
+    columns::{wizzy_column, wizzy_set_combine},
     math::wizzy_math,
     numeric::wizzy_numeric,
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
+    queues::{wizzy_queue_peek, wizzy_queue_pop, wizzy_queue_push},
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat, wizzy_depth_exceeded,
         wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay,
         wizzy_reserve, wizzy_retire, wizzy_retire_index, wizzy_separate, wizzy_slice_len,
         wizzy_splice, wizzy_stack_exhausted, wizzy_suppress, wizzy_trace, wizzy_trap,
+    },
+    stores::{
+        wizzy_retire_key, wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new,
+        wizzy_store_probe, wizzy_store_reserve,
     },
     text::{
         wizzy_render, wizzy_text_compare, wizzy_text_join, wizzy_text_length, wizzy_text_match,
@@ -83,6 +89,18 @@ runtime! {
     concat: wizzy_concat(I64,I64,I64) -> I64;
     text_parts: wizzy_text_parts(I64,I32,I32,I64,I64,I32,I32) -> I64;
     text_join: wizzy_text_join(I64,I32,I64,I64,I32) -> I64;
+    store_new:wizzy_store_new(I64,I32,I64)->I64;
+    store_reserve:wizzy_store_reserve(I64,I64)->I64;
+    store_probe:wizzy_store_probe(I64,I64,I64,I32,I32)->I64;
+    store_at:wizzy_store_at(I64,I64,I64,I32)->I64;
+    store_advance:wizzy_store_advance(I64,I64)->I64;
+    retire_key:wizzy_retire_key(I64,I64,I64,I32)->I32;
+    store_erase:wizzy_store_erase(I64,I64,I64);
+    column:wizzy_column(I64,I32,I64,I32)->I64;
+    set_combine:wizzy_set_combine(I64,I64,I64,I32)->I64;
+    queue_push:wizzy_queue_push(I64,I64,I8,I64,I32)->I32;
+    queue_pop:wizzy_queue_pop(I64,I64,I8,I64,I64,I32)->I32;
+    queue_peek:wizzy_queue_peek(I64,I64,I8)->I64;
     reserve: wizzy_reserve(I64, I64, I32, I64) -> I32;
     separate: wizzy_separate(I64, I64) -> I64;
     free: wizzy_free(I64, I64);

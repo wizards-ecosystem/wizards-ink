@@ -94,14 +94,36 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn project(&mut self, place: Place, exclusive: bool) -> Result<Target, String> {
-        let reg = local(place.root)?;
         let path = &self.compiler.program.paths[place.path as usize];
+        self.walk(place, path.len(), exclusive, false)
+    }
+
+    fn walk(
+        &mut self,
+        place: Place,
+        length: usize,
+        exclusive: bool,
+        insert: bool,
+    ) -> Result<Target, String> {
+        let reg = local(place.root)?;
+        let path = &self.compiler.program.paths[place.path as usize][..length];
         let mut target = Target::register(reg, self.read_layout(reg)?);
         for (step, &projection) in path.iter().enumerate() {
             if exclusive && matches!(projection, Proj::Index(_)) {
                 let source = target.backing();
                 let values = self.load_target(source)?;
                 self.reserve(source, &values, 0)?;
+            }
+            if let Proj::Key(key) = projection {
+                let last = step + 1 == length;
+                target = self.map_target(
+                    target,
+                    key,
+                    exclusive,
+                    insert && last,
+                    (exclusive && last).then_some(place),
+                )?;
+                continue;
             }
             let values = self.load_target(target)?;
             match projection {
@@ -220,6 +242,20 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
     }
 
+    pub(super) fn read_path(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
+        let path = &self.compiler.program.paths[operand.place.path as usize];
+        if operand.mode == Mode::Copy
+            && let Some(index) = path.iter().position(|p| matches!(p, Proj::Key(_)))
+        {
+            let [Proj::Key(key)] = path[index..] else {
+                return Err("unsupported projection through a map lookup result".to_owned());
+            };
+            let target = self.walk(operand.place, index, false, false)?;
+            return self.map_lookup(dst, target, key, false);
+        }
+        self.assign(dst, operand)
+    }
+
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let reg = local(operand.place.root)?;
         let result = self.result_layout()?;
@@ -243,7 +279,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let values = self.read(reg)?;
         let destination = target.root;
-        let target = self.project(target, true)?;
+        let length = self.compiler.program.paths[target.path as usize].len();
+        let target = self.walk(target, length, true, true)?;
         if let Some(window) = target.window {
             let failed = self.plan(self.body.unwind[self.pc]);
             self.splice(target.backing(), window, &values, failed)?;

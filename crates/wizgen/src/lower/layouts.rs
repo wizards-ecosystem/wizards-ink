@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::mem::{align_of, size_of};
 
 use wizexec::compiled::abi::{Buffer, Header, LayoutId, Sequence, Text};
+use wizexec::compiled::layouts::Kind;
 use wizir::code::{Binding, Shape, TypeId, Types};
 use wizir::ids::{EnumId, StructId};
 use wizir::numeric::{FloatKind, IntKind};
@@ -33,6 +34,7 @@ pub enum Form {
     Scalar(Scalar),
     Text,
     Sequence { element: TypeId },
+    Store(Kind),
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -60,7 +62,7 @@ pub struct Variant {
 /// A concrete value form and the fixed part of the object it names.
 ///
 /// `value_size` and `value_align` are for registers, fields and sequence elements. `object_size`
-/// and `object_align` include [`Header`] for a fixed object (or a [`Buffer`]'s fixed prefix).
+/// and `object_align` describe one entry for a store. Otherwise they include [`Header`] for a fixed object (or a [`Buffer`]'s fixed prefix).
 /// `counted` holds direct counted-pointer offsets for non-enum objects; enum offsets live on their
 /// respective [`Variant`]s.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -147,6 +149,10 @@ impl Layouts {
                 Ok(Self::sequence(ty, byte))
             }
             Shape::List(element) => Ok(Self::sequence(ty, element)),
+            Shape::Map(key, value) => self.store(ty, Kind::Map, vec![key, value]),
+            Shape::Set(key) => self.store(ty, Kind::Set, vec![key]),
+            Shape::Deque(element) => self.store(ty, Kind::Deque, vec![element]),
+            Shape::Heap(element) => self.store(ty, Kind::Heap, vec![element]),
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -233,10 +239,6 @@ impl Layouts {
             }
             Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
             Shape::Never
-            | Shape::Map(..)
-            | Shape::Set(_)
-            | Shape::Deque(_)
-            | Shape::Heap(_)
             | Shape::Closure(..)
             | Shape::Callable(..)
             | Shape::Task(_)
@@ -292,8 +294,34 @@ impl Layouts {
     }
 
     fn fields(&self, types: Vec<TypeId>) -> Result<(Vec<Field>, u32, u32, Vec<u32>), String> {
-        let mut offset = size_of::<Header>() as u32;
-        let mut align = align_of::<Header>() as u32;
+        self.pack(
+            types,
+            size_of::<Header>() as u32,
+            align_of::<Header>() as u32,
+        )
+    }
+
+    fn store(&self, ty: TypeId, kind: Kind, types: Vec<TypeId>) -> Result<Layout, String> {
+        let (fields, stride, align, counted) = self.pack(types, 0, 1)?;
+        Ok(Layout {
+            ty,
+            form: Form::Store(kind),
+            value_size: POINTER_SIZE,
+            value_align: POINTER_ALIGN,
+            object_size: stride,
+            object_align: align,
+            fields,
+            variants: Vec::new(),
+            counted,
+        })
+    }
+
+    fn pack(
+        &self,
+        types: Vec<TypeId>,
+        mut offset: u32,
+        mut align: u32,
+    ) -> Result<(Vec<Field>, u32, u32, Vec<u32>), String> {
         let mut fields = Vec::with_capacity(types.len());
         let mut counted = Vec::new();
         for ty in types {
@@ -331,7 +359,14 @@ impl Layouts {
             Shape::Tuple(fields) if fields.is_empty() => {
                 Err("native layout refuses an empty tuple; use Unit".to_owned())
             }
-            Shape::Str | Shape::Tuple(_) | Shape::Struct(..) | Shape::Enum(..) => {
+            Shape::Map(..)
+            | Shape::Set(_)
+            | Shape::Deque(_)
+            | Shape::Heap(_)
+            | Shape::Str
+            | Shape::Tuple(_)
+            | Shape::Struct(..)
+            | Shape::Enum(..) => {
                 if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
@@ -343,10 +378,6 @@ impl Layouts {
                 true,
             )),
             Shape::Never
-            | Shape::Map(..)
-            | Shape::Set(_)
-            | Shape::Deque(_)
-            | Shape::Heap(_)
             | Shape::Closure(..)
             | Shape::Callable(..)
             | Shape::Task(_)

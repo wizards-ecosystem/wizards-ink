@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, Value, Variable, types};
 use wizexec::compiled::abi;
-use wizir::code::{Place, Root};
+use wizir::code::{Place, Proj, Root};
 
 use super::body::Emit;
 use super::places::Location;
@@ -46,6 +46,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let buffer = self.b.use_var(selection.buffer);
         let index = self.b.use_var(selection.index);
         let site = self.site();
+        if matches!(
+            self.compiler.program.paths[place.path as usize].last(),
+            Some(Proj::Key(_))
+        ) {
+            let call = self
+                .b
+                .ins()
+                .call(self.runtime.retire_key, &[self.ctx, buffer, index, site]);
+            let status = self.b.inst_results(call)[0];
+            return Ok(self.merge_status(failed, status));
+        }
         let call = self
             .b
             .ins()

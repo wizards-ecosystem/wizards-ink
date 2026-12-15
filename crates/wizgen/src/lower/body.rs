@@ -241,9 +241,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let value = self.static_value(id, super::Static::String(index))?;
                 self.write(dst, &[value])
             }
-            Op::Assign(dst, operand) | Op::Load(dst, operand) | Op::ReadPath(dst, operand) => {
-                self.assign(dst, operand)
-            }
+            Op::ReadPath(dst, operand) => self.read_path(dst, operand),
+            Op::Assign(dst, operand) | Op::Load(dst, operand) => self.assign(dst, operand),
             Op::Store(target, operand) if target.path == 0 => {
                 let Root::Local(dst) = target.root else {
                     return Err("native capture store".to_owned());
@@ -254,6 +253,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::CheckPlace(root, path) => self.check_place(root, path),
             Op::Decompose(dst, source, _) => self.decompose(dst, source),
             Op::List(dst, start, count) => self.list(dst, start, count),
+            Op::MapLit(dst, start, pairs, cleanup) => self.map_literal(dst, start, pairs, cleanup),
+            Op::IterAdvance(dst, source) => self.store_advance(dst, source),
             Op::IterLen(dst, source) => self.iter_len(dst, source),
             Op::IterElem(dst, source, index) => self.iter_elem(dst, source, index),
             Op::Some(dst, source) => self.some(dst, source),

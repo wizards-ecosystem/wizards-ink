@@ -150,8 +150,10 @@ impl Objects<'_> {
 
             let dropped = Extent {
                 bytes: 0,
-                base: size_of::<Buffer>() + prefix_bytes,
-                count: removed_count,
+                rows: super::Rows::Contiguous {
+                    base: size_of::<Buffer>() + prefix_bytes,
+                    count: removed_count,
+                },
                 stride,
                 offsets,
             };
@@ -272,8 +274,10 @@ unsafe fn retain_range(
 ) {
     let range = Extent {
         bytes: 0,
-        base: size_of::<Buffer>() + start,
-        count,
+        rows: super::Rows::Contiguous {
+            base: size_of::<Buffer>() + start,
+            count,
+        },
         stride,
         offsets,
     };
@@ -310,8 +314,10 @@ impl Objects<'_> {
             ] {
                 let excluded = Extent {
                     bytes: 0,
-                    base,
-                    count: count as usize,
+                    rows: super::Rows::Contiguous {
+                        base,
+                        count: count as usize,
+                    },
                     stride,
                     offsets,
                 };

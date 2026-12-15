@@ -15,6 +15,10 @@ pub enum Kind {
     Text,
     Buffer,
     Bytes,
+    Map,
+    Set,
+    Deque,
+    Heap,
 }
 
 #[repr(u32)]

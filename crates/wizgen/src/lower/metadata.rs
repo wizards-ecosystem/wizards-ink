@@ -67,10 +67,14 @@ impl Metadata {
                         Kind::Buffer
                     }
                 }
-                Form::Tuple => {
+                Form::Tuple | Form::Store(_) => {
                     let slots = data.fields(layouts, &entry.fields, &[])?;
                     data.payload(entry.object_size, &entry.counted, &slots, Name::default())?;
-                    Kind::Block
+                    if let Form::Store(kind) = entry.form {
+                        kind
+                    } else {
+                        Kind::Block
+                    }
                 }
                 Form::Struct { declaration } => {
                     let info = world.structs.get(declaration.0 as usize).ok_or_else(|| {

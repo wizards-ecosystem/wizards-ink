@@ -32,6 +32,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Form::Scalar(_)
                 | Form::Text
                 | Form::Struct { .. }
+                | Form::Store(_)
                 | Form::Tuple
                 | Form::Enum { .. } => {}
             }

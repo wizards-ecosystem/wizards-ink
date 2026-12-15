@@ -73,7 +73,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(next);
     }
 
-    fn abandon(&mut self, reg: Reg, closer: FuncRef, failed: Value) -> Value {
+    pub(super) fn abandon(&mut self, reg: Reg, closer: FuncRef, failed: Value) -> Value {
         let Some(pointer) = self.take(reg) else {
             return failed;
         };

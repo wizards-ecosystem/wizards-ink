@@ -80,6 +80,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn iter_len(&mut self, dst: Reg, source: Reg) -> Result<(), String> {
+        let layout = self.read_layout(source)?;
+        if matches!(self.compiler.layouts.layout(layout).form, Form::Store(_)) {
+            let store = self.single(source)?;
+            let length =
+                self.b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), store, abi::STORE_USED);
+            return self.write(dst, &[length]);
+        }
         let sequence = self.sequence(source)?;
         self.write(dst, &[sequence[2]])
     }
@@ -96,8 +105,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         if !source.has_empty_path() || source.mode == Mode::Borrow {
             return Err("native iteration needs a local sequence value".to_owned());
         }
-        let mut sequence = self.sequence(source_reg)?;
         let layout = self.read_layout(source_reg)?;
+        if let Form::Store(kind) = self.compiler.layouts.layout(layout).form {
+            return self.store_iter_elem(dst, source_reg, source.mode, index, kind);
+        }
+        let mut sequence = self.sequence(source_reg)?;
         let Form::Sequence { element } = self.compiler.layouts.layout(layout).form else {
             return Err("native iteration source is not a sequence".to_owned());
         };

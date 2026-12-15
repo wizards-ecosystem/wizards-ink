@@ -46,6 +46,40 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             ) => {
                 self.math(dst, kind, start, count)?;
             }
+            (
+                B::MapNew
+                | B::MapLen
+                | B::MapContainsKey
+                | B::MapFirst
+                | B::MapKeys
+                | B::MapValues
+                | B::SetNew
+                | B::SetLen
+                | B::SetContains
+                | B::SetUnion
+                | B::SetIntersect
+                | B::SetDifference
+                | B::DequeNew
+                | B::HeapNew
+                | B::DequeLen
+                | B::HeapLen,
+                [],
+            ) => self.store_builtin(dst, kind, start)?,
+            (B::MapRemove | B::SetAdd | B::SetRemove, [receiver]) if receiver.param == 0 => {
+                self.update_table(dst, kind, start, receiver)?
+            }
+            (
+                B::HeapPush
+                | B::HeapPop
+                | B::DequePushFront
+                | B::DequePushBack
+                | B::DequePopFront
+                | B::DequePopBack,
+                [receiver],
+            ) if receiver.param == 0 => self.queue_builtin(dst, kind, start, Some(receiver))?,
+            (B::HeapPeek | B::DequeFront | B::DequeBack, []) => {
+                self.queue_builtin(dst, kind, start, None)?
+            }
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
             (B::StrEncodeUtf8 | B::ListToBytes | B::BytesDecodeUtf8, []) if count == 1 => {
                 self.convert_bytes(dst, kind, start)?;

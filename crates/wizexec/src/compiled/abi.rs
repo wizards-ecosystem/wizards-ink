@@ -47,6 +47,19 @@ pub struct Buffer {
     pub capacity: u64,
 }
 
+/// Ordered tables keep an index before their entries. A deque starts at `front`
+/// and wraps at capacity. A heap occupies the first `len` entries.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Store {
+    pub header: Header,
+    pub len: usize,
+    pub capacity: usize,
+    pub used: usize,
+    pub front: usize,
+    pub buckets: usize,
+}
+
 /// Immutable UTF-8 text; its bytes follow from [`TEXT_BYTES`].
 #[repr(C)]
 #[derive(Debug)]
@@ -110,6 +123,8 @@ pub type Status = u32;
 pub const RETURNED: Status = 0;
 pub const UNWINDING: Status = 1;
 
+pub const STORE_LEN: i32 = offset_of!(Store, len) as i32;
+pub const STORE_USED: i32 = offset_of!(Store, used) as i32;
 pub const HEADER_COUNT: i32 = offset_of!(Header, count) as i32;
 pub const HEADER_LAYOUT: i32 = offset_of!(Header, layout) as i32;
 pub const HEADER_TAG: i32 = offset_of!(Header, tag) as i32;

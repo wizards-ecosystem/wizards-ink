@@ -5,7 +5,7 @@ use std::ptr;
 use wizir::numeric::{FloatKind, RawFloat};
 
 use super::Refused;
-use super::abi::{self, Buffer, Header, Text};
+use super::abi::{self, Buffer, Header, Store, Text};
 use super::layouts::{Kind, Repr, Slot, Table};
 use super::text::text_str;
 
@@ -69,6 +69,11 @@ enum Step<'data> {
     Elements {
         window: Window,
         next: u64,
+    },
+    Rows {
+        store: *const Store,
+        cursor: usize,
+        ordered: Option<Vec<usize>>,
     },
     Bytes {
         window: Window,
@@ -214,6 +219,28 @@ impl<'data> Renderer<'data> {
                             address: nodes.tag_address,
                         })?;
                     }
+                    Kind::Map | Kind::Set | Kind::Deque | Kind::Heap => {
+                        let store = object.cast::<Store>();
+                        // SAFETY: A live store has an initialized header and matching index.
+                        let (open, ordered) = unsafe {
+                            match kind {
+                                Kind::Map if (*store).len == 0 => ("[:", None),
+                                Kind::Map => ("[", None),
+                                Kind::Set => ("Set([", None),
+                                Kind::Deque => ("Deque([", None),
+                                Kind::Heap => {
+                                    ("Heap([", Some(super::queue::ordered(self.table, store)?))
+                                }
+                                _ => unreachable!(),
+                            }
+                        };
+                        emit!(self.out, "{open}");
+                        self.push(Step::Rows {
+                            store,
+                            cursor: 0,
+                            ordered,
+                        })?;
+                    }
                     Kind::Scalar | Kind::Buffer | Kind::Bytes => {
                         unreachable!("a typed pointer names a value object")
                     }
@@ -306,6 +333,52 @@ impl<'data> Renderer<'data> {
             // SAFETY: The live window contains this initialized element.
             address: unsafe { window.element(next)? },
         })
+    }
+
+    fn rows(
+        &mut self,
+        store: *const Store,
+        mut cursor: usize,
+        ordered: Option<Vec<usize>>,
+    ) -> Result<(), Refused> {
+        // SAFETY: The renderer borrows the entire store and each live row until completion.
+        unsafe {
+            let layout = (*store).header.layout;
+            let (kind, stride, _) = self.table.payload(layout, 0);
+            let first = cursor == 0;
+            let position = if let Some(order) = &ordered {
+                let index = order.get(cursor).copied();
+                cursor += 1;
+                index
+            } else {
+                super::stores::next(store, &mut cursor)
+            };
+            let Some(index) = position else {
+                let end = if kind == Kind::Map { "]" } else { "])" };
+                emit!(self.out, "{end}");
+                return Ok(());
+            };
+            if !first {
+                emit!(self.out, ", ");
+            }
+            self.push(Step::Rows {
+                store,
+                cursor,
+                ordered,
+            })?;
+            let base = super::stores::entry(store, stride, index);
+            let slots = self.table.slots(layout, 0);
+            for (i, slot) in slots.iter().enumerate().rev() {
+                self.push(Step::Value {
+                    repr: slot.repr,
+                    address: base.add(slot.offset as usize),
+                })?;
+                if i > 0 {
+                    self.push(Step::Literal(": "))?;
+                }
+            }
+            Ok(())
+        }
     }
 
     fn bytes(&mut self, window: Window, next: u64) -> Result<(), Refused> {
@@ -411,6 +484,11 @@ pub(super) unsafe fn render(
             Step::Value { repr, address } => renderer.value(repr, address)?,
             Step::Fields { base, slots, next } => renderer.fields(base, slots, next)?,
             Step::Elements { window, next } => renderer.elements(window, next)?,
+            Step::Rows {
+                store,
+                cursor,
+                ordered,
+            } => renderer.rows(store, cursor, ordered)?,
             Step::Bytes { window, next } => renderer.bytes(window, next)?,
             Step::Domain {
                 marks,

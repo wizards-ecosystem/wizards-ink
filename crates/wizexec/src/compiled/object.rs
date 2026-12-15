@@ -4,6 +4,7 @@ use std::ptr::NonNull;
 use super::abi::{Buffer, Close, Header, LayoutId, Text};
 use super::alloc::{Pool, Refused, Stats};
 use super::layouts::{Kind, Table};
+use super::stores;
 
 #[path = "sequence.rs"]
 mod sequence;
@@ -23,10 +24,21 @@ pub(super) enum Release {
 
 struct Extent<'data> {
     bytes: usize,
-    base: usize,
-    count: usize,
+    rows: Rows,
     stride: usize,
     offsets: &'data [u32],
+}
+
+enum Rows {
+    Contiguous { base: usize, count: usize },
+    Store,
+}
+
+pub(super) unsafe fn retain_children(table: Table<'_>, object: NonNull<Header>) {
+    // SAFETY: The caller holds a live object with initialized counts in every occupied row.
+    unsafe {
+        Extent::of(table, object).retain(object);
+    }
 }
 
 impl<'data> Objects<'data> {
@@ -70,7 +82,7 @@ impl<'data> Objects<'data> {
             return Ok(source);
         }
         // SAFETY: The source is initialized according to this table.
-        let extent = unsafe { self.extent(source) };
+        let extent = unsafe { Extent::of(self.table, source) };
         let fresh = self.pool.allocate(extent.bytes)?.cast::<Header>();
         // SAFETY: The new block is disjoint, spans the whole object and carries the same layout.
         unsafe {
@@ -78,10 +90,7 @@ impl<'data> Objects<'data> {
                 .cast::<u8>()
                 .copy_to_nonoverlapping(fresh.cast(), extent.bytes);
             fresh.as_ref().count.set(1);
-            extent.children(source, |child| {
-                let count = &child.as_ref().count;
-                count.set(count.get() + 1);
-            });
+            extent.retain(source);
         }
         header.count.set(header.count.get() - 1);
         Ok(fresh)
@@ -111,7 +120,7 @@ impl<'data> Objects<'data> {
                 if release == Release::Retiring {
                     release = Release::Abandoned;
                 }
-                let extent = self.extent(object);
+                let extent = Extent::of(self.table, object);
                 extent.children(object, |child| {
                     let count = &child.as_ref().count;
                     let remaining = count.get() - 1;
@@ -125,18 +134,29 @@ impl<'data> Objects<'data> {
         }
         None
     }
+}
 
-    unsafe fn extent(&self, object: NonNull<Header>) -> Extent<'data> {
+impl<'data> Extent<'data> {
+    unsafe fn of(table: Table<'data>, object: NonNull<Header>) -> Self {
         // SAFETY: The caller supplies a live header whose layout and tag describe this allocation.
         let header = unsafe { object.as_ref() };
-        let (kind, size, offsets) = self.table.payload(header.layout, header.tag);
+        let (kind, size, offsets) = table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar => unreachable!("a scalar has no header"),
             Kind::Block | Kind::Variant | Kind::Desc | Kind::Denial | Kind::Arena | Kind::Graph => {
                 Extent {
                     bytes: size,
-                    base: 0,
-                    count: 1,
+                    rows: Rows::Contiguous { base: 0, count: 1 },
+                    stride: size,
+                    offsets,
+                }
+            }
+            Kind::Map | Kind::Set | Kind::Deque | Kind::Heap => {
+                // SAFETY: Every store has the common prefix and checked capacity.
+                let capacity = unsafe { object.cast::<super::abi::Store>().as_ref().capacity };
+                Extent {
+                    bytes: stores::size(kind, capacity, size).expect("allocated store size"),
+                    rows: Rows::Store,
                     stride: size,
                     offsets,
                 }
@@ -146,8 +166,7 @@ impl<'data> Objects<'data> {
                 let len = unsafe { object.cast::<Text>().as_ref().len };
                 Extent {
                     bytes: size_of::<Text>() + len as usize,
-                    base: 0,
-                    count: 0,
+                    rows: Rows::Contiguous { base: 0, count: 0 },
                     stride: 0,
                     offsets,
                 }
@@ -157,8 +176,10 @@ impl<'data> Objects<'data> {
                 let buffer = unsafe { object.cast::<Buffer>().as_ref() };
                 Extent {
                     bytes: size_of::<Buffer>() + buffer.capacity as usize * size,
-                    base: size_of::<Buffer>(),
-                    count: buffer.len as usize,
+                    rows: Rows::Contiguous {
+                        base: size_of::<Buffer>(),
+                        count: buffer.len as usize,
+                    },
                     stride: size,
                     offsets,
                 }
@@ -168,23 +189,43 @@ impl<'data> Objects<'data> {
 }
 
 impl Extent<'_> {
+    unsafe fn retain(&self, object: NonNull<Header>) {
+        // SAFETY: The caller supplies a populated object and its matching extent.
+        unsafe {
+            self.children(object, |child| {
+                let count = &child.as_ref().count;
+                count.set(count.get() + 1);
+            });
+        }
+    }
+
     unsafe fn children(&self, object: NonNull<Header>, mut visit: impl FnMut(NonNull<Header>)) {
         if self.offsets.is_empty() {
             return;
         }
-        for index in 0..self.count {
-            let base = self.base + index * self.stride;
+        let mut row = |base: *const u8| {
             for &offset in self.offsets {
                 // SAFETY: Each offset names an aligned pointer in the selected payload or initialized element.
-                let slot = unsafe {
-                    object
-                        .cast::<u8>()
-                        .add(base + offset as usize)
-                        .cast::<*mut Header>()
-                        .read()
-                };
+                let slot = unsafe { base.add(offset as usize).cast::<*mut Header>().read() };
                 if let Some(child) = NonNull::new(slot) {
                     visit(child);
+                }
+            }
+        };
+        // SAFETY: Only initialized physical entries in the described allocation are visited.
+        unsafe {
+            match self.rows {
+                Rows::Contiguous { base, count } => {
+                    for index in 0..count {
+                        row(object.as_ptr().cast::<u8>().add(base + index * self.stride));
+                    }
+                }
+                Rows::Store => {
+                    let store = object.as_ptr().cast::<super::abi::Store>();
+                    let mut cursor = 0;
+                    while let Some(index) = stores::next(store, &mut cursor) {
+                        row(stores::entry(store, self.stride, index));
+                    }
                 }
             }
         }
