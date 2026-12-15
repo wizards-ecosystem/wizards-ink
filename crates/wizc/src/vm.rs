@@ -5,7 +5,7 @@ pub mod fault_matrix;
 mod seeds;
 mod testing;
 
-pub use compile::{compile, compile_mono, compile_unpropagated};
+pub use compile::{compile, compile_mono, compile_mono_unpropagated, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
 pub use seeds::{compile_source, malformed_image_seeds};
 pub use testing::{
