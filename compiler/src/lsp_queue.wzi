@@ -1,0 +1,51 @@
+import std.json
+import lsp_wire.Frame
+
+pub struct Pending {
+    frame: Frame
+    id: json.Value?
+    cancelled: Bool
+}
+
+pub struct Queue {
+    entries: List<Pending>
+    bytes: Int
+}
+
+pub fn empty() -> Queue {
+    Queue(entries: [], bytes: 0)
+}
+
+pub fn push(queue: inout Queue, frame: Frame, id: json.Value?) -> Bool {
+    let bytes = size(frame)
+    if queue.entries.len() >= 64 || queue.bytes + bytes > 67108864 {
+        return false
+    }
+    queue.entries.push(Pending(frame, id, cancelled: false))
+    queue.bytes += bytes
+    true
+}
+
+pub fn pop(queue: inout Queue) -> Pending? {
+    if queue.entries.len() == 0 {
+        return None
+    }
+    let pending = queue.entries.remove(0)
+    queue.bytes -= size(pending.frame)
+    Some(pending)
+}
+
+pub fn cancel(queue: inout Queue, id: json.Value) {
+    for at in 0..queue.entries.len() {
+        if queue.entries[at].id == Some(id) {
+            queue.entries[at].cancelled = true
+        }
+    }
+}
+
+fn size(frame: Frame) -> Int {
+    match frame {
+        Frame.Received(_, length) => length
+        _ => 0
+    }
+}
