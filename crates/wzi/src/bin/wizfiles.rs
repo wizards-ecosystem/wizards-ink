@@ -107,7 +107,10 @@ fn install_files(mut files: Vec<InstallFile>) -> Result<(), String> {
                 file.path.display()
             ));
         }
-        match (std::fs::symlink_metadata(&file.path), file.original.as_deref()) {
+        match (
+            std::fs::symlink_metadata(&file.path),
+            file.original.as_deref(),
+        ) {
             (Ok(metadata), Some(expected))
                 if metadata.is_file() && !metadata.file_type().is_symlink() =>
             {

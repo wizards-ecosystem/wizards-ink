@@ -10,6 +10,7 @@ import query_service.Service
 import tool_json
 import tool_paths
 import tool_rpc
+import tool_skill
 import tool_rpc.Message
 import tool_wire
 
@@ -32,9 +33,6 @@ let close_tool = "closeWorkspace"
 let workspace_limit = 32
 
 let skill_scheme = "wizzy://skill/"
-
-let skill_scope =
-    "This copy tracks the repository head; `wzi --version` names its toolchain."
 
 let schema_dialect = "https://json-schema.org/draft/2020-12/schema"
 
@@ -623,66 +621,12 @@ fn modern_reply(
     tool_rpc.result(id, tool_json.object(result))
 }
 
-pub fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String>
-    uses fs.read
-{
-    let folder = match fs.read_only(caps, skill) {
-        Ok(folder) => folder
-        Err(error) => return Err("cannot read the skill: {error}")
-    }
-    var names = List<String>()
-    var pending = ["."]
-    while let Some(directory) = pending.pop() {
-        let entries = match fs.list_dir(folder, directory) {
-            Ok(entries) => entries
-            Err(error) => return Err("cannot read the skill: {error}")
-        }
-        for entry in entries {
-            let name = if directory == "." { entry } else { "{directory}/{entry}" }
-            match fs.stat(folder, name) {
-                Ok(found) if found.kind == fs.Kind.Dir => pending.push(name)
-                Ok(_) => names.push(name)
-                Err(error) => return Err("cannot read the skill: {error}")
-            }
-        }
-    }
-    Ok(names.sorted())
-}
-
 fn mime_type(name: String) -> String {
     if name.to_lower().ends_with(".md") { "text/markdown" } else { "text/plain" }
 }
 
-pub fn skill_text(
-    caps: Caps,
-    skill: String,
-    name: String,
-    release: String,
-    level: String,
-) -> Result<String, String>
-    uses fs.read
-{
-    let folder = match fs.read_only(caps, skill) {
-        Ok(folder) => folder
-        Err(error) => return Err("cannot read the skill: {error}")
-    }
-    let text = match fs.read_text(folder, name) {
-        Ok(text) => text
-        Err(error) => return Err("cannot read the skill: {error}")
-    }
-    let parts = text.split(skill_scope)
-    if name == "references/language.md" && parts.len() > 1 {
-        let rest = parts[1..parts.len()].join(skill_scope)
-        Ok(
-            "{parts[0]}This copy tracks Wizzy toolchain {release}, language level {level}.{rest}",
-        )
-    } else {
-        Ok(text)
-    }
-}
-
 fn resources(caps: Caps, skill: String) -> Result<json.Value, String> uses fs.read {
-    let names = try skill_names(caps, skill)
+    let names = try tool_skill.skill_names(caps, skill)
     Ok(
         json
             .Value
@@ -724,7 +668,7 @@ fn read_resource(
     }
     let name = uri.slice(skill_scheme.len()..uri.len())
     let skill = connection.input.skill
-    let names = match skill_names(caps, skill) {
+    let names = match tool_skill.skill_names(caps, skill) {
         Ok(names) => names
         Err(why) => return Err((-32603, why))
     }
@@ -732,7 +676,7 @@ fn read_resource(
         return Err(missing)
     }
     let level = connection.input.toolchain.levels.get(0) ?? ""
-    let published = match skill_text(caps, skill, name, connection.release, level) {
+    let published = match tool_skill.skill_text(caps, skill, name, connection.release, level) {
         Ok(text) => text
         Err(why) => return Err((-32603, why))
     }

@@ -6,9 +6,66 @@ import tool_args.Choice
 import tool_args.Spec
 import tool_files
 import tool_json
-import tool_mcp
 import tool_paths
 import toolchain
+
+let skill_scope =
+    "This copy tracks the repository head; `wzi --version` names its toolchain."
+
+pub fn skill_names(caps: Caps, skill: String) -> Result<List<String>, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, skill) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read the skill: {error}")
+    }
+    var names = List<String>()
+    var pending = ["."]
+    while let Some(directory) = pending.pop() {
+        let entries = match fs.list_dir(folder, directory) {
+            Ok(entries) => entries
+            Err(error) => return Err("cannot read the skill: {error}")
+        }
+        for entry in entries {
+            let name = if directory == "." { entry } else { "{directory}/{entry}" }
+            match fs.lstat(folder, name) {
+                Ok(found) if found.kind == fs.Kind.Dir => pending.push(name)
+                Ok(found) if found.kind == fs.Kind.File => names.push(name)
+                Ok(_) => return Err("the skill entry `{name}` is not a regular file")
+                Err(error) => return Err("cannot read the skill: {error}")
+            }
+        }
+    }
+    Ok(names.sorted())
+}
+
+pub fn skill_text(
+    caps: Caps,
+    skill: String,
+    name: String,
+    release: String,
+    level: String,
+) -> Result<String, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, skill) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read the skill: {error}")
+    }
+    let text = match fs.read_text(folder, name) {
+        Ok(text) => text
+        Err(error) => return Err("cannot read the skill: {error}")
+    }
+    let parts = text.split(skill_scope)
+    if name == "references/language.md" && parts.len() > 1 {
+        let rest = parts[1..parts.len()].join(skill_scope)
+        Ok(
+            "{parts[0]}This copy tracks Wizzy toolchain {release}, language level {level}.{rest}",
+        )
+    } else {
+        Ok(text)
+    }
+}
 
 struct InstallFile {
     path: String
@@ -45,7 +102,7 @@ fn show(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, 
     let parsed = tool_args.parse(show_spec, words) ?? return
     let name = parsed.positionals.get(0) ?? "SKILL.md"
     let tree = locate(caps, named)
-    let names = match tool_mcp.skill_names(caps, tree.skill) {
+    let names = match skill_names(caps, tree.skill) {
         Ok(names) => names
         Err(why) => {
             io.eprint("error: {why}\n")
@@ -56,7 +113,7 @@ fn show(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, 
         fail("no skill file `{name}`; choose {names.join(", ")}")
     }
     let level = tree.running.levels.get(0) ?? ""
-    let text = match tool_mcp.skill_text(
+    let text = match skill_text(
         caps,
         tree.skill,
         name,
@@ -78,7 +135,7 @@ fn install(caps: Caps, named: String?, words: List<String>)
 {
     let parsed = tool_args.parse(install_spec, words) ?? return
     let tree = locate(caps, named)
-    let names = match tool_mcp.skill_names(caps, tree.skill) {
+    let names = match skill_names(caps, tree.skill) {
         Ok(names) => names
         Err(why) => {
             io.eprint("error: {why}\n")
@@ -93,7 +150,7 @@ fn install(caps: Caps, named: String?, words: List<String>)
     for target in targets {
         var unchanged = true
         for name in names {
-            let source = match tool_mcp.skill_text(
+            let source = match skill_text(
                 caps,
                 tree.skill,
                 name,
