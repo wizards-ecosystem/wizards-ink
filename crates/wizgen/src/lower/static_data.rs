@@ -119,7 +119,7 @@ pub(super) fn define(
 fn byte_count(count: usize, stride: usize) -> Result<usize, String> {
     count
         .checked_mul(stride)
-        .filter(|&bytes| bytes <= u32::MAX as usize)
+        .filter(|&bytes| u32::try_from(bytes).is_ok())
         .ok_or_else(|| "native layout data exceeds 4 GiB".to_owned())
 }
 
