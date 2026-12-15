@@ -1231,21 +1231,32 @@ impl Vm<'_> {
             }
 
             Op::Concat(dst, start, count) => {
-                let mut text = String::new();
+                enum Part {
+                    Text(wizexec::interp::value::WzString),
+                    Rendered(String),
+                }
+                let mut parts = Vec::with_capacity(count as usize);
                 for offset in 0..count {
                     let value = self.read_reg(base, start + offset);
-                    match &value {
-                        Value::Str(part) => text.push_str(part),
-                        other => text.push_str(&render_display(other, &self.program.world)),
-                    }
+                    let text = match value {
+                        Value::Str(part) => Part::Text(part),
+                        other => Part::Rendered(render_display(&other, &self.program.world)),
+                    };
+                    parts.push(text);
                 }
-                self.set_reg(base, dst, Value::str(text));
+                let parts = parts.iter().map(|part| match part {
+                    Part::Text(text) => text.as_str(),
+                    Part::Rendered(rendered) => rendered.as_str(),
+                });
+                let value = Value::try_join(parts, "", |bytes| self.reserve(module, span, bytes))?;
+                self.set_reg(base, dst, value);
             }
             Op::Format(dst, src, spec) => {
                 let value = self.read_reg(base, src);
                 let spec = self.program.specs[spec as usize];
                 let text = format_value(&value, &spec, &self.program.world);
-                self.set_reg(base, dst, Value::str(text));
+                let value = Value::try_text(text, |bytes| self.reserve(module, span, bytes))?;
+                self.set_reg(base, dst, value);
             }
 
             Op::IsVariant(dst, src, enumeration, variant) => {

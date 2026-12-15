@@ -111,16 +111,13 @@ pub fn slice_sequence(value: &Value, range: &Value, range_id: StructId) -> Resul
     slice_request(range, range_id).sequence(value)
 }
 
-pub fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
-    slice_request(range, range_id)
-        .text(text, false)
-        .map(Value::str)
-}
-
-pub fn byte_slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
-    slice_request(range, range_id)
-        .text(text, true)
-        .map(Value::str)
+pub fn slice_string<'text>(
+    text: &'text str,
+    range: &Value,
+    range_id: StructId,
+    bytes: bool,
+) -> Result<&'text str, String> {
+    slice_request(range, range_id).text(text, bytes)
 }
 
 pub fn range_slice_bounds(

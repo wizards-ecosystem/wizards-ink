@@ -261,7 +261,9 @@ Nested writes separate shared blocks as they descend. A list or byte
 slice narrows the range of the next operation without allocating a
 temporary window. Maps and sets share one table whose bucket chains
 point into the insertion order. Growth reserves both arrays before a
-write takes its input. Strings, key material, other builtin results
+write takes its input. Joining, repeating and replacing text reserve
+the output before copying. Host text and byte buffers transfer their
+capacity to the guest account. Key material, other builtin results
 and command-line limits remain open under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 

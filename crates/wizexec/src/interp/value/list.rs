@@ -487,13 +487,26 @@ impl WzList {
         flat: Option<Scalar>,
         reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
     ) -> Result<Self, E> {
-        let len = values.len();
+        Self::try_collect(values.len(), values.map(Ok), flat, reserve)
+    }
+
+    pub(crate) fn try_collect<E>(
+        len: usize,
+        values: impl Iterator<Item = Result<Value, E>>,
+        flat: Option<Scalar>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
         let reservation =
             Heap::<Elements>::reserve_with(Elements::storage_bytes_for(flat, len), reserve)?;
         let mut elements = Elements::empty(flat, len);
         for value in values {
-            elements.push_prepared(value);
+            elements.push_prepared(value?);
         }
+        assert_eq!(
+            elements.len(),
+            len,
+            "the result has its reserved element count"
+        );
         Ok(Self {
             storage: reservation.fill(elements),
             start: 0,

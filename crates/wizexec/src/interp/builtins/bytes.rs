@@ -87,7 +87,7 @@ impl dyn Host + '_ {
                     reserve,
                 )?))
             }
-            B::BytesDecodeUtf8 => plain(self.decode_utf8(args)),
+            B::BytesDecodeUtf8 => self.decode_utf8(args, module, span),
             B::FsReadBytes => {
                 let path = args.text(0);
                 plain(match self.driver().fs_read_bytes(&path.as_ref().into()) {
@@ -153,15 +153,16 @@ impl dyn Host + '_ {
         Ok((Value::unit(), Some(Value::Bytes(bytes))))
     }
 
-    fn decode_utf8(&self, args: &BuiltinArgs) -> Value {
+    fn decode_utf8(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
         let bytes = args.bytes(0);
-        match std::str::from_utf8(bytes.as_slice()) {
-            Ok(text) => self.ok_value(Value::str(text)),
+        let result = match std::str::from_utf8(bytes.as_slice()) {
+            Ok(text) => self.ok_value(Value::try_text(text, |n| self.reserve(module, span, n))?),
             Err(error) => {
                 let offset = Value::Int(error.valid_up_to() as i64);
                 self.err_value(Value::new_struct(self.world().utf8_error, [offset]))
             }
-        }
+        };
+        Ok((result, None))
     }
 }
 

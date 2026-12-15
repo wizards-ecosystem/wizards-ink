@@ -10,14 +10,15 @@ mod secret;
 pub use super::heap::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE};
 pub use super::heap::{Block, Heap};
 pub use super::key::MapKey;
+use crate::execution::MemoryCharge;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
 pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan, retired_leaves};
 pub use collections::SliceRequest;
 pub use collections::{WzMap, WzSet};
 pub use collections::{
-    byte_slice_string, iter_advance, iter_element, iter_len, live_iteration_position,
-    range_slice_bounds, slice_sequence, slice_string, take_iter_element,
+    iter_advance, iter_element, iter_len, live_iteration_position, range_slice_bounds,
+    slice_sequence, slice_string, take_iter_element,
 };
 pub use host::Handle;
 pub(super) use host::{HostValue, Lease, NetHost};
@@ -173,15 +174,6 @@ impl WzString {
             StringRepr::Inline(text) => std::str::from_utf8(&text.bytes[..usize::from(text.len)])
                 .expect("inline text came from a character"),
             StringRepr::Heap(text) => text.as_str(),
-        }
-    }
-
-    fn new(text: &str) -> Self {
-        match text.chars().next() {
-            Some(character) if character.len_utf8() == text.len() => Self::from_char(character),
-            _ => Self {
-                repr: StringRepr::Heap(Heap::new(text.to_string())),
-            },
         }
     }
 
@@ -639,7 +631,63 @@ impl Value {
     }
 
     pub fn str(text: impl AsRef<str>) -> Self {
-        Self::Str(WzString::new(text.as_ref()))
+        Self::try_text(text.as_ref(), |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
+    }
+
+    pub fn try_text<'text, E>(
+        text: impl Into<Cow<'text, str>>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        let text = text.into();
+        if let Some(character) = text.chars().next()
+            && character.len_utf8() == text.len()
+        {
+            return Ok(Self::character(character));
+        }
+        let capacity = match &text {
+            Cow::Borrowed(slice) => slice.len(),
+            Cow::Owned(buffer) => buffer.capacity(),
+        };
+        let node = Heap::<String>::reserve_with(capacity, reserve)?;
+        Ok(Self::Str(WzString::from_heap(node.fill(text.into_owned()))))
+    }
+
+    pub(crate) fn try_build_text<E>(
+        len: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+        build: impl FnOnce() -> Result<String, E>,
+    ) -> Result<Self, E> {
+        if len <= 4 {
+            return Self::try_text(build()?, reserve);
+        }
+        let node = Heap::<String>::reserve_with(len, reserve)?;
+        let text = build()?;
+        debug_assert_eq!(text.len(), len);
+        Ok(Self::Str(WzString::from_heap(node.fill(text))))
+    }
+
+    pub fn try_join<'text, E>(
+        parts: impl Iterator<Item = &'text str> + Clone,
+        separator: &str,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        let len = parts
+            .clone()
+            .enumerate()
+            .fold(0usize, |total, (index, part)| {
+                let gap = if index == 0 { 0 } else { separator.len() };
+                total.saturating_add(gap).saturating_add(part.len())
+            });
+        Self::try_build_text(len, reserve, || {
+            let mut joined = String::with_capacity(len);
+            for (index, part) in parts.enumerate() {
+                if index != 0 {
+                    joined.push_str(separator);
+                }
+                joined.push_str(part);
+            }
+            Ok(joined)
+        })
     }
 
     pub fn character(character: char) -> Self {

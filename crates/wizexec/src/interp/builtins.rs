@@ -17,9 +17,8 @@ use std::collections::VecDeque;
 use crate::execution::MemoryCharge;
 use crate::interp::Panic;
 use crate::interp::value::{
-    Fault, Heap, MapKey, Scalar, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
-    checked_float, compare_values, float_binary, render_debug, repeat_text, slice_string,
-    values_equal,
+    Fault, Heap, MapKey, Scalar, Value, WzBytes, WzList, WzMap, WzSet, WzString, checked_float,
+    compare_values, float_binary, render_debug, repeat_text, slice_string, values_equal,
 };
 use wizir::builtin::Builtin;
 use wizir::expr::BinOp;
@@ -608,7 +607,7 @@ impl dyn Host + '_ {
                     .map(Cow::into_owned);
                 plain(self.option_value(answer))
             }
-            B::ListJoin => plain(joined_list(args)),
+            B::ListJoin => plain(joined_list(args, reserve)?),
 
             B::MapLen => {
                 let map = args.map(0);
@@ -755,19 +754,18 @@ impl dyn Host + '_ {
             }
             B::StrSlice | B::StrByteSlice => {
                 let (text, range) = (args.text(0), &args[1]);
-                let sliced = if kind == B::StrSlice {
-                    slice_string(text, range, self.world().range)
-                } else {
-                    byte_slice_string(text, range, self.world().range)
-                }
-                .map_err(|message| self.panic_at(module, span, message))?;
-                plain(sliced)
+                let sliced = slice_string(text, range, self.world().range, kind == B::StrByteSlice)
+                    .map_err(|message| self.panic_at(module, span, message))?;
+                plain(Value::try_text(sliced, reserve)?)
             }
             B::StrChars => {
                 let text = args.text(0);
-                plain(Value::List(WzList::new(
-                    text.chars().map(Value::character).collect(),
-                )))
+                plain(Value::List(WzList::try_collect(
+                    text.chars().count(),
+                    text.chars().map(|ch| Ok(Value::character(ch))),
+                    None,
+                    reserve,
+                )?))
             }
             B::StrCodePoint => self.str_code_point(args, module, span),
             B::IntCharacter => {
@@ -784,9 +782,7 @@ impl dyn Host + '_ {
             | B::StrIsSpace => plain(Value::Bool(character_class(kind, args.text(0)))),
             B::StrLines => {
                 let text = args.text(0);
-                plain(Value::List(WzList::new(
-                    text.lines().map(Value::str).collect(),
-                )))
+                plain(text_list(text.lines(), reserve)?)
             }
             B::StrSplit => {
                 let text = args.text(0);
@@ -794,13 +790,11 @@ impl dyn Host + '_ {
                 if separator.is_empty() {
                     return Err(self.panic_at(module, span, "split separator must not be empty"));
                 }
-                plain(Value::List(WzList::new(
-                    text.split(separator.as_ref()).map(Value::str).collect(),
-                )))
+                plain(text_list(text.split(separator.as_ref()), reserve)?)
             }
             B::StrTrim => {
                 let text = args.text(0);
-                plain(Value::str(text.trim()))
+                plain(Value::try_text(text.trim(), reserve)?)
             }
             B::StrContains => {
                 let text = args.text(0);
@@ -821,15 +815,15 @@ impl dyn Host + '_ {
                 let text = args.text(0);
                 let from = args.text(1);
                 let to = args.text(2);
-                plain(Value::str(text.replace(from.as_ref(), to.as_ref())))
+                plain(Value::try_join(text.split(from.as_ref()), to, reserve)?)
             }
             B::StrToUpper => {
                 let text = args.text(0);
-                plain(Value::str(text.to_uppercase()))
+                plain(Value::try_text(text.to_uppercase(), reserve)?)
             }
             B::StrToLower => {
                 let text = args.text(0);
-                plain(Value::str(text.to_lowercase()))
+                plain(Value::try_text(text.to_lowercase(), reserve)?)
             }
             B::StrParseInt => {
                 let text = args.text(0);
@@ -914,7 +908,9 @@ impl dyn Host + '_ {
             B::FsReadText => {
                 let path = args.text(0);
                 plain(match self.driver().fs_read_text(&path.as_ref().into()) {
-                    Ok(text) => self.ok_value(Value::str(text)),
+                    Ok(text) => self.ok_value(Value::try_text(text, |bytes| {
+                        self.reserve(module, span, bytes)
+                    })?),
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
             }
@@ -938,26 +934,37 @@ impl dyn Host + '_ {
             B::FsListDir => {
                 let path = args.text(0);
                 plain(match self.driver().fs_list_dir(&path.as_ref().into()) {
-                    Ok(names) => self.ok_value(Value::List(WzList::new(
-                        names.into_iter().map(Value::str).collect(),
-                    ))),
+                    Ok(names) => self.ok_value(text_list(names.iter().map(String::as_str), |n| {
+                        self.reserve(module, span, n)
+                    })?),
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
             }
             B::EnvArgs => {
                 let args = self.driver().args().to_vec();
-                plain(Value::List(WzList::new(
-                    args.iter().map(Value::str).collect(),
-                )))
+                plain(text_list(args.iter().map(String::as_str), |n| {
+                    self.reserve(module, span, n)
+                })?)
             }
             B::EnvExecutable => {
                 let path = self.driver().executable();
-                plain(self.option_value(path.map(Value::str)))
+                plain(
+                    self.option_value(
+                        path.map(|path| Value::try_text(path, |n| self.reserve(module, span, n)))
+                            .transpose()?,
+                    ),
+                )
             }
             B::EnvVar => {
                 let name = args.text(0);
                 let value = self.driver().env_var(name.as_ref());
-                plain(self.option_value(value.map(Value::str)))
+                plain(
+                    self.option_value(
+                        value
+                            .map(|value| Value::try_text(value, |n| self.reserve(module, span, n)))
+                            .transpose()?,
+                    ),
+                )
             }
             B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
             B::TimeMonotonicMs => plain(Value::Int(self.driver().monotonic_ms())),
@@ -992,10 +999,13 @@ impl dyn Host + '_ {
                 let kind = args.fault(0).kind;
                 plain(Value::new_enum(self.world().fault_kind, kind, []))
             }
-            B::FaultMessage => plain(Value::str(args.fault(0).panic.message.clone())),
-            B::FaultSummary => plain(Value::str(args.fault(0).summary.clone())),
-            B::FaultReport => plain(Value::str(args.fault(0).report.clone())),
-            B::FaultSite => plain(Value::str(args.fault(0).site.clone())),
+            B::FaultMessage => plain(Value::try_text(
+                args.fault(0).panic.message.as_str(),
+                reserve,
+            )?),
+            B::FaultSummary => plain(Value::try_text(args.fault(0).summary.as_str(), reserve)?),
+            B::FaultReport => plain(Value::try_text(args.fault(0).report.as_str(), reserve)?),
+            B::FaultSite => plain(Value::try_text(args.fault(0).site.as_str(), reserve)?),
             B::FaultRestarts => plain(Value::Int(i64::from(args.fault(0).restarts))),
             B::FaultSuppressed => plain(Value::List(WzList::new(args.fault(0).suppressed.clone()))),
             B::FaultPropagate => {
@@ -1072,7 +1082,9 @@ impl dyn Host + '_ {
             }
         }
         let answer = match String::from_utf8(line) {
-            Ok(line) => self.ok_value(self.some_value(Value::str(line))),
+            Ok(line) => self.ok_value(self.some_value(Value::try_text(line, |bytes| {
+                self.reserve(module, span, bytes)
+            })?)),
             Err(error) => {
                 let at = Value::Int(error.utf8_error().valid_up_to() as i64);
                 self.err_value(Value::new_struct(self.world().utf8_error, [at]))
@@ -1250,9 +1262,16 @@ impl dyn Host + '_ {
         }
         let times = usize::try_from(count)
             .map_err(|_| self.panic_at(module, span, "repeat result is too large"))?;
-        let repeated =
-            repeat_text(text, times).map_err(|message| self.panic_at(module, span, message))?;
-        Ok((Value::str(repeated), None))
+        let len = text
+            .len()
+            .checked_mul(times)
+            .ok_or_else(|| self.panic_at(module, span, "repeat result is too large"))?;
+        let result = Value::try_build_text(
+            len,
+            |n| self.reserve(module, span, n),
+            || repeat_text(text, times).map_err(|message| self.panic_at(module, span, message)),
+        )?;
+        Ok((result, None))
     }
 
     fn ok_value(&self, value: Value) -> Value {
@@ -1322,18 +1341,24 @@ impl dyn Host + '_ {
     }
 }
 
-fn joined_list(args: &BuiltinArgs) -> Value {
-    let items = args.list(0);
-    let separator = args.text(1);
-    let parts: Vec<&str> = items
-        .general()
-        .iter()
-        .map(|value| match value {
-            Value::Str(text) => text.as_ref(),
-            _ => unreachable!("join element type survived checking"),
-        })
-        .collect();
-    Value::str(parts.join(separator.as_ref()))
+fn text_list<'text, E>(
+    parts: impl Iterator<Item = &'text str> + Clone,
+    reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+) -> Result<Value, E> {
+    let count = parts.clone().count();
+    let values = parts.map(|part| Value::try_text(part, &reserve));
+    WzList::try_collect(count, values, None, &reserve).map(Value::List)
+}
+
+fn joined_list<E>(
+    args: &BuiltinArgs,
+    reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+) -> Result<Value, E> {
+    let parts = args.list(0).general().iter().map(|value| match value {
+        Value::Str(text) => text.as_str(),
+        _ => unreachable!("join element type survived checking"),
+    });
+    Value::try_join(parts, args.text(1), reserve)
 }
 
 fn set_algebra<E>(
