@@ -1,23 +1,16 @@
 use super::abi::{SiteId, Status, TrapKind, UNWINDING};
 use super::alloc::Refused;
 use crate::execution::{ComponentFault, ResourceLimit, TaskKey};
-use std::sync::Arc;
+use crate::interp::StackEntry;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostFrame {
-    pub name: Arc<str>,
-    pub module: ModuleId,
-    pub span: Span,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostOrigin {
     pub message: String,
     pub module: ModuleId,
     pub span: Span,
-    pub stack: Vec<HostFrame>,
+    pub stack: Vec<StackEntry>,
     pub location: Option<String>,
 }
 
@@ -32,7 +25,11 @@ pub enum Cause {
     ComponentTrap(Box<ComponentFault>),
     ResourceLimit(Box<ResourceLimit>),
     Trap(TrapKind),
-    Depth { limit: u32, attempted: u32 },
+    Depth {
+        limit: u32,
+        attempted: u32,
+        task: TaskKey,
+    },
     Memory(Refused),
 }
 
@@ -41,10 +38,9 @@ pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
-    pub task: TaskKey,
-    pub origin: Option<HostOrigin>,
+    pub origin: Option<Box<HostOrigin>>,
     pub supervisors: Box<[SiteId]>,
-    parents: Vec<(usize, SiteId)>,
+    parents: Box<[(usize, SiteId)]>,
 }
 
 impl Failure {
@@ -70,10 +66,9 @@ impl Failure {
             cause,
             trace: Vec::new(),
             suppressed: Vec::new(),
-            task: TaskKey::ROOT,
             origin: None,
             supervisors: Box::default(),
-            parents: Vec::new(),
+            parents: Box::default(),
         }
     }
 
@@ -117,18 +112,20 @@ impl Failure {
         if !self.supervisors.is_empty() || !self.parents.is_empty() {
             return;
         }
+        let mut parents: Vec<(usize, SiteId)> = Vec::new();
         for frames in ancestors {
             let (&site, callers) = frames.split_first().expect("a child has an origin");
             if self.trace.is_empty() {
                 self.trace.push(site);
             }
             let index = self.trace.len() - 1;
-            if self.parents.last().is_some_and(|p| p.0 == index) {
-                self.parents.pop();
+            if parents.last().is_some_and(|p| p.0 == index) {
+                parents.pop();
             }
-            self.parents.push((index, site));
+            parents.push((index, site));
             self.trace.extend_from_slice(callers);
         }
+        self.parents = parents.into_boxed_slice();
     }
 
     pub fn frame(&self, index: usize) -> SiteId {
@@ -142,27 +139,16 @@ impl Failure {
 pub(super) struct Unwind(Vec<Failure>);
 
 impl Unwind {
-    pub(super) fn set_task(&mut self, key: TaskKey) {
-        self.0.last_mut().expect("a failure is unwinding").task = key;
-    }
-
     pub(super) fn active(&self) -> bool {
         !self.0.is_empty()
     }
 
     pub(super) fn raise(&mut self, cause: Cause, site: Option<SiteId>) -> Status {
-        self.0.push(Failure {
-            cause,
-            trace: site
-                .filter(|&id| id != SiteId::CALLER)
-                .into_iter()
-                .collect(),
-            suppressed: Vec::new(),
-            task: TaskKey::ROOT,
-            origin: None,
-            supervisors: Box::default(),
-            parents: Vec::new(),
-        });
+        let mut failure = Failure::new(cause);
+        if let Some(site) = site.filter(|&id| id != SiteId::CALLER) {
+            failure.trace.push(site);
+        }
+        self.0.push(failure);
         UNWINDING
     }
 
@@ -179,7 +165,7 @@ impl Unwind {
         let mut failure = top.clone();
         failure.trace.truncate(1);
         failure.supervisors = Box::default();
-        failure.parents.clear();
+        failure.parents = Box::default();
         Some(failure)
     }
 

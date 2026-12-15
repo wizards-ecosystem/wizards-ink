@@ -160,7 +160,9 @@ pub fn message(cause: &Cause) -> String {
         Cause::ComponentTrap(fault) => fault.to_string(),
         Cause::ResourceLimit(limit) => limit.to_string(),
         Cause::Trap(kind) => kind.message().to_owned(),
-        Cause::Depth { limit, attempted } => format!(
+        Cause::Depth {
+            limit, attempted, ..
+        } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
         ),
         Cause::Memory(Refused::Limit { limit, attempted }) => {

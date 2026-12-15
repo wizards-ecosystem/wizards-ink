@@ -709,16 +709,21 @@ pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: Site
 pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: The profile bounds the admitted depth well below u32::MAX.
     unsafe {
-        let cause = Cause::Depth {
-            limit: (*context).depth_limit,
-            attempted: (*context).depth + 1,
-        };
+        let limit = (*context).depth_limit;
+        let attempted = (*context).depth + 1;
         active(context, |task| {
-            let status = task.state.unwind.raise(cause, Some(site));
-            if let Some((key, _)) = task.state.identity {
-                task.state.unwind.set_task(key);
-            }
-            status
+            let key = task
+                .state
+                .identity
+                .map_or(crate::execution::TaskKey::ROOT, |(key, _)| key);
+            task.state.unwind.raise(
+                Cause::Depth {
+                    limit,
+                    attempted,
+                    task: key,
+                },
+                Some(site),
+            )
         })
     }
 }

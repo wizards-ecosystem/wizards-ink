@@ -11,7 +11,7 @@ use wizir::ids::ModuleId;
 use wizir::span::Span;
 
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status};
-use super::failure::{Cause, Failure, HostFrame, HostOrigin};
+use super::failure::{Cause, Failure, HostOrigin};
 use super::layouts::{Kind, Table};
 use super::scheduler::{self, Reply, Request};
 use super::{display, marshal, start, tasks, text};
@@ -337,21 +337,13 @@ fn host_failure(panic: Box<Panic>) -> Failure {
                     FailureCause::ResourceLimit(limit) => Cause::ResourceLimit(Box::new(limit)),
                     FailureCause::ComponentTrap(fault) => Cause::ComponentTrap(Box::new(fault)),
                 });
-                failure.origin = Some(HostOrigin {
+                failure.origin = Some(Box::new(HostOrigin {
                     message: panic.message,
                     module: panic.module,
                     span: panic.span,
-                    stack: panic
-                        .stack
-                        .into_iter()
-                        .map(|frame| HostFrame {
-                            name: frame.name,
-                            module: frame.module,
-                            span: frame.span,
-                        })
-                        .collect(),
+                    stack: panic.stack,
                     location: None,
-                });
+                }));
                 failure.suppressed = complete.split_off(complete.len() - count);
                 complete.push(failure);
             }

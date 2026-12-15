@@ -17,12 +17,11 @@ pub(super) fn outcome(
     executable: &Executable,
     result: Result<Result<(), Failure>, ConfigurationError>,
 ) -> RunOutcome {
-    let failure = match result {
+    let mut failure = match result {
         Err(error) => return RunOutcome::configuration_refusal(error),
         Ok(Ok(())) => return RunOutcome::exited(0),
         Ok(Err(failure)) => failure,
     };
-    let mut failure = failure;
     if let Cause::Entry(message) = &failure.cause {
         return RunOutcome {
             entry_error: Some(message.clone()),
@@ -31,14 +30,10 @@ pub(super) fn outcome(
     }
     annotate_locations(program, &mut failure);
     let code = failure.exit_code();
-    let rendered = if matches!(failure.cause, Cause::Termination(_)) {
-        has_visible_suppressed(&failure).then(|| executable.render(&failure))
-    } else {
-        Some(executable.render(&failure))
-    };
+    let rendered = executable.render(&failure);
     RunOutcome {
         code,
-        failure: rendered,
+        failure: (!rendered.is_empty()).then_some(rendered),
         failure_detail: Some(detail(program, executable, &failure)),
         ..RunOutcome::exited(code)
     }
@@ -47,31 +42,18 @@ pub(super) fn outcome(
 fn annotate_locations(program: &Program, failure: &mut Failure) {
     let mut pending = vec![failure];
     while let Some(node) = pending.pop() {
-        if let Some(origin) = &mut node.origin {
-            if !matches!(&node.cause, Cause::ResourceLimit(limit) if matches!(limit.site, FailureSite::HostEntry))
-            {
-                if let Some((path, source)) = program.locations.module(origin.module) {
-                    origin.location = Some(wizexec::interp::report::position(
-                        path,
-                        source,
-                        origin.span.start as usize,
-                    ));
-                }
-            }
+        if let Some(origin) = &mut node.origin
+            && !matches!(&node.cause, Cause::ResourceLimit(limit) if matches!(limit.site, FailureSite::HostEntry))
+            && let Some((path, source)) = program.locations.module(origin.module)
+        {
+            origin.location = Some(wizexec::interp::report::position(
+                path,
+                source,
+                origin.span.start as usize,
+            ));
         }
         pending.extend(&mut node.suppressed);
     }
-}
-
-fn has_visible_suppressed(failure: &Failure) -> bool {
-    let mut pending: Vec<_> = failure.suppressed.iter().collect();
-    while let Some(next) = pending.pop() {
-        if !matches!(next.cause, Cause::Interrupted) {
-            return true;
-        }
-        pending.extend(&next.suppressed);
-    }
-    false
 }
 
 fn detail(program: &Program, executable: &Executable, failure: &Failure) -> Panic {
@@ -117,7 +99,11 @@ fn cause(program: &Program, executable: &Executable, failure: &Failure) -> (Stri
         Cause::Termination(code) => FailureCause::Termination(*code),
         Cause::ComponentTrap(fault) => FailureCause::ComponentTrap((**fault).clone()),
         Cause::ResourceLimit(limit) => FailureCause::ResourceLimit((**limit).clone()),
-        Cause::Depth { limit, attempted } => {
+        Cause::Depth {
+            limit,
+            attempted,
+            task,
+        } => {
             let (module, span) = location(program, executable, failure);
             let callee = failure
                 .trace
@@ -147,7 +133,7 @@ fn cause(program: &Program, executable: &Executable, failure: &Failure) -> (Stri
                 budget: Budget::CallDepth,
                 limit: u64::from(*limit),
                 attempted: u64::from(*attempted),
-                task: failure.task,
+                task: *task,
                 site: if failure.trace.is_empty() {
                     FailureSite::HostEntry
                 } else {
@@ -208,11 +194,7 @@ fn stack(program: &Program, executable: &Executable, failure: &Failure) -> Vec<S
     }
     rendered.reverse();
     if let Some(origin) = &failure.origin {
-        rendered.extend(origin.stack.iter().map(|frame| StackEntry {
-            name: frame.name.clone(),
-            module: frame.module,
-            span: frame.span,
-        }));
+        rendered.extend_from_slice(&origin.stack);
     }
     rendered
 }

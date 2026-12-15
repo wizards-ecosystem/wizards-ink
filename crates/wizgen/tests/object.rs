@@ -68,7 +68,8 @@ fn a_program_builds_to_identical_object_bytes_twice() {
         failure.cause,
         wizexec::compiled::failure::Cause::Depth {
             limit: 2,
-            attempted: 3
+            attempted: 3,
+            task: wizexec::execution::TaskKey::ROOT,
         }
     );
     assert_eq!(failure.trace.len(), 3);
