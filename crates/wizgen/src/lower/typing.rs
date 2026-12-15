@@ -1,6 +1,6 @@
 //! Sparse instruction typing for native lowering.
 
-use wizir::code::{Access, Body, Reg, Type};
+use wizir::code::{Access, Body, Reg, Shape, Type};
 use wizir::types::{self, Event};
 
 #[derive(Default)]
@@ -8,6 +8,7 @@ struct Instruction {
     before: Vec<(Reg, Type)>,
     displaced: Vec<(Reg, Type)>,
     result: Option<Type>,
+    continues: bool,
 }
 
 /// The verified types a lowering actually reads, not a register-by-instruction matrix.
@@ -61,7 +62,45 @@ impl Typing {
                 instruction.result = result;
             }
         }
+        let types = context.types.borrow();
+        let mut live = vec![false; body.code.len()];
+        let mut next = vec![0usize];
+        while let Some(pc) = next.pop() {
+            if live[pc] {
+                continue;
+            }
+            live[pc] = true;
+            let instruction = instructions[pc]
+                .as_mut()
+                .ok_or("a live instruction has no type state")?;
+            let op = body.code[pc];
+            if let Some(target) = types::branch_target(op) {
+                next.push(target as usize);
+            }
+            instruction.continues = types::falls_through(op)
+                && !matches!(
+                    instruction
+                        .result
+                        .and_then(Type::id)
+                        .and_then(|ty| types.get(ty)),
+                    Some(Shape::Never)
+                );
+            if instruction.continues && pc + 1 < body.code.len() {
+                next.push(pc + 1);
+            }
+        }
+        for (row, live) in instructions.iter_mut().zip(live) {
+            if !live {
+                *row = None;
+            }
+        }
         Ok(Self { instructions })
+    }
+
+    pub(super) fn continues(&self, pc: usize) -> bool {
+        self.instructions[pc]
+            .as_ref()
+            .is_some_and(|instruction| instruction.continues)
     }
 
     pub(super) fn reachable(&self, pc: usize) -> bool {

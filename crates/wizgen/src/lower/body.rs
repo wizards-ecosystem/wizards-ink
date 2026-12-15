@@ -7,7 +7,7 @@ use cranelift::prelude::{
 use std::collections::{BTreeMap, HashMap};
 use wizexec::compiled::abi;
 use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Reg, Root};
-use wizir::types::{branch_target, falls_through};
+use wizir::types::branch_target;
 
 use super::layouts::{Form, Scalar};
 use super::{Compiler, Runtime, Typing, arithmetic, signatures};
@@ -143,14 +143,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     self.branch(cond, blocks[&target], true, target as usize <= pc);
                 }
                 Op::Return(reg) => self.finish(reg)?,
-                Op::Panic(reg) => {
-                    let message = self.single(reg)?;
-                    let site = self.site();
-                    self.b
-                        .ins()
-                        .call(self.runtime.panic, &[self.ctx, message, site]);
-                    self.propagate();
+                Op::Call(_, Callee::Builtin(id), reg, 1, _)
+                    if self.compiler.program.world.builtins[id.0 as usize].row.kind
+                        == wizir::builtin::Builtin::Panic =>
+                {
+                    self.checkpoint(true);
+                    self.panic(reg)?;
                 }
+                Op::Panic(reg) => self.panic(reg)?,
                 Op::Unreachable => {
                     let kind = self
                         .b
@@ -162,11 +162,25 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .instruction(op)
                     .map_err(|error| format!("at instruction {pc}: {error}"))?,
             }
-            flowing = falls_through(op);
+            flowing = self.typing.continues(pc);
         }
         if flowing {
             return Err("native body falls off its end".to_owned());
         }
+        Ok(())
+    }
+
+    fn panic(&mut self, reg: Reg) -> Result<(), String> {
+        let layout = self.read_layout(reg)?;
+        if self.compiler.layouts.layout(layout).form != Form::Text {
+            return Err("panic requires a String".to_owned());
+        }
+        let message = self.single(reg)?;
+        let site = self.site();
+        self.b
+            .ins()
+            .call(self.runtime.panic, &[self.ctx, message, site]);
+        self.propagate();
         Ok(())
     }
 
