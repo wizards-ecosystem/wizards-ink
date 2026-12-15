@@ -1294,10 +1294,17 @@ corpus, including checks, refusals and fix-it cases. For the
 compiler itself it compares formatting with stage 0, denies warnings and requires
 every build to reproduce the retained image byte for byte.
 
-Single-file formatting and diagnostics must agree with stage 0. When project loading
-fails, the image command must give the same load error and write no image. The runner
-verifies each run case's image against its source, then compares programs that have a
-`main` with stage 0, the native tier and the recorded answer. The Core interpreter
+Formatting must agree with stage 0 for single files, project sources and tests,
+and the current-level dependency modules the loader discovers. A formatter
+refusal must give the same diagnostics and write no source. Project diagnostics
+must also agree. When loading fails, the image command must give the same load
+error and write no image.
+
+For each run case the runner verifies the image and checks the entry against
+the source. Even without a `main`, the image must run all declared tests from
+the root package in order and match their names, output and results with stage 0.
+Programs with a `main` must agree with stage 0, the native tier and the
+recorded answer. The Core interpreter
 judges the covered fragment against the same FIFO run, including host observations.
 The runner uses native B's output after comparing it byte for byte with A, C and
 the VM. Each runnable image supplies its own launch under the case's grants.

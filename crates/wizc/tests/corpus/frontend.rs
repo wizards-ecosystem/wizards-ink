@@ -12,6 +12,29 @@ mod mutated_self_images;
 #[path = "packages.rs"]
 mod packages;
 
+fn project_sources(root: &Path) -> BTreeMap<String, String> {
+    let mut inputs = BTreeMap::new();
+    for dir in ["src", "tests"] {
+        let dir = root.join(dir);
+        if dir.is_dir() {
+            for path in wzi_files(&dir, true) {
+                inputs.insert(label_of(&path), read(&path));
+            }
+        }
+    }
+    if let Ok((modules, _)) = project::load_project(root) {
+        for module in modules.into_iter().filter(|module| {
+            !module.is_standard() && !module.in_root_package() && module.level() == Level::CURRENT
+        }) {
+            inputs.insert(
+                label_of(Path::new(&module.path)),
+                module.source.replace("\r\n", "\n"),
+            );
+        }
+    }
+    inputs
+}
+
 /// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the
 /// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
 fn frontend_inputs() -> Vec<(String, String)> {
@@ -22,28 +45,7 @@ fn frontend_inputs() -> Vec<(String, String)> {
         !case.label.contains("tests/programs/levels/") || case.label.contains(&current)
     }) {
         match &case.project {
-            Some(root) => {
-                for dir in ["src", "tests"] {
-                    let dir = root.join(dir);
-                    if dir.is_dir() {
-                        for path in wzi_files(&dir, true) {
-                            inputs.insert(label_of(&path), read(&path));
-                        }
-                    }
-                }
-                if let Ok((modules, _)) = project::load_project(root) {
-                    for module in modules.into_iter().filter(|module| {
-                        !module.is_standard()
-                            && !module.in_root_package()
-                            && module.level() == Level::CURRENT
-                    }) {
-                        inputs.insert(
-                            label_of(Path::new(&module.path)),
-                            module.source.replace("\r\n", "\n"),
-                        );
-                    }
-                }
-            }
+            Some(root) => inputs.extend(project_sources(root)),
             None => {
                 inputs.insert(case.label.clone(), case.source.clone());
             }
@@ -1851,6 +1853,48 @@ fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
         .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
 }
 
+fn verified_case_image(built: &Built, bytes: &[u8]) -> Result<Program, String> {
+    use wizvm::testing::Tests;
+
+    let program = image::decode(bytes).map_err(|error| error.to_string())?;
+    if program.main.map(|entry| entry.abi) != built.checked.main_entry().map(|entry| entry.abi) {
+        return Err("the image changed the presence or calling convention of main".to_string());
+    }
+    let declared = tests_declared(&built.modules);
+    let reference = Tests::select(&built.program, None);
+    let candidate = Tests::select(&program, None);
+    if reference.total() != declared || candidate.total() != declared {
+        return Err(format!(
+            "{declared} tests declared, stage 0 selected {} and the Wizzy image selected {}",
+            reference.total(),
+            candidate.total()
+        ));
+    }
+    if declared != 0 {
+        let run = |tests: Tests<'_>| {
+            tests
+                .run_bounded(
+                    interp::eval::TEST_SEED,
+                    ExecutionProfile::default(),
+                    &Allowance::default(),
+                    None,
+                )
+                .map_err(|error| error.to_string())
+        };
+        let expected = run(reference)?;
+        let actual = run(candidate)?;
+        if expected.tests.len() != declared
+            || expected.failed() != 0
+            || actual.tests != expected.tests
+        {
+            return Err(format!(
+                "test blocks differ or failed\n  stage 0: {expected:?}\n  Wizzy image: {actual:?}"
+            ));
+        }
+    }
+    Ok(program)
+}
+
 fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
@@ -1860,9 +1904,9 @@ fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
         Ok(bytes) => bytes,
         Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => return vec![error],
     };
-    let program = match image::decode(&bytes) {
+    let program = match verified_case_image(&built, &bytes) {
         Ok(program) => program,
-        Err(error) => return vec![error.to_string()],
+        Err(error) => return vec![error],
     };
     if built.checked.main_entry().is_none() {
         return Vec::new();

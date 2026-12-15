@@ -221,7 +221,7 @@ def main():
                 )))
     if failures:
         raise SystemExit(f"{len(failures)} of {len(cases)} sessions differ: {', '.join(failures)}")
-    print(f"Wizzy tool frontends passed ({len(cases)} sessions)")
+    print(f"Wizzy tool frontends passed ({len(cases)} run)")
 
 
 if __name__ == "__main__":

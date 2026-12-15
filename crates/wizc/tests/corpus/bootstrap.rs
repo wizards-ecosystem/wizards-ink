@@ -927,6 +927,9 @@ impl Generations<'_> {
         let Some(root) = &case.project else {
             return self.single_file(case, tally);
         };
+        for (label, source) in project_sources(root) {
+            self.formatting(&label, &source, Level::CURRENT);
+        }
         let disk = materialized(root).expect("a host that supports project fixtures");
         let failures = self.project(case, &disk, tally);
         if disk != *root {
@@ -982,17 +985,36 @@ impl Generations<'_> {
         assert_eq!(entries, serde_json::to_value(expected).unwrap(), "{args:?}");
     }
 
+    fn formatting(&self, label: &str, source: &str, level: Level) {
+        let args = ["internal", "fmt"];
+        match wizc::fmt::format_at(source, level) {
+            Ok(expected) => {
+                let actual = self.compare(source.as_bytes(), &args, 0);
+                compare(label, expected.as_bytes(), &actual);
+            }
+            Err(wizc::fmt::FormatError::Diagnostics(found)) => {
+                let input = wizc::diagnostics::Source::new("<stdin>", source).unwrap();
+                let mut expected = String::new();
+                for diagnostic in &found {
+                    input.render_into(diagnostic, &mut expected).unwrap();
+                    expected.push_str("\n\n");
+                }
+                let (out, error) = self.compare_output(source.as_bytes(), &args, 1);
+                assert!(
+                    out.is_empty() && !error.is_empty(),
+                    "{label}: formatter refusal"
+                );
+                compare(label, expected.as_bytes(), error.as_bytes());
+            }
+            Err(wizc::fmt::FormatError::Compiler(error)) => {
+                panic!("{label}: stage 0 formatter: {error}")
+            }
+        }
+    }
+
     fn single_file(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
         let input = case.source.as_bytes();
-        if let Ok(expected) = wizc::fmt::format_at(&case.source, case.level) {
-            assert_eq!(
-                self.compare(input, &["internal", "fmt"], 0),
-                expected.as_bytes()
-            );
-        } else {
-            let (out, error) = self.compare_output(input, &["internal", "fmt"], 1);
-            assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
-        }
+        self.formatting(&case.label, &case.source, case.level);
         let module = analyzed_at("main", "stdin.wzi", case.source.clone(), case.level);
         let mut expected = if case.mode == Mode::Run {
             let modules = project::with_prelude(vec![module]).expect("load standard sources");
@@ -1066,7 +1088,10 @@ impl Generations<'_> {
         bytes: &[u8],
         tally: &Mutex<OracleTally>,
     ) -> Vec<String> {
-        let program = image::decode(bytes).expect("the image verifies");
+        let program = match verified_case_image(&built, bytes) {
+            Ok(program) => program,
+            Err(error) => return vec![error],
+        };
         if built.checked.main_entry().is_none() {
             let judgement = crate::oracle::Judgement::NotJudged("it has no main".to_string());
             return tally
