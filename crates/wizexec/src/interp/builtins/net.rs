@@ -2,15 +2,15 @@ use std::io;
 
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::authority::{Enforcer, net_target};
-use crate::interp::value::{Value, WzBytes, WzList};
+use crate::interp::value::{HostValue, Value, WzBytes};
 use crate::runtime::host::{HostOp, Reply};
 use crate::runtime::network::{self, AddressDenied, GrantDenied, NetRequest};
 use wizir::builtin::CapOp;
 use wizir::ids::ModuleId;
-use wizir::prelude::{HOST, LISTENER, NET_ERROR, SOCKET};
+use wizir::prelude::{HOST, NET_ERROR};
 use wizir::span::Span;
 
-use super::capabilities::{Denial, covers, field, int, ints, root_bounds, root_grants, text};
+use super::capabilities::{Denial, covers, int, root_bounds, root_grants};
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
 
@@ -46,35 +46,60 @@ fn port_of(value: i64) -> Option<u16> {
     u16::try_from(value).ok()
 }
 
-/// `connect` and `listen` are the ports each right admits; an empty list admits every port.
-fn host_value(
-    name: String,
+struct NetHost<'host> {
+    name: &'host str,
     rights: i64,
-    chain: Value,
-    connect: Vec<i64>,
-    listen: Vec<i64>,
-) -> Value {
-    let list =
-        |ports: Vec<i64>| Value::List(WzList::new(ports.into_iter().map(Value::Int).collect()));
-    Value::new_struct(
-        HOST,
-        [
-            Value::str(name),
-            Value::Int(rights),
-            chain,
-            Value::new_tuple([list(connect), list(listen)]),
-        ],
-    )
+    chain: &'host [i64],
+    connect: &'host [i64],
+    listen: &'host [i64],
 }
 
-fn host_ports(host: &Value, right: i64) -> Vec<i64> {
-    let Value::Tuple(ports) = field(host, 3) else {
-        unreachable!("a net.Host holds its ports by right")
+fn host_parts(value: &Value) -> NetHost<'_> {
+    let HostValue::Net {
+        name,
+        rights,
+        chain,
+        connect,
+        listen,
+    } = value.held()
+    else {
+        unreachable!("a checked net.Host")
     };
-    ints(&ports[usize::from(right == LISTEN)])
-        .iter()
-        .map(int)
-        .collect()
+    NetHost {
+        name,
+        rights: *rights,
+        chain,
+        connect,
+        listen,
+    }
+}
+
+fn net_listener(value: &Value) -> (u64, u16, &[i64]) {
+    let HostValue::Listener {
+        handle,
+        port,
+        chain,
+    } = value.held()
+    else {
+        unreachable!("a checked net.Listener")
+    };
+    (*handle, *port, chain)
+}
+
+fn net_socket(value: &Value) -> (u64, &[i64]) {
+    let HostValue::Socket { handle, chain } = value.held() else {
+        unreachable!("a checked net.Socket")
+    };
+    (*handle, chain)
+}
+
+fn host_ports(host: &Value, right: i64) -> &[i64] {
+    let host = host_parts(host);
+    if right == LISTEN {
+        host.listen
+    } else {
+        host.connect
+    }
 }
 
 fn admits(ports: &[i64], port: i64) -> bool {
@@ -119,30 +144,31 @@ impl dyn Host + '_ {
         self.err_value(Value::new_enum(NET_ERROR, INVALID, [Value::str(detail)]))
     }
 
-    fn net_revoked(&mut self, chain: &Value, required: String) -> Option<GrantDenied> {
-        let chain = ints(chain);
-        self.capability_state()
-            .revoked(&chain)
-            .then(|| GrantDenied {
-                required,
-                granted: "nothing: it was revoked".to_string(),
-            })
+    fn net_revoked(&mut self, chain: &[i64], required: String) -> Option<GrantDenied> {
+        self.capability_state().revoked(chain).then(|| GrantDenied {
+            required,
+            granted: "nothing: it was revoked".to_string(),
+        })
     }
 
     /// Why a call on `host` is refused before the host is asked: revoked, missing the right, or off its ports.
     fn net_refusal(&mut self, host: &Value, needs: i64, port: i64) -> Option<GrantDenied> {
-        let rights = int(field(host, 1));
-        if let Some(revoked) = self.net_revoked(field(host, 2), rights_text(needs)) {
+        let host = host_parts(host);
+        if let Some(revoked) = self.net_revoked(host.chain, rights_text(needs)) {
             return Some(revoked);
         }
-        if rights & needs != needs {
+        if host.rights & needs != needs {
             return Some(GrantDenied {
-                required: rights_text(needs & !rights),
-                granted: rights_text(rights),
+                required: rights_text(needs & !host.rights),
+                granted: rights_text(host.rights),
             });
         }
-        let ports = host_ports(host, needs);
-        (!admits(&ports, port)).then(|| GrantDenied {
+        let ports = if needs == LISTEN {
+            host.listen
+        } else {
+            host.connect
+        };
+        (!admits(ports, port)).then(|| GrantDenied {
             required: format!("port {port}"),
             granted: format!("ports {ports:?}"),
         })
@@ -158,12 +184,12 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match op {
             CapOp::NetHost => plain(self.net_host(args)),
-            CapOp::NetName => plain(field(&args[0], 0).clone()),
-            CapOp::NetLocalPort => plain(field(&args[0], 1).clone()),
+            CapOp::NetName => plain(Value::str(host_parts(&args[0]).name)),
+            CapOp::NetLocalPort => plain(Value::Int(i64::from(net_listener(&args[0]).1))),
             CapOp::NetShutdown => {
-                let socket = int(field(&args[0], 0)) as u64;
+                let (socket, chain) = net_socket(&args[0]);
                 let reply = if let Some(GrantDenied { required, granted }) =
-                    self.net_revoked(field(&args[0], 1), "net.shutdown_write".to_string())
+                    self.net_revoked(chain, "net.shutdown_write".to_string())
                 {
                     self.net_error(&GrantDenied::error(required, granted), "net.shutdown_write")
                 } else {
@@ -175,7 +201,11 @@ impl dyn Host + '_ {
                 Ok((reply, Some(args.swap_remove(0))))
             }
             CapOp::ListenerRelease | CapOp::SocketRelease => {
-                let handle = int(field(&args[0], 0)) as u64;
+                let handle = match op {
+                    CapOp::ListenerRelease => net_listener(&args[0]).0,
+                    CapOp::SocketRelease => net_socket(&args[0]).0,
+                    _ => unreachable!("a network handle release"),
+                };
                 args.swap_remove(0);
                 let _ = self.driver().network(NetRequest::Close { handle });
                 plain(Value::unit())
@@ -251,33 +281,32 @@ impl dyn Host + '_ {
             "net.host",
         );
         let [connect, listen] = ports;
-        self.ok_value(host_value(
+        self.ok_value(Value::hold(HostValue::Net {
             name,
             rights,
-            Value::List(WzList::new(Vec::new())),
+            chain: Vec::new(),
             connect,
             listen,
-        ))
+        }))
     }
 
     fn narrow_host(&mut self, host: &Value, port: i64) -> Value {
-        let name = text(field(host, 0)).to_string();
+        let held = host_parts(host);
+        let name = held.name.to_string();
         if port_of(port).is_none() {
             return self.net_invalid(format!("{port} is not a port"));
         }
-        let held = int(field(host, 1));
-        let chain = ints(field(host, 2));
         let admitted: Vec<i64> = [CONNECT, LISTEN]
             .into_iter()
-            .filter(|right| held & right != 0 && admits(&host_ports(host, *right), port))
+            .filter(|right| held.rights & right != 0 && admits(host_ports(host, *right), port))
             .collect();
-        let refusal = if self.capability_state().revoked(&chain) {
+        let refusal = if self.capability_state().revoked(held.chain) {
             Some((rights_text(0), "nothing: it was revoked".to_string()))
         } else if admitted.is_empty() {
             let mut ports: Vec<i64> = [CONNECT, LISTEN]
                 .into_iter()
-                .filter(|right| held & right != 0)
-                .flat_map(|right| host_ports(host, right))
+                .filter(|right| held.rights & right != 0)
+                .flat_map(|right| host_ports(host, right).iter().copied())
                 .collect();
             ports.sort_unstable();
             ports.dedup();
@@ -312,13 +341,13 @@ impl dyn Host + '_ {
                 vec![port]
             }
         };
-        self.ok_value(host_value(
+        self.ok_value(Value::hold(HostValue::Net {
             name,
             rights,
-            field(host, 2).clone(),
-            narrowed(CONNECT),
-            narrowed(LISTEN),
-        ))
+            chain: held.chain.to_vec(),
+            connect: narrowed(CONNECT),
+            listen: narrowed(LISTEN),
+        }))
     }
 
     pub(super) fn begin_net(
@@ -341,7 +370,7 @@ impl dyn Host + '_ {
                 }
                 match port_of(requested).filter(|port| *port != 0) {
                     Some(port) => Prepared::Submit(HostOp::Connect {
-                        host: text(field(host, 0)).to_string(),
+                        host: host_parts(host).name.to_string(),
                         port,
                     }),
                     None => Prepared::Done(Err(io::Error::new(
@@ -362,7 +391,7 @@ impl dyn Host + '_ {
                 }
                 match port_of(requested) {
                     Some(port) => Prepared::Submit(HostOp::Listen {
-                        host: text(field(host, 0)).to_string(),
+                        host: host_parts(host).name.to_string(),
                         port,
                     }),
                     None => Prepared::Done(Err(io::Error::new(
@@ -372,21 +401,21 @@ impl dyn Host + '_ {
                 }
             }
             CapOp::NetAccept => {
+                let (listener, chain) = net_listener(&args[0]);
                 if let Some(GrantDenied { required, granted }) =
-                    self.net_revoked(field(&args[0], 2), "net.accept".to_string())
+                    self.net_revoked(chain, "net.accept".to_string())
                 {
                     return Ok(Prepared::Done(Err(GrantDenied::error(required, granted))));
                 }
-                Prepared::Submit(HostOp::Accept {
-                    listener: int(field(&args[0], 0)) as u64,
-                })
+                Prepared::Submit(HostOp::Accept { listener })
             }
             CapOp::NetRead => {
                 let Value::Int(max) = args[1] else {
                     unreachable!("a checked Int length")
                 };
+                let (socket, chain) = net_socket(&args[0]);
                 if let Some(GrantDenied { required, granted }) =
-                    self.net_revoked(field(&args[0], 1), "net.read".to_string())
+                    self.net_revoked(chain, "net.read".to_string())
                 {
                     return Ok(Prepared::Done(Err(GrantDenied::error(required, granted))));
                 }
@@ -394,7 +423,7 @@ impl dyn Host + '_ {
                     return Err(self.panic_at(module, span, "net.read needs max >= 1"));
                 }
                 Prepared::Submit(HostOp::Recv {
-                    socket: int(field(&args[0], 0)) as u64,
+                    socket,
                     max: max as u64,
                 })
             }
@@ -402,8 +431,9 @@ impl dyn Host + '_ {
                 let Value::Bytes(bytes) = &args[1] else {
                     unreachable!("a checked Bytes argument")
                 };
+                let (socket, chain) = net_socket(&args[0]);
                 if let Some(GrantDenied { required, granted }) =
-                    self.net_revoked(field(&args[0], 1), "net.write".to_string())
+                    self.net_revoked(chain, "net.write".to_string())
                 {
                     return Ok(Prepared::Done(Err(GrantDenied::error(required, granted))));
                 }
@@ -411,7 +441,7 @@ impl dyn Host + '_ {
                     return Ok(Prepared::Done(Ok(Reply::Count(0))));
                 }
                 Prepared::Submit(HostOp::Send {
-                    socket: int(field(&args[0], 0)) as u64,
+                    socket,
                     bytes: bytes.as_slice().to_vec(),
                 })
             }
@@ -426,17 +456,18 @@ impl dyn Host + '_ {
         result: io::Result<Reply>,
     ) -> (Value, Option<Value>) {
         let what = match op {
-            CapOp::NetConnect => format!("net.connect {}", text(field(&args[0], 0))),
+            CapOp::NetConnect => format!("net.connect {}", host_parts(&args[0]).name),
             CapOp::NetListen => {
-                format!("net.listen {}:{}", text(field(&args[0], 0)), int(&args[1]))
+                format!("net.listen {}:{}", host_parts(&args[0]).name, int(&args[1]))
             }
             CapOp::NetAccept => "net.accept".to_string(),
             CapOp::NetRead => "net.read".to_string(),
             _ => "net.write".to_string(),
         };
         let chain = match op {
-            CapOp::NetConnect | CapOp::NetListen | CapOp::NetAccept => field(&args[0], 2).clone(),
-            _ => Value::List(WzList::new(Vec::new())),
+            CapOp::NetConnect | CapOp::NetListen => host_parts(&args[0]).chain.to_vec(),
+            CapOp::NetAccept => net_listener(&args[0]).2.to_vec(),
+            _ => Vec::new(),
         };
         let writeback = |args: &mut BuiltinArgs| {
             (!matches!(op, CapOp::NetConnect | CapOp::NetListen)).then(|| args.swap_remove(0))
@@ -444,21 +475,15 @@ impl dyn Host + '_ {
         match result {
             Err(error) => (self.net_error(&error, &what), writeback(args)),
             Ok(Reply::Socket { handle, .. }) => (
-                self.ok_value(Value::new_struct(
-                    SOCKET,
-                    [Value::Int(handle as i64), chain],
-                )),
+                self.ok_value(Value::hold(HostValue::Socket { handle, chain })),
                 writeback(args),
             ),
             Ok(Reply::Listening { handle, port }) => (
-                self.ok_value(Value::new_struct(
-                    LISTENER,
-                    [
-                        Value::Int(handle as i64),
-                        Value::Int(i64::from(port)),
-                        chain,
-                    ],
-                )),
+                self.ok_value(Value::hold(HostValue::Listener {
+                    handle,
+                    port,
+                    chain,
+                })),
                 writeback(args),
             ),
             Ok(Reply::Bytes(bytes)) => (

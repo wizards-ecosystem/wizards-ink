@@ -21,6 +21,9 @@ pub fn retired_leaves(world: &RunWorld) -> VecDeque<(Close, Value)> {
 /// The plan of a `close`'s own argument still whole when that `close` fails: its fields', never
 /// the same `close` again.
 pub fn argument_plan(value: Value, world: &RunWorld) -> VecDeque<(Close, Value)> {
+    if matches!(value, Value::Host(_)) {
+        return VecDeque::new();
+    }
     let Value::Struct(fields) = value else {
         unreachable!("a close argument is its resource's constructor")
     };
@@ -75,6 +78,11 @@ pub fn cleanup_plan(
             }
             Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
             Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
+            Value::Host(ref handle) => {
+                if let Some(close) = world.struct_info(handle.id()).close {
+                    leaves.push_back((close, value));
+                }
+            }
             Value::Struct(fields) => {
                 if let Some(close) = world.struct_info(StructId(fields.id())).close {
                     leaves.push_back((close, Value::Struct(fields)));
@@ -104,7 +112,6 @@ pub fn cleanup_plan(
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _)
             | Value::Task(_)
-            | Value::Lease(_)
             | Value::Chan(_)
             | Value::Secret(_)
             | Value::Fault(_) => {}

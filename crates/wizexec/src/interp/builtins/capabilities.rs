@@ -4,14 +4,11 @@ use std::rc::Rc;
 
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
-use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
+use crate::interp::value::{HostValue, Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode, Removal};
 use wizir::builtin::CapOp;
-use wizir::ids::{EnumId, ModuleId, StructId};
-use wizir::prelude::{
-    CLOCK, CONSOLE, DELEGATED, DENIAL, DIR, ENFORCER, FILE, FS_KIND, METADATA, REVOKER, SOURCE,
-    VARS, capability,
-};
+use wizir::ids::{EnumId, ModuleId};
+use wizir::prelude::{DENIAL, ENFORCER, FS_KIND, METADATA, capability};
 use wizir::span::Span;
 
 use super::{BuiltinArgs, Host, RawOutcome};
@@ -85,11 +82,8 @@ impl CapabilityState {
         Some(effect)
     }
 
-    pub(super) fn revoked(&self, chain: &[Value]) -> bool {
-        chain.iter().any(|id| match id {
-            Value::Int(id) => self.revoked.contains(id),
-            _ => false,
-        })
+    pub(super) fn revoked(&self, chain: &[i64]) -> bool {
+        chain.iter().any(|id| self.revoked.contains(id))
     }
 
     pub(super) fn mint_runner(&mut self) -> i64 {
@@ -164,16 +158,9 @@ pub(super) struct Denial {
 
 pub(super) fn field(value: &Value, index: usize) -> &Value {
     let Value::Struct(fields) = value else {
-        unreachable!("a checked capability argument, found {value:?}")
+        unreachable!("a public record")
     };
     &fields[index]
-}
-
-fn lease(value: &Value) -> u64 {
-    let Value::Lease(lease) = value else {
-        unreachable!("a directory field that holds a Lease")
-    };
-    lease.handle()
 }
 
 pub(super) fn int(value: &Value) -> i64 {
@@ -189,14 +176,6 @@ pub(super) fn items(value: &Value) -> &[Value] {
         unreachable!("a capability field that holds a List")
     };
     items.general()
-}
-
-/// The elements of a list of `Int`s, which is flat.
-pub(super) fn ints(value: &Value) -> Vec<Value> {
-    let Value::List(items) = value else {
-        unreachable!("a capability field that holds a List")
-    };
-    items.to_vec()
 }
 
 pub(super) fn text(value: &Value) -> &str {
@@ -225,21 +204,28 @@ fn capability_name(value: &Value) -> &'static str {
 }
 
 fn capability_effect(value: &Value) -> String {
-    let Some(id) = value.struct_id() else {
-        unreachable!("a checked capability argument")
-    };
-    match id {
-        DIR | FILE => rights_text(int(field(value, 1))),
-        id => match capability(id) {
-            Some(held) if !held.effect.is_empty() => held.effect.to_string(),
-            _ => root_grants(value).collect::<Vec<_>>().join(", "),
-        },
+    match value.held() {
+        HostValue::Dir { rights, .. } | HostValue::File { rights, .. } => rights_text(*rights),
+        HostValue::Root(root) => root.effects().join(", "),
+        _ => value
+            .struct_id()
+            .and_then(capability)
+            .expect("a capability")
+            .effect
+            .to_string(),
     }
+}
+
+fn root(caps: &Value) -> &crate::authority::RootGrant {
+    let HostValue::Root(root) = caps.held() else {
+        unreachable!("a checked Caps")
+    };
+    root
 }
 
 /// The effects a root `Caps` holds.
 pub(super) fn root_grants(caps: &Value) -> impl Iterator<Item = &str> {
-    items(field(caps, 0)).iter().map(text)
+    root(caps).effects().iter().map(String::as_str)
 }
 
 /// Whether `grant` covers `effect`: the effect itself, or the namespace it belongs to.
@@ -254,12 +240,11 @@ pub(super) fn root_bounds<'caps>(
     caps: &'caps Value,
     effect: &'caps str,
 ) -> impl Iterator<Item = &'caps str> {
-    items(field(caps, 1)).iter().filter_map(move |entry| {
-        let Value::Tuple(pair) = entry else {
-            unreachable!("a root bound is an (effect, target) pair")
-        };
-        (text(&pair[0]) == effect).then(|| text(&pair[1]))
-    })
+    root(caps)
+        .bounds()
+        .iter()
+        .filter(move |bound| bound.effect == effect)
+        .map(|bound| bound.target.as_str())
 }
 
 impl dyn Host + '_ {
@@ -351,20 +336,16 @@ impl dyn Host + '_ {
                 Ok((reply, Some(args.swap_remove(0))))
             }
             C::FileRelease => {
-                let handle = int(field(&args[0], 0)) as u64;
+                let HostValue::File { handle, .. } = *args[0].held() else {
+                    unreachable!("a checked fs.File")
+                };
                 args.swap_remove(0);
                 let _ = self.driver().fs(FsRequest::Close { handle });
                 plain(Value::unit())
             }
             C::EnvVars => {
                 let vars = Self::env_vars(args);
-                let target = Some(
-                    items(field(&vars, 0))
-                        .iter()
-                        .map(text)
-                        .collect::<Vec<_>>()
-                        .join(","),
-                );
+                let target = variable_names(&vars).map(|names| names.join(","));
                 self.narrowed_from_root(
                     "env.Vars",
                     "env",
@@ -375,10 +356,8 @@ impl dyn Host + '_ {
             }
             C::EnvOnly => {
                 let vars = Self::env_only(args);
-                let names = items(field(&vars, 0))
-                    .iter()
-                    .map(text)
-                    .collect::<Vec<_>>()
+                let names = variable_names(&vars)
+                    .expect("env.only always restricts its result")
                     .join(",");
                 self.audit(CapabilityEvent {
                     kind: EventKind::Attenuated,
@@ -411,7 +390,7 @@ impl dyn Host + '_ {
             }
             C::TimeClock => {
                 self.narrowed_from_root("time.Clock", "time", None, "time.clock");
-                plain(Value::new_struct(CLOCK, []))
+                plain(Value::hold(HostValue::Clock))
             }
             C::TimeNow => {
                 self.driver().through("time.Clock");
@@ -427,7 +406,7 @@ impl dyn Host + '_ {
             }
             C::RandomSource => {
                 self.narrowed_from_root("random.Source", "random", None, "random.source");
-                plain(Value::new_struct(SOURCE, []))
+                plain(Value::hold(HostValue::Random))
             }
             C::RandomInt => {
                 self.driver().through("random.Source");
@@ -448,7 +427,7 @@ impl dyn Host + '_ {
             | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
             C::IoConsole => {
                 self.narrowed_from_root("io.Console", "io", None, "io.console");
-                plain(Value::new_struct(CONSOLE, []))
+                plain(Value::hold(HostValue::Console))
             }
             C::IoPrint => {
                 self.driver().through("io.Console");
@@ -516,12 +495,14 @@ impl dyn Host + '_ {
             | C::SocketRelease => self.net_builtin(op, args, module, span),
             C::Delegate => {
                 self.language_checked(EventKind::Delegated, &args[0], "delegate");
-                plain(Value::new_struct(DELEGATED, [args.swap_remove(0)]))
+                plain(Value::hold(HostValue::Delegated(args.swap_remove(0))))
             }
             C::Receive => {
-                let received = field(&args[0], 0).clone();
-                self.language_checked(EventKind::Received, &received, "receive");
-                plain(received)
+                let HostValue::Delegated(received) = args[0].held() else {
+                    unreachable!("a checked Delegated")
+                };
+                self.language_checked(EventKind::Received, received, "receive");
+                plain(received.clone())
             }
             C::Revocable => {
                 let name = capability_name(&args[0]);
@@ -537,17 +518,13 @@ impl dyn Host + '_ {
                     boundary: None,
                 });
                 let id = self.capability_state().issue(effect);
-                let Value::Struct(fields) = &args[0] else {
-                    unreachable!("a checked capability argument")
-                };
-                let kind = StructId(fields.id());
-                let mut chain = ints(&fields[2]);
-                chain.push(Value::Int(id));
-                let mut kept = fields.iter().cloned().collect::<Vec<_>>();
-                kept[2] = Value::List(WzList::new(chain));
-                let narrowed = Value::new_struct(kind, kept);
-                let revoker = Value::new_struct(REVOKER, [Value::Int(id)]);
-                plain(Value::new_tuple([narrowed, revoker]))
+                let mut narrowed = args[0].held().clone();
+                match &mut narrowed {
+                    HostValue::Dir { chain, .. } | HostValue::Net { chain, .. } => chain.push(id),
+                    _ => unreachable!("a revocable capability"),
+                }
+                let revoker = Value::hold(HostValue::Revoker(id));
+                plain(Value::new_tuple([Value::hold(narrowed), revoker]))
             }
             C::TestRoot => match self.root() {
                 Some(root) => plain(root),
@@ -558,7 +535,9 @@ impl dyn Host + '_ {
                 )),
             },
             C::Revoke => {
-                let id = int(field(&args[0], 0));
+                let HostValue::Revoker(id) = *args[0].held() else {
+                    unreachable!("a checked Revoker")
+                };
                 args.swap_remove(0);
                 if let Some(effect) = self.capability_state().revoke(id) {
                     self.audit(CapabilityEvent {
@@ -611,9 +590,13 @@ impl dyn Host + '_ {
     }
 
     fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
-        let rights = int(field(held, 1));
-        let chain = ints(field(held, 2));
-        let (required, granted) = if self.capability_state().revoked(&chain) {
+        let (rights, chain) = match held.held() {
+            HostValue::Dir { rights, chain, .. } | HostValue::File { rights, chain, .. } => {
+                (*rights, chain)
+            }
+            _ => unreachable!("a filesystem capability"),
+        };
+        let (required, granted) = if self.capability_state().revoked(chain) {
             (rights_text(needs), "nothing: it was revoked".to_string())
         } else if rights & needs == needs {
             return Ok(());
@@ -671,30 +654,27 @@ impl dyn Host + '_ {
         };
         let path = args.text(1).to_string();
         let wanted = if write { WRITE } else { READ };
-        let Some(id) = args[0].struct_id() else {
-            unreachable!("a checked capability argument")
-        };
-        let (parent, bounds, rights, chain) = if id == DIR {
+        let (parent, bounds, rights, chain) = if let HostValue::Dir {
+            lease,
+            rights,
+            chain,
+        } = args[0].held()
+        {
             let held = &args[0];
             if let Err(denial) = self.admit(operation, held, wanted) {
                 return denial;
             }
             let held_rights = Held {
                 needs: wanted,
-                rights: int(field(held, 1)),
+                rights: *rights,
                 capability: "fs.Dir",
                 scope: BENEATH_ITS_DIRECTORY,
             };
             if let Err(denial) = self.beneath(operation, &path, held_rights) {
                 return denial;
             }
-            let rights = wanted | (int(field(held, 1)) & READ);
-            (
-                Some(lease(field(held, 0))),
-                Vec::new(),
-                rights,
-                field(held, 2).clone(),
-            )
+            let rights = wanted | (*rights & READ);
+            (Some(lease.handle()), Vec::new(), rights, chain.clone())
         } else {
             let granted: Vec<&str> = root_grants(&args[0]).collect();
             let effect = if write { "fs.write" } else { "fs.read" };
@@ -740,7 +720,7 @@ impl dyn Host + '_ {
                     bounds = reads;
                 }
             }
-            (None, bounds, rights, Value::List(WzList::new(Vec::new())))
+            (None, bounds, rights, Vec::new())
         };
         let from = if parent.is_some() { "fs.Dir" } else { "Caps" };
         let scope = if bounds.is_empty() {
@@ -766,14 +746,11 @@ impl dyn Host + '_ {
                     boundary: None,
                 });
                 let released = Rc::clone(&self.capability_state().released);
-                self.ok_value(Value::new_struct(
-                    DIR,
-                    [
-                        Value::Lease(Rc::new(Lease::new(handle, released))),
-                        Value::Int(rights),
-                        chain,
-                    ],
-                ))
+                self.ok_value(Value::hold(HostValue::Dir {
+                    lease: Rc::new(Lease::new(handle, released)),
+                    rights,
+                    chain,
+                }))
             }
             Ok(_) => unreachable!("opening a directory answers a handle"),
             Err(failure) => self.failed(
@@ -821,9 +798,17 @@ impl dyn Host + '_ {
         if let Err(denial) = self.admit(operation, held, needs) {
             return denial;
         }
+        let HostValue::Dir {
+            lease,
+            rights,
+            chain,
+        } = held.held()
+        else {
+            unreachable!("a checked fs.Dir")
+        };
         let held_rights = Held {
             needs,
-            rights: int(field(held, 1)),
+            rights: *rights,
             capability: "fs.Dir",
             scope: BENEATH_ITS_DIRECTORY,
         };
@@ -837,7 +822,7 @@ impl dyn Host + '_ {
                 return denial;
             }
         }
-        let dir = lease(field(held, 0));
+        let dir = lease.handle();
         let request = match op {
             C::ReadText | C::ReadBytes => FsRequest::ReadFile {
                 dir,
@@ -946,14 +931,11 @@ impl dyn Host + '_ {
                 } else {
                     WRITE
                 };
-                self.ok_value(Value::new_struct(
-                    FILE,
-                    [
-                        Value::Int(handle as i64),
-                        Value::Int(rights),
-                        field(held, 2).clone(),
-                    ],
-                ))
+                self.ok_value(Value::hold(HostValue::File {
+                    handle,
+                    rights,
+                    chain: chain.clone(),
+                }))
             }
             (_, FsReply::Done) => self.ok_value(Value::unit()),
             _ => unreachable!("a request answers its own reply"),
@@ -973,7 +955,14 @@ impl dyn Host + '_ {
         if let Err(denial) = self.admit(operation, held, needs) {
             return denial;
         }
-        let file = int(field(held, 0)) as u64;
+        let HostValue::File {
+            handle: file,
+            rights,
+            ..
+        } = *held.held()
+        else {
+            unreachable!("a checked fs.File")
+        };
         let request = match op {
             C::FileRead => FsRequest::Read {
                 file,
@@ -998,7 +987,7 @@ impl dyn Host + '_ {
                 "",
                 Held {
                     needs,
-                    rights: int(field(held, 1)),
+                    rights,
                     capability: "fs.File",
                     scope: BENEATH_ITS_DIRECTORY,
                 },
@@ -1009,36 +998,33 @@ impl dyn Host + '_ {
 
     fn env_vars(args: &BuiltinArgs) -> Value {
         let granted = root_grants(&args[0]).any(|effect| effect == "env");
-        let names: Vec<Value> = root_bounds(&args[0], "env")
-            .flat_map(|list| list.split(',').map(Value::str))
+        let names: Vec<String> = root_bounds(&args[0], "env")
+            .flat_map(|list| list.split(',').map(str::to_owned))
             .collect();
         let restricted = !granted || !names.is_empty();
-        Value::new_struct(
-            VARS,
-            [Value::List(WzList::new(names)), Value::Bool(restricted)],
-        )
+        Value::hold(HostValue::Vars(restricted.then_some(names)))
     }
 
     fn env_only(args: &BuiltinArgs) -> Value {
-        let vars = &args[0];
-        let wanted = items(&args[1]);
-        let kept = wanted
+        let kept = items(&args[1])
             .iter()
-            .filter(|name| visible(vars, text(name)))
-            .cloned()
+            .map(text)
+            .filter(|name| visible(&args[0], name))
+            .map(str::to_owned)
             .collect();
-        Value::new_struct(VARS, [Value::List(WzList::new(kept)), Value::Bool(true)])
+        Value::hold(HostValue::Vars(Some(kept)))
     }
 }
 
-fn visible(vars: &Value, name: &str) -> bool {
-    let Value::Bool(restricted) = field(vars, 1) else {
+fn variable_names(vars: &Value) -> Option<&[String]> {
+    let HostValue::Vars(names) = vars.held() else {
         unreachable!("a checked env.Vars")
     };
-    !restricted
-        || items(field(vars, 0))
-            .iter()
-            .any(|allowed| text(allowed) == name)
+    names.as_deref()
+}
+
+fn visible(vars: &Value, name: &str) -> bool {
+    variable_names(vars).is_none_or(|names| names.iter().any(|allowed| allowed == name))
 }
 
 fn metadata(found: Metadata) -> Value {

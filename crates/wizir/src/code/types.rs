@@ -21,6 +21,7 @@ pub enum Rep {
     Str,
     Bytes,
     Secret,
+    Host(StructId),
     List,
     Map,
     Set,
@@ -40,12 +41,13 @@ pub enum Rep {
 }
 
 impl Rep {
-    /// A value of the struct `id`: the prelude's `Fault` and `Secret` are values of their own kind.
     pub fn of_struct(id: StructId) -> Self {
         if id == FAULT {
             Self::Fault
         } else if id == SECRET {
             Self::Secret
+        } else if crate::types::catalogue::opaque(id) {
+            Self::Host(id)
         } else {
             Self::Struct(id)
         }

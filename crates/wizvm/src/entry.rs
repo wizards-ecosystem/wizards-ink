@@ -202,10 +202,7 @@ impl<'program> Vm<'program> {
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Trap<()> {
-        self.root = Some(wizexec::interp::report::root_value(
-            self.program.world.caps,
-            launch,
-        ));
+        self.root = Some(wizexec::interp::report::root_value(launch));
         let body = self.program.tests[index];
         let info = self.program.body(body);
         let (module, span, name) = (

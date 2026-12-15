@@ -263,7 +263,7 @@ fn run_main<E: Extension>(
             return Ok(Err(root.resource_limit(body, cause)));
         }
     };
-    let args = entry_args(program.world.caps, main, &record.launch);
+    let args = entry_args(main, &record.launch);
     let mut state = start(native, body, args)?;
     let body = program.body(body);
     state.box_parameters(&body.cells, body.param_count());

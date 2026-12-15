@@ -209,7 +209,7 @@ impl<'value> Rendering<'_, 'value> {
             Value::Task(_) => self.text.push_str("task"),
             Value::Chan(_) => self.text.push_str("channel"),
             Value::Fault(_) => self.text.push_str("fault"),
-            Value::Lease(_) => self.text.push_str("directory"),
+            Value::Host(handle) => self.text.push_str(&world.struct_info(handle.id()).name),
             Value::Secret(_) => self.text.push_str("<redacted>"),
         }
     }

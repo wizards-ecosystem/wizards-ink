@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use wizir::ids::{FnId, MainAbi, MainEntry, ModuleId, StructId};
+use wizir::ids::{FnId, MainAbi, MainEntry, ModuleId};
 use wizir::run_world::{Locations, RunWorld};
 use wizir::span::Span;
 
@@ -11,7 +11,7 @@ use crate::authority::Launch;
 use crate::execution::{FailureCause, FailureSite};
 use crate::runtime::RuntimeDriver;
 
-use super::value::{self, Value, WzList};
+use super::value::{self, HostValue, Value};
 use super::{Panic, RunOutcome, StackEntry, builtins};
 
 /// How many frames to print at each end of a long stack trace.
@@ -32,30 +32,16 @@ impl Locate for Locations {
 }
 
 /// What the checked entry ABI takes, the only place a `Caps` is made.
-pub fn entry_args(caps: StructId, entry: MainEntry, launch: &Launch) -> Vec<Value> {
+pub fn entry_args(entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
-        MainAbi::RootCaps => vec![root_value(caps, launch)],
+        MainAbi::RootCaps => vec![root_value(launch)],
     }
 }
 
 /// The one `Caps` a launch makes: from the root it was granted, and nowhere else.
-pub fn root_value(caps: StructId, launch: &Launch) -> Value {
-    let root = launch.root();
-    let granted = root.effects().iter().cloned().map(Value::str);
-    let bounds = root.bounds().iter().map(|bound| {
-        Value::new_tuple([
-            Value::str(bound.effect.clone()),
-            Value::str(bound.target.clone()),
-        ])
-    });
-    Value::new_struct(
-        caps,
-        [
-            Value::List(WzList::from_values(granted)),
-            Value::List(WzList::from_values(bounds)),
-        ],
-    )
+pub fn root_value(launch: &Launch) -> Value {
+    Value::hold(HostValue::Root(launch.root().clone()))
 }
 
 pub fn main_outcome(

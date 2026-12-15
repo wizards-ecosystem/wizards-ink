@@ -459,7 +459,7 @@ impl<'source> KeyBuild<'source> {
             | Value::VariantCtor(..)
             | Value::Closure(_)
             | Value::Task(_)
-            | Value::Lease(_)
+            | Value::Host(_)
             | Value::Chan(_)
             | Value::Secret(_)
             | Value::Fault(_) => return None,

@@ -2,13 +2,13 @@ use crate::authority::Enforcer;
 use std::io;
 
 use crate::interp::Panic;
-use crate::interp::value::{Value, WzBytes, WzList};
+use crate::interp::value::{HostValue, Value, WzBytes};
 use crate::runtime::host::{
     ExitStatus, HostOp, Identity, Liveness, ProcReply, ProcRequest, Reply, SpawnSpec, Stdio,
 };
 use wizir::builtin::{Builtin, CapOp};
-use wizir::ids::{ModuleId, StructId};
-use wizir::prelude::{CHILD, IDENTITY, LIVENESS, PIPE, PROCESS_ERROR, RUNNER, STATUS};
+use wizir::ids::ModuleId;
+use wizir::prelude::{IDENTITY, LIVENESS, PROCESS_ERROR, STATUS};
 use wizir::span::Span;
 
 use super::capabilities::{Denial, field, int, items, root_bounds, root_grants, text};
@@ -107,10 +107,6 @@ fn status(exit: ExitStatus) -> Value {
     Value::new_enum(STATUS, variant, [Value::Int(code)])
 }
 
-fn pipe(handle: i64) -> Value {
-    Value::new_struct(PIPE, [Value::Int(handle)])
-}
-
 impl dyn Host + '_ {
     fn process_error(&self, error: &io::Error, what: &str) -> Value {
         let (variant, detail) = match error.kind() {
@@ -126,11 +122,9 @@ impl dyn Host + '_ {
         ))
     }
 
-    fn close_handle(&mut self, handle: i64) {
+    fn close_handle(&mut self, handle: u64) {
         if handle != 0 {
-            let _ = self.driver().process(ProcRequest::Close {
-                handle: handle as u64,
-            });
+            let _ = self.driver().process(ProcRequest::Close { handle });
         }
     }
 
@@ -151,26 +145,32 @@ impl dyn Host + '_ {
             C::ProcSpawn => plain(self.spawn(args)),
             C::ProcTakeStdin | C::ProcTakeStdout | C::ProcTakeStderr => {
                 let at = match op {
-                    C::ProcTakeStdin => 1,
-                    C::ProcTakeStdout => 2,
-                    _ => 3,
+                    C::ProcTakeStdin => 0,
+                    C::ProcTakeStdout => 1,
+                    _ => 2,
                 };
-                let Value::Struct(fields) = &args[0] else {
+                let HostValue::Child { handle, pipes } = args[0].held() else {
                     unreachable!("a checked process.Child")
                 };
-                let id = StructId(fields.id());
-                let handle = int(&fields[at]);
-                if handle == 0 {
+                let mut pipes = *pipes;
+                let Some(pipe) = pipes[at].take() else {
                     return Ok((self.none_value(), Some(args.swap_remove(0))));
-                }
-                let mut kept = fields.iter().cloned().collect::<Vec<_>>();
-                kept[at] = Value::Int(0);
-                let child = Value::new_struct(id, kept);
+                };
+                let child = Value::hold(HostValue::Child {
+                    handle: *handle,
+                    pipes,
+                });
                 args.swap_remove(0);
-                Ok((self.some_value(pipe(handle)), Some(child)))
+                Ok((
+                    self.some_value(Value::hold(HostValue::Pipe(pipe))),
+                    Some(child),
+                ))
             }
             C::ProcIdentity => {
-                let child = int(field(&args[0], 0)) as u64;
+                let HostValue::Child { handle: child, .. } = args[0].held() else {
+                    unreachable!("a checked process.Child")
+                };
+                let child = *child;
                 match self.driver().process(ProcRequest::Identity { child }) {
                     Ok(ProcReply::Identity(id)) => {
                         self.capability_state()
@@ -194,20 +194,24 @@ impl dyn Host + '_ {
             }
             C::ProcLiveness | C::ProcTerminate => self.named_process(op, args, module, span),
             C::PipeRelease => {
-                let handle = int(field(&args[0], 0));
+                let HostValue::Pipe(handle) = args[0].held() else {
+                    unreachable!("a checked process.Pipe")
+                };
+                let handle = *handle;
                 args.swap_remove(0);
                 self.close_handle(handle);
                 plain(Value::unit())
             }
             C::ChildRelease => {
-                let Value::Struct(fields) = &args[0] else {
+                let HostValue::Child { handle, pipes } = args[0].held() else {
                     unreachable!("a checked process.Child")
                 };
-                let handles: Vec<i64> = fields.iter().map(int).collect();
+                let (handle, pipes) = (*handle, *pipes);
                 args.swap_remove(0);
-                self.capability_state().forget_child(handles[0] as u64);
-                for handle in handles {
-                    self.close_handle(handle);
+                self.capability_state().forget_child(handle);
+                self.close_handle(handle);
+                for pipe in pipes.into_iter().flatten() {
+                    self.close_handle(pipe);
                 }
                 plain(Value::unit())
             }
@@ -223,7 +227,10 @@ impl dyn Host + '_ {
         module: ModuleId,
         span: Span,
     ) -> RawOutcome {
-        let runner = int(field(&args[0], 2));
+        let HostValue::Runner { id: runner, .. } = args[0].held() else {
+            unreachable!("a checked process.Runner")
+        };
+        let runner = *runner;
         let id = Identity {
             pid: int(field(&args[1], 0)),
             start: int(field(&args[1], 1)),
@@ -281,30 +288,28 @@ impl dyn Host + '_ {
 
     fn runner(&mut self, args: &BuiltinArgs) -> Value {
         let granted = root_grants(&args[0]).any(|effect| effect == "process");
-        let exes: Vec<Value> = root_bounds(&args[0], "process").map(Value::str).collect();
-        let restricted = !granted || !exes.is_empty();
+        let exes: Vec<String> = root_bounds(&args[0], "process")
+            .map(str::to_string)
+            .collect();
         let identity = self.capability_state().mint_runner();
-        Value::new_struct(
-            RUNNER,
-            [
-                Value::List(WzList::new(exes)),
-                Value::Bool(restricted),
-                Value::Int(identity),
-            ],
-        )
+        Value::hold(HostValue::Runner {
+            exes: (!granted || !exes.is_empty()).then_some(exes),
+            id: identity,
+        })
     }
 
     fn spawn(&mut self, args: &BuiltinArgs) -> Value {
         let runner = &args[0];
         let command = &args[1];
         let exe = text(field(command, 0)).to_string();
-        let Value::Bool(restricted) = field(runner, 1) else {
+        let HostValue::Runner { exes, id } = runner.held() else {
             unreachable!("a checked process.Runner")
         };
-        let exes: Vec<&str> = items(field(runner, 0)).iter().map(text).collect();
-        if *restricted && !exes.contains(&exe.as_str()) {
+        if exes.as_ref().is_some_and(|exes| !exes.contains(&exe)) {
             let held = exes
-                .iter()
+                .as_ref()
+                .into_iter()
+                .flatten()
                 .map(|exe| format!("process:{exe}"))
                 .collect::<Vec<_>>();
             return self.denial_value(
@@ -348,19 +353,11 @@ impl dyn Host + '_ {
         };
         match self.driver().process(ProcRequest::Spawn(spec)) {
             Ok(ProcReply::Spawned(spawned)) => {
-                self.capability_state()
-                    .spawned(spawned.child, int(field(runner, 2)));
-                let handle =
-                    |found: Option<u64>| Value::Int(found.map_or(0, |handle| handle as i64));
-                self.ok_value(Value::new_struct(
-                    CHILD,
-                    [
-                        Value::Int(spawned.child as i64),
-                        handle(spawned.stdin),
-                        handle(spawned.stdout),
-                        handle(spawned.stderr),
-                    ],
-                ))
+                self.capability_state().spawned(spawned.child, *id);
+                self.ok_value(Value::hold(HostValue::Child {
+                    handle: spawned.child,
+                    pipes: [spawned.stdin, spawned.stdout, spawned.stderr],
+                }))
             }
             Ok(_) => unreachable!("a spawn request answers a spawn"),
             Err(error) => self.process_error(&error, &exe),
@@ -441,7 +438,10 @@ impl dyn Host + '_ {
                     return Err(self.panic_at(module, span, "process.read needs max >= 1"));
                 }
                 Prepared::Submit(HostOp::Read {
-                    pipe: int(field(&args[0], 0)) as u64,
+                    pipe: match args[0].held() {
+                        HostValue::Pipe(handle) => *handle,
+                        _ => unreachable!("a checked process.Pipe"),
+                    },
                     max: max as u64,
                 })
             }
@@ -453,12 +453,18 @@ impl dyn Host + '_ {
                     return Ok(Prepared::Done(Ok(Reply::Count(0))));
                 }
                 Prepared::Submit(HostOp::Write {
-                    pipe: int(field(&args[0], 0)) as u64,
+                    pipe: match args[0].held() {
+                        HostValue::Pipe(handle) => *handle,
+                        _ => unreachable!("a checked process.Pipe"),
+                    },
                     bytes: bytes.as_slice().to_vec(),
                 })
             }
             WaitKind::Wait => Prepared::Submit(HostOp::Wait {
-                child: int(field(&args[0], 0)) as u64,
+                child: match args[0].held() {
+                    HostValue::Child { handle, .. } => *handle,
+                    _ => unreachable!("a checked process.Child"),
+                },
             }),
             WaitKind::Net(op) => self.begin_net(op, args, module, span)?,
         })

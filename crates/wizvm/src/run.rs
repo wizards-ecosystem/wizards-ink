@@ -58,7 +58,7 @@ fn launch_main(
         #[cfg(not(target_family = "wasm"))]
         vm.link(launch)
             .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
-        let args = entry_args(program.world.caps, main, launch);
+        let args = entry_args(main, launch);
         let result = vm.call_named_fn_with(main.function, args);
         Ok((result, vm.matrix_refusal().is_some()))
     });

@@ -112,7 +112,7 @@ pub fn run_main_with_profile(
         );
     };
     let result = Interp::with_profile(checked, units, driver, profile).map(|mut interp| {
-        let args = entry_args(checked.world.caps, main, launch);
+        let args = entry_args(main, launch);
         interp.call_named_fn_with(main.function, args)
     });
     let result = match result {

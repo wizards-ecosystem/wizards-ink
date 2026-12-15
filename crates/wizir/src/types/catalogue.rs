@@ -365,7 +365,7 @@ struct Nominals {
     opaque_structs: Vec<bool>,
 }
 
-pub(super) fn opaque(id: StructId) -> bool {
+pub(crate) fn opaque(id: StructId) -> bool {
     nominals().opaque_structs.get(id.0 as usize) == Some(&true)
 }
 

@@ -1,6 +1,7 @@
 mod bytes;
 mod cleanup;
 mod collections;
+mod host;
 #[cfg(not(target_family = "wasm"))]
 mod int_map;
 mod list;
@@ -20,6 +21,8 @@ pub use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, live_iteration_position,
     range_slice_bounds, slice_sequence, slice_string, take_iter_element,
 };
+pub use host::Handle;
+pub(super) use host::{HostValue, Lease};
 #[cfg(not(target_family = "wasm"))]
 pub use list::Scalar;
 pub use list::WzList;
@@ -275,34 +278,6 @@ struct InlineString {
     len: u8,
 }
 
-/// A driver directory handle, handed back to the driver when its last reference drops.
-pub struct Lease {
-    handle: u64,
-    released: std::rc::Rc<RefCell<Vec<u64>>>,
-}
-
-impl Lease {
-    pub fn new(handle: u64, released: std::rc::Rc<RefCell<Vec<u64>>>) -> Self {
-        Self { handle, released }
-    }
-
-    pub fn handle(&self) -> u64 {
-        self.handle
-    }
-}
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        self.released.borrow_mut().push(self.handle);
-    }
-}
-
-impl fmt::Debug for Lease {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "#{}", self.handle)
-    }
-}
-
 /// The kind byte at offset 0 and the payload at offset 8 are read by compiled code ([ADR-0216]).
 #[derive(Clone, Debug)]
 #[repr(C, u8)]
@@ -338,7 +313,7 @@ pub enum Value {
     Chan(Heap<RefCell<ChanState>>) = 22,
     /// What `supervise` returns for a failed body.
     Fault(Heap<Fault>) = 23,
-    Lease(std::rc::Rc<Lease>) = 24,
+    Host(Heap<Handle>) = 24,
     /// Bytes that show as `<redacted>` and are zeroed with their last reference.
     Secret(Heap<ZeroedBytes>) = 25,
 }
@@ -404,6 +379,7 @@ impl Value {
     pub fn struct_id(&self) -> Option<StructId> {
         match self {
             Self::Struct(fields) => Some(StructId(fields.id())),
+            Self::Host(handle) => Some(handle.id()),
             _ => None,
         }
     }
@@ -463,6 +439,7 @@ impl Value {
             Self::Task(task) => task.strong_count(),
             Self::Chan(channel) => channel.strong_count(),
             Self::Fault(fault) => fault.strong_count(),
+            Self::Host(handle) => handle.strong_count(),
             Self::Secret(secret) => secret.strong_count(),
             Self::Int(_)
             | Self::Float(_)
@@ -472,7 +449,6 @@ impl Value {
             | Self::Unit
             | Self::Fn(_)
             | Self::Builtin(_)
-            | Self::Lease(_)
             | Self::StructCtor(_)
             | Self::VariantCtor(_, _) => return Crossing::Copy,
         };
@@ -1344,7 +1320,8 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 }
                 drained += 1;
                 match value {
-                    Value::Str(_) | Value::Bytes(_) | Value::Lease(_) => {}
+                    Value::Str(_) | Value::Bytes(_) => {}
+                    Value::Host(handle) => handle.drain_into(work),
                     Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
                         fields.drain_into(work);
                     }
@@ -1502,7 +1479,7 @@ impl Value {
                 | Self::VariantCtor(..)
                 | Self::Task(_)
                 | Self::Fault(_)
-                | Self::Lease(_)
+                | Self::Host(_)
                 | Self::Secret(_) => {}
             }
         }

@@ -1,7 +1,6 @@
-use crate::interp::value::{Value, WzBytes, ZeroedBytes, compare_secrets};
+use crate::interp::value::{HostValue, Value, WzBytes, ZeroedBytes, compare_secrets};
 use wizir::builtin::CapOp;
 use wizir::ids::ModuleId;
-use wizir::prelude::SECRETS_SOURCE;
 use wizir::span::Span;
 
 use super::{BuiltinArgs, Host, RawOutcome};
@@ -43,7 +42,7 @@ impl dyn Host + '_ {
         match op {
             C::SecretsSource => {
                 self.narrowed_from_root("secrets.Source", "secrets", None, "secrets.source");
-                plain(Value::new_struct(SECRETS_SOURCE, []))
+                plain(Value::hold(HostValue::Secrets))
             }
             C::SecretToken { source } => {
                 let drawn = self.draw(args.int(usize::from(source)), "token", module, span)?;

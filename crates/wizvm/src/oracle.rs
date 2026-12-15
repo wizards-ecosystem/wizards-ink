@@ -3,8 +3,8 @@
 //! is a verifier or lowering defect, as engines fuzz validators against interpreters.
 
 use wizexec::interp::value::Value;
-use wizir::code::{Shape, TypeId, Types};
-use wizir::prelude::{DIR, FAULT, SECRET};
+use wizir::code::{Rep, Shape, TypeId, Types};
+use wizir::prelude::{FAULT, SECRET};
 use wizir::run_world::RunWorld;
 
 /// How deep into a value, and how many elements of a sequence, the check looks.
@@ -86,22 +86,28 @@ impl Check<'_> {
             (Shape::Dict(..), Value::Tuple(block)) => matches!(block.first(), Some(Value::Int(_))),
             (Shape::Struct(id, _), Value::Fault(_)) => *id == FAULT,
             (Shape::Struct(id, _), Value::Secret(_)) => *id == SECRET,
+            (Shape::Struct(id, args), Value::Host(handle)) => {
+                handle.id() == *id
+                    && match handle.delegated() {
+                        Some(held) => {
+                            matches!(args.as_slice(), [ty] if self.value(held, *ty, scope, depth))
+                        }
+                        None => args.is_empty(),
+                    }
+            }
             (Shape::Struct(id, args), Value::Struct(block)) => {
                 let Some(info) = self.world.structs.get(id.0 as usize) else {
                     return false;
                 };
                 let inner = Scope { args, outer: scope };
-                block.id() == id.0
+                Rep::of_struct(*id).is_block()
+                    && block.id() == id.0
                     && block.len() == info.field_types.len()
-                    && info.field_types.iter().zip(block.iter()).enumerate().all(
-                        |(index, (&field, held))| {
-                            if *id == DIR && index == 0 {
-                                matches!(held, Value::Lease(_))
-                            } else {
-                                self.value(held, field, Some(&inner), depth)
-                            }
-                        },
-                    )
+                    && info
+                        .field_types
+                        .iter()
+                        .zip(block.iter())
+                        .all(|(&field, held)| self.value(held, field, Some(&inner), depth))
             }
             (Shape::Enum(id, args), Value::Enum(block)) => {
                 let Some(payload) = self
