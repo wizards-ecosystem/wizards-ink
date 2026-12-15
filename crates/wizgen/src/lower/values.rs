@@ -9,6 +9,22 @@ use super::layouts::Form;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
+    pub(super) fn static_value(
+        &mut self,
+        layout: LayoutId,
+        literal: super::Static,
+    ) -> Result<Value, String> {
+        let data = self.compiler.data(layout, literal)?;
+        let data = self.compiler.module.declare_data_in_func(data, self.b.func);
+        let pointer = self.b.ins().symbol_value(types::I64, data);
+        self.retain(pointer);
+        Ok(pointer)
+    }
+
+    pub(super) fn empty_buffer(&mut self, layout: LayoutId) -> Result<Value, String> {
+        self.static_value(layout, super::Static::Buffer)
+    }
+
     pub(super) fn read_layout(&mut self, reg: Reg) -> Result<LayoutId, String> {
         let ty = self
             .typing
@@ -202,6 +218,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         };
         if fields.len() != count as usize {
             return Err("wrong field count".to_owned());
+        }
+        if fields.is_empty() && matches!(row.form, Form::Enum { .. }) {
+            let pointer = self.static_value(layout, super::Static::Variant(tag))?;
+            return self.write(dst, &[pointer]);
         }
         let id = self.b.ins().iconst(types::I32, i64::from(layout.0));
         let bytes = self.b.ins().iconst(types::I64, i64::from(size));

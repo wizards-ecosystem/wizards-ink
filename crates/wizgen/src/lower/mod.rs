@@ -6,11 +6,14 @@ mod constant;
 mod format;
 pub mod layouts;
 pub mod metadata;
+mod mutate;
 mod numeric;
 mod places;
+mod sequences;
 mod signatures;
 mod standalone;
 mod static_data;
+mod text;
 pub use standalone::object;
 mod typing;
 mod unwind;
@@ -130,6 +133,13 @@ struct Code {
     frame: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Static {
+    String(u32),
+    Buffer,
+    Variant(u32),
+}
+
 struct Compiler<'module, M> {
     program: &'module Program,
     module: &'module mut M,
@@ -137,7 +147,7 @@ struct Compiler<'module, M> {
     layouts: Layouts,
     functions: BTreeMap<BodyId, FuncId>,
     pending: Vec<BodyId>,
-    strings: BTreeMap<u32, DataId>,
+    statics: BTreeMap<(u32, Static), DataId>,
 }
 
 fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
@@ -162,7 +172,7 @@ fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
         layouts: Layouts::new(types),
         functions: BTreeMap::new(),
         pending: Vec::new(),
-        strings: BTreeMap::new(),
+        statics: BTreeMap::new(),
     };
     let entry = compiler.declare(id)?;
     let mut builder = FunctionBuilderContext::new();
@@ -218,17 +228,28 @@ impl<M: Module> Compiler<'_, M> {
         self.layouts.define(&self.program.world, ty)
     }
 
-    fn literal(&mut self, index: u32, layout: LayoutId) -> Result<DataId, String> {
-        if let Some(&data) = self.strings.get(&index) {
+    fn data(&mut self, layout: LayoutId, value: Static) -> Result<DataId, String> {
+        let key = (layout.0, value);
+        if let Some(&data) = self.statics.get(&key) {
             return Ok(data);
         }
-        let string = &self.program.strings[index as usize];
-        let mut bytes = Vec::with_capacity(size_of::<abi::Text>() + string.len());
+        let tag = match value {
+            Static::Variant(tag) => tag,
+            _ => 0,
+        };
+        let mut bytes = Vec::new();
         bytes.extend_from_slice(&abi::STATIC_COUNT.to_le_bytes());
         bytes.extend_from_slice(&layout.0.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&(string.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(string.as_bytes());
+        bytes.extend_from_slice(&tag.to_le_bytes());
+        match value {
+            Static::String(index) => {
+                let string = &self.program.strings[index as usize];
+                bytes.extend_from_slice(&(string.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(string.as_bytes());
+            }
+            Static::Buffer => bytes.resize(size_of::<abi::Buffer>(), 0),
+            Static::Variant(_) => {}
+        }
         let mut description = DataDescription::new();
         description.define(bytes.into_boxed_slice());
         description.set_align(8);
@@ -239,7 +260,7 @@ impl<M: Module> Compiler<'_, M> {
         self.module
             .define_data(data, &description)
             .map_err(|e| e.to_string())?;
-        self.strings.insert(index, data);
+        self.statics.insert(key, data);
         Ok(data)
     }
 }

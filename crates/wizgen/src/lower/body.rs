@@ -228,10 +228,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             ),
             Op::Str(dst, index) => {
                 let id = self.result_layout()?;
-                let data = self.compiler.literal(index, id)?;
-                let data = self.compiler.module.declare_data_in_func(data, self.b.func);
-                let value = self.b.ins().symbol_value(types::I64, data);
-                self.retain(value);
+                let value = self.static_value(id, super::Static::String(index))?;
                 self.write(dst, &[value])
             }
             Op::Assign(dst, operand) | Op::Load(dst, operand) | Op::ReadPath(dst, operand) => {
@@ -246,11 +243,18 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::WritePath(place, source) => self.replace(place, source),
             Op::CheckPlace(root, path) => self.check_place(root, path),
             Op::Decompose(dst, source, _) => self.decompose(dst, source),
+            Op::List(dst, start, count) => self.list(dst, start, count),
+            Op::IterLen(dst, source) => self.iter_len(dst, source),
+            Op::IterElem(dst, source, index) => self.iter_elem(dst, source, index),
             Op::Some(dst, source) => self.some(dst, source),
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::Release(reg) => {
                 self.release(reg);
                 Ok(())
+            }
+            Op::Call(dst, Callee::Builtin(id), start, count, writes) => {
+                let kind = self.compiler.program.world.builtins[id.0 as usize].row.kind;
+                self.builtin(dst, kind, start, count, writes)
             }
             Op::Call(dst, Callee::Fn(function), start, count, writes) => self.call(
                 dst,

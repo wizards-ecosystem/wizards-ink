@@ -5,6 +5,9 @@ use super::abi::{Buffer, Close, Header, LayoutId, Text};
 use super::alloc::{Pool, Refused, Stats};
 use super::layouts::{Kind, Table};
 
+#[path = "sequence.rs"]
+mod sequence;
+
 #[derive(Debug)]
 pub struct Objects<'data> {
     table: Table<'data>,

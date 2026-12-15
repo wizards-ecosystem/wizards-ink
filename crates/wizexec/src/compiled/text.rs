@@ -9,7 +9,7 @@ use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::abi::{Context, LayoutId, Text};
 use super::start::{exhausted, wizzy_alloc};
-use crate::interp::value::{FormatInput, format_input};
+use crate::interp::value::{FormatInput, SliceRequest, format_input};
 
 /// # Safety
 /// Both pointers name live, initialized text objects for the duration of the call.
@@ -22,6 +22,161 @@ pub unsafe extern "C" fn wizzy_text_compare(left: *const Text, right: *const Tex
         Ordering::Equal => 0,
         Ordering::Greater => 1,
     }
+}
+
+/// # Safety
+/// `text` names a live UTF-8 text object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_length(text: *const Text, bytes: u32) -> i64 {
+    // SAFETY: The caller keeps the text live for this call.
+    let text = unsafe { text_str(text) };
+    if bytes != 0 {
+        text.len() as i64
+    } else {
+        text.chars().count() as i64
+    }
+}
+
+/// # Safety
+/// `text` and `pattern` name live UTF-8 text objects.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_match(
+    text: *const Text,
+    pattern: *const Text,
+    mode: u32,
+) -> u8 {
+    // SAFETY: Both inputs remain live throughout this call.
+    let (text, pattern) = unsafe { (text_str(text), text_str(pattern)) };
+    match mode {
+        0 => text.contains(pattern),
+        1 => text.starts_with(pattern),
+        2 => text.ends_with(pattern),
+        _ => unreachable!("a checked string match mode"),
+    }
+    .into()
+}
+
+/// # Safety
+/// `context` is active and `text` names a live UTF-8 text object. `layout` is its text layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_slice(
+    context: *mut Context,
+    layout: LayoutId,
+    text: *const Text,
+    start: i64,
+    end: i64,
+    inclusive: u8,
+    bytes: u8,
+    site: super::abi::SiteId,
+) -> *mut Text {
+    // SAFETY: The caller keeps the text live while its bytes are read.
+    let text = unsafe { text_str(text) };
+    match SliceRequest::new(start, end, inclusive != 0).text(text, bytes != 0) {
+        // SAFETY: The source stays live and allocation copies its selected bytes.
+        Ok(text) => unsafe { copy_text(context, layout, text.as_bytes(), site) },
+        Err(message) => {
+            // SAFETY: The active context records this panic at the builtin call site.
+            unsafe { super::start::panic_at(context, site, message) };
+            ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `context` is active and `text` names a live UTF-8 text object. `layout` is its text layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_repeat(
+    context: *mut Context,
+    layout: LayoutId,
+    text: *const Text,
+    count: i64,
+    site: super::abi::SiteId,
+) -> *mut Text {
+    if count < 0 {
+        // SAFETY: The active context records this panic at the builtin call site.
+        unsafe {
+            super::start::panic_at(context, site, format!("repeat count {count} is negative"))
+        };
+        return ptr::null_mut();
+    }
+    // SAFETY: The caller keeps the text live for the entire copy.
+    let bytes = unsafe { text_bytes(text) };
+    if bytes.is_empty() || count == 0 {
+        // SAFETY: The empty result still receives its own counted object.
+        return unsafe { copy_text(context, layout, &[], site) };
+    }
+    let Some(len) = usize::try_from(count)
+        .ok()
+        .and_then(|count| bytes.len().checked_mul(count))
+        .and_then(|len| len.checked_add(size_of::<Text>()))
+    else {
+        // SAFETY: The active context records this panic at the builtin call site.
+        unsafe { super::start::panic_at(context, site, "repeat result is too large".into()) };
+        return ptr::null_mut();
+    };
+    let Ok(total) = u64::try_from(len) else {
+        // SAFETY: The active context records this panic at the builtin call site.
+        unsafe { super::start::panic_at(context, site, "repeat result is too large".into()) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The requested size includes the header and all repeated bytes.
+    let result = unsafe { wizzy_alloc(context, layout, total).cast::<Text>() };
+    let Some(result) = NonNull::new(result) else {
+        // SAFETY: The allocation refusal needs the builtin's call-site frame.
+        unsafe { super::start::wizzy_trace(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The fresh allocation has enough room for every repeated copy.
+    unsafe {
+        (*result.as_ptr()).len = (len - size_of::<Text>()) as u64;
+        let mut dst = result.as_ptr().add(1).cast::<u8>();
+        for _ in 0..count {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            dst = dst.add(bytes.len());
+        }
+    }
+    result.as_ptr()
+}
+
+/// # Safety
+/// `text` names a live UTF-8 text object.
+unsafe fn text_str<'text>(text: *const Text) -> &'text str {
+    // SAFETY: Text objects contain initialized UTF-8 bytes.
+    unsafe { std::str::from_utf8_unchecked(text_bytes(text)) }
+}
+
+/// # Safety
+/// `context` is active, `layout` is the text layout, and `bytes` remains live through copying.
+unsafe fn copy_text(
+    context: *mut Context,
+    layout: LayoutId,
+    bytes: &[u8],
+    site: super::abi::SiteId,
+) -> *mut Text {
+    let Some(total) = size_of::<Text>()
+        .checked_add(bytes.len())
+        .and_then(|size| u64::try_from(size).ok())
+    else {
+        // SAFETY: The active task records the exhausted allocation.
+        unsafe {
+            exhausted(context);
+            super::start::wizzy_trace(context, site);
+        }
+        return ptr::null_mut();
+    };
+    // SAFETY: The requested size includes the header and all copied bytes.
+    let result = unsafe { wizzy_alloc(context, layout, total).cast::<Text>() };
+    let Some(result) = NonNull::new(result) else {
+        // SAFETY: The allocation refusal needs the builtin's call-site frame.
+        unsafe { super::start::wizzy_trace(context, site) };
+        return ptr::null_mut();
+    };
+    // SAFETY: The destination is a fresh block with enough space for the source bytes.
+    unsafe {
+        (*result.as_ptr()).len = bytes.len() as u64;
+        ptr::copy_nonoverlapping(bytes.as_ptr(), result.as_ptr().add(1).cast(), bytes.len());
+    }
+    result.as_ptr()
 }
 
 #[repr(u32)]

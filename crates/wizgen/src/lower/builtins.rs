@@ -3,16 +3,19 @@ use cranelift::jit::JITBuilder;
 use cranelift::module::{FuncId, Linkage, Module};
 use cranelift::prelude::{
     AbiParam,
-    types::{F64, I32, I64},
+    types::{F64, I8, I32, I64},
 };
 use wizexec::compiled::{
     numeric::wizzy_numeric,
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
-        wizzy_free, wizzy_panic, wizzy_remember, wizzy_replay, wizzy_retire, wizzy_separate,
-        wizzy_suppress, wizzy_trace, wizzy_trap,
+        wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay, wizzy_reserve,
+        wizzy_retire, wizzy_separate, wizzy_slice_len, wizzy_suppress, wizzy_trace, wizzy_trap,
     },
-    text::{wizzy_render, wizzy_text_compare},
+    text::{
+        wizzy_render, wizzy_text_compare, wizzy_text_length, wizzy_text_match, wizzy_text_repeat,
+        wizzy_text_slice,
+    },
 };
 
 macro_rules! runtime {
@@ -57,11 +60,18 @@ runtime! {
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
+    index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
+    reserve: wizzy_reserve(I64, I64, I32, I64) -> I32;
     separate: wizzy_separate(I64, I64) -> I64;
     free: wizzy_free(I64, I64);
     retire: wizzy_retire(I64, I64) -> I32;
     cleanup: wizzy_cleanup(I64, I64) -> I32;
     suppress: wizzy_suppress(I64);
+    slice_len: wizzy_slice_len(I64, I64, I64, I8, I64, I32) -> I64;
+    text_length: wizzy_text_length(I64, I32) -> I64;
+    text_match: wizzy_text_match(I64, I64, I32) -> I8;
+    text_slice: wizzy_text_slice(I64, I32, I64, I64, I64, I8, I8, I32) -> I64;
+    text_repeat: wizzy_text_repeat(I64, I32, I64, I64, I32) -> I64;
     compare: wizzy_text_compare(I64, I64) -> I32;
     render: wizzy_render(I64, I32, I64, I32, I32, I32, I32) -> I64;
     panic: wizzy_panic(I64, I64, I32) -> I32;

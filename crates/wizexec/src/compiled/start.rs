@@ -94,12 +94,8 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
 }
 
-pub(super) unsafe fn numeric_failure(
-    context: *mut Context,
-    site: SiteId,
-    message: String,
-) -> Status {
-    // SAFETY: A numeric entry is called on the running task.
+pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: String) -> Status {
+    // SAFETY: A runtime entry is called on the running task.
     unsafe {
         active(context, |task| {
             task.unwind.raise(Cause::Panic(message), Some(site))
@@ -130,6 +126,72 @@ pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::C
             task.unwind
                 .replay((*slot).failure.as_deref().expect("a remembered failure"));
         });
+    }
+}
+
+/// # Safety
+/// The index and length belong to the failed projection at this site of the active task.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_index_error(
+    context: *mut Context,
+    index: i64,
+    len: u64,
+    site: SiteId,
+) -> Status {
+    // SAFETY: The caller supplies the running task and its projection site.
+    unsafe {
+        panic_at(
+            context,
+            site,
+            format!("index {index} is out of bounds (length {len})"),
+        )
+    }
+}
+
+/// # Safety
+/// The range and length belong to the projection at the given site on the active task.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_slice_len(
+    context: *mut Context,
+    from: i64,
+    to: i64,
+    inclusive: u8,
+    len: u64,
+    site: SiteId,
+) -> i64 {
+    let request = crate::interp::value::SliceRequest::new(from, to, inclusive != 0);
+    match request.bounds(len as usize) {
+        Ok((start, end)) => (end - start) as i64,
+        Err(message) => {
+            // SAFETY: The caller supplies the active task and its projection site.
+            unsafe { panic_at(context, site, message) };
+            -1
+        }
+    }
+}
+
+/// # Safety
+/// The caller owns the given window of a live buffer with the specified layout.
+/// Any elements outside the window are copyable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_reserve(
+    context: *mut Context,
+    sequence: *mut abi::Sequence,
+    layout: LayoutId,
+    additional: u64,
+) -> Status {
+    // SAFETY: Compiled code lends the window exclusively until this call returns.
+    unsafe {
+        active(context, |task| {
+            let result = task
+                .memory
+                .borrow_mut()
+                .reserve(&mut *sequence, layout, additional);
+            match result {
+                Ok(()) => abi::RETURNED,
+                Err(error) => task.unwind.raise(Cause::Memory(error), None),
+            }
+        })
     }
 }
 

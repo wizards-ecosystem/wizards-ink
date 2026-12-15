@@ -74,7 +74,7 @@ pub unsafe extern "C" fn wizzy_numeric(
                 Ok(result) => result.bits(),
                 Err(message) => {
                     // SAFETY: The caller holds the active task context, and the site belongs to it.
-                    return unsafe { super::start::numeric_failure(context, site, message) };
+                    return unsafe { super::start::panic_at(context, site, message) };
                 }
             }
         }
@@ -93,7 +93,7 @@ pub unsafe extern "C" fn wizzy_numeric(
                 _ => {
                     // SAFETY: An invalid opcode is an internal compiled call failure.
                     return unsafe {
-                        super::start::numeric_failure(
+                        super::start::panic_at(
                             context,
                             site,
                             "invalid raw numeric opcode".to_owned(),
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn wizzy_numeric(
         _ => {
             // SAFETY: An invalid opcode is an internal compiled call failure.
             return unsafe {
-                super::start::numeric_failure(context, site, "invalid numeric opcode".to_owned())
+                super::start::panic_at(context, site, "invalid numeric opcode".to_owned())
             };
         }
     };

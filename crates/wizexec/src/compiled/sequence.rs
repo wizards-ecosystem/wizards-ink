@@ -1,0 +1,173 @@
+use std::mem::size_of;
+use std::ptr::{self, NonNull};
+
+use super::{Extent, Objects, Release};
+use crate::compiled::abi::{Buffer, Header, LayoutId, Sequence};
+use crate::compiled::alloc::Refused;
+use crate::compiled::layouts::Kind;
+
+impl Objects<'_> {
+    /// # Safety
+    /// `sequence` owns one count of an initialized buffer of `layout`. Its window is within
+    /// the buffer's initialized length. A partial window contains no elements requiring a
+    /// guest closer when its excluded elements retire.
+    pub unsafe fn reserve(
+        &mut self,
+        sequence: &mut Sequence,
+        layout: LayoutId,
+        additional: u64,
+    ) -> Result<(), Refused> {
+        let source = NonNull::new(sequence.buffer).expect("a sequence has an initialized buffer");
+        // SAFETY: The caller owns one count of this initialized buffer.
+        let old = unsafe { source.as_ref() };
+        assert_eq!(old.header.layout, layout);
+        let (kind, stride, offsets) = self.table.payload(layout, 0);
+        assert_eq!(kind, Kind::Buffer);
+        assert!(sequence.start <= old.len);
+        assert!(sequence.len <= old.len - sequence.start);
+        assert!(old.len <= old.capacity);
+        buffer_bytes(old.capacity, stride)?;
+        let required = sequence
+            .len
+            .checked_add(additional)
+            .ok_or(Refused::Exhausted)?;
+        let unique = old.header.count.get() == 1;
+        let full_window = sequence.start == 0 && sequence.len == old.len;
+        if unique && old.capacity >= required {
+            if !full_window {
+                let start_bytes = element_bytes(sequence.start, stride)?;
+                let active_bytes = element_bytes(sequence.len, stride)?;
+                // SAFETY: The unique buffer owns every initialized element. The excluded
+                // elements have no guest closer by the caller's verified slice contract.
+                unsafe {
+                    self.compact(source, sequence, stride, offsets, start_bytes, active_bytes)
+                };
+            }
+            return Ok(());
+        }
+
+        let capacity = capacity(old.capacity, required, stride)?;
+        let bytes = buffer_bytes(capacity, stride)?;
+        let active_bytes = element_bytes(sequence.len, stride)?;
+        let start_bytes = element_bytes(sequence.start, stride)?;
+        let live_count = usize::try_from(sequence.len).map_err(|_| Refused::Exhausted)?;
+
+        let fresh = self.allocate(layout, bytes)?.cast::<Buffer>();
+        // SAFETY: The fresh allocation has room for the buffer prefix and its active window.
+        unsafe {
+            (*fresh.as_ptr()).len = sequence.len;
+            (*fresh.as_ptr()).capacity = capacity;
+            let source_bytes = source.as_ptr().add(1).cast::<u8>().add(start_bytes);
+            let target_bytes = fresh.as_ptr().add(1).cast::<u8>();
+            ptr::copy_nonoverlapping(source_bytes, target_bytes, active_bytes);
+            let copied = Extent {
+                bytes,
+                base: size_of::<Buffer>(),
+                count: live_count,
+                stride,
+                offsets,
+            };
+            copied.children(fresh.cast::<Header>(), |child| {
+                let count = &child.as_ref().count;
+                count.set(count.get() + 1);
+            });
+            if unique {
+                old.header.count.set(0);
+                let retired = self.drain(
+                    Some(source.cast::<Header>()),
+                    &mut Vec::new(),
+                    Release::Consumed,
+                );
+                debug_assert!(retired.is_none());
+            } else {
+                old.header.count.set(old.header.count.get() - 1);
+            }
+            sequence.buffer = fresh.as_ptr();
+            sequence.start = 0;
+        }
+        Ok(())
+    }
+}
+
+impl Objects<'_> {
+    unsafe fn compact(
+        &mut self,
+        source: NonNull<Buffer>,
+        sequence: &mut Sequence,
+        stride: usize,
+        offsets: &[u32],
+        start_bytes: usize,
+        active_bytes: usize,
+    ) {
+        // SAFETY: The caller owns this buffer uniquely and its window is in bounds.
+        unsafe {
+            let old = source.as_ref();
+            let end = sequence.start + sequence.len;
+            let mut pending = Vec::new();
+            for (base, count) in [
+                (size_of::<Buffer>(), sequence.start),
+                (
+                    size_of::<Buffer>() + start_bytes + active_bytes,
+                    old.len - end,
+                ),
+            ] {
+                let excluded = Extent {
+                    bytes: 0,
+                    base,
+                    count: count as usize,
+                    stride,
+                    offsets,
+                };
+                excluded.children(source.cast::<Header>(), |child| {
+                    let count = &child.as_ref().count;
+                    let remaining = count.get() - 1;
+                    count.set(remaining);
+                    if remaining == 0 {
+                        pending.push(child);
+                    }
+                });
+            }
+            let retired = self.drain(None, &mut pending, Release::Consumed);
+            debug_assert!(retired.is_none());
+            let elements = source.as_ptr().add(1).cast::<u8>();
+            ptr::copy(elements.add(start_bytes), elements, active_bytes);
+            (*source.as_ptr()).len = sequence.len;
+            sequence.start = 0;
+        }
+    }
+}
+
+fn capacity(old: u64, required: u64, stride: usize) -> Result<u64, Refused> {
+    let maximum = if stride == 0 {
+        u64::MAX
+    } else {
+        let available = (isize::MAX as usize - size_of::<Buffer>()) / stride;
+        u64::try_from(available).unwrap_or(u64::MAX)
+    };
+    if required > maximum {
+        return Err(Refused::Exhausted);
+    }
+    let wanted = if old >= required {
+        required.max(1)
+    } else {
+        old.saturating_mul(2).max(required).max(1)
+    };
+    Ok(wanted.min(maximum))
+}
+
+fn element_bytes(count: u64, stride: usize) -> Result<usize, Refused> {
+    let count = usize::try_from(count).map_err(|_| Refused::Exhausted)?;
+    count.checked_mul(stride).ok_or(Refused::Exhausted)
+}
+
+fn buffer_bytes(capacity: u64, stride: usize) -> Result<usize, Refused> {
+    let elements = element_bytes(capacity, stride)?;
+    let bytes = size_of::<Buffer>()
+        .checked_add(elements)
+        .ok_or(Refused::Exhausted)?;
+    if bytes > isize::MAX as usize {
+        Err(Refused::Exhausted)
+    } else {
+        Ok(bytes)
+    }
+}

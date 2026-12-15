@@ -19,6 +19,43 @@ pub struct SliceRequest {
 }
 
 impl SliceRequest {
+    pub(crate) fn new(start: i64, end: i64, inclusive: bool) -> Self {
+        Self {
+            start,
+            end,
+            inclusive,
+        }
+    }
+
+    pub(crate) fn text(self, text: &str, bytes: bool) -> Result<&str, String> {
+        if bytes {
+            let (start, end) = self.bounds(text.len())?;
+            return text
+                .get(start..end)
+                .ok_or_else(|| format!("byte_slice {} splits a character", self.shown()));
+        }
+        let Some((start, end)) = self.requested_bounds() else {
+            return Err(self.invalid(text.chars().count()));
+        };
+        let mut byte_start = None;
+        let mut char_count = 0;
+        for (position, offset) in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain(std::iter::once(text.len()))
+            .enumerate()
+        {
+            char_count = position;
+            if position == start {
+                byte_start = Some(offset);
+            }
+            if position == end {
+                return Ok(&text[byte_start.expect("the start precedes the end")..offset]);
+            }
+        }
+        Err(self.invalid(char_count))
+    }
+
     pub fn from_value(range: &Value, range_id: StructId) -> Option<Self> {
         let Value::Struct(fields) = range else {
             return None;
@@ -26,11 +63,7 @@ impl SliceRequest {
         let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = &fields[..] else {
             return None;
         };
-        (fields.id() == range_id.0).then_some(Self {
-            start: *start,
-            end: *end,
-            inclusive: *inclusive,
-        })
+        (fields.id() == range_id.0).then_some(Self::new(*start, *end, *inclusive))
     }
 
     pub(crate) fn sequence(self, value: &Value) -> Result<Value, String> {
@@ -62,7 +95,7 @@ impl SliceRequest {
             .filter(|(start, end)| start <= end)
     }
 
-    pub(super) fn bounds(self, len: usize) -> Result<(usize, usize), String> {
+    pub(crate) fn bounds(self, len: usize) -> Result<(usize, usize), String> {
         self.requested_bounds()
             .filter(|(_, end)| *end <= len)
             .ok_or_else(|| self.invalid(len))
@@ -472,38 +505,15 @@ pub fn slice_sequence(value: &Value, range: &Value, range_id: StructId) -> Resul
 }
 
 pub fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
-    let request = slice_request(range, range_id);
-    let Some((start, end)) = request.requested_bounds() else {
-        return Err(request.invalid(text.chars().count()));
-    };
-    let mut byte_start = None;
-    let mut char_count = 0;
-    for (position, offset) in text
-        .char_indices()
-        .map(|(offset, _)| offset)
-        .chain(std::iter::once(text.len()))
-        .enumerate()
-    {
-        char_count = position;
-        if position == start {
-            byte_start = Some(offset);
-        }
-        if position == end {
-            return Ok(Value::str(
-                &text[byte_start.expect("the start precedes the end")..offset],
-            ));
-        }
-    }
-    Err(request.invalid(char_count))
+    slice_request(range, range_id)
+        .text(text, false)
+        .map(Value::str)
 }
 
 pub fn byte_slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
-    let request = slice_request(range, range_id);
-    let (start, end) = request.bounds(text.len())?;
-    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-        return Err(format!("byte_slice {} splits a character", request.shown()));
-    }
-    Ok(Value::str(&text[start..end]))
+    slice_request(range, range_id)
+        .text(text, true)
+        .map(Value::str)
 }
 
 pub fn range_slice_bounds(

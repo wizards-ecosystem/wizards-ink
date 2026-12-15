@@ -6,13 +6,18 @@ use wizir::code::{Mode, Operand, Place, Proj, Reg, Root, Type};
 
 use super::body::Emit;
 use super::layouts::{Field, Form};
-use super::signatures::parts;
 
 #[derive(Clone, Copy)]
-struct Address {
-    object: Value,
-    offset: i32,
-    layout: LayoutId,
+pub(super) struct Target {
+    pub(super) location: Location,
+    pub(super) layout: LayoutId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Location {
+    Register(Reg),
+    Memory(Value),
+    Window([Value; 3]),
 }
 
 fn local(root: Root) -> Result<Reg, String> {
@@ -23,6 +28,20 @@ fn local(root: Root) -> Result<Reg, String> {
 }
 
 impl<M: Module> Emit<'_, '_, '_, M> {
+    pub(super) fn check_index(&mut self, index: Value, len: Value) {
+        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        let valid = self.b.create_block();
+        let invalid = self.b.create_block();
+        self.b.ins().brif(inside, valid, &[], invalid, &[]);
+        self.b.switch_to_block(invalid);
+        let site = self.site();
+        self.b
+            .ins()
+            .call(self.runtime.index_error, &[self.ctx, index, len, site]);
+        self.propagate();
+        self.b.switch_to_block(valid);
+    }
+
     fn field(&mut self, object: Value, id: LayoutId, projection: Proj) -> Result<Field, String> {
         let layout = self.compiler.layouts.layout(id);
         match projection {
@@ -51,100 +70,123 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         fresh
     }
 
-    fn address(&mut self, place: Place, exclusive: bool) -> Result<Address, String> {
+    pub(super) fn project(&mut self, place: Place, exclusive: bool) -> Result<Target, String> {
         let reg = local(place.root)?;
         let path = &self.compiler.program.paths[place.path as usize];
-        let mut layout = self.read_layout(reg)?;
-        let mut object = self.single(reg)?;
-        let mut parent: Option<Address> = None;
-        for (index, &projection) in path.iter().enumerate() {
-            let field = self.field(object, layout, projection)?;
-            if exclusive {
-                object = self.separate(object);
-                if let Some(previous) = parent {
-                    self.b.ins().store(
-                        MemFlagsData::trusted(),
-                        object,
-                        previous.object,
-                        previous.offset,
-                    );
-                } else {
-                    self.set(reg, &[object]);
-                    self.own(reg, object);
+        let mut target = Target {
+            location: Location::Register(reg),
+            layout: self.read_layout(reg)?,
+        };
+        for &projection in path {
+            let mut values = self.load_target(target)?;
+            match projection {
+                Proj::Index(index) | Proj::Slice(index) => {
+                    let Form::Sequence { element } =
+                        self.compiler.layouts.layout(target.layout).form
+                    else {
+                        return Err("sequence projection on a non-sequence".to_owned());
+                    };
+                    if exclusive && !matches!(target.location, Location::Window(_)) {
+                        values = self.reserve(target, &values, 0)?.to_vec();
+                    }
+                    if matches!(projection, Proj::Slice(_)) {
+                        let (from, to, inclusive) = self.range(index)?;
+                        let site = self.site();
+                        let call = self.b.ins().call(
+                            self.runtime.slice_len,
+                            &[self.ctx, from, to, inclusive, values[2], site],
+                        );
+                        let len = self.b.inst_results(call)[0];
+                        let invalid = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, len, 0);
+                        let valid = self.b.create_block();
+                        let failed = self.plan(self.body.unwind[self.pc]);
+                        self.b.ins().brif(invalid, failed, &[], valid, &[]);
+                        self.b.switch_to_block(valid);
+                        let start = self.b.ins().iadd(values[1], from);
+                        target.location = Location::Window([values[0], start, len]);
+                    } else {
+                        let index = self.single(index)?;
+                        let layout = self.compiler.layout(element)?;
+                        let address = self.element_address(&values, layout, index)?;
+                        target = Target {
+                            location: Location::Memory(address),
+                            layout,
+                        };
+                    }
+                }
+                _ => {
+                    let [mut object] = values[..] else {
+                        return Err("a field needs a block".to_owned());
+                    };
+                    let field = self.field(object, target.layout, projection)?;
+                    if exclusive {
+                        object = self.separate(object);
+                        self.store_target(target, &[object])?;
+                    }
+                    let address = self.b.ins().iadd_imm_s(object, i64::from(field.offset));
+                    target = Target {
+                        location: Location::Memory(address),
+                        layout: self.compiler.layout(field.ty)?,
+                    };
                 }
             }
-            let offset = i32::try_from(field.offset).map_err(|_| "field offset exceeds i32")?;
-            layout = self.compiler.layout(field.ty)?;
-            let address = Address {
-                object,
-                offset,
-                layout,
-            };
-            if index + 1 == path.len() {
-                return Ok(address);
-            }
-            parent = Some(address);
-            object = self
-                .b
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), object, offset);
         }
-        Err("a field needs a nonempty path".to_owned())
+        Ok(target)
     }
 
     pub(super) fn check_place(&mut self, root: Root, path: u32) -> Result<(), String> {
         if path != 0 {
-            self.address(Place { root, path }, false)?;
+            self.project(Place { root, path }, false)?;
         }
         Ok(())
     }
 
-    fn load_field(&mut self, address: Address) -> Vec<Value> {
-        parts(self.compiler.layouts.layout(address.layout))
-            .into_iter()
-            .enumerate()
-            .map(|(index, ty)| {
-                self.b.ins().load(
-                    ty,
-                    MemFlagsData::trusted(),
-                    address.object,
-                    address.offset + 8 * index as i32,
-                )
-            })
-            .collect()
+    pub(super) fn load_target(&mut self, target: Target) -> Result<Vec<Value>, String> {
+        match target.location {
+            Location::Register(reg) => self.read(reg),
+            Location::Memory(address) => Ok(self.load_element(address, target.layout)),
+            Location::Window(values) => Ok(values.to_vec()),
+        }
+    }
+
+    pub(super) fn store_target(&mut self, target: Target, values: &[Value]) -> Result<(), String> {
+        match target.location {
+            Location::Register(reg) => {
+                self.set(reg, values);
+                if self.counted_layout(target.layout) {
+                    self.own(reg, values[0]);
+                }
+                Ok(())
+            }
+            Location::Memory(address) => self.store_element(address, target.layout, values),
+            Location::Window(_) => {
+                Err("native slice replacement needs a backing sequence".to_owned())
+            }
+        }
     }
 
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let reg = local(operand.place.root)?;
         let result = self.result_layout()?;
-        let counted = !matches!(self.compiler.layouts.layout(result).form, Form::Scalar(_));
-        let values = if operand.has_empty_path() {
-            let values = self.read(reg)?;
-            if operand.mode == Mode::Move {
-                self.take(reg);
-            }
-            values
-        } else {
-            let borrowed = matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)));
-            let moving = counted && operand.mode == Mode::Move;
-            let address = self.address(operand.place, moving && !borrowed)?;
-            let values = self.load_field(address);
-            if moving {
-                if borrowed {
-                    self.retain(values[0]);
-                } else {
-                    let empty = self.b.ins().iconst(types::I64, 0);
-                    self.b.ins().store(
-                        MemFlagsData::trusted(),
-                        empty,
-                        address.object,
-                        address.offset,
-                    );
+        let counted = self.counted_layout(result);
+        let borrowed = matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)));
+        let moving = counted && operand.mode == Mode::Move && !borrowed;
+        let target = self.project(operand.place, moving)?;
+        let values = self.load_target(target)?;
+        if moving {
+            match target.location {
+                Location::Register(reg) => {
+                    self.take(reg);
                 }
+                Location::Memory(address) => {
+                    let empty = self.b.ins().iconst(types::I64, 0);
+                    self.b
+                        .ins()
+                        .store(MemFlagsData::trusted(), empty, address, 0);
+                }
+                Location::Window(_) => self.retain(values[0]),
             }
-            values
-        };
-        if counted && operand.mode == Mode::Copy {
+        } else if counted && operand.mode != Mode::Borrow {
             self.retain(values[0]);
         }
         self.write(dst, &values)
@@ -153,34 +195,22 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn replace(&mut self, target: Place, source: Operand) -> Result<(), String> {
         let reg = local(source.place.root)?;
         if !source.has_empty_path() || source.mode == Mode::Borrow || target.path == 0 {
-            return Err("a field update needs an owned local source and a field target".to_owned());
+            return Err("a projection update needs an owned local source".to_owned());
         }
         let values = self.read(reg)?;
-        let address = self.address(target, true)?;
-        let layout = self.compiler.layouts.layout(address.layout);
-        if !matches!(layout.form, Form::Scalar(_)) {
-            if source.mode == Mode::Copy {
+        let target = self.project(target, true)?;
+        if self.counted_layout(target.layout) {
+            if source.mode == Mode::Copy
+                || matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)))
+            {
                 self.retain(values[0]);
             } else {
                 self.take(reg);
             }
-            let previous = self.b.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                address.object,
-                address.offset,
-            );
-            self.release_pointer(previous);
+            let previous = self.load_target(target)?;
+            self.release_pointer(previous[0]);
         }
-        for (i, value) in values.into_iter().enumerate() {
-            self.b.ins().store(
-                MemFlagsData::trusted(),
-                value,
-                address.object,
-                address.offset + 8 * i as i32,
-            );
-        }
-        Ok(())
+        self.store_target(target, &values)
     }
 
     pub(super) fn decompose(&mut self, dst: Reg, source: Operand) -> Result<(), String> {
