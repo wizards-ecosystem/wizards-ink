@@ -36,9 +36,9 @@ impl State {
             provenance: BTreeMap::new(),
             places: Places::default(),
         };
-        for reg in 0..body.param_count() {
+        for reg in 0..body.param_count().max(body.persistent) {
             Self::insert(&mut state.initialized, reg);
-            if !body.cells.contains(&reg) {
+            if reg < body.param_count() && !body.cells.contains(&reg) {
                 state.provenance.insert(reg, Provenance::parameter(reg));
             }
         }
@@ -268,12 +268,12 @@ impl State {
 
     fn meet(&mut self, other: &Self) -> bool {
         let mut changed = false;
-        for (ours, theirs) in self.initialized.iter_mut().zip(&other.initialized) {
-            let common = *ours & *theirs;
-            changed |= common != *ours;
-            *ours = common;
-        }
-        for (ours, theirs) in self.cells.iter_mut().zip(&other.cells) {
+        for (ours, theirs) in self
+            .initialized
+            .iter_mut()
+            .zip(&other.initialized)
+            .chain(self.cells.iter_mut().zip(&other.cells))
+        {
             let common = *ours & *theirs;
             changed |= common != *ours;
             *ours = common;
