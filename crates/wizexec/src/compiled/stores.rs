@@ -46,6 +46,13 @@ pub(super) unsafe fn entry(store: *const Store, stride: usize, index: usize) -> 
 }
 
 /// # Safety
+/// The logical index is within a live deque or heap.
+pub(super) unsafe fn logical(store: *const Store, stride: usize, index: usize) -> *const u8 {
+    // SAFETY: A nonempty store has a nonzero capacity bounded by i64::MAX.
+    unsafe { entry(store, stride, ((*store).front + index) % (*store).capacity) }
+}
+
+/// # Safety
 /// The cursor starts at zero. The store and its index remain live and unchanged.
 pub(super) unsafe fn next(store: *const Store, cursor: &mut usize) -> Option<usize> {
     // SAFETY: The cursor denotes a logical queue offset or a physical table position.

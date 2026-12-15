@@ -36,7 +36,7 @@ enum Step<'data> {
         next: u64,
         reverse: bool,
     },
-    StoreElements {
+    DequeElements {
         repr: Repr,
         stride: usize,
         left: *const Store,
@@ -44,7 +44,6 @@ enum Step<'data> {
         left_len: usize,
         right_len: usize,
         next: usize,
-        deque: bool,
         reverse: bool,
     },
     HeapElements {
@@ -275,7 +274,7 @@ pub(super) unsafe fn compare(
                 }
                 ordered(left_len.cmp(&right_len), reverse)
             }
-            Step::StoreElements {
+            Step::DequeElements {
                 repr,
                 stride,
                 left,
@@ -283,13 +282,12 @@ pub(super) unsafe fn compare(
                 left_len,
                 right_len,
                 next,
-                deque,
                 reverse,
             } => {
                 if next < left_len.min(right_len) {
                     pending(
                         &mut work,
-                        Step::StoreElements {
+                        Step::DequeElements {
                             repr,
                             stride,
                             left,
@@ -297,16 +295,15 @@ pub(super) unsafe fn compare(
                             left_len,
                             right_len,
                             next: next + 1,
-                            deque,
                             reverse,
                         },
                     )?;
                     step = Step::Pair {
                         repr,
-                        // SAFETY: Logical deque positions and dense heap positions are live.
-                        left: unsafe { store_element(left, stride, next, deque)? },
-                        // SAFETY: Logical deque positions and dense heap positions are live.
-                        right: unsafe { store_element(right, stride, next, deque)? },
+                        // SAFETY: Both logical positions lie within live deque windows.
+                        left: unsafe { stores::logical(left, stride, next) },
+                        // SAFETY: Both logical positions lie within live deque windows.
+                        right: unsafe { stores::logical(right, stride, next) },
                         reverse,
                     };
                     continue;
@@ -540,7 +537,7 @@ unsafe fn pair<'data>(
                         let (left_len, right_len) = ((*left).len, (*right).len);
                         pending(
                             work,
-                            Step::StoreElements {
+                            Step::DequeElements {
                                 repr: slot.repr,
                                 stride,
                                 left,
@@ -548,7 +545,6 @@ unsafe fn pair<'data>(
                                 left_len,
                                 right_len,
                                 next: 0,
-                                deque: true,
                                 reverse,
                             },
                         )?;
@@ -659,30 +655,4 @@ unsafe fn element(
         .ok_or(Refused::Exhausted)?;
     // SAFETY: The verified window and layout keep this byte offset inside the buffer.
     Ok(unsafe { buffer.cast::<u8>().add(offset) })
-}
-
-unsafe fn store_element(
-    store: *const Store,
-    stride: usize,
-    logical: usize,
-    deque: bool,
-) -> Result<*const u8, Refused> {
-    // SAFETY: The caller supplies a live store and a logical position below its length.
-    let index = unsafe {
-        if deque {
-            let capacity = (*store).capacity;
-            if capacity == 0 {
-                return Err(Refused::Exhausted);
-            }
-            (*store)
-                .front
-                .checked_add(logical)
-                .ok_or(Refused::Exhausted)?
-                % capacity
-        } else {
-            logical
-        }
-    };
-    // SAFETY: The computed physical position names one initialized entry.
-    Ok(unsafe { stores::entry(store, stride, index) })
 }
