@@ -200,6 +200,7 @@ pub(crate) fn elaborate(
     let fs_error = elaborator.data_enum(world.fs_error);
     let files = FileTypes {
         file: elaborator.data_struct(wizir::prelude::FILE)?,
+        revoker: elaborator.data_struct(wizir::prelude::REVOKER)?,
         metadata: elaborator.data_struct(wizir::prelude::METADATA)?,
         kind: elaborator.data_enum(wizir::prelude::FS_KIND),
         denial: elaborator.data_struct(wizir::prelude::DENIAL)?,
@@ -585,6 +586,8 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
         Builtin::Cap(CapOp::EnvNames) => Prim::EnvNames,
         Builtin::Cap(CapOp::Receive) => Prim::Receive,
+        Builtin::Cap(CapOp::Revocable) => Prim::Files(FileOp::Revocable),
+        Builtin::Cap(CapOp::Revoke) => Prim::Files(FileOp::Revoke),
         Builtin::Cap(CapOp::SecretWrap) => Prim::SecretWrap,
         Builtin::Cap(CapOp::SecretWrapBytes) => Prim::SecretWrapBytes,
         Builtin::Cap(CapOp::SecretEqual) => Prim::SecretEqual,
@@ -880,6 +883,7 @@ impl<'checked> Elaborator<'checked> {
                 }
                 Some(Close::Fn(close)) => Closer::Function(self.code_for(close, Vec::new())?),
                 Some(Close::Builtin(_)) if id == wizir::prelude::FILE => Closer::File,
+                Some(Close::Builtin(_)) if id == wizir::prelude::REVOKER => Closer::Revoker,
                 Some(Close::Builtin(_)) => return outside("a compiler-owned resource"),
                 None => return outside("a resource without its close"),
             };

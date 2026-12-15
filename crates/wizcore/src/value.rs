@@ -91,11 +91,13 @@ pub enum Capability {
     Root(Rc<[String]>),
     Directory {
         lease: Rc<u64>,
+        chain: Rc<[usize]>,
         read: bool,
         write: bool,
     },
     File {
         handle: u64,
+        chain: Rc<[usize]>,
         write: bool,
     },
     Console,

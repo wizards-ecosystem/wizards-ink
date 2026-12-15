@@ -285,6 +285,7 @@ impl BinOp {
 #[derive(Clone, Copy, Debug)]
 pub struct FileTypes {
     pub file: u32,
+    pub revoker: u32,
     pub metadata: u32,
     pub kind: u32,
     pub denial: u32,
@@ -295,11 +296,14 @@ pub struct FileTypes {
 pub enum Closer {
     Function(u32),
     File,
+    Revoker,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileOp {
     OpenDir { write: bool },
+    Revocable,
+    Revoke,
     ReadText,
     WriteText,
     ReadBytes,

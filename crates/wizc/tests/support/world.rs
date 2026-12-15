@@ -237,6 +237,10 @@ impl wizcore::Driver for World {
         self.0.monotonic_ms()
     }
 
+    fn revoke(&mut self, id: i64) {
+        self.0.revoked(id);
+    }
+
     fn submit_sleep(&mut self, milliseconds: u64) -> u64 {
         self.0.submit(HostOp::Sleep { ms: milliseconds }).0
     }

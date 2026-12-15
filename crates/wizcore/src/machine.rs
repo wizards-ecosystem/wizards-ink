@@ -45,6 +45,7 @@ pub trait Driver: crate::files::Files {
     fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), HostError>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
+    fn revoke(&mut self, id: i64);
     /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
     fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
     /// `stdin-read(count, until)`: at most `count` octets of standard input, through the first `until`
@@ -549,6 +550,7 @@ struct Machine<'program> {
     stderr: String,
     remembered: Vec<String>,
     directories: Vec<(u64, std::rc::Weak<u64>)>,
+    revoked: Vec<bool>,
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
@@ -595,6 +597,7 @@ impl<'program> Machine<'program> {
             stderr: String::new(),
             remembered: Vec::new(),
             directories: Vec::new(),
+            revoked: Vec::new(),
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
@@ -1531,7 +1534,7 @@ impl<'program> Machine<'program> {
         self.frames.push(Frame::Clean(clean));
         let crate::term::Closer::Function(close) = close else {
             self.fire(Rule::RClean);
-            self.release_file(datum)?;
+            self.close_handle(datum, close)?;
             self.control = Control::Value(Value::unit());
             return Ok(());
         };

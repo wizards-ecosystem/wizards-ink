@@ -5,7 +5,7 @@ use super::{Machine, Stepped, Stuck};
 use crate::files::{Failure, Kind, Metadata, OpenMode, Removal, Reply, Request};
 use crate::prim::{Fail, Outcome, fs_result};
 use crate::rule::Rule;
-use crate::term::{FileOp as Op, FileTypes, Program};
+use crate::term::{Closer, FileOp as Op, FileTypes, Program};
 use crate::value::{Capability, Datum, Value};
 
 #[derive(Clone, Copy)]
@@ -53,6 +53,7 @@ impl Access {
 fn operation(op: Op) -> (&'static str, Access) {
     use Access::{Inspect, Read, Write};
     match op {
+        Op::Revocable | Op::Revoke => unreachable!("revocation does not access a file"),
         Op::OpenDir { write: false } => ("fs.read_only", Read),
         Op::OpenDir { write: true } => ("fs.read_write", Write),
         Op::ReadText => ("fs.read_text", Read),
@@ -326,19 +327,84 @@ impl Machine<'_> {
         });
     }
 
-    pub(super) fn release_file(&mut self, file: &Datum) -> Stepped {
-        let (Some(tag), [Value::Capability(Capability::File { handle, .. })]) =
-            (file.tag, file.fields.as_slice())
-        else {
-            return Err(self.no_rule(Rule::RClean, "a file without a handle and a live owner"));
+    pub(super) fn close_handle(&mut self, datum: &Datum, closer: Closer) -> Stepped {
+        let Some(tag) = datum.tag else {
+            return Err(self.no_rule(Rule::RClean, "a resource without a live owner"));
         };
         self.retire(tag)?;
-        self.fire(Rule::PDriver);
-        let _ = self.driver.fs(Request::Close { handle: *handle });
+        match (closer, datum.fields.as_slice()) {
+            (Closer::File, [Value::Capability(Capability::File { handle, .. })]) => {
+                self.fire(Rule::PDriver);
+                let _ = self.driver.fs(Request::Close { handle: *handle });
+            }
+            (Closer::Revoker, [Value::Int(id)])
+                if *id > 0 && *id as usize <= self.revoked.len() =>
+            {
+                if !std::mem::replace(&mut self.revoked[*id as usize - 1], true) {
+                    self.fire(Rule::PDriver);
+                    self.driver.revoke(*id);
+                }
+            }
+            _ => return Err(self.no_rule(Rule::RClean, "a resource without its handle")),
+        }
         Ok(())
     }
 
+    fn revocable(&mut self, value: &Value) -> Outcome {
+        let mut view = value.clone();
+        let Value::Capability(Capability::Directory { chain, .. }) = &mut view else {
+            return Outcome::Undefined("a revocable view without a directory");
+        };
+        let mut ids = chain.to_vec();
+        ids.push(self.revoked.len());
+        *chain = ids.into();
+        self.revoked.push(false);
+        let revoker = Value::Datum(Rc::new(Datum {
+            data: self.program.files.revoker,
+            ctor: 0,
+            fields: vec![Value::Int(self.revoked.len() as i64)],
+            tag: Some(self.fresh_tag()),
+        }));
+        Outcome::Done {
+            value: Value::Tuple(Rc::new(vec![view, revoker])),
+            inout: vec![],
+            rest: vec![],
+        }
+    }
+
+    fn revoked_view(&self, op: Op, chain: &[usize]) -> Option<Outcome> {
+        if !chain.iter().any(|&id| self.revoked[id]) {
+            return None;
+        }
+        let (name, access) = operation(op);
+        Some(denied(
+            self.program,
+            name,
+            access.effect(),
+            "nothing: it was revoked",
+            "HostEnforcement",
+        ))
+    }
+
     pub(super) fn file_operation(&mut self, op: Op, values: &[Value]) -> Result<Outcome, Stuck> {
+        if let (Op::Revocable, [held]) = (op, values) {
+            return Ok(self.revocable(held));
+        }
+        if let (Op::Revoke | Op::FileRelease, [Value::Datum(resource)]) = (op, values) {
+            self.close_handle(
+                resource,
+                if op == Op::Revoke {
+                    Closer::Revoker
+                } else {
+                    Closer::File
+                },
+            )?;
+            return Ok(Outcome::Done {
+                value: Value::unit(),
+                inout: vec![],
+                rest: vec![],
+            });
+        }
         self.fire(Rule::PHost);
         match values {
             [
@@ -349,46 +415,55 @@ impl Machine<'_> {
                     read: effects.iter().any(|name| name == "fs.read"),
                     write: effects.iter().any(|name| name == "fs.write"),
                 };
-                Ok(self.open_directory(op, held, None, path))
+                Ok(self.open_directory(op, held, None, path, &Rc::default()))
             }
             [
-                Value::Capability(Capability::Directory { lease, read, write }),
+                Value::Capability(Capability::Directory {
+                    lease,
+                    read,
+                    write,
+                    chain,
+                }),
                 Value::Str(path),
                 rest @ ..,
             ] => {
+                if let Some(refused) = self.revoked_view(op, chain) {
+                    return Ok(refused);
+                }
                 let held = Held {
                     read: *read,
                     write: *write,
                 };
                 if matches!(op, Op::OpenDir { .. }) {
-                    Ok(self.open_directory(op, held, Some(**lease), path))
+                    Ok(self.open_directory(op, held, Some(**lease), path, chain))
                 } else {
-                    Ok(self.in_directory(op, held, **lease, path, rest))
+                    Ok(self.in_directory(op, held, **lease, path, rest, chain))
                 }
             }
             [Value::Datum(file), rest @ ..] if file.data == self.program.files.file => {
-                if op == Op::FileRelease {
-                    self.release_file(file)?;
-                    return Ok(Outcome::Done {
-                        value: Value::unit(),
-                        inout: vec![],
-                        rest: vec![],
-                    });
-                }
-                let [Value::Capability(Capability::File { handle, write })] =
-                    file.fields.as_slice()
+                let [
+                    Value::Capability(Capability::File {
+                        handle,
+                        write,
+                        chain,
+                    }),
+                ] = file.fields.as_slice()
                 else {
                     return Err(self.no_rule(Rule::PCap, "a file without its handle"));
                 };
-                let mut outcome = self.on_file(
-                    op,
-                    Held {
-                        read: !*write,
-                        write: *write,
-                    },
-                    *handle,
-                    rest,
-                );
+                let mut outcome = if let Some(refused) = self.revoked_view(op, chain) {
+                    refused
+                } else {
+                    self.on_file(
+                        op,
+                        Held {
+                            read: !*write,
+                            write: *write,
+                        },
+                        *handle,
+                        rest,
+                    )
+                };
                 if op != Op::FileStat {
                     match &mut outcome {
                         Outcome::Done { inout, .. } => inout.push(values[0].clone()),
@@ -402,7 +477,14 @@ impl Machine<'_> {
         }
     }
 
-    fn open_directory(&mut self, op: Op, held: Held, parent: Option<u64>, path: &str) -> Outcome {
+    fn open_directory(
+        &mut self,
+        op: Op,
+        held: Held,
+        parent: Option<u64>,
+        path: &str,
+        chain: &Rc<[usize]>,
+    ) -> Outcome {
         let (name, access) = operation(op);
         if !held.permits(access) {
             return denied(
@@ -471,6 +553,7 @@ impl Machine<'_> {
                     self.program,
                     Value::Capability(Capability::Directory {
                         lease,
+                        chain: Rc::clone(chain),
                         read: rights.read,
                         write: rights.write,
                     }),
@@ -488,6 +571,7 @@ impl Machine<'_> {
         dir: u64,
         path: &str,
         rest: &[Value],
+        chain: &Rc<[usize]>,
     ) -> Outcome {
         let (name, access) = operation(op);
         if !held.permits(access) {
@@ -543,6 +627,7 @@ impl Machine<'_> {
             ) => {
                 let file = Capability::File {
                     handle,
+                    chain: Rc::clone(chain),
                     write: matches!(access, Access::Write),
                 };
                 Value::Datum(Rc::new(Datum {
