@@ -1437,6 +1437,12 @@ The `new NAME` command checks the package name against the toolchain's levels, w
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
 
+When policy denies a change, `add` and `update` ask for confirmation only if
+`--non-interactive` is absent and `wizfiles terminal` confirms that the
+inherited input is a terminal. The host reads no input. The driver asks once
+per denied fact and resolves the project again with the accepted digests.
+If any fact still needs approval, the driver refuses the change.
+
 For a cache write, `wizfiles` reads one line of JSON with the root, tree
 digest, paths and lengths, then the exact bytes of each file in path order.
 The package store checks names, sizes and digest before publication. An

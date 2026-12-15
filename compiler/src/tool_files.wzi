@@ -223,10 +223,38 @@ fn executable(tree: toolchain.Tree) -> String {
 pub fn input(caps: Caps, tree: toolchain.Tree) -> Result<process.Child, String>
     uses process
 {
+    input_host(caps, tree, "input")
+}
+
+pub fn terminal(caps: Caps, tree: toolchain.Tree) -> Bool uses process {
+    var child = match input_host(caps, tree, "terminal") {
+        Ok(child) => child
+        Err(_) => return false
+    }
+    let terminal = match process.take_stdout(&child) {
+        Some(pipe) => match read_reply(pipe, 1) {
+            Ok(reply) => reply.len() == 1 && reply[0] == 1
+            Err(_) => false
+        }
+        None => false
+    }
+    match process.wait(child) {
+        Ok(process.Status.Exited(0)) => terminal
+        _ => false
+    }
+}
+
+fn input_host(
+    caps: Caps,
+    tree: toolchain.Tree,
+    mode: String,
+) -> Result<process.Child, String>
+    uses process
+{
     let host = executable(tree)
     let command = process.Command(
         exe: host,
-        argv: [host, "input"],
+        argv: [host, mode],
         cwd: ".",
         env: [],
         stdin: process.Stdio.Inherit,

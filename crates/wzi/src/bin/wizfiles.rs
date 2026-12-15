@@ -59,6 +59,14 @@ fn run() -> Result<(), String> {
         (Some(name), None) if name == "input" => {
             return input().map_err(|error| format!("cannot forward standard input: {error}"));
         }
+        (Some(name), None) if name == "terminal" => {
+            use std::io::{IsTerminal, Write};
+
+            let terminal = std::io::stdin().is_terminal();
+            return std::io::stdout()
+                .write_all(&[u8::from(terminal)])
+                .map_err(|error| format!("cannot report the input mode: {error}"));
+        }
         (Some(name), None) if name == "cache" => return cache(),
         (Some(name), None) if name == "install" => return install(),
         (Some(name), None) if name == "registry" => {

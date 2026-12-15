@@ -47,15 +47,24 @@ struct Project {
     tree: toolchain.Tree
 }
 
+enum Change {
+    Add(String, Version?, String?)
+    Raise(String, Version?)
+    Resolve
+}
+
+struct Install {
+    offline: Bool
+    accepted: List<lock.Acknowledgment>
+}
+
 pub fn add(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(add_spec, words) ?? return
     let wanted = requested(parsed.values["--version"])
-    let project = opened(caps, named)
-    let from = parsed.values["--registry"]
-    let offline = parsed.flags.contains("--offline")
-    report(added(caps, project, parsed.positionals[0], wanted, from, offline))
+    let change = Change.Add(parsed.positionals[0], wanted, parsed.values["--registry"])
+    install(caps, opened(caps, named), parsed.flags, change)
 }
 
 pub fn update(caps: Caps, named: String?, words: List<String>)
@@ -70,16 +79,85 @@ pub fn update(caps: Caps, named: String?, words: List<String>)
         exit(2)
     }
     let wanted = requested(parsed.values["--version"])
-    let project = opened(caps, named)
-    let offline = parsed.flags.contains("--offline")
-    match key {
-        Some(name) => report(raised(caps, project, name, wanted, offline))
-        None => match root_text(project) {
-            Ok((text, file)) =>
-                report(lock_project(caps, project, file, text, None, offline))
-            Err(error) => refuse(error)
+    let change = match key {
+        Some(name) => Change.Raise(name, wanted)
+        None => Change.Resolve
+    }
+    install(caps, opened(caps, named), parsed.flags, change)
+}
+
+fn install(caps: Caps, project: Project, flags: Set<String>, change: Change)
+    uses fs.read, io, proc, process
+{
+    var request = Install(offline: flags.contains("--offline"), accepted: [])
+    loop {
+        let outcome = match change {
+            Change.Add(name, version, from) =>
+                added(caps, project, name, version, from, request)
+            Change.Raise(name, version) => raised(caps, project, name, version, request)
+            Change.Resolve => match root_text(project) {
+                Ok((text, file)) => lock_project(caps, project, file, text, None, request)
+                Err(error) => Err(error)
+            }
+        }
+        match outcome {
+            Ok(Outcome.Locked(members, changed, shown)) => {
+                io.write(package_report.render(shown))
+                let noun = if members.len() == 1 { "package" } else { "packages" }
+                let said = if changed { "locked" } else { "already locked:" }
+                io.write("{said} {members.len()} {noun}\n")
+                for (name, version) in members {
+                    io.write("  {name} {manifest.shown(version)}\n")
+                }
+                io.flush()
+                return
+            }
+            Ok(Outcome.Denied(shown)) => {
+                io.write(package_report.render(shown))
+                io.flush()
+                if flags.contains("--non-interactive") || request.accepted.len() > 0
+                    || !tool_files.terminal(caps, project.tree) {
+                    deny(shown)
+                    return
+                }
+                request.accepted = confirm(shown, project.tree.running.levels)
+            }
+            Err(error) => {
+                refuse(error)
+                return
+            }
         }
     }
+}
+
+fn confirm(shown: Report, levels: List<String>) -> List<lock.Acknowledgment>
+    uses io, proc
+{
+    var rows = List<lock.Acknowledgment>()
+    for (change, delta) in package_report.denied(shown) {
+        io.eprint("acknowledge {change.package} {change.version} {delta.fact}? [y/N] ")
+        let answer = match io.read_line() {
+            Ok(Some(line)) => line.trim()
+            _ => ""
+        }
+        if answer != "y" && answer != "Y" {
+            deny(shown)
+            return []
+        }
+        match acknowledgment(
+            "{change.package}@{change.version}",
+            delta.fact,
+            delta.digest,
+            levels,
+        ) {
+            Ok(row) => rows.push(row)
+            Err(error) => {
+                refuse(error)
+                return []
+            }
+        }
+    }
+    rows
 }
 
 /// `--version` read as a version, or the refusal stage 0 gives for one that is not.
@@ -102,27 +180,6 @@ fn opened(caps: Caps, named: String?) -> Project uses env, fs.read, io, proc {
             refuse(error)
             exit(1)
         }
-    }
-}
-
-fn report(outcome: Result<Outcome, LoadError>) uses io, proc {
-    match outcome {
-        Ok(Outcome.Locked(members, changed, shown)) => {
-            io.write(package_report.render(shown))
-            let noun = if members.len() == 1 { "package" } else { "packages" }
-            let said = if changed { "locked" } else { "already locked:" }
-            io.write("{said} {members.len()} {noun}\n")
-            for (name, version) in members {
-                io.write("  {name} {manifest.shown(version)}\n")
-            }
-            io.flush()
-        }
-        Ok(Outcome.Denied(shown)) => {
-            io.write(package_report.render(shown))
-            io.flush()
-            deny(shown)
-        }
-        Err(error) => refuse(error)
     }
 }
 
@@ -405,7 +462,7 @@ fn added(
     key: String,
     wanted: Version?,
     from: String?,
-    offline: Bool,
+    request: Install,
 ) -> Result<Outcome, LoadError>
     uses fs.read, io, process
 {
@@ -445,7 +502,7 @@ fn added(
     let name = from ?? (held_registry ?? "main")
     let defined = file.registries[name].is_some()
     var opened: registry.Registry? = None
-    if defined && !offline && (wanted.is_none() || existing.is_none()) {
+    if defined && !request.offline && (wanted.is_none() || existing.is_none()) {
         let open = fn(path: String) { fs.read_only(caps, path) }
         opened = Some(try resolution.open_registry(project.root, file, name, open))
     }
@@ -474,7 +531,7 @@ fn added(
         edited_file,
         text,
         Some(edited),
-        offline,
+        request,
     )
     Ok(
         match outcome {
@@ -495,7 +552,7 @@ fn raised(
     project: Project,
     key: String,
     wanted: Version?,
-    offline: Bool,
+    request: Install,
 ) -> Result<Outcome, LoadError>
     uses fs.read, io, process
 {
@@ -523,7 +580,7 @@ fn raised(
             )
         }
         manifest.Requirement.Registry(_, name, _) =>
-            added(caps, project, key, wanted, Some(name), offline)
+            added(caps, project, key, wanted, Some(name), request)
     }
 }
 
@@ -609,7 +666,7 @@ fn lock_project(
     file: PackageFile,
     original: String,
     edited: String?,
-    offline: Bool,
+    request: Install,
 ) -> Result<Outcome, LoadError>
     uses fs.read, process
 {
@@ -620,7 +677,7 @@ fn lock_project(
         project.root,
         file,
         before,
-        offline,
+        request.offline,
         project.tree.running,
         fn(path) { fs.read_only(caps, path) },
     )
@@ -633,7 +690,8 @@ fn lock_project(
         rows.push(try row_of(project, members, member))
     }
     let empty = empty_lock(project, file)
-    let base = declared_trust(file, before ?? empty)
+    var base = declared_trust(file, before ?? empty)
+    base.acknowledgments.extend(request.accepted)
     let proposed = lock.ordered(
         lock.Lock(..base, toolchain: empty.toolchain, root: file.name, packages: rows),
     )
