@@ -7,6 +7,7 @@ pub enum Cause {
     Deadlock,
     Termination(u8),
     Flush,
+    Entry(String),
     Panic(String),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },

@@ -225,9 +225,8 @@ pub struct Launch {
     pub entry: Entry,
     pub frame: usize,
     pub constants: usize,
-    pub name_bytes: usize,
+    pub record_bytes: usize,
     pub site_count: usize,
-    pub depth_limit: u32,
 }
 
 #[repr(C)]
@@ -269,9 +268,9 @@ pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 /// A host operation through the generic bridge: arguments and result laid out by the builtin's signature.
 pub type HostCall = unsafe extern "C" fn(
     *mut Context,
-    super::bridge::Operation,
+    u32,
     *const super::bridge::Arguments,
-    *mut u64,
+    *mut u8,
     SiteId,
 ) -> Status;
 

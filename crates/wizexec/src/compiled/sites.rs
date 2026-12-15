@@ -34,6 +34,9 @@ impl Name {
 }
 
 pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
+    if let Cause::Entry(text) = &failure.cause {
+        return format!("{text}\n");
+    }
     let mut rendered = String::new();
     if !matches!(failure.cause, Cause::Termination(_) | Cause::Flush) {
         let limit = matches!(failure.cause, Cause::Depth { .. } | Cause::Memory(_));
@@ -138,7 +141,7 @@ pub(super) fn message(cause: &Cause) -> String {
         Cause::Interrupted => "task cancelled".to_owned(),
         Cause::Termination(code) => format!("exit({code})"),
         Cause::Flush => "write to standard output failed".to_owned(),
-        Cause::Panic(message) => message.clone(),
+        Cause::Entry(message) | Cause::Panic(message) => message.clone(),
         Cause::Trap(kind) => kind.message().to_owned(),
         Cause::Depth { limit, attempted } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"

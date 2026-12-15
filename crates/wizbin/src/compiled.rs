@@ -2,11 +2,11 @@ use std::ffi::{c_char, c_int};
 use std::io::Write;
 use std::slice;
 
+use wizexec::authority::record::LaunchRecord;
 use wizexec::compiled::abi::Launch;
 use wizexec::compiled::layouts::StaticTable;
 use wizexec::compiled::sites::{self, Site};
 use wizexec::compiled::start;
-use wizexec::execution::ExecutionOptions;
 use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 
 /// # Safety
@@ -35,23 +35,27 @@ pub unsafe extern "C" fn wizbin_compiled_main(
     }
     let mut stdout = std::io::stdout();
     // SAFETY: These two descriptors are aligned static data owned by this executable.
-    let (mut table, launch) = unsafe { ((*layouts).table(), &*launch) };
+    let (mut table, header) = unsafe { ((*layouts).table(), &*launch) };
     // SAFETY: The object writer supplies one initialized Site per launch site.
-    table.sites = unsafe { slice::from_raw_parts(sites, launch.site_count) };
-    let profile = ExecutionOptions {
-        max_call_depth: launch.depth_limit,
-    }
-    .validate()
-    .expect("a build validated the launch profile");
+    table.sites = unsafe { slice::from_raw_parts(sites, header.site_count) };
+    // SAFETY: The serialized launch record immediately follows its fixed descriptor.
+    let record = unsafe { slice::from_raw_parts(launch.add(1).cast::<u8>(), header.record_bytes) };
+    let record = match LaunchRecord::decode(record) {
+        Ok(record) => record,
+        Err(error) => return super::refused(&mut stderr, &error.to_string()),
+    };
     // SAFETY: All code and data came from the same verified program.
     let result = unsafe {
         let mut driver = ProductionDriver::new(args, fresh_seed(), &mut stdout, &mut stderr);
         start::run(
-            launch.entry,
-            table,
-            profile,
-            launch.frame,
-            launch.constants,
+            start::Image {
+                entry: header.entry,
+                table,
+                frame: header.frame,
+                constants: header.constants,
+                launch: &record.launch,
+            },
+            record.profile,
             u64::MAX,
             &mut driver,
         )

@@ -53,6 +53,16 @@ pub(super) fn define(
             base + offset_of!(Layout, variants),
             row.variants,
         );
+        write_u32(
+            &mut layouts,
+            base + offset_of!(Layout, nominal),
+            row.nominal,
+        );
+        write_u32(
+            &mut layouts,
+            base + offset_of!(Layout, host_release),
+            row.host_release,
+        );
         if let Some(function) = close_by_layout[index] {
             let offset = u32::try_from(base + offset_of!(Layout, close))
                 .map_err(|_| "native layout table exceeds 4 GiB".to_owned())?;

@@ -26,6 +26,7 @@ pub enum Kind {
     Task,
     Channel,
     Fault,
+    Handle,
 }
 
 #[repr(u32)]
@@ -67,6 +68,8 @@ pub struct Layout {
     pub kind: Kind,
     pub first: u32,
     pub variants: u32,
+    pub nominal: u32,
+    pub host_release: u32,
     pub close: Option<Close>,
 }
 

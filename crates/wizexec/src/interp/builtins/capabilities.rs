@@ -38,6 +38,9 @@ const MIN_REDACTED: usize = 12;
 const MAX_REMEMBERED: usize = 1024;
 
 impl CapabilityState {
+    pub(crate) fn take_directories(&mut self) -> Vec<u64> {
+        std::mem::take(&mut *self.released.borrow_mut())
+    }
     /// Remembers text a secret was made from or turned into, so a failure report can leave it out.
     pub(super) fn remember_text(&mut self, text: &str) {
         if text.len() < MIN_REDACTED
@@ -300,7 +303,7 @@ impl dyn Host + '_ {
     ) -> RawOutcome {
         use CapOp as C;
         let plain = |value: Value| Ok((value, None));
-        let released = std::mem::take(&mut *self.capability_state().released.borrow_mut());
+        let released = self.capability_state().take_directories();
         for handle in released {
             self.driver().release_directory(handle);
         }

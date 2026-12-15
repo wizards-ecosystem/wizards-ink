@@ -56,7 +56,8 @@ pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
         | Cause::Deadlock
         | Cause::Interrupted
         | Cause::Termination(_)
-        | Cause::Flush => 0,
+        | Cause::Flush
+        | Cause::Entry(_) => 0,
     }
 }
 

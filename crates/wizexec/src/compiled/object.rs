@@ -98,7 +98,7 @@ impl<'data> Objects<'data> {
         let extent = unsafe { Extent::of(self.table, source) };
         assert!(!matches!(
             self.table.layouts[header.layout.0 as usize].kind,
-            Kind::Channel | Kind::Task | Kind::Fault
+            Kind::Channel | Kind::Task | Kind::Handle | Kind::Fault
         ));
         let fresh = self.pool.allocate(extent.bytes)?.cast::<Header>();
         // SAFETY: The new block is disjoint, spans the whole object and carries the same layout.
@@ -128,8 +128,11 @@ impl<'data> Objects<'data> {
             unsafe {
                 let header = object.as_ref();
                 debug_assert_eq!(header.count.get(), 0);
+                let layout = self.table.layouts[header.layout.0 as usize];
                 if release == Release::Abandoned
-                    && let Some(close) = self.table.layouts[header.layout.0 as usize].close
+                    && let Some(close) = layout.close.or_else(|| {
+                        (layout.host_release != u32::MAX).then_some(super::bridge::release as Close)
+                    })
                 {
                     header.count.set(1);
                     return Some((close, object));
@@ -146,12 +149,14 @@ impl<'data> Objects<'data> {
                         pending.push(child);
                     }
                 });
-                if self.table.layouts[header.layout.0 as usize].kind == Kind::Channel {
+                if layout.kind == Kind::Channel {
                     let channel = object.cast::<super::channel::Channel>().as_ptr();
                     debug_assert!((*channel).senders.is_empty() && (*channel).receivers.is_empty());
                     self.retired.extend((*channel).queue.drain(..));
                     std::ptr::drop_in_place(channel);
-                } else if self.table.layouts[header.layout.0 as usize].kind == Kind::Fault {
+                } else if layout.kind == Kind::Handle {
+                    std::ptr::drop_in_place(object.cast::<super::bridge::Handle>().as_ptr());
+                } else if layout.kind == Kind::Fault {
                     std::ptr::drop_in_place(object.cast::<super::fault::Fault>().as_ptr());
                 }
                 self.pool.free(object.cast(), extent.bytes);
@@ -170,6 +175,7 @@ impl<'data> Extent<'data> {
             Kind::Scalar | Kind::Erased => unreachable!("a scalar has no header"),
             Kind::Channel
             | Kind::Task
+            | Kind::Handle
             | Kind::Fault
             | Kind::Callable
             | Kind::Boxed

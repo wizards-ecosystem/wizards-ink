@@ -132,7 +132,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     self.checkpoint();
                     return self.panic(0);
                 }
-                self.builtin(dst, kind, 0, count, 0)?;
+                self.builtin(dst, BuiltinId(id), 0, count, 0)?;
             }
             Forward::Struct => self.construct(dst, 0, 0, count, Mode::Move)?,
             Forward::Variant(tag) => self.construct(dst, tag, 0, count, Mode::Move)?,

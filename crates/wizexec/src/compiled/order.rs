@@ -584,6 +584,7 @@ unsafe fn pair<'data>(
                     }
                     Kind::Channel
                     | Kind::Task
+                    | Kind::Handle
                     | Kind::Fault
                     | Kind::Callable
                     | Kind::Erased

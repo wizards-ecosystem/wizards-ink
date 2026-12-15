@@ -203,6 +203,7 @@ struct Scheduler<'run, 'data> {
     constants: *mut abi::Constant,
     memory: &'run RefCell<Objects<'data>>,
     driver: &'run mut dyn RuntimeDriver,
+    services: &'run mut super::services::Services,
 }
 
 pub(super) unsafe fn run(
@@ -212,6 +213,7 @@ pub(super) unsafe fn run(
     constants: usize,
     memory: &RefCell<Objects<'_>>,
     driver: &mut dyn RuntimeDriver,
+    services: &mut super::services::Services,
 ) -> Result<(), Failure> {
     let mut slots = Vec::new();
     slots
@@ -234,6 +236,7 @@ pub(super) unsafe fn run(
         constants,
         memory,
         driver,
+        services,
     }
     .run();
     for slot in slots {
@@ -278,13 +281,19 @@ impl Scheduler<'_, '_> {
                 Progress::Resume(reply) => reply,
                 Progress::Park => return None,
             };
-            let result = start::activate(&mut task.state, self.memory, self.driver, |activation| {
-                task.stack.resume(Resume {
-                    task: activation,
-                    reply,
-                    interrupt: first && task.cancelling,
-                })
-            });
+            let result = start::activate(
+                &mut task.state,
+                self.memory,
+                self.driver,
+                self.services,
+                |activation| {
+                    task.stack.resume(Resume {
+                        task: activation,
+                        reply,
+                        interrupt: first && task.cancelling,
+                    })
+                },
+            );
             match result {
                 CoroutineResult::Return(status) => return Some(status),
                 CoroutineResult::Yield(Request::Yield) => {

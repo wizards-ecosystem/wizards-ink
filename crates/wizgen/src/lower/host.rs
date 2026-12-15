@@ -1,31 +1,115 @@
-use std::collections::HashSet;
 use std::mem::{offset_of, size_of};
 
 use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
-use cranelift::prelude::{InstBuilder, Value, types};
+use cranelift::prelude::{InstBuilder, types};
 use wizexec::compiled::abi::{self, LayoutId};
-use wizexec::compiled::bridge::{Arguments, Operation};
+use wizexec::compiled::bridge::{Argument, Arguments};
 use wizir::builtin::Builtin as B;
-use wizir::code::{Reg, TypeId};
+use wizir::code::{Reg, Writeback};
 
 use super::body::Emit;
-use super::layouts::{Form, Scalar};
-use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
-    pub(super) fn host_call(&mut self, dst: Reg, kind: B, start: Reg) -> Result<(), String> {
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+    pub(super) fn host_call(
+        &mut self,
+        dst: Reg,
+        declaration: wizir::run_world::BuiltinDeclaration,
+        start: Reg,
+        count: u32,
+        writes: &[Writeback],
+    ) -> Result<(), String> {
+        let builtin = declaration.id.0;
+        let kind = declaration.row.kind;
+        let row = wizir::language::functions()
+            .get(builtin as usize)
+            .ok_or("native host builtin has no catalogue row")?;
+        if !std::ptr::eq(row, declaration.row) {
+            return Err("native host call does not match its builtin declaration".to_owned());
+        }
+        if row.params.len() != count as usize {
+            return Err("native host call has the wrong argument count".to_owned());
+        }
+        let first = match writes {
+            [] => None,
+            [write] if write.param == 0 && row.first_inout => {
+                let target = self.project(write.source.place, true)?;
+                if target.window.is_some() {
+                    return Err("a host inout argument cannot be a slice".to_owned());
+                }
+                Some(target)
+            }
+            _ => return Err("native host builtin needs one first inout place".to_owned()),
+        };
+        if row.first_inout != first.is_some() {
+            return Err("native host builtin inout does not match its declaration".to_owned());
+        }
+
+        let arg_bytes = size_of::<Argument>()
+            .checked_mul(count as usize)
+            .and_then(|size| u32::try_from(size).ok())
+            .ok_or("native host argument block exceeds u32")?;
+        let arg_slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            arg_bytes.max(1),
+            3,
+        ));
+        let values = self.b.ins().stack_addr(types::I64, arg_slot, 0);
+        for index in 0..count {
+            let layout = if index == 0 {
+                first.map(|target| target.layout)
+            } else {
+                None
+            }
+            .map_or_else(|| self.read_layout(start + index), Ok)?;
+            self.compiler
+                .layouts
+                .prepare_bridge(&self.compiler.program.world, layout)?;
+            let offset = i64::from(index) * size_of::<Argument>() as i64;
+            let address = self.b.ins().iadd_imm_s(values, offset);
+            let id = self.b.ins().iconst(types::I32, i64::from(layout.0));
+            self.b.ins().store(
+                MemFlagsData::trusted(),
+                id,
+                address,
+                offset_of!(Argument, layout) as i32,
+            );
+            let data = self
+                .b
+                .ins()
+                .iadd_imm_s(address, offset_of!(Argument, data) as i64);
+            let components = if index == 0 {
+                if let Some(target) = first {
+                    self.load_target(target)?
+                } else {
+                    self.read(start)?
+                }
+            } else {
+                self.read(start + index)?
+            };
+            self.store_element(data, layout, &components)?;
+        }
+
+        let result_layout = if kind == B::Exit {
+            LayoutId::ABSENT
+        } else {
+            let layout = self.result_layout()?;
+            self.compiler
+                .layouts
+                .prepare_bridge(&self.compiler.program.world, layout)?;
+            layout
+        };
+        let args_slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             size_of::<Arguments>() as u32,
             3,
         ));
-        let args = self.b.ins().stack_addr(types::I64, slot, 0);
+        let args = self.b.ins().stack_addr(types::I64, args_slot, 0);
         let source = self.guest.map(|guest| {
             let span = guest.body.spans[self.pc];
             [guest.body.module.0, span.start, span.end]
         });
-        for (i, at) in [
+        for (index, offset) in [
             offset_of!(Arguments, module),
             offset_of!(Arguments, start),
             offset_of!(Arguments, end),
@@ -34,122 +118,45 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         .enumerate()
         {
             let word = if let Some(words) = source {
-                self.b.ins().iconst(types::I32, i64::from(words[i]))
+                self.b.ins().iconst(types::I32, i64::from(words[index]))
             } else {
                 self.b.ins().load(
                     types::I32,
                     MemFlagsData::trusted(),
                     self.ctx,
-                    abi::INDIRECT_SOURCE + 4 * i as i32,
+                    abi::INDIRECT_SOURCE + 4 * index as i32,
                 )
             };
             self.b
                 .ins()
-                .store(MemFlagsData::trusted(), word, args, at as i32);
+                .store(MemFlagsData::trusted(), word, args, offset as i32);
         }
-        let zero = self.b.ins().iconst(types::I64, 0);
-        let mut data = args;
-        let mut len = zero;
-        let mut first = zero;
-        let mut second = zero;
-        let operation = match kind {
-            B::Print | B::IoEprint | B::IoWrite | B::EnvVar => {
-                let text = self.single(start)?;
-                len = self
-                    .b
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), text, abi::TEXT_LEN);
-                data = self.b.ins().iadd_imm_s(text, i64::from(abi::TEXT_BYTES));
-                match kind {
-                    B::Print => Operation::Print,
-                    B::IoEprint => Operation::Error,
-                    B::IoWrite => Operation::Write,
-                    B::EnvVar => Operation::EnvVar,
-                    _ => unreachable!(),
-                }
-            }
-            B::IoWriteBytes => {
-                let [buffer, from, length] = self.sequence(start)?;
-                let base = self
-                    .b
-                    .ins()
-                    .iadd_imm_s(buffer, i64::from(abi::BUFFER_ELEMENTS));
-                data = self.b.ins().iadd(base, from);
-                len = length;
-                Operation::Write
-            }
-            B::IoFlush => Operation::Flush,
-            B::EnvArgs => Operation::Args,
-            B::EnvExecutable => Operation::Executable,
-            B::TimeNowMs => Operation::NowMs,
-            B::TimeMonotonicMs => Operation::MonotonicMs,
-            B::RandomFloat => Operation::RandomFloat,
-            B::IoReadLine => Operation::ReadLine,
-            B::TimeSleepMs | B::IoReadBytes | B::Exit => {
-                first = self.single(start)?;
-                match kind {
-                    B::TimeSleepMs => Operation::SleepMs,
-                    B::IoReadBytes => Operation::ReadBytes,
-                    B::Exit => Operation::Exit,
-                    _ => unreachable!(),
-                }
-            }
-            B::RandomInt => {
-                first = self.single(start)?;
-                second = self.single(start + 1)?;
-                Operation::RandomInt
-            }
-            B::IoReadUntil => {
-                let byte = self.single(start)?;
-                first = self.b.ins().uextend(types::I64, byte);
-                second = self.single(start + 1)?;
-                Operation::ReadUntil
-            }
-            _ => {
-                return Err(format!(
-                    "unsupported native ambient host operation {kind:?}"
-                ));
-            }
-        };
-
-        let result_layout = if kind == B::Exit {
-            None
-        } else {
-            let layout = self.result_layout()?;
-            let ty = self.compiler.layouts.layout(layout).ty;
-            self.host_result_layouts(ty)?;
-            Some(layout)
-        };
-        let layout = result_layout
-            .filter(|&id| !matches!(self.compiler.layouts.layout(id).form, Form::Scalar(_)))
-            .unwrap_or(LayoutId::ABSENT);
-        let layout = self.b.ins().iconst(types::I32, i64::from(layout.0 as i32));
-        for (offset, value) in [
-            (offset_of!(Arguments, data), data),
-            (offset_of!(Arguments, len), len),
-            (offset_of!(Arguments, first), first),
-            (offset_of!(Arguments, second), second),
+        for (offset, word) in [
+            (offset_of!(Arguments, layout), result_layout.0),
+            (offset_of!(Arguments, count), count),
         ] {
+            let value = self.b.ins().iconst(types::I32, i64::from(word));
             self.b
                 .ins()
                 .store(MemFlagsData::trusted(), value, args, offset as i32);
         }
         self.b.ins().store(
             MemFlagsData::trusted(),
-            layout,
+            values,
             args,
-            offset_of!(Arguments, layout) as i32,
+            offset_of!(Arguments, values) as i32,
         );
-        let result =
+
+        let result_slot =
             self.b
-                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
-        let result = self.b.ins().stack_addr(types::I64, result, 0);
-        let operation = self.b.ins().iconst(types::I32, operation as i64);
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 3));
+        let result = self.b.ins().stack_addr(types::I64, result_slot, 0);
+        let builtin = self.b.ins().iconst(types::I32, i64::from(builtin));
         let site = self.site();
-        let call = self.b.ins().call(
-            self.runtime.host,
-            &[self.ctx, operation, args, result, site],
-        );
+        let call = self
+            .b
+            .ins()
+            .call(self.runtime.host, &[self.ctx, builtin, args, result, site]);
         if kind == B::Exit {
             self.propagate();
             return Ok(());
@@ -159,61 +166,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let failed = self.failure_block();
         self.b.ins().brif(status, failed, &[], ready, &[]);
         self.b.switch_to_block(ready);
-        self.host_result(
-            dst,
-            result_layout.expect("a returning host call has a layout"),
-            result,
-        )
-    }
-
-    fn host_result_layouts(&mut self, root: TypeId) -> Result<(), String> {
-        let mut pending = vec![root];
-        let mut seen = HashSet::new();
-        while let Some(ty) = pending.pop() {
-            if !seen.insert(ty) {
-                continue;
-            }
-            let id = self.compiler.layout(ty)?;
-            let layout = self.compiler.layouts.layout(id);
-            if let Form::Sequence { element } = layout.form {
-                pending.push(element);
-            }
-            pending.extend(layout.fields.iter().map(|field| field.ty));
-            pending.extend(
-                layout
-                    .variants
-                    .iter()
-                    .flat_map(|variant| variant.fields.iter().map(|field| field.ty)),
-            );
-        }
-        Ok(())
-    }
-
-    fn host_result(&mut self, dst: Reg, layout: LayoutId, result: Value) -> Result<(), String> {
-        match self.compiler.layouts.layout(layout).form {
-            Form::Scalar(Scalar::Unit) => self.write(dst, &[]),
-            Form::Scalar(_) => {
-                let parts = parts(self.compiler.layouts.layout(layout));
-                let [ty] = parts.as_slice() else {
-                    return Err("host scalar result needs one machine word".to_owned());
-                };
-                let value = self.b.ins().load(*ty, MemFlagsData::trusted(), result, 0);
-                self.write(dst, &[value])
-            }
-            Form::Sequence { .. } => {
-                let buffer = self
-                    .b
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), result, 0);
-                self.full_buffer(dst, buffer)
-            }
-            _ => {
-                let value = self
-                    .b
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), result, 0);
-                self.write(dst, &[value])
-            }
-        }
+        let output = self.load_element(result, result_layout);
+        self.write(dst, &output)
     }
 }

@@ -11,7 +11,7 @@ use wizexec::compiled::abi::{
     self, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
 };
 use wizexec::compiled::layouts::Kind;
-use wizir::code::{Binding, BodyId, CaptureStorage, Program, Shape, TypeId, Types};
+use wizir::code::{Binding, BodyId, CaptureStorage, Program, Rep, Shape, TypeId, Types};
 use wizir::ids::{EnumId, StructId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::prelude::FAULT;
@@ -47,6 +47,7 @@ pub enum Form {
     Task { result: TypeId },
     Channel { element: TypeId },
     Fault,
+    Handle { declaration: StructId },
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -312,6 +313,7 @@ impl Layouts {
                 | Form::Task { .. }
                 | Form::Channel { .. }
                 | Form::Fault
+                | Form::Handle { .. }
                 | Form::Scalar(_)
                 | Form::Text => {}
                 _ => {
@@ -534,6 +536,25 @@ impl Layouts {
                 let info = world.structs.get(declaration.0 as usize).ok_or_else(|| {
                     format!("native layout names unknown struct {}", declaration.0)
                 })?;
+                if matches!(Rep::of_struct(declaration), Rep::Host(_) | Rep::Secret) {
+                    if arguments.len() != info.generics as usize {
+                        return Err(format!(
+                            "native layout has wrong arguments for struct {}",
+                            info.name
+                        ));
+                    }
+                    return Ok(Layout {
+                        ty,
+                        form: Form::Handle { declaration },
+                        value_size: POINTER_SIZE,
+                        value_align: POINTER_ALIGN,
+                        object_size: size_of::<wizexec::compiled::bridge::Handle>() as u32,
+                        object_align: align_of::<wizexec::compiled::bridge::Handle>() as u32,
+                        fields: Vec::new(),
+                        variants: Vec::new(),
+                        counted: Vec::new(),
+                    });
+                }
                 if !self.types.rep(ty).is_block() {
                     return Err(format!(
                         "native layout refuses builtin host object {}",

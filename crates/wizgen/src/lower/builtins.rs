@@ -6,7 +6,7 @@ use cranelift::prelude::{
     types::{F64, I8, I32, I64},
 };
 use wizexec::compiled::{
-    bridge::wizzy_host_call,
+    bridge::{wizzy_host_call, wizzy_outcome, wizzy_root},
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
     channel::{wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive, wizzy_channel_send},
     characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
@@ -75,6 +75,8 @@ runtime! {
     depth: wizzy_depth_exceeded(I64, I32) -> I32;
     checkpoint: wizzy_checkpoint(I64, I32) -> I32;
     trace: wizzy_trace(I64, I32);
+    root: wizzy_root(I64,I32)->I64;
+    outcome: wizzy_outcome(I64,I64)->I32;
     host: wizzy_host_call(I64,I32,I64,I64,I32) -> I32;
     byte_error: wizzy_byte_error(I64, I64, I64, I32, I32) -> I32;
     encode_utf8: wizzy_encode_utf8(I64, I32, I64) -> I64;

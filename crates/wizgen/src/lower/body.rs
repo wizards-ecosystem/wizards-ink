@@ -342,8 +342,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Ok(())
             }
             Op::Call(dst, Callee::Builtin(id), start, count, writes) => {
-                let kind = self.compiler.program.world.builtins[id.0 as usize].row.kind;
-                self.builtin(dst, kind, start, count, writes)
+                self.builtin(dst, id, start, count, writes)
             }
             Op::Call(dst, Callee::Fn(function), start, count, writes) => self.call(
                 dst,

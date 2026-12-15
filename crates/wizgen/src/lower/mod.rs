@@ -10,6 +10,7 @@ mod compare;
 mod constant;
 mod conversion;
 mod dictionaries;
+mod entry;
 mod erasure;
 mod format;
 mod host;
@@ -49,7 +50,7 @@ use wizexec::compiled::start;
 use wizexec::execution::{ConfigurationError, ExecutionProfile};
 use wizexec::runtime::RuntimeDriver;
 use wizir::code::{BodyId, Program, Shape, TypeId};
-use wizir::ids::{Close, MainAbi};
+use wizir::ids::Close;
 
 use super::JitCode;
 use builtins::Runtime;
@@ -62,6 +63,7 @@ use abi::Entry;
 
 pub struct Executable {
     entry: Entry,
+    launch: Launch,
     frame: usize,
     constants: usize,
     metadata: Metadata,
@@ -93,11 +95,14 @@ impl Executable {
         // describing its objects for the full duration of the call.
         unsafe {
             start::run(
-                self.entry,
-                self.metadata.table(),
+                start::Image {
+                    entry: self.entry,
+                    table: self.metadata.table(),
+                    frame: self.frame,
+                    constants: self.constants,
+                    launch: &self.launch,
+                },
                 profile,
-                self.frame,
-                self.constants,
                 limit,
                 driver,
             )
@@ -123,6 +128,7 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
     let sites = standalone::locations(program, &code.sites, &mut metadata)?;
     metadata.sites = sites;
     Ok(Executable {
+        launch: launch.clone(),
         entry,
         frame: code.frame,
         constants: program.consts.len(),
@@ -191,22 +197,37 @@ struct Compiler<'module, M> {
     adapter_frame: usize,
 }
 
+fn validate_launch(program: &Program, launch: &Launch) -> Result<(), String> {
+    let root = launch.root();
+    let required = Launch::unflagged_for(program);
+    if root == required.root() {
+        return Ok(());
+    }
+    let mut grants = root
+        .bounds()
+        .iter()
+        .map(|b| format!("{}:{}", b.effect, b.target))
+        .collect::<Vec<_>>();
+    grants.extend(
+        root.effects()
+            .iter()
+            .filter(|effect| !root.bounds().iter().any(|b| &b.effect == *effect))
+            .cloned(),
+    );
+    let allowance = wizexec::authority::Allowance::parse(&grants, true)
+        .map_err(|error| format!("invalid launch grants: {error}"))?;
+    if Launch::derive(program, &allowance).is_ok_and(|derived| derived.root() == root) {
+        Ok(())
+    } else {
+        Err("launch grants do not match the verified entry".to_owned())
+    }
+}
+
 fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result<Code, String> {
     let (_, types) = wizir::verify::verify(program).map_err(|error| error.to_string())?;
     let main = program.main.ok_or("native program needs a main function")?;
     let id = program.fns[main.function.0 as usize];
-    let root = program.body(id);
-    if main.abi != MainAbi::Ambient
-        || root.site.is_some()
-        || !root.params.is_empty()
-        || !matches!(types.get(root.result), Some(Shape::Unit))
-    {
-        return Err("native entry requires fn main() returning Unit".to_owned());
-    }
-    let required = Launch::unflagged_for(program);
-    if launch.root() != required.root() {
-        return Err("launch grants do not match the verified ambient entry".to_owned());
-    }
+    validate_launch(program, launch)?;
     let analysis = program.context();
     analysis.types.replace(types.clone());
     let runtime = Runtime::declare(module)?;
@@ -235,7 +256,8 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         task_entries: BTreeMap::new(),
         adapter_frame: 0,
     };
-    let entry = compiler.declare(id)?;
+    let target = compiler.declare(id)?;
+    let entry = entry::define(&mut compiler, id, target)?;
     let mut builder = FunctionBuilderContext::new();
     let mut sites = Vec::new();
     let mut checked = 0;

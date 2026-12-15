@@ -5,6 +5,7 @@ use super::Refused;
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
 use super::failure::{Cause, Failure, Unwind};
 use super::object::{Objects, Release};
+use super::services::Services;
 use crate::execution::{ConfigurationError, ExecutionProfile, FUEL};
 use crate::runtime::RuntimeDriver;
 
@@ -25,6 +26,7 @@ struct Task<'run, 'data> {
     state: &'run mut State,
     memory: &'run RefCell<Objects<'data>>,
     driver: &'run mut dyn RuntimeDriver,
+    services: &'run mut Services,
 }
 
 impl Task<'_, '_> {
@@ -39,23 +41,48 @@ impl Task<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Image<'data> {
+    pub entry: abi::Entry,
+    pub table: super::layouts::Table<'data>,
+    pub frame: usize,
+    pub constants: usize,
+    pub launch: &'data crate::authority::Launch,
+}
+
 /// # Safety
 /// The entry and every closer must be live code compiled against this table.
 /// The frame bound includes the calling convention's stack overhead.
 pub unsafe fn run(
-    entry: abi::Entry,
-    table: super::layouts::Table<'_>,
+    Image {
+        entry,
+        table,
+        frame,
+        constants,
+        launch,
+    }: Image<'_>,
     profile: ExecutionProfile,
-    frame: usize,
-    constants: usize,
     limit: u64,
     driver: &mut dyn RuntimeDriver,
 ) -> Result<Result<(), Failure>, ConfigurationError> {
     driver.begin_execution(profile)?;
     let memory = RefCell::new(Objects::new(table, limit));
+    let mut services = Services::new(launch);
     // SAFETY: All tasks and constants retire before this run releases its code and table.
-    let status =
-        unsafe { super::scheduler::run(entry, profile, frame, constants, &memory, driver) };
+    let status = unsafe {
+        super::scheduler::run(
+            entry,
+            profile,
+            frame,
+            constants,
+            &memory,
+            driver,
+            &mut services,
+        )
+    };
+    for handle in services.caps.take_directories() {
+        driver.release_directory(handle);
+    }
     let stats = memory.borrow().stats();
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
@@ -80,16 +107,22 @@ pub fn enter(
     body: impl FnOnce(&mut Context) -> Status,
 ) -> Result<(), Failure> {
     let mut state = State::default();
-    let status = activate(&mut state, memory, driver, |task| {
-        let mut context = Context {
-            depth_limit: profile.max_call_depth(),
-            fuel: FUEL,
-            floor,
-            task,
-            ..Context::new()
-        };
-        body(&mut context)
-    });
+    let status = activate(
+        &mut state,
+        memory,
+        driver,
+        &mut Services::default(),
+        |task| {
+            let mut context = Context {
+                depth_limit: profile.max_call_depth(),
+                fuel: FUEL,
+                floor,
+                task,
+                ..Context::new()
+            };
+            body(&mut context)
+        },
+    );
     state.unwind.finish(status)
 }
 
@@ -97,12 +130,14 @@ pub(super) fn activate<R>(
     state: &mut State,
     memory: &RefCell<Objects<'_>>,
     driver: &mut dyn RuntimeDriver,
+    services: &mut Services,
     body: impl FnOnce(*mut ()) -> R,
 ) -> R {
     let mut task = Task {
         state,
         memory,
         driver,
+        services,
     };
     body(ptr::from_mut(&mut task).cast())
 }
@@ -127,18 +162,14 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     }
 }
 
-pub(super) unsafe fn with_driver<R>(
+pub(super) unsafe fn access<R>(
     context: *mut Context,
-    source: crate::runtime::observations::SourceSite,
-    op: impl FnOnce(&mut dyn RuntimeDriver) -> R,
+    operation: impl FnOnce(&mut Objects<'_>, &mut Services, &mut dyn RuntimeDriver) -> R,
 ) -> R {
-    // SAFETY: The synchronous operation completes before suspension or guest reentry.
+    // SAFETY: The access ends before reentry, suspension or another task can run.
     unsafe {
         active(context, |task| {
-            task.driver.observation_site(Some(source));
-            let result = op(task.driver);
-            task.driver.observation_site(None);
-            result
+            operation(&mut task.memory.borrow_mut(), task.services, task.driver)
         })
     }
 }
@@ -167,7 +198,9 @@ pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: Stri
     // SAFETY: A runtime entry is called on the running task.
     unsafe {
         active(context, |task| {
-            task.state.unwind.raise(Cause::Panic(message), Some(site))
+            task.state
+                .unwind
+                .raise(Cause::Panic(task.services.caps.redact(message)), Some(site))
         })
     }
 }
@@ -567,7 +600,9 @@ pub unsafe extern "C" fn wizzy_panic(
             .expect("Wizzy text is UTF-8")
             .to_owned();
         active(context, |task| {
-            task.state.unwind.raise(Cause::Panic(text), Some(site))
+            task.state
+                .unwind
+                .raise(Cause::Panic(task.services.caps.redact(text)), Some(site))
         })
     }
 }

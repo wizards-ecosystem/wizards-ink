@@ -4,6 +4,8 @@ use wizexec::compiled::abi::{Close, LayoutId};
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
 use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{Shape, TypeId};
+use wizir::ids::Close as ResourceClose;
+use wizir::language;
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::prelude::DENIAL;
 use wizir::run_world::RunWorld;
@@ -39,6 +41,7 @@ impl Metadata {
         let mut data = Self::default();
         for entry in layouts.entries() {
             let first = index(data.payloads.len())?;
+            let mut host_release = u32::MAX;
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
                 Form::Erased => Kind::Erased,
@@ -49,6 +52,51 @@ impl Metadata {
                 Form::Fault => {
                     data.payload(entry.object_size, &[], &[], Name::default())?;
                     Kind::Fault
+                }
+                Form::Handle { declaration } => {
+                    let info = world.structs.get(declaration.0 as usize).ok_or_else(|| {
+                        format!("native metadata names unknown struct {}", declaration.0)
+                    })?;
+                    host_release = match info.close {
+                        None => u32::MAX,
+                        Some(ResourceClose::Fn(_)) => {
+                            return Err(format!(
+                                "native host handle {} requires a builtin close",
+                                info.name
+                            ));
+                        }
+                        Some(ResourceClose::Builtin(local)) => {
+                            let builtin =
+                                world.builtins.get(local.0 as usize).ok_or_else(|| {
+                                    format!(
+                                        "native host handle {} names an unknown close",
+                                        info.name
+                                    )
+                                })?;
+                            let global = builtin.id.0;
+                            let row =
+                                language::functions().get(global as usize).ok_or_else(|| {
+                                    format!(
+                                        "native host handle {} has an unknown release",
+                                        info.name
+                                    )
+                                })?;
+                            if !std::ptr::eq(row, builtin.row)
+                                || row.name != "close"
+                                || row.first_read
+                                || row.first_inout
+                            {
+                                return Err(format!(
+                                    "native host handle {} has an invalid release",
+                                    info.name
+                                ));
+                            }
+                            global
+                        }
+                    };
+                    let name = data.intern_name(&info.name)?;
+                    data.payload(entry.object_size, &[], &[], name)?;
+                    Kind::Handle
                 }
                 Form::Task { .. } => {
                     data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
@@ -167,6 +215,12 @@ impl Metadata {
                 kind,
                 first,
                 variants: index(data.payloads.len())? - first,
+                nominal: match entry.form {
+                    Form::Struct { declaration } | Form::Handle { declaration } => declaration.0,
+                    Form::Enum { declaration } => declaration.0,
+                    _ => u32::MAX,
+                },
+                host_release,
                 close: None,
             });
         }

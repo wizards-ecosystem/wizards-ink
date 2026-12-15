@@ -1,33 +1,32 @@
-use std::slice;
+use std::mem::MaybeUninit;
+use std::ptr;
 
-use crate::interp::builtins::{Output, STDIN_FAILED, draw_fraction, draw_integer};
+use crate::execution::FailureCause;
+use crate::interp::builtins::{Host, Outcome, Prepared, wait_kind};
+use crate::interp::value::Value;
 use crate::runtime::observations::SourceSite;
-use crate::runtime::{RuntimeDriver, host};
+use wizir::builtin::Builtin;
+use wizir::ids::ModuleId;
 use wizir::span::Span;
 
-use super::abi::{self, Context, SiteId, Status};
+use super::abi::{self, Context, Header, LayoutId, SiteId, Status};
+use super::failure::{Cause, Failure};
+use super::layouts::{Kind, Table};
 use super::scheduler::{self, Reply, Request};
-use super::{ambient, start, tasks};
+use super::{display, marshal, start, tasks, text};
 
-#[repr(u32)]
-#[derive(Clone, Copy, Debug)]
-pub enum Operation {
-    Print,
-    Error,
-    Write,
-    Flush,
-    Args,
-    Executable,
-    EnvVar,
-    NowMs,
-    MonotonicMs,
-    SleepMs,
-    RandomInt,
-    RandomFloat,
-    ReadLine,
-    ReadBytes,
-    ReadUntil,
-    Exit,
+#[repr(C)]
+#[derive(Debug)]
+pub struct Handle {
+    header: Header,
+    pub(super) value: Value,
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct Argument {
+    pub layout: LayoutId,
+    pub data: [MaybeUninit<u64>; 3],
 }
 
 #[repr(C)]
@@ -36,153 +35,244 @@ pub struct Arguments {
     pub module: u32,
     pub start: u32,
     pub end: u32,
-    pub data: *const u8,
-    pub len: usize,
-    pub layout: abi::LayoutId,
-    pub first: i64,
-    pub second: i64,
+    pub layout: LayoutId,
+    pub count: u32,
+    pub values: *const Argument,
 }
 
-/// # Safety
-/// The active task supplies its call site and lends a valid argument block. Its
-/// bytes are initialized and readable throughout the call, and text is UTF-8.
-/// A value-producing call supplies a writable, eight-byte aligned result word.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_host_call(
+fn builtin(index: u32) -> Builtin {
+    wizir::language::functions()[index as usize].kind
+}
+
+unsafe fn invoke(
     context: *mut Context,
-    operation: Operation,
-    arguments: *const Arguments,
-    result: *mut u64,
-    site: SiteId,
-) -> Status {
-    // SAFETY: The caller lends the argument storage until its task resumes and this returns.
-    let args = unsafe { &*arguments };
-    let source = SourceSite {
-        module: args.module,
-        span: Span::new(args.start, args.end),
-        body: None,
-        pc: None,
-    };
-    // SAFETY: This synchronous step lends only the initialized byte window to the driver.
-    let response = unsafe {
-        let input = slice::from_raw_parts(args.data, args.len);
-        start::with_driver(context, source, |driver| {
-            prepare(driver, operation, args, input)
-        })
-    };
-    // SAFETY: No runtime borrow crosses a suspension. The caller retains its result slot.
+    kind: Builtin,
+    mut args: Vec<Value>,
+    module: ModuleId,
+    span: Span,
+) -> Result<Outcome, Failure> {
+    // SAFETY: A wait retains only owned values on this stack. No driver borrow crosses the switch.
     unsafe {
-        let value = match response {
-            Ok(Answer::Wait(op)) => match scheduler::switch(context, Request::Wait(op)) {
-                Reply::Completed(completion) => match completion.result {
-                    Ok(host::Reply::Done) => Answer::Unit,
-                    Ok(host::Reply::Stdin(bytes)) => Answer::Input(bytes),
-                    Err(error) => {
-                        let message = if matches!(operation, Operation::SleepMs) {
-                            format!("sleep failed: {error}")
-                        } else {
-                            STDIN_FAILED.to_owned()
-                        };
-                        return start::panic_at(context, site, message);
-                    }
-                    _ => unreachable!("host reply does not match the submitted operation"),
-                },
-                Reply::Failed(error) => {
-                    let status = start::deliver(context, error);
-                    start::wizzy_trace(context, site);
-                    return status;
-                }
-                _ => unreachable!("a wait returns a completion or an interruption"),
+        let Some(wait) = wait_kind(kind) else {
+            return Ok(start::access(context, |_, services, driver| {
+                let host: &mut dyn Host = &mut services.bind(driver);
+                host.builtin(kind, &mut args, &[], module, span)
+            }));
+        };
+        let pending = start::access(context, |_, services, driver| {
+            let host: &mut dyn Host = &mut services.bind(driver);
+            host.driver().observation_site(Some(SourceSite {
+                module: module.0,
+                span,
+                body: None,
+                pc: None,
+            }));
+            let prepared = host.begin_wait(wait, &args, module, span);
+            let result = match prepared {
+                Ok(Prepared::Submit(op)) => Ok(Err(host.driver().submit(op))),
+                Ok(Prepared::Done(reply)) => Ok(Ok(reply)),
+                Err(error) => Err(Failure::new(Cause::Panic(error.message))),
+            };
+            host.driver().observation_site(None);
+            result
+        })?;
+        let reply = match pending {
+            Ok(reply) => reply,
+            Err(op) => match scheduler::switch(context, Request::Wait(op)) {
+                Reply::Completed(completion) => completion.result,
+                Reply::Failed(error) => return Err(error),
+                _ => unreachable!("a host wait returns a completion or an interruption"),
             },
-            Ok(Answer::Exit(code)) => return tasks::perform(context, Request::Exit(code, site)),
-            Ok(value) => value,
-            Err(message) => return start::panic_at(context, site, message),
         };
-        let header = match value {
-            Answer::Unit => return abi::RETURNED,
-            Answer::Bits(bits) => {
-                result.write(bits);
-                return abi::RETURNED;
-            }
-            Answer::Args(values) => ambient::strings(context, args.layout, &values).cast(),
-            Answer::Optional(value) => ambient::optional(context, args.layout, value.as_deref()),
-            Answer::Input(bytes) if matches!(operation, Operation::ReadLine) => {
-                ambient::line(context, args.layout, bytes)
-            }
-            Answer::Input(bytes) => ambient::bytes(context, args.layout, bytes),
-            Answer::Exit(_) | Answer::Wait(_) => {
-                unreachable!("the request settled before publication")
-            }
-        };
-        if header.is_null() {
-            start::wizzy_trace(context, site);
-            return abi::UNWINDING;
-        }
-        result.cast::<*mut abi::Header>().write(header);
-        abi::RETURNED
+        Ok(start::access(context, |_, services, driver| {
+            let host: &mut dyn Host = &mut services.bind(driver);
+            host.end_wait(wait, args, &[], reply, module, span)
+        }))
     }
 }
 
-enum Answer {
-    Unit,
-    Bits(u64),
-    Optional(Option<String>),
-    Args(Vec<String>),
-    Input(Option<Vec<u8>>),
-    Wait(host::OpId),
-    Exit(u8),
+fn close(host: &mut dyn Host, index: u32, value: Value) -> Outcome {
+    host.builtin(
+        builtin(index),
+        &mut vec![value],
+        &[],
+        ModuleId(0),
+        Span::new(0, 0),
+    )
 }
 
-fn prepare(
-    driver: &mut dyn RuntimeDriver,
-    operation: Operation,
-    args: &Arguments,
-    input: &[u8],
-) -> Result<Answer, String> {
-    let text = || std::str::from_utf8(input).expect("text argument is UTF-8");
-    let first = args.first;
-    let second = args.second;
-    let output = match operation {
-        Operation::Print => Output::Line(text()),
-        Operation::Error => Output::Error(text()),
-        Operation::Write => Output::Bytes(input),
-        Operation::Flush => Output::Flush,
-        Operation::Args => return Ok(Answer::Args(driver.args().to_vec())),
-        Operation::Executable => return Ok(Answer::Optional(driver.executable())),
-        Operation::EnvVar => return Ok(Answer::Optional(driver.env_var(text()))),
-        Operation::NowMs => return Ok(Answer::Bits(driver.now_ms() as u64)),
-        Operation::MonotonicMs => return Ok(Answer::Bits(driver.monotonic_ms() as u64)),
-        Operation::RandomInt => {
-            return Ok(Answer::Bits(draw_integer(driver, first, second)? as u64));
+fn discard(host: &mut dyn Host, table: Table<'_>, value: Value) {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Host(ref handle) => {
+                let id = handle.id().0;
+                if let Some(layout) = table.layouts.iter().find(|row| {
+                    row.kind == Kind::Handle && row.nominal == id && row.host_release != u32::MAX
+                }) {
+                    let _ = close(host, layout.host_release, value);
+                }
+            }
+            Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
+                pending.extend(fields.iter().cloned())
+            }
+            Value::List(list) => pending.extend(list.into_vec()),
+            _ => {}
         }
-        Operation::RandomFloat => return Ok(Answer::Bits(draw_fraction(driver).to_bits())),
-        Operation::SleepMs => {
-            let ms = u64::try_from(first).map_err(|_| "sleep_ms needs a duration >= 0")?;
-            return Ok(Answer::Wait(driver.submit(host::HostOp::Sleep { ms })));
+    }
+}
+
+pub(super) unsafe extern "C" fn release(context: *mut Context, object: *mut Header) -> Status {
+    // SAFETY: The last reference is restored only for this closer and consumed by retire.
+    unsafe {
+        let outcome = start::access(context, |memory, services, driver| {
+            let index = memory.table().layouts[(*object).layout.0 as usize].host_release;
+            close(
+                &mut services.bind(driver),
+                index,
+                (*object.cast::<Handle>()).value.clone(),
+            )
+        });
+        let status = match outcome {
+            Ok(_) => abi::RETURNED,
+            Err(error) => start::deliver(context, Failure::new(Cause::Panic(error.panic.message))),
+        };
+        let released = start::wizzy_retire(context, object);
+        start::merge(context, status, released)
+    }
+}
+
+/// # Safety
+/// The active entry supplies its root handle layout and takes one count on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_root(context: *mut Context, layout: LayoutId) -> *mut Header {
+    let mut root: *mut Header = ptr::null_mut();
+    // SAFETY: The launch supplied this root, and the pointer slot fits one owned handle.
+    unsafe {
+        let result = start::access(context, |memory, services, _| {
+            let value = services.root.take().expect("one root per launch");
+            marshal::write(
+                memory,
+                layout,
+                &value,
+                ptr::from_mut(&mut root).cast(),
+                (*context).floor,
+            )
+        });
+        if let Err(error) = result {
+            start::deliver(context, Failure::new(Cause::Memory(error)));
         }
-        Operation::ReadLine | Operation::ReadBytes | Operation::ReadUntil => {
-            let (count, until, name) = if matches!(operation, Operation::ReadUntil) {
-                (second, Some(first as u8), "read_until")
-            } else {
-                (first, None, "read_bytes")
-            };
-            let count =
-                u64::try_from(count).map_err(|_| format!("{name} count {count} is negative"))?;
-            let line = matches!(operation, Operation::ReadLine);
-            return Ok(Answer::Wait(driver.submit(host::HostOp::Stdin {
-                count,
-                until,
-                line,
-            })));
+    }
+    root
+}
+
+/// # Safety
+/// The entry transfers its initialized Result<Unit, E> with a displayable error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_outcome(context: *mut Context, result: *mut Header) -> Status {
+    // SAFETY: The checked entry returns one complete variant and its sole field.
+    unsafe {
+        let status = if (*result).tag == 0 {
+            abi::RETURNED
+        } else {
+            let rendered = start::inspect(context, None, |table| {
+                let field = table.slots((*result).layout, 1)[0];
+                let at = result.byte_add(field.offset as usize).cast::<u8>();
+                if table.layouts[field.layout.0 as usize].kind == Kind::Text {
+                    Ok(text::text_str(at.cast::<*const abi::Text>().read_unaligned()).to_owned())
+                } else {
+                    display::render(table, field.repr, at)
+                }
+            });
+            match rendered {
+                Some(text) => start::deliver(context, Failure::new(Cause::Entry(text))),
+                None => abi::UNWINDING,
+            }
+        };
+        let released = start::wizzy_cleanup(context, result);
+        start::merge(context, status, released)
+    }
+}
+
+/// # Safety
+/// The verified call supplies the exact language row and live, layout-matched
+/// argument slots. The result has room for its representation. Only the first
+/// inout parameter can be changed and the caller lends it exclusively.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_host_call(
+    context: *mut Context,
+    index: u32,
+    arguments: *const Arguments,
+    result: *mut u8,
+    site: SiteId,
+) -> Status {
+    // SAFETY: The suspended frame retains every operand until the operation has settled.
+    unsafe {
+        let args = &*arguments;
+        let inputs = std::slice::from_raw_parts(args.values, args.count as usize);
+        let values = start::inspect(context, Some(site), |table| {
+            inputs
+                .iter()
+                .map(|arg| {
+                    marshal::read(
+                        table,
+                        arg.layout,
+                        arg.data.as_ptr().cast(),
+                        (*context).floor,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let Some(values) = values else {
+            return abi::UNWINDING;
+        };
+        let outcome = invoke(
+            context,
+            builtin(index),
+            values,
+            ModuleId(args.module),
+            Span::new(args.start, args.end),
+        );
+        let answer = match outcome {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => {
+                if let FailureCause::Termination(code) = error.panic.cause {
+                    return tasks::perform(context, Request::Exit(code, site));
+                }
+                return start::panic_at(context, site, error.panic.message);
+            }
+            Err(error) => {
+                let status = start::deliver(context, error);
+                start::wizzy_trace(context, site);
+                return status;
+            }
+        };
+        let published = start::access(context, |memory, services, driver| {
+            if let Some(updated) = answer.writeback {
+                let first = &inputs[0];
+                assert_eq!(
+                    memory.table().layouts[first.layout.0 as usize].kind,
+                    Kind::Handle
+                );
+                let handle = first.data.as_ptr().cast::<*mut Handle>().read();
+                (*handle).value = updated;
+            }
+            let stored =
+                marshal::write(memory, args.layout, &answer.value, result, (*context).floor);
+            if stored.is_err() {
+                discard(&mut services.bind(driver), memory.table(), answer.value);
+            }
+            stored
+        });
+        match published {
+            Ok(()) => abi::RETURNED,
+            Err(error) => {
+                let status = start::deliver(context, Failure::new(Cause::Memory(error)));
+                start::wizzy_trace(context, site);
+                status
+            }
         }
-        Operation::Exit => {
-            let code = u8::try_from(first).map_err(|_| format!("invalid exit code {first}"))?;
-            driver.request_exit(code);
-            return Ok(Answer::Exit(code));
-        }
-    };
-    output.send(driver)?;
-    Ok(Answer::Unit)
+    }
 }
 
 const _: abi::HostCall = wizzy_host_call;

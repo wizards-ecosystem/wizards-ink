@@ -164,6 +164,13 @@ impl<'data> Renderer<'data> {
                     }
                     Kind::Channel => emit!(self.out, "channel"),
                     Kind::Task => emit!(self.out, "task"),
+                    Kind::Handle
+                        if self.table.layouts[header.layout.0 as usize].nominal
+                            == wizir::prelude::SECRET.0 =>
+                    {
+                        emit!(self.out, "<redacted>")
+                    }
+                    Kind::Handle => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Fault => emit!(self.out, "fault"),
                     Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Text => {

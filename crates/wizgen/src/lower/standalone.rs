@@ -31,6 +31,7 @@ pub fn object(
         metadata.names().as_bytes().to_vec(),
     )?;
     let layouts = static_data::define(&mut module, metadata.table(), &closers, names)?;
+    let record = record.encode().map_err(|error| error.to_string())?;
     let mut bytes = vec![0; size_of::<Launch>()];
     let mut description = DataDescription::new();
     let entry = module.declare_func_in_data(code.entry, &mut description);
@@ -39,12 +40,11 @@ pub fn object(
         (offset_of!(Launch, frame), code.frame),
         (offset_of!(Launch, constants), program.consts.len()),
         (offset_of!(Launch, site_count), code.sites.len()),
-        (offset_of!(Launch, name_bytes), metadata.names().len()),
+        (offset_of!(Launch, record_bytes), record.len()),
     ] {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    let limit = offset_of!(Launch, depth_limit);
-    bytes[limit..limit + 4].copy_from_slice(&record.profile.max_call_depth().to_le_bytes());
+    bytes.extend_from_slice(&record);
     let launch = define(&mut module, "wizzy_launch", description, bytes)?;
     let sites = define(
         &mut module,
