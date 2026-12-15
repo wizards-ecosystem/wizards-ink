@@ -138,7 +138,7 @@ pub struct Launch {
 pub struct Constant {
     pub state: u32,
     pub owner: *mut Header,
-    pub words: [std::mem::MaybeUninit<u64>; 3],
+    pub words: [u64; 3],
     pub(super) failure: Option<Box<super::failure::Failure>>,
 }
 
