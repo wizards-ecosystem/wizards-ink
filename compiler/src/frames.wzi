@@ -361,10 +361,16 @@ fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bo
             return false
         }
         let widened = widen(&w, actual)
-        if bound[index] < 0 || bound[index] == never {
+        if bound[index] < 0 {
             bound[index] = widened
+            return true
         }
-        return le(w, widened, bound[index])
+        let joined = wider(w, bound[index], widened)
+        if joined < 0 {
+            return false
+        }
+        bound[index] = joined
+        return true
     }
     if actual == never {
         return true

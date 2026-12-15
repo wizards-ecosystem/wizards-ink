@@ -238,10 +238,14 @@ impl Binding {
             .map(|&(_, ty)| ty)
     }
 
-    /// Binds `index`, or answers whether its binding is `ty` already.
-    fn set(&mut self, index: u32, ty: TypeId) -> bool {
-        if let Some(bound) = self.get(index) {
-            bound == ty
+    /// Binds `index`, joining an uninhabited occurrence with a later inhabited one.
+    fn set(&mut self, index: u32, ty: TypeId, types: &mut Types) -> bool {
+        if let Some((_, bound)) = self.0.iter_mut().find(|(slot, _)| *slot == index) {
+            let Some(joined) = types.join(*bound, ty) else {
+                return false;
+            };
+            *bound = joined;
+            true
         } else {
             self.0.push((index, ty));
             true
@@ -444,14 +448,7 @@ impl Types {
         let shape = self.shape(template).clone();
         if let Shape::Param(index) = shape {
             let actual = self.widen(actual);
-            if let Some((_, bound)) = binding.0.iter_mut().find(|(slot, _)| *slot == index) {
-                if self.is_never(*bound) {
-                    *bound = actual;
-                    return true;
-                }
-                return self.within(actual, *bound);
-            }
-            return binding.set(index, actual);
+            return binding.set(index, actual, self);
         }
         if self.is_never(actual) {
             return true;
