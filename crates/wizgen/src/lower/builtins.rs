@@ -13,8 +13,8 @@ use wizexec::compiled::{
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat, wizzy_depth_exceeded,
         wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay,
-        wizzy_reserve, wizzy_retire, wizzy_separate, wizzy_slice_len, wizzy_stack_exhausted,
-        wizzy_suppress, wizzy_trace, wizzy_trap,
+        wizzy_reserve, wizzy_retire, wizzy_separate, wizzy_slice_len, wizzy_splice,
+        wizzy_stack_exhausted, wizzy_suppress, wizzy_trace, wizzy_trap,
     },
     text::{
         wizzy_render, wizzy_text_compare, wizzy_text_join, wizzy_text_length, wizzy_text_match,
@@ -71,6 +71,7 @@ runtime! {
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
+    splice: wizzy_splice(I64,I64,I64,I64,I64,I32) -> I32;
     concat: wizzy_concat(I64,I64,I64) -> I64;
     text_parts: wizzy_text_parts(I64,I32,I32,I64,I64,I32,I32) -> I64;
     text_join: wizzy_text_join(I64,I32,I64,I64,I32) -> I64;

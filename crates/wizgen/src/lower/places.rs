@@ -11,13 +11,36 @@ use super::layouts::{Field, Form};
 pub(super) struct Target {
     pub(super) location: Location,
     pub(super) layout: LayoutId,
+    pub(super) window: Option<Window>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Window {
+    pub(super) from: Value,
+    pub(super) len: Value,
+}
+
+impl Target {
+    pub(super) fn register(reg: Reg, layout: LayoutId) -> Self {
+        Self {
+            location: Location::Register(reg),
+            layout,
+            window: None,
+        }
+    }
+
+    pub(super) fn backing(self) -> Self {
+        Self {
+            window: None,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Location {
     Register(Reg),
     Memory(Value),
-    Window([Value; 3]),
 }
 
 fn local(root: Root) -> Result<Reg, String> {
@@ -73,12 +96,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn project(&mut self, place: Place, exclusive: bool) -> Result<Target, String> {
         let reg = local(place.root)?;
         let path = &self.compiler.program.paths[place.path as usize];
-        let mut target = Target {
-            location: Location::Register(reg),
-            layout: self.read_layout(reg)?,
-        };
+        let mut target = Target::register(reg, self.read_layout(reg)?);
         for &projection in path {
-            let mut values = self.load_target(target)?;
+            if exclusive && matches!(projection, Proj::Index(_)) {
+                let source = target.backing();
+                let values = self.load_target(source)?;
+                self.reserve(source, &values, 0)?;
+            }
+            let values = self.load_target(target)?;
             match projection {
                 Proj::Index(index) | Proj::Slice(index) => {
                     let Form::Sequence { element } =
@@ -86,10 +111,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     else {
                         return Err("sequence projection on a non-sequence".to_owned());
                     };
-                    if exclusive && !matches!(target.location, Location::Window(_)) {
-                        values = self.reserve(target, &values, 0)?.to_vec();
-                    }
                     if matches!(projection, Proj::Slice(_)) {
+                        self.check_slice_element(element)?;
                         let (from, to, inclusive) = self.range(index)?;
                         let site = self.site();
                         let call = self.b.ins().call(
@@ -102,14 +125,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let failed = self.plan(self.body.unwind[self.pc]);
                         self.b.ins().brif(invalid, failed, &[], valid, &[]);
                         self.b.switch_to_block(valid);
-                        let start = self.b.ins().iadd(values[1], from);
-                        target.location = Location::Window([values[0], start, len]);
+                        let from = target
+                            .window
+                            .map_or(from, |window| self.b.ins().iadd(window.from, from));
+                        target.window = Some(Window { from, len });
                     } else {
                         let index = self.single(index)?;
                         let layout = self.compiler.layout(element)?;
                         let address = self.element_address(&values, layout, index)?;
                         target = Target {
                             location: Location::Memory(address),
+                            window: None,
                             layout,
                         };
                     }
@@ -126,6 +152,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     let address = self.b.ins().iadd_imm_s(object, i64::from(field.offset));
                     target = Target {
                         location: Location::Memory(address),
+                        window: None,
                         layout: self.compiler.layout(field.ty)?,
                     };
                 }
@@ -142,14 +169,23 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn load_target(&mut self, target: Target) -> Result<Vec<Value>, String> {
-        match target.location {
-            Location::Register(reg) => self.read(reg),
-            Location::Memory(address) => Ok(self.load_element(address, target.layout)),
-            Location::Window(values) => Ok(values.to_vec()),
+        let mut values = match target.location {
+            Location::Register(reg) => {
+                self.read_as(reg, self.compiler.layouts.layout(target.layout).ty)?
+            }
+            Location::Memory(address) => self.load_element(address, target.layout),
+        };
+        if let Some(window) = target.window {
+            values[1] = self.b.ins().iadd(values[1], window.from);
+            values[2] = window.len;
         }
+        Ok(values)
     }
 
     pub(super) fn store_target(&mut self, target: Target, values: &[Value]) -> Result<(), String> {
+        if target.window.is_some() {
+            return Err("a slice update must splice the backing sequence".to_owned());
+        }
         match target.location {
             Location::Register(reg) => {
                 self.set(reg, values);
@@ -159,13 +195,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Ok(())
             }
             Location::Memory(address) => self.store_element(address, target.layout, values),
-            Location::Window(_) => {
-                Err("native slice replacement needs a backing sequence".to_owned())
-            }
         }
     }
 
     pub(super) fn move_out(&mut self, target: Target, owner: Value) {
+        if target.window.is_some() {
+            self.retain(owner);
+            return;
+        }
         match target.location {
             Location::Register(reg) => {
                 self.take(reg);
@@ -176,7 +213,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .ins()
                     .store(MemFlagsData::trusted(), empty, address, 0);
             }
-            Location::Window(_) => self.retain(owner),
         }
     }
 
@@ -202,7 +238,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return Err("a projection update needs an owned local source".to_owned());
         }
         let values = self.read(reg)?;
+        let destination = target.root;
         let target = self.project(target, true)?;
+        if let Some(window) = target.window {
+            let failed = self.plan(self.body.unwind[self.pc]);
+            self.splice(target.backing(), window, &values, failed)?;
+            if source.mode == Mode::Move && source.place.root != destination {
+                self.release(reg);
+            }
+            return Ok(());
+        }
         if self.counted_layout(target.layout) {
             if source.mode == Mode::Copy
                 || matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)))

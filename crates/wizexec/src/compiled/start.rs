@@ -231,6 +231,43 @@ pub unsafe extern "C" fn wizzy_slice_len(
 }
 
 /// # Safety
+/// The destination owns its window, the segment borrows a distinct count and the
+/// two buffers share a copyable element layout. Both descriptors live on the caller's stack.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_splice(
+    context: *mut Context,
+    destination: *mut abi::Sequence,
+    from: u64,
+    removed: u64,
+    replacement: *const abi::Sequence,
+    site: SiteId,
+) -> Status {
+    // SAFETY: Only the destination changes, after every fallible check succeeds.
+    unsafe {
+        let destination = &mut *destination;
+        if from > destination.len || removed > destination.len - from {
+            let request = crate::interp::value::SliceRequest::new(
+                from as i64,
+                from.saturating_add(removed) as i64,
+                false,
+            );
+            let message = request.bounds(destination.len as usize).unwrap_err();
+            return panic_at(context, site, message);
+        }
+        active(context, |task| {
+            let result = task
+                .memory
+                .borrow_mut()
+                .splice(destination, from, removed, &*replacement);
+            match result {
+                Ok(()) => abi::RETURNED,
+                Err(error) => task.unwind.raise(Cause::Memory(error), Some(site)),
+            }
+        })
+    }
+}
+
+/// # Safety
 /// Both windows borrow initialized buffers of the same element type for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_concat(

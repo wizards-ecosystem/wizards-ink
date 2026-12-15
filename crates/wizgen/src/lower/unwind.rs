@@ -77,6 +77,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let Some(pointer) = self.take(reg) else {
             return failed;
         };
+        self.abandon_pointer(pointer, closer, failed)
+    }
+
+    pub(super) fn abandon_returned(&mut self, pointer: Value) {
+        let failed = self.b.ins().iconst(types::I32, i64::from(abi::UNWINDING));
+        self.abandon_pointer(pointer, self.runtime.cleanup, failed);
+    }
+
+    fn abandon_pointer(&mut self, pointer: Value, closer: FuncRef, failed: Value) -> Value {
         let call = self.b.ins().call(closer, &[self.ctx, pointer]);
         let status = self.b.inst_results(call)[0];
         let suppress = self.b.create_block();

@@ -2,9 +2,10 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{BodyId, Mode, Op, ParamMode, Reg, Shape, Type};
+use wizir::code::{BodyId, Mode, Op, ParamMode, Reg, Shape, Type, Writeback};
 
 use super::body::Emit;
+use super::places::Target;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
@@ -127,25 +128,32 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
         self.require_frame();
         let mut writebacks = Vec::new();
-        for (i, param) in callee.params.iter().enumerate() {
-            if param.mode == ParamMode::Inout {
-                let write = program.writebacks[writes as usize]
-                    .iter()
-                    .find(|write| write.param == i as u32)
-                    .ok_or("missing inout writeback")?;
-                let target = self.project(write.source.place, true)?;
-                writebacks.push((target, write.source.mode == Mode::Copy));
-            }
+        for &write in &program.writebacks[writes as usize] {
+            let target = self.project(write.source.place, true)?;
+            writebacks.push((target, write, 0usize));
         }
-        let mut destinations = writebacks.iter().copied();
+        let bottom = matches!(program.types.get(callee.result), Some(Shape::Never));
+        let layout = if bottom {
+            None
+        } else {
+            Some(self.result_layout()?)
+        };
+        let width = layout.map_or(0, |id| parts(self.compiler.layouts.layout(id)).len());
+        let mut offset = 1 + width;
         let mut args = vec![self.ctx];
         let mut lent = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {
-                let (target, copy) = destinations.next().ok_or("missing inout destination")?;
+                let (destination, write, output) = writebacks
+                    .iter_mut()
+                    .find(|(_, write, _)| write.param == i as u32)
+                    .ok_or("missing inout writeback")?;
+                let target = *destination;
                 let values = self.load_target(target)?;
+                *output = offset;
+                offset += values.len();
                 if self.counted_layout(target.layout) {
-                    if copy {
+                    if write.source.mode == Mode::Copy {
                         self.retain(values[0]);
                     } else {
                         self.move_out(target, values[0]);
@@ -180,28 +188,65 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.release(reg);
         }
         self.status(returned[0]);
-        let bottom = matches!(program.types.get(callee.result), Some(Shape::Never));
-        if bottom {
+        let Some(layout) = layout else {
             let kind = self
                 .b
                 .ins()
                 .iconst(types::I32, abi::TrapKind::Unreachable as i64);
             self.raise(kind);
             return Ok(());
-        }
-        let layout = self.result_layout()?;
-        let width = parts(self.compiler.layouts.layout(layout)).len();
-        let mut next = 1 + width;
-        for (target, copy) in writebacks {
-            let width = parts(self.compiler.layouts.layout(target.layout)).len();
-            if copy && self.counted_layout(target.layout) {
-                let previous = self.load_target(target)?;
-                self.release_pointer(previous[0]);
+        };
+        for (index, &(target, write, start)) in writebacks.iter().enumerate() {
+            let size = parts(self.compiler.layouts.layout(target.layout)).len();
+            let values = &returned[start..start + size];
+            if let Some(window) = target.window {
+                let failed = self.b.create_block();
+                self.splice(target.backing(), window, values, failed)?;
+                self.release_pointer(values[0]);
+                let done = self.b.create_block();
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(failed);
+                self.b.set_cold_block(failed);
+                self.failed_delivery(&writebacks[index..], &returned, layout);
+                self.b.switch_to_block(done);
+            } else {
+                if write.source.mode == Mode::Copy && self.counted_layout(target.layout) {
+                    let previous = self.load_target(target)?;
+                    self.release_pointer(previous[0]);
+                }
+                self.store_target(target, values)?;
             }
-            self.store_target(target, &returned[next..next + width])?;
-            next += width;
         }
         self.write(dst, &returned[1..][..width])
+    }
+
+    fn failed_delivery(
+        &mut self,
+        pending: &[(Target, Writeback, usize)],
+        returned: &[Value],
+        result: abi::LayoutId,
+    ) {
+        let depth = self.context_word(abi::CONTEXT_DEPTH);
+        let occupied = self.b.ins().iadd_imm_s(depth, 1);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            occupied,
+            self.ctx,
+            abi::CONTEXT_DEPTH,
+        );
+        for &(target, _, start) in pending.iter().rev() {
+            if self.counted_layout(target.layout) {
+                self.abandon_returned(returned[start]);
+            }
+        }
+        if self.counted_layout(result) {
+            self.abandon_returned(returned[1]);
+        }
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
+        let plan = self.plan(pending[0].1.return_plan);
+        self.b.ins().jump(plan, &[]);
     }
 
     pub(super) fn finish(&mut self, reg: Reg) -> Result<(), String> {

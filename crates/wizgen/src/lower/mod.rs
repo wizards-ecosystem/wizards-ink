@@ -15,6 +15,7 @@ mod numeric;
 mod places;
 mod sequences;
 mod signatures;
+mod slice;
 mod standalone;
 mod static_data;
 mod text;

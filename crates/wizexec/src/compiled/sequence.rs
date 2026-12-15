@@ -42,19 +42,99 @@ impl Objects<'_> {
             let right_data = right_buffer.as_ptr().add(1).cast::<u8>().add(right_start);
             ptr::copy_nonoverlapping(left_data, destination, left_bytes);
             ptr::copy_nonoverlapping(right_data, destination.add(left_bytes), right_bytes);
-            let copied = Extent {
-                bytes,
-                base: size_of::<Buffer>(),
-                count,
+            retain_range(result, 0, count, stride, offsets);
+        }
+        Ok(result)
+    }
+
+    /// # Safety
+    /// `destination` owns one count of its initialized buffer. `replacement` borrows a live
+    /// initialized buffer with its own count, including when both windows share storage.
+    /// Both buffers have the same layout, the replacement descriptor remains live independently
+    /// of destination mutation, and removed list elements need no guest closer.
+    pub unsafe fn splice(
+        &mut self,
+        destination: &mut Sequence,
+        from: u64,
+        removed: u64,
+        replacement: &Sequence,
+    ) -> Result<(), Refused> {
+        let original =
+            NonNull::new(destination.buffer).expect("a sequence has an initialized buffer");
+        let source =
+            NonNull::new(replacement.buffer).expect("a sequence has an initialized buffer");
+        // SAFETY: The owned destination and borrowed replacement stay live through preflight.
+        let (original_buffer, source_buffer) = unsafe { (original.as_ref(), source.as_ref()) };
+        let layout = original_buffer.header.layout;
+        assert_eq!(source_buffer.header.layout, layout);
+        if original == source {
+            assert!(original_buffer.header.count.get() > 1);
+        }
+        let (kind, stride, offsets) = self.table.payload(layout, 0);
+        assert!(matches!(kind, Kind::Buffer | Kind::Bytes));
+        window(destination, original_buffer, stride)?;
+        let (source_start, source_bytes) = window(replacement, source_buffer, stride)?;
+        assert!(from <= destination.len && removed <= destination.len - from);
+        let len = (destination.len - removed)
+            .checked_add(replacement.len)
+            .ok_or(Refused::Exhausted)?;
+        buffer_bytes(len, stride)?;
+        let prefix_bytes = element_bytes(from, stride)?;
+        let removed_bytes = element_bytes(removed, stride)?;
+        let tail = destination.len - from - removed;
+        let tail_bytes = element_bytes(tail, stride)?;
+        let source_count = usize::try_from(replacement.len).map_err(|_| Refused::Exhausted)?;
+        let removed_count = usize::try_from(removed).map_err(|_| Refused::Exhausted)?;
+        let mut pending = Vec::new();
+        let direct = removed_count
+            .checked_mul(offsets.len())
+            .ok_or(Refused::Exhausted)?;
+        pending
+            .try_reserve(direct)
+            .map_err(|_| Refused::Exhausted)?;
+        if removed == 0 && replacement.len == 0 {
+            return Ok(());
+        }
+
+        let growth = replacement.len.saturating_sub(removed);
+        // SAFETY: All fallible sizing and range work is complete. `reserve` either preserves
+        // the destination on refusal or returns a unique buffer with a zero-based window.
+        unsafe { self.reserve(destination, layout, growth)? };
+        let target = NonNull::new(destination.buffer).expect("reserve keeps an initialized buffer");
+        debug_assert_ne!(target, source);
+        // SAFETY: The source remains borrowed, the target is unique, and all byte extents
+        // were checked before reserve changed the destination.
+        unsafe {
+            retain_range(source, source_start, source_count, stride, offsets);
+
+            let dropped = Extent {
+                bytes: 0,
+                base: size_of::<Buffer>() + prefix_bytes,
+                count: removed_count,
                 stride,
                 offsets,
             };
-            copied.children(result.cast::<Header>(), |child| {
+            dropped.children(target.cast::<Header>(), |child| {
                 let count = &child.as_ref().count;
-                count.set(count.get() + 1);
+                let remaining = count.get() - 1;
+                count.set(remaining);
+                if remaining == 0 {
+                    pending.push(child);
+                }
             });
+            let retired = self.drain(None, &mut pending, Release::Consumed);
+            debug_assert!(retired.is_none());
+
+            let elements = target.as_ptr().add(1).cast::<u8>();
+            let old_tail = elements.add(prefix_bytes + removed_bytes);
+            let new_tail = elements.add(prefix_bytes + source_bytes);
+            ptr::copy(old_tail, new_tail, tail_bytes);
+            let incoming = source.as_ptr().add(1).cast::<u8>().add(source_start);
+            ptr::copy_nonoverlapping(incoming, elements.add(prefix_bytes), source_bytes);
+            (*target.as_ptr()).len = len;
+            destination.len = len;
         }
-        Ok(result)
+        Ok(())
     }
 
     /// # Safety
@@ -110,17 +190,7 @@ impl Objects<'_> {
             let source_bytes = source.as_ptr().add(1).cast::<u8>().add(start_bytes);
             let target_bytes = fresh.as_ptr().add(1).cast::<u8>();
             ptr::copy_nonoverlapping(source_bytes, target_bytes, active_bytes);
-            let copied = Extent {
-                bytes,
-                base: size_of::<Buffer>(),
-                count: live_count,
-                stride,
-                offsets,
-            };
-            copied.children(fresh.cast::<Header>(), |child| {
-                let count = &child.as_ref().count;
-                count.set(count.get() + 1);
-            });
+            retain_range(fresh, 0, live_count, stride, offsets);
             if unique {
                 old.header.count.set(0);
                 let retired = self.drain(
@@ -148,6 +218,31 @@ fn window(sequence: &Sequence, buffer: &Buffer, stride: usize) -> Result<(usize,
         element_bytes(sequence.start, stride)?,
         element_bytes(sequence.len, stride)?,
     ))
+}
+
+/// # Safety
+/// The indicated initialized elements each hold their recorded counted children.
+unsafe fn retain_range(
+    buffer: NonNull<Buffer>,
+    start: usize,
+    count: usize,
+    stride: usize,
+    offsets: &[u32],
+) {
+    let range = Extent {
+        bytes: 0,
+        base: size_of::<Buffer>() + start,
+        count,
+        stride,
+        offsets,
+    };
+    // SAFETY: The caller supplies live initialized elements and matching pointer offsets.
+    unsafe {
+        range.children(buffer.cast::<Header>(), |child| {
+            let count = &child.as_ref().count;
+            count.set(count.get() + 1);
+        });
+    }
 }
 
 impl Objects<'_> {

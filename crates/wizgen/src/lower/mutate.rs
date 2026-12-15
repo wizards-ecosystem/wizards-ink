@@ -1,14 +1,14 @@
-use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
+use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizir::builtin::Builtin as B;
 use wizir::bytes::Operation;
-use wizir::code::{Reg, Type};
+use wizir::code::{Reg, Type, Writeback};
 
 use super::body::Emit;
 use super::layouts::Form;
-use super::places::{Location, Target};
+use super::places::Target;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn builtin(
@@ -29,13 +29,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             (B::BytesNumber(Operation::Read, number, endian), []) => {
                 self.read_number(dst, start, number, endian)?;
             }
-            (
-                B::BytesNumber(op @ (Operation::Write | Operation::Push), number, endian),
-                [receiver],
-            ) if receiver.param == 0 => {
-                let target = self.project(receiver.source.place, true)?;
-                self.write_number(start, target, number, endian, op == Operation::Push)?;
-                self.write(dst, &[])?;
+            (_, [receiver]) if receiver.param == 0 => {
+                self.update_sequence(dst, kind, start, receiver)?
             }
             (B::ListConcat | B::BytesConcat, []) if count == 2 => {
                 let left = self.borrowed(start)?;
@@ -53,11 +48,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 B::ListContains | B::ListIndexOf | B::ListMin | B::ListMax | B::ListInsertionPoint,
                 [],
             ) => self.search(dst, kind, start)?,
-            (B::ListSort | B::ListSwap, [receiver]) if receiver.param == 0 => {
-                let target = self.project(receiver.source.place, true)?;
-                self.reorder(kind, start, target)?;
-                self.write(dst, &[])?;
-            }
             (B::ListSorted, []) => {
                 let layout = self.read_layout(start)?;
                 if matches!(self.typing.before(self.pc, start), Some(Type::Lent(_))) {
@@ -65,14 +55,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     self.retain(values[0]);
                     self.own(start, values[0]);
                 }
-                let values = self.reorder(
-                    kind,
-                    start,
-                    Target {
-                        location: Location::Register(start),
-                        layout,
-                    },
-                )?;
+                let values = self.reorder(kind, start, Target::register(start, layout))?;
                 self.take(start);
                 self.write(dst, &values)?;
             }
@@ -81,20 +64,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let layout = self.read_layout(start)?;
                 let index = self.single(start + 1)?;
                 self.lookup(dst, sequence, layout, index, None)?;
-            }
-            (B::ListPush | B::BytesPush | B::ListPop, [receiver]) if receiver.param == 0 => {
-                let target = self.project(receiver.source.place, true)?;
-                let values = self.load_target(target)?;
-                if kind == B::ListPop {
-                    let sequence: [Value; 3] =
-                        values.try_into().map_err(|_| "pop requires a sequence")?;
-                    let index = self.b.ins().iadd_imm_s(sequence[2], -1);
-                    self.lookup(dst, sequence, target.layout, index, Some(target))?;
-                } else {
-                    let sequence = self.reserve(target, &values, 1)?;
-                    self.push(target, sequence, start + 1)?;
-                    self.write(dst, &[])?;
-                }
             }
             (B::Print | B::IoEprint | B::IoWrite | B::IoWriteBytes | B::IoFlush, []) => {
                 self.host_output(dst, kind, start)?;
@@ -106,6 +75,58 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             if start + i != dst && !writes.iter().any(|write| write.param == i) {
                 self.release(start + i);
             }
+        }
+        Ok(())
+    }
+
+    fn update_sequence(
+        &mut self,
+        dst: Reg,
+        kind: B,
+        start: Reg,
+        receiver: &Writeback,
+    ) -> Result<(), String> {
+        let place = self.project(receiver.source.place, true)?;
+        let target = if place.window.is_some() {
+            let values = self.load_target(place)?;
+            let temporary = Target::register(self.body.registers, place.layout);
+            self.retain(values[0]);
+            self.store_target(temporary, &values)?;
+            temporary
+        } else {
+            place
+        };
+
+        match kind {
+            B::BytesNumber(op @ (Operation::Write | Operation::Push), number, endian) => {
+                self.write_number(start, target, number, endian, op == Operation::Push)?;
+            }
+            B::ListSort | B::ListSwap => {
+                self.reorder(kind, start, target)?;
+            }
+            B::ListPush | B::BytesPush => {
+                let values = self.load_target(target)?;
+                let sequence = self.reserve(target, &values, 1)?;
+                self.push(target, sequence, start + 1)?;
+            }
+            B::ListPop => {
+                let sequence: [Value; 3] = self
+                    .load_target(target)?
+                    .try_into()
+                    .map_err(|_| "pop requires a sequence")?;
+                let index = self.b.ins().iadd_imm_s(sequence[2], -1);
+                self.lookup(dst, sequence, target.layout, index, Some(target))?;
+            }
+            _ => return Err(format!("unsupported native mutation {kind:?}")),
+        }
+        if kind != B::ListPop {
+            self.write(dst, &[])?;
+        }
+        if let Some(window) = place.window {
+            let segment = self.load_target(target)?;
+            let failed = self.plan(receiver.return_plan);
+            self.splice(place.backing(), window, &segment, failed)?;
+            self.release(self.body.registers);
         }
         Ok(())
     }
@@ -143,21 +164,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().brif(ready, done, &[buffer.into()], slow, &[]);
         self.b.switch_to_block(slow);
         self.b.set_cold_block(slow);
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            size_of::<abi::Sequence>() as u32,
-            3,
-        ));
-        let window = self.b.ins().stack_addr(types::I64, slot, 0);
-        for (value, offset) in [
-            (buffer, abi::SEQUENCE_BUFFER),
-            (start, abi::SEQUENCE_START),
-            (len, abi::SEQUENCE_LEN),
-        ] {
-            self.b
-                .ins()
-                .store(MemFlagsData::trusted(), value, window, offset);
-        }
+        let window = self.sequence_slot([buffer, start, len]);
         let id = self.b.ins().iconst(types::I32, i64::from(target.layout.0));
         let extra = self.b.ins().iconst(types::I64, i64::from(additional));
         let call = self
