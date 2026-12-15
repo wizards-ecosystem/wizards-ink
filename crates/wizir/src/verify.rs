@@ -1177,10 +1177,14 @@ fn body_maps(program: &Program) -> Result<(), InvalidBytecode> {
         .chain(&program.tests)
         .chain(&program.consts)
     {
-        CodeLocation::default().get(
+        let entry = CodeLocation::default().get(
             &program.bodies,
             body.0,
             "a body map names an existing body",
+        )?;
+        CodeLocation::in_body(body.0 as usize).require(
+            entry.site.is_none() && entry.captures.is_empty(),
+            "a function, test or constant needs no closure environment",
         )?;
     }
     Ok(())

@@ -448,12 +448,11 @@ tag past its list is refused.
 | `ownership` | none, counted, linear (a linear value whose type holds no resource), resource (a linear value whose type can hold one) |
 | `mode` | copy, move, borrow |
 | `param` | by value, inout, read; then `ownership` |
-| `rep` | `Int`; `Float`; fixed, then an `int-kind` other than `Int64`; raw, then `float-kind`; `Bool`; unit; string; bytes; secret; list; map; set; deque; heap; tuple, then `u32` arity; struct, then `u32`; enum, then `u32`; closure; callable; task; channel; fault; lease; any |
-| `type` | void; owned, then `rep`; lent, then `rep` |
+| Register type | owned (1) or lent (2), then a `u32` type index |
 | `root` | local, then `u32` register; capture, then `u32` index |
 | `place` | `root`, `u32` path index |
 | `operand` | `place`, `mode` |
-| `proj` | field, index, key, slice; then `u32` (the field number or a register) |
+| `proj` | field, index, key or slice, then `u32` field or register. Payload (4) takes a `u32` variant and a `u32` field |
 | `capture-src` | shared, then `root`; boxed, then `root`; snapshot, then `operand` |
 | `callee` | function, then `u32`; dictionary call, then `u32`; builtin, then `u32` index into the image's builtin table; struct, then `u32`; variant, then `u32` enum and `u32` variant; value, then `u32` register; bound call, then `u32` dictionary register and `u32` bound call |
 | `num-kind` | integer, then `int-kind`; raw, then `float-kind` |
@@ -484,7 +483,7 @@ An image is these sections in this order, and nothing follows them.
 | Functions | `seq` of `u32` body, `item` site and `u32` instance, which instance of its site's generic function the body is; a function's name, module and span are its body's |
 | Tests, constants | `seq u32` body, each |
 | Entry | `opt` of `u32` function and its ABI (no parameters, or the root `Caps`) |
-| Entry effects | `seq str`: the effects the entry needs, strictly ascending, empty without an entry; what an unflagged launch grants |
+| Entry effects | `seq str` of strictly ascending effect names, empty without an entry. The host derives grants from reachable code ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)) |
 | Strings, numbers, format specs | `seq str`, `seq number`, `seq spec` |
 | Paths, captures, writebacks | `seq seq proj`, `seq seq capture-src`, `seq seq writeback` |
 | Cleanup plans | `seq plan` |

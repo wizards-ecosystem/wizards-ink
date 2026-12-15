@@ -16,7 +16,7 @@ const ELEMENTS: usize = 8;
 #[derive(Clone, Copy)]
 struct Scope<'scope> {
     args: &'scope [TypeId],
-    outer: Option<&'scope Scope<'scope>>,
+    outer: Option<&'scope Self>,
 }
 
 /// Whether `value` is a value of `ty`, a type of the body's scope.

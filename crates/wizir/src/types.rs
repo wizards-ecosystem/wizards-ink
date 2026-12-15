@@ -778,10 +778,9 @@ impl Walker<'_, '_> {
                 };
                 let collection = Self::value(state, reg)?;
                 match self.shape(collection) {
-                    Shape::List(element)
-                    | Shape::Set(element)
-                    | Shape::Deque(element)
-                    | Shape::Heap(element) => owned(element),
+                    Shape::List(element) | Shape::Set(element) | Shape::Deque(element) => {
+                        owned(element)
+                    }
                     Shape::Map(key, value) => leaf(Shape::Tuple(vec![key, value])),
                     Shape::Bytes => leaf(Shape::Fixed(IntKind::U8)),
                     Shape::Never => owned(collection),

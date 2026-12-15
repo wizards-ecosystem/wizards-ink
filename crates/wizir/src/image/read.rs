@@ -91,6 +91,23 @@ struct Reader<'bytes> {
     types: Types,
     /// How many entries the image's own table has, which its type ids index.
     table: u32,
+    next_type: u32,
+}
+
+fn in_type_order(types: &Types, id: TypeId, next: &mut u32) -> bool {
+    if id.0 < *next {
+        return true;
+    }
+    for part in types.shape(id).components() {
+        if !in_type_order(types, part, next) {
+            return false;
+        }
+    }
+    if id.0 != *next {
+        return false;
+    }
+    *next += 1;
+    true
 }
 
 #[expect(
@@ -105,6 +122,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         size: VerifierSize::default(),
         types: Types::default(),
         table: 0,
+        next_type: 0,
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return reader.fail("the image is larger than the format allows");
@@ -202,6 +220,9 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
             })?,
         })
     })?;
+    if reader.next_type != reader.table {
+        return reader.fail("every entry of the type table is named");
+    }
     let conformance_slots = conformance_slots(&conformances);
     let closures = reader.seq(13, |reader| {
         let module = reader.u32()?;
@@ -643,6 +664,10 @@ impl Reader<'_> {
         if id >= self.table {
             self.at -= 4;
             return self.fail("a type id names an entry of the type table");
+        }
+        if !in_type_order(&self.types, TypeId(id), &mut self.next_type) {
+            self.at -= 4;
+            return self.fail("types are numbered in order of first use, components first");
         }
         Ok(TypeId(id))
     }

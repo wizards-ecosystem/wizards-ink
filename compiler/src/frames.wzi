@@ -903,10 +903,8 @@ fn derive(
                 NeverShape
             } else {
                 match shape_at(w, collection) {
-                    ListShape(element) |
-                        SetShape(element) |
-                        DequeShape(element) |
-                        HeapShape(element) => return owned(element.index)
+                    ListShape(element) | SetShape(element) | DequeShape(element) =>
+                        return owned(element.index)
                     MapShape(key, item) => TupleShape([key, item])
                     BytesShape => FixedShape(U8)
                     _ => NeverShape
