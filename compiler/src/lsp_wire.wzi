@@ -187,7 +187,10 @@ fn content_type(value: String) -> Result<(), String> {
 }
 
 pub fn write(value: json.Value) uses io {
-    let text = json.write(value)
+    write_encoded(json.write(value))
+}
+
+pub fn write_encoded(text: String) uses io {
     io.write("Content-Length: {text.byte_count()}\r\n\r\n{text}")
     io.flush()
 }

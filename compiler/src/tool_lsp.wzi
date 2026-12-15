@@ -65,8 +65,7 @@ struct Server {
 
 enum Event {
     Read(lsp_wire.Frame)
-    Done(generation: Int, id: json.Value, answer: Result<json.Value, (Int, String)>)
-    Commit(generation: Int)
+    Prepared(serial: Int, replies: List<String>)
 }
 
 struct Job {
@@ -125,10 +124,8 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
         var queue = lsp_queue.empty()
         var workers = List<Task<()>>()
         var active_id: json.Value? = None
-        var active_generation = 0
         var generation = 0
         var candidate: Server? = None
-        var candidate_stop: Result<(), String>? = None
         loop {
             if workers.len() == 0 {
                 if let Some(pending) = lsp_queue.pop(&queue) {
@@ -167,43 +164,49 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                         }
                         continue
                     }
-                    if let Some(job) = feature_job(server, pending.frame) {
+                    if let Some(id) = pending.id {
                         generation += 1
-                        active_generation = generation
-                        active_id = Some(job.id)
+                        active_id = Some(id)
                         let serial = generation
-                        workers.push(
-                            spawn {
-                                let answer = snapshot_feature(job)
-                                events.send(
-                                    Event.Done(generation: serial, id: job.id, answer),
-                                )
-                            },
-                        )
-                    } else {
-                        var current = server
-                        let stop = step(caps, &current, pending.frame)
-                        if let Some(id) = pending.id {
-                            generation += 1
-                            active_generation = generation
-                            active_id = Some(id)
-                            candidate = Some(current)
-                            candidate_stop = stop
-                            let serial = generation
+                        if let Some(job) = feature_job(server, pending.frame) {
                             workers.push(
                                 spawn {
-                                    events.send(Event.Commit(generation: serial))
+                                    let reply = match snapshot_feature(job) {
+                                        Ok(value) => tool_rpc.result(job.id, value)
+                                        Err((code, why)) =>
+                                            tool_rpc.error(Some(job.id), code, why, None)
+                                    }
+                                    events.send(
+                                        Event.Prepared(
+                                            serial,
+                                            replies: [json.write(reply)],
+                                        ),
+                                    )
                                 },
                             )
                         } else {
-                            server = current
-                            flush(&server)
-                            if let Some(stop) = stop {
-                                reader.cancel()
-                                return stop
-                            }
-                            continue
+                            var current = server
+                            let _ = step(caps, &current, pending.frame)
+                            let replies = current.outbox
+                            current.outbox = []
+                            candidate = Some(current)
+                            workers.push(
+                                spawn {
+                                    let encoded = replies.map(
+                                        fn(reply) { json.write(reply) },
+                                    )
+                                    events.send(Event.Prepared(serial, replies: encoded))
+                                },
+                            )
                         }
+                    } else {
+                        let stop = step(caps, &server, pending.frame)
+                        flush(&server)
+                        if let Some(stop) = stop {
+                            reader.cancel()
+                            return stop
+                        }
+                        continue
                     }
                 }
             }
@@ -231,7 +234,6 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                                             worker.cancel()
                                             active_id = None
                                             candidate = None
-                                            candidate_stop = None
                                             lsp_wire.write(
                                                 tool_rpc.error(
                                                     Some(cancelled),
@@ -260,36 +262,20 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                         return Err(why)
                     }
                 }
-                Event.Done(generation, id, answer) => {
-                    if generation != active_generation || workers.len() == 0 {
+                Event.Prepared(serial, replies) => {
+                    if serial != generation || workers.len() == 0 {
                         continue
                     }
                     let worker = workers.pop() ?? panic("an active worker has a handle")
                     worker.join()
                     active_id = None
-                    lsp_wire.write(
-                        match answer {
-                            Ok(value) => tool_rpc.result(id, value)
-                            Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
-                        },
-                    )
-                }
-                Event.Commit(generation) => {
-                    if generation != active_generation || workers.len() == 0 {
-                        continue
+                    if let Some(current) = candidate {
+                        server = current
+                        candidate = None
                     }
-                    let worker =
-                        workers.pop() ?? panic("an active transaction has a handle")
-                    worker.join()
-                    active_id = None
-                    server = candidate ?? panic("an active transaction has a candidate")
-                    candidate = None
-                    flush(&server)
-                    if let Some(stop) = candidate_stop {
-                        reader.cancel()
-                        return stop
+                    for reply in replies {
+                        lsp_wire.write_encoded(reply)
                     }
-                    candidate_stop = None
                 }
             }
         }
