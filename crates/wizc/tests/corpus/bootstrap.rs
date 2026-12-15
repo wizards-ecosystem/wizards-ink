@@ -381,8 +381,8 @@ fn the_compiler_reproduces_its_image_and_executable() {
         &fs::read(&again).unwrap(),
     );
 
-    let b = rebuild(&a, &left, "B", &toolchain);
-    let c = rebuild(&b.executable, &right, "C", &toolchain);
+    let b = rebuild(Parent::A(&a), &left, &toolchain);
+    let c = rebuild(Parent::B(&b), &right, &toolchain);
     compare("B and C images", &b.image, &c.image);
     compare(
         "B and C executables",
@@ -618,30 +618,74 @@ struct Generation {
     record: LaunchRecord,
 }
 
-fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Generation {
-    let output = Command::new(parent)
+enum Parent<'a> {
+    A(&'a Path),
+    B(&'a Generation),
+}
+
+const SELF_BUILD: [&str; 3] = ["internal", "project-image", "compiler"];
+
+fn compare_seeded(program: &Program, dir: &Path, seed: u64, expected: &[u8]) {
+    let record = LaunchRecord {
+        launch: Launch::unflagged_for(program),
+        profile: ExecutionProfile::default(),
+    };
+    let loaded = wizgen::load(program, &record).expect("load the native parent compiler");
+    let mut host = Host::default();
+    for name in ["toolchain", "compiler"] {
+        seed_tree(&dir.join(name), dir, &mut host);
+    }
+    let mut driver = seeded_frontend_driver(&SELF_BUILD, &host, b"", seed);
+    let outcome = loaded.run(&mut driver);
+    let label = format!(
+        "native self-build in {} with PCT seed {seed}",
+        dir.display()
+    );
+    if let Some(failure) = outcome.failure.or(outcome.entry_error) {
+        panic!("{label}: {failure}");
+    }
+    assert_eq!(outcome.code, 0, "{label}: {}", driver.stderr);
+    assert!(driver.stderr.is_empty(), "{label}: {}", driver.stderr);
+    compare(&label, expected, &driver.stdout);
+    eprintln!(
+        "{label}: {} decisions, image {}",
+        driver.decisions().len(),
+        sha256_hex(expected)
+    );
+}
+
+fn rebuild(parent: Parent<'_>, dir: &Path, toolchain: &Toolchain) -> Generation {
+    let (executable, stage) = match parent {
+        Parent::A(path) => (path, "B"),
+        Parent::B(b) => (b.executable.as_path(), "C"),
+    };
+    let output = Command::new(executable)
         .current_dir(dir)
         .env_clear()
-        .args([
-            "--toolchain",
-            "toolchain",
-            "internal",
-            "project-image",
-            "compiler",
-        ])
+        .args(["--toolchain", "toolchain"])
+        .args(SELF_BUILD)
         .output()
         .expect("run the previous compiler");
-    let bytes = success(parent, output);
-    let (modules, entry) = project::load_project(&dir.join("compiler")).expect("load the compiler");
-    let checked = project::check_modules(&modules, entry).expect("check the compiler");
-    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let bytes = success(executable, output);
     let program =
         image::decode(&bytes).unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
-    if stage == "B" {
-        let seed = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
-        report_lowering("stage 0", &seed);
-        report_lowering("Wizzy", &program);
-    }
+    let a;
+    let (loaded_parent, seed) = {
+        let (modules, entry) =
+            project::load_project(&dir.join("compiler")).expect("load the compiler");
+        let checked = project::check_modules(&modules, entry).expect("check the compiler");
+        match parent {
+            Parent::A(_) => {
+                let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+                a = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
+                report_lowering("stage 0", &a);
+                report_lowering("Wizzy", &program);
+                (&a, 0)
+            }
+            Parent::B(b) => (&b.program, 1),
+        }
+    };
+    compare_seeded(loaded_parent, dir, seed, &bytes);
     let record = LaunchRecord {
         launch: Launch::unflagged_for(&program),
         profile: ExecutionProfile::default(),

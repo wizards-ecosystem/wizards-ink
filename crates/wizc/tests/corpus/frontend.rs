@@ -127,9 +127,13 @@ fn dump_output(mut driver: SimulationDriver) -> Result<Vec<u8>, String> {
 }
 
 fn frontend_driver(args: &[&str], host: &Host, stdin: &[u8]) -> SimulationDriver {
-    let profile = ExecutionProfile::default();
-    let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    let mut driver = seeded_frontend_driver(args, host, stdin, interp::eval::TEST_SEED);
     driver.strategy = ScheduleStrategy::Fifo;
+    driver
+}
+
+fn seeded_frontend_driver(args: &[&str], host: &Host, stdin: &[u8], seed: u64) -> SimulationDriver {
+    let mut driver = SimulationDriver::new(seed);
     driver.roots.insert("/".to_string());
     driver.args = ["wizc", "--toolchain", TOOLCHAIN]
         .into_iter()

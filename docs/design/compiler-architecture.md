@@ -1212,9 +1212,17 @@ The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and 
 copies the compiler, standard sources, and diagnostic explanation catalogue into
 `builds/first` and `builds/second`, then builds A once in each directory with `wzi build`.
 Stage 0 embeds the [same catalogue](../../crates/wizc/src/standard/explanations.md).
-The two builds run in sequence to limit peak memory. A emits B's image in the first directory. B emits C's
-in the second. Rust checks each image against its own source tree, authorizes the launch
-from that source and lowers and links the verified program. Neither generation reads an
+The two builds run in sequence to limit peak memory. A emits B's image in the
+first directory. B emits C's in the second. The standalone compilers use FIFO.
+Before linking each image, the runner repeats the build through the native
+loader with a simulated copy of that directory's compiler and standard sources.
+It loads the stage 0 lowering of A with PCT seed 0 and B's verified program
+with seed 1. Each image must match its standalone counterpart byte for byte.
+The log gives the seed, decision count and image digest. Different seeds can
+make the same choices when only one task is runnable.
+
+Rust checks the sources separately, derives the launch from each verified
+image and lowers and links that program. Neither generation reads a retained
 image from disk as its input.
 
 Both A executables, the B and C images and the B and C executables must match in pairs,
