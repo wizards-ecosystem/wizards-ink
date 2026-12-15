@@ -315,7 +315,7 @@ pub enum Rep {
     TaskRep
     ChanRep
     FaultRep
-    LeaseRep
+    HostRep(StructId)
     AnyRep
 }
 

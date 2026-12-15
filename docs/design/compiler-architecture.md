@@ -521,6 +521,17 @@ end, the range of shadow registers; `seq u32` the cleanup plans whose every owne
 and `bool` whether a binding's type holds a channel. The host derives grants from the verified
 code reachable from the entry ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
+The language catalogue marks the host's opaque structs. WIR-M typing excludes them from
+constructor calls, constructor references, field projections and decomposition. A program's
+own opaque types still use records inside their defining modules.
+
+The interpreter, VM and native runtime carry the root grant, derived capabilities and
+resource handles in the host heap. Only the host can create these values. A root holds
+the launch's grant directly. A directory shares its lease with revocable copies, a file
+inherits its directory's revocation chain and a child owns the pipes still attached to it.
+The last reference releases a lease even when the heap reuses its storage. The image
+host continues to accept only the toolchain's own output for a scoped launch.
+
 A type is a `u8` tag and its components, each a `u32` type that precedes it ([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) item 2):
 never (0), which no value has; `Int`, `Float`, a fixed integer domain other than `Int` then `int-kind`, a raw float then
 its kind, `Bool`, unit, string, bytes (1 to 8); a list, map (key, value), set, deque or heap of

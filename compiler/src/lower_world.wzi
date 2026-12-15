@@ -80,14 +80,14 @@ pub fn lower_world(
     Ok(())
 }
 
-/// The representation of a value of world definition `def`: its row in the type tables, and the
-/// runtime's own for `Fault` and `secrets.Secret`.
 pub fn nominal(program: wirm.Program, found: World, def: Int) -> wirm.Rep {
     match program.nominals[def] {
         InEnums(id) => wirm.Rep.EnumRep(id)
         InStructs(_) if owned(found, "", "Fault") == Some(def) => wirm.Rep.FaultRep
         InStructs(_) if owned(found, "secrets", "Secret") == Some(def) =>
             wirm.Rep.SecretRep
+        InStructs(id) if found.defs[def].module < found.hosts && found.defs[def].sealed =>
+            wirm.Rep.HostRep(id)
         InStructs(id) => wirm.Rep.StructRep(id)
     }
 }
