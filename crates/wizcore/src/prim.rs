@@ -7,8 +7,8 @@ use crate::rule::Rule;
 use crate::seq::Seq;
 use crate::table::Table;
 use crate::term::{
-    Access, Align, BinOp, Draw, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program,
-    Radix, UnOp,
+    Access, Align, BinOp, Draw, Encoding, Endian, Family, Format, FormatKind, IntOp, Mint, Prim,
+    Program, UnOp,
 };
 use crate::value::{Capability, Raw, RawWidth, Value, Width, compare, display, domain_name, equal};
 
@@ -1803,42 +1803,49 @@ fn raw_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, String> {
 
 /// A hole's text under its format spec: numbers right-aligned by default, everything else left.
 fn show(program: &Program, value: &Value, format: Format) -> String {
-    let (core, negative, numeric) = match value.integer() {
+    let (core, suffix, negative, numeric) = match value.integer() {
         None if matches!(value, Value::Float(_)) => {
             let Value::Float(float) = value else {
                 unreachable!("a Float")
             };
             let magnitude = float.abs();
-            let digits = match format.precision {
-                Some(precision) => format!("{magnitude:.*}", precision as usize),
-                None => format!("{magnitude:?}"),
+            let (digits, suffix) = match (format.kind, format.precision) {
+                (Some(FormatKind::Percent), precision) => (percent(magnitude, precision), "%"),
+                (Some(FormatKind::Scientific), Some(precision)) => {
+                    (format!("{magnitude:.*e}", precision as usize), "")
+                }
+                (Some(FormatKind::Scientific), None) => (format!("{magnitude:e}"), ""),
+                (_, Some(precision)) => (format!("{magnitude:.*}", precision as usize), ""),
+                (_, None) => (format!("{magnitude:?}"), ""),
             };
-            (digits, float.is_sign_negative(), true)
+            (digits, suffix, float.is_sign_negative(), true)
         }
         Some((width, number)) => {
             let (magnitude, number) = match width {
                 Some(Width::U128) => (number as u128, 0),
                 _ => (number.unsigned_abs(), number),
             };
-            let digits = match format.radix {
-                Some(Radix::HexLower) => format!("{magnitude:x}"),
-                Some(Radix::HexUpper) => format!("{magnitude:X}"),
-                Some(Radix::Binary) => format!("{magnitude:b}"),
-                None => magnitude.to_string(),
+            let digits = match format.kind {
+                Some(FormatKind::HexLower) => format!("{magnitude:x}"),
+                Some(FormatKind::HexUpper) => format!("{magnitude:X}"),
+                Some(FormatKind::Binary) => format!("{magnitude:b}"),
+                _ => magnitude.to_string(),
             };
-            (digits, number < 0, true)
+            (digits, "", number < 0, true)
         }
         None => (
             display(program, value),
+            "",
             false,
             matches!(value, Value::Raw(_)),
         ),
     };
-    let core = if format.comma && numeric {
+    let mut core = if format.comma && numeric {
         grouped(&core)
     } else {
         core
     };
+    core.push_str(suffix);
     let sign = if negative {
         "-"
     } else if format.plus && numeric {
@@ -1869,14 +1876,69 @@ fn show(program: &Program, value: &Value, format: Format) -> String {
     }
 }
 
+fn percent(magnitude: f64, precision: Option<u32>) -> String {
+    match precision {
+        Some(precision) => {
+            let precision = precision as usize;
+            let source = format!("{magnitude:.*}", precision + 2);
+            let (integer, fraction) = source
+                .split_once('.')
+                .expect("percent source has two fractional digits");
+            let mut shifted = format!("{integer}{}", &fraction[..2]);
+            let first_digit = shifted
+                .bytes()
+                .position(|digit| digit != b'0')
+                .unwrap_or(shifted.len() - 1);
+            shifted.drain(..first_digit);
+            if precision > 0 {
+                shifted.push('.');
+                shifted.push_str(&fraction[2..]);
+            }
+            shifted
+        }
+        None if magnitude == 0.0 => "0.0".to_string(),
+        None => {
+            let scientific = format!("{magnitude:e}");
+            let (mantissa, exponent) = scientific
+                .split_once('e')
+                .expect("finite scientific Float has an exponent");
+            let exponent = exponent
+                .parse::<i32>()
+                .expect("Float exponent is an integer")
+                + 2;
+            if !(-4..16).contains(&exponent) {
+                return format!("{mantissa}e{exponent}");
+            }
+            let digits = mantissa.replace('.', "");
+            let point = exponent + 1;
+            if point <= 0 {
+                return format!("0.{}{digits}", "0".repeat((-point) as usize));
+            }
+            let point = point as usize;
+            if point >= digits.len() {
+                return format!("{}{}.0", digits, "0".repeat(point - digits.len()));
+            }
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    }
+}
+
 fn grouped(digits: &str) -> String {
+    if digits.contains(['e', 'E']) {
+        return digits.to_string();
+    }
+    let (integer, fraction) = match digits.find('.') {
+        Some(point) => digits.split_at(point),
+        None => (digits, ""),
+    };
     let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+    for (index, digit) in integer.chars().enumerate() {
+        if index > 0 && (integer.len() - index).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(digit);
     }
+    grouped.push_str(fraction);
     grouped
 }
 

@@ -18,8 +18,8 @@ use wizc::project::ModuleData;
 use wizcore::machine::{net, process};
 use wizcore::term::{
     Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
-    Draw, Encoding, Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim,
-    Program, Proj, Radix, Root, Site, Stmt, T, Term, UnOp,
+    Draw, Encoding, Endian, Family, Format, FormatKind, Held, IntOp, Loop, Mint, Mode, Param, Pat,
+    Place, Prim, Program, Proj, Root, Site, Stmt, T, Term, UnOp,
 };
 use wizcore::term::{CapabilityTypes, Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
@@ -2155,7 +2155,7 @@ impl<'checked> Elaborator<'checked> {
                 StrPart::Text(text) => term(Term::Value(Value::str(text))),
                 StrPart::Hole { expr, format, .. } => {
                     let format = match format {
-                        Some(spec) => self.format(spec)?,
+                        Some(spec) => self.format(spec),
                         None => Format::default(),
                     };
                     let shown = self.operand(body, *expr)?;
@@ -2179,18 +2179,16 @@ impl<'checked> Elaborator<'checked> {
         Ok(term(Term::Primitive(Prim::Concat, args, site)))
     }
 
-    fn format(&mut self, spec: &wizir::expr::FormatSpec) -> Done<Format> {
+    fn format(&mut self, spec: &wizir::expr::FormatSpec) -> Format {
         self.fire(Rule::ESugar);
-        let radix = match spec.kind {
-            None => None,
-            Some(wizir::expr::FmtKind::HexLower) => Some(Radix::HexLower),
-            Some(wizir::expr::FmtKind::HexUpper) => Some(Radix::HexUpper),
-            Some(wizir::expr::FmtKind::Binary) => Some(Radix::Binary),
-            Some(wizir::expr::FmtKind::Scientific | wizir::expr::FmtKind::Percent) => {
-                return outside("a scientific or percent format");
-            }
-        };
-        Ok(Format {
+        let kind = spec.kind.map(|kind| match kind {
+            wizir::expr::FmtKind::HexLower => FormatKind::HexLower,
+            wizir::expr::FmtKind::HexUpper => FormatKind::HexUpper,
+            wizir::expr::FmtKind::Binary => FormatKind::Binary,
+            wizir::expr::FmtKind::Scientific => FormatKind::Scientific,
+            wizir::expr::FmtKind::Percent => FormatKind::Percent,
+        });
+        Format {
             align: spec.align.map(|align| match align {
                 wizir::expr::Align::Left => Align::Left,
                 wizir::expr::Align::Right => Align::Right,
@@ -2201,8 +2199,8 @@ impl<'checked> Elaborator<'checked> {
             width: spec.width,
             comma: spec.comma,
             precision: spec.precision,
-            radix,
-        })
+            kind,
+        }
     }
 
     fn binary(

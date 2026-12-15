@@ -631,7 +631,7 @@ pub struct Format {
     pub width: Option<u32>,
     pub comma: bool,
     pub precision: Option<u32>,
-    pub radix: Option<Radix>,
+    pub kind: Option<FormatKind>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -642,8 +642,10 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Radix {
+pub enum FormatKind {
     HexLower,
     HexUpper,
     Binary,
+    Scientific,
+    Percent,
 }
