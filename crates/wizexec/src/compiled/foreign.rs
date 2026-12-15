@@ -23,6 +23,7 @@ use super::start;
 /// The adapter must check every imported argument and returned value against
 /// the verified declaration before publishing it to the compiled caller.
 pub unsafe trait Extension: Sized + 'static {
+    const STACK: usize;
     fn prepare(launch: &Launch) -> Result<Self, String>;
     fn dispatch(caller: &mut Caller, kind: Builtin, args: &[Value]) -> Outcome;
 }
@@ -33,6 +34,7 @@ type Dispatch = fn(&mut Caller, Builtin, &[Value]) -> Outcome;
 pub struct Support {
     prepare: fn(&Launch) -> Result<Box<dyn Any>, String>,
     dispatch: Dispatch,
+    stack: usize,
 }
 
 impl Support {
@@ -40,6 +42,7 @@ impl Support {
         Self {
             prepare: |launch| Ok(Box::new(T::prepare(launch)?)),
             dispatch: T::dispatch,
+            stack: T::STACK,
         }
     }
 }
@@ -47,6 +50,7 @@ impl Support {
 pub(super) struct Session<'data> {
     declarations: &'data Declarations,
     natives: Natives,
+    stack: super::fiber::ForeignStack,
     components: Option<(Dispatch, Box<dyn Any>)>,
 }
 
@@ -56,6 +60,7 @@ impl<'data> Session<'data> {
         declarations: &'data Declarations,
         support: Option<Support>,
         driver: &dyn RuntimeDriver,
+        frame: usize,
     ) -> Result<Option<Self>, Failure> {
         if declarations.bindings.is_empty() && declarations.components.is_empty() {
             return Ok(None);
@@ -84,6 +89,7 @@ impl<'data> Session<'data> {
         Ok(Some(Self {
             declarations,
             natives,
+            stack: super::fiber::ForeignStack::new(frame, support.map_or(0, |s| s.stack))?,
             components,
         }))
     }
@@ -94,6 +100,7 @@ pub struct Caller {
     context: *mut Context,
     site: Site,
     failure: Option<Failure>,
+    interrupted: bool,
 }
 
 impl Caller {
@@ -171,10 +178,7 @@ impl Caller {
     }
 
     pub fn interrupt(&mut self) -> Box<Panic> {
-        // SAFETY: A signal must reach the scheduler before the component unwinds.
-        unsafe {
-            super::scheduler::switch(self.context, super::scheduler::Request::Yield);
-        }
+        self.interrupted = true;
         let mut error = self.raise("task cancelled".to_owned());
         error.cause = FailureCause::Cancellation;
         error
@@ -277,21 +281,40 @@ pub(super) unsafe fn invoke(
         context,
         site,
         failure: None,
+        interrupted: false,
     };
     let Some(session) = caller.active().services.foreign.as_ref() else {
         return Err(Failure::new(Cause::Panic(
             "no foreign declarations are linked".to_owned(),
         )));
     };
-    let outcome = if matches!(kind, Builtin::NativeCall | Builtin::NativeTwin) {
-        dispatch::dispatch(&mut caller, kind, args, site)
-    } else {
-        let dispatch = session
-            .components
-            .as_ref()
-            .ok_or_else(|| Failure::new(Cause::Panic("no component runtime is linked".to_owned())))?
-            .0;
-        dispatch(&mut caller, kind, args)
+    let component = session.components.as_ref().map(|pair| pair.0);
+    // SAFETY: Only this task uses the segment. A pending signal goes to the scheduler
+    // once all foreign frames have returned and the task stack has been restored.
+    let outcome = unsafe {
+        let mut segment = caller.session_mut().stack.acquire((*context).floor)?;
+        let mut run = || {
+            if matches!(kind, Builtin::NativeCall | Builtin::NativeTwin) {
+                Ok(dispatch::dispatch(&mut caller, kind, args, site))
+            } else {
+                let dispatch = component.ok_or_else(|| {
+                    Failure::new(Cause::Panic("no component runtime is linked".to_owned()))
+                })?;
+                Ok(dispatch(&mut caller, kind, args))
+            }
+        };
+        let result: Result<Outcome, Failure> = if let Some(stack) = &mut segment {
+            stack.run(context, run)
+        } else {
+            run()
+        };
+        if let Some(stack) = segment {
+            caller.session_mut().stack.release(stack);
+        }
+        if caller.interrupted {
+            super::scheduler::switch(context, super::scheduler::Request::Yield);
+        }
+        result?
     };
     if let Some(failure) = caller.failure {
         return Err(failure);

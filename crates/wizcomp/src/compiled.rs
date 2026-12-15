@@ -18,6 +18,8 @@ pub struct Runtime(Components);
 
 // SAFETY: The verified WIT adapters check each argument and result at the boundary.
 unsafe impl Extension for Runtime {
+    const STACK: usize = crate::link::GUEST_STACK;
+
     fn prepare(launch: &Launch) -> Result<Self, String> {
         Ok(Self(prepare_components(launch)?))
     }

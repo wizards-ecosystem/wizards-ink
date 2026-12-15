@@ -12,7 +12,7 @@ use wizir::foreign::declaration::Declaration;
 
 use super::world::{Resolved, kebab};
 
-const GUEST_STACK: usize = 8 << 20;
+pub(crate) const GUEST_STACK: usize = 8 << 20;
 /// The most one linear memory of an instance may hold; growing past it traps.
 pub const GUEST_MEMORY: usize = 1 << 30;
 const GUEST_MEMORIES: usize = 4;

@@ -73,7 +73,7 @@ pub unsafe fn run(
     driver.begin_execution(profile)?;
     let memory = RefCell::new(Objects::new(table, limit));
     let mut services = Services::new(launch);
-    let prepared = super::foreign::Session::link(launch, declarations, components, driver);
+    let prepared = super::foreign::Session::link(launch, declarations, components, driver, frame);
     let status = prepared.and_then(|foreign| {
         services.foreign = foreign;
         // SAFETY: All tasks and constants retire before this run releases its code and table.

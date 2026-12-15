@@ -38,6 +38,72 @@ pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
     }))
 }
 
+pub(super) struct ForeignStack {
+    usable: usize,
+    reserved: usize,
+    spare: Option<DefaultStack>,
+}
+
+impl ForeignStack {
+    pub(super) fn new(frame: usize, external: usize) -> Result<Self, Failure> {
+        // Dispatch, the foreign frame and a callback can all be live at once.
+        let usable = external
+            .max(HEADROOM)
+            .checked_add(2 * HEADROOM)
+            .ok_or_else(exhausted)?;
+        let reserved = usable
+            .checked_add(HEADROOM)
+            .and_then(|n| n.checked_add(frame))
+            .ok_or_else(exhausted)?;
+        Ok(Self {
+            usable,
+            reserved,
+            spare: None,
+        })
+    }
+
+    pub(super) fn acquire(&mut self, floor: usize) -> Result<Option<Segment>, Failure> {
+        if std::ptr::from_ref(&floor).addr().saturating_sub(floor) >= self.usable {
+            return Ok(None);
+        }
+        let stack = match self.spare.take() {
+            Some(stack) => stack,
+            None => DefaultStack::new(self.reserved).map_err(|_| exhausted())?,
+        };
+        let floor = stack
+            .base()
+            .get()
+            .checked_sub(self.usable)
+            .ok_or_else(exhausted)?;
+        Ok(Some(Segment { stack, floor }))
+    }
+
+    pub(super) fn release(&mut self, segment: Segment) {
+        self.spare = Some(segment.stack);
+    }
+}
+
+pub(super) struct Segment {
+    stack: DefaultStack,
+    floor: usize,
+}
+
+impl Segment {
+    pub(super) unsafe fn run<R>(
+        &mut self,
+        context: *mut super::abi::Context,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        // SAFETY: A dirty call never suspends. Restore the task's floor before any switch.
+        unsafe {
+            let previous = std::mem::replace(&mut (*context).floor, self.floor);
+            let result = corosensei::on_stack(&mut self.stack, body);
+            (*context).floor = previous;
+            result
+        }
+    }
+}
+
 pub(super) fn exhausted() -> Failure {
     Failure::new(Cause::Memory(Refused::Exhausted))
 }
