@@ -3,6 +3,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::authority::RootGrant;
+use crate::execution::{GuestMemory, MemoryLimit, TaskKey};
 use wizir::ids::StructId;
 use wizir::prelude;
 
@@ -15,8 +16,8 @@ pub(in crate::interp) struct Lease {
 }
 
 impl Lease {
-    pub(in crate::interp) fn new(handle: u64, released: Rc<RefCell<Vec<u64>>>) -> Self {
-        Self { handle, released }
+    pub(in crate::interp) fn open(handle: u64, released: Rc<RefCell<Vec<u64>>>) -> Heap<Self> {
+        Heap::new(Self { handle, released })
     }
 
     pub(in crate::interp) fn handle(&self) -> u64 {
@@ -24,8 +25,8 @@ impl Lease {
     }
 }
 
-impl Drop for Lease {
-    fn drop(&mut self) {
+impl HeapPayload for Lease {
+    fn drain_into(&mut self, _work: &mut Vec<Value>) {
         self.released.borrow_mut().push(self.handle);
     }
 }
@@ -70,7 +71,7 @@ impl NetHost {
 pub(in crate::interp) enum HostValue {
     Root(RootGrant),
     Dir {
-        lease: Rc<Lease>,
+        lease: Heap<Lease>,
         rights: i64,
         chain: Vec<i64>,
     },
@@ -114,7 +115,18 @@ impl Handle {
         self.0.as_ref().expect("a live host value")
     }
 
-    pub(super) fn storage_bytes(&self) -> usize {
+    pub(super) fn admit(
+        handle: &Heap<Self>,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<(), MemoryLimit> {
+        if let HostValue::Dir { lease, .. } = handle.held() {
+            lease.admit(memory, task, |_| 0)?;
+        }
+        handle.admit(memory, task, Self::storage_bytes)
+    }
+
+    fn storage_bytes(&self) -> usize {
         match self.held() {
             HostValue::Root(root) => root.storage_bytes(),
             HostValue::Dir { chain, .. }

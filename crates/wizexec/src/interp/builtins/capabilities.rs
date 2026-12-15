@@ -522,7 +522,7 @@ impl dyn Host + '_ {
                         let mut chain = chain.clone();
                         chain.push(id);
                         HostValue::Dir {
-                            lease: Rc::clone(lease),
+                            lease: lease.clone(),
                             rights: *rights,
                             chain,
                         }
@@ -758,7 +758,7 @@ impl dyn Host + '_ {
                 });
                 let released = Rc::clone(&self.capability_state().released);
                 self.ok_value(Value::hold(HostValue::Dir {
-                    lease: Rc::new(Lease::new(handle, released)),
+                    lease: Lease::open(handle, released),
                     rights,
                     chain,
                 }))

@@ -151,7 +151,7 @@ impl Vm<'_> {
         }
         self.leave_scope(scope);
         let fault = fault_value(
-            *panic,
+            panic,
             domain.restarts,
             (site.module, site.span),
             &self.program.locations,
@@ -159,7 +159,11 @@ impl Vm<'_> {
             &self.memory,
             self.current_key(),
         )
-        .map_err(|limit| self.allocation_failure(limit, site))?;
+        .map_err(|(limit, cause)| {
+            let mut failure = self.allocation_failure(limit, site);
+            failure.suppress(*cause);
+            failure
+        })?;
         self.observe_supervision(
             Supervision::Returned,
             domain.restarts,

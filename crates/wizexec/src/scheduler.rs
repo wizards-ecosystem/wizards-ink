@@ -10,7 +10,7 @@ use wizir::span::Span;
 
 use crate::execution::{FailureCause, GuestMemory, MemoryLimit, TaskKey};
 use crate::interp::Panic;
-use crate::interp::report::{failure_location, render_with};
+use crate::interp::report::{failure_location, render_with, suppressed_causes};
 use crate::interp::value::{Fault, Heap, TaskResult, Value};
 use crate::runtime::RuntimeDriver;
 
@@ -304,29 +304,41 @@ impl ScopeResults {
 
 /// A fault's report uses the same source locations and redaction as a propagated failure.
 pub fn fault_value(
-    panic: Panic,
+    panic: Box<Panic>,
     restarts: u32,
     supervisor: (ModuleId, Span),
     locations: &Locations,
     redact: &dyn Fn(String) -> String,
     memory: &GuestMemory,
     task: TaskKey,
-) -> Result<Value, MemoryLimit> {
-    let snapshot = |mut panic: Panic| {
-        let report = redact(render_with(&panic, locations));
-        let site = redact(failure_location(&panic, locations));
-        let children = std::mem::take(&mut panic.suppressed);
+) -> Result<Value, (MemoryLimit, Box<Panic>)> {
+    let reserve = |panic: &Panic| {
+        let report = redact(render_with(panic, locations));
+        let site = redact(failure_location(panic, locations));
         let storage = report.capacity()
             + site.capacity()
             + panic.message.capacity()
             + panic.stack.capacity() * size_of::<crate::interp::StackEntry>()
-            + children.len() * size_of::<Heap<Fault>>()
+            + panic.suppressed.len() * size_of::<Heap<Fault>>()
             + match &panic.cause {
                 FailureCause::ResourceLimit(limit) => limit.callee.name.capacity(),
                 FailureCause::ComponentTrap(trap) => trap.storage_bytes(),
                 _ => 0,
             };
         let node = Heap::<Fault>::reserve(memory, task, storage)?;
+        Ok::<_, MemoryLimit>((node, report, site))
+    };
+    let reservations = std::iter::once(&*panic)
+        .chain(suppressed_causes(&panic))
+        .map(reserve)
+        .collect::<Result<Vec<_>, _>>();
+    let mut reservations = match reservations {
+        Ok(nodes) => nodes.into_iter(),
+        Err(limit) => return Err((limit, panic)),
+    };
+    let mut snapshot = |mut panic: Panic| {
+        let (node, report, site) = reservations.next().expect("one reservation per failure");
+        let children = std::mem::take(&mut panic.suppressed);
         let fault = Fault {
             panic,
             supervisor,
@@ -335,14 +347,14 @@ pub fn fault_value(
             restarts,
             suppressed: Vec::with_capacity(children.len()),
         };
-        Ok::<_, MemoryLimit>((node, fault, children.into_iter()))
+        (node, fault, children.into_iter())
     };
 
-    let mut pending = vec![snapshot(panic)?];
+    let mut pending = vec![snapshot(*panic)];
     loop {
         let (_, _, children) = pending.last_mut().expect("a pending fault");
         if let Some(child) = children.next() {
-            pending.push(snapshot(child)?);
+            pending.push(snapshot(child));
             continue;
         }
         let (node, fault, _) = pending.pop().expect("a completed fault");

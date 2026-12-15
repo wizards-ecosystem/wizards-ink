@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::ptr::{self, NonNull};
 
 use super::abi::{
@@ -6,7 +5,6 @@ use super::abi::{
     Text,
 };
 use super::failure::{Cause, Failure};
-use super::results::{self, Field};
 use super::scheduler::{self, Reply, Request, Spawn};
 use super::{adapt, sites, start, tasks, text};
 use crate::execution::{FaultKind, MemoryCharge};
@@ -30,35 +28,34 @@ pub enum TextOp {
     Site,
 }
 
-unsafe fn create(
-    context: *mut Context,
-    layout: LayoutId,
-    failure: Cow<'_, Failure>,
-    supervisor: SiteId,
-    restarts: u32,
-) -> *mut Header {
-    // SAFETY: The allocator initializes the header. Only the completed Fault is published.
-    unsafe {
-        let Some(mut storage) = start::reserve_storage(context, failure.storage_bytes()) else {
-            return ptr::null_mut();
-        };
-        let block = start::wizzy_alloc(context, layout, size_of::<Fault>() as u64);
-        if !block.is_null() {
-            let dst = block.cast::<Fault>();
-            let failure = match failure {
-                Cow::Owned(failure) => failure,
-                Cow::Borrowed(original) => {
-                    let copy = original.clone();
-                    storage.truncate(copy.storage_bytes());
-                    copy
-                }
-            };
+struct Reservation {
+    block: NonNull<Fault>,
+    storage: MemoryCharge,
+}
+
+impl Reservation {
+    unsafe fn new(context: *mut Context, layout: LayoutId, failure: &Failure) -> Option<Self> {
+        // SAFETY: Only a filled fault may be published or retired through its layout.
+        unsafe {
+            let storage = start::reserve_storage(context, failure.storage_bytes())?;
+            let block = start::wizzy_alloc(context, layout, size_of::<Fault>() as u64);
+            Some(Self {
+                block: NonNull::new(block.cast())?,
+                storage,
+            })
+        }
+    }
+
+    fn fill(self, failure: Failure, supervisor: SiteId, restarts: u32) -> *mut Header {
+        let dst = self.block.as_ptr();
+        // SAFETY: The allocator initialized the header. The reservation owns every remaining field.
+        unsafe {
             ptr::addr_of_mut!((*dst).failure).write(failure);
-            ptr::addr_of_mut!((*dst).storage).write(storage);
+            ptr::addr_of_mut!((*dst).storage).write(self.storage);
             ptr::addr_of_mut!((*dst).supervisor).write(supervisor);
             ptr::addr_of_mut!((*dst).restarts).write(restarts);
         }
-        block
+        dst.cast()
     }
 }
 
@@ -150,22 +147,49 @@ pub unsafe extern "C" fn wizzy_fault_suppressed(
         (*buffer).capacity = failures.len() as u64;
         let dst = buffer.add(1).cast::<*mut Header>();
         for (index, failure) in failures.into_iter().enumerate() {
-            let child = create(
-                context,
-                element,
-                Cow::Borrowed(failure),
-                fault.supervisor,
-                fault.restarts,
-            );
-            if child.is_null() {
+            let Some(mut reserved) = Reservation::new(context, element, failure) else {
                 (*buffer).header.count.set(0);
                 start::wizzy_free(context, buffer.cast());
                 return ptr::null_mut();
-            }
-            dst.add(index).write(child);
+            };
+            let copy = failure.clone();
+            reserved.storage.truncate(copy.storage_bytes());
+            dst.add(index)
+                .write(reserved.fill(copy, fault.supervisor, fault.restarts));
             (*buffer).len += 1;
         }
         buffer
+    }
+}
+
+unsafe fn contained_failure(
+    context: *mut Context,
+    layout: LayoutId,
+    failure: Failure,
+    supervisor: SiteId,
+    restarts: u32,
+) -> *mut Header {
+    // SAFETY: Err holds one fault pointer. Its zero slot owns nothing on refusal.
+    unsafe {
+        let (bytes, slot) = start::inspect(context, None, |table| {
+            Ok((table.variant(layout, 1).1.bytes, table.slots(layout, 1)[0]))
+        })
+        .expect("Err field");
+        let result = start::wizzy_alloc(context, layout, u64::from(bytes));
+        if !result.is_null() {
+            (*result).tag = 1;
+            let field = result.byte_add(slot.offset as usize).cast::<*mut Header>();
+            if let Some(reserved) = Reservation::new(context, slot.layout, &failure) {
+                field.write_unaligned(reserved.fill(failure, supervisor, restarts));
+                return result;
+            }
+            field.write_unaligned(ptr::null_mut());
+            (*result).count.set(0);
+            start::wizzy_free(context, result);
+        }
+        start::deliver(context, failure);
+        start::wizzy_suppress(context);
+        ptr::null_mut()
     }
 }
 
@@ -306,11 +330,7 @@ pub unsafe extern "C" fn wizzy_supervise(
             return match outcome {
                 Ok(result) => result,
                 Err(failure) if contained => {
-                    let fault =
-                        start::inspect(context, None, |table| Ok(table.slots(output, 1)[0].layout))
-                            .expect("Err field");
-                    let value = create(context, fault, Cow::Owned(failure), site, restarts);
-                    results::construct(context, output, 1, Field::Owned(value))
+                    contained_failure(context, output, failure, site, restarts)
                 }
                 Err(error) => {
                     start::deliver(context, error);

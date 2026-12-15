@@ -399,7 +399,7 @@ impl Value {
                 fields.admit(memory, task)
             }
             Self::List(list) => list.admit(memory, task),
-            Self::Host(handle) => handle.admit(memory, task, Handle::storage_bytes),
+            Self::Host(handle) => Handle::admit(handle, memory, task),
             Self::Secret(bytes) => bytes.admit(memory, task, ZeroedBytes::storage_bytes),
             _ => Ok(()),
         }

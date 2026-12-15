@@ -274,14 +274,17 @@ a composite key reserves the resulting values before transferring a
 map entry. A saved fault owns the storage of its cause, stack and
 suppressed failures. The VM transfers each failure into one node and
 charges the rendered report and location. The native runtime renders
-those fields on demand.
+those fields on demand. If the supervisor cannot afford to save the
+fault, the memory error carries the original failure as a suppressed
+cause.
 
 The VM admits host arguments and results before the guest can see them.
 It charges each new buffer or aggregate once, visiting fields before
 their parent. On refusal the caller retires the unpublished result
 through the same cleanup path as a failed writeback. Native code copies
 host results into its pool and charges storage retained by opaque handles
-to the same account. Driver queues and the driver's own working storage
+to the same account. Narrowed directory handles share one charged lease.
+Driver queues and the driver's own working storage
 stay outside the guest allocation limit
 ([ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)).
 
