@@ -139,10 +139,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             let values = left
                 .into_iter()
-                .map(|value| {
-                    let ones = self.b.ins().iconst(self.b.func.dfg.value_type(value), -1);
-                    self.b.ins().bxor(value, ones)
-                })
+                .map(|value| self.b.ins().bnot(value))
                 .collect::<Vec<_>>();
             return self.write(dst, &values);
         }
