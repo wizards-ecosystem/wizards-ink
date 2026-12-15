@@ -411,7 +411,7 @@ pub unsafe extern "C" fn wizzy_native_indexed_place(state: *mut NativeState, pc:
             return HELPER_FALLBACK;
         };
         let taken = value
-            .take_place(&projections)
+            .take_load(&projections)
             .map(|item| dst.map(|dst| (dst, item)));
         state.write_value(root, value);
         taken

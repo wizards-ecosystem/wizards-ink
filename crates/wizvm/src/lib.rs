@@ -45,7 +45,7 @@ use wizexec::interp::value::{
 use wizexec::interp::{ConstantCache, Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
 use wizir::code::{
-    BodyId, Callee, CleanupDrop, Op, OwnershipClass, ParamDecl, PlanKind, Program, Proj, Reg, Root,
+    BodyId, Callee, CleanupDrop, Op, OwnershipClass, ParamDecl, PlanKind, Program, Reg, Root,
     Writeback,
 };
 use wizir::code::{Mode as OperandMode, Operand, Place};
@@ -259,15 +259,24 @@ impl Vm<'_> {
         let Some(reg) = wizir::types::written(op, self.program.tables()) else {
             return;
         };
-        let Some(value) = self.available_absolute(base + reg as usize) else {
-            return;
+        let verify = |value: &Value| {
+            assert!(
+                oracle::conforms(&self.program.types, &self.program.world, value, ty),
+                "type oracle: `{}` instruction {previous} ({op:?}) wrote {value:?} where its type is {:?}",
+                info.name,
+                self.program.types.get(ty),
+            );
         };
-        assert!(
-            oracle::conforms(&self.program.types, &self.program.world, &value, ty),
-            "type oracle: `{}` instruction {previous} ({op:?}) wrote {value:?} where its type is {:?}",
-            info.name,
-            self.program.types.get(ty),
-        );
+        let slot = base + reg as usize;
+        match self.resolved_slot(slot) {
+            Slot::Direct(value) => verify(value),
+            Slot::Cell(cell) => verify(&cell.borrow()),
+            _ => {
+                if let Some(value) = self.available_absolute(slot) {
+                    verify(&value);
+                }
+            }
+        }
     }
 
     fn step(&mut self) -> Trap<Option<Value>> {
@@ -568,25 +577,11 @@ impl Vm<'_> {
                         }
                     },
                     OperandMode::Move => {
+                        let steps = self.place_steps(&program.paths[path as usize], base, site)?;
                         let mut target = self.take_root(index, root);
-                        let projs = &program.paths[path as usize];
-                        let result = if projs
-                            .iter()
-                            .all(|projection| matches!(projection, Proj::Field(_)))
-                        {
-                            let fields: Vec<_> = projs
-                                .iter()
-                                .map(|projection| match projection {
-                                    Proj::Field(field) => *field,
-                                    _ => unreachable!("a field transfer path holds only fields"),
-                                })
-                                .collect();
-                            target.take_fields(&fields).ok_or_else(|| {
-                                self.raise_boxed(module, span, "invalid WIR field transfer".into())
-                            })
-                        } else {
-                            self.take_projected(&mut target, projs, base, site)
-                        };
+                        let result = target
+                            .take_load(&steps)
+                            .map_err(|error| self.raise_boxed(module, span, error.to_string()));
                         self.write_root(root, target);
                         result?
                     }

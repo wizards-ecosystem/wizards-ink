@@ -228,7 +228,12 @@ impl Vm<'_> {
         previous
     }
 
-    fn place_steps(&self, projs: &[Proj], base: usize, site: Site) -> Trap<Vec<PlaceStep>> {
+    pub(super) fn place_steps(
+        &self,
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Vec<PlaceStep>> {
         projs
             .iter()
             .map(|&projection| self.place_step(projection, base, site))

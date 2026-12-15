@@ -693,6 +693,10 @@ impl Value {
 
     pub fn take_fields(&mut self, path: &[u32]) -> Option<Self> {
         self.copy_fields(path)?;
+        self.take_validated_fields(path)
+    }
+
+    fn take_validated_fields(&mut self, path: &[u32]) -> Option<Self> {
         let mut value = self;
         let mut remaining = path;
         while let Some((first, rest)) = remaining.split_first() {

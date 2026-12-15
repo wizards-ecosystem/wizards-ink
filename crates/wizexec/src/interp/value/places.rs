@@ -178,6 +178,27 @@ impl Value {
         }
     }
 
+    /// A last-use load can leave the original field in a shared block. A writeback needs a vacancy.
+    pub fn take_load(&mut self, steps: &[PlaceStep]) -> Result<Self, PlaceError> {
+        let mut value = &*self;
+        let mut path = Vec::with_capacity(steps.len());
+        for step in steps {
+            let field = match *step {
+                PlaceStep::Field(field) => field,
+                PlaceStep::Payload(variant, field) => {
+                    if !value.is_variant(variant) {
+                        return Err(PlaceError::InvalidProjection(INVALID_VARIANT));
+                    }
+                    field
+                }
+                _ => return self.take_place(steps),
+            };
+            value = value.field(field).ok_or(PlaceError::Invalid)?;
+            path.push(field);
+        }
+        self.take_validated_fields(&path).ok_or(PlaceError::Invalid)
+    }
+
     pub fn take_place(&mut self, steps: &[PlaceStep]) -> Result<Self, PlaceError> {
         let Some((first, rest)) = steps.split_first() else {
             return Ok(std::mem::replace(self, Self::unit()));

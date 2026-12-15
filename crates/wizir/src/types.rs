@@ -408,12 +408,12 @@ pub const fn falls_through(op: Op) -> bool {
 
 /// The register an instruction's result goes to.
 pub fn written(op: Op, tables: Tables<'_>) -> Option<Reg> {
-    op.effects(tables)
-        .accesses
-        .iter()
-        .find(|(_, access)| *access == Access::Write)
-        .map(|&(reg, _)| reg)
-        .or_else(|| op.assigned_reg())
+    op.assigned_reg().or_else(|| {
+        op.effects(tables)
+            .accesses
+            .into_iter()
+            .find_map(|(reg, access)| (access == Access::Write).then_some(reg))
+    })
 }
 
 struct Record {
