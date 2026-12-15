@@ -10,7 +10,10 @@ use wizir::code::Program;
 use wizir::foreign::evidence::EvidenceClass;
 use wizir::image::{MAX_IMAGE_BYTES, decode};
 
-use crate::{Emit, ExecutionArgs, Failure, Format, fail, run, testing::TestOptions};
+use crate::{
+    Emit, ExecutionArgs, Failure, Format, fail, run,
+    testing::{ObservationArgs, TestOptions},
+};
 
 #[derive(Parser)]
 #[command(name = "wizhost")]
@@ -40,6 +43,8 @@ enum Command {
         image: Image,
         #[command(flatten)]
         options: TestOptions,
+        #[command(flatten)]
+        observation: ObservationArgs,
         #[command(flatten)]
         report: Report,
     },
@@ -189,6 +194,7 @@ pub fn host() -> ExitCode {
         Command::Test {
             image,
             options,
+            observation: _,
             report,
         } => (image, options.format(), Some(report)),
         Command::Build { launch, .. } => (&launch.image, Format::Human, None),
@@ -220,6 +226,7 @@ pub fn host() -> ExitCode {
         Command::Test {
             image,
             options,
+            observation,
             report,
         } => options
             .image(
@@ -227,6 +234,7 @@ pub fn host() -> ExitCode {
                 &sources,
                 || image.sources(&program),
                 report.audit.as_deref().zip(manifest),
+                &observation,
             )
             .unwrap_or_else(|error| fail(format, error)),
         Command::Run {

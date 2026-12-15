@@ -11,7 +11,8 @@ pub use compile::{
 };
 pub(crate) use compile::{compile_session, intern_type};
 pub use testing::{
-    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
+    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_image,
+    run_tests_observed_launched,
 };
 
 use crate::authority::CheckedLaunch;
