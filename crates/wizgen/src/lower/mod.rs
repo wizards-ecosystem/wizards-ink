@@ -22,6 +22,7 @@ mod text;
 pub use standalone::object;
 mod typing;
 mod unwind;
+mod vacancy;
 mod values;
 
 use std::collections::BTreeMap;

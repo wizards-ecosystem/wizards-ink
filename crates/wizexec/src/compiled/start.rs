@@ -190,6 +190,31 @@ pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::C
 }
 
 /// # Safety
+/// The active task holds the backing list of a verified element transfer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_retire_index(
+    context: *mut Context,
+    buffer: *mut abi::Buffer,
+    index: u64,
+    site: SiteId,
+) -> Status {
+    let buffer = NonNull::new(buffer).expect("a list has an initialized buffer");
+    // SAFETY: The cleanup plan names the same stable place as the transfer.
+    unsafe {
+        active(context, |task| {
+            if task.memory.borrow_mut().retire_index(buffer, index) {
+                abi::RETURNED
+            } else {
+                task.unwind.raise(
+                    Cause::Panic(crate::interp::value::PlaceError::Vacancy.to_string()),
+                    Some(site),
+                )
+            }
+        })
+    }
+}
+
+/// # Safety
 /// The index and length belong to the failed projection at this site of the active task.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_index_error(

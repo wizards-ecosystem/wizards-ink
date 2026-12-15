@@ -2,7 +2,7 @@ use cranelift::codegen::ir::{FuncRef, MemFlagsData};
 use cranelift::module::Module;
 use cranelift::prelude::{Block, InstBuilder, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{ParamMode, Reg};
+use wizir::code::{ParamMode, Reg, Root};
 
 use super::body::Emit;
 
@@ -88,6 +88,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     fn abandon_pointer(&mut self, pointer: Value, closer: FuncRef, failed: Value) -> Value {
         let call = self.b.ins().call(closer, &[self.ctx, pointer]);
         let status = self.b.inst_results(call)[0];
+        self.merge_status(failed, status)
+    }
+
+    pub(super) fn merge_status(&mut self, failed: Value, status: Value) -> Value {
         let suppress = self.b.create_block();
         let done = self.b.create_block();
         let secondary = self.b.ins().band(failed, status);
@@ -101,11 +105,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     fn cleanup(&mut self, plan: u32, unwinding: bool) -> Result<Value, String> {
         let plan = &self.compiler.program.cleanups[plan as usize];
-        if !plan.vacancies.is_empty() {
-            return Err("native list vacancy cleanup is unavailable".to_owned());
-        }
         let mut failed = self.b.ins().iconst(types::I32, i64::from(unwinding));
         for drop in &plan.entries {
+            for &place in &plan.vacancies {
+                if place.root == Root::Local(drop.slot) {
+                    failed = self.retire_index(place, failed)?;
+                }
+            }
             if drop.holds_resource {
                 failed = self.abandon(drop.slot, self.runtime.cleanup, failed);
             } else {
@@ -114,6 +120,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         if let Some(reg) = plan.retiring {
             failed = self.abandon(reg, self.runtime.retire, failed);
+        }
+        for &place in &plan.vacancies {
+            if !plan
+                .entries
+                .iter()
+                .any(|drop| place.root == Root::Local(drop.slot))
+            {
+                failed = self.retire_index(place, failed)?;
+            }
         }
         Ok(failed)
     }

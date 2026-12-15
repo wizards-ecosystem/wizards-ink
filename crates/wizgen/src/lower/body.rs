@@ -6,7 +6,7 @@ use cranelift::prelude::{
 };
 use std::collections::{BTreeMap, HashMap};
 use wizexec::compiled::abi;
-use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Reg, Root};
+use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Place, Reg, Root};
 use wizir::types::branch_target;
 
 use super::layouts::{Form, Scalar};
@@ -26,6 +26,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
     pub(super) owners: BTreeMap<Reg, Variable>,
     pub(super) unwind: BTreeMap<u32, Block>,
+    pub(super) selected: HashMap<Place, super::vacancy::Selection>,
     pub(super) failed: Block,
 }
 
@@ -76,6 +77,7 @@ pub(super) fn emit<M: Module>(
         variables: HashMap::new(),
         owners: BTreeMap::new(),
         unwind: BTreeMap::new(),
+        selected: HashMap::new(),
         failed,
     };
     emit.bind(entry)?;

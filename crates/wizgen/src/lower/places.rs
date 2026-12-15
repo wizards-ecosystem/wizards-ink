@@ -97,7 +97,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let reg = local(place.root)?;
         let path = &self.compiler.program.paths[place.path as usize];
         let mut target = Target::register(reg, self.read_layout(reg)?);
-        for &projection in path {
+        for (step, &projection) in path.iter().enumerate() {
             if exclusive && matches!(projection, Proj::Index(_)) {
                 let source = target.backing();
                 let values = self.load_target(source)?;
@@ -133,6 +133,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let index = self.single(index)?;
                         let layout = self.compiler.layout(element)?;
                         let address = self.element_address(&values, layout, index)?;
+                        if exclusive && step + 1 == path.len() {
+                            let index = self.b.ins().iadd(values[1], index);
+                            self.remember_index(place, target.location, values[0], index);
+                        }
                         target = Target {
                             location: Location::Memory(address),
                             window: None,

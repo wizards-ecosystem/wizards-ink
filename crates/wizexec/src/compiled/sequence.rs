@@ -8,6 +8,43 @@ use crate::compiled::layouts::Kind;
 
 impl Objects<'_> {
     /// # Safety
+    /// The buffer is live and the selected list slot has transferred its value.
+    pub(super) unsafe fn retire_index(&mut self, buffer: NonNull<Buffer>, index: u64) -> bool {
+        // SAFETY: A move out of an indexed slot separates the backing buffer first.
+        let source = unsafe { buffer.as_ref() };
+        if source.header.count.get() != 1 || index >= source.len {
+            return false;
+        }
+        let (kind, stride, offsets) = self.table.payload(source.header.layout, 0);
+        if kind != Kind::Buffer {
+            return false;
+        }
+        let tail = (source.len - index - 1) as usize;
+        // SAFETY: The buffer is exclusive, and the initialized suffix is moved left once.
+        // A counted element must have given up every pointer in its selected slot.
+        unsafe {
+            let slot = buffer
+                .as_ptr()
+                .add(1)
+                .cast::<u8>()
+                .add(index as usize * stride);
+            for &offset in offsets {
+                if !slot
+                    .add(offset as usize)
+                    .cast::<*mut Header>()
+                    .read()
+                    .is_null()
+                {
+                    return false;
+                }
+            }
+            ptr::copy(slot.add(stride), slot, tail * stride);
+            (*buffer.as_ptr()).len -= 1;
+        }
+        true
+    }
+
+    /// # Safety
     /// Both windows borrow live initialized buffers of the same layout for this call. Their
     /// lengths and starts are within the buffers' initialized elements, and every counted
     /// element owns its recorded child counts.
