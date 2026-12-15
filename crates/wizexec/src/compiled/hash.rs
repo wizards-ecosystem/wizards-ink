@@ -379,7 +379,7 @@ unsafe fn visit<'data>(
                     )?;
                     return Ok(());
                 }
-                Kind::Scalar | Kind::Buffer | Kind::Bytes => {
+                Kind::Callable | Kind::Scalar | Kind::Buffer | Kind::Bytes => {
                     unreachable!("a typed pointer names a value object")
                 }
             }

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use wizexec::compiled::abi::Close;
+use wizexec::compiled::abi::{Close, LayoutId};
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
 use wizexec::compiled::sites::Name;
 use wizir::code::Shape;
@@ -67,7 +67,13 @@ impl Metadata {
                         Kind::Buffer
                     }
                 }
-                Form::Tuple | Form::Store(_) => {
+                Form::Callable | Form::Environment => {
+                    let id = LayoutId(index(data.layouts.len())?);
+                    let name = data.intern_name(layouts.reference_name(id).unwrap_or("fn(..)"))?;
+                    data.payload(entry.object_size, &entry.counted, &[], name)?;
+                    Kind::Callable
+                }
+                Form::Cell | Form::Tuple | Form::Store(_) => {
                     let slots = data.fields(layouts, &entry.fields, &[])?;
                     data.payload(entry.object_size, &entry.counted, &slots, Name::default())?;
                     if let Form::Store(kind) = entry.form {

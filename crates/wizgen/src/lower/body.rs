@@ -18,6 +18,8 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) runtime: Runtime<FuncRef>,
     pub(super) ctx: Value,
     pub(super) caller_depth: Value,
+    pub(super) closure: Option<Value>,
+    pub(super) cells: BTreeMap<Reg, super::cells::Cell>,
     pub(super) id: BodyId,
     pub(super) body: &'program Body,
     pub(super) typing: &'compile Typing,
@@ -38,8 +40,8 @@ pub(super) fn emit<M: Module>(
     sites: u32,
 ) -> Result<usize, String> {
     let body = compiler.program.body(id);
-    if body.site.is_some() || !body.cells.is_empty() || body.persistent != 0 {
-        return Err("needs native cell, closure or session storage".to_owned());
+    if body.persistent != 0 {
+        return Err("native sessions need persistent storage".to_owned());
     }
     let function = compiler.functions[&id];
     let mut context = compiler.module.make_context();
@@ -63,7 +65,10 @@ pub(super) fn emit<M: Module>(
         abi::CONTEXT_DEPTH,
     );
     let failed = b.create_block();
+    let closure = body.site.map(|_| b.block_params(entry)[1]);
     let mut emit = Emit {
+        closure,
+        cells: BTreeMap::new(),
         b,
         compiler,
         runtime,
@@ -81,7 +86,7 @@ pub(super) fn emit<M: Module>(
         failed,
     };
     emit.bind(entry)?;
-    emit.enter();
+    emit.enter()?;
     emit.instructions()?;
     emit.exits()?;
     emit.b.seal_all_blocks();
@@ -221,6 +226,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let value = self.b.ins().f64const(Ieee64::with_bits(value.to_bits()));
                 self.write(dst, &[value])
             }
+            Op::FnRef(dst, id) => self.function_reference(dst, id),
             Op::ConstRef(dst, id) => self.constant(dst, id),
             Op::Numeric(dst, left, right, op) => self.numeric(dst, left, Some(right), op),
             Op::NumericUnary(dst, left, op) => self.numeric(dst, left, None, op),
@@ -245,7 +251,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::Assign(dst, operand) | Op::Load(dst, operand) => self.assign(dst, operand),
             Op::Store(target, operand) if target.path == 0 => {
                 let Root::Local(dst) = target.root else {
-                    return Err("native capture store".to_owned());
+                    return self.replace(target, operand);
                 };
                 self.assign(dst, operand)
             }
@@ -264,8 +270,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.construct(dst, tag, 0, 0, Mode::Move)
             }
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
+            Op::Closure(dst, body, captures) => self.make_closure(dst, body, captures),
+            Op::Call(dst, Callee::Value(reg), start, count, writes) => {
+                self.call_value(dst, reg, start, count, writes)
+            }
             Op::Release(reg) => {
-                self.release(reg);
+                if !self.cells.contains_key(&reg) {
+                    self.release(reg);
+                }
                 Ok(())
             }
             Op::Call(dst, Callee::Builtin(id), start, count, writes) => {

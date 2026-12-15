@@ -51,7 +51,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(ready);
     }
 
-    pub(super) fn enter(&mut self) {
+    pub(super) fn enter(&mut self) -> Result<(), String> {
         let admission = self.context_word(abi::CONTEXT_ADMISSION);
         self.admission(abi::Admission::Guest);
         let guest = self
@@ -78,7 +78,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .ins()
                 .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
         let tick = self.b.ins().uextend(types::I32, tick);
+        self.bind_environment()?;
         self.consume_fuel(tick);
+        Ok(())
     }
 
     pub(super) fn checkpoint(&mut self) {

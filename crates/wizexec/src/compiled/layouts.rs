@@ -19,6 +19,7 @@ pub enum Kind {
     Set,
     Deque,
     Heap,
+    Callable,
 }
 
 #[repr(u32)]

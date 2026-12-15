@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 use std::mem::{align_of, size_of};
 
-use wizexec::compiled::abi::{Buffer, Header, LayoutId, Sequence, Text};
+use wizexec::compiled::abi::{Buffer, Closure, Header, LayoutId, Sequence, Text};
 use wizexec::compiled::layouts::Kind;
-use wizir::code::{Binding, Shape, TypeId, Types};
+use wizir::code::{Binding, BodyId, CaptureStorage, Program, Shape, TypeId, Types};
 use wizir::ids::{EnumId, StructId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::run_world::RunWorld;
@@ -35,6 +35,9 @@ pub enum Form {
     Text,
     Sequence { element: TypeId },
     Store(Kind),
+    Callable,
+    Environment,
+    Cell,
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -83,7 +86,10 @@ pub struct Layout {
 pub struct Layouts {
     types: Types,
     by_type: HashMap<TypeId, LayoutId>,
+    by_environment: HashMap<BodyId, LayoutId>,
+    by_cell: HashMap<TypeId, LayoutId>,
     entries: Vec<Layout>,
+    reference_names: Vec<Option<String>>,
 }
 
 impl Layouts {
@@ -91,7 +97,10 @@ impl Layouts {
         Self {
             types,
             by_type: HashMap::new(),
+            by_environment: HashMap::new(),
+            by_cell: HashMap::new(),
             entries: Vec::new(),
+            reference_names: Vec::new(),
         }
     }
 
@@ -105,6 +114,97 @@ impl Layouts {
         let layout = self.plan(world, ty)?;
         self.by_type.insert(ty, id);
         self.entries.push(layout);
+        self.reference_names.push(None);
+        Ok(id)
+    }
+
+    pub fn environment(&mut self, program: &Program, id: BodyId) -> Result<LayoutId, String> {
+        if let Some(&layout) = self.by_environment.get(&id) {
+            return Ok(layout);
+        }
+        let body = program
+            .bodies
+            .get(id.0 as usize)
+            .ok_or_else(|| format!("native environment names unknown body {}", id.0))?;
+        let params = (0..body.params.len())
+            .map(|index| {
+                body.entry
+                    .get(index)
+                    .copied()
+                    .and_then(wizir::code::Type::id)
+                    .ok_or_else(|| format!("native body parameter {index} has no entry type"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ty = self.types.intern(Shape::Closure(params, body.result));
+        let captures = body
+            .captures
+            .iter()
+            .map(|capture| (capture.ty, capture.storage == CaptureStorage::Cell));
+        let (fields, size, align, counted) = self.pack_with(
+            captures,
+            size_of::<Closure>() as u32,
+            align_of::<Closure>() as u32,
+        )?;
+        let layout = self.push(
+            Layout {
+                ty,
+                form: Form::Environment,
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size,
+                object_align: align,
+                fields,
+                variants: Vec::new(),
+                counted,
+            },
+            None,
+        )?;
+        self.by_environment.insert(id, layout);
+        Ok(layout)
+    }
+
+    pub fn cell(&mut self, ty: TypeId) -> Result<LayoutId, String> {
+        if let Some(&layout) = self.by_cell.get(&ty) {
+            return Ok(layout);
+        }
+        let (fields, size, align, counted) = self.fields(vec![ty])?;
+        let layout = self.push(
+            Layout {
+                ty,
+                form: Form::Cell,
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size,
+                object_align: align,
+                fields,
+                variants: Vec::new(),
+                counted,
+            },
+            None,
+        )?;
+        self.by_cell.insert(ty, layout);
+        Ok(layout)
+    }
+
+    pub(super) fn reference(&mut self, ty: TypeId, name: String) -> Result<LayoutId, String> {
+        if !matches!(
+            self.types.get(ty),
+            Some(Shape::Callable(..) | Shape::Closure(..))
+        ) {
+            return Err(format!("native reference needs a callable type {}", ty.0));
+        }
+        self.push(Self::callable(ty), Some(name))
+    }
+
+    pub(super) fn reference_name(&self, id: LayoutId) -> Option<&str> {
+        self.reference_names.get(id.0 as usize)?.as_deref()
+    }
+
+    fn push(&mut self, layout: Layout, name: Option<String>) -> Result<LayoutId, String> {
+        let id =
+            LayoutId(u32::try_from(self.entries.len()).map_err(|_| "too many native layouts")?);
+        self.entries.push(layout);
+        self.reference_names.push(name);
         Ok(id)
     }
 
@@ -153,6 +253,7 @@ impl Layouts {
             Shape::Set(key) => self.store(ty, Kind::Set, vec![key]),
             Shape::Deque(element) => self.store(ty, Kind::Deque, vec![element]),
             Shape::Heap(element) => self.store(ty, Kind::Heap, vec![element]),
+            Shape::Closure(..) | Shape::Callable(..) => Ok(Self::callable(ty)),
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -238,13 +339,9 @@ impl Layouts {
                 })
             }
             Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
-            Shape::Never
-            | Shape::Closure(..)
-            | Shape::Callable(..)
-            | Shape::Task(_)
-            | Shape::Chan(_)
-            | Shape::Param(_)
-            | Shape::Dict(..) => Err(format!("native layout refuses unsupported shape {shape:?}")),
+            Shape::Never | Shape::Task(_) | Shape::Chan(_) | Shape::Param(_) | Shape::Dict(..) => {
+                Err(format!("native layout refuses unsupported shape {shape:?}"))
+            }
         }
     }
 
@@ -257,6 +354,20 @@ impl Layouts {
             value_align,
             object_size: 0,
             object_align: 1,
+            fields: Vec::new(),
+            variants: Vec::new(),
+            counted: Vec::new(),
+        }
+    }
+
+    fn callable(ty: TypeId) -> Layout {
+        Layout {
+            ty,
+            form: Form::Callable,
+            value_size: POINTER_SIZE,
+            value_align: POINTER_ALIGN,
+            object_size: size_of::<Closure>() as u32,
+            object_align: align_of::<Closure>() as u32,
             fields: Vec::new(),
             variants: Vec::new(),
             counted: Vec::new(),
@@ -319,13 +430,26 @@ impl Layouts {
     fn pack(
         &self,
         types: Vec<TypeId>,
+        offset: u32,
+        align: u32,
+    ) -> Result<(Vec<Field>, u32, u32, Vec<u32>), String> {
+        self.pack_with(types.into_iter().map(|ty| (ty, false)), offset, align)
+    }
+
+    fn pack_with(
+        &self,
+        types: impl IntoIterator<Item = (TypeId, bool)>,
         mut offset: u32,
         mut align: u32,
     ) -> Result<(Vec<Field>, u32, u32, Vec<u32>), String> {
-        let mut fields = Vec::with_capacity(types.len());
+        let mut fields = Vec::new();
         let mut counted = Vec::new();
-        for ty in types {
-            let (size, field_align, is_counted) = self.value(ty)?;
+        for (ty, cell) in types {
+            let (size, field_align, is_counted) = if cell {
+                (POINTER_SIZE, POINTER_ALIGN, true)
+            } else {
+                self.value(ty)?
+            };
             offset = align_up(offset, field_align)?;
             if is_counted {
                 counted.push(offset);
@@ -366,7 +490,9 @@ impl Layouts {
             | Shape::Str
             | Shape::Tuple(_)
             | Shape::Struct(..)
-            | Shape::Enum(..) => {
+            | Shape::Enum(..)
+            | Shape::Closure(..)
+            | Shape::Callable(..) => {
                 if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
@@ -377,15 +503,11 @@ impl Layouts {
                 align_of::<Sequence>() as u32,
                 true,
             )),
-            Shape::Never
-            | Shape::Closure(..)
-            | Shape::Callable(..)
-            | Shape::Task(_)
-            | Shape::Chan(_)
-            | Shape::Param(_)
-            | Shape::Dict(..) => Err(format!(
-                "native layout refuses unsupported field shape {shape:?}"
-            )),
+            Shape::Never | Shape::Task(_) | Shape::Chan(_) | Shape::Param(_) | Shape::Dict(..) => {
+                Err(format!(
+                    "native layout refuses unsupported field shape {shape:?}"
+                ))
+            }
         }
     }
 }

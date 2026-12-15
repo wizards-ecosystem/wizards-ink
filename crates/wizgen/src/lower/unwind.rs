@@ -157,7 +157,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn leave(&mut self, results: &[Value]) {
         for reg in self.owners.keys().copied().collect::<Vec<_>>() {
-            self.release(reg);
+            if let Some(pointer) = self.take_register(reg) {
+                self.release_pointer(pointer);
+            }
         }
         self.b.ins().store(
             MemFlagsData::trusted(),

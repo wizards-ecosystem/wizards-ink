@@ -64,9 +64,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Scalar::Raw(FloatKind::F64) => (Kind::Raw64, None),
             },
             Form::Sequence { .. } => (Kind::Sequence, None),
-            Form::Store(_) | Form::Struct { .. } | Form::Tuple | Form::Enum { .. } => {
-                (Kind::Block, None)
-            }
+            Form::Callable
+            | Form::Environment
+            | Form::Cell
+            | Form::Store(_)
+            | Form::Struct { .. }
+            | Form::Tuple
+            | Form::Enum { .. } => (Kind::Block, None),
         };
         let domain = integer.map_or(0, |domain| {
             IntKind::ALL

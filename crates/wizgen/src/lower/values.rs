@@ -1,5 +1,6 @@
-use cranelift::codegen::ir::MemFlagsData;
+use cranelift::codegen::ir::{FuncRef, MemFlagsData};
 use cranelift::module::Module;
+use cranelift::prelude::FunctionBuilder;
 use cranelift::prelude::{Block, InstBuilder, IntCC, Type as Machine, Value, Variable, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizir::code::{Mode, Op, Operand, Reg, Root, Type, TypeId};
@@ -51,6 +52,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn set(&mut self, reg: Reg, values: &[Value]) {
+        if let Some(&cell) = self.cells.get(&reg) {
+            self.store_element(cell.address, cell.layout, values)
+                .expect("a cell has one verified representation");
+            return;
+        }
         for (i, &value) in values.iter().enumerate() {
             let ty = self.b.func.dfg.value_type(value);
             let var = self.variable(reg, i, ty);
@@ -59,6 +65,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn read_as(&mut self, reg: Reg, ty: TypeId) -> Result<Vec<Value>, String> {
+        if let Some(&cell) = self.cells.get(&reg) {
+            return Ok(self.load_element(cell.address, cell.layout));
+        }
         let layout = self.compiler.layout(ty)?;
         Ok(parts(self.compiler.layouts.layout(layout))
             .into_iter()
@@ -110,14 +119,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.own(reg, empty);
             }
         }
+        for &reg in &self.body.cells {
+            self.own(reg, empty);
+        }
         let params = self.b.block_params(entry).to_vec();
-        let mut next = 1;
+        let mut next = 1 + usize::from(self.closure.is_some());
         for i in 0..self.body.params.len() {
             let ty = self.body.entry[i];
             let layout = self.compiler.layout(ty.id().ok_or("untyped parameter")?)?;
             let width = parts(self.compiler.layouts.layout(layout)).len();
             self.set(i as Reg, &params[next..next + width]);
-            if self.counted(ty)? {
+            if self.counted(ty)? || self.closure.is_some() && self.counted_layout(layout) {
                 self.own(i as Reg, params[next]);
             }
             next += width;
@@ -126,6 +138,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn own(&mut self, reg: Reg, pointer: Value) {
+        if self.cells.contains_key(&reg) {
+            return;
+        }
         let variable = *self
             .owners
             .entry(reg)
@@ -134,6 +149,24 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn take(&mut self, reg: Reg) -> Option<Value> {
+        if let Some(&cell) = self.cells.get(&reg) {
+            if !self.counted_layout(cell.layout) {
+                return None;
+            }
+            let owner = self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), cell.address, 0);
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), zero, cell.address, 0);
+            return Some(owner);
+        }
+        self.take_register(reg)
+    }
+
+    pub(super) fn take_register(&mut self, reg: Reg) -> Option<Value> {
         let variable = *self.owners.get(&reg)?;
         let pointer = self.b.use_var(variable);
         let empty = self.b.ins().iconst(types::I64, 0);
@@ -143,9 +176,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn write(&mut self, reg: Reg, values: &[Value]) -> Result<(), String> {
         let ty = self.typing.result(self.pc).ok_or("invalid native write")?;
-        if let Some(displaced) = self.typing.displaced(self.pc, reg)
-            && self.counted(displaced)?
-        {
+        let displaced = match self.typing.displaced(self.pc, reg) {
+            Some(old) => self.counted(old)?,
+            None => false,
+        };
+        if displaced || self.cells.contains_key(&reg) {
             self.release(reg);
         }
         self.set(reg, values);
@@ -176,26 +211,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn release_pointer(&mut self, pointer: Value) {
-        let live = self.b.create_block();
-        let free = self.b.create_block();
-        let done = self.b.create_block();
-        self.b.ins().brif(pointer, live, &[], done, &[]);
-        self.b.switch_to_block(live);
-        let count = self.b.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            pointer,
-            abi::HEADER_COUNT,
-        );
-        let next = self.b.ins().iadd_imm_s(count, -1);
-        self.b
-            .ins()
-            .store(MemFlagsData::trusted(), next, pointer, abi::HEADER_COUNT);
-        self.b.ins().brif(next, done, &[], free, &[]);
-        self.b.switch_to_block(free);
-        self.b.ins().call(self.runtime.free, &[self.ctx, pointer]);
-        self.b.ins().jump(done, &[]);
-        self.b.switch_to_block(done);
+        release(&mut self.b, self.ctx, self.runtime.free, pointer);
     }
 
     pub(super) fn construct(
@@ -290,4 +306,31 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let value = self.b.ins().icmp_imm_s(condition, ordering, 0);
         self.write(dst, &[value])
     }
+}
+
+pub(super) fn release(
+    b: &mut FunctionBuilder<'_>,
+    ctx: Value,
+    free_entry: FuncRef,
+    pointer: Value,
+) {
+    let live = b.create_block();
+    let free = b.create_block();
+    let done = b.create_block();
+    b.ins().brif(pointer, live, &[], done, &[]);
+    b.switch_to_block(live);
+    let count = b.ins().load(
+        types::I64,
+        MemFlagsData::trusted(),
+        pointer,
+        abi::HEADER_COUNT,
+    );
+    let next = b.ins().iadd_imm_s(count, -1);
+    b.ins()
+        .store(MemFlagsData::trusted(), next, pointer, abi::HEADER_COUNT);
+    b.ins().brif(next, done, &[], free, &[]);
+    b.switch_to_block(free);
+    b.ins().call(free_entry, &[ctx, pointer]);
+    b.ins().jump(done, &[]);
+    b.switch_to_block(done);
 }

@@ -155,6 +155,7 @@ impl<'data> Renderer<'data> {
                 let header = unsafe { &*object };
                 let (kind, payload) = self.table.variant(header.layout, header.tag);
                 match kind {
+                    Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.
                         let text = unsafe { text_str(object.cast::<Text>()) };

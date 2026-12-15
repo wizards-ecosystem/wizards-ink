@@ -105,9 +105,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         exclusive: bool,
         insert: bool,
     ) -> Result<Target, String> {
-        let reg = local(place.root)?;
         let path = &self.compiler.program.paths[place.path as usize][..length];
-        let mut target = Target::register(reg, self.read_layout(reg)?);
+        let mut target = self.root_target(place.root)?;
         for (step, &projection) in path.iter().enumerate() {
             if exclusive && matches!(projection, Proj::Index(_)) {
                 let source = target.backing();
@@ -257,10 +256,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
-        let reg = local(operand.place.root)?;
         let result = self.result_layout()?;
         let counted = self.counted_layout(result);
-        let borrowed = matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)));
+        let borrowed = self.borrowed_root(operand.place.root);
         let moving = counted && operand.mode == Mode::Move && !borrowed;
         let target = self.project(operand.place, moving)?;
         let values = self.load_target(target)?;
@@ -274,7 +272,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn replace(&mut self, target: Place, source: Operand) -> Result<(), String> {
         let reg = local(source.place.root)?;
-        if !source.has_empty_path() || source.mode == Mode::Borrow || target.path == 0 {
+        if !source.has_empty_path()
+            || source.mode == Mode::Borrow
+            || target.path == 0 && matches!(target.root, Root::Local(_))
+        {
             return Err("a projection update needs an owned local source".to_owned());
         }
         let values = self.read(reg)?;

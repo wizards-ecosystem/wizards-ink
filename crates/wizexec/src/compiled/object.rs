@@ -143,14 +143,18 @@ impl<'data> Extent<'data> {
         let (kind, size, offsets) = table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar => unreachable!("a scalar has no header"),
-            Kind::Block | Kind::Variant | Kind::Desc | Kind::Denial | Kind::Arena | Kind::Graph => {
-                Extent {
-                    bytes: size,
-                    rows: Rows::Contiguous { base: 0, count: 1 },
-                    stride: size,
-                    offsets,
-                }
-            }
+            Kind::Callable
+            | Kind::Block
+            | Kind::Variant
+            | Kind::Desc
+            | Kind::Denial
+            | Kind::Arena
+            | Kind::Graph => Extent {
+                bytes: size,
+                rows: Rows::Contiguous { base: 0, count: 1 },
+                stride: size,
+                offsets,
+            },
             Kind::Map | Kind::Set | Kind::Deque | Kind::Heap => {
                 // SAFETY: Every store has the common prefix and checked capacity.
                 let capacity = unsafe { object.cast::<super::abi::Store>().as_ref().capacity };

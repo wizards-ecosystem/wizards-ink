@@ -3,11 +3,14 @@ mod body;
 mod builtins;
 mod bytes;
 mod calls;
+mod cells;
+mod closures;
 mod compare;
 mod constant;
 mod conversion;
 mod format;
 mod host;
+mod indirect;
 pub mod layouts;
 mod math;
 pub mod metadata;
@@ -15,6 +18,7 @@ mod mutate;
 mod numeric;
 mod places;
 mod queues;
+mod references;
 mod sequences;
 mod signatures;
 mod slice;
@@ -155,6 +159,7 @@ enum Static {
     String(u32),
     Buffer,
     Variant(u32),
+    Function(FuncId),
 }
 
 struct Compiler<'module, M> {
@@ -165,6 +170,8 @@ struct Compiler<'module, M> {
     functions: BTreeMap<BodyId, FuncId>,
     pending: Vec<BodyId>,
     statics: BTreeMap<(u32, Static), DataId>,
+    references: BTreeMap<(u32, u32), (LayoutId, FuncId)>,
+    adapter_frame: usize,
 }
 
 fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result<Code, String> {
@@ -194,6 +201,8 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         functions: BTreeMap::new(),
         pending: Vec::new(),
         statics: BTreeMap::new(),
+        references: BTreeMap::new(),
+        adapter_frame: 0,
     };
     let entry = compiler.declare(id)?;
     let mut builder = FunctionBuilderContext::new();
@@ -220,7 +229,9 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         }
     }
     Ok(Code {
-        frame,
+        frame: frame
+            .checked_add(compiler.adapter_frame)
+            .ok_or("native adapter and body frame sizes overflow")?,
         layouts: compiler.layouts,
         functions: compiler.functions,
         entry,
@@ -269,11 +280,16 @@ impl<M: Module> Compiler<'_, M> {
                 bytes.extend_from_slice(string.as_bytes());
             }
             Static::Buffer => bytes.resize(size_of::<abi::Buffer>(), 0),
+            Static::Function(_) => bytes.resize(size_of::<abi::Closure>(), 0),
             Static::Variant(_) => {}
         }
         let mut description = DataDescription::new();
         description.define(bytes.into_boxed_slice());
         description.set_align(8);
+        if let Static::Function(function) = value {
+            let code = self.module.declare_func_in_data(function, &mut description);
+            description.write_function_addr(abi::CLOSURE_CODE as u32, code);
+        }
         let data = self
             .module
             .declare_anonymous_data(true, false)

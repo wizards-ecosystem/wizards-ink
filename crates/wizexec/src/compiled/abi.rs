@@ -29,6 +29,15 @@ pub struct Header {
 /// The count a static object starts at, which no run can release to zero.
 pub const STATIC_COUNT: u64 = 1 << 62;
 
+#[repr(C)]
+#[derive(Debug)]
+pub struct Closure {
+    pub header: Header,
+    pub code: *const (),
+}
+
+pub const CLOSURE_CODE: i32 = offset_of!(Closure, code) as i32;
+
 /// A `List` or `Bytes` value: a window over a counted buffer, which slicing shares.
 #[repr(C)]
 #[derive(Debug)]

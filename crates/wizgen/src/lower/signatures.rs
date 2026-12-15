@@ -82,7 +82,14 @@ pub(super) fn parts(layout: &Layout) -> Vec<Type> {
             Scalar::Raw(FloatKind::F32) => vec![types::F32],
             Scalar::Unit => Vec::new(),
         },
-        Form::Store(_) | Form::Text | Form::Tuple | Form::Struct { .. } | Form::Enum { .. } => {
+        Form::Callable
+        | Form::Environment
+        | Form::Cell
+        | Form::Store(_)
+        | Form::Text
+        | Form::Tuple
+        | Form::Struct { .. }
+        | Form::Enum { .. } => {
             vec![types::I64]
         }
         Form::Sequence { .. } => vec![types::I64, types::I64, types::I64],
