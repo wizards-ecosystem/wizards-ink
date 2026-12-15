@@ -15,7 +15,7 @@ use cranelift::module::default_libcall_names;
 use cranelift::prelude::{Configurable, settings};
 use wizexec::authority::record::LaunchRecord;
 use wizexec::compiled::foreign::{Extension, Support};
-use wizexec::execution::ExecutionProfile;
+use wizexec::execution::{ExecutionOptions, ExecutionProfile};
 use wizexec::interp::RunOutcome;
 use wizexec::runtime::RuntimeDriver;
 use wizir::code::Program;
@@ -66,9 +66,12 @@ impl Loaded<'_> {
     }
 
     fn execute(&self, driver: &mut dyn RuntimeDriver, support: Option<Support>) -> RunOutcome {
-        let result = self
-            .executable
-            .run_with(self.profile, u64::MAX, driver, support);
+        let result = self.executable.run_with(
+            self.profile,
+            ExecutionOptions::DEFAULT_MAX_MEMORY,
+            driver,
+            support,
+        );
         report::outcome(self.program, &self.executable, result)
     }
 }

@@ -238,6 +238,14 @@ arguments. It returns a status, the result and each updated `inout` argument
 in parameter order. On failure only the status is defined. The caller enters
 the cleanup plan for that site and records its frame as the failure propagates.
 
+The native object pool has a 2 GiB live-byte limit shared by all tasks in
+a run. Each block costs its layout size, including a buffer's capacity.
+Releasing a block returns the charge even when the pool keeps the storage
+for reuse. A refused allocation identifies the task, limit and attempted
+byte count. This accounting covers native blocks. VM storage, task stacks
+and a lower user-selected limit remain open under
+[ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
+
 A task runs on a reserved stack. Its size includes the declared call depth
 times the largest compiled frame, a frame for a refused call, and runtime
 headroom. Guest calls consume the declared permits of
@@ -1006,39 +1014,37 @@ limit's verdict on the sources under the profile ([ADR-0177](../decisions/0177-t
 | Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that passes a limit, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-program-limit`, `compiler-answer-limit`, `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
 | Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
-| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations on the VM with native code over the same 720 generated programs per rewrite as on the tree walker and the VM (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)). Of each relation's 1,440 native-enabled runs, the programs and their rewrites, 91 to 102 run wholly as compiled code, entering `main` at its first instruction with no fallback to the VM, and the rest run native regions with the VM running the rest; each test reports its counts and fails below half of them (`tested`), so these relations are complete-native evidence only for those runs. The pass's invariant check on emitted code is Cranelift's IR verifier, set on explicitly in debug and release builds: it checks each function native lowering emits before Cranelift optimizes it, after each of Cranelift's IR passes and before machine code is emitted (`implemented`), and a malformed function is refused with a verifier error (`tested`). It establishes well-formed Cranelift IR, its types, dominance and signatures, not that the IR computes what the WIR-M body does. In release builds it costs about a tenth of native compile time (measured on 120 generated programs) |
+| WIR-M to native (Cranelift) | Verified monomorphic code and a launch checked against its reachable declarations | Results, failures, driver observations, cleanup order, scheduling checkpoints, logical call depth and source locations | Machine layout, register allocation and local optimization | An unsupported operation stops the build | [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) assigns the in-process comparisons and standalone executable sweep. Cranelift's verifier checks the generated IR in debug and release builds. It checks structure and types. The VM and Core comparisons check behavior. |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 
-The observations every runtime transformation must preserve, whether it is one of the
-passes above or an optimizer experiment that would join them, each with the contract
-that makes it observable: the result or the defined failure ([spec/07](../spec/07-errors.md),
-T1); the order of guest-visible effects, which is the driver trace of
-[ADR-0083](../decisions/0083-one-runtime-driver.md); every cleanup obligation and its
-specified order ([ADR-0082](../decisions/0082-linearity-is-structural.md),
-[spec/12](../spec/12-resources.md)); logical call admission under the chosen execution
-profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)),
-whose typed resource-limit outcomes are contractual and are never weakened by an
-optimization; the source attribution the language promises, panic text and frames
-included; and the correct transfer of live state on a tier change
-([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
-Three further obligations are qualified by their own contracts rather than assumed.
-Scheduler turns are preserved at the fuel checkpoints of [spec/11](../spec/11-concurrency.md),
-because cancellation is delivered there and T6's preemption bound is stated there; an
-exact interleaving is promised nowhere.
-Under replay ([ADR-0030](../decisions/0030-deterministic-simulation.md),
-[ADR-0083](../decisions/0083-one-runtime-driver.md)) the recorded driver trace must match
-and the first byte-visible divergence is rejected, which says nothing about internal
-implementation steps. Memory counters must agree between native and VM execution for
-every operation a native lowering implements
-([ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)), a
-differential check of the same reference-counting decisions on both backends and not a
-guest-observable quantity. Everything else, allocation counts and scheduler traces beyond those
-contracts, belongs to separate cost and replay measurements, never to the equivalence
-claim. Negative controls are part of the
-contract: a deliberately wrong transformation, applied in an isolated checkout as the
-retained sensitivity experiments were, must be caught by the independent expectations,
-and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the
-bounded native check, not validators for WIR or for this frontend.
+Every runtime transformation, including an experimental optimization, must
+preserve these observations.
+
+- The result or defined failure, including the promised source location,
+  panic text and frames ([spec/07](../spec/07-errors.md), T1).
+- The order of guest-visible effects in the
+  [driver trace](../decisions/0083-one-runtime-driver.md).
+- Every cleanup obligation and its specified order
+  ([ADR-0082](../decisions/0082-linearity-is-structural.md),
+  [spec/12](../spec/12-resources.md)).
+- Logical call admission under the chosen execution profile, including its
+  typed resource-limit outcomes
+  ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)).
+
+Scheduler turns occur at the fuel checkpoints of
+[spec/11](../spec/11-concurrency.md). These determine when cancellation
+can arrive and where T6 bounds preemption. The scheduler may choose among
+ready tasks. Under [replay](../decisions/0030-deterministic-simulation.md),
+the first byte-visible divergence from the recorded driver trace fails the
+run. The native allocator must balance allocations and frees when a run
+ends. The VM and native code use different layouts, so each engine reports
+its own counts.
+
+Independent expectations must catch a deliberately wrong transformation.
+The retained sensitivity experiments made those changes in isolated
+checkouts and left the production passes intact. Alive2 and VeriISLE are
+precedents for the bounded native check. Neither validates WIR or this
+frontend.
 
 ### Bounded semantic references
 

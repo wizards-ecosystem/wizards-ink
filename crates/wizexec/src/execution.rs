@@ -26,6 +26,7 @@ pub struct ExecutionOptions {
 }
 
 impl ExecutionOptions {
+    pub const DEFAULT_MAX_MEMORY: u64 = 2 << 30;
     pub const DEFAULT_MAX_CALL_DEPTH: u32 = 65_536;
     pub const MAX_SUPPORTED_CALL_DEPTH: u32 = 65_536;
 
