@@ -761,19 +761,18 @@ fn substitute(ty: &Ty, args: &[Ty]) -> Ty {
     close(ty, std::iter::once(args))
 }
 
-fn head<'ty>(mut ty: &'ty Ty, layers: &mut impl Iterator<Item = &'ty [Ty]>) -> &'ty Ty {
+fn head<'ty>(mut ty: &'ty Ty, layers: &mut impl Iterator<Item = &'ty [Ty]>) -> Option<&'ty Ty> {
     while let Ty::Param(index) = ty {
         let Some(args) = layers.next() else { break };
-        let Some(arg) = args.get(*index as usize) else {
-            return &Ty::Error;
-        };
-        ty = arg;
+        ty = args.get(*index as usize)?;
     }
-    ty
+    Some(ty)
 }
 
 fn close<'ty>(ty: &'ty Ty, mut layers: impl Iterator<Item = &'ty [Ty]> + Clone) -> Ty {
-    let ty = head(ty, &mut layers);
+    let Some(ty) = head(ty, &mut layers) else {
+        return Ty::Error;
+    };
     if layers.clone().next().is_none() {
         return ty.clone();
     }
@@ -857,7 +856,9 @@ fn exceeds_instance<'ty>(ty: &'ty Ty, layers: impl Iterator<Item = &'ty [Ty]> + 
         let Some((part, mut remaining)) = pending.pop() else {
             return false;
         };
-        let closed = head(part, &mut remaining);
+        let Some(closed) = head(part, &mut remaining) else {
+            continue;
+        };
         pending.extend(
             children(closed)
                 .into_iter()
@@ -1567,10 +1568,11 @@ impl<'checked> Elaborator<'checked> {
                 if *optional {
                     let returns_option = |result: &Ty| {
                         let args = Self::written_args(body, id);
-                        self.flattens(head(
+                        head(
                             result,
                             &mut std::iter::once(args).chain(body.instance.layers()),
-                        ))
+                        )
+                        .map(|ty| self.flattens(ty))
                     };
                     let flattens = match body
                         .tables
@@ -1579,10 +1581,10 @@ impl<'checked> Elaborator<'checked> {
                         .map(|call| &call.target)
                     {
                         Some(CallTarget::Fn(function)) => {
-                            Some(returns_option(&self.world.fn_info(*function).return_type))
+                            returns_option(&self.world.fn_info(*function).return_type)
                         }
                         Some(CallTarget::Builtin(builtin)) => {
-                            Some(returns_option(&self.world.builtin(*builtin).return_type))
+                            returns_option(&self.world.builtin(*builtin).return_type)
                         }
                         Some(CallTarget::Requirement {
                             interface,
@@ -1591,10 +1593,11 @@ impl<'checked> Elaborator<'checked> {
                         }) => {
                             let (function, theta) =
                                 self.requirement(body, *interface, *requirement, *bound)?;
-                            Some(self.flattens(head(
+                            head(
                                 &self.world.fn_info(function).return_type,
                                 &mut std::iter::once(theta.as_slice()),
-                            )))
+                            )
+                            .map(|ty| self.flattens(ty))
                         }
                         Some(CallTarget::Value) => {
                             let field = body.tables.field_resolutions.get(&id).copied();
