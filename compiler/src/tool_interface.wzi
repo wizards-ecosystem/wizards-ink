@@ -2,6 +2,7 @@ import std.io
 import std.json
 import interface_diff
 import query_inputs
+import query_accounting
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_interface
@@ -31,6 +32,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
         }
     }
     let input = Input(
+        limits: query_accounting.v1,
         standard: tree.standard,
         skill: tree.skill,
         root: None,

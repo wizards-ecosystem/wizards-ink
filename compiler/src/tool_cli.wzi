@@ -2,12 +2,16 @@ import std.fs
 import std.io
 import std.json
 import def_hash
-import query_catalogue
 import query_inputs
+import query_accounting
 import query_inputs.Input
 import query_inputs.Target
 import query_service
 import query_stdio
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+import tool_limits
 import tool_authority
 import tool_docs
 import tool_explain
@@ -22,7 +26,17 @@ import tool_json
 pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
     uses env, fs.read, io, proc, process
 {
-    match run(caps, named, command, words) {
+    let result = if let Some(accepted) = service_spec(command) {
+        let parsed = tool_args.parse(accepted, words) ?? return
+        let limits = tool_limits.profile(parsed)
+        var request = query_accounting.new(limits)
+        let answered = service(caps, named, command, parsed, &request)
+        tool_limits.check(command == "query", request)
+        answered
+    } else {
+        run(caps, named, command, words)
+    }
+    match result {
         Ok(true) => {}
         Ok(false) => exit(1)
         Err(why) => {
@@ -42,6 +56,90 @@ pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
             exit(1)
         }
     }
+}
+
+fn service_spec(command: String) -> Spec? {
+    let base = Spec(
+        command,
+        help: "",
+        brief: None,
+        flags: [],
+        options: [tool_limits.option],
+        required: [],
+        optional: Some(0),
+        usage: "[OPTIONS]",
+        conflicts: [],
+    )
+    Some(
+        match command {
+            "query" =>
+                Spec(
+                    ..base,
+                    help: "Ask about saved Wizzy source and print the compiler's answer as JSON.\n\nUse `wzi query holes` in a project, or `wzi query hover --file main.wzi --line 3 --column 5`. Positions use the numbers shown by `wzi check`. Queries read local files and cached packages.\n\nUsage: wzi query [OPTIONS] <QUESTION>\n\nArguments:\n  <QUESTION>\n          Compiler question to ask\n\n          Possible values:\n          - typeAt:         The type of the expression at a position.\n          - expectedType:   The type a value written at this position has to have, including between tokens, where nothing is written yet.\n          - allowedEffects: What a function may do here: the enclosing `uses` clause.\n          - symbols:        Everything nameable at a position, with types.\n          - members:        What can follow a member or path access here: public module items, legal fields or variants, and receiver-callable functions.\n          - hover:          What the compiler knows about the thing at a position.\n          - definition:     Where the name at a position was written.\n          - holes:          Every `???` in the program: the type that belongs there, what a function here may do, what is in scope, and ranked ways to fill it.\n          - fits:           The same, for the position under a cursor, whether or not a `???` is written there. A cursor is a hole.\n          - contextFor:     Everything that bears on the gap at a position: the type that belongs there, what is in scope, what would fit, and the declarations a reader needs: the expected type's own, and every candidate's.\n\nOptions:\n      --compiler-limits <JSON>\n          Compiler limits as a JSON object; omitted fields use the supported defaults\n\n      --brief\n          For fits and holes, omit the full catalogue of names in scope\n\n      --file <PATH>\n          Source path relative to the working directory, or an absolute path\n\n      --root <DIR>\n          Open this whole project; defaults to the current directory when --file is absent\n\n      --line <LINE>\n          One-based line, as in human diagnostics\n\n      --column <COLUMN>\n          One-based Unicode scalar column\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+                    brief: Some(
+                        "Ask the compiler about types, members, definitions or typed holes\n\nUsage: wzi query [OPTIONS] <QUESTION>\n\nArguments:\n  <QUESTION>  Compiler question to ask [possible values: typeAt, expectedType, allowedEffects, symbols, members, hover, definition, holes, fits, contextFor]\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n      --brief                   For fits and holes, omit the full catalogue of names in scope\n      --file <PATH>             Source path relative to the working directory, or an absolute path\n      --root <DIR>              Open this whole project; defaults to the current directory when --file is absent\n      --line <LINE>             One-based line, as in human diagnostics\n      --column <COLUMN>         One-based Unicode scalar column\n  -h, --help                    Print help (see more with '--help')\n",
+                    ),
+                    flags: ["--brief"],
+                    options: [
+                        tool_limits.option,
+                        Choice(name: "--file", shown: "--file <PATH>", values: []),
+                        Choice(name: "--root", shown: "--root <DIR>", values: []),
+                        Choice(name: "--line", shown: "--line <LINE>", values: []),
+                        Choice(name: "--column", shown: "--column <COLUMN>", values: []),
+                    ],
+                    required: ["<QUESTION>"],
+                    usage: "[OPTIONS] <QUESTION>",
+                )
+            "mcp" =>
+                Spec(
+                    ..base,
+                    help: "Speak the Model Context Protocol over stdio, for agents\n\nUsage: wzi mcp [OPTIONS]\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n      --root <ROOT>             Answer only about files under this directory; a path outside it is refused rather than read [default: .]\n  -h, --help                    Print help\n",
+                    options: [
+                        tool_limits.option,
+                        Choice(name: "--root", shown: "--root <ROOT>", values: []),
+                    ],
+                )
+            "lsp" =>
+                Spec(
+                    ..base,
+                    help: "Speak the Language Server Protocol over stdio\n\nUsage: wzi lsp [OPTIONS]\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n  -h, --help                    Print help\n",
+                )
+            "serve" =>
+                Spec(
+                    ..base,
+                    help: "Answer compiler queries over stdio: one JSON object per line\n\nUsage: wzi serve [OPTIONS]\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n  -h, --help                    Print help\n",
+                )
+            _ => return None
+        },
+    )
+}
+
+fn service(
+    caps: Caps,
+    named: String?,
+    command: String,
+    parsed: tool_args.Parsed,
+    request: inout query_accounting.Request,
+) -> Result<Bool, String>
+    uses env, fs.read, io, process
+{
+    let tree = try toolchain.locate(caps, named)
+    let input = Input(
+        limits: request.limits,
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let release = tree.running.named
+    match command {
+        "serve" => query_stdio.serve(caps, input, release)
+        "lsp" => try tool_lsp.serve(caps, input, tree)
+        "query" => try ask(caps, input, parsed, &request)
+        "mcp" => try mcp(caps, input, parsed.values["--root"] ?? ".", release)
+        _ => return Err("unknown service `{command}`")
+    }
+    Ok(true)
 }
 
 /// A command that could not answer, as stage 0 reports one: on standard error, or as
@@ -74,10 +172,6 @@ fn run(
     if command == "new" {
         return tool_scaffold.run(caps, try toolchain.locate(caps, named), args)
     }
-    if command == "query" && ["-h", "--help"].contains(args.get(0) ?? "") {
-        query_help()
-        return Ok(true)
-    }
     if command == "authority-transition" && ["-h", "--help"].contains(args.get(0) ?? "") {
         io.write("{tool_transition.usage}\n")
         io.flush()
@@ -106,8 +200,8 @@ fn run(
     if let Some(request) = explanation {
         return tool_explain.show(caps, tree.standard, request)
     }
-    let release = tree.running.named
     let input = Input(
+        limits: query_accounting.v1,
         standard: tree.standard,
         skill: tree.skill,
         root: None,
@@ -117,13 +211,9 @@ fn run(
         return Ok(tool_authority.report(caps, input, command, options))
     }
     match command {
-        "serve" if args.len() == 0 => query_stdio.serve(caps, input, release)
-        "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, tree)
-        "query" => try ask(caps, input, args)
         "authority-transition" => return tool_transition.run(caps, input, args)
         "doc" => try doc(caps, input, args)
         "def-hash" => try hashes(caps, input, args)
-        "mcp" => try mcp(caps, input, args, release)
         _ => return Err("unexpected arguments for `{command}`")
     }
     Ok(true)
@@ -143,44 +233,20 @@ let questions =
         "contextFor",
     ]
 
-fn query_help() uses io {
-    io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--brief]\n\n",
-    )
-    for entry in query_catalogue.catalogue() {
-        if questions.contains(entry.name) {
-            io.write("  {entry.name}  {entry.summary}\n")
-        }
-    }
-    io.flush()
-}
-
-fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
+fn ask(
+    caps: Caps,
+    input: Input,
+    parsed: tool_args.Parsed,
+    request: inout query_accounting.Request,
+) -> Result<(), String>
     uses env, fs.read, io
 {
-    let question = args.get(0) ?? return Err("query needs a question")
+    let question = parsed.positionals[0]
     if !questions.contains(question) {
         return Err("unknown query `{question}`")
     }
-    var options = Map<String, String>()
-    var brief = false
-    var index = 1
-    while index < args.len() {
-        let option = args[index]
-        index += 1
-        if option == "--brief" {
-            brief = true
-            continue
-        }
-        if !["--file", "--root", "--line", "--column"].contains(option) {
-            return Err("unknown query option `{option}`")
-        }
-        if options.contains_key(option) {
-            return Err("duplicate query option `{option}`")
-        }
-        options[option] = args.get(index) ?? return Err("`{option}` needs a value")
-        index += 1
-    }
+    let options = parsed.values
+    let brief = parsed.flags.contains("--brief")
     if brief && question != "fits" && question != "holes" {
         return Err("`--brief` applies to `fits` and `holes`")
     }
@@ -210,15 +276,26 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         _ => tool_json.member("root", json.Value.Text("."))
     }
     var service = query_service.new(input)
-    let _ = try query_service.call(caps, &service, "open", tool_json.object([target]))
+    let _ = try query_service.call(
+        caps,
+        &service,
+        "open",
+        tool_json.object([target]),
+        &request,
+    )
     let answer = try query_service.call(
         caps,
         &service,
         question,
         tool_json.object(params),
+        &request,
     )
     let shown = if brief { concise(answer) } else { answer }
-    io.write("{json.write(shown)}\n")
+    let output = "{json.write(shown)}\n"
+    if output.byte_count() > input.limits.answer_bytes {
+        return query_accounting.stop_field(&request, "answer_bytes")
+    }
+    io.write(output)
     io.flush()
     Ok(())
 }
@@ -288,19 +365,9 @@ fn doc(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
     Ok(())
 }
 
-fn mcp(
-    caps: Caps,
-    input: Input,
-    args: List<String>,
-    release: String,
-) -> Result<(), String>
+fn mcp(caps: Caps, input: Input, named: String, release: String) -> Result<(), String>
     uses env, fs.read, io
 {
-    let named = match args.len() {
-        0 => "."
-        2 if args[0] == "--root" => args[1]
-        _ => return Err("usage: wzi mcp [--root DIR]")
-    }
     let path = tool_paths.absolute(named)
     let folder = match fs.read_only(caps, path) {
         Ok(folder) => folder

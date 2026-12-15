@@ -613,6 +613,17 @@
 {"name": "check standard library beside a file", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "--deny-warnings", "--std", "{dir}/clean.wzi"]},
 {"name": "check file beside the standard library", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "{dir}/clean.wzi", "--format", "json", "--std"]},
 {
+  "name": "a refused edit keeps the last checked source",
+  "args": ["serve", "--compiler-limits", "{\"diagnostics\":0}"],
+  "files": {"entry.wzi": "fn main() {}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/entry.wzi"}, "id": 1}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/entry.wzi", "source": "fn main() { let x: Int = false }\n"}, "id": 2}},
+    {"send": {"method": "format", "params": {"file": "{dir}/entry.wzi"}, "id": 3}},
+    {"send": {"method": "shutdown", "id": 4}}
+  ]
+},
+{
   "name": "query session",
   "args": ["serve"],
   "files": {

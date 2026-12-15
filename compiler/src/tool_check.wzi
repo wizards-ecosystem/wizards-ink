@@ -1,6 +1,7 @@
 import std.io
 import std.json
 import diagnostics
+import query_accounting
 import query_inputs
 import query_inputs.Input
 import tool_args
@@ -8,6 +9,7 @@ import tool_args.Choice
 import tool_args.Spec
 import tool_cli
 import tool_json
+import tool_limits
 import tool_package
 import tool_sarif
 import toolchain
@@ -18,12 +20,12 @@ enum Format {
     Sarif
 }
 
-/// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline] [--std]`,
-/// answered as stage 0 answers it.
 pub fn run(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
+    let limits = tool_limits.profile(parsed)
+    var budget = query_accounting.new(limits)
     let path = parsed.positionals.get(0)
     let deny = parsed.flags.contains("--deny-warnings")
     let format = match parsed.values["--format"] {
@@ -40,6 +42,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     }
     let release = tree.running.named
     let input = Input(
+        limits,
         standard: tree.standard,
         skill: tree.skill,
         root: None,
@@ -47,16 +50,25 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     )
     let standard = parsed.flags.contains("--std")
     let opened = if standard {
-        query_inputs.open_standard(caps, input)
+        query_inputs.open_standard(caps, input, &budget)
     } else {
         let target = query_inputs.target_of(caps, path)
-        tool_package.checked(
+        tool_package.checked_for(
             caps,
             tree,
             target,
             parsed.flags.contains("--offline"),
             false,
+            &budget,
         )
+    }
+    if let Some(field) = budget.stopped {
+        if format == Format.Sarif {
+            let (code, message) = tool_limits.failure(limits, field)
+            fail(format, code, message, release)
+            exit(1)
+        }
+        tool_limits.refuse(format == Format.Json, limits, field)
     }
     if format == Format.Sarif {
         if !tool_sarif.check(caps, input, opened, deny) {
@@ -80,18 +92,22 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
     }
     let clean = rows.all(fn(row) { row.issue.warning && !deny })
+    var out = List<String>()
     if format == Format.Json {
         let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
-        io.write("{tool_json.pretty(json.Value.Array(found))}\n")
+        out.push("{tool_json.pretty(json.Value.Array(found))}\n")
     } else {
         for row in rows {
-            io.write("{diagnostics.render(row.source, row.issue)}\n\n")
+            out.push("{diagnostics.render(row.source, row.issue)}\n\n")
         }
         if clean {
             let shown = if standard { "std" } else { path ?? "." }
-            io.write("{shown}: ok\n")
+            out.push("{shown}: ok\n")
         }
     }
+    let answer = out.join("")
+    tool_limits.answer(format == Format.Json, limits, answer, "")
+    io.write(answer)
     io.flush()
     if !clean {
         exit(1)
@@ -113,6 +129,7 @@ let accepted =
         brief: Some(short_help),
         flags: ["--deny-warnings", "--offline", "--std"],
         options: [
+            tool_limits.option,
             Choice(
                 name: "--format",
                 shown: "--format <FORMAT>",
@@ -126,7 +143,7 @@ let accepted =
     )
 
 let long_help =
-    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n      --std\n          Check the toolchain's standard library itself, every body included\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --compiler-limits <JSON>\n          Compiler limits as a JSON object; omitted fields use the supported defaults\n\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n      --std\n          Check the toolchain's standard library itself, every body included\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
 
 let short_help =
-    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --std                     Check the toolchain's standard library itself, every body included\n  -h, --help                   Print help (see more with '--help')\n"
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --std                     Check the toolchain's standard library itself, every body included\n  -h, --help                    Print help (see more with '--help')\n"

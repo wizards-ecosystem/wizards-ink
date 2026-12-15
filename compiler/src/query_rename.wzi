@@ -2,6 +2,7 @@ import std.json
 import manifest
 import names
 import names.NameClass
+import query_accounting.Request
 import query_facts.Cursor
 import query_inputs
 import query_inputs.Input
@@ -42,6 +43,7 @@ pub fn canonical(
     caps: Caps,
     input: Input,
     snapshot: Snapshot,
+    request: inout Request,
 ) -> Result<Canonical, String>
     uses env, fs.read
 {
@@ -95,7 +97,7 @@ pub fn canonical(
     for (index, entries) in edits {
         texts[index] = try apply(snapshot.units[index].bytes, entries)
     }
-    let after = try verify_candidate(snapshot, texts, moves)
+    let after = try verify_candidate(snapshot, texts, moves, &request)
     Ok(Canonical(after, moved))
 }
 
@@ -158,6 +160,7 @@ pub fn at(
     buffers: Map<String, String>,
     cursor: Cursor,
     name: String,
+    request: inout Request,
 ) -> Result<Change, String>
     uses env, fs.read
 {
@@ -212,7 +215,7 @@ pub fn at(
         moves[index] = (name, path)
     }
     if texts.len() > 0 || moves.len() > 0 {
-        let _ = try verify_candidate(snapshot, texts, moves)
+        let _ = try verify_candidate(snapshot, texts, moves, &request)
         let renamed = moved.map(fn((index, _)) { index })
         var touched = texts.keys().to_set()
         if let Some(index) = renamed {
@@ -435,23 +438,17 @@ fn apply(original: Bytes, edits: List<Edit>) -> Result<String, String> {
     }
 }
 
-fn candidate(
-    snapshot: Snapshot,
-    texts: Map<Int, String>,
-    moves: Map<Int, (String, String)>,
-) -> Result<Snapshot, String> {
-    match query_inputs.recheck_workspace(snapshot, texts, moves) {
-        Ok(after) => Ok(after)
-        Err(why) => Err("rename-collision: {why}")
-    }
-}
-
 fn verify_candidate(
     snapshot: Snapshot,
     texts: Map<Int, String>,
     moves: Map<Int, (String, String)>,
+    request: inout Request,
 ) -> Result<Snapshot, String> {
-    let after = try candidate(snapshot, texts, moves)
+    let after = match query_inputs.recheck_workspace(snapshot, texts, moves, &request) {
+        Ok(after) => after
+        Err(why) if request.stopped.is_some() => return Err(why)
+        Err(why) => return Err("rename-collision: {why}")
+    }
     try rename_check.verify(snapshot, after)
     try same_entry_order(after)
     Ok(after)

@@ -2,7 +2,6 @@ import std.fs
 import std.json
 import diagnostics
 import effect_rows
-import entry.Selection
 import image
 import language.Language
 import loader
@@ -58,15 +57,15 @@ fn check(
     uses fs.read
 {
     let text = repl_input.source(session)
-    if let Err(why) = query_accounting.admit(&request, "repl.wzi", text) {
+    if let Err(why) = query_accounting.admit(&request, "main.wzi", text) {
         return Err(rejected(why))
     }
     let outlined = loader.outlined(text, language.names)
     if outlined.has_syntax_issues {
         return Err(errors(text, outlined.shown))
     }
-    let key = ModuleKey(package: "", name: "repl")
-    let module = loader.Module(key, path: "repl.wzi", outlined)
+    let key = ModuleKey(package: "", name: "main")
+    let module = loader.Module(key, path: "main.wzi", outlined)
     let loaded = match query_inputs.complete(standard, [module], language.names) {
         Ok(found) => found
         Err(error) => {
@@ -74,7 +73,7 @@ fn check(
             return Err(rejected(message))
         }
     }
-    match query_inputs.snapshot(standard, loaded, language, Selection.Explicit, true) {
+    match query_inputs.speculate(standard, loaded, language, &request) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(rejected(why))
     }
@@ -267,9 +266,11 @@ fn candidate(
 ) -> Result<Candidate, Rejection> {
     let snapshot = checked.snapshot
     let session = checked.session
+    var modules = snapshot.modules
+    modules[0] = loader.Module(..modules[0], path: "repl.wzi")
     let program = match program_image.session(
         snapshot.analysis,
-        snapshot.modules,
+        modules,
         snapshot.declarations,
         snapshot.solved,
         table,

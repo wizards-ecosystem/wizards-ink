@@ -2,6 +2,7 @@ import diagnostics
 import driver
 import fix_edits
 import format_check
+import query_accounting.Request
 import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
@@ -44,6 +45,7 @@ pub fn make(
     opened: Snapshot,
     complete: Bool,
     source: Snapshot?,
+    request: inout Request,
 ) -> Result<Plan, Refusal>
     uses env, fs.read
 {
@@ -112,6 +114,7 @@ pub fn make(
             current,
             texts,
             Map<Int, (String, String)>(),
+            &request,
         ) {
             Ok(next) => next
             Err(why) => return Err(refused("fix-broke-the-file", why))
@@ -149,6 +152,7 @@ pub fn make(
             current,
             formatted,
             Map<Int, (String, String)>(),
+            &request,
         ) {
             Ok(next) => next
             Err(why) => return Err(refused("fix-broke-the-file", why))
@@ -156,7 +160,7 @@ pub fn make(
     }
     var moved = Map<Int, String>()
     if complete {
-        let canonical = match query_rename.canonical(caps, input, current) {
+        let canonical = match query_rename.canonical(caps, input, current, &request) {
             Ok(found) => found
             Err(why) => return Err(refused("not-renamable", why))
         }

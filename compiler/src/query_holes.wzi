@@ -1,4 +1,5 @@
 import std.json
+import query_accounting.Request
 import query_facts
 import query_facts.Cursor
 import query_facts.Hole
@@ -46,9 +47,11 @@ pub fn at(
     snapshot: Snapshot,
     cursor: Cursor,
     context: Bool,
+    request: inout Request,
 ) -> Result<json.Value, String> {
     let probed =
-        (try query_facts.probe_hole(snapshot, cursor)) ?? return Ok(json.Value.Null)
+        (try query_facts.probe_hole(snapshot, cursor, &request))
+            ?? return Ok(json.Value.Null)
     if probed.hole.expected.is_none() && (!probed.written || context) {
         return Ok(json.Value.Null)
     }

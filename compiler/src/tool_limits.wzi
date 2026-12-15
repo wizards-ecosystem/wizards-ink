@@ -1,0 +1,151 @@
+import std.io
+import std.json
+import diagnostics
+import query_accounting
+import query_accounting.Limits
+import tool_args
+import tool_json
+
+pub let option =
+    tool_args.Choice(
+        name: "--compiler-limits",
+        shown: "--compiler-limits <JSON>",
+        values: [],
+    )
+
+pub fn profile(parsed: tool_args.Parsed) -> Limits uses io, proc {
+    let text = parsed.values["--compiler-limits"]
+    match parse(text) {
+        Ok(limits) => limits
+        Err(why) => {
+            let shown = diagnostics.visible(text ?? "")
+            tool_args.invalid(
+                option,
+                "invalid value '{shown}' for '{option.shown}': {why}",
+            )
+            exit(2)
+        }
+    }
+}
+
+pub fn check(machine: Bool, request: query_accounting.Request) uses io, proc {
+    if let Some(field) = request.stopped {
+        refuse(machine, request.limits, field)
+    }
+}
+
+pub fn refuse(machine: Bool, limits: Limits, field: String) uses io, proc {
+    if machine {
+        io.write("{tool_json.pretty(structured(limits, field))}\n")
+        io.flush()
+    } else {
+        let (_, message) = failure(limits, field)
+        io.eprint("error: {message}\n")
+    }
+    exit(1)
+}
+
+pub fn answer(machine: Bool, limits: Limits, output: String, errors: String)
+    uses io, proc
+{
+    if output.byte_count() > limits.answer_bytes
+        || errors.byte_count() > limits.answer_bytes - output.byte_count() {
+        refuse(machine, limits, "answer_bytes")
+    }
+}
+
+fn parse(text: String?) -> Result<Limits, String> {
+    let source = text ?? return Ok(query_accounting.v1)
+    let decoded: Result<json.Value, json.Error> = json.parse(source)
+    let document = match decoded {
+        Ok(value) => value
+        Err(error) => return Err("invalid compiler limits JSON: {json.message(error)}")
+    }
+    let fields = match document {
+        json.Value.Object(fields) => fields
+        _ => return Err("compiler limits must be a JSON object")
+    }
+    var limits = query_accounting.v1
+    var seen = Set<String>()
+    for field in fields {
+        let name = field.key
+        let ceiling =
+            query_accounting.value(query_accounting.v1, name)
+                ?? return Err("unknown compiler limit `{name}`")
+        if seen.contains(name) {
+            return Err("duplicate compiler limit `{name}`")
+        }
+        seen.add(name)
+        let requested =
+            tool_json.revision(field.value)
+                ?? return Err("compiler limit `{name}` must be a nonnegative integer")
+        if requested > Uint64(ceiling) {
+            let code = "compiler-unsupported-limits"
+            let why =
+                "unsupported compiler limit {name} {requested}: supported range is 0 through {ceiling}"
+            return Err("{code}: {why}")
+        }
+        let value = Int(requested)
+        if (name == "work" || name == "storage") && value != ceiling {
+            return Err(
+                "compiler-unsupported-limits: compiler limit `{name}` {value} requires runtime metering; this compiler supports {ceiling}",
+            )
+        }
+        limits = with(limits, name, value)
+    }
+    Ok(limits)
+}
+
+fn with(limits: Limits, field: String, value: Int) -> Limits {
+    match field {
+        "source_bytes" => Limits(..limits, source_bytes: value)
+        "operation_source_bytes" => Limits(..limits, operation_source_bytes: value)
+        "modules" => Limits(..limits, modules: value)
+        "import_edges" => Limits(..limits, import_edges: value)
+        "program_targets" => Limits(..limits, program_targets: value)
+        "work" => Limits(..limits, work: value)
+        "storage" => Limits(..limits, storage: value)
+        "diagnostics" => Limits(..limits, diagnostics: value)
+        "answer_bytes" => Limits(..limits, answer_bytes: value)
+        _ => panic("a validated compiler limit has a known field")
+    }
+}
+
+pub fn failure(limits: Limits, field: String) -> (String, String) {
+    query_accounting.failure(limits, field)
+}
+
+pub fn structured(limits: Limits, field: String) -> json.Value {
+    tool_json.object([tool_json.member("error", detail(limits, field))])
+}
+
+pub fn detail(limits: Limits, field: String) -> json.Value {
+    let (code, message) = failure(limits, field)
+    tool_json.object(
+        [
+            tool_json.member("code", json.Value.Text(code)),
+            tool_json.member("message", json.Value.Text(message)),
+            tool_json.member("accounting_version", tool_json.number(1)),
+            tool_json.member("limits", fields(limits)),
+        ],
+    )
+}
+
+fn fields(limits: Limits) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("source_bytes", tool_json.number(limits.source_bytes)),
+            tool_json.member(
+                "operation_source_bytes",
+                tool_json.number(limits.operation_source_bytes),
+            ),
+            tool_json.member("modules", tool_json.number(limits.modules)),
+            tool_json.member("import_edges", tool_json.number(limits.import_edges)),
+            tool_json.member("program_targets", tool_json.number(limits.program_targets)),
+            tool_json.member("work", tool_json.number(limits.work)),
+            tool_json.member("storage", tool_json.number(limits.storage)),
+            tool_json.member("diagnostics", tool_json.number(limits.diagnostics)),
+            tool_json.member("answer_bytes", tool_json.number(limits.answer_bytes)),
+        ],
+    )
+}

@@ -15,6 +15,7 @@ import manifest.PackageFile
 import manifest.Version
 import package_report
 import package_report.Report
+import query_accounting
 import query_authority
 import query_inputs
 import query_inputs.Input
@@ -846,6 +847,20 @@ pub fn checked(
 ) -> Result<query_inputs.Snapshot, query_inputs.OpenError>
     uses env, fs.read, process
 {
+    var request = query_accounting.new(query_accounting.v1)
+    checked_for(caps, tree, target, offline, every, &request)
+}
+
+pub fn checked_for(
+    caps: Caps,
+    tree: toolchain.Tree,
+    target: query_inputs.Target,
+    offline: Bool,
+    every: Bool,
+    request: inout query_accounting.Request,
+) -> Result<query_inputs.Snapshot, query_inputs.OpenError>
+    uses env, fs.read, process
+{
     if !offline {
         let root = query_inputs.project_directory(target)
         if let Err(error) = prepare(caps, tree, root) {
@@ -853,13 +868,22 @@ pub fn checked(
         }
     }
     let input = Input(
+        limits: request.limits,
         standard: tree.standard,
         skill: tree.skill,
         root: None,
         toolchain: tree.running,
     )
     let sources = Map<String, String>()
-    let names = match query_inputs.open_checked(caps, input, target, sources, every) {
+    let names = match query_inputs.open_with_tools(
+        caps,
+        input,
+        target,
+        sources,
+        every,
+        Map<String, String>(),
+        &request,
+    ) {
         Err(query_inputs.OpenError.Tools(names)) => names
         opened => return opened
     }
@@ -867,7 +891,15 @@ pub fn checked(
         Ok(found) => found
         Err(error) => return Err(query_inputs.OpenError.Load(error))
     }
-    query_inputs.open_with_tools(caps, input, target, sources, every, found.tools)
+    query_inputs.open_with_tools(
+        caps,
+        input,
+        target,
+        sources,
+        every,
+        found.tools,
+        &request,
+    )
 }
 
 /// Puts every registry package the project's lock pins in `.wzi/cache`, from the registries its

@@ -10,6 +10,7 @@ import format_check
 import lexer
 import loader
 import manifest
+import query_accounting.Request
 import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
@@ -113,6 +114,7 @@ pub fn plan(
     root: String,
     opened: Snapshot,
     intent: Intent,
+    request: inout Request,
 ) -> Result<Migration, Refusal>
     uses env, fs.read
 {
@@ -155,18 +157,27 @@ pub fn plan(
                 ),
             )
     }
-    let migrated = match query_inputs.snapshot(
+    let migrated = match query_inputs.snapshot_for(
         standard,
         loaded,
         opened.language,
         opened.selection,
         opened.every_body,
+        &request,
     ) {
         Ok(found) => found
         Err(why) => return Err(refused("migration-left-errors", why))
     }
     try checked(migrated, to)
-    let settled = try fix_plan.make(caps, input, root, migrated, true, Some(opened))
+    let settled = try fix_plan.make(
+        caps,
+        input,
+        root,
+        migrated,
+        true,
+        Some(opened),
+        &request,
+    )
     var changes = List<Change>()
     for index in 0..opened.count {
         let before = opened.modules[index]

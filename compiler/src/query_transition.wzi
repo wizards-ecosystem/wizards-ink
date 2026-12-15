@@ -98,6 +98,7 @@ pub fn compare(
     revision: Uint64,
     before_at: Position,
     after_at: Position,
+    request: inout Request,
 ) -> Result<Comparison, String>
     uses fs.read
 {
@@ -105,7 +106,6 @@ pub fn compare(
     if revision != Uint64(current) {
         return Err(tool_json.invalidated)
     }
-    var request = query_accounting.new(query_accounting.v1)
     let before_source = snapshot.units[index]
     try query_accounting.admit(&request, snapshot.modules[index].path, source)
     let after_source = diagnostics.source(before_source.name, source.encode_utf8())

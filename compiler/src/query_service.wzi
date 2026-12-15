@@ -5,6 +5,8 @@ import driver
 import manifest
 import format_check
 import interface_diff
+import query_accounting
+import query_accounting.Request
 import query_authority
 import query_catalogue
 import query_catalogue.Question
@@ -51,6 +53,7 @@ pub fn call(
     service: inout Service,
     name: String,
     params: json.Value,
+    request: inout Request,
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
@@ -73,7 +76,7 @@ pub fn call(
                     tool_json.text(params, "root") ?? return Err("missing query root")
                 Target.Project(tool_paths.lexical(root))
             }
-            let program = try open(caps, &service, target)
+            let program = try open(caps, &service, target, &request)
             let files = program.modules[0..program.count].map(fn(module) { module.path })
             Ok(tool_json.object([tool_json.member("files", tool_json.strings(files))]))
         }
@@ -82,7 +85,7 @@ pub fn call(
             let text =
                 tool_json.text(params, "source") ?? return Err("missing query source")
             let _ = try file_of(service, file)
-            try change(caps, &service, file, Some(text), false)
+            try change(caps, &service, file, Some(text), false, &request)
             Ok(tool_json.object([tool_json.member("ok", json.Value.Bool(true))]))
         }
         Question.Diagnostics => {
@@ -158,6 +161,7 @@ pub fn call(
                 revision,
                 before,
                 after,
+                &request,
             )
             Ok(query_transition.structured(found))
         }
@@ -223,17 +227,22 @@ pub fn call(
             let (snapshot, at) = try file_of(service, file)
             let module = snapshot.modules[at].outlined
             let text = module.text
+            let path = snapshot.modules[at].path
+            try query_accounting.admit(&request, path, text)
             match driver.canonical(
                 text,
                 format_check.read_at(text, module.syntax.level),
             ) {
-                Ok((text, _)) =>
+                Ok((text, _)) => {
+                    try query_accounting.admit(&request, path, text)
                     Ok(
                         tool_json.object(
                             [tool_json.member("text", json.Value.Text(text))],
                         ),
                     )
+                }
                 Err(issues) => {
+                    try query_accounting.diagnostics(&request, issues.len())
                     let shown = diagnostics
                         .ordered(issues)
                         .map(
@@ -280,7 +289,7 @@ pub fn call(
                 Position(line, column),
                 Units.Scalar,
             )
-            query_prefix.at(snapshot, cursor, revision)
+            query_prefix.at(snapshot, cursor, revision, &request)
         }
         Question.Rename => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
@@ -298,6 +307,7 @@ pub fn call(
                 Position(line, column),
                 Units.Scalar,
                 name,
+                &request,
             )
             Ok(query_rename.structured(change))
         }
@@ -315,7 +325,14 @@ pub fn call(
                 tool_json.integer(params, "line") ?? return Err("missing query line")
             let column =
                 tool_json.integer(params, "column") ?? return Err("missing query column")
-            answer(service, entry.question, file, Position(line, column), Units.Scalar)
+            answer(
+                service,
+                entry.question,
+                file,
+                Position(line, column),
+                Units.Scalar,
+                &request,
+            )
         }
     }
 }
@@ -337,6 +354,7 @@ pub fn answer(
     file: String,
     at: Position,
     units: Units,
+    request: inout Request,
 ) -> Result<json.Value, String>
     uses env
 {
@@ -355,7 +373,7 @@ pub fn answer(
                 ),
             )
         Question.ExpectedType => {
-            let expected = try query_facts.expected(snapshot, cursor)
+            let expected = try query_facts.expected(snapshot, cursor, &request)
             Ok(
                 tool_json.object(
                     [
@@ -370,9 +388,9 @@ pub fn answer(
         Question.Symbols =>
             Ok(query_symbols.json_symbols(snapshot, query_symbols.at(snapshot, cursor)))
         Question.Members =>
-            Ok(try query_members.at(snapshot, cursor) ?? json.Value.Array([]))
-        Question.Fits => query_holes.at(snapshot, cursor, false)
-        Question.ContextFor => query_holes.at(snapshot, cursor, true)
+            Ok(try query_members.at(snapshot, cursor, &request) ?? json.Value.Array([]))
+        Question.Fits => query_holes.at(snapshot, cursor, false, &request)
+        Question.ContextFor => query_holes.at(snapshot, cursor, true, &request)
         Question.AllowedEffects =>
             Ok(
                 tool_json.object(
@@ -406,6 +424,7 @@ pub fn rename(
     at: Position,
     units: Units,
     name: String,
+    request: inout Request,
 ) -> Result<(Snapshot, query_rename.Change), String>
     uses env, fs.read
 {
@@ -424,6 +443,7 @@ pub fn rename(
                 service.buffers,
                 cursor,
                 name,
+                &request,
             )
             return Ok((snapshot, change))
         }
@@ -494,6 +514,7 @@ pub fn transition(
     revision: Uint64,
     before: Position,
     after: Position,
+    request: inout Request,
 ) -> Result<query_transition.Comparison, String>
     uses env, fs.read
 {
@@ -517,6 +538,7 @@ pub fn transition(
         revision,
         before,
         after,
+        &request,
     )
 }
 
@@ -542,6 +564,7 @@ pub fn open(
     caps: Caps,
     service: inout Service,
     target: Target,
+    request: inout Request,
 ) -> Result<Snapshot, String>
     uses env, fs.read
 {
@@ -555,7 +578,13 @@ pub fn open(
             }
         }
     }
-    let snapshot = try query_inputs.opened(caps, service.input, target, service.buffers)
+    let snapshot = try query_inputs.opened_for(
+        caps,
+        service.input,
+        target,
+        service.buffers,
+        &request,
+    )
     var programs = match target {
         Target.Project(_) => {
             var kept = List<Program>()
@@ -583,6 +612,7 @@ pub fn change(
     file: String,
     source: String?,
     add: Bool,
+    request: inout Request,
 ) -> Result<(), String>
     uses env, fs.read
 {
@@ -590,6 +620,7 @@ pub fn change(
     let key = tool_paths.absolute(file)
     var next = service
     if let Some(source) = source {
+        try query_accounting.admit(&request, file, source)
         next.buffers[key] = source
     } else {
         let _ = next.buffers.remove(key)
@@ -609,12 +640,19 @@ pub fn change(
             continue
         }
         let kept = match (source, module_index(program.snapshot, file)) {
-            (Some(text), Some(at)) => try query_inputs.revised(program.snapshot, at, text)
+            (Some(text), Some(at)) =>
+                try query_inputs.revised(program.snapshot, at, text, &request)
             _ => None
         }
         let snapshot =
             kept
-                ?? try query_inputs.opened(caps, next.input, program.target, next.buffers)
+                ?? try query_inputs.opened_for(
+                    caps,
+                    next.input,
+                    program.target,
+                    next.buffers,
+                    &request,
+                )
         let advanced = revisions(program.snapshot, snapshot)
         let next_snapshot = Snapshot(..snapshot, revisions: advanced)
         if module_index(snapshot, file).is_some() {
@@ -636,7 +674,13 @@ pub fn change(
             Target.File(file)
         }
         // An importing loose program does not own the lifetime of this editor tab.
-        let snapshot = try query_inputs.opened(caps, next.input, target, next.buffers)
+        let snapshot = try query_inputs.opened_for(
+            caps,
+            next.input,
+            target,
+            next.buffers,
+            &request,
+        )
         let stamps =
             covering.map(fn(previous) { revisions(previous, snapshot) })
                 ?? snapshot.revisions

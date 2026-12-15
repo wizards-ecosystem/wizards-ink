@@ -4,6 +4,7 @@ import diagnostics
 import diagnostics.Located
 import diagnostics.Source
 import manifest
+import query_accounting
 import query_explanations
 import query_inputs
 import query_inputs.Input
@@ -49,7 +50,7 @@ pub fn check(
             return false
         }
     }
-    check_rows(caps, input.standard, release, rows, deny)
+    bounded(caps, input.standard, release, rows, deny, input.limits)
 }
 
 pub fn check_rows(
@@ -58,6 +59,19 @@ pub fn check_rows(
     release: String,
     rows: List<Located>,
     deny: Bool,
+) -> Bool
+    uses fs.read, io
+{
+    bounded(caps, standard, release, rows, deny, query_accounting.v1)
+}
+
+fn bounded(
+    caps: Caps,
+    standard: String,
+    release: String,
+    rows: List<Located>,
+    deny: Bool,
+    limits: query_accounting.Limits,
 ) -> Bool
     uses fs.read, io
 {
@@ -75,7 +89,14 @@ pub fn check_rows(
     }
     match report(rows, explanations, release) {
         Ok(found) => {
-            write(found)
+            let output = "{tool_json.pretty(found)}\n"
+            if output.byte_count() > limits.answer_bytes {
+                let (code, message) = query_accounting.failure(limits, "answer_bytes")
+                write(failure(code, message, release))
+                return false
+            }
+            io.write(output)
+            io.flush()
             !rows.any(fn(row) { !row.issue.warning || deny })
         }
         Err(why) => {

@@ -13,6 +13,7 @@ import manifest
 import names
 import names.NameClass
 import outline.Outline
+import program_limits
 import query_accounting
 import query_accounting.Request
 import resolve
@@ -34,6 +35,7 @@ pub struct SourceRoot {
 }
 
 pub struct Input {
+    limits: query_accounting.Limits
     standard: String
     skill: String
     root: SourceRoot?
@@ -41,6 +43,7 @@ pub struct Input {
 }
 
 pub struct Snapshot {
+    limits: query_accounting.Limits
     modules: List<Module>
     count: Int
     units: List<diagnostics.Source>
@@ -101,7 +104,28 @@ pub fn opened(
 ) -> Result<Snapshot, String>
     uses env, fs.read
 {
-    match open_checked(caps, input, target, buffers, true) {
+    var request = query_accounting.new(input.limits)
+    opened_for(caps, input, target, buffers, &request)
+}
+
+pub fn opened_for(
+    caps: Caps,
+    input: Input,
+    target: Target,
+    buffers: Map<String, String>,
+    request: inout Request,
+) -> Result<Snapshot, String>
+    uses env, fs.read
+{
+    match open_with_tools(
+        caps,
+        input,
+        target,
+        buffers,
+        true,
+        Map<String, String>(),
+        &request,
+    ) {
         Ok(snapshot) => Ok(snapshot)
         Err(OpenError.Load(found)) =>
             Err(dump.load_error(found.code, found.path, found.message))
@@ -121,7 +145,16 @@ pub fn open_checked(
 ) -> Result<Snapshot, OpenError>
     uses env, fs.read
 {
-    open_with_tools(caps, input, target, buffers, every_body, Map<String, String>())
+    var request = query_accounting.new(input.limits)
+    open_with_tools(
+        caps,
+        input,
+        target,
+        buffers,
+        every_body,
+        Map<String, String>(),
+        &request,
+    )
 }
 
 pub fn open_with_tools(
@@ -131,6 +164,7 @@ pub fn open_with_tools(
     buffers: Map<String, String>,
     every_body: Bool,
     tools: Map<String, String>,
+    request: inout Request,
 ) -> Result<Snapshot, OpenError>
     uses env, fs.read
 {
@@ -158,17 +192,22 @@ pub fn open_with_tools(
         Project(_) => Selection.ProjectMain
         _ => Selection.Explicit
     }
-    analyzed(sources, loaded, language, selection, every_body)
+    analyzed(sources, loaded, language, selection, every_body, &request)
 }
 
 /// The standard package itself, as a request that names it reads it: every body typed, and every
 /// diagnostic inside one reported.
-pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError>
+pub fn open_standard(
+    caps: Caps,
+    input: Input,
+    request: inout Request,
+) -> Result<Snapshot, OpenError>
     uses fs.read
 {
     let (sources, language) = try standard_sources(caps, input)
     match loader.load_standard(sources, language.names) {
-        Ok(loaded) => analyzed(sources, loaded, language, Selection.Explicit, true)
+        Ok(loaded) =>
+            analyzed(sources, loaded, language, Selection.Explicit, true, &request)
         Err(error) => Err(unreadable_standard(error))
     }
 }
@@ -200,10 +239,11 @@ fn analyzed(
     language: language.Language,
     selection: Selection,
     every_body: Bool,
+    request: inout Request,
 ) -> Result<Snapshot, OpenError>
     uses fs.read
 {
-    match snapshot(sources, loaded, language, selection, every_body) {
+    match snapshot_for(sources, loaded, language, selection, every_body, &request) {
         Ok(snapshot) => Ok(snapshot)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))
     }
@@ -500,6 +540,45 @@ pub fn snapshot(
 ) -> Result<Snapshot, String>
     uses fs.read
 {
+    var request = query_accounting.new(query_accounting.v1)
+    snapshot_for(sources, loaded, language, selection, every_body, &request)
+}
+
+pub fn snapshot_for(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+    language: language.Language,
+    selection: Selection,
+    every_body: Bool,
+    request: inout Request,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
+    analyze_loaded(sources, loaded, language, selection, every_body, true, &request)
+}
+
+pub fn speculate(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+    language: language.Language,
+    request: inout Request,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
+    analyze_loaded(sources, loaded, language, Selection.Explicit, true, false, &request)
+}
+
+fn analyze_loaded(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+    language: language.Language,
+    selection: Selection,
+    every_body: Bool,
+    published: Bool,
+    request: inout Request,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
     var modules = loaded.modules
     let count = modules.len()
     var program = loaded.program
@@ -510,7 +589,17 @@ pub fn snapshot(
         }
     }
     modules.extend(loaded.standard)
-    checked(modules, count, program, language, loaded.package, selection, every_body)
+    checked(
+        modules,
+        count,
+        program,
+        language,
+        loaded.package,
+        selection,
+        every_body,
+        published,
+        &request,
+    )
 }
 
 fn checked(
@@ -521,7 +610,19 @@ fn checked(
     package: loader.Package?,
     selection: Selection,
     every_body: Bool,
+    published: Bool,
+    request: inout Request,
 ) -> Result<Snapshot, String> {
+    var entry = 0
+    if selection == Selection.ProjectMain {
+        for index in 0..count {
+            if modules[index].key == ModuleKey(package: "", name: "main") {
+                entry = index
+                break
+            }
+        }
+    }
+    try program_limits.admit(&request, modules, program, entry)
     let declaration = driver.declared_units(modules, program, language)
     let analysis = match driver.analyze_partial(
         declaration,
@@ -534,11 +635,19 @@ fn checked(
         Err(Unlowered.Broken(why)) => return Err(why)
         Err(Unlowered.NotYet(what)) => return Err("not-yet {what}")
     }
+    if published {
+        var total = 0
+        for index in 0..count {
+            total += analysis.issues[index].len()
+        }
+        try query_accounting.diagnostics(&request, total)
+    }
     let units = modules.map(
         fn(module) { diagnostics.source(module.path, module.outlined.syntax.source) },
     )
     Ok(
         Snapshot(
+            limits: request.limits,
             modules,
             count,
             units,
@@ -568,9 +677,14 @@ pub fn program_function(snapshot: Snapshot, index: Int) -> Bool {
     }
 }
 
-pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot, String> {
+pub fn recheck(
+    snapshot: Snapshot,
+    index: Int,
+    text: String,
+    request: inout Request,
+) -> Result<Snapshot, String> {
     let (modules, program) = replacement(snapshot, index, text)
-    checked_replacement(snapshot, modules, program)
+    checked_replacement(snapshot, modules, program, false, &request)
 }
 
 /// The snapshot with one module's text replaced, or `None` when the edit changes what it imports.
@@ -578,12 +692,13 @@ pub fn revised(
     snapshot: Snapshot,
     index: Int,
     text: String,
+    request: inout Request,
 ) -> Result<Snapshot?, String> {
     let (modules, program) = replacement(snapshot, index, text)
     if imported(modules[index]) != imported(snapshot.modules[index]) {
         return Ok(None)
     }
-    Ok(Some(try checked_replacement(snapshot, modules, program)))
+    Ok(Some(try checked_replacement(snapshot, modules, program, true, &request)))
 }
 
 fn imported(module: Module) -> List<(List<String>, String?)> {
@@ -617,8 +732,7 @@ pub fn recheck_standard(
     let before = standard_imports(snapshot.modules[index], program.written)
     let after = standard_imports(modules[index], program.written)
     if before == after {
-        try admit_candidate(modules, index, text, &request)
-        return checked_replacement(snapshot, modules, program)
+        return checked_replacement(snapshot, modules, program, false, &request)
     }
     let standard = match fs.read_only(caps, input.standard) {
         Ok(opened) => opened
@@ -631,7 +745,6 @@ pub fn recheck_standard(
         let _ = program.outlines.remove(module.key)
     }
     modules = modules[0..first]
-    try admit_candidate(modules, index, text, &request)
     loop {
         let loaded = match loader.add_retained_standard(standard, &program, retained) {
             Ok(loaded) => loaded
@@ -645,21 +758,7 @@ pub fn recheck_standard(
         }
         modules.extend(loaded)
     }
-    checked_replacement(snapshot, modules, program)
-}
-
-pub fn admit_candidate(
-    modules: List<Module>,
-    edited: Int,
-    text: String,
-    request: inout Request,
-) -> Result<(), String> {
-    for index in 0..modules.len() {
-        let module = modules[index]
-        let source = if index == edited { text } else { module.outlined.text }
-        try query_accounting.admit(&request, module.path, source)
-    }
-    Ok(())
+    checked_replacement(snapshot, modules, program, false, &request)
 }
 
 fn standard_imports(module: Module, written: List<String>) -> List<String> {
@@ -689,6 +788,8 @@ fn checked_replacement(
     snapshot: Snapshot,
     modules: List<Module>,
     program: Program,
+    published: Bool,
+    request: inout Request,
 ) -> Result<Snapshot, String> {
     let candidate = try checked(
         modules,
@@ -698,6 +799,8 @@ fn checked_replacement(
         snapshot.package,
         snapshot.selection,
         snapshot.every_body,
+        published,
+        &request,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
 }
@@ -707,6 +810,7 @@ pub fn recheck_workspace(
     snapshot: Snapshot,
     texts: Map<Int, String>,
     moves: Map<Int, (String, String)>,
+    request: inout Request,
 ) -> Result<Snapshot, String> {
     var modules = snapshot.modules
     var program = snapshot.program
@@ -729,16 +833,7 @@ pub fn recheck_workspace(
         modules[at] = Module(key, path, outlined)
         program.outlines[key] = outlined.outline
     }
-    let candidate = try checked(
-        modules,
-        snapshot.count,
-        program,
-        snapshot.language,
-        snapshot.package,
-        snapshot.selection,
-        snapshot.every_body,
-    )
-    Ok(Snapshot(..candidate, revisions: snapshot.revisions))
+    checked_replacement(snapshot, modules, program, true, &request)
 }
 
 fn load_outline(

@@ -1,5 +1,7 @@
 import std.fs
 import std.json
+import query_accounting
+import query_accounting.Limits
 import query_catalogue
 import query_catalogue.Entry
 import query_catalogue.Kind
@@ -8,6 +10,7 @@ import query_inputs.Input
 import query_service
 import query_service.Service
 import tool_json
+import tool_limits
 import tool_paths
 import tool_rpc
 import tool_skill
@@ -903,12 +906,29 @@ fn legacy_call(
     if query_catalogue.lookup(name).is_none() {
         return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
     }
-    let outcome = match query_service.call(caps, &connection.implicit, name, arguments) {
+    var request = query_accounting.new(connection.input.limits)
+    var candidate = connection.implicit
+    let outcome = match query_service.call(caps, &candidate, name, arguments, &request) {
         Ok(value) if !tool_rpc.object(value) =>
             Ok(tool_json.object([tool_json.member("result", value)]))
         answered => answered
     }
-    tool_rpc.result(id, tool_json.object(tool_result(outcome)))
+    let successful = match outcome {
+        Ok(_) => true
+        Err(_) => false
+    }
+    let limits = connection.input.limits
+    let reply = tool_rpc.result(
+        id,
+        tool_json.object(tool_result(outcome, limits, request.stopped)),
+    )
+    if successful && !fits(limits, reply) {
+        return tool_rpc.result(id, tool_json.object(refusal(limits, "answer_bytes")))
+    }
+    if successful {
+        connection.implicit = candidate
+    }
+    reply
 }
 
 fn modern_call(
@@ -939,15 +959,49 @@ fn modern_call(
     if name != close_tool && query_catalogue.lookup(name).is_none() {
         return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
     }
-    let outcome = workspace_call(caps, &connection, name, arguments)
-    modern_reply(connection.release, id, tool_result(outcome))
+    var request = query_accounting.new(connection.input.limits)
+    var candidate = connection
+    let outcome = workspace_call(caps, &candidate, name, arguments, &request)
+    let successful = match outcome {
+        Ok(_) => true
+        Err(_) => false
+    }
+    let limits = connection.input.limits
+    let reply = modern_reply(
+        connection.release,
+        id,
+        tool_result(outcome, limits, request.stopped),
+    )
+    if successful && !fits(limits, reply) {
+        return modern_reply(connection.release, id, refusal(limits, "answer_bytes"))
+    }
+    if successful {
+        connection = candidate
+    }
+    reply
 }
 
-fn tool_result(outcome: Result<json.Value, String>) -> List<json.Member> {
-    let (text, failed, payload) = match outcome {
-        Ok(value) => (tool_json.pretty(value), false, value)
+fn fits(limits: Limits, reply: json.Value) -> Bool {
+    json.write(reply).byte_count() <= limits.answer_bytes
+}
+
+fn refusal(limits: Limits, field: String) -> List<json.Member> {
+    let (_, message) = query_accounting.failure(limits, field)
+    content(message, true, tool_limits.structured(limits, field))
+}
+
+fn tool_result(
+    outcome: Result<json.Value, String>,
+    limits: Limits,
+    stopped: String?,
+) -> List<json.Member> {
+    if let Some(field) = stopped {
+        return refusal(limits, field)
+    }
+    match outcome {
+        Ok(value) => content(tool_json.pretty(value), false, value)
         Err(why) =>
-            (
+            content(
                 why,
                 true,
                 tool_json.object(
@@ -955,6 +1009,9 @@ fn tool_result(outcome: Result<json.Value, String>) -> List<json.Member> {
                 ),
             )
     }
+}
+
+fn content(text: String, failed: Bool, payload: json.Value) -> List<json.Member> {
     let twin = tool_json.object(
         [
             tool_json.member("type", json.Value.Text("text")),
@@ -973,6 +1030,7 @@ fn workspace_call(
     connection: inout Connection,
     name: String,
     args: json.Value,
+    request: inout query_accounting.Request,
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
@@ -983,7 +1041,7 @@ fn workspace_call(
             )
         }
         var service = query_service.new(connection.input)
-        let answer = try query_service.call(caps, &service, name, args)
+        let answer = try query_service.call(caps, &service, name, args, &request)
         let fields = match answer {
             json.Value.Object(fields) => fields
             _ => return Err("the compiler returned an invalid open result")
@@ -1012,7 +1070,7 @@ fn workspace_call(
     }
     if let Some(entry) = query_catalogue.lookup(name) {
         if !query_catalogue.needs_program(entry.question) {
-            return query_service.call(caps, &connection.implicit, name, args)
+            return query_service.call(caps, &connection.implicit, name, args, &request)
         }
     }
     let handle =
@@ -1022,7 +1080,13 @@ fn workspace_call(
         connection.workspaces[handle]
             ?? return Err("unknown or closed workspace `{handle}`")
     let without = fields.filter(fn(field) { field.key != "workspace" })
-    let result = query_service.call(caps, &service, name, tool_json.object(without))
+    let result = query_service.call(
+        caps,
+        &service,
+        name,
+        tool_json.object(without),
+        &request,
+    )
     connection.workspaces[handle] = service
     result
 }

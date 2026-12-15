@@ -1,6 +1,7 @@
 import std.json
 import bodies
 import bodies.ReceiverUse
+import query_accounting.Request
 import query_facts.Cursor
 import query_inputs
 import query_inputs.Snapshot
@@ -37,7 +38,11 @@ struct Place {
     direct: Bool
 }
 
-pub fn at(snapshot: Snapshot, cursor: Cursor) -> Result<json.Value?, String> {
+pub fn at(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    request: inout Request,
+) -> Result<json.Value?, String> {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     let access = member_access(syntax, cursor.offset) ?? return Ok(None)
     if let Some(qualified) = qualified_members(snapshot, cursor, access) {
@@ -52,6 +57,7 @@ pub fn at(snapshot: Snapshot, cursor: Cursor) -> Result<json.Value?, String> {
         snapshot,
         cursor.index,
         "{before}member_probe{after}",
+        &request,
     )
     if let Some(receiver) = find_receiver(candidate, cursor.index, access) {
         return Ok(Some(receiver_members(candidate, cursor, access, receiver)))

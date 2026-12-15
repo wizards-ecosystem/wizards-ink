@@ -7,6 +7,7 @@ import lsp_actions
 import lsp_paths
 import lsp_queue
 import lsp_wire
+import query_accounting
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
@@ -222,8 +223,25 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                             )
                         }
                     } else {
-                        dispatch(caps, &server, message, method)
-                        flush(&server)
+                        var current = server
+                        dispatch(caps, &current, message, method)
+                        let encoded = current.outbox.map(fn(reply) { json.write(reply) })
+                        current.outbox = []
+                        if let Some(why) = answer_refusal(
+                            server.service.input.limits,
+                            encoded,
+                        ) {
+                            if method == Method.Initialized {
+                                server.phase = Phase.Ready
+                            }
+                            show(&server, "Wizzy: diagnostics were not published: {why}")
+                            flush(&server)
+                        } else {
+                            server = current
+                            for reply in encoded {
+                                lsp_wire.write_encoded(reply)
+                            }
+                        }
                         continue
                     }
                 } else if let Some(reason) = terminal {
@@ -287,7 +305,16 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                     }
                     let worker = workers.pop() ?? panic("an active worker has a handle")
                     worker.join()
+                    let id = active_id ?? panic("an active worker has a request id")
                     active_id = None
+                    if let Some(why) = answer_refusal(
+                        server.service.input.limits,
+                        replies,
+                    ) {
+                        candidate = None
+                        lsp_wire.write(tool_rpc.error(Some(id), -32803, why, None))
+                        continue
+                    }
                     if let Some(current) = candidate {
                         server = current
                         candidate = None
@@ -299,6 +326,19 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
             }
         }
     }
+}
+
+fn answer_refusal(limits: query_accounting.Limits, replies: List<String>) -> String? {
+    var used = 0
+    for reply in replies {
+        let bytes = reply.byte_count()
+        if bytes > limits.answer_bytes - used {
+            let (code, message) = query_accounting.failure(limits, "answer_bytes")
+            return Some("{code}: {message}")
+        }
+        used += bytes
+    }
+    None
 }
 
 fn cancellation(id: json.Value) -> json.Value {
@@ -504,10 +544,12 @@ fn initialize(
     }
     var warning: String? = None
     if let Some(root) = chosen.root {
+        var request = query_accounting.new(server.service.input.limits)
         if let Err(why) = query_service.open(
             caps,
             &server.service,
             Target.Project(root),
+            &request,
         ) {
             warning = Some("Wizzy: workspace was not loaded: {why}")
         }
@@ -639,12 +681,14 @@ fn update(
         Err(why) => return Err("Wizzy: document was not {refused}: {why}")
     }
     if let Some(text) = change {
+        var request = query_accounting.new(server.service.input.limits)
         if let Err(why) = query_service.change(
             caps,
             &server.service,
             path,
             text,
             method == "textDocument/didOpen",
+            &request,
         ) {
             return Err("Wizzy: {failed}: {why}")
         }
@@ -767,6 +811,7 @@ fn feature(
 ) -> Result<json.Value, (Int, String)>
     uses env, fs.read
 {
+    var request = query_accounting.new(server.service.input.limits)
     if method == "textDocument/codeAction" {
         if !server.quickfix {
             return Ok(json.Value.Array([]))
@@ -779,7 +824,7 @@ fn feature(
         let (_, _, path) = try invalid(document(params))
         let args = tool_json.object([tool_json.member("file", json.Value.Text(path))])
         let formatted = try failed(
-            query_service.call(caps, &server.service, "format", args),
+            query_service.call(caps, &server.service, "format", args, &request),
         )
         let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Null)
         let (snapshot, index) = try failed(query_service.file_of(server.service, path))
@@ -793,7 +838,15 @@ fn feature(
             tool_json.text(params, "newName")
                 ?? return Err((-32602, "rename needs `newName`"))
         let (snapshot, change) = try invalid(
-            query_service.rename(caps, server.service, path, at, Units.Utf16, name),
+            query_service.rename(
+                caps,
+                server.service,
+                path,
+                at,
+                Units.Utf16,
+                name,
+                &request,
+            ),
         )
         return failed(workspace_edit(server, snapshot, change))
     }
@@ -848,10 +901,15 @@ fn compute_feature(
     uses env
 {
     if method == "textDocument/completion" {
-        let (symbols, ranks) = match try invalid(query_members.at(snapshot, cursor)) {
+        var request = query_accounting.new(snapshot.limits)
+        let (symbols, ranks) = match try invalid(
+            query_members.at(snapshot, cursor, &request),
+        ) {
             Some(members) => (members, Map<String, Int>())
             None => {
-                let possible = try failed(query_holes.at(snapshot, cursor, false))
+                let possible = try failed(
+                    query_holes.at(snapshot, cursor, false, &request),
+                )
                 let names = match tool_json.get(possible, "in_scope") {
                     Some(names) => names
                     None =>
@@ -874,7 +932,7 @@ fn compute_feature(
         ]
         if completion.prefix_typability {
             let revision = snapshot.revisions[cursor.index]
-            let answer = try failed(query_prefix.at(snapshot, cursor, revision))
+            let answer = try failed(query_prefix.at(snapshot, cursor, revision, &request))
             reply.push(tool_json.member("prefixTypability", answer))
         }
         return Ok(tool_json.object(reply))

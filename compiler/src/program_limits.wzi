@@ -1,0 +1,146 @@
+import loader.Module
+import names
+import names.NameClass
+import outline.Import
+import query_accounting
+import query_accounting.Request
+import resolve.ModuleKey
+import resolve.Program
+
+pub fn admit(
+    request: inout Request,
+    modules: List<Module>,
+    program: Program,
+    entry: Int,
+) -> Result<(), String> {
+    var sources = List<(String, String)>()
+    for module in modules {
+        let text = module.outlined.text
+        try query_accounting.admit(&request, module.path, text)
+        sources.push((module.path, text))
+    }
+    let limits = request.limits
+    if let Some(field) = exceeded(
+        modules,
+        program,
+        entry,
+        limits.modules,
+        limits.import_edges,
+    ) {
+        return query_accounting.stop_field(&request, field)
+    }
+    query_accounting.target(&request, entry, sources)
+}
+
+fn exceeded(
+    modules: List<Module>,
+    program: Program,
+    entry: Int,
+    modules_limit: Int,
+    import_edges_limit: Int,
+) -> String? {
+    var positions = Map<ModuleKey, Int>()
+    for index in 0..modules.len() {
+        positions[modules[index].key] = index
+    }
+    var seen = Set<Int>()
+    var queue = List<Int>()
+    if entry >= 0 && entry < modules.len() && modules[entry].key.package != "std" {
+        seen.add(entry)
+        queue.push(entry)
+    }
+    var wanted = List<String>()
+    var cursor = 0
+    var wanted_cursor = 0
+    var prelude = true
+    var counted = 0
+    var edges = 0
+    loop {
+        if let Some(index) = queue.get(cursor) {
+            cursor += 1
+            counted += 1
+            if counted > modules_limit {
+                return Some("modules")
+            }
+            let module = modules[index]
+            let imports = module.outlined.outline.imports
+            edges += imports.len()
+            if edges > import_edges_limit {
+                return Some("import_edges")
+            }
+            for written in imports {
+                if module.key.package != "std" {
+                    if let Some(key) = local(program, module.key, written) {
+                        enqueue(positions, key, &seen, &queue)
+                    }
+                }
+                if let Some(name) = standard(program, written) {
+                    wanted.push(name)
+                }
+            }
+            continue
+        }
+        let name = if prelude {
+            prelude = false
+            "prelude"
+        } else {
+            let next = wanted.get(wanted_cursor) ?? break
+            wanted_cursor += 1
+            next
+        }
+        enqueue(positions, ModuleKey(package: "std", name), &seen, &queue)
+    }
+    None
+}
+
+fn enqueue(
+    positions: Map<ModuleKey, Int>,
+    key: ModuleKey,
+    seen: inout Set<Int>,
+    queue: inout List<Int>,
+) {
+    if let Some(index) = positions[key] {
+        if !seen.contains(index) {
+            seen.add(index)
+            queue.push(index)
+        }
+    }
+}
+
+fn local(program: Program, owner: ModuleKey, written: Import) -> ModuleKey? {
+    let path = written.path.map(fn(word) { word.text })
+    let length = path.len()
+    let last = path.get(length - 1) ?? ""
+    let type_suffix =
+        length > 1 && names.is_canonical(last, NameClass.UpperCamel)
+            && !(length == 2 && path[0] == "std")
+    let count = if type_suffix { length - 1 } else { length }
+    let key = if count == 1 {
+        ModuleKey(package: owner.package, name: path[0])
+    } else if count == 2 && path[0] != "std" {
+        let package = path[0]
+        let label = match program.packages {
+            Some(packages) =>
+                (packages[owner.package] ?? Map<String, String>())[package] ?? package
+            None => package
+        }
+        ModuleKey(package: label, name: path[1])
+    } else {
+        return None
+    }
+    if program.outlines.contains_key(key) { Some(key) } else { None }
+}
+
+fn standard(program: Program, written: Import) -> String? {
+    let path = written.path
+    if path.len() < 2 || path[0].text != "std" {
+        return None
+    }
+    let name = path[1].text
+    let key = ModuleKey(package: "std", name)
+    if program.written.contains(name) && program.outlines.contains_key(key) {
+        Some(name)
+    } else {
+        None
+    }
+}

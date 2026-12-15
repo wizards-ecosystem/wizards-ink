@@ -6,12 +6,14 @@ import driver
 import format_check
 import loader
 import manifest
+import query_accounting
 import query_inputs
 import tool_args
 import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_json
+import tool_limits
 import tool_paths
 import toolchain
 
@@ -22,11 +24,12 @@ struct Change {
     source: String
 }
 
-/// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
 pub fn run(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
+    let limits = tool_limits.profile(parsed)
+    var budget = query_accounting.new(limits)
     let paths = parsed.positionals
     let check = parsed.flags.contains("--check")
     let machine = parsed.flags.contains("--json")
@@ -48,6 +51,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     var changes = List<Change>()
     var problems = List<json.Value>()
     var out = List<String>()
+    var errors = List<String>()
     var failed = false
     for path in found {
         let (parent, name) = tool_paths.split(path)
@@ -61,7 +65,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             Err(error) => {
                 failed = true
                 if !machine {
-                    io.eprint("error: {error.message}\n")
+                    errors.push("error: {error.message}\n")
                 }
                 problems.push(
                     tool_json.object(
@@ -74,6 +78,9 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                 )
                 continue
             }
+        }
+        if let Err(_) = query_accounting.admit(&budget, path, text) {
+            tool_limits.check(machine, budget)
         }
         let root = query_inputs.package_root(path)
         let level = match levels[root] {
@@ -90,11 +97,21 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             }
         }
         match driver.canonical(text, format_check.read_at(text, level)) {
-            Ok((formatted, _)) if formatted != text =>
+            Ok((formatted, _)) if formatted != text => {
+                if let Err(_) = query_accounting.admit(&budget, path, formatted) {
+                    tool_limits.check(machine, budget)
+                }
                 changes.push(Change(path, original: text, source: formatted))
+            }
             Ok(_) => {}
             Err(issues) => {
                 failed = true
+                if let Err(_) = query_accounting.diagnostics(
+                    &budget,
+                    problems.len() + issues.len(),
+                ) {
+                    tool_limits.check(machine, budget)
+                }
                 let source = diagnostics.source(path, text.encode_utf8())
                 for issue in issues {
                     if !machine {
@@ -129,15 +146,18 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             }
         }
         if failed && !check {
-            io.eprint("no files were changed\n")
+            errors.push("no files were changed\n")
         } else if check && changes.len() > 0 {
-            io.eprint(
+            errors.push(
                 "{changes.len()} file{plural(changes.len())} would be reformatted\n",
             )
         } else if !check {
             out.push("formatted {changes.len()} of {checked} file{plural(checked)}\n")
         }
     }
+    let output = out.join("")
+    let error_text = errors.join("")
+    tool_limits.answer(machine, limits, output, error_text)
     if !check && !failed && changes.len() > 0 {
         let request = tool_json.object(
             [
@@ -150,7 +170,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    io.write(out.join(""))
+    io.write(output)
+    if error_text != "" {
+        io.eprint(error_text)
+    }
     io.flush()
     if failed || (check && changes.len() > 0) {
         exit(1)
@@ -373,7 +396,7 @@ let accepted =
         help: help,
         brief: None,
         flags: ["--check", "--json"],
-        options: [],
+        options: [tool_limits.option],
         required: [],
         optional: None,
         usage: "[OPTIONS] [PATHS]...",
@@ -381,4 +404,4 @@ let accepted =
     )
 
 let help =
-    "Format source files in the one canonical style\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nArguments:\n  [PATHS]...  Files or directories; defaults to `src/` and `tests/` of this project\n\nOptions:\n      --check                   Report which files would change instead of rewriting them\n      --json                    Emit the files that changed, or would change, as JSON\n  -h, --help                    Print help\n"
+    "Format source files in the one canonical style\n\nUsage: wzi fmt [OPTIONS] [PATHS]...\n\nArguments:\n  [PATHS]...  Files or directories; defaults to `src/` and `tests/` of this project\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n      --check                   Report which files would change instead of rewriting them\n      --json                    Emit the files that changed, or would change, as JSON\n  -h, --help                    Print help\n"

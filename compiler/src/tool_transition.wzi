@@ -1,6 +1,7 @@
 import std.fs
 import std.io
 import std.json
+import query_accounting
 import query_inputs
 import query_inputs.Input
 import query_inputs.OpenError
@@ -100,6 +101,7 @@ fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenE
         query_service.module_index(snapshot, wanted.file)
             ?? return Err(OpenError.Refused("not-open", "`{wanted.file}` is not open"))
     let source = try query_inputs.read(caps, input, buffers, wanted.replacement)
+    var request = query_accounting.new(input.limits)
     match query_transition.compare(
         caps,
         input,
@@ -109,6 +111,7 @@ fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenE
         Uint64(snapshot.revisions[index]),
         wanted.before,
         wanted.after,
+        &request,
     ) {
         Ok(found) => Ok(found)
         Err(why) => Err(OpenError.Refused("analysis-failed", why))

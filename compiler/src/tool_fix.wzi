@@ -6,6 +6,7 @@ import fix_plan
 import fix_plan.Change
 import fix_plan.Plan
 import fix_plan.Withheld
+import query_accounting
 import query_inputs
 import query_inputs.Input
 import tool_args
@@ -14,6 +15,7 @@ import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_json
+import tool_limits
 import tool_package
 import toolchain
 
@@ -21,6 +23,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
+    let limits = tool_limits.profile(parsed)
+    var budget = query_accounting.new(limits)
     let machine = parsed.flags.contains("--json")
     let check = parsed.flags.contains("--check")
     let tree = match toolchain.locate(caps, named) {
@@ -37,6 +41,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         _ => false
     }
     let input = Input(
+        limits,
         standard: tree.standard,
         skill: tree.skill,
         root: None,
@@ -52,15 +57,17 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
         None => None
     }
-    let opened = match tool_package.checked(
+    let opened = match tool_package.checked_for(
         caps,
         tree,
         target,
         parsed.flags.contains("--offline"),
         true,
+        &budget,
     ) {
         Ok(snapshot) => snapshot
         Err(error) => {
+            tool_limits.check(machine, budget)
             let (code, message) = query_inputs.error_detail(error)
             refuse(machine, code, message)
             exit(1)
@@ -68,9 +75,17 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     }
     let (planned, manifest) = match migration {
         Some(intent) => {
-            let moved = match fix_migrate.plan(caps, input, root, opened, intent) {
+            let moved = match fix_migrate.plan(
+                caps,
+                input,
+                root,
+                opened,
+                intent,
+                &budget,
+            ) {
                 Ok(moved) => moved
                 Err(error) => {
+                    tool_limits.check(machine, budget)
                     refuse(machine, error.code, error.message)
                     exit(1)
                 }
@@ -78,9 +93,18 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             (moved.plan, Some(moved.manifest))
         }
         None => {
-            let planned = match fix_plan.make(caps, input, root, opened, complete, None) {
+            let planned = match fix_plan.make(
+                caps,
+                input,
+                root,
+                opened,
+                complete,
+                None,
+                &budget,
+            ) {
                 Ok(plan) => plan
                 Err(error) => {
+                    tool_limits.check(machine, budget)
                     refuse(machine, error.code, error.message)
                     exit(1)
                 }
@@ -88,6 +112,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             (planned, None)
         }
     }
+    let (output, errors) = render(planned, check, machine)
+    tool_limits.answer(machine, limits, output, errors)
     if !check && (planned.changes.len() > 0 || manifest.is_some()) {
         var changes = List<json.Value>()
         if let Some(change) = manifest {
@@ -105,14 +131,20 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    show(planned, check, machine)
+    io.write(output)
+    io.flush()
+    if errors != "" {
+        io.eprint(errors)
+    }
     if planned.withheld.len() > 0
         || (check && (planned.changes.len() > 0 || manifest.is_some())) {
         exit(1)
     }
 }
 
-fn show(plan: Plan, check: Bool, machine: Bool) uses io {
+fn render(plan: Plan, check: Bool, machine: Bool) -> (String, String) {
+    var out = List<String>()
+    var errors = List<String>()
     if machine {
         let fixed = plan
             .changes
@@ -125,30 +157,30 @@ fn show(plan: Plan, check: Bool, machine: Bool) uses io {
                 tool_json.member("withheld", json.Value.Array(withheld)),
             ],
         )
-        io.write("{tool_json.pretty(report)}\n")
+        out.push("{tool_json.pretty(report)}\n")
     } else {
         for change in plan.changes {
-            io.write("{change.destination ?? change.path}\n")
+            out.push("{change.destination ?? change.path}\n")
         }
         let count = plan.changes.len()
         let suffix = if count == 1 { "" } else { "s" }
         if check {
             if count > 0 {
-                io.eprint("{count} file{suffix} would be fixed\n")
+                errors.push("{count} file{suffix} would be fixed\n")
             }
         } else {
-            io.write("fixed {count} file{suffix}\n")
+            out.push("fixed {count} file{suffix}\n")
         }
         for held in plan.withheld {
             let source = diagnostics.source(held.path, held.source.encode_utf8())
             for issue in held.issues {
-                io.eprint(
+                errors.push(
                     "{diagnostics.render(source, issue)}\n  = note: not applied: package `{held.package}` owns this file, so fix it there\n\n",
                 )
             }
         }
     }
-    io.flush()
+    (out.join(""), errors.join(""))
 }
 
 fn replacement(change: Change) -> json.Value {
@@ -190,10 +222,13 @@ fn refuse(machine: Bool, code: String, message: String) uses io {
 let accepted =
     Spec(
         command: "fix",
-        help: "Apply the compiler's machine-applicable fixes: above all, `uses` clauses\n\nUsage: wzi fix [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --check       Report what would change instead of rewriting\n      --to <LEVEL>  Move the project to the next supported language level\n      --json        Emit the fixed and withheld files as JSON\n      --offline     Never reach a registry\n  -h, --help        Print help\n",
+        help: "Apply the compiler's machine-applicable fixes: above all, `uses` clauses\n\nUsage: wzi fix [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --compiler-limits <JSON>  Compiler limits as a JSON object; omitted fields use the supported defaults\n      --check                   Report what would change instead of rewriting\n      --to <LEVEL>              Move the project to this language level, its manifest and modules in one commit\n      --json                    Emit the fixed and withheld files as JSON\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                    Print help\n",
         brief: None,
         flags: ["--check", "--json", "--offline"],
-        options: [Choice(name: "--to", shown: "--to <LEVEL>", values: [])],
+        options: [
+            tool_limits.option,
+            Choice(name: "--to", shown: "--to <LEVEL>", values: []),
+        ],
         required: [],
         optional: Some(1),
         usage: "[OPTIONS] [FILE]",

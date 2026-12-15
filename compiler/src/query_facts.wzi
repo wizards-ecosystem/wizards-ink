@@ -3,6 +3,7 @@ import tool_json
 import diagnostics
 import query_authority
 import query_authority.Callable
+import query_accounting.Request
 import query_inputs
 import query_inputs.Snapshot
 import token.TokenKind
@@ -123,8 +124,12 @@ pub struct ProbedHole {
     written: Bool
 }
 
-pub fn expected(snapshot: Snapshot, cursor: Cursor) -> Result<String?, String> {
-    let found = try probe_hole(snapshot, cursor)
+pub fn expected(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    request: inout Request,
+) -> Result<String?, String> {
+    let found = try probe_hole(snapshot, cursor, &request)
     let expected = match found {
         Some(source) => source.hole.expected
         None => None
@@ -132,7 +137,11 @@ pub fn expected(snapshot: Snapshot, cursor: Cursor) -> Result<String?, String> {
     Ok(if expected.is_some() { expected } else { type_at(snapshot, cursor) })
 }
 
-pub fn probe_hole(snapshot: Snapshot, cursor: Cursor) -> Result<ProbedHole?, String> {
+pub fn probe_hole(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    request: inout Request,
+) -> Result<ProbedHole?, String> {
     if let Some(hole) = hole_at(snapshot, cursor) {
         return Ok(Some(ProbedHole(snapshot, hole, written: true)))
     }
@@ -151,7 +160,12 @@ pub fn probe_hole(snapshot: Snapshot, cursor: Cursor) -> Result<ProbedHole?, Str
         Ok(text) => text
         Err(_) => return Err("cursor splits a UTF-8 character")
     }
-    let candidate = try query_inputs.recheck(snapshot, cursor.index, "{before}???{after}")
+    let candidate = try query_inputs.recheck(
+        snapshot,
+        cursor.index,
+        "{before}???{after}",
+        &request,
+    )
     let probe = Cursor(index: cursor.index, offset: cursor.offset + 1)
     Ok(
         hole_at(candidate, probe).map(

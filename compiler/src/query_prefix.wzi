@@ -48,12 +48,12 @@ pub fn at(
     snapshot: Snapshot,
     cursor: Cursor,
     revision: Int,
+    request: inout Request,
 ) -> Result<json.Value, String> {
     let current = snapshot.revisions[cursor.index]
     if revision != current {
         return Err(tool_json.invalidated)
     }
-    var request = query_accounting.new(query_accounting.v1)
     let decision = try decide(snapshot, cursor, &request)
     let source = snapshot.units[cursor.index]
     let (verdict, witness, argument, reason) = match decision {
@@ -283,7 +283,6 @@ fn search(
     shape: Shape,
     request: inout Request,
 ) -> Result<Decision, String> {
-    var context_admitted = false
     var rejected: String? = None
     if let Some(plan) = prefix_plan.predict(
         snapshot,
@@ -293,12 +292,11 @@ fn search(
         shape,
     ) {
         let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
-        let checked = try check_candidate(
+        let checked = try query_inputs.recheck(
             snapshot,
             cursor.index,
             "{prefix}{suffix}",
             &request,
-            &context_admitted,
         )
         if prefix_plan.clean(checked) {
             return Ok(Decision.Possible(suffix))
@@ -306,12 +304,11 @@ fn search(
         rejected = Some(suffix)
     }
     let skeleton = prefix_shape.render(shape, cursor.offset, None)
-    let checked = try check_candidate(
+    let checked = try query_inputs.recheck(
         snapshot,
         cursor.index,
         "{prefix}{skeleton.text}",
         &request,
-        &context_admitted,
     )
     let plan = match prefix_plan.skeleton(
         checked,
@@ -325,32 +322,15 @@ fn search(
     }
     let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
     if rejected != Some(suffix) {
-        let checked = try check_candidate(
+        let checked = try query_inputs.recheck(
             snapshot,
             cursor.index,
             "{prefix}{suffix}",
             &request,
-            &context_admitted,
         )
         if prefix_plan.clean(checked) {
             return Ok(Decision.Possible(suffix))
         }
     }
     Ok(Decision.Unknown(prefix_plan.witness_failed))
-}
-
-fn check_candidate(
-    snapshot: Snapshot,
-    index: Int,
-    text: String,
-    request: inout Request,
-    context_admitted: inout Bool,
-) -> Result<Snapshot, String> {
-    if context_admitted {
-        try query_accounting.admit(&request, snapshot.modules[index].path, text)
-    } else {
-        try query_inputs.admit_candidate(snapshot.modules, index, text, &request)
-        context_admitted = true
-    }
-    query_inputs.recheck(snapshot, index, text)
 }

@@ -1470,9 +1470,12 @@ to the frontend on failure.
 For `repl`, Wizzy builds the session source, infers the effects of the generated
 `main` and checks the file with that clause. Its image names the persistent
 locals and their types. A private `wizhost repl` process keeps their values.
-It verifies each image, checks the previous declarations and checks the new
-instruction suffix against the occupied slots. A rejected entry or a panic
-leaves the prior source and values available at the next prompt.
+It verifies each image and checks the new instructions against the occupied
+slots. It follows the types of saved values and closure captures through their
+fields and variants. Giving an old declaration a fresh name preserves its
+layout. A rejected entry or a panic leaves the previous source and values
+available at the next prompt. An audited session starts with the manifest
+of the empty program, even when the first command is `:quit`.
 
 The two processes exchange length-prefixed messages over pipes. Guest reads
 of standard input see EOF. A child may use piped output or discard it.
@@ -1494,11 +1497,18 @@ summary. The public interface and documentation use the same signatures. Both co
 read the explanation catalogue from the standard sources. A completion witness must pass
 the batch check under the original file name and revision.
 
-For prefix and authority-transition requests, the Wizzy service charges each distinct
-file and text pair once per request. Candidates share the source allowance. Each version
-of a transition has its own diagnostics ceiling. The first refusal stops the request.
-Work, storage, cancellation and total answer bytes still require accounting. These
-queries return a null profile until the full contract holds.
+The Wizzy driver reads `--compiler-limits` on `check`, `fmt`, `fix`, `query`,
+`serve`, `lsp` and `mcp`. Each operation admits each file and text pair once.
+The module and import counts follow the entry's reachable imports. Candidate
+edits share the request's source and program allowances. Each checked version
+has its own diagnostic ceiling. A speculative completion counts only the
+diagnostics in its answer.
+
+The driver prepares the reply before publishing a file change or editor
+snapshot. A limit refusal discards the candidate. The size checks do not
+measure compiler work or allocation. Until the runtime can meter those per
+operation, the Wizzy driver refuses custom `work` and `storage` budgets and
+returns no usage profile.
 
 `authority-transition` checks the proposed source without publishing it. The service
 requires the expected revision and uses zero-based UTF-16 positions. The standalone
