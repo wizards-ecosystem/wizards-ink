@@ -1,12 +1,11 @@
 //! Sparse instruction typing for native lowering.
 
-use wizir::code::{Access, Body, Op, Reg, Shape, Type};
+use wizir::code::{Body, Op, Reg, Shape, Type};
 use wizir::types::{self, Event};
 
 #[derive(Default)]
 struct Instruction {
     before: Vec<(Reg, Type)>,
-    displaced: Vec<(Reg, Type)>,
     result: Option<Type>,
     continues: bool,
     scope: Option<usize>,
@@ -52,12 +51,6 @@ impl Typing {
                             && !instruction.before.iter().any(|&(seen, _)| seen == reg)
                         {
                             instruction.before.push((reg, ty));
-                        }
-                        if matches!(access, Access::Write)
-                            && ty != Type::Void
-                            && !instruction.displaced.iter().any(|&(seen, _)| seen == reg)
-                        {
-                            instruction.displaced.push((reg, ty));
                         }
                     }
                     instructions[pc] = Some(instruction);
@@ -159,7 +152,6 @@ impl Typing {
             for ty in instruction
                 .before
                 .iter_mut()
-                .chain(&mut instruction.displaced)
                 .map(|(_, ty)| ty)
                 .chain(&mut instruction.result)
             {
@@ -196,15 +188,5 @@ impl Typing {
     /// The type an instruction writes after its operands have been checked.
     pub(super) fn result(&self, pc: usize) -> Option<Type> {
         self.instructions.get(pc)?.as_ref()?.result
-    }
-
-    /// A live destination the instruction overwrites and whose old owned value lowering releases.
-    pub(super) fn displaced(&self, pc: usize, reg: Reg) -> Option<Type> {
-        self.instructions
-            .get(pc)?
-            .as_ref()?
-            .displaced
-            .iter()
-            .find_map(|&(seen, ty)| (seen == reg).then_some(ty))
     }
 }
