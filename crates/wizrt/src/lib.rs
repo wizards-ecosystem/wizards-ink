@@ -15,7 +15,8 @@ mod image;
 
 pub use codec::{DecodeError, EncodeError, decode, encode};
 pub use driver::{
-    Completion, FailureKind, Fault, Handle, Request, RingOp, TargetDriver, Ticket, WriteFailed,
+    Completion, FailureKind, Fault, Handle, Request, RingOp, TargetDriver, Ticket, WasmConsole,
+    WriteFailed,
 };
 pub use execute::{
     CallSite, ExecutionError, ExecutionLimits, Outcome, ResourceLimit, Trap, execute,

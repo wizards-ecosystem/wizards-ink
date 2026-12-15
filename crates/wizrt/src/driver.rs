@@ -49,6 +49,35 @@ pub enum Fault {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WriteFailed;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WasmConsole {
+    Stdout,
+    Stderr,
+}
+
+impl WasmConsole {
+    /// Borrow the calling module's UTF-8 bytes for the duration of one target write.
+    pub fn write(
+        self,
+        driver: &mut dyn TargetDriver,
+        memory: &[u8],
+        offset: u32,
+        length: u32,
+    ) -> Result<(), WriteFailed> {
+        let start = usize::try_from(offset).map_err(|_| WriteFailed)?;
+        let len = usize::try_from(length).map_err(|_| WriteFailed)?;
+        let bytes = memory
+            .get(start..)
+            .and_then(|tail| tail.get(..len))
+            .ok_or(WriteFailed)?;
+        let text = core::str::from_utf8(bytes).map_err(|_| WriteFailed)?;
+        match self {
+            Self::Stdout => driver.stdout(text),
+            Self::Stderr => driver.stderr(text),
+        }
+    }
+}
+
 pub trait TargetDriver {
     fn stdout(&mut self, text: &str) -> Result<(), WriteFailed>;
     fn stderr(&mut self, text: &str) -> Result<(), WriteFailed>;

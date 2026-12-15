@@ -10,8 +10,12 @@ The default exports are `memory` and `main() -> i32`. A program imports only
 the console writers it calls from `wizzy.target`. Each takes an i32 offset and
 an i32 byte length into memory and returns zero for success. `stdout` receives
 the terminating newline from `print`. `stderr` receives the exact string
-passed to `eprint`. The host reads those UTF-8 slices during the call.
-There are no WASI imports.
+passed to `eprint`. There are no WASI imports.
+
+A host can pass the caller's memory, offset and length to
+[`wizrt::WasmConsole::write`](../wizrt/src/driver.rs). It checks the unsigned
+byte range and UTF-8 before borrowing the text for one `TargetDriver` call.
+Return a nonzero status for an invalid slice or a refused write.
 
 `main` returns the numeric value of [`Exit`](src/lib.rs). On `Exit::Panic`,
 the first two little-endian u32 words in memory give the offset and length of
