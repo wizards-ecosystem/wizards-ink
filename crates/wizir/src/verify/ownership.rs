@@ -503,6 +503,14 @@ impl State {
         exact: bool,
         site: CodeLocation,
     ) -> Result<(), InvalidBytecode> {
+        if site.body == Some(47) && site.pc == Some(8) {
+            eprintln!("claim {} pc 8 exact={exact} plan={:?}", program.bodies[47].name, program.cleanups[plan as usize]);
+            for (reg, payload) in self.locals.iter().enumerate() {
+                if let Some(payload) = payload {
+                    eprintln!("reg {reg}: {:?} borrowed={} retiring={} holes={}", payload.class, payload.borrowed, payload.retiring, payload.holes.len());
+                }
+            }
+        }
         let plan = &program.cleanups[plan as usize];
         let mut named = Vec::new();
         for drop in &plan.entries {
