@@ -27,7 +27,7 @@ const INDEX_BYTES: usize = size_of::<Link>() + size_of::<usize>();
 pub(super) fn size(kind: Kind, capacity: usize, stride: usize) -> Option<usize> {
     let width = stride.checked_add(if indexed(kind) { INDEX_BYTES } else { 0 })?;
     let bytes = size_of::<Store>().checked_add(capacity.checked_mul(width)?)?;
-    (bytes <= isize::MAX as usize && capacity <= i64::MAX as usize).then_some(bytes)
+    (isize::try_from(bytes).is_ok() && i64::try_from(capacity).is_ok()).then_some(bytes)
 }
 
 /// # Safety
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn wizzy_store_reserve(
     }
 }
 #[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     Read,
     Require,
@@ -300,7 +300,10 @@ pub unsafe extern "C" fn wizzy_retire_key(
             };
             let mut owner = ptr::null_mut();
             for &offset in offsets {
-                let child = row.add(offset as usize).cast::<*mut Header>().read();
+                let child = row
+                    .add(offset as usize)
+                    .cast::<*mut Header>()
+                    .read_unaligned();
                 if offset == key.offset && offset < value.offset {
                     owner = child;
                 } else if !child.is_null() {

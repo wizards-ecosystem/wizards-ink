@@ -206,7 +206,11 @@ impl Extent<'_> {
         let mut row = |base: *const u8| {
             for &offset in self.offsets {
                 // SAFETY: Each offset names an aligned pointer in the selected payload or initialized element.
-                let slot = unsafe { base.add(offset as usize).cast::<*mut Header>().read() };
+                let slot = unsafe {
+                    base.add(offset as usize)
+                        .cast::<*mut Header>()
+                        .read_unaligned()
+                };
                 if let Some(child) = NonNull::new(slot) {
                     visit(child);
                 }

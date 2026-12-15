@@ -28,7 +28,7 @@ pub unsafe extern "C" fn wizzy_column(
         let Some(bytes) = len
             .checked_mul(width)
             .and_then(|payload| size_of::<Buffer>().checked_add(payload))
-            .filter(|&bytes| bytes <= isize::MAX as usize)
+            .filter(|&bytes| isize::try_from(bytes).is_ok())
         else {
             return start::exhausted(context).cast();
         };

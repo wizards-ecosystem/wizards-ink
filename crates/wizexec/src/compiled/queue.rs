@@ -139,11 +139,7 @@ pub(super) unsafe fn pop(
                 let mut path = [0usize; usize::BITS as usize];
                 let mut depth = 0;
                 let mut index = 0usize;
-                loop {
-                    let Some(left) = index.checked_mul(2).and_then(|next| next.checked_add(1))
-                    else {
-                        break;
-                    };
+                while let Some(left) = index.checked_mul(2).and_then(|next| next.checked_add(1)) {
                     if left >= last {
                         break;
                     }
@@ -245,10 +241,7 @@ pub(super) unsafe fn ordered(table: Table<'_>, store: *const Store) -> Result<Ve
             }
             heap[0] = last;
             let mut index = 0usize;
-            loop {
-                let Some(left) = index.checked_mul(2).and_then(|next| next.checked_add(1)) else {
-                    break;
-                };
+            while let Some(left) = index.checked_mul(2).and_then(|next| next.checked_add(1)) {
                 if left >= heap.len() {
                     break;
                 }

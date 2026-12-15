@@ -108,18 +108,17 @@ impl Matcher {
     unsafe fn candidate(&mut self) -> Option<Candidate> {
         // SAFETY: The compared stores and their entries are immutable and live.
         unsafe {
-            let left_index = match self.current_left {
-                Some(index) => index,
-                None => {
-                    let index = table::advance(self.left, self.next_left);
-                    if index >= (*self.left).used {
-                        return None;
-                    }
-                    self.current_left = Some(index);
-                    self.chain =
-                        table::Candidates::start(self.right, table::stored_hash(self.left, index));
-                    index
+            let left_index = if let Some(index) = self.current_left {
+                index
+            } else {
+                let index = table::advance(self.left, self.next_left);
+                if index >= (*self.left).used {
+                    return None;
                 }
+                self.current_left = Some(index);
+                self.chain =
+                    table::Candidates::start(self.right, table::stored_hash(self.left, index));
+                index
             };
             let left = stores::entry(self.left, self.stride, left_index);
             let hash = table::stored_hash(self.left, left_index);
@@ -501,9 +500,7 @@ unsafe fn pair<'data>(
                         let slots = table.slots(id, 0);
 
                         let lengths = ((*left).len, (*right).len);
-                        if lengths.0 != lengths.1 {
-                            lengths.0.cmp(&lengths.1)
-                        } else {
+                        if lengths.0 == lengths.1 {
                             let kind = match kind {
                                 Kind::Map => {
                                     let [key, value] = slots else {
@@ -528,6 +525,8 @@ unsafe fn pair<'data>(
                             matches.push(matcher);
                             pending(work, Step::Match(index))?;
                             Ordering::Equal
+                        } else {
+                            lengths.0.cmp(&lengths.1)
                         }
                     }
                     Kind::Deque => {
@@ -564,9 +563,7 @@ unsafe fn pair<'data>(
                             (left_object.cast::<Store>(), right_object.cast::<Store>());
 
                         let (left_len, right_len) = ((*left).len, (*right).len);
-                        if left_len != right_len {
-                            left_len.cmp(&right_len)
-                        } else {
+                        if left_len == right_len {
                             let left_indices = queue::ordered(table, left)?;
 
                             let right_indices = queue::ordered(table, right)?;
@@ -584,6 +581,8 @@ unsafe fn pair<'data>(
                                 },
                             )?;
                             Ordering::Equal
+                        } else {
+                            left_len.cmp(&right_len)
                         }
                     }
                     Kind::Scalar | Kind::Buffer | Kind::Bytes => {

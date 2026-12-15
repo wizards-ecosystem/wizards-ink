@@ -173,7 +173,7 @@ pub(super) unsafe fn erase(store: *mut Store, stride: usize, index: usize) {
         let mut next = heads(store).add(bucket(hash, (*store).buckets));
         while *next != index + 1 {
             debug_assert_ne!(*next, 0);
-            next = &mut (*links.add(*next - 1)).next;
+            next = &raw mut (*links.add(*next - 1)).next;
         }
         *next = (*links.add(index)).next;
         (*links.add(index)).hash = 0;
