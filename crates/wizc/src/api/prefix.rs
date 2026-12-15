@@ -16,9 +16,7 @@ use crate::syntax::token::{Token, TokenKind};
 use wizir::span::Span;
 
 use super::load::CandidateModule;
-use super::{
-    FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, projection,
-};
+use super::{FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, projection};
 
 const OUTSIDE_FRAGMENT: &str = "the position is not inside a function or test body";
 const INCOMPLETE_HEADER: &str = "the item header before the position does not parse";

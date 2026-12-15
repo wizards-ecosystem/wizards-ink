@@ -133,10 +133,10 @@ impl Session {
         request.poll()?;
         let role = project::check_role_with_request(request, project::PRELUDE)?;
         let mut inputs = DatabaseModules::new(request, role);
-        let modules = project::load_standard_with_analyzer(
-            request,
-            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
-        )?;
+        let modules =
+            project::load_standard_with_analyzer(request, &mut |name, path, source, origin| {
+                inputs.analyze(request, name, path, source, origin)
+            })?;
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
 

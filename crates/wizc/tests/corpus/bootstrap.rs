@@ -332,11 +332,9 @@ fn the_compiler_reproduces_its_image_and_executable() {
     );
     let pinned = cases
         .iter()
-        .filter(|case| case.project.is_none() && runs(case))
+        .filter(|case| runs(case) && (case.project.is_none() || image_probe(case)))
         .enumerate()
-        .filter(|(at, case)| {
-            at % 32 == 0 || matches!(case.label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE)
-        })
+        .filter(|(at, case)| at % 32 == 0 || image_probe(case))
         .map(|(_, case)| case);
     let tally = Mutex::new(OracleTally::new());
     for case in pinned.chain([&hole]) {

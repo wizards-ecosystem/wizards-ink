@@ -24,8 +24,8 @@ pub use crate::db::ArenaCounts;
 pub use authority_transition::{
     AuthorityChange, AuthorityDelta, AuthorityTransition, CeilingChange, CeilingDelta,
     NominalAuthority, OriginDelta, PositionDelta, PublicCompatibility, TextDelta,
-    TransitionDeclaration, TransitionOutcome, TransitionOverall,
-    TransitionSnapshot, TransitionSource, TransitionSourcePair,
+    TransitionDeclaration, TransitionOutcome, TransitionOverall, TransitionSnapshot,
+    TransitionSource, TransitionSourcePair,
 };
 pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;

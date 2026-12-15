@@ -1732,6 +1732,17 @@ const INDEX_IMAGE: &str = "crates/wizc/tests/programs/core/a_list_read_raises_at
 const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 
+fn image_probe(case: &Case) -> bool {
+    matches!(
+        case.label.as_str(),
+        INDEX_IMAGE
+            | COMPOUND_IMAGE
+            | "crates/wizc/tests/programs/projects/wrapper_names"
+            | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
+            | "crates/wizc/tests/programs/core/a_nested_let_pattern_closes_what_its_parts_leave.wzi"
+    )
+}
+
 enum ImageFailure {
     Refused(String),
     Failed(String),
@@ -1806,9 +1817,6 @@ fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
         .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
 }
 
-/// A case's image from the Wizzy compiler verifies against its checked source and, when the program has a `main`, run
-/// under the launch computed from that source, runs as the VM runs the source: the same output and exit code, and
-/// the counter laws optimisation does not change.
 fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
@@ -1882,18 +1890,17 @@ fn compare_image_on(
     (image, failures)
 }
 
-/// Every `sample`th run program and project among those `WIZZY_CASES` selects runs alike from the Wizzy compiler's
-/// image.
 fn images_run_alike(sample: usize) {
-    let cases = cases();
-    let eligible = |case: &Case| selected(&case.label) && runs(case);
-    let count = cases.iter().filter(|case| eligible(case)).count();
-    require_selection(count);
-    let failures = on_workers_where(&cases, sample, eligible, runs_alike_from_its_image);
-    eprintln!(
-        "images: {} of {count} programs and projects compared",
-        count.div_ceil(sample)
-    );
+    let chosen: Vec<_> = cases()
+        .into_iter()
+        .filter(|case| selected(&case.label) && runs(case))
+        .enumerate()
+        .filter(|(at, case)| at % sample == 0 || image_probe(case))
+        .map(|(_, case)| case)
+        .collect();
+    require_selection(chosen.len());
+    let failures = on_workers_where(&chosen, 1, |_| true, runs_alike_from_its_image);
+    eprintln!("images: {} programs and projects compared", chosen.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
