@@ -16,6 +16,7 @@ use wizc::check::{
 };
 use wizc::project::ModuleData;
 use wizcore::Rule;
+use wizcore::machine::{net, process};
 use wizcore::term::{
     Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
     Draw, Encoding, Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim,
@@ -161,11 +162,12 @@ pub(crate) fn elaborate(
     let Some(main) = checked.main_entry() else {
         return outside("no main");
     };
-    if let Some(bound) = root
-        .bounds()
-        .iter()
-        .find(|bound| !matches!(bound.effect.as_str(), "fs.read" | "fs.write" | "env"))
-    {
+    if let Some(bound) = root.bounds().iter().find(|bound| {
+        !matches!(
+            bound.effect.as_str(),
+            "fs.read" | "fs.write" | "env" | "process" | "net.connect" | "net.listen"
+        )
+    }) {
         return outside(format!("a scoped `{}` grant", bound.effect));
     }
     let world = checked.world();
@@ -205,6 +207,19 @@ pub(crate) fn elaborate(
         kind: elaborator.data_enum(wizir::prelude::FS_KIND),
         denial: elaborator.data_struct(wizir::prelude::DENIAL)?,
         enforcer: elaborator.data_enum(wizir::prelude::ENFORCER),
+    };
+    let process = process::Types {
+        child: elaborator.data_struct(wizir::prelude::CHILD)?,
+        pipe: elaborator.data_struct(wizir::prelude::PIPE)?,
+        identity: elaborator.data_struct(wizir::prelude::IDENTITY)?,
+        status: elaborator.data_enum(wizir::prelude::STATUS),
+        liveness: elaborator.data_enum(wizir::prelude::LIVENESS),
+        error: elaborator.data_enum(wizir::prelude::PROCESS_ERROR),
+    };
+    let net = net::Types {
+        socket: elaborator.data_struct(wizir::prelude::SOCKET)?,
+        listener: elaborator.data_struct(wizir::prelude::LISTENER)?,
+        error: elaborator.data_enum(wizir::prelude::NET_ERROR),
     };
     let fault_kind = elaborator.data_enum(world.fault_kind);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
@@ -282,6 +297,8 @@ pub(crate) fn elaborate(
             parse_error,
             fs_error,
             files,
+            process,
+            net,
             fault_kind,
             utf8_error,
             root: root.effects().iter().cloned().collect(),
@@ -450,6 +467,30 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::FsWriteBytes => Prim::FsWriteBytes,
         Builtin::FsExists => Prim::FsExists,
         Builtin::FsListDir => Prim::FsList,
+        Builtin::Cap(CapOp::ProcRunner) => Prim::Process(process::Op::Runner),
+        Builtin::Cap(CapOp::ProcSpawn) => Prim::Process(process::Op::Spawn),
+        Builtin::Cap(CapOp::ProcTakeStdin) => Prim::Process(process::Op::TakeStdin),
+        Builtin::Cap(CapOp::ProcTakeStdout) => Prim::Process(process::Op::TakeStdout),
+        Builtin::Cap(CapOp::ProcTakeStderr) => Prim::Process(process::Op::TakeStderr),
+        Builtin::Cap(CapOp::ProcRead) => Prim::Process(process::Op::Read),
+        Builtin::Cap(CapOp::ProcWrite) => Prim::Process(process::Op::Write),
+        Builtin::Cap(CapOp::ProcWait) => Prim::Process(process::Op::Wait),
+        Builtin::Cap(CapOp::ProcIdentity) => Prim::Process(process::Op::Identity),
+        Builtin::Cap(CapOp::ProcLiveness) => Prim::Process(process::Op::Liveness),
+        Builtin::Cap(CapOp::ProcTerminate) => Prim::Process(process::Op::Terminate),
+        Builtin::Cap(CapOp::PipeRelease) => Prim::Process(process::Op::PipeRelease),
+        Builtin::Cap(CapOp::ChildRelease) => Prim::Process(process::Op::ChildRelease),
+        Builtin::Cap(CapOp::NetHost) => Prim::Net(net::Op::Host),
+        Builtin::Cap(CapOp::NetName) => Prim::Net(net::Op::Name),
+        Builtin::Cap(CapOp::NetConnect) => Prim::Net(net::Op::Connect),
+        Builtin::Cap(CapOp::NetListen) => Prim::Net(net::Op::Listen),
+        Builtin::Cap(CapOp::NetAccept) => Prim::Net(net::Op::Accept),
+        Builtin::Cap(CapOp::NetRead) => Prim::Net(net::Op::Read),
+        Builtin::Cap(CapOp::NetWrite) => Prim::Net(net::Op::Write),
+        Builtin::Cap(CapOp::NetShutdown) => Prim::Net(net::Op::Shutdown),
+        Builtin::Cap(CapOp::NetLocalPort) => Prim::Net(net::Op::LocalPort),
+        Builtin::Cap(CapOp::ListenerRelease) => Prim::Net(net::Op::ListenerRelease),
+        Builtin::Cap(CapOp::SocketRelease) => Prim::Net(net::Op::SocketRelease),
         Builtin::Cap(CapOp::OpenDir { write }) => Prim::Files(FileOp::OpenDir { write }),
         Builtin::Cap(CapOp::ReadText) => Prim::Files(FileOp::ReadText),
         Builtin::Cap(CapOp::WriteText) => Prim::Files(FileOp::WriteText),
@@ -882,6 +923,16 @@ impl<'checked> Elaborator<'checked> {
                     return outside("the close of a generic resource");
                 }
                 Some(Close::Fn(close)) => Closer::Function(self.code_for(close, Vec::new())?),
+                Some(Close::Builtin(_))
+                    if matches!(id, wizir::prelude::CHILD | wizir::prelude::PIPE) =>
+                {
+                    Closer::Process
+                }
+                Some(Close::Builtin(_))
+                    if matches!(id, wizir::prelude::SOCKET | wizir::prelude::LISTENER) =>
+                {
+                    Closer::Net
+                }
                 Some(Close::Builtin(_)) if id == wizir::prelude::FILE => Closer::File,
                 Some(Close::Builtin(_)) if id == wizir::prelude::REVOKER => Closer::Revoker,
                 Some(Close::Builtin(_)) => return outside("a compiler-owned resource"),

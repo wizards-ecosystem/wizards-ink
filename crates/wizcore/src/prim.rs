@@ -97,6 +97,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Monotonic
         | Prim::Now
         | Prim::RandomInt => Rule::PHost,
+        Prim::Process(_) => Rule::PProcess,
+        Prim::Net(_) => Rule::PNet,
         Prim::Mint(_)
         | Prim::Files(_)
         | Prim::Through(_)
@@ -1283,7 +1285,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
             matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
         )),
-        Prim::Files(_) => unreachable!("the machine owns directory leases and file cleanup"),
+        Prim::Files(_) | Prim::Net(_) | Prim::Process(_) => {
+            unreachable!("resource calls run on the machine")
+        }
         Prim::Sleep
         | Prim::ChanNew
         | Prim::ChanSend

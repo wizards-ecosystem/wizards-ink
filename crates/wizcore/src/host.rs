@@ -1,0 +1,102 @@
+use std::io;
+
+pub trait Host {
+    fn submit(&mut self, operation: HostOp) -> u64;
+    fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<Reply>)>;
+    fn abandon(&mut self, operation: u64);
+    fn process(&mut self, request: ProcRequest) -> io::Result<ProcReply>;
+    fn network(&mut self, request: NetRequest) -> io::Result<()>;
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum HostOp {
+    Sleep { ms: u64 },
+    Read { pipe: u64, max: u64 },
+    Write { pipe: u64, bytes: Vec<u8> },
+    Wait { child: u64 },
+    Connect { host: String, port: u16 },
+    Listen { host: String, port: u16 },
+    Accept { listener: u64 },
+    Recv { socket: u64, max: u64 },
+    Send { socket: u64, bytes: Vec<u8> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExitStatus {
+    Exited(i64),
+    Signaled(i64),
+}
+
+#[derive(Debug)]
+pub enum Reply {
+    Done,
+    Bytes(Vec<u8>),
+    Count(u64),
+    Exit(ExitStatus),
+    Socket { handle: u64, peer: String },
+    Listening { handle: u64, port: u16 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stdio {
+    Inherit,
+    Piped,
+    Null,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SpawnSpec {
+    pub exe: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub env: Vec<(String, String)>,
+    pub stdin: Stdio,
+    pub stdout: Stdio,
+    pub stderr: Stdio,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Identity {
+    pub pid: i64,
+    pub start: i64,
+    pub token: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Liveness {
+    Live,
+    Gone,
+    Mismatched,
+    Unavailable,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ProcRequest {
+    Spawn(SpawnSpec),
+    Close { handle: u64 },
+    Identity { child: u64 },
+    Liveness { id: Identity },
+    Terminate { id: Identity },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Spawned {
+    pub child: u64,
+    pub stdin: Option<u64>,
+    pub stdout: Option<u64>,
+    pub stderr: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ProcReply {
+    Spawned(Spawned),
+    Identity(Identity),
+    Liveness(Liveness),
+    Done,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum NetRequest {
+    Shutdown { socket: u64 },
+    Close { handle: u64 },
+}

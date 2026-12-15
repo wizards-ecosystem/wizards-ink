@@ -1,12 +1,13 @@
 use std::io;
 
 use wizcore::files::{Failure, Files, Kind, Metadata, OpenMode, Removal, Request};
+use wizcore::host::{self, Host};
 use wizexec::runtime::files::{
     FsFailure, FsReply, FsRequest, Kind as HostKind, Metadata as HostMetadata,
     OpenMode as HostOpenMode, Removal as HostRemoval,
 };
-use wizexec::runtime::host::{HostOp, HostSignal, OpId, Reply};
-use wizexec::runtime::{RuntimeDriver, SimulationDriver};
+use wizexec::runtime::host::{self as runtime_host, HostOp, HostSignal, OpId, ProcRequest, Reply};
+use wizexec::runtime::{NetRequest, RuntimeDriver, SimulationDriver};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
 /// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.
@@ -52,6 +53,129 @@ fn core_metadata(found: HostMetadata) -> Metadata {
         modified_ms: found.modified_ms,
         identity: found.identity,
         read_only: found.read_only,
+    }
+}
+
+fn host_op(operation: host::HostOp) -> HostOp {
+    match operation {
+        host::HostOp::Sleep { ms } => HostOp::Sleep { ms },
+        host::HostOp::Read { pipe, max } => HostOp::Read { pipe, max },
+        host::HostOp::Write { pipe, bytes } => HostOp::Write { pipe, bytes },
+        host::HostOp::Wait { child } => HostOp::Wait { child },
+        host::HostOp::Connect { host, port } => HostOp::Connect { host, port },
+        host::HostOp::Listen { host, port } => HostOp::Listen { host, port },
+        host::HostOp::Accept { listener } => HostOp::Accept { listener },
+        host::HostOp::Recv { socket, max } => HostOp::Recv { socket, max },
+        host::HostOp::Send { socket, bytes } => HostOp::Send { socket, bytes },
+    }
+}
+
+fn core_reply(reply: Reply) -> host::Reply {
+    match reply {
+        Reply::Done => host::Reply::Done,
+        Reply::Bytes(bytes) => host::Reply::Bytes(bytes),
+        Reply::Count(count) => host::Reply::Count(count),
+        Reply::Exit(status) => host::Reply::Exit(match status {
+            runtime_host::ExitStatus::Exited(code) => host::ExitStatus::Exited(code),
+            runtime_host::ExitStatus::Signaled(signal) => host::ExitStatus::Signaled(signal),
+        }),
+        Reply::Socket { handle, peer } => host::Reply::Socket { handle, peer },
+        Reply::Listening { handle, port } => host::Reply::Listening { handle, port },
+        Reply::Stdin(_) => unreachable!("Core submits no stdin operation"),
+    }
+}
+
+fn host_stdio(stdio: host::Stdio) -> runtime_host::Stdio {
+    match stdio {
+        host::Stdio::Inherit => runtime_host::Stdio::Inherit,
+        host::Stdio::Piped => runtime_host::Stdio::Piped,
+        host::Stdio::Null => runtime_host::Stdio::Null,
+    }
+}
+
+fn host_identity(id: host::Identity) -> runtime_host::Identity {
+    runtime_host::Identity {
+        pid: id.pid,
+        start: id.start,
+        token: id.token,
+    }
+}
+
+fn core_identity(id: runtime_host::Identity) -> host::Identity {
+    host::Identity {
+        pid: id.pid,
+        start: id.start,
+        token: id.token,
+    }
+}
+
+fn host_process(request: host::ProcRequest) -> ProcRequest {
+    match request {
+        host::ProcRequest::Spawn(spec) => ProcRequest::Spawn(runtime_host::SpawnSpec {
+            exe: spec.exe,
+            argv: spec.argv,
+            cwd: spec.cwd,
+            env: spec.env,
+            stdin: host_stdio(spec.stdin),
+            stdout: host_stdio(spec.stdout),
+            stderr: host_stdio(spec.stderr),
+        }),
+        host::ProcRequest::Close { handle } => ProcRequest::Close { handle },
+        host::ProcRequest::Identity { child } => ProcRequest::Identity { child },
+        host::ProcRequest::Liveness { id } => ProcRequest::Liveness {
+            id: host_identity(id),
+        },
+        host::ProcRequest::Terminate { id } => ProcRequest::Terminate {
+            id: host_identity(id),
+        },
+    }
+}
+
+fn core_process(reply: runtime_host::ProcReply) -> host::ProcReply {
+    match reply {
+        runtime_host::ProcReply::Spawned(spawned) => host::ProcReply::Spawned(host::Spawned {
+            child: spawned.child,
+            stdin: spawned.stdin,
+            stdout: spawned.stdout,
+            stderr: spawned.stderr,
+        }),
+        runtime_host::ProcReply::Identity(id) => host::ProcReply::Identity(core_identity(id)),
+        runtime_host::ProcReply::Liveness(liveness) => host::ProcReply::Liveness(match liveness {
+            runtime_host::Liveness::Live => host::Liveness::Live,
+            runtime_host::Liveness::Gone => host::Liveness::Gone,
+            runtime_host::Liveness::Mismatched => host::Liveness::Mismatched,
+            runtime_host::Liveness::Unavailable => host::Liveness::Unavailable,
+        }),
+        runtime_host::ProcReply::Done => host::ProcReply::Done,
+    }
+}
+
+impl Host for World {
+    fn submit(&mut self, operation: host::HostOp) -> u64 {
+        self.0.submit(host_op(operation)).0
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<host::Reply>)> {
+        self.0
+            .complete(block)
+            .into_iter()
+            .map(|completion| (completion.op.0, completion.result.map(core_reply)))
+            .collect()
+    }
+
+    fn abandon(&mut self, operation: u64) {
+        self.0.abandon(OpId(operation));
+    }
+
+    fn process(&mut self, request: host::ProcRequest) -> io::Result<host::ProcReply> {
+        self.0.process(host_process(request)).map(core_process)
+    }
+
+    fn network(&mut self, request: host::NetRequest) -> io::Result<()> {
+        self.0.network(match request {
+            host::NetRequest::Shutdown { socket } => NetRequest::Shutdown { socket },
+            host::NetRequest::Close { handle } => NetRequest::Close { handle },
+        })
     }
 }
 
@@ -239,33 +363,6 @@ impl wizcore::Driver for World {
 
     fn revoke(&mut self, id: i64) {
         self.0.revoked(id);
-    }
-
-    fn submit_sleep(&mut self, milliseconds: u64) -> u64 {
-        self.0.submit(HostOp::Sleep { ms: milliseconds }).0
-    }
-
-    fn complete(&mut self, block: bool) -> Vec<(u64, Result<(), wizcore::HostError>)> {
-        self.0
-            .complete(block)
-            .into_iter()
-            .map(|completion| {
-                let result = completion.result.map_err(|error| failed(&error));
-                (
-                    completion.op.0,
-                    result.map(|reply| {
-                        assert!(
-                            matches!(reply, Reply::Done),
-                            "Core submitted only sleep operations"
-                        );
-                    }),
-                )
-            })
-            .collect()
-    }
-
-    fn abandon(&mut self, operation: u64) {
-        self.0.abandon(OpId(operation));
     }
 
     fn signal(&mut self) -> Option<wizcore::HostSignal> {

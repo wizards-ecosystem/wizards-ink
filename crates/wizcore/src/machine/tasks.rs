@@ -5,10 +5,12 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use super::{
-    Act, CleanMode, Control, Failure, Frame, HostError, HostSignal, Kind, Machine, Pending, Regs,
-    Return, SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of,
-    registers_tags,
+    Act, CleanMode, Control, Failure, Frame, HostAction, HostCall, HostSignal, Kind, Machine,
+    Pending, Regs, Return, SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop,
+    pending_tags, plan_of, registers_tags,
 };
+use crate::host::{HostOp, NetRequest, Reply};
+use crate::prim::{Fail, Outcome};
 use crate::render;
 use crate::rule::Rule;
 use crate::term::{Held, Prim, Site};
@@ -81,7 +83,7 @@ pub(super) enum Wait {
 /// What another task's step delivered to a parked one.
 #[derive(Debug)]
 enum Resume {
-    Slept(Result<(), HostError>),
+    Host(std::io::Result<Reply>),
     Sent,
     Received(Option<Value>),
 }
@@ -121,10 +123,7 @@ pub(super) struct Chan {
 /// An operation that may park its task; a woken task performs it again from here.
 #[derive(Debug)]
 pub(super) enum Op {
-    Sleep {
-        held: Vec<Value>,
-        site: Site,
-    },
+    Host(Box<HostCall>),
     /// `value` is absent while the channel's sender queue holds it.
     Send {
         chan: Rc<ChanRef>,
@@ -167,7 +166,12 @@ impl Op {
                     tags(value, found);
                 }
             }
-            Self::Sleep { held, .. } | Self::Receive { held, .. } | Self::Join { held, .. } => {
+            Self::Host(call) => {
+                for value in call.temps.iter().chain(&call.values) {
+                    tags(value, found);
+                }
+            }
+            Self::Receive { held, .. } | Self::Join { held, .. } => {
                 for value in held {
                     tags(value, found);
                 }
@@ -181,9 +185,7 @@ impl Op {
 pub(super) fn concurrent(prim: Prim) -> bool {
     matches!(
         prim,
-        Prim::Sleep
-            | Prim::Through(Held::Sleep)
-            | Prim::ChanNew
+        Prim::ChanNew
             | Prim::ChanSend
             | Prim::ChanReceive
             | Prim::ChanClose
@@ -335,8 +337,10 @@ impl Machine<'_> {
             for (operation, result) in completions {
                 self.fire(Rule::PDriver);
                 if let Some(task) = self.host_waits.remove(&operation) {
-                    self.task_mut(task).resume = Some(Resume::Slept(result));
+                    self.task_mut(task).resume = Some(Resume::Host(result));
                     self.wake(task);
+                } else {
+                    self.discard(result);
                 }
             }
             if block && !completed && !self.host_signal() {
@@ -1154,7 +1158,7 @@ impl Machine<'_> {
             return Err(self.no_rule(Rule::GMachine, "a retry with no parked operation"));
         };
         match op {
-            Op::Sleep { held, site } => self.finish_sleep(held, site),
+            Op::Host(call) => self.finish_host(*call),
             Op::Send {
                 chan,
                 value,
@@ -1183,29 +1187,95 @@ impl Machine<'_> {
         }
     }
 
-    fn finish_sleep(&mut self, held: Vec<Value>, site: Site) -> Stepped {
+    pub(super) fn start_host(&mut self, call: HostCall) -> Stepped {
+        let action = match call.prim {
+            Prim::Process(op) => self.begin_process(op, &call.values)?,
+            Prim::Net(op) => self.begin_net(op, &call.values)?,
+            Prim::Sleep | Prim::Through(Held::Sleep) => {
+                let milliseconds = match (call.prim, call.values.as_slice()) {
+                    (Prim::Sleep, [Value::Int(ms)])
+                    | (
+                        Prim::Through(Held::Sleep),
+                        [Value::Capability(Capability::Clock), Value::Int(ms)],
+                    ) => *ms,
+                    _ => return Err(self.no_rule(Rule::PHost, "a malformed timer request")),
+                };
+                if milliseconds < 0 {
+                    HostAction::Ready(Outcome::Failed {
+                        fail: Fail::Panic("sleep_ms needs a duration >= 0".to_string()),
+                        rest: vec![],
+                    })
+                } else {
+                    HostAction::Pending(HostOp::Sleep {
+                        ms: milliseconds as u64,
+                    })
+                }
+            }
+            _ => return Err(self.no_rule(Rule::PDriver, "a primitive without a host request")),
+        };
+        match action {
+            HostAction::Ready(outcome) => {
+                self.finish_primitive(call.prim, call.writeback, call.temps, call.site, outcome)
+            }
+            HostAction::Pending(request) => {
+                if let Some(failure) = self.checkpoint(call.site) {
+                    self.abort_host(call, failure);
+                    return Ok(());
+                }
+                self.fire(Rule::PDriver);
+                let operation = self.driver.submit(request);
+                if self.host_waits.insert(operation, self.me()).is_some() {
+                    return Err(self.no_rule(Rule::PDriver, "duplicate pending operation"));
+                }
+                self.block(Op::Host(Box::new(call)), Wait::Host(operation));
+                Ok(())
+            }
+        }
+    }
+
+    fn abort_host(&mut self, mut call: HostCall, failure: Box<Failure>) {
+        call.temps.extend(call.values);
+        self.raise_holding(call.temps, failure, call.site);
+    }
+
+    fn discard(&mut self, reply: std::io::Result<Reply>) {
+        if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) = reply {
+            self.fire(Rule::PDriver);
+            let _ = self.driver.network(NetRequest::Close { handle });
+        }
+    }
+
+    fn finish_host(&mut self, call: HostCall) -> Stepped {
         let me = self.me();
         let resume = self.task_mut(me).resume.take();
-        if let Some(failure) = self.checkpoint(site) {
-            self.raise_holding(held, failure, site);
+        if let Some(failure) = self.checkpoint(call.site) {
+            if let Some(Resume::Host(reply)) = resume {
+                self.discard(reply);
+            }
+            self.abort_host(call, failure);
             return Ok(());
         }
-        match resume {
-            Some(Resume::Slept(Ok(()))) => {
-                self.unwind_values(held, site, Pending::Value(Value::unit()));
-                Ok(())
-            }
-            Some(Resume::Slept(Err(error))) => {
-                let failure = Box::new(self.failure(
-                    Kind::Panic,
-                    format!("sleep failed: {}", error.message),
-                    site,
-                ));
-                self.raise_holding(held, failure, site);
-                Ok(())
-            }
-            _ => Err(self.no_rule(Rule::PDriver, "a sleep resumed without its completion")),
-        }
+        let Some(Resume::Host(reply)) = resume else {
+            return Err(self.no_rule(Rule::PDriver, "a host call resumed without a reply"));
+        };
+        let outcome = match call.prim {
+            Prim::Process(op) => self.finish_process(op, &call.values, reply),
+            Prim::Net(op) => self.finish_net(op, &call.values, reply),
+            Prim::Sleep | Prim::Through(Held::Sleep) => match reply {
+                Ok(Reply::Done) => Outcome::Done {
+                    value: Value::unit(),
+                    inout: vec![],
+                    rest: vec![],
+                },
+                Err(error) => Outcome::Failed {
+                    fail: Fail::Panic(format!("sleep failed: {error}")),
+                    rest: vec![],
+                },
+                Ok(_) => Outcome::Undefined("a timer received a non-timer reply"),
+            },
+            _ => return Err(self.no_rule(Rule::PDriver, "a host reply for a non-host primitive")),
+        };
+        self.finish_primitive(call.prim, call.writeback, call.temps, call.site, outcome)
     }
 
     /// The primitives of section 6 and `Fault`'s builtins; `held` is what the call releases once it is done.
@@ -1225,39 +1295,6 @@ impl Machine<'_> {
             Ok(())
         };
         match prim {
-            Prim::Sleep | Prim::Through(Held::Sleep) => {
-                let duration = if prim == Prim::Sleep {
-                    first
-                } else {
-                    if !matches!(first, Value::Capability(Capability::Clock)) {
-                        return Err(self
-                            .no_rule(Rule::PCap, "a sleep through a capability without a clock"));
-                    }
-                    values.next().unwrap_or(Value::Hole)
-                };
-                let Value::Int(milliseconds) = duration else {
-                    return Err(self.no_rule(Rule::PHost, "a sleep duration that is no Int"));
-                };
-                if milliseconds < 0 {
-                    let failure = Box::new(self.failure(
-                        Kind::Panic,
-                        "sleep_ms needs a duration >= 0".to_string(),
-                        site,
-                    ));
-                    self.raise_holding(held, failure, site);
-                    return Ok(());
-                }
-                if let Some(failure) = self.checkpoint(site) {
-                    self.raise_holding(held, failure, site);
-                    return Ok(());
-                }
-                let operation = self.driver.submit_sleep(milliseconds as u64);
-                self.fire(Rule::PDriver);
-                let me = self.me();
-                self.host_waits.insert(operation, me);
-                self.block(Op::Sleep { held, site }, Wait::Host(operation));
-                Ok(())
-            }
             Prim::ChanNew => {
                 let Value::Int(capacity) = first else {
                     return Err(self.no_rule(Rule::RChannel, "a capacity that is no Int"));

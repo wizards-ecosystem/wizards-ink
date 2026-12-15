@@ -22,6 +22,8 @@ pub struct Program {
     pub parse_error: u32,
     pub fs_error: u32,
     pub files: FileTypes,
+    pub process: crate::machine::process::Types,
+    pub net: crate::machine::net::Types,
     pub fault_kind: u32,
     pub utf8_error: u32,
     /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
@@ -296,6 +298,8 @@ pub struct FileTypes {
 pub enum Closer {
     Function(u32),
     File,
+    Process,
+    Net,
     Revoker,
 }
 
@@ -353,6 +357,8 @@ pub enum Prim {
     FsExists,
     FsList,
     Files(FileOp),
+    Process(crate::machine::process::Op),
+    Net(crate::machine::net::Op),
     /// `xs[range]` read as a value.
     ListSlice,
     /// Interpolation: one value shown, then the pieces joined.

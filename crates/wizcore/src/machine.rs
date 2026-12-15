@@ -16,6 +16,8 @@ use crate::value::{
 };
 
 mod files;
+pub mod net;
+pub mod process;
 mod tasks;
 
 use tasks::{Chan, Handle, Op, ScopeState, Task};
@@ -32,7 +34,7 @@ pub struct Input {
 
 /// `[P-DRIVER]`'s host requests the machine issues, each answered by the world the run was given; the
 /// machine maps every reply to a guest value by `[P-HOST]`. A path is the text the guest named.
-pub trait Driver: crate::files::Files {
+pub trait Driver: crate::files::Files + crate::host::Host {
     fn stdout(&mut self, octets: &[u8]) -> Result<(), HostError>;
     fn stderr(&mut self, text: &str) -> Result<(), HostError>;
     fn flush(&mut self) -> Result<(), HostError>;
@@ -57,9 +59,6 @@ pub trait Driver: crate::files::Files {
     /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
     fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String>;
     fn monotonic(&mut self) -> i64;
-    fn submit_sleep(&mut self, milliseconds: u64) -> u64;
-    fn complete(&mut self, block: bool) -> Vec<(u64, Result<(), HostError>)>;
-    fn abandon(&mut self, operation: u64);
     fn signal(&mut self) -> Option<HostSignal>;
     /// The wall clock in milliseconds since the Unix epoch.
     fn now(&mut self) -> i64;
@@ -321,6 +320,39 @@ struct Fixed {
     path: Vec<Step>,
 }
 
+enum HostAction {
+    Ready(Outcome),
+    Pending(crate::host::HostOp),
+}
+
+#[derive(Debug)]
+struct HostCall {
+    prim: Prim,
+    values: Vec<Value>,
+    writeback: Vec<(Fixed, bool)>,
+    temps: Vec<Value>,
+    site: Site,
+}
+
+fn denial(program: &Program, name: &str, required: &str, granted: &str, enforcer: &str) -> Value {
+    let types = program.files;
+    let index = program.data[types.enforcer as usize]
+        .ctors
+        .iter()
+        .position(|ctor| &*ctor.name == enforcer)
+        .expect("the prelude declares each host enforcer");
+    Value::datum(
+        types.denial,
+        0,
+        vec![
+            Value::str(name),
+            Value::str(required),
+            Value::str(granted),
+            Value::datum(types.enforcer, index as u32, vec![]),
+        ],
+    )
+}
+
 enum Fault {
     Panic(String, Site),
     Hole,
@@ -558,6 +590,7 @@ struct Machine<'program> {
     remembered: Vec<String>,
     directories: Vec<(u64, std::rc::Weak<u64>)>,
     revoked: Vec<bool>,
+    process: process::State,
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
@@ -605,6 +638,7 @@ impl<'program> Machine<'program> {
             remembered: Vec::new(),
             directories: Vec::new(),
             revoked: Vec::new(),
+            process: process::State::default(),
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
@@ -1541,7 +1575,11 @@ impl<'program> Machine<'program> {
         self.frames.push(Frame::Clean(clean));
         let crate::term::Closer::Function(close) = close else {
             self.fire(Rule::RClean);
-            self.close_handle(datum, close)?;
+            match close {
+                crate::term::Closer::Process => self.close_process(datum)?,
+                crate::term::Closer::Net => self.close_net(datum)?,
+                _ => self.close_handle(datum, close)?,
+            }
             self.control = Control::Value(Value::unit());
             return Ok(());
         };
@@ -2160,6 +2198,18 @@ impl<'program> Machine<'program> {
         if tasks::concurrent(prim) {
             return self.concurrent(prim, values, temps, site);
         }
+        if matches!(
+            prim,
+            Prim::Net(_) | Prim::Process(_) | Prim::Sleep | Prim::Through(crate::term::Held::Sleep)
+        ) {
+            return self.start_host(HostCall {
+                prim,
+                values,
+                writeback,
+                temps,
+                site,
+            });
+        }
         let outcome = if let Prim::Files(op) = prim {
             self.file_operation(op, &values)?
         } else {
@@ -2176,6 +2226,17 @@ impl<'program> Machine<'program> {
             }
             outcome
         };
+        self.finish_primitive(prim, writeback, temps, site, outcome)
+    }
+
+    fn finish_primitive(
+        &mut self,
+        prim: Prim,
+        writeback: Vec<(Fixed, bool)>,
+        temps: Vec<Value>,
+        site: Site,
+        outcome: Outcome,
+    ) -> Stepped {
         match outcome {
             Outcome::Done { value, inout, rest } => {
                 for ((fixed, _), value) in writeback.into_iter().zip(inout) {

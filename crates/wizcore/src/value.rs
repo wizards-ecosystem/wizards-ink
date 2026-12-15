@@ -89,6 +89,8 @@ impl Raw {
 pub enum Capability {
     /// The grant's bounds are fixed for the run and live on the program.
     Root(Rc<[String]>),
+    Process(crate::machine::process::Capability),
+    Net(crate::machine::net::Capability),
     Directory {
         lease: Rc<u64>,
         chain: Rc<[usize]>,

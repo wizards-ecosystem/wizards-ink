@@ -137,25 +137,11 @@ fn error(program: &Program, name: &str, payload: Value) -> Outcome {
 }
 
 fn denied(program: &Program, name: &str, required: &str, granted: &str, enforcer: &str) -> Outcome {
-    let types = program.files;
-    let Some(index) = program.data[types.enforcer as usize]
-        .ctors
-        .iter()
-        .position(|ctor| &*ctor.name == enforcer)
-    else {
-        return Outcome::Undefined("missing member of Enforcer");
-    };
-    let denial = Value::datum(
-        types.denial,
-        0,
-        vec![
-            Value::str(name),
-            Value::str(required),
-            Value::str(granted),
-            Value::datum(types.enforcer, index as u32, vec![]),
-        ],
-    );
-    error(program, "Denied", denial)
+    error(
+        program,
+        "Denied",
+        super::denial(program, name, required, granted, enforcer),
+    )
 }
 
 fn outside(program: &Program, op: Op, path: &str, held: Held, scope: &str) -> Outcome {
@@ -352,8 +338,14 @@ impl Machine<'_> {
 
     fn revocable(&mut self, value: &Value) -> Outcome {
         let mut view = value.clone();
-        let Value::Capability(Capability::Directory { chain, .. }) = &mut view else {
-            return Outcome::Undefined("a revocable view without a directory");
+        let chain = match &mut view {
+            Value::Capability(Capability::Directory { chain, .. }) => Some(chain),
+            Value::Capability(Capability::Process(handle)) => handle.chain_mut(),
+            Value::Capability(Capability::Net(handle)) => handle.chain_mut(),
+            _ => None,
+        };
+        let Some(chain) = chain else {
+            return Outcome::Undefined("a revocable view without a capability chain");
         };
         let mut ids = chain.to_vec();
         ids.push(self.revoked.len());
