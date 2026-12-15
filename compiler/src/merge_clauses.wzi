@@ -1,0 +1,278 @@
+import lexer
+import parser
+import token.TokenKind
+import tree
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+pub enum Outcome {
+    Merged(String)
+    Conflict(String)
+}
+
+struct Clause {
+    name: String
+    public: Bool
+    start: Int
+    end: Int
+    lead: String
+    bare: String
+    code_end: Int?
+    effects: List<String>
+}
+
+struct Side {
+    text: String
+    syntax: Syntax
+    lex_errors: Int
+    parse_errors: Int
+    clauses: List<Clause>?
+}
+
+pub fn merge(base: String, ours: String, theirs: String, level: String?) -> Outcome {
+    if ours == theirs {
+        return Outcome.Merged(ours)
+    }
+    let base = analyze(base, level)
+    let ours = analyze(ours, level)
+    let theirs = analyze(theirs, level)
+    if base.lex_errors > 0 || ours.lex_errors > 0 || theirs.lex_errors > 0 {
+        return Outcome.Conflict("a side does not lex")
+    }
+    let ours_clauses =
+        ours.clauses
+            ?? return Outcome.Conflict("a clause here is not one this driver can rewrite")
+    let theirs_clauses =
+        theirs.clauses
+            ?? return Outcome.Conflict("a clause here is not one this driver can rewrite")
+    let base_clauses = base.clauses ?? []
+    if (ours_clauses.len() == 0) != (theirs_clauses.len() == 0) {
+        return Outcome.Conflict("a clause here is not one this driver can rewrite")
+    }
+    if skeleton(ours.text, ours_clauses) != skeleton(theirs.text, theirs_clauses) {
+        return Outcome.Conflict("the two sides changed more than effect clauses")
+    }
+    if ours_clauses.len() != theirs_clauses.len() {
+        return Outcome.Conflict("the two sides declare different functions")
+    }
+    var merged = ours.text
+    var expected = List<List<String>>()
+    for index in (0..ours_clauses.len()).reversed() {
+        let our = ours_clauses[index]
+        let their = theirs_clauses[index]
+        if our.name != their.name || our.public != their.public {
+            return Outcome.Conflict("the two sides declare different functions")
+        }
+        let base_clause =
+            unique(base_clauses, our.name)
+                ?? return Outcome.Conflict("the base does not declare the same functions")
+        let effects = match merge_effects(base_clause, our, their) {
+            Ok(effects) => effects
+            Err(why) => return Outcome.Conflict(why)
+        }
+        let (start, end, lead) = match our.code_end {
+            Some(at) if their.lead == " " => (at, at, " ")
+            Some(_) => (our.start, our.end, their.lead)
+            None => (our.start, our.end, our.lead)
+        }
+        let replacement = if effects.len() == 0 {
+            our.bare
+        } else {
+            "{lead}uses {effects.join(", ")}"
+        }
+        merged = splice(merged, start, end, replacement)
+        expected.push(effects)
+    }
+    let checked = analyze(merged, level)
+    let found = checked.clauses ?? []
+    let ordered = expected.reversed()
+    if checked.lex_errors > 0 || checked.parse_errors > ours.parse_errors
+        || found.len() != ordered.len() {
+        return Outcome.Conflict("the merged file would not hold its clauses")
+    }
+    for index in 0..found.len() {
+        if found[index].effects.to_set() != ordered[index].to_set() {
+            return Outcome.Conflict("the merged file would not hold its clauses")
+        }
+    }
+    Outcome.Merged(merged)
+}
+
+fn analyze(text: String, level: String?) -> Side {
+    let bytes = text.encode_utf8()
+    let lexed = lexer.lex_at(text, level)
+    let parsed = parser.parse(bytes, lexed.tokens)
+    let syntax = view.of(bytes, lexed.tokens, parsed.tree)
+    Side(
+        text,
+        syntax,
+        lex_errors: lexed.diagnostics.len(),
+        parse_errors: parsed.diagnostics.len(),
+        clauses: clauses(text, syntax),
+    )
+}
+
+fn clauses(text: String, syntax: Syntax) -> List<Clause>? {
+    var found = List<Clause>()
+    for item in view.children_of(syntax, tree.root(syntax.tree), FnItem) {
+        let named = view.token_of(syntax, item, Ident) ?? continue
+        let name = view.word_at(syntax, named).text
+        let public = view.has_token(syntax, item, Pub)
+        let clause = clause_site(text, syntax, item, name, public) ?? return None
+        found.push(clause)
+    }
+    Some(found)
+}
+
+fn clause_site(
+    text: String,
+    syntax: Syntax,
+    item: NodeId,
+    name: String,
+    public: Bool,
+) -> Clause? {
+    let clause = match view.child(syntax, item, UsesClause) {
+        Some(clause) => clause
+        None => {
+            let (code_end, body) = signature_end(syntax, item) ?? return None
+            let at = text.byte_slice(0..body).trim_end().byte_count()
+            return Some(
+                Clause(
+                    name,
+                    public,
+                    start: at,
+                    end: at,
+                    lead: " ",
+                    bare: "",
+                    code_end: Some(code_end),
+                    effects: [],
+                ),
+            )
+        }
+    }
+    let clause_start = view.start(syntax, clause)
+    let clause_end = view.end(syntax, clause)
+    let start = text.byte_slice(0..clause_start).trim_end().byte_count()
+    if comment_overlaps(syntax, clause_start, clause_end) {
+        return None
+    }
+    let after_comment = comment_overlaps(syntax, start, clause_start)
+    let lead = if after_comment { text.byte_slice(start..clause_start) } else { " " }
+    let rest = text.byte_slice(clause_end..text.byte_count())
+    let after_spaces = horizontal_trim(rest)
+    let bare = if after_comment && after_spaces.len() > 0
+        && !after_spaces.starts_with("\n")
+        && !after_spaces.starts_with("\r") {
+        let kept = if rest.starts_with(" ") { 1 } else { 0 }
+        lead.byte_slice(0..lead.byte_count() - kept)
+    } else {
+        ""
+    }
+    var effects = List<String>()
+    for path in view.children_of(syntax, clause, EffectPath) {
+        let name = view
+            .text(syntax, path)
+            .chars()
+            .filter(fn(c) { !c.is_space() })
+            .join("")
+        if name != "" {
+            effects.push(name)
+        }
+    }
+    Some(
+        Clause(name, public, start, end: clause_end, lead, bare, code_end: None, effects),
+    )
+}
+
+fn signature_end(syntax: Syntax, item: NodeId) -> (Int, Int)? {
+    let body = view.child(syntax, item, Block) ?? return None
+    let start = view.start(syntax, item)
+    let body_start = view.start(syntax, body)
+    var end: Int? = None
+    for at in 0..syntax.tokens.kinds.len() {
+        let token_start = syntax.tokens.starts[at]
+        let token_end = syntax.tokens.starts[at + 1]
+        if token_start < start {
+            continue
+        }
+        if token_end > body_start {
+            break
+        }
+        match syntax.tokens.kinds[at] {
+            Whitespace | Newline | Comment | DocComment => {}
+            _ => {
+                end = Some(token_end)
+            }
+        }
+    }
+    Some((end ?? return None, body_start))
+}
+
+fn comment_overlaps(syntax: Syntax, start: Int, end: Int) -> Bool {
+    for at in 0..syntax.tokens.kinds.len() {
+        match syntax.tokens.kinds[at] {
+            Comment | DocComment if syntax.tokens.starts[at + 1] >= start
+                && syntax.tokens.starts[at] < end => return true
+            _ => {}
+        }
+    }
+    false
+}
+
+fn horizontal_trim(text: String) -> String {
+    let bytes = text.encode_utf8()
+    var at = 0
+    while at < bytes.len() && (bytes[at] == 32 || bytes[at] == 9) {
+        at += 1
+    }
+    text.byte_slice(at..text.byte_count())
+}
+
+fn unique(clauses: List<Clause>, name: String) -> Clause? {
+    let found = clauses.filter(fn(clause) { clause.name == name })
+    if found.len() == 1 { Some(found[0]) } else { None }
+}
+
+fn merge_effects(
+    base: Clause,
+    ours: Clause,
+    theirs: Clause,
+) -> Result<List<String>, String> {
+    let base_set = base.effects.to_set()
+    let our_set = ours.effects.to_set()
+    let their_set = theirs.effects.to_set()
+    let added_ours = ours.effects.filter(fn(path) { !base_set.contains(path) }).to_set()
+    let added_theirs = theirs
+        .effects
+        .filter(fn(path) { !base_set.contains(path) })
+        .to_set()
+    var added = added_ours
+    for path in added_theirs {
+        added.add(path)
+    }
+    if ours.public && added != added_ours && added != added_theirs {
+        return Err("both sides added different public effect headroom")
+    }
+    var merged = List<String>()
+    for path in base_set {
+        if our_set.contains(path) && their_set.contains(path) {
+            merged.push(path)
+        }
+    }
+    merged.extend(added.to_list())
+    Ok(merged.to_set().to_list().sorted())
+}
+
+fn skeleton(text: String, clauses: List<Clause>) -> String {
+    var code = text
+    for clause in clauses.reversed() {
+        code = splice(code, clause.start, clause.end, clause.bare)
+    }
+    code
+}
+
+fn splice(text: String, start: Int, end: Int, replacement: String) -> String {
+    "{text.byte_slice(0..start)}{replacement}{text.byte_slice(end..text.byte_count())}"
+}

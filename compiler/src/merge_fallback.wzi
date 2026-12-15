@@ -1,0 +1,113 @@
+import std.process
+
+pub struct Fallback {
+    text: String
+    clean: Bool
+    note: String
+}
+
+pub fn resolve(
+    caps: Caps,
+    base: String,
+    ours: String,
+    theirs: String,
+    ours_text: String,
+    theirs_text: String,
+) -> Fallback
+    uses process
+{
+    let command = process.Command(
+        exe: "git",
+        argv: [
+            "git",
+            "merge-file",
+            "--stdout",
+            "-L",
+            "ours",
+            "-L",
+            "base",
+            "-L",
+            "theirs",
+            ours,
+            base,
+            theirs,
+        ],
+        cwd: ".",
+        env: [],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Inherit,
+    )
+    var child = match process.spawn(process.runner(caps), command) {
+        Ok(child) => child
+        Err(error) =>
+            return markers(
+                ours_text,
+                theirs_text,
+                "git merge-file is unavailable: {error}",
+            )
+    }
+    var output = Bytes()
+    var read_error: String? = None
+    match process.take_stdout(&child) {
+        Some(pipe) => {
+            var pipe = pipe
+            loop {
+                let chunk = match process.read(&pipe, 65536) {
+                    Ok(chunk) => chunk
+                    Err(error) => {
+                        read_error = Some("cannot read git merge-file output: {error}")
+                        break
+                    }
+                }
+                if chunk.len() == 0 {
+                    break
+                }
+                output.extend(chunk)
+            }
+            pipe.close()
+        }
+        None => {
+            read_error = Some("git merge-file provided no output pipe")
+        }
+    }
+    let status = match process.wait(child) {
+        Ok(status) => status
+        Err(error) =>
+            return markers(
+                ours_text,
+                theirs_text,
+                "cannot wait for git merge-file: {error}",
+            )
+    }
+    if let Some(why) = read_error {
+        return markers(ours_text, theirs_text, why)
+    }
+    let valid = match status {
+        process.Status.Exited(0) => true
+        process.Status.Exited(code) if code >= 1 && code <= 127 && output.len() > 0 =>
+            true
+        _ => false
+    }
+    if !valid {
+        return markers(ours_text, theirs_text, "git merge-file failed with {status}")
+    }
+    match output.decode_utf8() {
+        Ok(text) => Fallback(text, clean: status == process.Status.Exited(0), note: "")
+        Err(_) => markers(ours_text, theirs_text, "git merge-file output is not UTF-8")
+    }
+}
+
+fn markers(ours: String, theirs: String, why: String) -> Fallback {
+    let first = ending(ours)
+    let last = ending(theirs)
+    Fallback(
+        text: "<<<<<<< ours\n{first}=======\n{last}>>>>>>> theirs\n",
+        clean: false,
+        note: "wzi merge: {why}\n",
+    )
+}
+
+fn ending(text: String) -> String {
+    if text.ends_with("\n") { text } else { "{text}\n" }
+}

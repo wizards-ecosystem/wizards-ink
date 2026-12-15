@@ -1,0 +1,170 @@
+import std.fs
+import std.io
+import manifest
+import merge_clauses
+import merge_clauses.Outcome
+import merge_fallback
+import query_inputs
+import tool_args
+import tool_args.Spec
+import tool_files
+import tool_files.InstallFile
+import tool_paths
+import toolchain
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let base = parsed.positionals[0]
+    let ours = parsed.positionals[1]
+    let theirs = parsed.positionals[2]
+    let target = parsed.positionals.get(3) ?? ours
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    let base_text = read(caps, base)
+    let ours_text = read(caps, ours)
+    let theirs_text = read(caps, theirs)
+    let level = match package_level(caps, ours, tree.running) {
+        Ok(level) => level
+        Err(why) => {
+            io.eprint("error: {why}\n")
+            exit(1)
+        }
+    }
+    let (text, clean, reason, note) = match merge_clauses.merge(
+        base_text,
+        ours_text,
+        theirs_text,
+        level,
+    ) {
+        Outcome.Merged(text) => (text, true, "", "")
+        Outcome.Conflict(reason) => {
+            let fallback = merge_fallback.resolve(
+                caps,
+                base,
+                ours,
+                theirs,
+                ours_text,
+                theirs_text,
+            )
+            (fallback.text, fallback.clean, reason, fallback.note)
+        }
+    }
+    let original = if target == ours {
+        Some(ours_text.encode_utf8())
+    } else {
+        prior(caps, target)
+    }
+    let file = InstallFile(path: target, source: text, original)
+    if let Err(why) = tool_files.install(caps, tree, [file]) {
+        io.eprint("error: {why}\n")
+        exit(1)
+    }
+    if note != "" {
+        io.eprint(note)
+    }
+    if !clean {
+        io.eprint("wzi merge: {reason}. Left for you to resolve\n")
+        exit(1)
+    }
+    io.flush()
+}
+
+fn read(caps: Caps, path: String) -> String uses fs.read, io, proc {
+    let (parent, name) = tool_paths.split(path.replace("\\", "/"))
+    let folder = match fs.read_only(caps, parent) {
+        Ok(folder) => folder
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    let bytes = match fs.read_bytes(folder, name) {
+        Ok(bytes) => bytes
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => {
+            io.eprint("error: {path}: not UTF-8\n")
+            exit(1)
+        }
+    }
+}
+
+fn prior(caps: Caps, path: String) -> Bytes? uses fs.read, io, proc {
+    let (parent, name) = tool_paths.split(path.replace("\\", "/"))
+    let folder = match fs.read_only(caps, parent) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) => return None
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    match fs.lstat(folder, name) {
+        Ok(found) if found.kind == fs.Kind.File => {}
+        Ok(_) => {
+            io.eprint("error: {path} is not a regular file (a link is not followed)\n")
+            exit(1)
+        }
+        Err(fs.Error.NotFound(_)) => return None
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    match fs.read_bytes(folder, name) {
+        Ok(bytes) => Some(bytes)
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+}
+
+fn package_level(
+    caps: Caps,
+    ours: String,
+    running: manifest.Toolchain,
+) -> Result<String?, String>
+    uses fs.read
+{
+    let root = query_inputs.package_root(ours.replace("\\", "/"))
+    let package = tool_paths.under(root, "wzi.toml")
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read `{package}`: {error}")
+    }
+    let text = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err("cannot read `{package}`: {error}")
+    }
+    match manifest.read(package, text, true, running) {
+        Ok(file) => Ok(Some(file.level))
+        Err(error) => Err(error.message)
+    }
+}
+
+let accepted =
+    Spec(
+        command: "merge",
+        help: "Resolve a merge conflict that is only about `uses` clauses\n\nUsage: wzi merge <BASE> <OURS> <THEIRS> [OUT]\n\nArguments:\n  <BASE>    The common ancestor\n  <OURS>    This side, and the default output\n  <THEIRS>  The other side\n  [OUT]     Where to write the result\n\nOptions:\n  -h, --help  Print help\n",
+        brief: None,
+        flags: [],
+        options: [],
+        required: ["<BASE>", "<OURS>", "<THEIRS>"],
+        optional: Some(1),
+        usage: "<BASE> <OURS> <THEIRS> [OUT]",
+        conflicts: [],
+    )
