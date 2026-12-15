@@ -45,6 +45,8 @@ pub fn install() -> io::Result<()> {
     os::install()
 }
 
+#[cfg(all(unix, not(target_family = "wasm")))]
+pub use os::{Foreground, foreground};
 #[cfg(windows)]
 pub(super) use os::{clear_wake_port, set_wake_port};
 #[cfg(all(unix, not(target_family = "wasm")))]
@@ -52,13 +54,71 @@ pub(super) use os::{drain, wake_fd};
 
 #[cfg(all(unix, not(target_family = "wasm")))]
 mod os {
-    use std::io;
+    use std::io::{self, IsTerminal};
     use std::sync::atomic::{AtomicI32, Ordering};
+
+    use rustix::process::{Pid, getpgid, getpgrp, getpid, getppid};
 
     use super::{HostSignal, deliver};
 
     static WAKE_READ: AtomicI32 = AtomicI32::new(-1);
     static WAKE_WRITE: AtomicI32 = AtomicI32::new(-1);
+
+    pub struct Foreground(Option<Pid>);
+
+    /// Borrow the controlling terminal only from a launcher that owns it.
+    pub fn foreground() -> io::Result<Foreground> {
+        if io::stdin().is_terminal()
+            && getpgrp() == getpid()
+            && let Some(parent) = getppid()
+        {
+            let group = getpgid(Some(parent))?;
+            if controlling_group() == Some(group) && group != getpgrp() {
+                give_terminal(getpgrp())?;
+                return Ok(Foreground(Some(group)));
+            }
+        }
+        Ok(Foreground(None))
+    }
+
+    impl Drop for Foreground {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0
+                && controlling_group() == Some(getpgrp())
+            {
+                let _ = give_terminal(previous);
+            }
+        }
+    }
+
+    fn controlling_group() -> Option<Pid> {
+        // SAFETY: tcgetpgrp only inspects the standard input descriptor.
+        let raw = unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) };
+        Pid::from_raw(raw.max(0))
+    }
+
+    fn give_terminal(group: Pid) -> io::Result<()> {
+        // SAFETY: only the calling thread masks SIGTTOU for the handoff. Both signal
+        // sets have storage for the whole call and the old mask is restored on error.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            let mut old: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&raw mut set);
+            libc::sigaddset(&raw mut set, libc::SIGTTOU);
+            let block = libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, &raw mut old);
+            if block != 0 {
+                return Err(io::Error::from_raw_os_error(block));
+            }
+            let rc = libc::tcsetpgrp(libc::STDIN_FILENO, group.as_raw_pid());
+            let error = (rc != 0).then(io::Error::last_os_error);
+            let restore =
+                libc::pthread_sigmask(libc::SIG_SETMASK, &raw const old, std::ptr::null_mut());
+            if restore != 0 {
+                return Err(io::Error::from_raw_os_error(restore));
+            }
+            error.map_or(Ok(()), Err)
+        }
+    }
 
     /// The read end of the pipe a delivered signal writes to; a blocked wait polls it with its own descriptors.
     pub(crate) fn wake_fd() -> Option<i32> {

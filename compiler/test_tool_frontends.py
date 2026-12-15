@@ -174,10 +174,14 @@ def main():
         shutil.copytree(REPOSITORY / "crates/wzi/skill", library / "skill")
         for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml", "wizir/src/instructions.toml"):
             shutil.copy(REPOSITORY / "crates" / relative, library / "std")
-        (library / "toolchain.toml").write_text(toolchain_file(Path(shutil.which(reference) or reference)))
-        files = Path(shutil.which(reference) or reference).with_name("wizfiles" + Path(reference).suffix)
+        executable = Path(shutil.which(reference) or reference)
+        (library / "toolchain.toml").write_text(toolchain_file(executable))
         (toolchain / "bin").mkdir()
-        shutil.copy(files, toolchain / "bin")
+        shutil.copy(executable.with_name("wizfiles" + executable.suffix), toolchain / "bin")
+        host = "wizhost" + executable.suffix
+        installed = executable.parent.parent / "lib" / "wizzy" / "bin" / host
+        (library / "bin").mkdir()
+        shutil.copy(installed if installed.is_file() else executable.with_name(host), library / "bin")
         for case in cases:
             if case.get("compiled") and compiled is None:
                 continue

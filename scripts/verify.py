@@ -282,7 +282,7 @@ DEEP: dict[str, tuple[Command, ...]] = {
     "bodies-stage": (sweep("every_input_types_its_bodies_alike"),),
     "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
     "frontends": (
-        RELEASE_WZI,
+        (*RELEASE_WZI, "--features", "wzi/image-host"),
         (PY, "compiler/test_tool_frontends.py", str(WZI)),
     ),
     "seam": ((PY, "scripts/os_handoff_gate.py"),),

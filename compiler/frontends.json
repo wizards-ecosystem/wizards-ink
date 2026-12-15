@@ -1,5 +1,11 @@
 [
 {
+  "name": "run preserves guest input and literal arguments",
+  "args": ["run", "{dir}/main.wzi", "--allow", "io", "--allow", "env", "--", "--literal"],
+  "files": {"main.wzi": "import std.env\nimport std.io\n\nfn main() uses env, io {\n    let line = io.read_line().unwrap().unwrap()\n    print(\"{env.args()[1]} {line}\")\n}\n"},
+  "stdin": "hello\n"
+},
+{
   "name": "lsp lifecycle",
   "args": ["lsp"],
   "steps": [

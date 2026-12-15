@@ -27,6 +27,9 @@ enum Command {
     Run {
         #[command(flatten)]
         launch: LaunchArgs,
+        #[cfg(unix)]
+        #[arg(long)]
+        foreground: bool,
         #[arg(long)]
         seed: Option<u64>,
         #[command(flatten)]
@@ -239,6 +242,8 @@ pub fn host() -> ExitCode {
             .unwrap_or_else(|error| fail(format, error)),
         Command::Run {
             launch,
+            #[cfg(unix)]
+            foreground,
             report,
             seed,
             observations,
@@ -267,6 +272,25 @@ pub fn host() -> ExitCode {
                         entry: program.world.fns[main.0 as usize].module,
                     }
                 });
+            #[cfg(unix)]
+            let _terminal = match foreground
+                .then(wizexec::runtime::host::signals::foreground)
+                .transpose()
+            {
+                Ok(guard) => guard,
+                Err(error) => {
+                    return fail(
+                        format,
+                        Failure::Message {
+                            code: "terminal",
+                            message: format!(
+                                "cannot take the terminal: {}",
+                                wizexec::io::io_reason(&error)
+                            ),
+                        },
+                    );
+                }
+            };
             admitted.execute(
                 &sources,
                 args,
