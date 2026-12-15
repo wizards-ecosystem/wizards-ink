@@ -29,7 +29,13 @@ pub(super) fn build(tree: &mut Tree<'_, '_, '_, '_>) -> Result<(), CompilerError
             continue;
         };
         let item = u32::try_from(item).map_err(|_| tree.meter().overflow_error())?;
-        declarations.push((item, def.clone(), binding, words, from_code(module, def)));
+        declarations.push((
+            item,
+            def.clone(),
+            binding,
+            words,
+            binding::from_code(module, def),
+        ));
     }
     for (item, def, binding, words, failure) in declarations {
         let start = tree.start_wrapper()?;
@@ -196,7 +202,7 @@ fn function(
     };
     let primitive = tree.primitive("native_call", operands, Some(reach))?;
     let real = real_call(tree, (member, contract), primitive, &raw, &views)?;
-    let mapped = result(tree, (words, member, failure), &contract.returns, &raw)?;
+    let mapped = result(tree, (member, failure), &contract.returns, &raw)?;
     let body = match (&words.twin, simulated) {
         (Some(twin), _) => {
             let mut passed = Vec::new();
@@ -216,7 +222,7 @@ fn function(
                 let target = tree.binder(&raw)?;
                 let int = tree.path_type(&["Int"], Vec::new())?;
                 let bound = tree.let_(target, Some(int), simulated);
-                let made = result(tree, (words, member, failure), &contract.returns, &raw)?;
+                let made = result(tree, (member, failure), &contract.returns, &raw)?;
                 tree.block(vec![bound], Some(made))?
             } else {
                 simulated
@@ -379,7 +385,7 @@ impl Call<'_> {
 /// The expression that makes the function's result from `raw`, the C result, where `failure` makes an error.
 fn result(
     tree: &mut Tree<'_, '_, '_, '_>,
-    (words, member, failure): (&Spliced, &ForeignMember, &[String]),
+    (member, failure): (&ForeignMember, &[String]),
     returns: &Returns,
     raw: &str,
 ) -> Result<ExprId, CompilerError> {
@@ -416,8 +422,7 @@ fn result(
             let path = member
                 .return_type
                 .and_then(|ty| inner(tree.module(), ty))
-                .and_then(|ty| type_path(tree.module(), ty))
-                .or_else(|| words.resources.first().map(|name| vec![name.to_string()]));
+                .and_then(|ty| type_path(tree.module(), ty));
             let Some(path) = path else {
                 return Err(tree.meter().stop_error(CompilerError::Invalidated));
             };
@@ -487,23 +492,4 @@ fn inner(module: &Module, ty: TypeId) -> Option<TypeId> {
 fn is_path(module: &Module, ty: TypeId, name: &str) -> bool {
     matches!(&module.ty(ty).kind, TypeRefKind::Path { segments, args }
         if args.is_empty() && segments.last().is_some_and(|last| last.text == name))
-}
-
-/// The path of the `error` enum's `from_code`: local to this module, or behind the module an import of the enum names.
-fn from_code(module: &Module, def: &ForeignDef) -> Vec<String> {
-    let error = def.header("error").unwrap_or_default();
-    let imported = module.items.iter().find_map(|item| match item {
-        Item::Import(import) if import.bound_name().is_some_and(|name| name.text == error) => {
-            import
-                .path
-                .len()
-                .checked_sub(2)
-                .map(|at| import.path[at].text.clone())
-        }
-        _ => None,
-    });
-    match imported {
-        Some(qualifier) => vec![qualifier, "from_code".to_string()],
-        None => vec!["from_code".to_string()],
-    }
 }

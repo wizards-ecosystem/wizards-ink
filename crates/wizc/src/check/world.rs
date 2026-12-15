@@ -1,3 +1,4 @@
+mod bindings;
 mod bootstrap;
 mod builtins;
 mod capabilities;

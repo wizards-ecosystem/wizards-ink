@@ -1508,6 +1508,39 @@ fn every_input_declares_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Signatures);
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
+    let files = standard_files();
+    let sources = super::binding::sources(seeds, cases, mutations);
+    assert!(!sources.is_empty());
+    let mut failures = Vec::new();
+    for (label, source) in &sources {
+        let module = project::analyze_source("main", "main.wzi", source.clone())
+            .expect("stage 0 analyzes the input");
+        let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
+        for stage in [Stage::Signatures, Stage::Bodies] {
+            let expected = stage.stage_0(&modules, "", 0);
+            let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
+            let label = format!("{label}, {}", stage.source_mode());
+            compare_dumps(&label, &expected, actual, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_bindings_declare_and_type_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(&[1, 2], 1, 3);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "every seed, run by the nightly soak"]
+fn every_generated_binding_declares_and_types_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(super::generated::SEEDS, 4, 12);
+}
+
 #[test]
 fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(64, Stage::Bodies);

@@ -645,7 +645,9 @@ fn native_result(
     }
 }
 
-fn from_code(def: Foreign, imports: List<outline.Import>) -> List<String> {
+/// The path the wrappers call to make the `error` enum from a native code: `from_code` of this
+/// module, or behind the module named before the enum in the import that binds it.
+pub fn from_code(def: Foreign, imports: List<outline.Import>) -> List<String> {
     let error = foreign.header_word(def, "error")
     for entry in imports {
         let bound = entry.binding ?? (entry.path.last() ?? continue)

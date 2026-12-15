@@ -1,6 +1,11 @@
 //! Native binding declarations nobody wrote: their clauses in every order, the launch their wrappers derive,
 //! and every one-token mutation of them.
 
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this module uses a different part of it"
+)]
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,8 +22,8 @@ use wizir::span::Span;
 use super::generated::{Choices, Recorded, Replayed, Rng, SEEDS, per_seed};
 use super::shrink;
 
-const SAMPLE_CASES: usize = 2;
-const SAMPLE_MUTATIONS: usize = 12;
+pub(super) const SAMPLE_CASES: usize = 2;
+pub(super) const SAMPLE_MUTATIONS: usize = 12;
 
 const ERROR: &str = "pub enum BindError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> BindError {\n    BindError.Failed(code)\n}\n";
 
@@ -152,9 +157,7 @@ fn generate(rng: &mut impl Choices) -> Generated {
         for clause in shuffled(rng, header) {
             let _ = writeln!(source, "    {clause}");
         }
-        let last = rng.below(3);
-        let mut fallible = false;
-        for function in 0..=last {
+        for function in 0..=rng.below(3) {
             let callable = function == 0;
             let mut floats = 0;
             let mut params = Vec::new();
@@ -185,13 +188,10 @@ fn generate(rng: &mut impl Choices) -> Generated {
             let returns: Vec<&(&str, &str, bool)> = RETURNS
                 .iter()
                 .filter(|(ty, _, plain)| {
-                    (*plain || !callable)
-                        && (!ty.contains("{resource}") || !owned.is_empty())
-                        && (function < last || fallible || ty.contains("BindError"))
+                    (*plain || !callable) && (!ty.contains("{resource}") || !owned.is_empty())
                 })
                 .collect();
             let (ty, word, _) = returns[rng.below(returns.len())];
-            fallible |= ty.contains("BindError");
             let ty = ty.replace("{resource}", owned.first().map_or("", String::as_str));
             let uses = if !callable && rng.below(3) == 0 {
                 " uses io"
@@ -349,43 +349,15 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         return Some(why);
     }
     let original = meaning(source);
-    let lexed = syntax::lex(source, Level::CURRENT).expect("the module lexes");
-    let spans = declarations(source);
-    let tokens: Vec<Span> = lexed
-        .tokens
-        .iter()
-        .map(|token| token.span)
-        .filter(|span| {
-            !source[span.start as usize..span.end as usize]
-                .trim()
-                .is_empty()
-                && spans
-                    .iter()
-                    .any(|within| within.start <= span.start && span.end <= within.end)
-        })
-        .collect();
+    let mutable = Mutable::of(source);
     for _ in 0..mutations {
-        let token = tokens[rng.below(tokens.len())];
-        let (start, end) = (token.start as usize, token.end as usize);
-        let word = VOCABULARY[rng.below(VOCABULARY.len())];
-        let replacement = match rng.below(3) {
-            0 => String::new(),
-            1 => format!("{} {}", &source[start..end], &source[start..end]),
-            _ => word.to_string(),
-        };
-        let mutant = format!("{}{replacement}{}", &source[..start], &source[end..]);
-        let shift = replacement.len() as i64 - (end - start) as i64;
-        let declaration = spans
-            .iter()
-            .find(|span| span.start as usize <= start && end <= span.end as usize)
-            .expect("the token lies in a declaration");
-        let (from, to) = (declaration.start as i64, declaration.end as i64 + shift);
-        let shown = || {
-            format!(
-                "`{}` at {start}..{end} written as {replacement:?}\n--- mutant\n{mutant}",
-                &source[start..end]
-            )
-        };
+        let Mutant {
+            text: mutant,
+            from,
+            to,
+            change,
+        } = mutable.mutant(rng);
+        let shown = || format!("{change}\n--- mutant\n{mutant}");
         let found = match errors(&mutant) {
             Ok(found) => found,
             Err(why) => return Some(format!("{why}: {}", shown())),
@@ -428,6 +400,100 @@ fn violation(generated: &Generated, rng: &mut Rng, mutations: usize) -> Option<S
         }
     }
     None
+}
+
+/// A module's binding declarations and the tokens in them a mutation may replace.
+struct Mutable<'source> {
+    source: &'source str,
+    declarations: Vec<Span>,
+    tokens: Vec<Span>,
+}
+
+/// A one-token mutant, the span its declaration covers in it, and what changed.
+struct Mutant {
+    text: String,
+    from: i64,
+    to: i64,
+    change: String,
+}
+
+impl<'source> Mutable<'source> {
+    fn of(source: &'source str) -> Self {
+        let lexed = syntax::lex(source, Level::CURRENT).expect("the module lexes");
+        let declarations = declarations(source);
+        let tokens = lexed
+            .tokens
+            .iter()
+            .map(|token| token.span)
+            .filter(|span| {
+                !source[span.start as usize..span.end as usize]
+                    .trim()
+                    .is_empty()
+                    && declarations
+                        .iter()
+                        .any(|within| within.start <= span.start && span.end <= within.end)
+            })
+            .collect();
+        Self {
+            source,
+            declarations,
+            tokens,
+        }
+    }
+
+    /// One token deleted, doubled or replaced by a word of the vocabulary.
+    fn mutant(&self, rng: &mut Rng) -> Mutant {
+        let source = self.source;
+        let token = self.tokens[rng.below(self.tokens.len())];
+        let (start, end) = (token.start as usize, token.end as usize);
+        let word = VOCABULARY[rng.below(VOCABULARY.len())];
+        let replacement = match rng.below(3) {
+            0 => String::new(),
+            1 => format!("{} {}", &source[start..end], &source[start..end]),
+            _ => word.to_string(),
+        };
+        let text = format!("{}{replacement}{}", &source[..start], &source[end..]);
+        let shift = replacement.len() as i64 - (end - start) as i64;
+        let declaration = self
+            .declarations
+            .iter()
+            .find(|span| span.start as usize <= start && end <= span.end as usize)
+            .expect("the token lies in a declaration");
+        Mutant {
+            text,
+            from: declaration.start as i64,
+            to: declaration.end as i64 + shift,
+            change: format!(
+                "`{}` at {start}..{end} written as {replacement:?}",
+                &source[start..end]
+            ),
+        }
+    }
+}
+
+/// Each seed's generated modules, then each one's mutants, labeled, for holding two compilers to one answer on them.
+pub(super) fn sources(seeds: &[u64], cases: usize, mutations: usize) -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    for &seed in seeds {
+        let mut rng = Rng(seed ^ 0x4249_4e44);
+        for case in 0..cases {
+            let generated = generate(&mut rng);
+            let mutable = Mutable::of(&generated.source);
+            let mut mutations_rng = Rng(seed ^ case as u64);
+            for at in 0..mutations {
+                let mutant = mutable.mutant(&mut mutations_rng);
+                sources.push((
+                    format!("bindings seed {seed} case {case} mutant {at}"),
+                    mutant.text,
+                ));
+            }
+            sources.push((
+                format!("bindings seed {seed} case {case}"),
+                generated.source,
+            ));
+        }
+    }
+    sources
 }
 
 /// The image of the module verifies, and a launch from it refuses exactly the reached bindings until each is
@@ -498,7 +564,7 @@ fn launch_names_the_reach(generated: &Generated) -> Option<String> {
     None
 }
 
-fn assert_bindings(cases: usize, mutations: usize) {
+pub(super) fn assert_bindings(cases: usize, mutations: usize) {
     let counts = per_seed(SEEDS, |seed| {
         let mut rng = Recorded {
             inner: Rng(seed ^ 0x4249_4e44),
@@ -538,15 +604,4 @@ fn assert_bindings(cases: usize, mutations: usize) {
         "bindings: {} generated modules, {resources} with a resource clause, {reached} reaching a binding, {mutations} mutants each",
         SEEDS.len() * cases
     );
-}
-
-#[test]
-fn generated_bindings_format_check_launch_and_refuse_their_mutants() {
-    assert_bindings(SAMPLE_CASES, SAMPLE_MUTATIONS);
-}
-
-#[test]
-#[ignore = "long binding soak"]
-fn generated_bindings_format_check_launch_and_refuse_their_mutants_in_a_larger_corpus() {
-    assert_bindings(40, 60);
 }

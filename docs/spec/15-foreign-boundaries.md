@@ -74,7 +74,10 @@ is that function's until the next `fn`, so the header's clauses come before the 
 the signature: `status` with `Result<(), E>`, `size-or-error` with `Result<Int, E>` where
 `E` is the header's `error` enum, `handle` with a declared resource, `nullable-handle` with
 that resource as an `Option`, and `value` with a scalar. A resource name is written once per
-binding. `inout` crosses only on `Bytes`, as a writable region.
+binding. `inout` crosses only on `Bytes`, as a writable region. The `error` enum is declared or
+imported by the binding's module, takes no type parameters and has the `from_code` the wrapper
+calls (see **Results**), and a `twin` other than `none` is a module the binding's module imports;
+either word naming anything else is `foreign-clause-name`, whether or not a function uses it yet.
 
 A function parameter is a callback only where the function's `callbacks` clause names it, once
 per function. It crosses as two C arguments, the thunk and then its context, and `via n` is the
@@ -338,7 +341,7 @@ to stderr for each. An acknowledged binding keeps its events and class and is le
 A clause outside its closed vocabulary is a named error. `foreign-vocabulary` names the word
 and the closed set; the others are `foreign-unknown-clause`, `foreign-duplicate-clause`,
 `foreign-missing-clause`, `foreign-clause-shape`, `foreign-symbol`, `foreign-return-mismatch`,
-`component-world-form` and `duplicate-foreign-name`. A shape the call mechanism cannot
+`foreign-clause-name`, `component-world-form` and `duplicate-foreign-name`. A shape the call mechanism cannot
 reach is `error[unsupported-boundary]`, and its message names one closed reason:
 
 | Reason | Meaning |

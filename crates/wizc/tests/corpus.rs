@@ -73,10 +73,15 @@ use wizir::code::Program;
 use wizir::expr::{Align, BinOp, FmtKind};
 use wizir::image;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/binding.rs"]
+mod binding;
 #[path = "corpus/emi.rs"]
 mod emi;
 #[path = "corpus/frontend.rs"]
 mod frontend;
+#[path = "support/generated.rs"]
+mod generated;
 #[path = "corpus/images.rs"]
 mod images;
 #[path = "corpus/mutants.rs"]
@@ -89,6 +94,8 @@ mod rules;
 mod schedules;
 #[path = "corpus/settings.rs"]
 mod settings;
+#[path = "shrink/mod.rs"]
+mod shrink;
 
 use oracle::{
     Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,

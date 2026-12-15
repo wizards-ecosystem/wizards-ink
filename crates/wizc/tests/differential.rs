@@ -185,6 +185,19 @@ fn assert_parties_agree(cases: usize) {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn generated_bindings_format_check_launch_and_refuse_their_mutants() {
+    binding::assert_bindings(binding::SAMPLE_CASES, binding::SAMPLE_MUTATIONS);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "long binding soak"]
+fn generated_bindings_format_check_launch_and_refuse_their_mutants_in_a_larger_corpus() {
+    binding::assert_bindings(40, 60);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party() {
     assert_parties_agree(1);
 }

@@ -70,6 +70,8 @@ pub struct Outline {
     diagnostics: List<Diagnostic>
     /// The items after the written ones, row for row.
     generated: Generated
+    /// The foreign declarations whose contract holds and whose every spliced word reads.
+    wrappable: Set<NodeId>
 }
 
 struct Outliner {
@@ -133,6 +135,7 @@ pub fn outline(s: Syntax, names: world.Names) -> Outline {
         declared: o.declared,
         diagnostics,
         generated: made,
+        wrappable: o.wrappable,
     )
 }
 
