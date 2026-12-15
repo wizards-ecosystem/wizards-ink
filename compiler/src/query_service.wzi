@@ -685,21 +685,21 @@ pub fn change(
             let _ = next.programs.remove(id)
             continue
         }
-        let member = program.by_path.contains_key(path)
-        match program.target {
-            Target.Project(root) => {
-                if !member && !project_input(root, file) {
-                    continue
-                }
-                anchored = true
+        if !entry && !program.by_path.contains_key(path) {
+            let included = match program.target {
+                Target.Project(root) => project_input(root, file)
+                Target.File(anchor) =>
+                    add && query_inputs.supplies_import(program.snapshot, anchor, file)
+                Target.Virtual(_) => false
             }
-            _ => {
-                if !member && !entry {
-                    continue
-                }
-                anchored = anchored || entry
+            if !included {
+                continue
             }
         }
+        if let Target.Project(_) = program.target {
+            anchored = true
+        }
+        anchored = anchored || entry
         affected.push(id)
     }
     if let Some(text) = source {

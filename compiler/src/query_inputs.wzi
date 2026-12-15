@@ -11,6 +11,7 @@ import lower_world.Unlowered
 import manifest
 import names
 import names.NameClass
+import outline.Import
 import program_limits
 import query_accounting
 import query_accounting.Request
@@ -301,6 +302,54 @@ fn relative_buffers(root: String, buffers: Map<String, String>) -> Map<String, S
     overlay
 }
 
+fn sibling_sources(directory: String) -> String? {
+    let (root, name) = tool_paths.split(directory)
+    if name == "tests" { Some(tool_paths.join(root, "src")) } else { None }
+}
+
+fn local_import(item: Import) -> String? {
+    let first = item.path.get(0) ?? return None
+    if first.text == "std" {
+        return None
+    }
+    if item.path.len() == 1
+        || (
+            item.path.len() == 2
+                && names.is_canonical(item.path[1].text, NameClass.UpperCamel)
+        ) {
+        Some(first.text)
+    } else {
+        None
+    }
+}
+
+pub fn supplies_import(snapshot: Snapshot, entry: String, file: String) -> Bool uses env {
+    if tool_paths.virtual(file) {
+        return false
+    }
+    let (parent, name) = tool_paths.split(file)
+    let stem = tool_paths.source_name(name) ?? return false
+    let (directory, _) = tool_paths.split(entry)
+    if !tool_paths.same(parent, directory) {
+        let sibling = sibling_sources(directory) ?? return false
+        if !tool_paths.same(parent, sibling) {
+            return false
+        }
+    }
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        if module.key.package != "" {
+            continue
+        }
+        for item in module.outlined.outline.imports {
+            if local_import(item) == Some(stem) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 fn load_file(
     caps: Caps,
     input: Input,
@@ -332,9 +381,7 @@ fn load_file(
     let level = graph.map(fn(found) { found.package.level })
     let text = try read_source(caps, input, buffers, path, &request)
     var search = [(parent, Some(try directory(caps, input, parent)))]
-    let (_, folder) = tool_paths.split(parent)
-    if folder == "tests" {
-        let sibling = tool_paths.join(root, "src")
+    if let Some(sibling) = sibling_sources(parent) {
         let source = match folder_at(caps, input, sibling) {
             Ok(found) => Some(found)
             Err(fs.Error.NotFound(_)) => None
@@ -355,17 +402,8 @@ fn load_file(
         let module = modules[cursor]
         cursor += 1
         for import_item in module.outlined.outline.imports {
-            let wanted = import_item.path[0].text
-            let local_import =
-                import_item.path.len() == 1
-                    || (
-                        import_item.path.len() == 2
-                            && names.is_canonical(
-                                import_item.path[1].text,
-                                NameClass.UpperCamel,
-                            )
-                    )
-            if !local_import || wanted == "std" || visited.contains(wanted) {
+            let wanted = local_import(import_item) ?? continue
+            if visited.contains(wanted) {
                 continue
             }
             visited.add(wanted)

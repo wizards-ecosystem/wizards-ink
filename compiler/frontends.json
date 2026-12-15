@@ -588,6 +588,10 @@
     {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/importer.wzi"}}, "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}, "position": {"line": 2, "character": 5}}, "id": "after-close", "jsonrpc": "2.0"}},
     {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/imported.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/consumer.wzi", "languageId": "wizzy", "version": 1, "text": "import unsaved\nfn entry() -> Int { unsaved.answer() }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/loose/unsaved.wzi", "languageId": "wizzy", "version": 1, "text": "pub fn answer() -> Int { 42 }\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/unsaved.wzi"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": {"textDocument": {"uri": "{uri}/loose/consumer.wzi"}}, "jsonrpc": "2.0"}},
     {"send": {"method": "shutdown", "id": 4, "jsonrpc": "2.0"}},
     {"send": {"method": "exit", "jsonrpc": "2.0"}}
   ]

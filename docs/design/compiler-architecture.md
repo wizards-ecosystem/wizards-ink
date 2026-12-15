@@ -1736,6 +1736,9 @@ the file, then the newest program that covers it. An authority transition requir
 a single program. The service publishes the file index with the programs and buffers.
 Only the program's own snapshot supplies module positions. Opening a project retires
 the loose entries it covers. Closing a document preserves programs that import it.
+When an unsaved file supplies a missing local import, the editor reloads the
+entries that looked for it. Closing that tab restores the saved source or the
+missing import diagnostic.
 
 When the editor replaces one source in a [snapshot](../../compiler/src/query_inputs.wzi),
 it keeps the other modules' syntax. An identical replacement also keeps the edited
