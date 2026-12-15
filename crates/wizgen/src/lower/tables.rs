@@ -1,6 +1,6 @@
 use super::body::Emit;
 use super::places::{Location, Target};
-use cranelift::codegen::ir::MemFlagsData;
+use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::{
@@ -42,17 +42,23 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     fn probe(
         &mut self,
+        target: Option<Target>,
         store: Value,
         key: Reg,
         mode: Probe,
-        pending: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, Value), String> {
+        let slot =
+            self.b
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        let cell = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.b.ins().store(MemFlagsData::trusted(), store, cell, 0);
         let address = self.borrowed(key)?;
+        let pending = mode == Probe::Literal;
         let mode = self.b.ins().iconst(types::I32, mode as i64);
         let site = self.site();
         let call = self.b.ins().call(
             self.runtime.store_probe,
-            &[self.ctx, store, address, mode, site],
+            &[self.ctx, cell, address, mode, site],
         );
         let index = self.b.inst_results(call)[0];
         let failed = self.b.ins().icmp_imm_s(IntCC::Equal, index, FAILED);
@@ -68,7 +74,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         } else {
             self.failed_if(failed);
         }
-        Ok(index)
+        let store = self
+            .b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), cell, 0);
+        if let Some(target) = target {
+            self.store_target(target, &[store])?;
+        }
+        Ok((store, index))
     }
 
     fn store_row(&mut self, store: Value, index: Value) -> Value {
@@ -112,16 +125,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         insert: bool,
         selected: Option<Place>,
     ) -> Result<Target, String> {
-        let store = if exclusive {
-            self.unique_store(target, insert)?
-        } else {
-            self.load_target(target)?[0]
-        };
-        let index = self.probe(
-            store,
+        let initial = self.load_target(target)?[0];
+        let (store, index) = self.probe(
+            exclusive.then_some(target),
+            initial,
             key,
-            if insert { Probe::Put } else { Probe::Require },
-            false,
+            if exclusive {
+                if insert { Probe::Put } else { Probe::Mutate }
+            } else {
+                Probe::Require
+            },
         )?;
         let row = self.store_row(store, index);
         if let Some(place) = selected {
@@ -145,7 +158,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         for i in 0..pairs {
             let key = start + 2 * i;
             let value = key + 1;
-            let index = self.probe(store, key, Probe::Put, true)?;
+            let (_, index) = self.probe(None, store, key, Probe::Literal)?;
             let row = self.store_row(store, index);
             self.install_key(layout, row, key)?;
             self.release(key);
@@ -208,15 +221,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         key: Reg,
         remove: bool,
     ) -> Result<(), String> {
-        let store = self.load_target(target)?[0];
-        let index = self.probe(store, key, Probe::Read, false)?;
+        let initial = self.load_target(target)?[0];
+        let (store, index) = self.probe(
+            remove.then_some(target),
+            initial,
+            key,
+            if remove { Probe::Remove } else { Probe::Read },
+        )?;
         let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, index, MISSING);
         self.option_if(dst, present, |emit, option| {
-            let store = if remove {
-                emit.unique_store(target, false)?
-            } else {
-                store
-            };
             let row = emit.store_row(store, index);
             let value = emit.row_slot(target.layout, row, 1)?;
             let values = emit.load_target(value)?;
@@ -390,7 +403,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             B::MapContainsKey | B::SetContains => {
                 let store = self.single(start)?;
-                let index = self.probe(store, start + 1, Probe::Read, false)?;
+                let (_, index) = self.probe(None, store, start + 1, Probe::Read)?;
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, index, MISSING);
                 self.write(dst, &[present])
             }
@@ -411,12 +424,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return self.map_lookup(dst, target, key, true);
         }
         let adding = kind == B::SetAdd;
-        let store = self.unique_store(target, adding)?;
-        let index = self.probe(
+        let store = self.load_target(target)?[0];
+        let (store, index) = self.probe(
+            Some(target),
             store,
             key,
-            if adding { Probe::Add } else { Probe::Read },
-            false,
+            if adding { Probe::Add } else { Probe::Remove },
         )?;
         let changed = self.b.ins().icmp_imm_s(IntCC::NotEqual, index, MISSING);
         let update = self.b.create_block();

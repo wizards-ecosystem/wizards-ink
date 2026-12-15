@@ -183,52 +183,72 @@ pub unsafe extern "C" fn wizzy_store_reserve(
 pub enum Probe {
     Read,
     Require,
+    Mutate,
     Put,
     Add,
+    Remove,
+    Literal,
 }
 
 pub const MISSING: i64 = -1;
 pub const FAILED: i64 = -2;
 
 /// # Safety
-/// The key has the store's key representation. Put and Add require a unique store
-/// with space for one more entry. The caller initializes any new row immediately.
+/// The key matches the store's key representation. Mutation requires one owned
+/// count. Literal insertion requires a unique store with capacity for all pairs.
+/// The caller initializes a new row immediately.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_store_probe(
     context: *mut Context,
-    store: *mut Store,
+    store: *mut *mut Store,
     key: *const u8,
     mode: Probe,
     site: SiteId,
 ) -> i64 {
-    // SAFETY: Reads and comparisons finish before any change to the index.
+    // SAFETY: Inspection ends before separation or growth can borrow the active task.
     unsafe {
-        let result = inspect(context, Some(site), |layouts| {
-            let layout = (*store).header.layout;
+        let original = *store;
+        let found = inspect(context, Some(site), |layouts| {
+            let layout = (*original).header.layout;
             let repr = layouts.slots(layout, 0)[0].repr;
             let hash = super::hash::hash(layouts, repr, key)?;
-            if let Some(index) = table::lookup(layouts, store, key, hash)? {
-                return Ok(if mode == Probe::Add {
-                    MISSING
-                } else {
-                    index as i64
-                });
-            }
-            if matches!(mode, Probe::Put | Probe::Add) {
-                let (_, stride, _) = layouts.payload(layout, 0);
-                let index = table::append(store, hash);
-                entry(store, stride, index)
-                    .cast_mut()
-                    .write_bytes(0, stride);
-                return Ok(index as i64);
-            }
-            Ok(MISSING)
+            Ok((hash, table::lookup(layouts, original, key, hash)?))
         });
-        if result == Some(MISSING) && mode == Probe::Require {
-            super::start::panic_at(context, site, "no value for this key".to_owned());
+        let Some((hash, found)) = found else {
             return FAILED;
+        };
+        match (mode, found) {
+            (Probe::Read | Probe::Require | Probe::Literal, Some(index)) => return index as i64,
+            (Probe::Read | Probe::Remove, None) | (Probe::Add, Some(_)) => return MISSING,
+            (Probe::Require | Probe::Mutate, None) => {
+                super::start::panic_at(context, site, "no value for this key".to_owned());
+                return FAILED;
+            }
+            (Probe::Mutate | Probe::Put | Probe::Remove, Some(_))
+            | (Probe::Put | Probe::Add | Probe::Literal, None) => {}
         }
-        result.unwrap_or(FAILED)
+        if mode != Probe::Literal {
+            let next = if found.is_some() {
+                super::start::wizzy_separate(context, original.cast()).cast()
+            } else {
+                wizzy_store_reserve(context, original)
+            };
+            if next.is_null() {
+                super::start::wizzy_trace(context, site);
+                return FAILED;
+            }
+            *store = next;
+        }
+        if let Some(index) = found {
+            return index as i64;
+        }
+        let current = *store;
+        let (_, stride) = dimensions(context, (*current).header.layout);
+        let index = table::append(current, hash);
+        entry(current, stride, index)
+            .cast_mut()
+            .write_bytes(0, stride);
+        index as i64
     }
 }
 
