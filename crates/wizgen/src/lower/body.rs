@@ -247,6 +247,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Op::IterLen(dst, source) => self.iter_len(dst, source),
             Op::IterElem(dst, source, index) => self.iter_elem(dst, source, index),
             Op::Some(dst, source) => self.some(dst, source),
+            Op::VariantRef(dst, id, tag)
+                if self.compiler.program.enum_variant_arity(id, tag) == Some(0) =>
+            {
+                self.construct(dst, tag, 0, 0, Mode::Move)
+            }
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::Release(reg) => {
                 self.release(reg);

@@ -5,7 +5,6 @@ use wizexec::compiled::abi;
 use wizir::code::{BodyId, Mode, ParamMode, Reg, Shape, Type};
 
 use super::body::Emit;
-use super::places::Location;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
@@ -99,22 +98,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     if copy {
                         self.retain(values[0]);
                     } else {
-                        match target.location {
-                            Location::Register(reg) => {
-                                self.take(reg);
-                            }
-                            Location::Memory(address) => {
-                                let empty = self.b.ins().iconst(types::I64, 0);
-                                self.b
-                                    .ins()
-                                    .store(MemFlagsData::trusted(), empty, address, 0);
-                            }
-                            Location::Window(_) => {
-                                return Err(
-                                    "native slice replacement needs a backing sequence".to_owned()
-                                );
-                            }
-                        }
+                        self.move_out(target, values[0]);
                     }
                 }
                 args.extend(values);

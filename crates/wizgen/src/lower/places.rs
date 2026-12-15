@@ -165,6 +165,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
     }
 
+    pub(super) fn move_out(&mut self, target: Target, owner: Value) {
+        match target.location {
+            Location::Register(reg) => {
+                self.take(reg);
+            }
+            Location::Memory(address) => {
+                let empty = self.b.ins().iconst(types::I64, 0);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), empty, address, 0);
+            }
+            Location::Window(_) => self.retain(owner),
+        }
+    }
+
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let reg = local(operand.place.root)?;
         let result = self.result_layout()?;
@@ -174,18 +189,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let target = self.project(operand.place, moving)?;
         let values = self.load_target(target)?;
         if moving {
-            match target.location {
-                Location::Register(reg) => {
-                    self.take(reg);
-                }
-                Location::Memory(address) => {
-                    let empty = self.b.ins().iconst(types::I64, 0);
-                    self.b
-                        .ins()
-                        .store(MemFlagsData::trusted(), empty, address, 0);
-                }
-                Location::Window(_) => self.retain(values[0]),
-            }
+            self.move_out(target, values[0]);
         } else if counted && operand.mode != Mode::Borrow {
             self.retain(values[0]);
         }
