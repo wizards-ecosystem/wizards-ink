@@ -1,0 +1,90 @@
+import std.io
+import memory_layout
+import memory_output
+import memory_report.Function
+import memory_scan
+import query_inputs
+import query_inputs.Snapshot
+import tool_args
+import tool_cli
+import tool_locations.Location
+import tool_program
+import wirm
+import wirm.Definition
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let machine = parsed.flags.contains("--json")
+    let source = tool_program.open(
+        caps,
+        named,
+        parsed.positionals.get(0),
+        parsed.flags.contains("--offline"),
+        machine,
+    )
+    let program = match tool_program.lower(caps, source, true) {
+        Ok(program) => program
+        Err(why) => {
+            tool_cli.fail(machine, "execution-preparation", why)
+            exit(1)
+        }
+    }
+    let functions = reported(source.checked, program)
+    var declarations = memory_layout.declarations(source.checked)
+    declarations.sort_by_key(fn(item) { (item.at.source.name, item.at.start) })
+    io.write(memory_output.show(functions, declarations, machine))
+    io.flush()
+}
+
+fn reported(snapshot: Snapshot, program: wirm.Program) -> List<Function> {
+    let found = snapshot.analysis.program.world
+    let builtins = memory_scan.builtins(found, program)
+    let elements = (0..snapshot.count).map(
+        fn(index) { memory_layout.elements(snapshot, index) },
+    )
+    var functions = List<Function>()
+    for index in 0..program.bodies.len() {
+        let body = program.bodies[index]
+        let module = body.module - found.hosts
+        if module < 0 || module >= snapshot.count || found.modules[body.module].standard {
+            continue
+        }
+        let name = match program.requests[index].definition {
+            FunctionDef(id) if !query_inputs.program_function(snapshot, id) => continue
+            TestDef(_) => "test \"{body.name}\""
+            _ => body.name
+        }
+        let decisions = memory_scan.decisions(
+            snapshot,
+            program,
+            builtins,
+            index,
+            elements[module],
+        )
+        if decisions.len() > 0 {
+            let at = Location(
+                source: snapshot.units[module],
+                start: body.span.start,
+                end: body.span.end,
+            )
+            functions.push(Function(name, at, decisions))
+        }
+    }
+    functions.sort_by_key(fn(item) { (item.at.source.name, item.at.start) })
+    functions
+}
+
+let accepted =
+    tool_args.Spec(
+        command: "explain-memory",
+        help: "Show what the memory engine decided: what is moved rather than copied\n\nUsage: wzi explain-memory [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json     Emit the decisions as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+        brief: None,
+        flags: ["--json", "--offline"],
+        options: [],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [FILE]",
+        conflicts: [],
+    )

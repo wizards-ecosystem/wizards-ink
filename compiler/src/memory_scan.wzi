@@ -19,9 +19,27 @@ import wirm.Root
 import wirm.Span
 import world
 
+pub fn builtins(found: world.World, program: Program) -> List<world.Builtin> {
+    var used = Map<String, world.Builtin>()
+    for builtin in found.builtins {
+        if program.builtins.index.contains_key(builtin.identity) {
+            used[builtin.identity] = builtin
+        }
+    }
+    program
+        .builtins
+        .items
+        .map(
+            fn(identity) {
+                used[identity] ?? panic("missing builtin signature `{identity}`")
+            },
+        )
+}
+
 pub fn decisions(
     snapshot: query_inputs.Snapshot,
     program: Program,
+    builtins: List<world.Builtin>,
     index: Int,
     elements: Map<(Int, Int), memory_report.Element>,
 ) -> List<Decision> {
@@ -31,7 +49,7 @@ pub fn decisions(
     var found = List<Decision>()
     for pc in 0..body.ops.len() {
         let span = Span(start: body.span_starts[pc], end: body.span_ends[pc])
-        if let Some(layout) = built_layout(snapshot, program, body, pc, span, elements) {
+        if let Some(layout) = built_layout(builtins, body, pc, span, elements) {
             found.push(decision(program, source, Action.Built(layout), 0, span))
             continue
         }
@@ -40,34 +58,26 @@ pub fn decisions(
             "Call" => {
                 let callee = wirm.callee_at(body.words, at(body, pc, "callee"))
                 if let Callee.ToBuiltin(id) = callee {
-                    if let Some(builtin) = builtin(snapshot, program, id) {
-                        if builtin.operation == world.CheckedOperation.ChannelSend {
-                            let reg = body.words[at(body, pc, "start")] + 1
-                            if let Some((seat, mode)) = seat(body, pc, reg) {
-                                let crossing = crossing(
-                                    wirm.class_of(body.classes[seat]),
-                                    mode,
-                                )
-                                let site = Span(
-                                    start: body.span_starts[seat],
-                                    end: body.span_ends[seat],
-                                )
-                                found.push(
-                                    decision(
-                                        program,
-                                        source,
-                                        Action.Sent(crossing),
-                                        0,
-                                        site,
-                                    ),
-                                )
-                            }
-                            continue
-                        }
+                    if builtins[id.index].operation
+                        == world.CheckedOperation.ChannelSend {
+                        let reg = body.words[at(body, pc, "start")] + 1
+                        let (seat, mode) = seat(body, pc, reg) ?? continue
+                        let crossing = crossing(wirm.class_of(body.classes[seat]), mode)
+                        let site = Span(
+                            start: body.span_starts[seat],
+                            end: body.span_ends[seat],
+                        )
+                        found.push(
+                            decision(program, source, Action.Sent(crossing), 0, site),
+                        )
+                        continue
                     }
                 }
                 let writebacks = body.words[at(body, pc, "writebacks")]
-                let called = callee_name(snapshot, program, callee)
+                if writebacks == 0 {
+                    continue
+                }
+                let called = callee_name(snapshot, program, builtins, callee)
                 for writeback in program.writebacks.items[writebacks] {
                     let action = match writeback.source.mode {
                         Mode.Copied => Action.Shared(called)
@@ -148,8 +158,7 @@ pub fn decisions(
 }
 
 fn built_layout(
-    snapshot: query_inputs.Snapshot,
-    program: Program,
+    builtins: List<world.Builtin>,
     body: Body,
     pc: Int,
     span: Span,
@@ -163,11 +172,11 @@ fn built_layout(
             match callee {
                 Callee.ToStruct(_) | Callee.ToVariant(_, _) if writebacks == 0 =>
                     Some(memory_report.aggregate(count))
-                Callee.ToBuiltin(id) if is_list_new(
-                    snapshot,
-                    program,
-                    id,
-                ) => match elements[(span.start, span.end)] {
+                Callee.ToBuiltin(id) if builtins[id.index].operation
+                    == world.CheckedOperation.ListNew => match elements[(
+                    span.start,
+                    span.end,
+                )] {
                     Some(element) => memory_report.list_layout(element, 0)
                     None => None
                 }
@@ -188,36 +197,10 @@ fn built_layout(
     }
 }
 
-fn builtin(
-    snapshot: query_inputs.Snapshot,
-    program: Program,
-    id: wirm.BuiltinId,
-) -> world.Builtin? {
-    let identity = program.builtins.items[id.index]
-    snapshot
-        .analysis
-        .program
-        .world
-        .builtins
-        .filter(fn(known) { known.identity == identity })
-        .get(0)
-}
-
-fn is_list_new(
-    snapshot: query_inputs.Snapshot,
-    program: Program,
-    id: wirm.BuiltinId,
-) -> Bool {
-    let found = snapshot.analysis.program.world
-    match builtin(snapshot, program, id) {
-        Some(known) => known.name == "List" && known.module == found.prelude
-        None => false
-    }
-}
-
 fn callee_name(
     snapshot: query_inputs.Snapshot,
     program: Program,
+    builtins: List<world.Builtin>,
     callee: Callee,
 ) -> String? {
     match callee {
@@ -226,8 +209,7 @@ fn callee_name(
             let function = program.dictionary_calls.items[id.index].function
             function_name(snapshot, program, function)
         }
-        Callee.ToBuiltin(id) =>
-            builtin(snapshot, program, id).map(fn(known) { known.name })
+        Callee.ToBuiltin(id) => Some(builtins[id.index].name)
         _ => None
     }
 }

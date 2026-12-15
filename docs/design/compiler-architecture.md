@@ -1329,9 +1329,15 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
-The staged `bin/wzi` is still stage 0. To run a Wizzy-built frontend against
-that tree, pass its root with `--toolchain`. For example, from the repository
-root, with B and its toolchain in the current directory,
+Staging defaults to stage 0 for bootstrap and comparison runs. To stage the
+Wizzy frontend, run `python3 scripts/toolchain.py toolchain --frontend wizzy`.
+The seed builds A from the compiler sources. A builds B from the same sources
+through the ordinary offline build command. Both the seed and B must accept
+the staged standard library before the tree is published with B as `bin/wzi`.
+The separate bootstrap run compares B and C and retains the evidence.
+
+To run an uninstalled frontend against a staged tree, pass its root with
+`--toolchain`. From the repository root with B and the tree in the current directory,
 
 ```sh
 ./B --toolchain toolchain run examples/v0.1/tests.wzi --allow io
@@ -1365,12 +1371,23 @@ the whole file before decoding either part. Only the audit report uses
 the source manifest. Grants and loading decisions come from the verified
 program and the launch arguments.
 
-`check`, `run`, `test` and `build` share package preparation. Unless
+An explicit source file keeps its own entry even when it imports a module
+called `main`. A project selects its `main` module or the first module in
+source order. The frontend passes the directory it opened to the host so
+the same project supplies the sources, lock and audit acknowledgments.
+
+`explain-memory` reads layout, ownership and writeback decisions from the
+lowered program before encoding it. Source spans connect those decisions to
+the checked declarations and expressions. Human and JSON output use one report.
+
+`check`, `fix`, `explain-memory`, `run`, `test` and `build` share package preparation. Unless
 `--offline` is set, the frontend reads the named registries to check the
 pinned versions and fetch missing artifacts. The loader verifies cached
 files against the lock in either mode. `add` and `update` select the
 greatest required minimum for each package identity, assess the new lock
 against policy and commit the changed manifest and lock together.
+The Wizzy frontend supports `audit` and `audit --acknowledge`. It refuses
+`audit --trust` until it can run and verify build steps.
 
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
@@ -1391,7 +1408,10 @@ exclusively. Only file paths and public identifiers cross the command
 boundary for signing keys.
 
 Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
-for source edits and skill installation.
+for source edits and skill installation. `fix` checks the candidate workspace
+before committing edits and module renames. `merge` combines changes to
+`uses` clauses only when the resulting declarations parse and preserve the
+public contract. Other changes go through a three-way text merge.
 It holds file identities across publication, checks the original contents and
 keeps backups until the batch succeeds. During rollback it preserves a concurrent
 editor's replacement and reports any files it could not safely restore.

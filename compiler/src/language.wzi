@@ -495,6 +495,7 @@ fn function(
         "cap revocable" => world.CheckedOperation.MakesRevocable
         "chan-send" => world.CheckedOperation.ChannelSend
         "str-byte-count" => world.CheckedOperation.StringByteCount
+        "list-new" => world.CheckedOperation.ListNew
         "map-new" => world.CheckedOperation.MapNew
         "set-new" => world.CheckedOperation.SetNew
         _ => world.CheckedOperation.Ordinary

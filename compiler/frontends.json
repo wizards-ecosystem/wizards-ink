@@ -1,5 +1,10 @@
 [
 {
+  "name": "memory decisions match emitted list and aggregate layouts",
+  "args": ["explain-memory", "{dir}/sample.wzi", "--json"],
+  "files": {"sample.wzi": "struct Point { x: Int }\n\nfn main() {\n    var xs = [1, 2]\n    xs.push(3)\n    assert Point(x: xs[2]).x == 3\n}\n"}
+},
+{
   "name": "fix rewrites the missing effect in the original file",
   "args": ["fix", "{dir}/main.wzi", "--json"],
   "files": {"main.wzi": "fn main() { print(\"hello\") }\n"},
