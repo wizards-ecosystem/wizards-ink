@@ -1239,6 +1239,7 @@ impl RuntimeDriver for SimulationDriver {
     fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
         self.admission_refused = self.profile != profile;
         if self.profile == profile {
+            self.begin_simulation();
             return Ok(());
         }
         let configured = self.profile.max_call_depth();
