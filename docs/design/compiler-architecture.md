@@ -1383,13 +1383,14 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ```
 
 To rehearse a language transition on a disposable compiler copy, build stage 0
-with `rehearsal-level`. Review each use of `byte_count()` at the original level
-and supply the resolutions as a Git patch with paths relative to `compiler/`.
+with `rehearsal-level`. The [reviewed resolutions](../../scripts/byte-count.patch)
+keep byte offsets and wire lengths in UTF-8 bytes. When a call changes, review
+the unit it needs and update the patch with paths relative to `compiler/`.
 
 ```sh
 cargo build --release --locked -p wzi --bin wzi --features rehearsal-level
 python3 scripts/rehearse_migration.py --wzi target/release/wzi \
-    --resolutions ../resolutions.diff --out ../migration
+    --resolutions scripts/byte-count.patch --out ../migration
 ```
 
 To run the same transition with the compiler written in Wizzy, stage a
@@ -1398,7 +1399,7 @@ disposable installation and pass its executable and a fresh output directory.
 ```sh
 python3 scripts/toolchain.py ../rehearsal --frontend wizzy --rehearsal-level
 python3 scripts/rehearse_migration.py --wzi ../rehearsal/bin/wzi \
-    --resolutions ../resolutions.diff --out ../migration-wizzy
+    --resolutions scripts/byte-count.patch --out ../migration-wizzy
 ```
 
 The [rehearsal](../../scripts/rehearse_migration.py) verifies that refusal
