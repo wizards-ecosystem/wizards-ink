@@ -45,8 +45,8 @@ its optional `serde` feature. The VM, its coverage collector and the fault matri
 are `crates/wizvm`, which depends on `wizir`, `wizexec` and, off `wasm32`, the component runtime
 `crates/wizcomp` (`wizir`, `wizexec`, wasmtime); a decoded image runs on it with no compiler linked. The
 Cranelift lowering is `crates/wizgen`, which depends on `wizir`, `wizexec` and Cranelift; the compiled
-program it returns owns its code. The start of every executable is `crates/wizbin`, on `wizir` and
-`wizexec` alone. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
+program it returns owns its code. A native executable starts in `crates/wizbin`, which depends on
+`wizexec`. Programs with component declarations add `crates/wizbin-component` and `wizcomp`. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
 launch authorization, and the checked entry points over `wizvm::Vm::start`.
 `scripts/os_handoff_gate.py` holds each crate to its dependency budget. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
@@ -141,65 +141,41 @@ The levels keep semantic information until the tools that need it have read it, 
 of MLIR's multi-level design: diagnostics, `wzi effects`, `wzi capabilities` and the query
 service read WIR-H, and `wzi explain-memory` reads the compiled WIR-M code.
 
-Two engines have separate jobs ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). The bytecode VM runs `wzi run`, `wzi test` and the
-REPL. Native code is ahead of time: `wzi build` writes a standalone executable through the
-Cranelift lowering, [G-109](../../ROADMAP.md#v04-self-hosting-m4), and refuses a program with
-an instruction the lowering does not compile yet; `wzi build --emit image` writes the
-[portable image](portable-bytecode.md). `wzi build --emit wasm` compiles that
-scalar subset to a core module. The native design is decided in
-[ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md): the
-frontend monomorphizes the program, Cranelift lowers the mono image into an object linked
-against a runtime archive with no checker in its dependencies, and the executable
-embeds the verified image as metadata. The build derives the launch from that image
+The bytecode VM runs `wzi run`, `wzi test` and the REPL
+([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)).
+`wzi build` writes a native executable. Use `wzi build --emit image` to write the
+[portable image](portable-bytecode.md) or `wzi build --emit wasm` to compile
+that scalar subset to a core module.
+
+#### From a verified program to an executable
+
+The frontend monomorphizes the program. `wizgen::object(program, record, target)`
+checks the verifier's input budget, verifies the program and checks its launch
+against the reachable declarations
 ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
-An instruction without a lowering stops the build.
-`wizgen::load(program, launch)` places the same lowering in Cranelift's JIT and runs it in
-process on the executable's own runtime, for tests and for the benchmark and allocation
-runners; there is no second lowering. The tree walker interprets the typed AST as a
-test-only reference, in-process, until the independent Core references cover what it
-checks. LLVM is outside the plan.
+Starting at `main`, the lowering follows the calls and constants the code
+references, closure bodies, callbacks and resource closers. An unsupported
+operation stops the build. A failed build cannot defer an instruction to a VM.
 
-`wizgen::object(program, launch, target)` takes a verified mono program, its
-launch record and the target. It serializes the record against the image it embeds. It produces the same relocatable object for the same inputs at ADR-0230's
-CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
-Object emission compiles every body, entered at its first instruction, and refuses the program, naming each body and instruction class, when any
-instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision, channel
-operations hand scheduling requests to `wizexec`. A channel constructor passed as a function
-value uses the same request as a direct call. Timer, socket connect and listener setup calls
-park until the driver reports completion or cancellation abandons the wait. The VM and
-executable use the same task slots, ready queue, scope results and channel transitions. Bodies are
-local symbols (`wizzy_body_N`, `wizzy_direct_N`).
-They call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
-the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
-call, `return wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch);` (C ABI,
-`int` result), into the runtime archive; the archive defines no `main` and names none of the data
-symbols, so its crate also links into test binaries. The data symbols are global and read-only,
-8-aligned, with lengths and counts `u64` little-endian, for 64-bit targets only:
+Cranelift emits a relocatable object at the target's CPU baseline
+([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)).
+The object defines C `main` and the compiled bodies. It links against
+`libwizbin.a` or the component archive. Linux uses static linking.
+The process entry receives the arguments and four pointers into the object.
 
-- `wizzy_entries`: the body count `N`; `N` pointer words, body `i`'s resumable entry (the `NativeFn`
-  ABI) or zero for a body without native code; the length of the facts and the facts, which
-  `wizexec::native::facts::decode` reads into the `CompiledParts` that `CompiledProgram::new` takes
-  with those entries.
-- `wizzy_image`: the length, then the program's WIR-M image as `wizir::image::encode` writes it.
-- `wizzy_launch`: the length and the canonical launch record.
+| Symbol | What the runtime reads |
+| --- | --- |
+| `wizzy_layouts` | Sizes, counted fields, variant payloads, slot types, resource closers and callback adapters |
+| `wizzy_names` | Shared UTF-8 text for the descriptors and diagnostics |
+| `wizzy_sites` | Source location, function name and declaration for each compiled instruction |
+| `wizzy_launch` | Entry address, largest frame bound, constant and site counts, and the launch record |
 
-A program with no component declarations links `crates/wizbin`, a static library over
-`wizir` and `wizexec` alone.
-`wizbin_main` verifies the embedded image, reads the launch and execution profile
-from `wizzy_launch` and enters the compiled `main` through the call trampoline.
-The in-process runner uses the same machine. Its implementation of
-`wizexec::native::NativeHost` supplies builtins, program data, interned string
-literals and the task's call depth. If a helper raises a trap, the runtime
-rebuilds the stack from native frames.
-
-Calls that need tagged values use the trampoline's register windows, including calls to
-compiled bodies that have no direct machine entry. A return names the exact result register,
-so the caller receives its owner or borrow before the callee's remaining owners are released.
-The same register carries a standalone entry's `Result` to the executable runtime.
-Packed integer maps keep the same heap node across a host builtin call.
-A write separates shared storage under the same copy-on-write rule as other maps.
-The next native design, [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md),
-requires typed machine layouts and an executable that starts without decoding an image.
+The entry checks the launch record and prepares the selected host services before
+entering compiled code. The executable carries no WIR-M instruction stream.
+`wizgen::load(program, record)` uses the same lowering and runtime in process.
+It keeps the program for structured source diagnostics. The benchmark and
+comparison drivers can run the code repeatedly, each time with fresh task,
+allocation, constant and host state.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines
@@ -247,40 +223,30 @@ Two language rules remove common sources of backend disagreement, both `specifie
 [spec/03](../spec/03-types.md): Map iteration is insertion-ordered, and every backend traps
 before Float arithmetic can produce a non-finite value.
 
-G-027's shared admission owner tracks semantic call permits independently of diagnostic
-traces and register frames. The native lowering keeps one heap-continuation driver, the
-call trampoline: a call request names a
-target, argument owner, source site and caller continuation; admission precedes body
-execution and return resumes that continuation. A call between compiled bodies runs
-directly when it can. Each direct body also has a direct entry that takes its arguments and
-returns its result in machine registers, and a call site whose remaining allowance admits
-the call, whose fuel outlasts the call's entry charge, and whose destination owns nothing
-calls that entry with its admission counted inline. The producer never lets machine guest
-calls grow the host stack without bound or past the thread's own stack. Each entry into
-compiled code sets a stack floor at the higher of 256 KiB below the entry and the thread's
-lowest address, as the platform reports it, plus a reserve: 32 KiB for the guard, a stated
-64 KiB for the runtime helpers a direct frame calls, and the largest direct-entry frame the
-compiler emitted. A call site whose stack pointer has reached the floor takes the
-trampoline, which returns to the entry's caller before it enters the callee. A body whose
-direct frame exceeds 64 KiB is never direct, and a thread without room for the reserve,
-whose bounds the platform does not report, or whose stack pointer lies outside them, as on a
-fiber, makes no direct call. So one entry's machine
-calls use at most the budget, plus one direct frame, plus the deepest helper that frame
-calls, and never come nearer the thread's low bound than the guard; Cranelift probes every
-frame larger than a guard page. Any other call, and any call deeper than the 256 register
-windows one entry has, also goes to the trampoline. When a directly called
-body leaves compiled code, to yield, trap, request a call, or hand an
-instruction that needs the state's own register window to its resumable entry, each caller
-on the way out copies its register window into the state as a trampoline frame and the
-trampoline gives every such frame the permit its inline admission counted, so the
-continuation resumes exactly where it stopped, with the same permits. Unsupported semantic
-operations remain explicit refusals at build. The stack floor and the window count are representation guards, never the
-declared limit
-([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
-continuation controls, independent transition reference and portable countdown retain
-separate evidence scopes in the runtime record; the direct path's controls are
-`implemented` ([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)).
-Larger host stacks or silently routing every call through VM do not implement this contract.
+#### Calls, ownership and suspension in native code
+
+Each body has a machine signature
+([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md)).
+A call passes the task context, a borrowed environment for a closure, and the
+arguments. It returns a status, the result and each updated `inout` argument
+in parameter order. On failure only the status is defined. The caller enters
+the cleanup plan for that site and records its frame as the failure propagates.
+
+A task runs on a reserved stack. Its size includes the declared call depth
+times the largest compiled frame, a frame for a refused call, and runtime
+headroom. Guest calls consume the declared permits of
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md).
+Cranelift probes frames larger than a guard page. The runtime also checks the
+physical stack floor when it enters cleanup or walks nested values.
+
+A wait switches to the scheduler with the suspended frame intact. The ready
+queue selects the next task. A host completion returns to the waiting frame,
+and cancellation can abandon an outstanding operation. Cleanup shields the
+task while a closer runs. When no task can progress, an unwinding scope
+owner can retire delivered results and clean its older owners. That cleanup
+may unblock a child. Only when the root has no more work can the runtime
+release still-blocked stacks without entering further guest closers
+([R-DEADLOCK](../formal/core.md)).
 
 Backend specifics decided by the research pass ([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)):
 
@@ -293,62 +259,34 @@ NaN-boxing, which serve dynamic languages. Dispatch is a structured loop over a 
 tail-call dispatch behind the same handler interface waits for Rust's `become` to
 stabilize. VM generics execute **type-erased**, and a call through an interface bound goes
 through a dictionary ([ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)).
-Monomorphization happens in the frontend for ahead-of-time output only, and is not built; a
-polymorphically recursive function keeps one erased instance with dictionaries
+The frontend monomorphizes for ahead-of-time output. A polymorphically recursive
+function keeps one erased instance with dictionaries
 ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)).
 
-**Green tasks are plain data.** Guest frames live on heap-allocated VM stacks, and a
+**VM tasks are plain data.** Guest frames live on heap-allocated VM stacks, and a
 context switch is three vector swaps (frames, registers, value stack) back into the
 scheduler loop, with no assembly. Every blocking instruction is written to be
 **restartable**: parking rewinds the program counter by one, so a wake-up needs no resume
-point and a spurious one costs nothing. There is no host-stack edge left: the higher-order
-library functions are Wizzy source in the prelude, so nothing calls back from Rust into a
-guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and
-none exists. Scheduler slots are **recycled**: a `Task<T>` handle owns the answer, so a
+point and a spurious one costs nothing. Scheduler slots are **recycled**: a `Task<T>` handle owns the answer, so a
 retiring task's slot goes back on a free list, and slot storage follows peak live tasks
 rather than total spawns. Channels are reference-counted like any other value.
 
-**Cranelift's division of labor.** It contributes register allocation and local
-optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
-inference, drop specialization, and drop-guided reuse, happens in **WIR-M before
-lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
-across backends.
+**Native values follow the type at the instruction.** WIR-M determines when a
+value is copied, lent, moved or retired. A register may have another type at a
+later instruction. The lowering reads the verifier's type at each use and
+passes machine scalars, including 128-bit integers, or pointers to counted
+objects. Lists and bytes carry a buffer, a start and a length. A write to
+shared storage separates it first. An erased call adapts its arguments and
+results at the call boundary.
 
-**Native facts are pointwise.** The verifier's typing gives each instruction result its
-representation, derived from the code the memory rewrites leave; a reused register's
-later type never proves an earlier producer. The scalar representations are `Int`,
-`Float`, `Bool`, unit, each fixed-width integer of at most 64 bits as one sign- or
-zero-extended word, and the raw floats as their bits; a 128-bit integer is an object,
-so its arithmetic runs on the VM. A fixed-width result outside its domain, a zero
-divisor, or a shift count outside the width returns that instruction to the VM, which
-reports the panic with its domain, and a raw float `%` stays on the VM because
-Cranelift has no remainder instruction ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)). Direct tree-field caching requires a
-transitive read-only proof. Tree aggregates use state-local append-only arenas, while a
-compiled program may retain one cleared high-water buffer only after the last handle to
-its former storage dies. Native return exports parameter state before `inout` delivery,
-and a taken place keeps its `Unit` writeback hole across tier exits. Specialized direct
-frames never address root-register helpers: an unproved representation falls back before
-mutation, explicit-window helpers validate the whole window, and the caller accepts only
-a result tag consistent with the checked signature. Native borrows retain their exact
-representation family. A standalone borrow of a resource field records the owning frame,
-register and field path. A read follows that path from the current owner, so a write to
-a sibling can detach the block without invalidating the borrow or extending the resource's
-life. The native ownership check joins the incoming classes of the instruction's reads
-and drops with the class of its result. A write-only destination starts a new value even
-when a resource used the same register earlier.
-
-An exit publishes only the registers its instruction reads or
-that may own a value, and a trap only those that may own a value. A loop carries across
-its back edge only values it changes: its forward entries meet in a preheader, a resume
-entry fixes the tag of every register it proves initialized with a known scalar kind,
-and generated code drops each block parameter that one value reaches on every edge that
-runs. Yielded direct frames preserve and later consume the exact call argument window,
-reuse bounded snapshot storage, and abandon partial suspension transactionally. Compact
-task slots retire at the final native handle, successful joins consume that handle, and
-map capacity proofs remain geometrically bounded allocation hints. These proof and
-ownership boundaries are executable invariants, not profile
-assumptions
-([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+Each frame reserves one pointer slot for each register that can own a counted
+object. Moving an owner clears its slot. Cleanup plans close resources in
+their prescribed order, then a single return path releases the remaining
+counts. This keeps every branch from passing all the frame's ownership
+records as block arguments. A resource closer and its nested closures share
+the substitutions for the concrete receiver, including shared cells and
+captured fields. The runtime allocates small objects from size classes and
+returns large blocks directly to the system.
 
 <a id="wasm-components-run-wasm-is-not-emitted"></a>
 
@@ -373,21 +311,24 @@ commits any transfer. On refusal the ordinary call cleanup retires the argument
 tuple, preserving the refusal even if a destructor panics. After transfer the
 guest owns the resources and a trap ends that instance.
 
-An object that declares a component names `wizbin_component_main` and links
-`libwizbin_component.a` in place of the core archive. The native trampoline
-leaves the generated register windows before calling a component. An import
-enters its compiled Wizzy callable on the same task and consumes call depth.
-It can refill fuel and cross a childless scope without yielding to another task.
+An object that declares a component names `wizbin_compiled_component_main` and
+links `libwizbin_component.a`. An import calls its typed adapter on the current
+task. The adapter borrows the callable from the running session and consumes
+guest call depth. A foreign call that needs more stack can borrow a separate
+stack segment for its duration. A callback can refill fuel and enter a
+childless scope. An attempt to suspend across a foreign frame fails.
 
-The same trampoline handles native library calls. The VM and the executable share
+The VM and the executable share
 `wizexec::foreign::native::dispatch` for argument conversion, callback dispatch and
 failures. A synchronous guest can observe a host stop while its task is outside the
 scheduler. On return the scheduler delivers cancellation to the root and to the
 current task, including its children. Cleanup stays shielded.
 
 A lock travels as selected package names, versions, artifact names,
-relative paths and SHA-256 digests. Version 2 binds these records to the image
-digest. Version 1 still carries plain launches. Put the locked files at their
+relative paths and SHA-256 digests. A plain launch uses version 1. A separate
+image can bind its lock to the image digest in version 2. A native executable
+with foreign sites uses version 3, which carries just the module names and
+foreign declarations needed to check the lock. Put the locked files at their
 recorded paths under the executable directory and move that tree as a unit.
 The executable checks each digest before `main`. Loading checks it again
 against the bytes used to instantiate the component. On GNU Linux the native loader

@@ -909,10 +909,7 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
         Engine::Compiled(program) => {
             vm::run_compiled_main(program, &derived(built, program), driver, profile)
         }
-        Engine::Native(loaded) if built.program.components.is_empty() => {
-            wizbin::run_loaded::<wizbin::Core>(loaded, driver)
-        }
-        Engine::Native(loaded) => wizbin::run_loaded::<wizbin_component::Runtime>(loaded, driver),
+        Engine::Native(loaded) => loaded.run_with::<wizcomp::compiled::Runtime>(driver),
     }));
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();

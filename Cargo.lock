@@ -1752,7 +1752,6 @@ dependencies = [
  "wizc",
  "wizexec",
  "wizgen",
- "wizir",
 ]
 
 [[package]]
@@ -1762,7 +1761,6 @@ dependencies = [
  "wizbin",
  "wizcomp",
  "wizexec",
- "wizir",
 ]
 
 [[package]]
@@ -1781,8 +1779,6 @@ dependencies = [
  "windows-sys 0.61.2",
  "wit-component",
  "wit-parser",
- "wizbin",
- "wizbin-component",
  "wizcomp",
  "wizcore",
  "wizexec",

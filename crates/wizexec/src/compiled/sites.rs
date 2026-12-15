@@ -46,7 +46,13 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         if !limit {
             rendered.push_str("panic: ");
         }
-        rendered.push_str(&message(&failure.cause));
+        rendered.push_str(
+            &failure
+                .origin
+                .as_ref()
+                .filter(|_| !matches!(failure.cause, Cause::ResourceLimit(_)))
+                .map_or_else(|| message(&failure.cause), |origin| origin.message.clone()),
+        );
         rendered.push('\n');
         writeln!(rendered, "  --> {}", location(failure, sites, names))
             .expect("a String accepts every write");
@@ -144,16 +150,15 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     rendered
 }
 
-pub(super) fn message(cause: &Cause) -> String {
+pub fn message(cause: &Cause) -> String {
     match cause {
         Cause::Deadlock => "every task is blocked: the program cannot make progress".to_owned(),
         Cause::Interrupted => "task cancelled".to_owned(),
         Cause::Termination(code) => format!("exit({code})"),
         Cause::Flush => "write to standard output failed".to_owned(),
-        Cause::Entry(message)
-        | Cause::Panic(message)
-        | Cause::ComponentTrap(message)
-        | Cause::ResourceLimit(message) => message.clone(),
+        Cause::Entry(message) | Cause::Panic(message) => message.clone(),
+        Cause::ComponentTrap(fault) => fault.to_string(),
+        Cause::ResourceLimit(limit) => limit.to_string(),
         Cause::Trap(kind) => kind.message().to_owned(),
         Cause::Depth { limit, attempted } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
@@ -168,10 +173,17 @@ pub(super) fn message(cause: &Cause) -> String {
 }
 
 pub(super) fn location<'data>(
-    failure: &Failure,
+    failure: &'data Failure,
     sites: &'data [Site],
     names: &'data str,
 ) -> &'data str {
+    if let Some(location) = failure
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.location.as_deref())
+    {
+        return location;
+    }
     let caller = usize::from(matches!(failure.cause, Cause::Depth { .. }));
     failure
         .trace

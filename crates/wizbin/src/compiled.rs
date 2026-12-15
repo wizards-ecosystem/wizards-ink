@@ -40,12 +40,12 @@ pub unsafe fn entry(
 ) -> c_int {
     let mut stderr = std::io::stderr();
     // SAFETY: The object passes main's process arguments unchanged.
-    let args = match unsafe { super::arguments(argc, argv) } {
+    let args = match unsafe { arguments(argc, argv) } {
         Ok(args) => args,
-        Err(error) => return super::refused(&mut stderr, error),
+        Err(error) => return refused(&mut stderr, error),
     };
     if let Err(error) = signals::install() {
-        return super::refused(
+        return refused(
             &mut stderr,
             &format!("signal handlers: {}", wizexec::io::io_reason(&error)),
         );
@@ -70,10 +70,10 @@ pub unsafe fn entry(
     });
     let (record, declarations) = match decoded {
         Ok(decoded) => decoded,
-        Err(error) => return super::refused(&mut stderr, &error.to_string()),
+        Err(error) => return refused(&mut stderr, &error.to_string()),
     };
     if components.is_none() && !declarations.components.is_empty() {
-        return super::refused(
+        return refused(
             &mut stderr,
             "the selected runtime does not support components",
         );
@@ -97,7 +97,7 @@ pub unsafe fn entry(
         )
     };
     match result {
-        Err(error) => super::refused(&mut stderr, &error.to_string()),
+        Err(error) => refused(&mut stderr, &error.to_string()),
         Ok(Ok(())) => 0,
         Ok(Err(failure)) => {
             let message = sites::render(&failure, table.sites, table.names);
@@ -107,4 +107,37 @@ pub unsafe fn entry(
             c_int::from(failure.exit_code())
         }
     }
+}
+
+/// The program's arguments, including the invoked executable as its first argument.
+#[cfg(unix)]
+unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Result<Vec<String>, &'static str> {
+    let count = usize::try_from(argc).map_err(|_| "a negative argument count")?;
+    (0..count)
+        .map(|index| {
+            // SAFETY: `argv` holds `argc` NUL-terminated strings, as the caller guarantees.
+            let argument = unsafe { std::ffi::CStr::from_ptr(*argv.add(index)) };
+            argument
+                .to_str()
+                .map(str::to_string)
+                .map_err(|_| "an argument is not UTF-8")
+        })
+        .collect()
+}
+
+/// The program's arguments as the host's wide command line holds them.
+#[cfg(windows)]
+unsafe fn arguments(_: c_int, _: *const *const c_char) -> Result<Vec<String>, &'static str> {
+    std::env::args_os()
+        .map(|argument| {
+            argument
+                .into_string()
+                .map_err(|_| "an argument is not UTF-8")
+        })
+        .collect()
+}
+
+fn refused(stderr: &mut dyn Write, error: &str) -> c_int {
+    let _ = writeln!(stderr, "error: {error}");
+    1
 }

@@ -5,8 +5,6 @@ pub mod execution;
 pub mod foreign;
 pub mod interp;
 pub mod io;
-#[cfg(not(target_family = "wasm"))]
-pub mod native;
 pub mod runtime;
 pub mod scheduler;
 pub mod sha256;

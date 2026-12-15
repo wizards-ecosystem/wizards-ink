@@ -84,6 +84,11 @@ impl std::fmt::Debug for Executable {
 }
 
 impl Executable {
+    pub(super) fn render(&self, failure: &Failure) -> String {
+        let table = self.metadata.table();
+        wizexec::compiled::sites::render(failure, table.sites, table.names)
+    }
+
     pub fn site(&self, id: SiteId) -> (BodyId, u32) {
         self.sites[id.0 as usize]
     }

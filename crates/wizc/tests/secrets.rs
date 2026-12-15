@@ -82,7 +82,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         };
         let loaded = wizgen::load(&mono, &record).expect("the executable's lowering");
         let mut machine = SimulationDriver::new(seed);
-        let outcome = wizbin::run_loaded::<wizbin::Core>(&loaded, &mut machine);
+        let outcome = loaded.run(&mut machine);
         runs.push(finished("native", &machine, outcome));
         runs
     })

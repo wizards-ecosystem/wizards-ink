@@ -20,7 +20,7 @@ enum Part {
 
 use Part::{Archive, File, Flag, Object};
 
-/// Static and not position-independent: the entry table holds absolute addresses in read-only data.
+/// Static and not position-independent: the layout table holds absolute addresses in read-only data.
 const LINUX_MUSL: &[Part] = &[
     Flag("-static"),
     Flag("--gc-sections"),

@@ -258,9 +258,11 @@ ASAN: Command = (
     "-p", "wizc", "--test", "corpus", "--test", "differential", "--locked",
 )
 
-# Miri runs only the unit tests that call the native tier's helpers and views directly, which
-# reach no compiled code, foreign call or host I/O, under Stacked and then Tree Borrows.
-MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizexec", "--lib", "--locked", "--", "native::state::tests::")
+# Exercise the counted objects and their cleanup directly, without entering generated code.
+MIRI_TEST: Command = (
+    "cargo", NIGHTLY, "miri", "test", "-p", "wizgen", "--test", "object", "--locked",
+    "--", "--exact", "a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first",
+)
 MIRI: tuple[Command, ...] = (
     ("cargo", NIGHTLY, "miri", "setup"),
     MIRI_TEST,
@@ -298,7 +300,7 @@ STAGES = ("syntax-stage", "outline-stage", "declare-stage", "bodies-stage")
 # `crates/wizgen/*` is the whole crate and `.../syntax*` is the module file and its directory.
 # A changed Rust file with an `unsafe` block, function or impl also needs the sanitizers.
 PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("crates/wizexec/src/native*", ("sanitizers",)),
+    ("crates/wizexec/src/compiled*", ("sanitizers",)),
     ("crates/wizexec/src/foreign*", ("sanitizers",)),
     ("crates/wizexec/src/interp/heap.rs", ("sanitizers",)),
     ("crates/wizgen/*", ("sanitizers",)),
@@ -323,9 +325,11 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/wizvm/src/channels.rs", ("schedules",)),
     ("crates/wizvm/src/tasks.rs", ("schedules",)),
     ("crates/wizvm/src/supervise.rs", ("schedules",)),
-    ("crates/wizexec/src/native/tasks.rs", ("schedules",)),
-    ("crates/wizexec/src/native/scheduler.rs", ("schedules",)),
-    ("crates/wizexec/src/native/continuation.rs", ("schedules",)),
+    ("crates/wizexec/src/compiled/tasks.rs", ("schedules",)),
+    ("crates/wizexec/src/compiled/scheduler*", ("schedules",)),
+    ("crates/wizexec/src/compiled/channel.rs", ("schedules",)),
+    ("crates/wizexec/src/compiled/fiber.rs", ("schedules",)),
+    ("crates/wizexec/src/compiled/start.rs", ("schedules",)),
     ("crates/wizcore/*", ("oracle",)),
     ("crates/wizc/src/syntax*", ("syntax-stage",)),
     ("crates/wizc/src/fmt*", ("syntax-stage",)),

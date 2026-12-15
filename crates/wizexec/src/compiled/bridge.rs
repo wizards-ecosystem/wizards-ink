@@ -2,6 +2,7 @@ use std::mem::MaybeUninit;
 use std::ptr;
 
 use crate::execution::FailureCause;
+use crate::interp::Panic;
 use crate::interp::builtins::{Host, Outcome, Prepared, wait_kind};
 use crate::interp::value::Value;
 use crate::runtime::observations::SourceSite;
@@ -10,7 +11,7 @@ use wizir::ids::ModuleId;
 use wizir::span::Span;
 
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status};
-use super::failure::{Cause, Failure};
+use super::failure::{Cause, Failure, HostFrame, HostOrigin};
 use super::layouts::{Kind, Table};
 use super::scheduler::{self, Reply, Request};
 use super::{display, marshal, start, tasks, text};
@@ -85,7 +86,7 @@ unsafe fn invoke(
             let result = match prepared {
                 Ok(Prepared::Submit(op)) => Ok(Err(host.driver().submit(op))),
                 Ok(Prepared::Done(reply)) => Ok(Ok(reply)),
-                Err(error) => Err(Failure::new(Cause::Panic(error.message))),
+                Err(error) => Err(host_failure(error)),
             };
             host.driver().observation_site(None);
             result
@@ -149,7 +150,7 @@ pub(super) unsafe extern "C" fn release(context: *mut Context, object: *mut Head
         });
         let status = match outcome {
             Ok(_) => abi::RETURNED,
-            Err(error) => start::deliver(context, Failure::new(Cause::Panic(error.panic.message))),
+            Err(error) => start::deliver(context, host_failure(error.panic)),
         };
         let released = start::wizzy_retire(context, object);
         start::merge(context, status, released)
@@ -256,18 +257,11 @@ pub unsafe extern "C" fn wizzy_host_call(
         let answer = match outcome {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => {
-                let cause = match error.panic.cause {
-                    FailureCause::Termination(code) => {
-                        return tasks::perform(context, Request::Exit(code, site));
-                    }
-                    FailureCause::Panic => Cause::Panic(error.panic.message),
-                    FailureCause::ComponentTrap(_) => Cause::ComponentTrap(error.panic.message),
-                    FailureCause::ResourceLimit(_) => Cause::ResourceLimit(error.panic.message),
-                    FailureCause::Deadlock => Cause::Deadlock,
-                    FailureCause::Cancellation => Cause::Interrupted,
-                };
+                if let FailureCause::Termination(code) = &error.panic.cause {
+                    return tasks::perform(context, Request::Exit(*code, site));
+                }
                 drop(error.owned);
-                return failed(context, Failure::new(cause), site, kind);
+                return failed(context, host_failure(error.panic), site, kind);
             }
             Err(error) => return failed(context, error, site, kind),
         };
@@ -316,6 +310,54 @@ unsafe fn failed(context: *mut Context, failure: Failure, site: SiteId, kind: Bu
             status
         }
     }
+}
+
+fn host_failure(panic: Box<Panic>) -> Failure {
+    enum Step {
+        Enter(Panic),
+        Finish(Panic, usize),
+    }
+
+    let mut pending = vec![Step::Enter(*panic)];
+    let mut complete = Vec::<Failure>::new();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Enter(mut panic) => {
+                let children = std::mem::take(&mut panic.suppressed);
+                let count = children.len();
+                pending.push(Step::Finish(panic, count));
+                pending.extend(children.into_iter().rev().map(Step::Enter));
+            }
+            Step::Finish(panic, count) => {
+                let mut failure = Failure::new(match panic.cause {
+                    FailureCause::Panic => Cause::Panic(panic.message.clone()),
+                    FailureCause::Deadlock => Cause::Deadlock,
+                    FailureCause::Cancellation => Cause::Interrupted,
+                    FailureCause::Termination(code) => Cause::Termination(code),
+                    FailureCause::ResourceLimit(limit) => Cause::ResourceLimit(Box::new(limit)),
+                    FailureCause::ComponentTrap(fault) => Cause::ComponentTrap(Box::new(fault)),
+                });
+                failure.origin = Some(HostOrigin {
+                    message: panic.message,
+                    module: panic.module,
+                    span: panic.span,
+                    stack: panic
+                        .stack
+                        .into_iter()
+                        .map(|frame| HostFrame {
+                            name: frame.name,
+                            module: frame.module,
+                            span: frame.span,
+                        })
+                        .collect(),
+                    location: None,
+                });
+                failure.suppressed = complete.split_off(complete.len() - count);
+                complete.push(failure);
+            }
+        }
+    }
+    complete.pop().expect("one host failure")
 }
 
 const _: abi::HostCall = wizzy_host_call;

@@ -1,5 +1,5 @@
 //! The runtime half of an executable without a linker: each program's mono image is lowered as an executable's is,
-//! loaded in process, and run by `wizbin` with no VM; stdout, stderr and the exit status must be the VM's.
+//! loaded in process and run on the standalone runtime. Its output and exit status must match the VM.
 
 use std::io::Write;
 use std::path::Path;
@@ -86,7 +86,7 @@ fn both(path: &str, source: String) -> (Ran, Ran) {
     let native = wizgen::load(&mono, &record).expect("the mono image lowers");
     let executable = reported(|stdout, stderr| {
         let mut driver = ProductionDriver::new(args, SEED, stdout, stderr);
-        let outcome = wizbin::run_loaded::<wizbin::Core>(&native, &mut driver);
+        let outcome = native.run(&mut driver);
         (outcome.code, outcome.entry_error, outcome.failure)
     });
     (vm, executable)

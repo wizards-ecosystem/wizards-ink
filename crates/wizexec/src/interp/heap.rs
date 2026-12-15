@@ -267,18 +267,25 @@ unsafe extern "C" {
     fn __asan_unpoison_memory_region(address: *const u8, size: usize);
 }
 
-/// A pooled block is unaddressable to the address sanitizer until the pool hands it out, so a stale handle that reads
-/// it faults where a freed block would.
-fn sanitized(block: FreeBlock, pooled: bool) {
-    #[cfg(wizzy_asan)]
-    // SAFETY: the pool owns this live allocation of exactly `layout.size()` bytes and nothing else reads it while
-    // it is poisoned.
+/// # Safety
+/// The caller owns the region and no other thread accesses it while poisoned.
+#[cfg(wizzy_asan)]
+pub(crate) unsafe fn sanitize_region(address: *const u8, size: usize, pooled: bool) {
+    // SAFETY: the caller owns the region for the requested transition.
     unsafe {
         if pooled {
-            __asan_poison_memory_region(block.ptr.as_ptr(), block.layout.size());
+            __asan_poison_memory_region(address, size);
         } else {
-            __asan_unpoison_memory_region(block.ptr.as_ptr(), block.layout.size());
+            __asan_unpoison_memory_region(address, size);
         }
+    }
+}
+
+fn sanitized(block: FreeBlock, pooled: bool) {
+    #[cfg(wizzy_asan)]
+    // SAFETY: the frame pool owns this allocation until it is handed out or dropped.
+    unsafe {
+        sanitize_region(block.ptr.as_ptr(), block.layout.size(), pooled);
     }
     #[cfg(not(wizzy_asan))]
     let _ = (block, pooled);
@@ -1628,6 +1635,19 @@ pub fn record_bytes_copied(copied: usize) {
 
 pub fn record_immortal_hit() {
     count(|counters| counters.immortal_hits += 1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn record_native_pool(stats: crate::compiled::Stats) {
+    count(|counters| {
+        counters.allocations += stats.allocations;
+        counters.logical_frees += stats.frees;
+        counters.reuses += stats.reuses;
+        counters.system_allocations += stats.system_allocations;
+        counters.system_frees += stats.system_allocations;
+        counters.peak_live = counters.peak_live.max(stats.peak_objects);
+        counters.live += stats.allocations - stats.frees;
+    });
 }
 
 pub fn record_instructions(dispatched: &Instructions) {

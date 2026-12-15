@@ -137,6 +137,7 @@ pub struct VerifiedLaunch<'program> {
 #[cfg(not(target_family = "wasm"))]
 impl<'program> VerifiedLaunch<'program> {
     pub fn new(program: &'program Program, launch: &'program Launch) -> Result<Self, RecordError> {
+        wizir::image::check_verifier_size(program).map_err(RecordError::Image)?;
         let (_, types) = wizir::verify::verify(program)
             .map_err(wizir::image::ImageError::Unverified)
             .map_err(RecordError::Image)?;

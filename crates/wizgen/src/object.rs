@@ -1,20 +1,13 @@
-use std::fmt::Write as _;
-
 use cranelift::codegen::ir::UserFuncName;
 use cranelift::codegen::isa;
-use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
+use cranelift::module::{DataDescription, DataId, Linkage, Module, default_libcall_names};
 use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, settings, types,
 };
-use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
-use wizir::code::{Body, Callee, Op, Program};
 
-use super::{Target, isa_flags, lower_fitting};
+use super::{Target, isa_flags};
 
-const ENTRIES_SYMBOL: &str = "wizzy_entries";
-const IMAGE_SYMBOL: &str = "wizzy_image";
-const LAUNCH_SYMBOL: &str = "wizzy_launch";
 /// The archive is selected from the verified declarations at object emission.
 /// Keep it with the bytes so a caller cannot accidentally link a different runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,10 +24,10 @@ impl Runtime {
         }
     }
 
-    const fn entry(self) -> &'static str {
+    pub(super) const fn entry(self) -> &'static str {
         match self {
-            Self::Core => "wizbin_main",
-            Self::Component => "wizbin_component_main",
+            Self::Core => "wizbin_compiled_main",
+            Self::Component => "wizbin_compiled_component_main",
         }
     }
 }
@@ -52,57 +45,6 @@ impl AsRef<[u8]> for NativeObject {
         &self.bytes
     }
 }
-const WORD: usize = 8;
-
-/// The first instruction of one class in a body that has no native lowering.
-pub(super) struct Refusal {
-    body: usize,
-    pc: usize,
-    class: String,
-}
-
-/// The relocatable object of an executable for `target` at its baseline CPU: every body of the
-/// verified mono `program` compiled, the entry table, the image, `launch`, and a C `main` that hands
-/// all three to the selected runtime entry. The same input gives the same bytes. A program
-/// with any instruction the lowering cannot compile is refused, naming each body and instruction class.
-pub fn object(
-    program: &Program,
-    record: &LaunchRecord,
-    target: Target,
-) -> Result<NativeObject, String> {
-    let image = wizir::image::encode(program).map_err(|error| error.to_string())?;
-    let opens_native = program
-        .bindings
-        .iter()
-        .any(|site| record.launch.opens(site.module.0, site.item));
-    let launch = record
-        .encode_for_image(&image, ForeignPolicy::BindingsAndComponents)
-        .map_err(|error| format!("cannot build an executable: {error}"))?;
-    let (mut module, lowered) = lower_fitting(program, || object_module(target).map(Box::new))?;
-    let facts = wizexec::native::facts::encode(&lowered.parts)?;
-    let entries = define_entries(&mut module, &lowered.functions, &facts)?;
-    drop(facts);
-    drop(lowered);
-    let image_data = define_bytes(&mut module, IMAGE_SYMBOL, &image)?;
-    drop(image);
-    let launch = define_bytes(&mut module, LAUNCH_SYMBOL, &launch)?;
-    let runtime = if program.components.is_empty() {
-        Runtime::Core
-    } else {
-        Runtime::Component
-    };
-    define_main(&mut module, [entries, image_data, launch], runtime.entry())?;
-    let bytes = (*module)
-        .finish()
-        .emit()
-        .map_err(|error| error.to_string())?;
-    Ok(NativeObject {
-        bytes,
-        target,
-        runtime,
-        opens_native,
-    })
-}
 
 pub(super) fn object_module(target: Target) -> Result<ObjectModule, String> {
     let isa = isa::lookup_by_name(target.triple())
@@ -114,36 +56,6 @@ pub(super) fn object_module(target: Target) -> Result<ObjectModule, String> {
     Ok(ObjectModule::new(builder))
 }
 
-/// The body count, each body's resumable entry, then the facts with their length.
-fn define_entries(
-    module: &mut ObjectModule,
-    functions: &[FuncId],
-    facts: &[u8],
-) -> Result<DataId, String> {
-    let table = WORD * (1 + functions.len());
-    let mut contents = Vec::with_capacity(table + WORD + facts.len());
-    contents.extend_from_slice(&(functions.len() as u64).to_le_bytes());
-    contents.resize(table, 0);
-    contents.extend_from_slice(&(facts.len() as u64).to_le_bytes());
-    contents.extend_from_slice(facts);
-    let mut description = DataDescription::new();
-    for (index, &function) in functions.iter().enumerate() {
-        let offset = u32::try_from(WORD * (1 + index))
-            .map_err(|_| "the entry table exceeds 4 GiB".to_string())?;
-        let reference = module.declare_func_in_data(function, &mut description);
-        description.write_function_addr(offset, reference);
-    }
-    define(module, ENTRIES_SYMBOL, description, contents)
-}
-
-/// The bytes after their length.
-fn define_bytes(module: &mut ObjectModule, symbol: &str, bytes: &[u8]) -> Result<DataId, String> {
-    let mut contents = Vec::with_capacity(WORD + bytes.len());
-    contents.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-    contents.extend_from_slice(bytes);
-    define(module, symbol, DataDescription::new(), contents)
-}
-
 pub(super) fn define(
     module: &mut ObjectModule,
     symbol: &str,
@@ -151,7 +63,7 @@ pub(super) fn define(
     contents: Vec<u8>,
 ) -> Result<DataId, String> {
     description.define(contents.into_boxed_slice());
-    description.set_align(WORD as u64);
+    description.set_align(8);
     let data = module
         .declare_data(symbol, Linkage::Export, false, false)
         .map_err(|error| error.to_string())?;
@@ -203,60 +115,4 @@ pub(super) fn define_main<const N: usize>(
     module
         .define_function(main, &mut context)
         .map_err(|error| error.to_string())
-}
-
-pub(super) fn refuse(
-    refusals: &mut Vec<Refusal>,
-    program: &Program,
-    body: usize,
-    pc: usize,
-    refusal: Option<&str>,
-) {
-    let class = refusal.map_or_else(
-        || refusal_class(program, &program.bodies[body], pc),
-        str::to_owned,
-    );
-    if !refusals
-        .iter()
-        .rev()
-        .take_while(|refusal| refusal.body == body)
-        .any(|refusal| refusal.class == class)
-    {
-        refusals.push(Refusal { body, pc, class });
-    }
-}
-
-pub(super) fn refused(program: &Program, refusals: &[Refusal]) -> String {
-    let mut message =
-        "the program cannot be built ahead of time: these instructions have no native lowering"
-            .to_string();
-    for refusal in refusals {
-        let _ = write!(
-            message,
-            "\n  `{}` instruction {}: {}",
-            program.bodies[refusal.body].name, refusal.pc, refusal.class
-        );
-    }
-    message
-}
-
-fn refusal_class(program: &Program, body: &Body, pc: usize) -> String {
-    let op = body.code[pc];
-    let Op::Call(_, callee, _, _, writebacks) = op else {
-        return op.name().to_string();
-    };
-    let target = match callee {
-        Callee::Fn(_) => "a function".to_string(),
-        Callee::Dictionary(_) => "a dictionary entry".to_string(),
-        Callee::Builtin(id) => format!("the builtin `{}`", program.world.builtin(id)),
-        Callee::Struct(_) => "a struct constructor".to_string(),
-        Callee::Variant(..) => "an enum variant".to_string(),
-        Callee::Value(_) => "a function value".to_string(),
-        Callee::Bound(..) => "a bound requirement".to_string(),
-    };
-    if writebacks == 0 {
-        format!("Call to {target}")
-    } else {
-        format!("Call to {target} with writebacks")
-    }
 }

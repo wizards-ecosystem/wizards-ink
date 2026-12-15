@@ -172,14 +172,7 @@ fn image_with(
     catalogue: &Catalogue,
     fields: Option<Vec<Field>>,
 ) -> Result<(Vec<u8>, Option<Vec<Field>>), ImageError> {
-    let mut size = super::VerifierSize::default();
-    for body in &program.bodies {
-        if !size.instructions(body.registers, body.code.len()) || !size.frames(&body.frames) {
-            return Err(ImageError::Unrepresentable(
-                "the program exceeds the verifier's register, instruction or frame limits",
-            ));
-        }
-    }
+    super::check_verifier_size(program)?;
     let mut head = Writer::new(&program.types, fields.as_ref().map(|_| Vec::new()));
     head.bytes.extend_from_slice(&MAGIC);
     head.u32(FORMAT_VERSION);

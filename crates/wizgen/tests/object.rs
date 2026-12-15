@@ -13,7 +13,7 @@ fn launch(program: &wizir::code::Program) -> LaunchRecord {
 }
 
 #[test]
-fn a_scheduled_program_must_fit_the_embedded_image() {
+fn a_scheduled_program_must_fit_the_verifier_budget() {
     let mut program = mono("concurrency/a_task_list_uses_ordinary_list_storage");
     let target = wizgen::Target::LinuxMusl;
     wizgen::object(&program, &launch(&program), target)

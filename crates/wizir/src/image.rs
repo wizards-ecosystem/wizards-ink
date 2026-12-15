@@ -33,7 +33,19 @@ pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
 /// How many type parameters a declaration, body or conformance may have.
 pub const MAX_GENERICS: u32 = 256;
 
-/// Charge the same verifier dimensions before writing an object and before decoding its tables.
+/// Reject oversized inputs before the verifier allocates its register state.
+pub fn check_verifier_size(program: &Program) -> Result<(), ImageError> {
+    let mut size = VerifierSize::default();
+    for body in &program.bodies {
+        if !size.instructions(body.registers, body.code.len()) || !size.frames(&body.frames) {
+            return Err(ImageError::Unrepresentable(
+                "the program exceeds the verifier's register, instruction or frame limits",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct VerifierSize(u64);
 

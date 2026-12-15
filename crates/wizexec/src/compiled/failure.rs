@@ -1,5 +1,25 @@
 use super::abi::{SiteId, Status, TrapKind, UNWINDING};
 use super::alloc::Refused;
+use crate::execution::{ComponentFault, ResourceLimit, TaskKey};
+use std::sync::Arc;
+use wizir::ids::ModuleId;
+use wizir::span::Span;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostFrame {
+    pub name: Arc<str>,
+    pub module: ModuleId,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostOrigin {
+    pub message: String,
+    pub module: ModuleId,
+    pub span: Span,
+    pub stack: Vec<HostFrame>,
+    pub location: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
@@ -9,8 +29,8 @@ pub enum Cause {
     Flush,
     Entry(String),
     Panic(String),
-    ComponentTrap(String),
-    ResourceLimit(String),
+    ComponentTrap(Box<ComponentFault>),
+    ResourceLimit(Box<ResourceLimit>),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },
     Memory(Refused),
@@ -21,7 +41,9 @@ pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
-    pub(super) supervisors: Box<[SiteId]>,
+    pub task: TaskKey,
+    pub origin: Option<HostOrigin>,
+    pub supervisors: Box<[SiteId]>,
     parents: Vec<(usize, SiteId)>,
 }
 
@@ -48,6 +70,8 @@ impl Failure {
             cause,
             trace: Vec::new(),
             suppressed: Vec::new(),
+            task: TaskKey::ROOT,
+            origin: None,
             supervisors: Box::default(),
             parents: Vec::new(),
         }
@@ -107,7 +131,7 @@ impl Failure {
         }
     }
 
-    pub(super) fn frame(&self, index: usize) -> SiteId {
+    pub fn frame(&self, index: usize) -> SiteId {
         self.parents
             .binary_search_by_key(&index, |p| p.0)
             .map_or(self.trace[index], |i| self.parents[i].1)
@@ -118,6 +142,10 @@ impl Failure {
 pub(super) struct Unwind(Vec<Failure>);
 
 impl Unwind {
+    pub(super) fn set_task(&mut self, key: TaskKey) {
+        self.0.last_mut().expect("a failure is unwinding").task = key;
+    }
+
     pub(super) fn active(&self) -> bool {
         !self.0.is_empty()
     }
@@ -130,6 +158,8 @@ impl Unwind {
                 .into_iter()
                 .collect(),
             suppressed: Vec::new(),
+            task: TaskKey::ROOT,
+            origin: None,
             supervisors: Box::default(),
             parents: Vec::new(),
         });

@@ -12,6 +12,9 @@ const MAX_CLASS_BYTES: usize = 32 << 10;
 pub struct Stats {
     pub allocations: u64,
     pub frees: u64,
+    pub system_allocations: u64,
+    pub reuses: u64,
+    pub peak_objects: u64,
     pub live: u64,
     pub peak: u64,
 }
@@ -75,6 +78,10 @@ impl Pool {
         self.stats.live += charge;
         self.stats.peak = self.stats.peak.max(self.stats.live);
         self.stats.allocations += 1;
+        self.stats.peak_objects = self
+            .stats
+            .peak_objects
+            .max(self.stats.allocations - self.stats.frees);
         Ok(ptr)
     }
 
@@ -91,12 +98,19 @@ impl Pool {
             self.stats.frees < self.stats.allocations,
             "an allocation is freed once"
         );
-        if let Some((index, _)) = class_for(bytes) {
+        if let Some((index, size)) = class_for(bytes) {
             let class = &mut self.classes[index];
             let next = class.free.map_or(std::ptr::null_mut(), NonNull::as_ptr);
             // SAFETY: every small block is at least 16 bytes and aligned for a pointer.
             unsafe { ptr.cast::<*mut u8>().write(next) };
             class.free = Some(ptr);
+            #[cfg(wizzy_asan)]
+            // SAFETY: the pool exclusively owns the entire size-class block until reuse.
+            unsafe {
+                crate::interp::heap::sanitize_region(ptr.as_ptr(), size, true);
+            }
+            #[cfg(not(wizzy_asan))]
+            let _ = size;
         } else {
             let layout = self
                 .large
@@ -117,9 +131,15 @@ impl Pool {
     fn small(&mut self, index: usize, size: usize) -> Result<NonNull<u8>, Refused> {
         let class = &mut self.classes[index];
         if let Some(ptr) = class.free.take() {
+            #[cfg(wizzy_asan)]
+            // SAFETY: the pool owns this block and restores it before reading its free link.
+            unsafe {
+                crate::interp::heap::sanitize_region(ptr.as_ptr(), size, false);
+            }
             // SAFETY: `free` is an intrusive link inside a block of this class.
             let next = unsafe { ptr.cast::<*mut u8>().read() };
             class.free = NonNull::new(next);
+            self.stats.reuses += 1;
             return Ok(ptr);
         }
         if class.page.is_none_or(|_| class.used + size > PAGE_BYTES) {
@@ -129,6 +149,7 @@ impl Pool {
             let raw = unsafe { alloc(layout) };
             let page = NonNull::new(raw).ok_or(Refused::Exhausted)?;
             self.pages.push(page);
+            self.stats.system_allocations += 1;
             class.page = Some(page);
             class.used = 0;
         }
@@ -146,6 +167,7 @@ impl Pool {
         let raw = unsafe { alloc(layout) };
         let ptr = NonNull::new(raw).ok_or(Refused::Exhausted)?;
         self.large.insert(ptr, layout);
+        self.stats.system_allocations += 1;
         Ok(ptr)
     }
 }
@@ -158,6 +180,11 @@ impl Drop for Pool {
         }
         let layout = page_layout();
         for ptr in self.pages.drain(..) {
+            #[cfg(wizzy_asan)]
+            // SAFETY: this pool owns the page, including every pooled block in it.
+            unsafe {
+                crate::interp::heap::sanitize_region(ptr.as_ptr(), PAGE_BYTES, false);
+            }
             // SAFETY: this pool owns each page from allocation until drop.
             unsafe { dealloc(ptr.as_ptr(), layout) };
         }

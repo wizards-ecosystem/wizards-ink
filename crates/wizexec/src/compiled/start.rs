@@ -103,6 +103,8 @@ pub unsafe fn run(
     let stats = memory.borrow().stats();
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
+    drop(memory);
+    crate::interp::heap::record_native_pool(stats);
     if driver.finish().is_err()
         && status
             .as_ref()
@@ -711,7 +713,13 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
             limit: (*context).depth_limit,
             attempted: (*context).depth + 1,
         };
-        active(context, |task| task.state.unwind.raise(cause, Some(site)))
+        active(context, |task| {
+            let status = task.state.unwind.raise(cause, Some(site));
+            if let Some((key, _)) = task.state.identity {
+                task.state.unwind.set_task(key);
+            }
+            status
+        })
     }
 }
 

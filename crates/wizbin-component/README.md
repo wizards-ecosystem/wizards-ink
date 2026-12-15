@@ -1,9 +1,10 @@
 # wizbin-component
 
-The linker selects this archive when the verified program declares a component.
-It supplies the component engine and uses the same entry, scheduler, call depth
-and cleanup machinery as the core archive. Component imports call compiled
-functions on the current task. Neither runtime links the compiler or bytecode VM.
+The linker selects this archive for a compiled program that declares a component.
+It exports `wizbin_compiled_component_main`, which forwards the object's layouts,
+names, sites and launch descriptor to the shared compiled entry with the component
+runtime. Component imports call compiled functions on the current task. The archive
+links neither the compiler nor a bytecode VM.
 
 Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
 [NOTICE](NOTICE) carries distribution attribution; the

@@ -1414,7 +1414,7 @@ fn native_runs(
     };
     let loaded = wizgen::load(&mono, &record)?;
     let native = observed(|driver| {
-        let outcome = wizbin::run_loaded::<wizbin::Core>(&loaded, driver);
+        let outcome = loaded.run(driver);
         Ok(outcome.failure.or(outcome.entry_error))
     })?;
     Ok((bytecode, native))
@@ -1490,9 +1490,7 @@ fn seen_loaded(front: &Front<'_>, optimized: bool) -> Result<Seen, String> {
     } else {
         wizgen::load_unoptimized(&mono, &record)
     }?;
-    Ok(seen(|driver| {
-        wizbin::run_loaded::<wizbin::Core>(&loaded, driver)
-    }))
+    Ok(seen(|driver| loaded.run(driver)))
 }
 
 #[cfg(not(target_family = "wasm"))]

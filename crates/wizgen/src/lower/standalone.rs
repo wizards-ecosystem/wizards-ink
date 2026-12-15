@@ -79,12 +79,11 @@ pub fn object(
     } else {
         Runtime::Component
     };
-    let entry = if runtime == Runtime::Component {
-        "wizbin_compiled_component_main"
-    } else {
-        "wizbin_compiled_main"
-    };
-    define_main(&mut module, [layouts, names, sites, launch], entry)?;
+    define_main(
+        &mut module,
+        [layouts, names, sites, launch],
+        runtime.entry(),
+    )?;
     let bytes = module.finish().emit().map_err(|error| error.to_string())?;
     Ok(NativeObject {
         bytes,

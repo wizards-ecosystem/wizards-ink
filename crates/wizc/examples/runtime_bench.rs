@@ -148,7 +148,7 @@ mod native {
         let mut driver = ProductionDriver::new(arguments, 7, &mut stdout, &mut stderr);
         wizc::memory::reset_runtime_counters();
         let outcome = match &loaded {
-            Some(loaded) => wizbin::run_loaded::<wizbin::Core>(loaded, &mut driver),
+            Some(loaded) => loaded.run(&mut driver),
             None => vm::run_compiled_main(&program, &record.launch, &mut driver, record.profile),
         };
         let counters = wizc::memory::runtime_counters();
