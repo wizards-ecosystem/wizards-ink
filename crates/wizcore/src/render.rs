@@ -63,7 +63,9 @@ pub(crate) fn causes(failure: &Failure) -> impl Iterator<Item = &Failure> {
 
 fn suppressed_cause(program: &Program, cause: &Failure, text: &mut String) {
     match cause.kind {
-        Kind::Limit { .. } => line(text, &format!("suppressed {}", headline(cause))),
+        Kind::Limit { .. } | Kind::ComponentFuel(_) | Kind::ComponentTrap => {
+            line(text, &format!("suppressed {}", headline(cause)))
+        }
         Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
             line(text, &format!("suppressed panic: {}", cause.message));
         }
@@ -74,8 +76,8 @@ fn suppressed_cause(program: &Program, cause: &Failure, text: &mut String) {
 /// The first line of a failure's report, which `Fault.summary()` answers.
 pub(crate) fn summary(failure: &Failure) -> String {
     match failure.kind {
-        Kind::Limit { .. } => headline(failure),
-        Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
+        Kind::Limit { .. } | Kind::ComponentFuel(_) => headline(failure),
+        Kind::Panic | Kind::ComponentTrap | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
             format!("panic: {}", failure.message)
         }
     }
@@ -86,7 +88,13 @@ pub(crate) fn headline(failure: &Failure) -> String {
         Kind::Limit { limit, attempted } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
         ),
-        Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => failure.message.clone(),
+        Kind::ComponentFuel(limit) => format!(
+            "resource limit reached: component-fuel (limit {limit}, attempted {})",
+            limit + 1
+        ),
+        Kind::Panic | Kind::ComponentTrap | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
+            failure.message.clone()
+        }
     }
 }
 

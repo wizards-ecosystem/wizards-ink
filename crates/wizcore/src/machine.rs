@@ -48,6 +48,10 @@ pub trait Driver: crate::files::Files + crate::host::Host {
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
     fn revoke(&mut self, id: i64);
+    fn component(
+        &mut self,
+        request: crate::foreign::ComponentCall<'_>,
+    ) -> Result<Value, crate::foreign::ComponentError>;
     fn native(
         &mut self,
         call: &str,
@@ -262,6 +266,8 @@ pub(crate) struct Failure {
 pub(crate) enum Kind {
     Panic,
     Limit { limit: u32, attempted: u64 },
+    ComponentFuel(u64),
+    ComponentTrap,
     Terminate(u8),
     Cancel,
     Deadlock,
@@ -2333,6 +2339,12 @@ impl<'program> Machine<'program> {
                 }
                 let failure = match fail {
                     Fail::Panic(message) => self.failure(Kind::Panic, message, site),
+                    Fail::ComponentTrap(message) => {
+                        self.failure(Kind::ComponentTrap, message, site)
+                    }
+                    Fail::ComponentFuel(limit) => {
+                        self.failure(Kind::ComponentFuel(limit), String::new(), site)
+                    }
                     Fail::Exit(code) => {
                         self.failure(Kind::Terminate(code), format!("exit({code})"), site)
                     }
@@ -2628,9 +2640,12 @@ impl<'program> Machine<'program> {
                 let code = if code == 0 && cleanup_failed { 1 } else { code };
                 (code, render::suppressed(self.program, failure))
             }
-            Kind::Panic | Kind::Limit { .. } | Kind::Cancel | Kind::Deadlock => {
-                (1, Some(render::failure(self.program, failure)))
-            }
+            Kind::Panic
+            | Kind::Limit { .. }
+            | Kind::ComponentFuel(_)
+            | Kind::ComponentTrap
+            | Kind::Cancel
+            | Kind::Deadlock => (1, Some(render::failure(self.program, failure))),
         });
     }
 

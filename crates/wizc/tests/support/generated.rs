@@ -1539,11 +1539,8 @@ fn seen(
 #[cfg(not(target_family = "wasm"))]
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let failed = |why: String| Some((Vec::new(), why, u8::MAX));
-    let elaborated = match elaborate::elaborate(
-        front.checked,
-        front.modules,
-        wizexec::authority::Launch::unflagged_for(front.program).root(),
-    ) {
+    let launch = wizexec::authority::Launch::unflagged_for(front.program);
+    let elaborated = match elaborate::elaborate(front.checked, front.modules, launch.root()) {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(_)) => return None,
         Err(elaborate::Refusal::Stuck(why)) => {
@@ -1558,7 +1555,7 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let mut simulated =
         wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     simulated.args = vec!["main.wzi".to_string()];
-    let mut world = world::World(simulated);
+    let mut world = world::World::new(simulated, front.modules, &launch);
     let budget = wizcore::Budget {
         steps: 5_000_000,
         watch: 0,

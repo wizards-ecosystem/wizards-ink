@@ -1,6 +1,7 @@
 use std::io;
 
 use wizcore::files::{Failure, Files, Kind, Metadata, OpenMode, Removal, Request};
+use wizcore::foreign::{ComponentCall, ComponentError};
 use wizcore::host::{self, Host};
 use wizcore::value::{Raw, Value, Width};
 use wizexec::foreign::native::dispatch::{DigestArg, digest_args};
@@ -14,9 +15,30 @@ use wizexec::runtime::{NativeAnswer, NetRequest, RuntimeDriver, SimulationDriver
 use wizir::foreign::evidence::EvidenceClass;
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
+#[path = "world/components.rs"]
+mod components;
+#[path = "world/values.rs"]
+mod values;
+
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
 /// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.
-pub(crate) struct World(pub(crate) SimulationDriver);
+pub(crate) struct World {
+    pub(crate) host: SimulationDriver,
+    instances: components::Instances,
+}
+
+impl World {
+    pub(crate) fn new(
+        driver: SimulationDriver,
+        modules: &[wizc::project::ModuleData],
+        launch: &wizexec::authority::Launch,
+    ) -> Self {
+        Self {
+            host: driver,
+            instances: components::Instances::new(modules, launch),
+        }
+    }
+}
 
 fn failed(error: &io::Error) -> wizcore::HostError {
     let kind = match error.kind() {
@@ -200,11 +222,11 @@ fn native_digest(arguments: &[Value]) -> String {
 
 impl Host for World {
     fn submit(&mut self, operation: host::HostOp) -> u64 {
-        self.0.submit(host_op(operation)).0
+        self.host.submit(host_op(operation)).0
     }
 
     fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<host::Reply>)> {
-        self.0
+        self.host
             .complete(block)
             .into_iter()
             .map(|completion| (completion.op.0, core_completion(completion.result)))
@@ -212,15 +234,15 @@ impl Host for World {
     }
 
     fn abandon(&mut self, operation: u64) {
-        self.0.abandon(OpId(operation));
+        self.host.abandon(OpId(operation));
     }
 
     fn process(&mut self, request: host::ProcRequest) -> io::Result<host::ProcReply> {
-        self.0.process(host_process(request)).map(core_process)
+        self.host.process(host_process(request)).map(core_process)
     }
 
     fn network(&mut self, request: host::NetRequest) -> io::Result<()> {
-        self.0.network(match request {
+        self.host.network(match request {
             host::NetRequest::Shutdown { socket } => NetRequest::Shutdown { socket },
             host::NetRequest::Close { handle } => NetRequest::Close { handle },
         })
@@ -309,7 +331,7 @@ impl Files for World {
             Request::Lock { file } => FsRequest::Lock { file },
             Request::Close { handle } => FsRequest::Close { handle },
         };
-        self.0
+        self.host
             .fs(request)
             .map(|reply| match reply {
                 FsReply::Handle(handle) => wizcore::files::Reply::Handle(handle),
@@ -330,11 +352,15 @@ impl Files for World {
     }
 
     fn release_directory(&mut self, handle: u64) {
-        self.0.release_directory(handle);
+        self.host.release_directory(handle);
     }
 }
 
 impl wizcore::Driver for World {
+    fn component(&mut self, request: ComponentCall<'_>) -> Result<Value, ComponentError> {
+        self.instances.run(request)
+    }
+
     fn native(
         &mut self,
         call: &str,
@@ -345,7 +371,7 @@ impl wizcore::Driver for World {
             wizcore::foreign::Trust::Trusted => EvidenceClass::TrustedNative,
             wizcore::foreign::Trust::Opaque => EvidenceClass::OpaqueNative,
         };
-        self.0
+        self.host
             .native(call, class, &|| native_digest(arguments))
             .map(|answer| match answer {
                 NativeAnswer::Twin => wizcore::foreign::Answer::Twin,
@@ -354,55 +380,55 @@ impl wizcore::Driver for World {
     }
 
     fn stdout(&mut self, octets: &[u8]) -> Result<(), wizcore::HostError> {
-        self.0.stdout(octets).map_err(|error| failed(&error))
+        self.host.stdout(octets).map_err(|error| failed(&error))
     }
 
     fn stderr(&mut self, text: &str) -> Result<(), wizcore::HostError> {
-        self.0.stderr(text).map_err(|error| failed(&error))
+        self.host.stderr(text).map_err(|error| failed(&error))
     }
 
     fn flush(&mut self) -> Result<(), wizcore::HostError> {
-        self.0.flush().map_err(|error| failed(&error))
+        self.host.flush().map_err(|error| failed(&error))
     }
 
     fn args(&mut self) -> Vec<String> {
-        self.0.args().to_vec()
+        self.host.args().to_vec()
     }
 
     fn executable(&mut self) -> Option<String> {
-        self.0.executable()
+        self.host.executable()
     }
 
     fn fs_read(&mut self, path: &str) -> Result<String, wizcore::HostError> {
-        self.0
+        self.host
             .fs_read_text(&path.into())
             .map_err(|error| failed(&error))
     }
 
     fn fs_write(&mut self, path: &str, text: &str) -> Result<(), wizcore::HostError> {
-        self.0
+        self.host
             .fs_write_text(&path.into(), text)
             .map_err(|error| failed(&error))
     }
 
     fn fs_read_bytes(&mut self, path: &str) -> Result<Vec<u8>, wizcore::HostError> {
-        self.0
+        self.host
             .fs_read_bytes(&path.into())
             .map_err(|error| failed(&error))
     }
 
     fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), wizcore::HostError> {
-        self.0
+        self.host
             .fs_write_bytes(&path.into(), octets)
             .map_err(|error| failed(&error))
     }
 
     fn fs_exists(&mut self, path: &str) -> bool {
-        self.0.fs_exists(&path.into())
+        self.host.fs_exists(&path.into())
     }
 
     fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, wizcore::HostError> {
-        self.0.read_line().map_err(|error| failed(&error))
+        self.host.read_line().map_err(|error| failed(&error))
     }
 
     fn stdin_read(
@@ -410,52 +436,54 @@ impl wizcore::Driver for World {
         count: usize,
         until: Option<u8>,
     ) -> Result<Option<Vec<u8>>, wizcore::HostError> {
-        self.0
+        self.host
             .read_bytes(count, until)
             .map_err(|error| failed(&error))
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
-        self.0.env_var(name)
+        self.host.env_var(name)
     }
 
     fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String> {
-        self.0.env_names(admits)
+        self.host.env_names(admits)
     }
 
     fn monotonic(&mut self) -> i64 {
-        self.0.monotonic_ms()
+        self.host.monotonic_ms()
     }
 
     fn revoke(&mut self, id: i64) {
-        self.0.revoked(id);
+        self.host.revoked(id);
     }
 
     fn signal(&mut self) -> Option<wizcore::HostSignal> {
-        self.0.signal().map(|signal| match signal {
+        self.host.signal().map(|signal| match signal {
             HostSignal::Interrupt => wizcore::HostSignal::Interrupt,
             HostSignal::Terminate => wizcore::HostSignal::Terminate,
         })
     }
 
     fn now(&mut self) -> i64 {
-        self.0.now_ms()
+        self.host.now_ms()
     }
 
     fn entropy(&mut self) -> u64 {
-        self.0.entropy()
+        self.host.entropy()
     }
 
     fn secret_bytes(&mut self, count: usize) -> Result<Vec<u8>, wizcore::HostError> {
-        self.0.secret_bytes(count).map_err(|error| failed(&error))
+        self.host
+            .secret_bytes(count)
+            .map_err(|error| failed(&error))
     }
 
     fn exit(&mut self, code: u8) {
-        self.0.request_exit(code);
+        self.host.request_exit(code);
     }
 
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, wizcore::HostError> {
-        self.0
+        self.host
             .fs_list_dir(&path.into())
             .map_err(|error| failed(&error))
     }

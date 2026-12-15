@@ -342,6 +342,15 @@ fn bindings(modules: &[ModuleData]) -> Done<Vec<foreign::Binding>> {
             let ast::Item::Foreign(def) = declaration else {
                 continue;
             };
+            if def.kind == ast::ForeignKind::Component {
+                let Some(component) = wizc::foreign::declaration::read(def, ast) else {
+                    return stuck("a component without a canonical declaration");
+                };
+                if !component.imports.is_empty() || !component.resources.is_empty() {
+                    return outside("component imports or guest resources");
+                }
+                continue;
+            }
             let Some(binding) = wizc::foreign::binding::read(def, ast) else {
                 continue;
             };
@@ -2903,6 +2912,15 @@ impl<'checked> Elaborator<'checked> {
             CallTarget::Builtin(builtin) => {
                 let kind = self.world.builtin(*builtin).written.kind;
                 let prim = match kind {
+                    Builtin::ComponentInstantiate => {
+                        Prim::Component(body.module.0, foreign::ComponentOp::Instantiate)
+                    }
+                    Builtin::ComponentCall => {
+                        Prim::Component(body.module.0, foreign::ComponentOp::Call)
+                    }
+                    Builtin::ComponentClose => {
+                        Prim::Component(body.module.0, foreign::ComponentOp::Close)
+                    }
                     Builtin::NativeTwin => Prim::NativeTwin(body.module.0),
                     Builtin::NativeCall => Prim::NativeCall,
                     Builtin::Cap(CapOp::Delegate) => Prim::Delegate(self.data_struct(DELEGATED)?),

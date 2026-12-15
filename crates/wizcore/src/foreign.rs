@@ -78,6 +78,105 @@ impl Parameter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ComponentOp {
+    Instantiate,
+    Call,
+    Close,
+}
+
+#[derive(Debug)]
+pub struct ComponentCall<'call> {
+    pub module: u32,
+    pub item: u32,
+    pub action: Action<'call>,
+    pub option: u32,
+    pub result: u32,
+}
+
+#[derive(Debug)]
+pub enum Action<'call> {
+    Instantiate,
+    Call {
+        instance: u64,
+        member: usize,
+        arguments: &'call [Value],
+    },
+    Close {
+        instance: u64,
+    },
+}
+
+#[derive(Debug)]
+pub enum ComponentError {
+    Panic(String),
+    Trap(String),
+    Fuel(u64),
+    Invalid(&'static str),
+}
+
+pub(crate) fn component(
+    program: &Program,
+    driver: &mut dyn Driver,
+    module: u32,
+    op: ComponentOp,
+    arguments: &[Value],
+) -> Outcome {
+    let operands = match arguments {
+        [Value::Tuple(operands)] => operands.as_slice(),
+        [Value::Int(_)] => arguments,
+        _ => return Outcome::Undefined("a component primitive without its operands"),
+    };
+    let [Value::Int(item), fields @ ..] = operands else {
+        return Outcome::Undefined("a component primitive without its declaration");
+    };
+    let Ok(item) = u32::try_from(*item) else {
+        return Outcome::Undefined("an invalid component declaration index");
+    };
+    let action = match (op, fields) {
+        (ComponentOp::Instantiate, []) => Action::Instantiate,
+        (
+            ComponentOp::Call,
+            [
+                Value::Int(member),
+                Value::Int(0),
+                Value::Int(instance),
+                args @ ..,
+            ],
+        ) if *member >= 0 && *instance > 0 => Action::Call {
+            instance: *instance as u64,
+            member: *member as usize,
+            arguments: args,
+        },
+        (ComponentOp::Close, [Value::Int(0), Value::Int(instance)]) if *instance > 0 => {
+            Action::Close {
+                instance: *instance as u64,
+            }
+        }
+        _ => return Outcome::Undefined("invalid operands for a component operation"),
+    };
+    let request = ComponentCall {
+        module,
+        item,
+        action,
+        option: program.option,
+        result: program.result,
+    };
+    match driver.component(request) {
+        Ok(value) => done(value),
+        Err(ComponentError::Panic(message)) => panic(message),
+        Err(ComponentError::Trap(message)) => Outcome::Failed {
+            fail: crate::prim::Fail::ComponentTrap(message),
+            rest: vec![],
+        },
+        Err(ComponentError::Fuel(limit)) => Outcome::Failed {
+            fail: crate::prim::Fail::ComponentFuel(limit),
+            rest: vec![],
+        },
+        Err(ComponentError::Invalid(message)) => Outcome::Undefined(message),
+    }
+}
+
 impl Member {
     fn check(&self, arguments: &[Value]) -> Result<(), String> {
         if arguments.len() != self.parameters.len() {

@@ -70,6 +70,8 @@ pub(crate) enum Outcome {
 
 pub(crate) enum Fail {
     Panic(String),
+    ComponentTrap(String),
+    ComponentFuel(u64),
     Exit(u8),
 }
 
@@ -98,6 +100,7 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Now
         | Prim::RandomInt => Rule::PHost,
         Prim::NativeTwin(_) | Prim::NativeCall => Rule::PNative,
+        Prim::Component(..) => Rule::PComponent,
         Prim::Process(_) => Rule::PProcess,
         Prim::Net(_) => Rule::PNet,
         Prim::Mint(_)
@@ -350,6 +353,9 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
     let mut args = args.into_iter();
     let mut next = || args.next().unwrap_or(Value::Hole);
     match prim {
+        Prim::Component(module, op) => {
+            crate::foreign::component(program, host.driver, module, op, args.as_slice())
+        }
         Prim::NativeTwin(module) => {
             crate::foreign::native_twin(program, host.driver(), module, args.as_slice())
         }

@@ -990,7 +990,12 @@ impl Machine<'_> {
                     self.raise(failure);
                 }
             }
-            Some(failure) if matches!(failure.kind, Kind::Panic | Kind::Limit { .. }) => {
+            Some(failure)
+                if matches!(
+                    failure.kind,
+                    Kind::Panic | Kind::Limit { .. } | Kind::ComponentTrap | Kind::ComponentFuel(_)
+                ) =>
+            {
                 self.fire(Rule::RDomainFail);
                 if restarts < limit {
                     self.fire(Rule::RRestart);
@@ -1372,7 +1377,8 @@ impl Machine<'_> {
                 let value = match prim {
                     Prim::FaultKind => {
                         let kind = match failure.kind {
-                            Kind::Limit { .. } => "ResourceLimit",
+                            Kind::Limit { .. } | Kind::ComponentFuel(_) => "ResourceLimit",
+                            Kind::ComponentTrap => "ComponentTrap",
                             _ => "Panic",
                         };
                         let data = program.fault_kind;
@@ -1388,7 +1394,7 @@ impl Machine<'_> {
                         Value::datum(data, ctor as u32, Vec::new())
                     }
                     Prim::FaultMessage => Value::str(&match failure.kind {
-                        Kind::Limit { .. } => render::headline(failure),
+                        Kind::Limit { .. } | Kind::ComponentFuel(_) => render::headline(failure),
                         _ => failure.message.clone(),
                     }),
                     Prim::FaultSummary => Value::str(&render::summary(failure)),

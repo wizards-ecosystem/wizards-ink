@@ -363,6 +363,7 @@ pub enum Prim {
     Revocable,
     Revoke,
     Files(FileOp),
+    Component(u32, crate::foreign::ComponentOp),
     NativeTwin(u32),
     NativeCall,
     Process(crate::machine::process::Op),

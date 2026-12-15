@@ -227,7 +227,11 @@ pub(super) fn judge(
         limit: ExecutionProfile::default().max_call_depth(),
         schedule,
     };
-    let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
+    let mut world = world::World::new(
+        host(case, scheduled_by(ScheduleStrategy::Fifo)),
+        &built.modules,
+        &built.launch,
+    );
     let budget = wizcore::Budget {
         steps: ORACLE_STEPS,
         watch: if watch { SOAK_WATCH } else { 0 },
@@ -254,7 +258,7 @@ pub(super) fn judge(
                 };
                 return Judgement::Fails(format!("the oracle disagrees: {difference}{alike}"));
             }
-            let asked = world.0.host_occurrences();
+            let asked = world.host.host_occurrences();
             if asked != requests {
                 let at = asked
                     .iter()
@@ -483,7 +487,11 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
         limit,
         schedule: wizcore::Schedule::Fifo,
     };
-    let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
+    let mut world = world::World::new(
+        host(case, scheduled_by(ScheduleStrategy::Fifo)),
+        &built.modules,
+        &built.launch,
+    );
     let unwatched = wizcore::Budget {
         steps: SCHEDULE_STEPS,
         watch: 0,
@@ -516,7 +524,11 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
             limit,
             schedule: wizcore::Schedule::Explore(prefix.clone()),
         };
-        let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
+        let mut world = world::World::new(
+            host(case, scheduled_by(ScheduleStrategy::Fifo)),
+            &built.modules,
+            &built.launch,
+        );
         let run = match wizcore::run(&elaborated.program, &input, &mut world, budget) {
             Ok(run) => run,
             Err(wizcore::Stop::Stuck(stuck)) => {

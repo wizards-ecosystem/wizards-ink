@@ -120,6 +120,7 @@ pub const IMPLEMENTED: &[Rule] = &[
     Rule::PHost,
     Rule::PCap,
     Rule::PNative,
+    Rule::PComponent,
     Rule::PProcess,
     Rule::PNet,
     Rule::PSecret,
