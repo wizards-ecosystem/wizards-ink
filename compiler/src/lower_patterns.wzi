@@ -950,6 +950,11 @@ fn empty_discard(l: inout Lowering, reg: Register?, class: Ownership, at: wirm.S
     if let Some(dst) = reg {
         let pc = l.b.none(dst, at)
         l.b.set_class(pc, class)
+        let option =
+            l.program.prelude.map(fn(prelude) { prelude.option })
+                ?? panic("a pattern discard needs the image's prelude types")
+        let never = wirm.shape(&l.program, wirm.Shape.NeverShape)
+        l.b.narrow(pc, wirm.shape(&l.program, wirm.Shape.EnumShape(option, [never])))
     }
 }
 
