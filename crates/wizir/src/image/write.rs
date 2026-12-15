@@ -92,6 +92,73 @@ pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>,
     image_with(program, catalogue, None).map(|(bytes, _)| bytes)
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn declarations(program: &Program) -> Result<Vec<u8>, ImageError> {
+    super::declaration_sites(
+        &program.world.modules,
+        &program.bindings,
+        &program.components,
+    )
+    .map_err(ImageError::Unrepresentable)?;
+    if !program.components.iter().all(|site| {
+        site.declaration
+            .imports
+            .iter()
+            .chain(&site.declaration.functions)
+            .chain(
+                site.declaration
+                    .resources
+                    .iter()
+                    .flat_map(|resource| &resource.methods),
+            )
+            .all(|function| {
+                function
+                    .params
+                    .iter()
+                    .chain(std::iter::once(&function.result))
+                    .all(bounded_wit)
+            })
+    }) {
+        return Err(ImageError::Unrepresentable(
+            "a foreign type exceeds the format's nesting limit",
+        ));
+    }
+    let mut writer = Writer::new(&program.types, None);
+    writer.bytes.extend_from_slice(&super::DECLARATIONS_MAGIC);
+    writer.part = "modules";
+    writer.seq(&program.world.modules, |writer, module| writer.str(module));
+    writer.part = "foreign";
+    writer.foreign(program);
+    if writer.bytes.len() > MAX_IMAGE_BYTES {
+        return Err(ImageError::Unrepresentable(
+            "the declarations are larger than the format allows",
+        ));
+    }
+    super::read::declarations(&writer.bytes)
+        .map_err(|_| ImageError::Unrepresentable("foreign declarations cannot be decoded"))?;
+    Ok(writer.bytes)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn bounded_wit(root: &Wit) -> bool {
+    let mut pending = vec![(root, 0_u32)];
+    while let Some((wit, depth)) = pending.pop() {
+        if depth >= super::MAX_FOREIGN_TYPE_DEPTH {
+            return false;
+        }
+        match wit {
+            Wit::List(value) | Wit::Option(value) => pending.push((value, depth + 1)),
+            Wit::Result(ok, error) => {
+                pending.push((ok, depth + 1));
+                pending.push((error, depth + 1));
+            }
+            Wit::Tuple(values) => pending.extend(values.iter().map(|value| (value, depth + 1))),
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(super) fn image_fields(
     program: &Program,
     catalogue: &Catalogue,

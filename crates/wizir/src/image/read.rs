@@ -33,6 +33,57 @@ use super::{
 
 type Read<T> = Result<T, ImageError>;
 
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn declarations(bytes: &[u8]) -> Read<super::Declarations> {
+    let mut reader = Reader {
+        bytes,
+        at: 0,
+        builtins: Vec::new(),
+        size: VerifierSize::default(),
+        types: Types::default(),
+        table: 0,
+        next_type: 0,
+    };
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return reader.fail("the declarations are larger than the format allows");
+    }
+    if reader.take(super::DECLARATIONS_MAGIC.len())? != super::DECLARATIONS_MAGIC {
+        return Err(ImageError::Malformed {
+            offset: 0,
+            reason: "the bytes do not begin with declaration magic",
+        });
+    }
+    let modules = reader.seq(4, Reader::str)?;
+    let components = reader.seq(8, |reader| {
+        Ok(ComponentSite {
+            module: ModuleId(reader.u32()?),
+            item: reader.u32()?,
+            declaration: Arc::new(reader.declaration()?),
+        })
+    })?;
+    let bindings = reader.seq(8, |reader| {
+        Ok(BindingSite {
+            module: ModuleId(reader.u32()?),
+            item: reader.u32()?,
+            binding: Arc::new(reader.binding()?),
+        })
+    })?;
+    if reader.at != bytes.len() {
+        return reader.fail("bytes follow the declarations");
+    }
+    super::declaration_sites(&modules, &bindings, &components).map_err(|reason| {
+        ImageError::Malformed {
+            offset: reader.at,
+            reason,
+        }
+    })?;
+    Ok(super::Declarations {
+        modules,
+        bindings,
+        components,
+    })
+}
+
 trait Decode: Sized {
     fn decode(reader: &mut Reader<'_>) -> Read<Self>;
 }

@@ -259,8 +259,8 @@ impl<E: Extension> Machine<'_, E> {
 }
 
 impl<E: Extension> dispatch::Host for Machine<'_, E> {
-    fn program(&self) -> &Program {
-        self.program
+    fn bindings(&self) -> &[wizir::code::BindingSite] {
+        &self.program.bindings
     }
 
     fn natives(&self) -> &Natives {

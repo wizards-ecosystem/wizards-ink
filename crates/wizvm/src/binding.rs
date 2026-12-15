@@ -7,7 +7,7 @@ use wizexec::interp::value::Value;
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::Kind;
 use wizir::builtin::Builtin;
-use wizir::code::Program;
+use wizir::code::BindingSite;
 
 use super::{Site, Vm};
 
@@ -16,7 +16,8 @@ pub(super) use dispatch::Natives;
 impl Vm<'_> {
     /// Opens the authorized native bindings before entering the program.
     pub fn link_bindings(&mut self, launch: &Launch) -> Result<(), Refusal> {
-        self.natives.link(self.program, launch, &self.driver)
+        self.natives
+            .link_bindings(&self.program.bindings, launch, &self.driver)
     }
 
     pub(super) fn native(&mut self, kind: Builtin, args: &[Value], site: Site) -> Outcome {
@@ -26,8 +27,8 @@ impl Vm<'_> {
 }
 
 impl Host for Vm<'_> {
-    fn program(&self) -> &Program {
-        self.program
+    fn bindings(&self) -> &[BindingSite] {
+        &self.program.bindings
     }
 
     fn natives(&self) -> &Natives {

@@ -14,9 +14,10 @@ use wizexec::interp::value::Value;
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::{Boundary, ForeignOutcome, Kind};
 use wizir::builtin::Builtin;
-use wizir::code::Program;
+use wizir::code::ComponentSite;
 use wizir::foreign::declaration::{Declaration, Wit};
 use wizir::ids::ModuleId;
+use wizir::prelude::{OPTION, RESULT};
 use wizir::span::Span;
 
 use crate::link::{Driven, GUEST_FUEL};
@@ -36,8 +37,8 @@ pub struct Site {
 
 /// The execution engine's side of a component boundary, on the current task.
 pub trait Host {
-    /// The verified program whose generated wrapper entered the boundary.
-    fn program(&self) -> &Program;
+    fn declarations(&self) -> &[ComponentSite];
+    fn module_name(&self, module: ModuleId) -> &str;
     /// The launch's component instances, resources and locked artifacts.
     fn components(&mut self) -> &mut Components;
     /// The current driver for capability auditing and host signal policy.
@@ -115,8 +116,7 @@ impl Dispatch<'_> {
         let item = operand(fields, 0).and_then(|item| u32::try_from(item).ok());
         item.and_then(|item| {
             self.host
-                .program()
-                .components
+                .declarations()
                 .iter()
                 .find(|candidate| candidate.module == site.module && candidate.item == item)
         })
@@ -146,8 +146,7 @@ impl Dispatch<'_> {
                 "an import is satisfied by a Wizzy function or closure, one for each declared import",
             ));
         }
-        let package =
-            wizir::run_world::owner_of(self.host.program().world.module(site.module)).to_owned();
+        let package = wizir::run_world::owner_of(self.host.module_name(site.module)).to_owned();
         let prepared = self
             .host
             .components()
@@ -441,8 +440,8 @@ impl Dispatch<'_> {
 
     fn component_enums(&self) -> Enums {
         Enums {
-            option: self.host.program().world.option,
-            result: self.host.program().world.result,
+            option: OPTION,
+            result: RESULT,
         }
     }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
 use wizir::builtin::Builtin;
-use wizir::code::Program;
+use wizir::code::{BindingSite, Program};
 use wizir::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
 use wizir::ids::ModuleId;
 use wizir::numeric::{FixedInt, RawFloat};
@@ -41,7 +41,7 @@ pub struct Site {
 
 /// The execution engine's side of a native boundary on the current task.
 pub trait Host {
-    fn program(&self) -> &Program;
+    fn bindings(&self) -> &[BindingSite];
     fn natives(&self) -> &Natives;
     fn natives_mut(&mut self) -> &mut Natives;
     fn driver(&mut self) -> &mut dyn RuntimeDriver;
@@ -74,6 +74,15 @@ impl Natives {
         launch: &Launch,
         driver: &dyn RuntimeDriver,
     ) -> Result<(), Refusal> {
+        self.link_bindings(&program.bindings, launch, driver)
+    }
+
+    pub fn link_bindings(
+        &mut self,
+        bindings: &[BindingSite],
+        launch: &Launch,
+        driver: &dyn RuntimeDriver,
+    ) -> Result<(), Refusal> {
         *self = Self {
             loader: Some(thread::current().id()),
             owner: new_owner(),
@@ -82,8 +91,7 @@ impl Natives {
         if !driver.loads_native() {
             return Ok(());
         }
-        self.linked = program
-            .bindings
+        self.linked = bindings
             .iter()
             .filter(|site| launch.opens(site.module.0, site.item))
             .map(|site| {
@@ -131,8 +139,7 @@ impl Dispatch<'_> {
         let member = operand(fields, 1).and_then(|member| usize::try_from(member).ok());
         let found = item.zip(member).and_then(|(item, member)| {
             self.host
-                .program()
-                .bindings
+                .bindings()
                 .iter()
                 .find(|candidate| candidate.module == site.module && candidate.item == item)
                 .map(|candidate| (Arc::clone(&candidate.binding), member, item))

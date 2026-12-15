@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(target_family = "wasm"))]
-use wizir::code::Program;
+use wizir::code::{BindingSite, ComponentSite, Program};
 #[cfg(not(target_family = "wasm"))]
 use wizir::foreign::evidence::EvidenceClass;
 
@@ -27,6 +27,8 @@ pub const MAGIC: [u8; 8] = *b"WIZLNCH\0";
 pub const VERSION: u32 = 1;
 #[cfg(not(target_family = "wasm"))]
 const FOREIGN_VERSION: u32 = 2;
+#[cfg(not(target_family = "wasm"))]
+const EXECUTABLE_VERSION: u32 = 3;
 
 /// The foreign authority a build or runtime can enforce.
 #[cfg(not(target_family = "wasm"))]
@@ -137,9 +139,87 @@ impl LaunchRecord {
             return self.encode();
         }
         let program = wizir::image::decode(image).map_err(RecordError::Image)?;
+        let (record, _) = self.selected_for(&program, policy)?;
+        if !record.has_foreign() {
+            return record.encode();
+        }
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&FOREIGN_VERSION.to_le_bytes());
+        out.extend_from_slice(&sha256(image));
+        record.write_root(&mut out);
+        record.write_foreign(&mut out)?;
+        Ok(out)
+    }
+
+    pub fn encode_executable(
+        &self,
+        program: &Program,
+        policy: ForeignPolicy,
+    ) -> Result<Vec<u8>, RecordError> {
+        wizir::verify::verify(program)
+            .map_err(wizir::image::ImageError::Unverified)
+            .map_err(RecordError::Image)?;
+        let (record, has_sites) = self.selected_for(program, policy)?;
+        if !has_sites {
+            return record.encode();
+        }
+        let declarations =
+            wizir::image::encode_declarations(program).map_err(RecordError::Image)?;
+        let length = u32::try_from(declarations.len())
+            .map_err(|_| RecordError::Foreign("executable declarations exceed u32"))?;
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&EXECUTABLE_VERSION.to_le_bytes());
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&declarations);
+        record.write_root(&mut out);
+        record.write_foreign(&mut out)?;
+        Ok(out)
+    }
+
+    pub fn decode_executable(
+        bytes: &[u8],
+        trusted_root: &Path,
+    ) -> Result<(Self, wizir::image::Declarations), RecordError> {
+        let mut reader = Reader { bytes, at: 0 };
+        match reader.version()? {
+            VERSION => {
+                let record = reader.root()?;
+                reader.end()?;
+                Ok((record, wizir::image::Declarations::default()))
+            }
+            EXECUTABLE_VERSION => {
+                let declarations = wizir::image::decode_declarations(reader.blob()?)
+                    .map_err(RecordError::Image)?;
+                let mut record = reader.root()?;
+                reader.foreign(&mut record.launch, trusted_root)?;
+                reader.end()?;
+                let selected = ForeignSites::from_sites(
+                    &record.launch,
+                    &declarations.modules,
+                    &declarations.bindings,
+                    &declarations.components,
+                )?;
+                if selected.libraries.is_empty() && selected.components.is_empty() {
+                    return Err(
+                        reader.error("an empty executable descriptor must use the plain format")
+                    );
+                }
+                selected.validate(&record.launch, ForeignPolicy::BindingsAndComponents)?;
+                Ok((record, declarations))
+            }
+            _ => Err(reader.error("a launch record version this runtime does not read")),
+        }
+    }
+
+    fn selected_for(
+        &self,
+        program: &Program,
+        policy: ForeignPolicy,
+    ) -> Result<(Self, bool), RecordError> {
         let mut record = self.clone();
         record.launch.natives.sort();
-        let selected = ForeignSites::new(&record.launch, &program)?;
+        let selected = ForeignSites::new(&record.launch, program)?;
+        let has_sites = !selected.libraries.is_empty() || !selected.components.is_empty();
         if let Some(sources) = &mut record.launch.components {
             sources
                 .libraries
@@ -156,15 +236,7 @@ impl LaunchRecord {
             }
         }
         selected.validate(&record.launch, policy)?;
-        if !record.has_foreign() {
-            return record.encode();
-        }
-        let mut out = MAGIC.to_vec();
-        out.extend_from_slice(&FOREIGN_VERSION.to_le_bytes());
-        out.extend_from_slice(&sha256(image));
-        record.write_root(&mut out);
-        record.write_foreign(&mut out)?;
-        Ok(out)
+        Ok((record, has_sites))
     }
 
     /// Reads the launch for this embedded image. The caller supplies an absolute, trusted artifact
@@ -265,10 +337,24 @@ impl<'program> ForeignSites<'program> {
                 "root grants are not the effects the image's code reaches",
             ));
         }
+        Self::from_sites(
+            launch,
+            &program.world.modules,
+            &program.bindings,
+            &program.components,
+        )
+    }
+
+    fn from_sites(
+        launch: &Launch,
+        modules: &'program [String],
+        bindings: &'program [BindingSite],
+        declared_components: &'program [ComponentSite],
+    ) -> Result<Self, RecordError> {
         let mut sites = BTreeSet::new();
         let mut reaches = BTreeSet::new();
         let mut libraries = BTreeSet::new();
-        for site in &program.bindings {
+        for site in bindings {
             let key = (site.module.0, site.item);
             if launch.opens.contains(&key) {
                 if !sites.insert(key) {
@@ -284,8 +370,11 @@ impl<'program> ForeignSites<'program> {
                     ));
                 }
                 libraries.insert(binding.library.as_str());
+                let module = modules
+                    .get(site.module.0 as usize)
+                    .ok_or(RecordError::Foreign("a binding names an absent module"))?;
                 reaches.insert(NativeReach {
-                    binding: format!("{}.{}", program.world.module(site.module), binding.name),
+                    binding: format!("{module}.{}", binding.name),
                     class: binding.class,
                 });
             }
@@ -303,8 +392,11 @@ impl<'program> ForeignSites<'program> {
             ));
         }
         let mut components = BTreeMap::<_, BTreeSet<_>>::new();
-        for site in &program.components {
-            let package = wizir::run_world::owner_of(program.world.module(site.module));
+        for site in declared_components {
+            let module = modules
+                .get(site.module.0 as usize)
+                .ok_or(RecordError::Foreign("a component names an absent module"))?;
+            let package = wizir::run_world::owner_of(module);
             components
                 .entry(package)
                 .or_default()
@@ -511,6 +603,18 @@ impl Reader<'_> {
         let text = std::str::from_utf8(text).map_err(|_| self.error("a name that is not UTF-8"))?;
         self.at += len;
         Ok(text.to_string())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn blob(&mut self) -> Result<&[u8], RecordError> {
+        let len = self.u32()? as usize;
+        let bytes = self
+            .bytes
+            .get(self.at..)
+            .and_then(|rest| rest.get(..len))
+            .ok_or_else(|| self.error("declarations past the end of the record"))?;
+        self.at += len;
+        Ok(bytes)
     }
 }
 

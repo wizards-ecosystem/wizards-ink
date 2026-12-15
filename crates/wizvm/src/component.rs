@@ -8,7 +8,7 @@ use wizexec::interp::value::Value;
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::Kind;
 use wizir::builtin::Builtin;
-use wizir::code::Program;
+use wizir::code::ComponentSite;
 
 use super::{Site, Vm};
 
@@ -25,8 +25,12 @@ impl Vm<'_> {
 }
 
 impl Host for Vm<'_> {
-    fn program(&self) -> &Program {
-        self.program
+    fn declarations(&self) -> &[ComponentSite] {
+        &self.program.components
+    }
+
+    fn module_name(&self, module: ModuleId) -> &str {
+        self.program.world.module(module)
     }
 
     fn components(&mut self) -> &mut Components {

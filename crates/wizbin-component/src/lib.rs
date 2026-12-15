@@ -14,7 +14,7 @@ use wizexec::native::NativeHost;
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::Kind;
 use wizir::builtin::Builtin;
-use wizir::code::Program;
+use wizir::code::{ComponentSite, Program};
 use wizir::ids::ModuleId;
 use wizir::span::Span;
 
@@ -77,8 +77,12 @@ struct Caller<'call, 'run> {
 }
 
 impl Host for Caller<'_, '_> {
-    fn program(&self) -> &Program {
-        self.machine.program()
+    fn declarations(&self) -> &[ComponentSite] {
+        &self.machine.program().components
+    }
+
+    fn module_name(&self, module: ModuleId) -> &str {
+        self.machine.program().world.module(module)
     }
     fn components(&mut self) -> &mut Components {
         &mut self.machine.extension().0

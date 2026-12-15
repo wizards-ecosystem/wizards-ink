@@ -4,14 +4,20 @@
 mod read;
 mod write;
 
+#[cfg(not(target_family = "wasm"))]
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::OnceLock;
 
+#[cfg(not(target_family = "wasm"))]
+use crate::code::{BindingSite, ComponentSite};
 use crate::code::{Program, Shape};
 use crate::language::{self, Nominal};
 use crate::verify::InvalidBytecode;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
+#[cfg(not(target_family = "wasm"))]
+const DECLARATIONS_MAGIC: [u8; 8] = *b"WIZDECL\0";
 pub const FORMAT_VERSION: u32 = 12;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
@@ -104,6 +110,55 @@ impl std::error::Error for ImageError {}
 /// The program's image bytes; equal programs give equal bytes.
 pub fn encode(program: &Program) -> Result<Vec<u8>, ImageError> {
     write::image(program, catalogue())
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug, Default)]
+pub struct Declarations {
+    pub modules: Vec<String>,
+    pub bindings: Vec<BindingSite>,
+    pub components: Vec<ComponentSite>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn encode_declarations(program: &Program) -> Result<Vec<u8>, ImageError> {
+    write::declarations(program)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_declarations(bytes: &[u8]) -> Result<Declarations, ImageError> {
+    read::declarations(bytes)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn declaration_sites(
+    modules: &[String],
+    bindings: &[BindingSite],
+    components: &[ComponentSite],
+) -> Result<(), &'static str> {
+    let mut names = BTreeSet::new();
+    if !modules.iter().all(|module| names.insert(module.as_str())) {
+        return Err("module names in declarations are unique");
+    }
+    let mut sites = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for (module, item, name) in components
+        .iter()
+        .map(|site| (site.module.0, site.item, site.declaration.name.as_str()))
+        .chain(
+            bindings
+                .iter()
+                .map(|site| (site.module.0, site.item, site.binding.name.as_str())),
+        )
+    {
+        if module as usize >= modules.len() {
+            return Err("a declaration site names an existing module");
+        }
+        if !sites.insert((module, item)) || !names.insert((module, name)) {
+            return Err("declaration sites and names are unambiguous within a module");
+        }
+    }
+    Ok(())
 }
 
 /// One fixed-width little-endian field of an image, as the encoder wrote it.
