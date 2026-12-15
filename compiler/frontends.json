@@ -512,5 +512,10 @@
 {"name": "check format without a value", "args": ["check", "--format"]},
 {"name": "check flag with a value", "args": ["check", "--deny-warnings=yes"]},
 {"name": "fmt refuses a repeated flag", "args": ["fmt", "--json", "--json"]},
-{"name": "levels refuses a path", "args": ["levels", "x"]}
+{"name": "levels refuses a path", "args": ["levels", "x"]},
+{"name": "check standard library", "args": ["check", "--std", "--deny-warnings"]},
+{"name": "check standard library json", "args": ["check", "--std", "--format", "json"]},
+{"name": "check standard library sarif", "args": ["check", "--std", "--format=sarif"]},
+{"name": "check standard library beside a file", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "--deny-warnings", "--std", "{dir}/clean.wzi"]},
+{"name": "check file beside the standard library", "files": {"clean.wzi": "fn main() {}\n"}, "args": ["check", "{dir}/clean.wzi", "--format", "json", "--std"]}
 ]

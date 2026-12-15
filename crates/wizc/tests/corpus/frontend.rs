@@ -533,9 +533,14 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
     // The toolchain checks standard-library bodies when it is built; a project check reports none.
-    assert!(!stderr.contains("std/json.wzi"), "{stderr}");
+    assert!(!stdout.contains("std/json.wzi"), "{stdout}");
     assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
+    let (code, stdout, stderr) = run(&standard_error, &["check", "--std"]);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[unknown-method]"), "{stdout}");
+    assert!(stdout.contains("std/json.wzi"), "{stdout}");
+    assert!(!stdout.contains("std: ok"), "{stdout}");
 
     let mut missing = args;
     missing[2] = "missing";

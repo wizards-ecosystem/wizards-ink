@@ -14,7 +14,7 @@ command in these tables runs today unless its row says otherwise;
 | --- | --- |
 | `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` + the project instruction files |
 | `wzi run [file]` | Type-check and execute on the bytecode VM. |
-| `wzi check` | Type-check only; structured diagnostics. Standard-library bodies are checked when the toolchain is built: a check types only those its program reaches and reports nothing inside them |
+| `wzi check` | Type-check only; structured diagnostics. Standard-library bodies are checked when the toolchain is built: a check types only those its program reaches and reports nothing inside them. `--std` checks the standard library itself, every body included |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
 

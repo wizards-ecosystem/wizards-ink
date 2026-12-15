@@ -17,8 +17,8 @@ enum Format {
     Sarif
 }
 
-/// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline]`, answered as
-/// stage 0 answers it.
+/// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline] [--std]`,
+/// answered as stage 0 answers it.
 pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
     let parsed = tool_args.parse(accepted, words) ?? return
     let path = parsed.positionals.get(0)
@@ -42,20 +42,20 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
         root: None,
         toolchain: tree.running,
     )
-    let target = query_inputs.target_of(caps, path)
+    let standard = parsed.flags.contains("--std")
+    let opened = if standard {
+        query_inputs.open_standard(caps, input)
+    } else {
+        let target = query_inputs.target_of(caps, path)
+        query_inputs.open_checked(caps, input, target, Map<String, String>(), false)
+    }
     if format == Format.Sarif {
-        if !tool_sarif.check(caps, input, target, Map<String, String>(), deny) {
+        if !tool_sarif.check(caps, input, opened, deny) {
             exit(1)
         }
         return
     }
-    let snapshot = match query_inputs.open_checked(
-        caps,
-        input,
-        target,
-        Map<String, String>(),
-        false,
-    ) {
+    let snapshot = match opened {
         Ok(snapshot) => snapshot
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)
@@ -79,7 +79,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
             io.write("{diagnostics.render(row.source, row.issue)}\n\n")
         }
         if clean {
-            let shown = path ?? "."
+            let shown = if standard { "std" } else { path ?? "." }
             io.write("{shown}: ok\n")
         }
     }
@@ -102,7 +102,7 @@ let accepted =
         command: "check",
         help: long_help,
         brief: Some(short_help),
-        flags: ["--deny-warnings", "--offline"],
+        flags: ["--deny-warnings", "--offline", "--std"],
         options: [
             Choice(
                 name: "--format",
@@ -113,10 +113,11 @@ let accepted =
         required: [],
         optional: Some(1),
         usage: "[OPTIONS] [FILE]",
+        conflicts: [("--std", "[FILE]")],
     )
 
 let long_help =
-    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n      --std\n          Check the toolchain's standard library itself, every body included\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
 
 let short_help =
-    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                    Print help (see more with '--help')\n"
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --std                     Check the toolchain's standard library itself, every body included\n  -h, --help                   Print help (see more with '--help')\n"

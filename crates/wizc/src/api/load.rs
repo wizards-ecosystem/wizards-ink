@@ -127,6 +127,19 @@ impl Session {
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
 
+    /// Opens the standard package itself, whose bodies a check of any other program reports nothing
+    /// inside.
+    pub fn open_standard_with_request(request: &CompilerRequest) -> Result<Self, CompilerError> {
+        request.poll()?;
+        let role = project::check_role_with_request(request, project::PRELUDE)?;
+        let mut inputs = DatabaseModules::new(request, role);
+        let modules = project::load_standard_with_analyzer(
+            request,
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
+        )?;
+        Self::assemble_loaded_database(request, inputs, modules, 0, false)
+    }
+
     /// Opens a whole project directory.
     pub fn open_project(root: &Path) -> Result<Self, CompilerError> {
         publish_default(|request| Self::open_project_with_request(request, root))
