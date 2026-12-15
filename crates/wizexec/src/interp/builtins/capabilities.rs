@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
-use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode};
+use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode, Removal};
 use wizir::builtin::CapOp;
 use wizir::ids::{EnumId, ModuleId, StructId};
 use wizir::prelude::{
@@ -18,6 +18,9 @@ use super::{BuiltinArgs, Host, RawOutcome};
 
 const READ: i64 = 1;
 const WRITE: i64 = 2;
+/// The places of `Changed` and `Unsynced` in `fs.Error`.
+const FS_CHANGED: u32 = 5;
+const FS_UNSYNCED: u32 = 6;
 
 type ChildIdentity = (i64, i64, String);
 
@@ -326,10 +329,13 @@ impl dyn Host + '_ {
             | C::ListDir
             | C::Stat
             | C::Lstat
+            | C::Mkdir
             | C::MkdirAll
             | C::RemoveFile
+            | C::RemoveDir
             | C::RemoveDirAll
             | C::RenameReplace
+            | C::Replace
             | C::OpenRead
             | C::OpenEntry
             | C::OpenWrite
@@ -643,6 +649,16 @@ impl dyn Host + '_ {
                 granted: format!("nothing on this host: {what}"),
                 enforcer: Enforcer::Unsupported,
             }),
+            FsFailure::Changed(message) => self.err_value(Value::new_enum(
+                self.world().fs_error,
+                FS_CHANGED,
+                [Value::str(message)],
+            )),
+            FsFailure::Unsynced(message) => self.err_value(Value::new_enum(
+                self.world().fs_error,
+                FS_UNSYNCED,
+                [Value::str(message)],
+            )),
         }
     }
 
@@ -788,10 +804,13 @@ impl dyn Host + '_ {
             C::OpenEntry => ("fs.open_entry", READ),
             C::WriteText => ("fs.write_text", WRITE),
             C::WriteBytes => ("fs.write_bytes", WRITE),
+            C::Mkdir => ("fs.mkdir", WRITE),
             C::MkdirAll => ("fs.mkdir_all", WRITE),
             C::RemoveFile => ("fs.remove_file", WRITE),
+            C::RemoveDir => ("fs.remove_dir", WRITE),
             C::RemoveDirAll => ("fs.remove_dir_all", WRITE),
             C::RenameReplace => ("fs.rename_replace", WRITE),
+            C::Replace => ("fs.replace", WRITE),
             C::OpenWrite => ("fs.open_write", WRITE),
             C::OpenAppend => ("fs.open_append", WRITE),
             C::CreateNew => ("fs.create_new", WRITE),
@@ -843,14 +862,31 @@ impl dyn Host + '_ {
                 path: path.clone().into(),
                 follow: !matches!(op, C::Lstat),
             },
-            C::MkdirAll => FsRequest::Mkdir {
+            C::Mkdir | C::MkdirAll => FsRequest::Mkdir {
                 dir,
                 path: path.clone().into(),
+                all: matches!(op, C::MkdirAll),
             },
-            C::RemoveFile | C::RemoveDirAll => FsRequest::Remove {
+            C::RemoveFile => FsRequest::Remove {
                 dir,
                 path: path.clone().into(),
-                all: matches!(op, C::RemoveDirAll),
+                what: Removal::File,
+            },
+            C::RemoveDir => FsRequest::Remove {
+                dir,
+                path: path.clone().into(),
+                what: Removal::Dir,
+            },
+            C::RemoveDirAll => FsRequest::Remove {
+                dir,
+                path: path.clone().into(),
+                what: Removal::Tree,
+            },
+            C::Replace => FsRequest::Replace {
+                dir,
+                path: path.clone().into(),
+                bytes: args.bytes(2).as_slice().to_vec(),
+                expected: observed(&args[3]),
             },
             C::RenameReplace => FsRequest::Rename {
                 dir,
@@ -1013,8 +1049,33 @@ fn metadata(found: Metadata) -> Value {
             Value::Int(found.size as i64),
             Value::Int(found.modified_ms),
             Value::str(found.identity),
+            Value::Bool(found.read_only),
         ],
     )
+}
+
+/// The `fs.Metadata?` a guest passed, as the host compares it.
+fn observed(value: &Value) -> Option<Metadata> {
+    let Value::Enum(payload) = value else {
+        unreachable!("a checked fs.Metadata? argument")
+    };
+    if payload.variant() != 0 {
+        return None;
+    }
+    let found = &payload[0];
+    let Some((_, kind)) = field(found, 0).variant_of() else {
+        unreachable!("a checked fs.Kind field")
+    };
+    let Value::Bool(read_only) = field(found, 4) else {
+        unreachable!("a checked Bool field")
+    };
+    Some(Metadata {
+        kind: files::Kind::of_variant(kind),
+        size: int(field(found, 1)) as u64,
+        modified_ms: int(field(found, 2)),
+        identity: text(field(found, 3)).to_string(),
+        read_only: *read_only,
+    })
 }
 
 fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {

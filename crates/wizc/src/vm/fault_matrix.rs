@@ -19,6 +19,9 @@ pub struct SimulationWorld {
     pub directories: BTreeSet<String>,
     #[serde(deserialize_with = "unique_text_map")]
     pub links: BTreeMap<String, String>,
+    /// Files whose permissions refuse a write.
+    #[serde(deserialize_with = "unique_directories")]
+    pub read_only: BTreeSet<String>,
     #[serde(deserialize_with = "unique_directories")]
     pub roots: BTreeSet<String>,
     pub stdin: Vec<String>,
@@ -72,6 +75,10 @@ impl SimulationWorld {
         for (path, target) in self.links {
             links.insert(normalized_path(path)?, target);
         }
+        let mut read_only = BTreeSet::new();
+        for path in self.read_only {
+            read_only.insert(normalized_path(path)?);
+        }
         let mut roots = BTreeSet::new();
         for path in self.roots {
             roots.insert(normalized_path(path)?);
@@ -80,6 +87,7 @@ impl SimulationWorld {
             files,
             directories,
             links,
+            read_only,
             roots,
             ..self
         })
@@ -171,6 +179,9 @@ impl SimulationWorld {
                 )));
             }
         }
+        for path in &self.read_only {
+            PathView::checked(path)?;
+        }
         for root in &self.roots {
             let normalized = PathView::checked(root)?;
             let directory = normalized.bytes().eq(b"/".iter().copied())
@@ -220,6 +231,7 @@ impl SimulationWorld {
             .iter()
             .map(|(path, target)| (rooted(path), target.clone()))
             .collect();
+        driver.read_only = self.read_only.iter().map(rooted).collect();
         driver.roots = self.roots.iter().map(rooted).collect();
         driver.stdin = self
             .stdin
@@ -718,6 +730,9 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     for (path, target) in &world.links {
         copy.links
             .insert(bounds::text(path)?, bounds::text(target)?);
+    }
+    for path in &world.read_only {
+        copy.read_only.insert(bounds::text(path)?);
     }
     for path in &world.roots {
         copy.roots.insert(bounds::text(path)?);

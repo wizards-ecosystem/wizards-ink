@@ -301,9 +301,10 @@ effects, under the same launch flags as `main`; no expression makes a `Caps`, so
 without the parameter reaches only the ambient surface however its run was narrowed.
 
 `std.fs.Error` is the public transparent enum `NotFound(String)`,
-`PermissionDenied(String)`, `Other(String)`, `Denied(Denial)`, or `Unsupported(String)`. The first two payloads are the requested
+`PermissionDenied(String)`, `Other(String)`, `Denied(Denial)`, `Unsupported(String)`, `Changed(String)` or `Unsynced(String)`. The first two payloads are the requested
 path; `Denied` is a capability refusing an operation; `Other` carries `"{path}: {host-message}"`; `Unsupported` carries the requested path
-when the host cannot honor the request, such as listing a directory that holds a name that is not valid Unicode
+when the host cannot honor the request, such as listing a directory that holds a name that is not valid Unicode; `Changed` says a name no
+longer held what the caller observed, so nothing changed; `Unsynced` says the change was made but the host did not confirm it durable
 ([host semantics](../design/host-semantics.md)). `std.process.Error` carries `Unsupported(String)` the same way. A module import permits the fully
 qualified `fs.Error.NotFound(path)` spelling. Importing the type itself, as
 `import std.fs.Error as FsError`, permits `FsError.NotFound(path)` and brings its variants into bare construction and pattern scope

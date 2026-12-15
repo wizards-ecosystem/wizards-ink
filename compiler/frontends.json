@@ -314,7 +314,6 @@
 },
 {
   "name": "new project",
-  "compiled": true,
   "tree": true,
   "cwd": "{dir}",
   "args": ["new", "project_one"]
@@ -502,6 +501,8 @@
 {"name": "diff certificate help", "args": ["diff-certificate", "--help"]},
 {"name": "levels", "args": ["levels"]},
 {"name": "levels json", "args": ["levels", "--json"]},
+{"name": "new over a taken path", "files": {"taken/keep.txt": "mine\n"}, "cwd": "{dir}", "tree": true, "args": ["new", "taken"]},
+{"name": "new bad name", "cwd": "{dir}", "tree": true, "args": ["new", "9lives"]},
 {
   "name": "mcp unparsable lines",
   "args": ["mcp", "--root", "{dir}"],

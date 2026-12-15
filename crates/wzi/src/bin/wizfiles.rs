@@ -107,7 +107,17 @@ fn run() -> Result<(), String> {
         ),
         _ => return Err("expected exactly one transaction operation".to_string()),
     };
-    result.map_err(|failure| format!("{}: {}", failure.code, failure.message))
+    report(result)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn report(result: Result<(), wzi::transaction::Failure>) -> Result<(), String> {
+    if let Err(failure) = result {
+        let reply = serde_json::json!({ "code": failure.code, "message": failure.message });
+        serde_json::to_writer(std::io::stdout().lock(), &reply)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -291,7 +301,7 @@ fn install() -> Result<(), String> {
     {
         return Err("extra bytes after the file transaction".to_string());
     }
-    commit_installs(&changes).map_err(|failure| format!("{}: {}", failure.code, failure.message))
+    report(commit_installs(&changes))
 }
 
 #[cfg(not(target_family = "wasm"))]

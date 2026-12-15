@@ -3,7 +3,7 @@ use std::mem::size_of;
 
 use wizexec::interp::Panic;
 use wizexec::runtime::ScriptedNetwork;
-use wizexec::runtime::files::{FsRequest, HostPath};
+use wizexec::runtime::files::{FsRequest, HostPath, Metadata};
 use wizexec::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use wizexec::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
 use wizexec::runtime::{
@@ -361,7 +361,7 @@ impl Payload for FsRequest {
             | Self::Stat { path, .. }
             | Self::Mkdir { path, .. }
             | Self::Remove { path, .. } => path.extra(weight),
-            Self::WriteFile { path, bytes, .. } => {
+            Self::WriteFile { path, bytes, .. } | Self::Replace { path, bytes, .. } => {
                 path.extra(weight)?;
                 bytes.extra(weight)
             }
@@ -398,6 +398,7 @@ impl Payload for SimulationWorld {
         self.files.extra(weight)?;
         self.directories.extra(weight)?;
         self.links.extra(weight)?;
+        self.read_only.extra(weight)?;
         self.roots.extra(weight)?;
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
@@ -637,14 +638,32 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             path: host_path(path)?,
             follow: *follow,
         },
-        FsRequest::Mkdir { dir, path } => FsRequest::Mkdir {
-            dir: *dir,
-            path: host_path(path)?,
-        },
-        FsRequest::Remove { dir, path, all } => FsRequest::Remove {
+        FsRequest::Mkdir { dir, path, all } => FsRequest::Mkdir {
             dir: *dir,
             path: host_path(path)?,
             all: *all,
+        },
+        FsRequest::Remove { dir, path, what } => FsRequest::Remove {
+            dir: *dir,
+            path: host_path(path)?,
+            what: *what,
+        },
+        FsRequest::Replace {
+            dir,
+            path,
+            bytes: data,
+            expected,
+        } => FsRequest::Replace {
+            dir: *dir,
+            path: host_path(path)?,
+            bytes: bytes(data)?,
+            expected: match expected {
+                Some(found) => Some(Metadata {
+                    identity: text(&found.identity)?,
+                    ..found.clone()
+                }),
+                None => None,
+            },
         },
         FsRequest::Rename { dir, from, to } => FsRequest::Rename {
             dir: *dir,

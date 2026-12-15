@@ -6,7 +6,9 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
 use super::bound_remainder;
-use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode};
+use super::{
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
+};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -145,18 +147,34 @@ impl HostFiles {
                 let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
-            FsRequest::Mkdir { dir, path } => {
-                self.dir(*dir)?.create_dir_all(path.to_path()?)?;
-                Ok(FsReply::Done)
-            }
-            FsRequest::Remove { dir, path, all } => {
+            FsRequest::Mkdir { dir, path, all } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
                 if *all {
-                    dir.remove_dir_all(path)?;
+                    dir.create_dir_all(path)?;
                 } else {
-                    dir.remove_file(path)?;
+                    dir.create_dir(path)?;
+                    sync_parent(dir, path).map_err(|error| unsynced(path, &error))?;
                 }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Remove { dir, path, what } => {
+                let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
+                match what {
+                    Removal::File => dir.remove_file(path)?,
+                    Removal::Dir => dir.remove_dir(path)?,
+                    Removal::Tree => dir.remove_dir_all(path)?,
+                }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Replace {
+                dir,
+                path,
+                bytes,
+                expected,
+            } => {
+                replace(self.dir(*dir)?, path.to_path()?, bytes, expected.as_ref())?;
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
@@ -239,6 +257,156 @@ impl HostFiles {
             root.open_dir(rest)?
         })
     }
+}
+
+fn replace(
+    dir: &Dir,
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&Metadata>,
+) -> Result<(), FsFailure> {
+    let leaf = path.file_name().map(Path::new).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} names no file", path.display()),
+        )
+    })?;
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent)?,
+        _ => dir.try_clone()?,
+    };
+    let found = match parent.symlink_metadata(leaf) {
+        Ok(found) if !found.is_file() => {
+            return Err(FsFailure::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )));
+        }
+        Ok(found) if found.permissions().readonly() => {
+            return Err(FsFailure::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is read-only", path.display()),
+            )));
+        }
+        Ok(found) => {
+            let id = identity(&parent, leaf, &found, false)?;
+            Some((measure(&found, id), found.permissions()))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if found.as_ref().map(|(metadata, _)| metadata) != expected {
+        return Err(changed(path));
+    }
+    let mut nonce = [0; 16];
+    crate::runtime::fill_secret(&mut nonce)?;
+    let stage = format!(".wzi-{:032x}", u128::from_le_bytes(nonce));
+    let staged = Path::new(&stage);
+    let file = create_private(&parent, &HostPath::from(stage.as_str()))?;
+    let id = file_identity(&file, &cap_std::fs::Metadata::from_file(&file)?)?;
+    let mut file = cap_std::fs::File::from_std(file);
+    let owned = || -> Result<bool, FsFailure> {
+        Ok(observe(&parent, staged)?
+            .is_some_and(|entry| entry.kind == Kind::File && entry.identity == id))
+    };
+    let install = || -> Result<(), FsFailure> {
+        file.write_all(bytes)?;
+        if let Some((_, permissions)) = found {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        if !owned()? || observe(&parent, leaf)?.as_ref() != expected {
+            return Err(changed(path));
+        }
+        if expected.is_some() {
+            parent.rename(staged, &parent, leaf)?;
+        } else if let Err(error) = parent.hard_link(staged, &parent, leaf) {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Err(changed(path));
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    };
+    let installed = install();
+    if installed.is_err() || expected.is_none() {
+        let cleanup = owned().and_then(|ours| {
+            if ours {
+                parent.remove_file(staged)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = cleanup {
+            let note = format!("could not clean up {stage}: {error:?}");
+            return Err(match installed {
+                Ok(()) => {
+                    FsFailure::Unsynced(format!("{} was written, but {note}", path.display()))
+                }
+                Err(failure) => noted(failure, &note),
+            });
+        }
+    }
+    installed?;
+    sync_parent(&parent, leaf).map_err(|error| unsynced(path, &error))
+}
+
+/// What the name holds now, its last component never followed; `None` when it holds nothing.
+fn observe(dir: &Dir, path: &Path) -> Result<Option<Metadata>, FsFailure> {
+    match dir.symlink_metadata(path) {
+        Ok(found) => {
+            let identity = identity(dir, path, &found, false)?;
+            Ok(Some(measure(&found, identity)))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn changed(path: &Path) -> FsFailure {
+    FsFailure::Changed(format!("{} changed since it was observed", path.display()))
+}
+
+fn unsynced(path: &Path, error: &io::Error) -> FsFailure {
+    FsFailure::Unsynced(format!(
+        "{} was written, but its directory was not synced: {error}",
+        path.display()
+    ))
+}
+
+fn noted(failure: FsFailure, note: &str) -> FsFailure {
+    match failure {
+        FsFailure::Io(error) => {
+            FsFailure::Io(io::Error::new(error.kind(), format!("{error}; {note}")))
+        }
+        FsFailure::Escape(message) => FsFailure::Escape(format!("{message}; {note}")),
+        FsFailure::Changed(message) => FsFailure::Changed(format!("{message}; {note}")),
+        FsFailure::Unsynced(message) => FsFailure::Unsynced(format!("{message}; {note}")),
+        FsFailure::Unsupported(what) => FsFailure::Unsupported(what),
+    }
+}
+
+/// Makes a new or renamed entry survive a crash; only Unix can sync a directory. A `Dir` may hold
+/// a path-only descriptor, which cannot be synced, so the directory is reopened to read.
+#[cfg(unix)]
+fn sync_parent(dir: &Dir, path: &Path) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags, fsync, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            openat(&dir.open_dir(parent)?, ".", flags, Mode::empty())
+        }
+        _ => openat(dir, ".", flags, Mode::empty()),
+    };
+    Ok(fsync(opened?)?)
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature the Unix half shares"
+)]
+fn sync_parent(_dir: &Dir, _path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -327,6 +495,7 @@ fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
             .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as i64),
         identity,
+        read_only: found.permissions().readonly(),
     }
 }
 

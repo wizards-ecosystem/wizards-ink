@@ -504,6 +504,7 @@ impl RuntimeDriver for AuditDriver<'_> {
                 self.exercised(write_effect(*mode), name, Some(path.to_string()));
             }
             FsRequest::WriteFile { path, .. }
+            | FsRequest::Replace { path, .. }
             | FsRequest::CreatePrivate { path, .. }
             | FsRequest::Mkdir { path, .. }
             | FsRequest::Remove { path, .. } => {

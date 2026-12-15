@@ -28,6 +28,7 @@ impl HostFiles {
             FsRequest::Stat { .. } => "fs.lstat",
             FsRequest::Mkdir { .. } => "fs.mkdir",
             FsRequest::Remove { .. } => "fs.remove",
+            FsRequest::Replace { .. } => "fs.replace",
             FsRequest::Rename { .. } => "fs.rename",
             FsRequest::Lock { .. } => "fs.lock",
             FsRequest::Close { .. } => "fs.close",

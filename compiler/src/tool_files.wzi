@@ -7,6 +7,11 @@ import tool_paths
 import tool_wire
 import toolchain
 
+pub struct Failure {
+    code: String
+    message: String
+}
+
 pub struct InstallFile {
     path: String
     source: Bytes
@@ -76,7 +81,10 @@ pub fn install(
         }
         payload.extend(file.source)
     }
-    send(caps, tree, ["install"], payload)
+    match transaction(caps, tree, ["install"], payload) {
+        Ok(()) => Ok(())
+        Err(failure) => Err(failure.message)
+    }
 }
 
 pub fn cache(
@@ -134,7 +142,20 @@ pub fn transact(
 ) -> Result<(), String>
     uses process
 {
-    send(caps, tree, [], json.write(request).encode_utf8())
+    match commit(caps, tree, request) {
+        Ok(()) => Ok(())
+        Err(failure) => Err(failure.message)
+    }
+}
+
+pub fn commit(
+    caps: Caps,
+    tree: toolchain.Tree,
+    request: json.Value,
+) -> Result<(), Failure>
+    uses process
+{
+    transaction(caps, tree, [], json.write(request).encode_utf8())
 }
 
 pub fn registry(
@@ -150,6 +171,33 @@ pub fn registry(
         return Err(why)
     }
     Ok(answer)
+}
+
+fn transaction(
+    caps: Caps,
+    tree: toolchain.Tree,
+    args: List<String>,
+    bytes: Bytes,
+) -> Result<(), Failure>
+    uses process
+{
+    let failed = fn(message: String) { Failure(code: "commit-failed", message) }
+    let reply = match exchange(caps, tree, args, bytes) {
+        Ok(reply) => reply
+        Err(why) => return Err(failed(why))
+    }
+    if reply.len() == 0 {
+        return Ok(())
+    }
+    let text = match reply.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(failed("the transaction reply is not UTF-8"))
+    }
+    let decoded: Result<Failure, json.Error> = json.parse(text)
+    match decoded {
+        Ok(failure) => Err(failure)
+        Err(_) => Err(failed("invalid transaction reply"))
+    }
 }
 
 fn send(

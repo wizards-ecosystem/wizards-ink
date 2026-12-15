@@ -100,8 +100,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                 tool_json.member("changes", json.Value.Array(changes)),
             ],
         )
-        if let Err(why) = tool_files.transact(caps, tree, request) {
-            refuse(machine, "commit-failed", why)
+        if let Err(failure) = tool_files.commit(caps, tree, request) {
+            refuse(machine, failure.code, failure.message)
             exit(1)
         }
     }

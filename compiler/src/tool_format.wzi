@@ -145,8 +145,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                 tool_json.member("changes", json.Value.Array(changes.map(replacement))),
             ],
         )
-        if let Err(why) = tool_files.transact(caps, tree, request) {
-            tool_cli.fail(machine, "commit-failed", why)
+        if let Err(failure) = tool_files.commit(caps, tree, request) {
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
