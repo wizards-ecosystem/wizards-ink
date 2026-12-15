@@ -291,25 +291,24 @@ impl Vm<'_> {
         if cell {
             let value = self.materialize(held);
             let entry = &mut self.regs[base + reg as usize];
-            match entry {
-                Slot::Cell(cell) => *cell.borrow_mut() = value,
-                _ => {
-                    let frame = self
-                        .frames
-                        .last_mut()
-                        .expect("a cell belongs to an active frame");
-                    let cell = if matches!(&frame.ownership, CallOwnership::Cleanup) {
-                        Heap::new(RefCell::new(value))
-                    } else {
-                        frame
-                            .cells
-                            .take()
-                            .expect("a declared cell has one reserved node")
-                            .fill(RefCell::new(value))
-                    };
-                    *entry = Slot::Cell(cell);
-                }
+            if let Slot::Cell(cell) = entry {
+                *cell.borrow_mut() = value;
+                return;
             }
+            let frame = self
+                .frames
+                .last_mut()
+                .expect("a cell belongs to an active frame");
+            let cell = if matches!(&frame.ownership, CallOwnership::Cleanup) {
+                Heap::new(RefCell::new(value))
+            } else {
+                frame
+                    .cells
+                    .take()
+                    .expect("a declared cell has one reserved node")
+                    .fill(RefCell::new(value))
+            };
+            *entry = Slot::Cell(cell);
             return;
         }
         let entry = &mut self.regs[base + reg as usize];
