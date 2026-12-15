@@ -4,6 +4,7 @@ mod builtins;
 mod bytes;
 mod calls;
 mod cells;
+mod channels;
 mod closures;
 mod compare;
 mod constant;
@@ -183,6 +184,7 @@ struct Compiler<'module, M> {
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
     task_entries: BTreeMap<TypeId, FuncId>,
+    channels: bool,
     adapter_frame: usize,
 }
 
@@ -209,6 +211,10 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         program,
         module,
         runtime,
+        channels: types
+            .shapes()
+            .iter()
+            .any(|shape| matches!(shape, Shape::Chan(_))),
         layouts: Layouts::new(types),
         functions: BTreeMap::new(),
         pending: Vec::new(),

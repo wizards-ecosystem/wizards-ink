@@ -138,6 +138,7 @@ pub struct Context {
     pub admission: Admission,
     /// Nonzero when a checkpoint has something to deliver: a cancellation, a scope's failure or a signal.
     pub interrupt: u32,
+    pub(super) retired: u32,
     /// Back edges and calls left before the task yields its turn.
     pub fuel: u32,
     /// The lowest stack address code on this task's stack may grow to before it must refuse to go deeper.
@@ -157,6 +158,7 @@ impl Context {
             depth_limit: 0,
             admission: Admission::Guest,
             interrupt: 0,
+            retired: 0,
             fuel: 0,
             floor: usize::MAX,
             task: std::ptr::null_mut(),
@@ -196,6 +198,7 @@ pub const INDIRECT_SOURCE: i32 = offset_of!(Context, indirect_source) as i32;
 pub const CONTEXT_DEPTH: i32 = offset_of!(Context, depth) as i32;
 pub const CONTEXT_DEPTH_LIMIT: i32 = offset_of!(Context, depth_limit) as i32;
 pub const CONTEXT_ADMISSION: i32 = offset_of!(Context, admission) as i32;
+pub const CONTEXT_RETIRED: i32 = offset_of!(Context, retired) as i32;
 pub const CONTEXT_INTERRUPT: i32 = offset_of!(Context, interrupt) as i32;
 pub const CONTEXT_FUEL: i32 = offset_of!(Context, fuel) as i32;
 pub const CONTEXT_FLOOR: i32 = offset_of!(Context, floor) as i32;

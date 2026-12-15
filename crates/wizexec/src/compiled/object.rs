@@ -13,6 +13,7 @@ mod sequence;
 pub struct Objects<'data> {
     table: Table<'data>,
     pool: Pool,
+    pub(super) retired: Vec<NonNull<Header>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,7 @@ impl<'data> Objects<'data> {
         Self {
             table,
             pool: Pool::new(limit),
+            retired: Vec::new(),
         }
     }
 
@@ -94,6 +96,10 @@ impl<'data> Objects<'data> {
         }
         // SAFETY: The source is initialized according to this table.
         let extent = unsafe { Extent::of(self.table, source) };
+        assert!(!matches!(
+            self.table.layouts[header.layout.0 as usize].kind,
+            Kind::Channel | Kind::Task
+        ));
         let fresh = self.pool.allocate(extent.bytes)?.cast::<Header>();
         // SAFETY: The new block is disjoint, spans the whole object and carries the same layout.
         unsafe {
@@ -140,6 +146,12 @@ impl<'data> Objects<'data> {
                         pending.push(child);
                     }
                 });
+                if self.table.layouts[header.layout.0 as usize].kind == Kind::Channel {
+                    let channel = object.cast::<super::channel::Channel>().as_ptr();
+                    debug_assert!((*channel).senders.is_empty() && (*channel).receivers.is_empty());
+                    self.retired.extend((*channel).queue.drain(..));
+                    std::ptr::drop_in_place(channel);
+                }
                 self.pool.free(object.cast(), extent.bytes);
             }
         }
@@ -154,7 +166,8 @@ impl<'data> Extent<'data> {
         let (kind, size, offsets) = table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar | Kind::Erased => unreachable!("a scalar has no header"),
-            Kind::Task
+            Kind::Channel
+            | Kind::Task
             | Kind::Callable
             | Kind::Boxed
             | Kind::Dictionary

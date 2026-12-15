@@ -17,6 +17,7 @@ struct PendingClose {
 #[derive(Default)]
 pub(super) struct State {
     pending: Vec<PendingClose>,
+    retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
 }
 
@@ -103,9 +104,18 @@ pub(super) unsafe fn deliver(context: *mut Context, failure: Failure) -> Status 
 }
 
 unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>) -> R) -> R {
-    // SAFETY: enter keeps the task at this address until the last return. Runtime entries
-    // borrow it only while compiled code is stopped and release it before invoking guest code.
-    unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
+    // SAFETY: No reference to an activation survives a suspension or guest call.
+    unsafe {
+        let task = &mut *(*context).task.cast::<Task<'_, '_>>();
+        let result = visit(task);
+        if !task.memory.borrow().retired.is_empty() {
+            task.state
+                .retired
+                .append(&mut task.memory.borrow_mut().retired);
+            (*context).retired = 1;
+        }
+        result
+    }
 }
 
 pub(super) unsafe fn output(
@@ -379,6 +389,25 @@ pub unsafe extern "C" fn wizzy_alloc(
 }
 
 /// # Safety
+/// The active task owns the queues left by its last channel releases.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_collect(context: *mut Context) -> Status {
+    let mut status = abi::RETURNED;
+    // SAFETY: Detach the batch before guest closers can retire further channels.
+    unsafe {
+        while (*context).retired != 0 {
+            (*context).retired = 0;
+            let packets = active(context, |task| std::mem::take(&mut task.state.retired));
+            for packet in packets {
+                let next = wizzy_cleanup(context, packet.as_ptr());
+                status = merge(context, status, next);
+            }
+        }
+    }
+    status
+}
+
+/// # Safety
 /// The context is active. The caller just decremented the object's last count to zero.
 /// The object's initialized fields and live child counts match its layout.
 #[unsafe(no_mangle)]
@@ -587,7 +616,11 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
     // SAFETY: The current frame owns the active unwinding context.
-    unsafe { active(context, |task| task.state.unwind.trace(site)) }
+    unsafe {
+        active(context, |task| {
+            task.state.unwind.trace(site, (*context).depth)
+        })
+    }
 }
 
 /// # Safety

@@ -15,6 +15,35 @@ pub struct Failure {
     pub cause: Cause,
     pub trace: Vec<SiteId>,
     pub suppressed: Vec<Self>,
+    parents: Vec<(usize, SiteId, u32)>,
+}
+
+impl Failure {
+    pub(super) fn new(cause: Cause) -> Self {
+        Self {
+            cause,
+            trace: Vec::new(),
+            suppressed: Vec::new(),
+            parents: Vec::new(),
+        }
+    }
+
+    pub(super) fn inherit(&mut self, site: SiteId, depth: u32) {
+        if self.trace.is_empty() {
+            self.trace.push(site);
+        }
+        let index = self.trace.len() - 1;
+        if self.parents.last().is_some_and(|p| p.0 == index) {
+            self.parents.pop();
+        }
+        self.parents.push((index, site, depth));
+    }
+
+    pub(super) fn frame(&self, index: usize) -> SiteId {
+        self.parents
+            .binary_search_by_key(&index, |p| p.0)
+            .map_or(self.trace[index], |i| self.parents[i].1)
+    }
 }
 
 #[derive(Default, Debug)]
@@ -33,6 +62,7 @@ impl Unwind {
                 .into_iter()
                 .collect(),
             suppressed: Vec::new(),
+            parents: Vec::new(),
         });
         UNWINDING
     }
@@ -49,6 +79,7 @@ impl Unwind {
         }
         let mut failure = top.clone();
         failure.trace.truncate(1);
+        failure.parents.clear();
         Some(failure)
     }
 
@@ -56,15 +87,19 @@ impl Unwind {
         self.0.push(failure.clone());
     }
 
-    pub(super) fn trace(&mut self, site: SiteId) {
+    pub(super) fn trace(&mut self, site: SiteId, depth: u32) {
         if site == SiteId::CALLER {
             return;
         }
-        self.0
-            .last_mut()
-            .expect("a failure is unwinding")
-            .trace
-            .push(site);
+        let error = self.0.last_mut().expect("a failure is unwinding");
+        if error
+            .parents
+            .last()
+            .is_some_and(|&(_, _, parent)| depth >= parent)
+        {
+            return;
+        }
+        error.trace.push(site);
     }
 
     pub(super) fn suppress(&mut self) {

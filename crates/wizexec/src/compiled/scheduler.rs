@@ -1,3 +1,5 @@
+mod channels;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ptr::{self, NonNull};
@@ -28,14 +30,17 @@ pub(super) enum Request {
         entry: SpawnEntry,
         layout: LayoutId,
         site: SiteId,
+        depth: u32,
     },
     Scope(ScopeAction),
+    Channel(super::channel::Operation),
     Join(Handle),
     Cancel(Handle),
 }
 
 pub(super) enum Reply {
     Ready,
+    Received(Option<super::channel::Packet>),
     Spawned(Handle),
     Retired(Vec<Handle>, Option<Failure>),
     Failed(Failure),
@@ -100,6 +105,8 @@ fn stack(
                     start::merge(&raw mut context, status, released)
                 }
             };
+            let released = start::wizzy_collect(&raw mut context);
+            let status = start::merge(&raw mut context, status, released);
             start::finish_closes(&raw mut context, status)
         }
     })
@@ -129,6 +136,7 @@ struct Parent {
     child: usize,
     handle: Handle,
     site: SiteId,
+    depth: u32,
 }
 
 struct Runnable {
@@ -137,6 +145,7 @@ struct Runnable {
     stack: Stack,
     state: start::State,
     request: Request,
+    committed: Option<Reply>,
     scopes: Vec<Scope>,
     cancelling: bool,
     stalled: bool,
@@ -150,6 +159,7 @@ impl Runnable {
             stack,
             state: start::State::default(),
             request: Request::Start,
+            committed: None,
             scopes: Vec::new(),
             cancelling: false,
             stalled: false,
@@ -217,14 +227,6 @@ enum Progress {
     Park,
 }
 
-fn failure(cause: Cause) -> Failure {
-    Failure {
-        cause,
-        trace: Vec::new(),
-        suppressed: Vec::new(),
-    }
-}
-
 impl Scheduler<'_, '_> {
     fn run(&mut self) -> Result<(), Failure> {
         let mut slot = 0;
@@ -279,6 +281,7 @@ impl Scheduler<'_, '_> {
         entry: SpawnEntry,
         layout: LayoutId,
         site: SiteId,
+        depth: u32,
     ) -> Result<Handle, Failure> {
         let index = task.scopes.len().checked_sub(1).expect("spawn has a scope");
         let scope = &mut task.scopes[index];
@@ -290,7 +293,7 @@ impl Scheduler<'_, '_> {
             .memory
             .borrow_mut()
             .allocate(layout, size_of::<Task>())
-            .map_err(|reason| failure(Cause::Memory(reason)))?;
+            .map_err(|reason| Failure::new(Cause::Memory(reason)))?;
         let handle = object.cast::<Task>();
         // SAFETY: This new, private allocation has space for a Task. No result is live yet.
         unsafe {
@@ -334,6 +337,7 @@ impl Scheduler<'_, '_> {
             child: scope.handles.len(),
             handle,
             site,
+            depth,
         };
         scope.children.insert(parent.child, key);
         scope.handles.push(handle);
@@ -351,12 +355,18 @@ impl Scheduler<'_, '_> {
             if std::mem::replace(&mut task.cancelling, true) {
                 continue;
             }
+            if !task.state.unwind.active() {
+                task.unlink();
+            }
             pending.extend(task.children());
             self.ready.enqueue(key.slot as usize);
         }
     }
 
     fn schedule(&mut self, task: &mut Runnable) -> Progress {
+        if let Some(reply) = task.committed.take() {
+            return Progress::Resume(reply);
+        }
         let request = task.request;
         if matches!(request, Request::Start) {
             return Progress::Resume(Reply::Ready);
@@ -368,17 +378,18 @@ impl Scheduler<'_, '_> {
         let shielded = task.state.unwind.active();
         let mut interrupted = None;
         if std::mem::take(&mut task.stalled) {
-            interrupted = Some(failure(Cause::Panic(
+            interrupted = Some(Failure::new(Cause::Panic(
                 "every task is blocked: the program cannot make progress".to_owned(),
             )));
         } else if !shielded {
             if task.cancelling {
-                interrupted = Some(failure(Cause::Interrupted));
+                interrupted = Some(Failure::new(Cause::Interrupted));
             } else if let Some(scope) = task.scopes.iter_mut().find(|s| s.failure.is_some()) {
                 interrupted = scope.failure.take();
             }
         }
         if let Some(error) = interrupted {
+            task.unlink();
             for child in task.children() {
                 self.cancel(child);
             }
@@ -393,6 +404,7 @@ impl Scheduler<'_, '_> {
         let reply = match request {
             Request::Start | Request::Yield => unreachable!(),
             Request::Poll => Reply::Ready,
+            Request::Channel(op) => return self.channel(task.key, op),
             Request::Scope(ScopeAction::Enter) => {
                 if task.scopes.try_reserve(1).is_err() {
                     Reply::Failed(fiber::exhausted())
@@ -419,7 +431,8 @@ impl Scheduler<'_, '_> {
                 entry,
                 layout,
                 site,
-            } => match self.spawn(task, closure, entry, layout, site) {
+                depth,
+            } => match self.spawn(task, closure, entry, layout, site, depth) {
                 Ok(handle) => Reply::Spawned(handle),
                 Err(error) => Reply::Failed(error),
             },
@@ -436,7 +449,7 @@ impl Scheduler<'_, '_> {
                     TaskState::Taken => "joined a task whose result was already taken",
                     TaskState::Exited => "joined a task after the scope that started it exited",
                 };
-                Reply::Failed(failure(Cause::Panic(message.to_owned())))
+                Reply::Failed(Failure::new(Cause::Panic(message.to_owned())))
             }
             Request::Cancel(handle) => {
                 // SAFETY: The caller retains this handle for the duration of cancellation.
@@ -474,7 +487,7 @@ impl Scheduler<'_, '_> {
                     scope.record(cleanup);
                 }
             } else {
-                error.trace.push(parent.site);
+                error.inherit(parent.site, parent.depth);
                 scope.record(error);
             }
         }

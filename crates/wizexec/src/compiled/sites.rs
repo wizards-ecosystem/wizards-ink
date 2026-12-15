@@ -47,11 +47,11 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     let frames = &failure.trace;
     if frames.len() <= TRACE_ENDS * 2 + 1 {
         for index in 0..frames.len() {
-            frame(&mut rendered, frames, index, sites, names);
+            frame(&mut rendered, failure, index, sites, names);
         }
     } else {
         for index in 0..TRACE_ENDS {
-            frame(&mut rendered, frames, index, sites, names);
+            frame(&mut rendered, failure, index, sites, names);
         }
         writeln!(
             rendered,
@@ -60,7 +60,7 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         )
         .expect("a String accepts every write");
         for index in frames.len() - TRACE_ENDS..frames.len() {
-            frame(&mut rendered, frames, index, sites, names);
+            frame(&mut rendered, failure, index, sites, names);
         }
     }
 
@@ -130,8 +130,9 @@ fn location<'data>(failure: &Failure, sites: &'data [Site], names: &'data str) -
         })
 }
 
-fn frame(rendered: &mut String, trace: &[SiteId], index: usize, sites: &[Site], names: &str) {
-    let current = site_at(sites, trace[index]);
+fn frame(rendered: &mut String, failure: &Failure, index: usize, sites: &[Site], names: &str) {
+    let trace = &failure.trace;
+    let current = site_at(sites, failure.frame(index));
     let at = trace.get(index + 1).map_or_else(
         || current.declaration.text(names),
         |&caller| site_at(sites, caller).location.text(names),

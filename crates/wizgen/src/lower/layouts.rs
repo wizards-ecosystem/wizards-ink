@@ -44,6 +44,7 @@ pub enum Form {
     Boxed,
     Dictionary,
     Task { result: TypeId },
+    Channel { element: TypeId },
     Tuple,
     Struct { declaration: StructId },
     Enum { declaration: EnumId },
@@ -307,6 +308,7 @@ impl Layouts {
                 | Form::Erased
                 | Form::Dictionary
                 | Form::Task { .. }
+                | Form::Channel { .. }
                 | Form::Scalar(_)
                 | Form::Text => {}
                 _ => {
@@ -331,6 +333,11 @@ impl Layouts {
 
     pub(super) fn box_layout(&self, ty: TypeId) -> Option<LayoutId> {
         self.by_boxed.get(&ty).copied()
+    }
+
+    pub fn option(&mut self, world: &RunWorld, element: TypeId) -> Result<LayoutId, String> {
+        let ty = self.types.intern(Shape::Enum(world.option, vec![element]));
+        self.define(world, ty)
     }
 
     fn expands(&self, ty: TypeId, active: &[TypeId]) -> bool {
@@ -474,6 +481,17 @@ impl Layouts {
                     counted,
                 })
             }
+            Shape::Chan(element) => Ok(Layout {
+                ty,
+                form: Form::Channel { element },
+                value_size: POINTER_SIZE,
+                value_align: POINTER_ALIGN,
+                object_size: size_of::<wizexec::compiled::channel::Channel>() as u32,
+                object_align: align_of::<wizexec::compiled::channel::Channel>() as u32,
+                fields: Vec::new(),
+                variants: Vec::new(),
+                counted: Vec::new(),
+            }),
             Shape::Tuple(fields) if !fields.is_empty() => {
                 let (fields, size, align, counted) = self.fields(fields)?;
                 Ok(Layout {
@@ -559,9 +577,7 @@ impl Layouts {
                 })
             }
             Shape::Tuple(_) => Err("native layout refuses an empty tuple; use Unit".to_owned()),
-            Shape::Never | Shape::Chan(_) => {
-                Err(format!("native layout refuses unsupported shape {shape:?}"))
-            }
+            Shape::Never => Err(format!("native layout refuses unsupported shape {shape:?}")),
         }
     }
 
@@ -729,7 +745,8 @@ impl Layouts {
             | Shape::Callable(..)
             | Shape::Param(_)
             | Shape::Dict(..)
-            | Shape::Task(_) => {
+            | Shape::Task(_)
+            | Shape::Chan(_) => {
                 if matches!(shape, Shape::Struct(..)) && !self.types.rep(ty).is_block() {
                     return Err(format!("native layout refuses builtin host object {ty:?}"));
                 }
@@ -740,7 +757,7 @@ impl Layouts {
                 align_of::<Sequence>() as u32,
                 true,
             )),
-            Shape::Never | Shape::Chan(_) => Err(format!(
+            Shape::Never => Err(format!(
                 "native layout refuses unsupported field shape {shape:?}"
             )),
         }

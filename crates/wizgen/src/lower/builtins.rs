@@ -8,6 +8,7 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     bridge::wizzy_host_call,
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
+    channel::{wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive, wizzy_channel_send},
     characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
     columns::{wizzy_column, wizzy_set_combine},
     math::wizzy_math,
@@ -15,7 +16,7 @@ use wizexec::compiled::{
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     queues::{wizzy_queue_peek, wizzy_queue_pop, wizzy_queue_push},
     start::{
-        wizzy_adapt, wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_concat,
+        wizzy_adapt, wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_collect, wizzy_concat,
         wizzy_depth_exceeded, wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic,
         wizzy_remember, wizzy_replay, wizzy_reserve, wizzy_retire, wizzy_retire_index,
         wizzy_separate, wizzy_slice_len, wizzy_splice, wizzy_stack_exhausted, wizzy_suppress,
@@ -85,7 +86,12 @@ runtime! {
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
+    channel_open: wizzy_channel_open(I64,I32,I64)->I64;
+    channel_send: wizzy_channel_send(I64,I64,I64)->I32;
+    channel_receive: wizzy_channel_receive(I64,I64,I64)->I32;
+    channel_close: wizzy_channel_close(I64,I64)->I32;
     spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
+    collect: wizzy_collect(I64) -> I32;
     scope: wizzy_scope(I64, I32) -> I32;
     join: wizzy_join(I64, I64) -> I32;
     cancel: wizzy_cancel(I64, I64) -> I32;

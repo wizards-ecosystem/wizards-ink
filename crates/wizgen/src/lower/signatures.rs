@@ -85,6 +85,7 @@ pub(super) fn parts(layout: &Layout) -> Vec<Type> {
         },
         Form::Callable
         | Form::Environment
+        | Form::Channel { .. }
         | Form::Task { .. }
         | Form::Cell
         | Form::Erased

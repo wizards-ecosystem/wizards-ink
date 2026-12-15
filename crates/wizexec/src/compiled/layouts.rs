@@ -24,6 +24,7 @@ pub enum Kind {
     Heap,
     Callable,
     Task,
+    Channel,
 }
 
 #[repr(u32)]

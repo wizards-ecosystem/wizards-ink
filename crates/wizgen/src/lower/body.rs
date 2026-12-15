@@ -165,6 +165,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             } else if !flowing {
                 return Err(format!("no predecessor for instruction {pc}"));
             }
+            if pc > 0 && self.compiler.channels && flowing {
+                self.collect_retired(None);
+            }
             match op {
                 Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
                     if let Op::IncrementInt(reg, _) = op {

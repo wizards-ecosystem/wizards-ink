@@ -39,9 +39,5 @@ pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
 }
 
 pub(super) fn exhausted() -> Failure {
-    Failure {
-        cause: Cause::Memory(Refused::Exhausted),
-        trace: Vec::new(),
-        suppressed: Vec::new(),
-    }
+    Failure::new(Cause::Memory(Refused::Exhausted))
 }

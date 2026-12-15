@@ -127,6 +127,35 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().bor(failed, status)
     }
 
+    pub(super) fn collect_retired(&mut self, failed: Option<Value>) -> Option<Value> {
+        if !self.compiler.channels {
+            return failed;
+        }
+        let pending = self.context_word(abi::CONTEXT_RETIRED);
+        let check = self.b.create_block();
+        let done = self.b.create_block();
+        if failed.is_some() {
+            self.b.append_block_param(done, types::I32);
+        }
+        let previous = failed.map(Into::into);
+        self.b
+            .ins()
+            .brif(pending, check, &[], done, previous.as_slice());
+        self.b.switch_to_block(check);
+        self.b.set_cold_block(check);
+        let call = self.b.ins().call(self.runtime.collect, &[self.ctx]);
+        let status = self.b.inst_results(call)[0];
+        if let Some(failed) = failed {
+            let next = self.merge_status(failed, status);
+            self.b.ins().jump(done, &[next.into()]);
+        } else {
+            let refused = self.failure_block();
+            self.b.ins().brif(status, refused, &[], done, &[]);
+        }
+        self.b.switch_to_block(done);
+        failed.map(|_| self.b.block_params(done)[0])
+    }
+
     fn scope_call(&mut self, action: abi::ScopeAction) -> Value {
         let action = self.b.ins().iconst(types::I32, action as i64);
         let call = self.b.ins().call(self.runtime.scope, &[self.ctx, action]);
@@ -184,6 +213,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let plan = &self.compiler.program.cleanups[plan as usize];
         let mut failed = self.b.ins().iconst(types::I32, i64::from(unwinding));
         for drop in &plan.entries {
+            failed = self.collect_retired(Some(failed)).expect("cleanup status");
             failed = self.retire_scopes(&mut scope, Some(drop.slot), failed);
             for &place in &plan.vacancies {
                 if place.root == Root::Local(drop.slot) {
@@ -196,6 +226,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.release(drop.slot);
             }
         }
+        failed = self.collect_retired(Some(failed)).expect("cleanup status");
         failed = self.retire_scopes(&mut scope, None, failed);
         if let Some(reg) = plan.retiring {
             failed = self.abandon(reg, self.runtime.retire, failed);

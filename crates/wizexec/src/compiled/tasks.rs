@@ -7,7 +7,7 @@ use super::abi::{
 use super::scheduler::{self, Reply, Request};
 use super::start;
 
-unsafe fn perform(context: *mut Context, request: Request) -> Status {
+pub(super) unsafe fn perform(context: *mut Context, request: Request) -> Status {
     // SAFETY: Every operand stays owned by the suspended frame until it receives a reply.
     unsafe {
         match scheduler::switch(context, request) {
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn wizzy_scope(context: *mut Context, action: ScopeAction)
                 }
                 status
             }
-            Reply::Spawned(_) => unreachable!("a scope returns only retired handles"),
+            _ => unreachable!("a scope returns only retired handles"),
         }
     }
 }
@@ -92,6 +92,7 @@ pub unsafe extern "C" fn wizzy_spawn(
                 entry,
                 layout,
                 site,
+                depth: (*context).depth,
             },
         ) {
             Reply::Spawned(handle) => handle.as_ptr(),
