@@ -76,12 +76,12 @@ impl From<CompilerError> for Refusal {
     }
 }
 
-fn image_error(error: Failure) -> Refusal {
+fn image_error(error: &Failure) -> Refusal {
     let code = error.code();
     Refusal::new(
         code,
         "image",
-        super::super::FailureMessage(&error).to_string(),
+        super::super::FailureMessage(error).to_string(),
     )
 }
 
@@ -164,7 +164,7 @@ fn prepare(image: &Path, sha256: &str) -> Result<Vec<(String, Vec<u8>)>, Refusal
         sha256: Some(sha256.to_string()),
     }
     .read(0)
-    .map_err(image_error)?
+    .map_err(|error| image_error(&error))?
     .program;
     let mut input = std::io::stdin().lock();
     let mut line = Vec::new();

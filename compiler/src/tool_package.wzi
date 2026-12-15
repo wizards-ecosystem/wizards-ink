@@ -27,6 +27,8 @@ import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_paths
+import tool_plugin
+import tool_trust
 import toolchain
 
 /// What a lock run did: it locked, or a `deny` policy stopped it before anything was written.
@@ -216,6 +218,87 @@ fn declared_trust(file: PackageFile, found: lock.Lock) -> lock.Lock {
         .libraries
         .filter(fn(row) { trust.any(fn(step) { step.step == row.step }) })
     lock.Lock(..found, trust, libraries)
+}
+
+fn builds(
+    project: Project,
+    file: PackageFile,
+    held: lock.Lock?,
+) -> Result<List<loader.Build>, LoadError>
+    uses fs.read
+{
+    match loader.build_steps(
+        project.root,
+        project.tree.running,
+        project.language.names,
+        file,
+        held,
+    ) {
+        Ok(found) => Ok(found)
+        Err(loader.Unloaded.Refused(error)) => Err(error)
+        Err(loader.Unloaded.NotYet(what)) =>
+            Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
+        Err(loader.Unloaded.Tools(_)) => panic("a build plan precedes tool verification")
+    }
+}
+
+pub fn trust(
+    caps: Caps,
+    named: String?,
+    offline: Bool,
+) -> Result<List<tool_trust.Step>, LoadError>
+    uses env, fs, io, process, random
+{
+    let project = try open_project(caps, named)
+    if !offline {
+        try prepare(caps, project.tree, ".")
+    }
+    let (text, file) = try root_text(project)
+    let previous = try held_lock(project)
+    let held = previous.map(fn((lock, _)) { lock })
+    let work = try builds(project, file, held)
+    let plan = try tool_trust.plan(
+        caps,
+        project.tree,
+        project.folder,
+        project.standard,
+        project.language,
+        work,
+        held ?? empty_lock(project, file),
+    )
+    if work.len() > 0 {
+        let (current, _) = try root_text(project)
+        if current != text
+            || (try held_lock(project)).map(fn((_, raw)) { raw })
+                != previous.map(fn((_, raw)) { raw }) {
+            return Err(loader.stale("the package or lock changed while its plugins ran"))
+        }
+        let fresh = try builds(project, file, held)
+        for index in 0..fresh.len() {
+            let build = fresh[index]
+            let row = plan.candidate.trust[index]
+            if row.artifact != build.artifact
+                || row.inputs != loader.tree_digest(build.inputs) {
+                return Err(
+                    loader.stale(
+                        "the inputs to step `{row.step}` changed while its plugin ran",
+                    ),
+                )
+            }
+            if build.plugin.tools.len() > 0 {
+                let pins = try tool_plugin.pins(caps, project.tree, build.plugin.tools)
+                if row.tools != pins.tools.values().sorted() {
+                    return Err(
+                        loader.stale(
+                            "the tools of step `{row.step}` changed while its plugin ran",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    let _ = try publish(caps, project, previous, plan.candidate, plan.changes)
+    Ok(plan.steps)
 }
 
 pub fn audit(
@@ -568,7 +651,7 @@ fn lock_project(
             tool_files.InstallFile(
                 path: "./wzi.toml",
                 original: Some(original.encode_utf8()),
-                source: text,
+                source: text.encode_utf8(),
             ),
         )
     }
@@ -592,7 +675,11 @@ fn publish(
     if relock {
         let held = previous.map(fn((_, text)) { text.encode_utf8() })
         edits.push(
-            tool_files.InstallFile(path: "./wzi.lock", original: held, source: emitted),
+            tool_files.InstallFile(
+                path: "./wzi.lock",
+                original: held,
+                source: emitted.encode_utf8(),
+            ),
         )
     }
     if let Err(why) = tool_files.install(caps, project.tree, edits) {
@@ -658,6 +745,8 @@ fn assessed(
     ) {
         Ok(found) => found
         Err(loader.Unloaded.Refused(error)) => return Err(error)
+        Err(loader.Unloaded.Tools(_)) =>
+            panic("package assessment only verifies declarations")
         Err(loader.Unloaded.NotYet(what)) =>
             return Err(LoadError(code: "not-yet", path: ".", message: "not yet: {what}"))
     }
@@ -769,7 +858,16 @@ pub fn checked(
         root: None,
         toolchain: tree.running,
     )
-    query_inputs.open_checked(caps, input, target, Map<String, String>(), every)
+    let sources = Map<String, String>()
+    let names = match query_inputs.open_checked(caps, input, target, sources, every) {
+        Err(query_inputs.OpenError.Tools(names)) => names
+        opened => return opened
+    }
+    let found = match tool_plugin.pins(caps, tree, names) {
+        Ok(found) => found
+        Err(error) => return Err(query_inputs.OpenError.Load(error))
+    }
+    query_inputs.open_with_tools(caps, input, target, sources, every, found.tools)
 }
 
 /// Puts every registry package the project's lock pins in `.wzi/cache`, from the registries its

@@ -2,12 +2,12 @@ import std.io
 import std.json
 import package_report
 import tool_args
-import tool_cli
 import tool_json
 import tool_package
+import tool_trust
 
 pub fn run(caps: Caps, named: String?, words: List<String>)
-    uses env, fs.read, io, proc, process
+    uses env, fs, io, proc, process, random
 {
     let parsed =
         tool_args.parse_many(
@@ -26,12 +26,11 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         return
     }
     if parsed.flags.contains("--trust") {
-        tool_cli.fail(
-            machine,
-            "not-yet",
-            "audit --trust requires running the build steps and recording their outputs, which this compiler does not yet support",
-        )
-        exit(1)
+        match tool_package.trust(caps, named, parsed.flags.contains("--offline")) {
+            Ok(steps) => show_trust(machine, steps)
+            Err(error) => tool_package.refuse(error)
+        }
+        return
     }
     match tool_package.audit(caps, named, parsed.flags.contains("--offline")) {
         Ok((identity, report)) => {
@@ -53,6 +52,35 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
         Err(error) => tool_package.refuse(error)
     }
+}
+
+fn show_trust(machine: Bool, steps: List<tool_trust.Step>) uses io {
+    if machine {
+        io.write("{tool_json.pretty(tool_trust.document(steps))}\n")
+    } else {
+        if steps.len() == 0 {
+            io.write("no build steps: `wzi.toml` declares no `[build.<step>]`\n")
+        }
+        for step in steps {
+            if step.runs > 0 {
+                for tool in step.tools {
+                    let name = tool.split(":")[0]
+                    io.eprint(
+                        "warning[unconfined-tool]: step `{step.step}` ran `{name}`, a child process with this host's authority; its trust row pins its sha256 and nothing else confines it\n",
+                    )
+                }
+            }
+            let ran = match step.runs {
+                0 => "from the build cache"
+                1 => "ran once"
+                runs => "ran {runs} times with the same outputs"
+            }
+            io.write(
+                "trusted {step.step} ({step.plugin}, {ran}): {step.outputs.join(", ")}\n",
+            )
+        }
+    }
+    io.flush()
 }
 
 fn show_acknowledgment(
@@ -86,7 +114,7 @@ let acknowledge_option = "--acknowledge <PACKAGE@VERSION> <FACT> <DIGEST>"
 let accepted =
     tool_args.Spec(
         command: "audit",
-        help: "Show the six facts of every locked package under the project's policy\n\nUsage: wzi audit [OPTIONS]\n\nOptions:\n      --json\n          Emit the facts and the program identity as JSON\n      --acknowledge <PACKAGE@VERSION> <FACT> <DIGEST>\n          Record a reviewed change in `wzi.lock` instead of auditing\n      --trust\n          Run build steps and record their outputs (not yet supported)\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n",
+        help: "Show the six facts of every locked package under the project's policy\n\nUsage: wzi audit [OPTIONS]\n\nOptions:\n      --json\n          Emit the facts and the program identity as JSON\n      --acknowledge <PACKAGE@VERSION> <FACT> <DIGEST>\n          Record a reviewed change in `wzi.lock` instead of auditing\n      --trust\n          Run the build steps, place their outputs and record a trust row for each\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n",
         brief: None,
         flags: ["--json", "--offline", "--trust"],
         options: [

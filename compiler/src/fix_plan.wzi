@@ -43,6 +43,7 @@ pub fn make(
     root: String,
     opened: Snapshot,
     complete: Bool,
+    source: Snapshot?,
 ) -> Result<Plan, Refusal>
     uses env, fs.read
 {
@@ -210,7 +211,7 @@ pub fn make(
                 caps,
                 input,
                 root,
-                opened,
+                source ?? opened,
                 Map<String, String>(),
                 touched,
                 renamed,

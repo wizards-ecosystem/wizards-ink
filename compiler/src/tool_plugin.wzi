@@ -1,0 +1,233 @@
+import std.fs
+import std.json
+import entry.Selection
+import image
+import language
+import loader
+import loader.Build
+import loader.TreeFile
+import manifest
+import manifest.LoadError
+import query_inputs
+import tool_files
+import tool_program
+import tool_sarif
+import tool_stage
+import toolchain
+
+pub struct Pins {
+    triple: String
+    tools: Map<String, String>
+}
+
+struct File {
+    path: String
+    length: Int
+}
+
+struct Request {
+    step: String
+    plugin: String
+    environment: List<String>
+    tools: List<String>
+    network: Bool
+    outputs: List<String>
+    inputs: List<File>
+}
+
+struct Refusal {
+    code: String
+    path: String
+    message: String
+}
+
+struct Answer {
+    error: Refusal?
+    triple: String?
+    tools: List<String>?
+    files: List<File>?
+}
+
+fn invalid(why: String) -> LoadError {
+    manifest.refusal("plugin-failed", "wizhost", None, why)
+}
+
+fn answer(bytes: Bytes) -> Result<(Answer, Int), LoadError> {
+    var end = 0
+    while end < bytes.len() && end < 16777216 && bytes[end] != 0x0a {
+        end += 1
+    }
+    if end >= bytes.len() || end >= 16777216 {
+        return Err(invalid("missing or oversized reply header"))
+    }
+    let text = match bytes[0..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(invalid("the reply header is not UTF-8"))
+    }
+    let decoded: Result<Answer, json.Error> = json.parse(text)
+    match decoded {
+        Ok(found) => {
+            if let Some(error) = found.error {
+                return Err(
+                    LoadError(code: error.code, path: error.path, message: error.message),
+                )
+            }
+            Ok((found, end + 1))
+        }
+        Err(_) => Err(invalid("invalid reply header"))
+    }
+}
+
+pub fn pins(
+    caps: Caps,
+    tree: toolchain.Tree,
+    names: List<String>,
+) -> Result<Pins, LoadError>
+    uses env, process
+{
+    var args = ["tools", "--"]
+    args.extend(names)
+    let host = tool_stage.host(tree)
+    let bytes = match tool_files.exchange_with(
+        caps,
+        host,
+        args,
+        Bytes(),
+        tool_stage.environment(caps),
+        16777216,
+    ) {
+        Ok(bytes) => bytes
+        Err(why) => return Err(invalid(why))
+    }
+    let (header, end) = try answer(bytes)
+    let triple = header.triple ?? return Err(invalid("missing host target"))
+    let listed = header.tools ?? return Err(invalid("missing tool identities"))
+    var tools = Map<String, String>()
+    for entry in listed {
+        let parts = entry.split(":")
+        if parts.len() != 2 || !names.contains(parts[0]) || parts[1].len() != 64 {
+            return Err(invalid("invalid tool identity"))
+        }
+        tools[parts[0]] = entry
+    }
+    if end != bytes.len() || tools.len() != names.len() || tools.len() != listed.len() {
+        return Err(invalid("incomplete or duplicate tool identities"))
+    }
+    Ok(Pins(triple, tools))
+}
+
+pub fn compile(
+    caps: Caps,
+    tree: toolchain.Tree,
+    standard: fs.Dir,
+    language: language.Language,
+    build: Build,
+) -> Result<Bytes, LoadError>
+    uses fs.read
+{
+    let step = build.step.name
+    let refuse =
+        fn(why: String) {
+            manifest.refusal(
+                "invalid-plugin",
+                step,
+                None,
+                "the plugin of step `{step}` does not check: {why}",
+            )
+        }
+    let loaded = match query_inputs.complete(standard, build.modules, language.names) {
+        Ok(loaded) => loaded
+        Err(error) => {
+            let (_, why) = query_inputs.error_detail(error)
+            return Err(refuse(why))
+        }
+    }
+    let checked = match query_inputs.snapshot(
+        standard,
+        loaded,
+        language,
+        Selection.ProjectMain,
+        true,
+    ) {
+        Ok(checked) => checked
+        Err(why) => return Err(refuse(why))
+    }
+    let rows = match tool_sarif.checked_rows(checked) {
+        Ok(rows) => rows
+        Err(why) => return Err(refuse(why))
+    }
+    for row in rows {
+        if !row.issue.warning {
+            return Err(refuse(row.issue.message))
+        }
+    }
+    let source = tool_program.Source(tree, root: ".", checked)
+    match tool_program.lower(caps, source, false) {
+        Ok(program) => Ok(image.encode(program))
+        Err(why) => Err(refuse(why))
+    }
+}
+
+fn request(build: Build) -> Bytes {
+    let description = Request(
+        step: build.step.name,
+        plugin: build.step.plugin,
+        environment: build.plugin.environment,
+        tools: build.plugin.tools,
+        network: build.plugin.network,
+        outputs: build.step.outputs,
+        inputs: build
+            .inputs
+            .map(fn(file) { File(path: file.path, length: file.content.len()) }),
+    )
+    var bytes = "{json.write(description)}\n".encode_utf8()
+    for file in build.inputs {
+        bytes.extend(file.content)
+    }
+    bytes
+}
+
+pub fn run(
+    caps: Caps,
+    tree: toolchain.Tree,
+    build: Build,
+    program: Bytes,
+    triple: String,
+) -> Result<List<TreeFile>, LoadError>
+    uses env, fs, io, process, random
+{
+    let body = request(build)
+    let host = tool_stage.host(tree)
+    let environment = tool_stage.environment(caps)
+    let result = tool_stage.staged(
+        caps,
+        program,
+        fn(path, digest) {
+            let args = ["plugin", path, "--sha256={digest}"]
+            tool_files.exchange_with(caps, host, args, body, environment, 83886080)
+        },
+    )
+    let bytes = match result {
+        Ok(bytes) => bytes
+        Err(why) => return Err(invalid(why))
+    }
+    let (header, start) = try answer(bytes)
+    let files = header.files ?? return Err(invalid("missing output files"))
+    if header.triple != Some(triple)
+        || files.map(fn(file) { file.path }) != build.step.outputs {
+        return Err(invalid("the target or output list changed"))
+    }
+    var outputs = List<TreeFile>()
+    var at = start
+    for file in files {
+        if file.length < 0 || file.length > bytes.len() - at {
+            return Err(invalid("incomplete output file"))
+        }
+        outputs.push(loader.tree_file(file.path, bytes[at..at + file.length]))
+        at += file.length
+    }
+    if at != bytes.len() {
+        return Err(invalid("unexpected bytes after the output files"))
+    }
+    Ok(outputs)
+}

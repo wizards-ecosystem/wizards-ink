@@ -65,12 +65,13 @@ pub struct Step {
     libraries: List<(String, String)>
 }
 
-/// What a `[plugin]` table declares: its facts as a lock records them, and whether it builds
-/// native code.
 pub struct Plugin {
     facts: List<String>
     native_compiler: Bool
+    environment: List<String>
     tools: List<String>
+    network: Bool
+    reproducible: Bool
 }
 
 pub struct PackageFile {
@@ -971,7 +972,16 @@ fn read_plugin(path: String, section: Section) -> Result<Plugin, LoadError> {
     if native_compiler {
         facts.push("native_compiler")
     }
-    Ok(Plugin(facts: facts.sorted(), native_compiler, tools))
+    Ok(
+        Plugin(
+            facts: facts.sorted(),
+            native_compiler,
+            environment,
+            tools,
+            network,
+            reproducible: determinism == "reproducible",
+        ),
+    )
 }
 
 fn distinct_names(

@@ -1,0 +1,336 @@
+import std.fs
+import diagnostics
+import driver
+import fix_edits
+import fix_plan
+import fix_plan.Change
+import fix_plan.Plan
+import fix_plan.Refusal
+import format_check
+import lexer
+import loader
+import manifest
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import report.Edit
+import token.TokenKind
+import tool_paths
+
+pub struct Migration {
+    plan: Plan
+    manifest: Change
+}
+
+pub struct Intent {
+    path: String
+    original: String
+    rewritten: String
+    from: String
+    to: String
+}
+
+fn refused(code: String, message: String) -> Refusal {
+    Refusal(code, message)
+}
+
+pub fn prepare(
+    caps: Caps,
+    input: Input,
+    root: String,
+    target: query_inputs.Target,
+    to: String,
+) -> Result<Intent, Refusal>
+    uses fs.read
+{
+    if !input.toolchain.levels.contains(to) {
+        let listed = input.toolchain.levels.map(fn(level) { "`{level}`" }).join(", ")
+        return Err(
+            refused(
+                "unsupported-level",
+                "toolchain {input.toolchain.named} reads language level {listed}, not `{to}`",
+            ),
+        )
+    }
+    if let query_inputs.Target.File(path) = target {
+        return Err(
+            refused(
+                "no-level-to-migrate",
+                "{path} is a file: `wzi fix --to` moves a whole package project",
+            ),
+        )
+    }
+    let path = tool_paths.under(root, "wzi.toml")
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(error) =>
+            return Err(
+                refused(
+                    "no-level-to-migrate",
+                    "cannot read {path}: {manifest.reason(error)}: only a package project names a language level",
+                ),
+            )
+    }
+    let original = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(error) =>
+            return Err(
+                refused(
+                    "no-level-to-migrate",
+                    "cannot read {path}: {manifest.reason(error)}: only a package project names a language level",
+                ),
+            )
+    }
+    let package = match manifest.read("wzi.toml", original, true, input.toolchain) {
+        Ok(found) => found
+        Err(error) => return Err(refused(error.code, error.message))
+    }
+    let from = package.level
+    let next = if input.toolchain.levels.len() == 2 && input.toolchain.levels[1] == from {
+        Some(input.toolchain.levels[0])
+    } else {
+        None
+    }
+    if next != Some(to) {
+        let shown = match next {
+            Some(level) => "`{level}`"
+            None => "none"
+        }
+        return Err(
+            refused(
+                "no-such-migration",
+                "the root package is at level `{from}`, and `wzi fix --to` moves it to the supported level just above it, which is {shown}",
+            ),
+        )
+    }
+    let rewritten = try manifest_level(original, to, input.toolchain)
+    Ok(Intent(path, original, rewritten, from, to))
+}
+
+pub fn plan(
+    caps: Caps,
+    input: Input,
+    root: String,
+    opened: Snapshot,
+    intent: Intent,
+) -> Result<Migration, Refusal>
+    uses env, fs.read
+{
+    let from = intent.from
+    let to = intent.to
+    try checked(opened, from)
+    var modules = opened.modules
+    var program = opened.program
+    for index in 0..opened.count {
+        let module = modules[index]
+        if module.key.package != "" {
+            continue
+        }
+        let text = try moved_source(module, from, to)
+        let outlined = loader.outlined_at(text, opened.language.names, Some(to))
+        modules[index] = loader.Module(..module, outlined)
+        program.outlines[module.key] = outlined.outline
+    }
+    let previous =
+        opened.package
+            ?? return Err(
+                refused(
+                    "no-level-to-migrate",
+                    "only a package project names a language level to move from",
+                ),
+            )
+    let loaded = loader.Loaded(
+        modules: modules[0..opened.count],
+        standard: modules[opened.count..modules.len()],
+        program,
+        package: Some(loader.Package(..previous, level: to)),
+    )
+    let standard = match fs.read_only(caps, input.standard) {
+        Ok(folder) => folder
+        Err(error) =>
+            return Err(
+                refused(
+                    "cannot-read",
+                    "cannot read the standard sources: {manifest.reason(error)}",
+                ),
+            )
+    }
+    let migrated = match query_inputs.snapshot(
+        standard,
+        loaded,
+        opened.language,
+        opened.selection,
+        opened.every_body,
+    ) {
+        Ok(found) => found
+        Err(why) => return Err(refused("migration-left-errors", why))
+    }
+    try checked(migrated, to)
+    let settled = try fix_plan.make(caps, input, root, migrated, true, Some(opened))
+    var changes = List<Change>()
+    for index in 0..opened.count {
+        let before = opened.modules[index]
+        if before.key.package != "" {
+            continue
+        }
+        let moved = migrated.modules[index]
+        let fixed = settled
+            .changes
+            .filter(fn(change) { change.path == before.path })
+            .get(0)
+        let source = fixed.map(fn(change) { change.source }) ?? moved.outlined.text
+        let destination = fixed.map(fn(change) { change.destination }) ?? None
+        if source != before.outlined.text || destination.is_some() {
+            changes.push(
+                Change(
+                    path: before.path,
+                    destination,
+                    original: before.outlined.text,
+                    source,
+                ),
+            )
+        }
+    }
+    Ok(
+        Migration(
+            plan: Plan(changes, withheld: settled.withheld),
+            manifest: Change(
+                path: intent.path,
+                destination: None,
+                original: intent.original,
+                source: intent.rewritten,
+            ),
+        ),
+    )
+}
+
+fn checked(snapshot: Snapshot, level: String) -> Result<(), Refusal> {
+    var sites = List<String>()
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
+            if issue.warning {
+                continue
+            }
+            let (line, column) = diagnostics.scalar_position(
+                snapshot.units[index],
+                issue.start,
+            )
+            sites.push(
+                "  {module.path}:{line + 1}:{column + 1}: error[{issue.code}]: {issue.message}",
+            )
+        }
+    }
+    if sites.len() > 0 {
+        return Err(
+            refused(
+                "migration-left-errors",
+                "at level `{level}` the project does not check. Nothing was written.\n{sites.join("\n")}",
+            ),
+        )
+    }
+    Ok(())
+}
+
+fn moved_source(
+    module: loader.Module,
+    from: String,
+    to: String,
+) -> Result<String, Refusal> {
+    let source = module.outlined.text
+    var edits = List<Edit>()
+    if from == "2026" && to == "rehearsal" {
+        let lexed = lexer.lex_at(source, Some(from))
+        let tokens = lexed.tokens
+        let bytes = source.encode_utf8()
+        var previous: TokenKind? = None
+        for index in 0..tokens.kinds.len() {
+            let kind = tokens.kinds[index]
+            let start = tokens.starts[index]
+            let end = tokens.starts[index + 1]
+            let word = bytes[start..end]
+            let replacement = match kind {
+                TokenKind.Var if previous != Some(TokenKind.Dot)
+                    && previous != Some(TokenKind.QuestionDot) => Some("cell")
+                TokenKind.Ident if word == "cell".encode_utf8() => Some("cell_value")
+                TokenKind.Ident if word == "cell_value".encode_utf8() => {
+                    let (line, _) = diagnostics.scalar_position(
+                        diagnostics.source(module.path, bytes),
+                        start,
+                    )
+                    let why =
+                        "level `{to}` renames `cell` to `cell_value`, which this module already names: rename it at level `{from}` first"
+                    return Err(
+                        refused(
+                            "migration-needs-a-decision",
+                            "{module.path}:{line + 1}: {why}. Nothing was written.",
+                        ),
+                    )
+                }
+                _ => None
+            }
+            if let Some(text) = replacement {
+                edits.push(Edit(start, end, replacement: text))
+            }
+            if kind != TokenKind.Whitespace && kind != TokenKind.Newline
+                && kind != TokenKind.Comment
+                && kind != TokenKind.DocComment {
+                previous = Some(kind)
+            }
+        }
+    }
+    let patched = match fix_edits.apply(source, edits) {
+        Ok(text) => text
+        Err(_) =>
+            return Err(
+                refused(
+                    "overlapping-fixes",
+                    "the migration's edits overlap in {module.path}",
+                ),
+            )
+    }
+    match driver.canonical(patched, format_check.read_at(patched, Some(to))) {
+        Ok((formatted, _)) => Ok(formatted)
+        Err(_) => Ok(patched)
+    }
+}
+
+fn manifest_level(
+    original: String,
+    level: String,
+    toolchain: manifest.Toolchain,
+) -> Result<String, Refusal> {
+    let document = match manifest.document("wzi.toml", original) {
+        Ok(found) => found
+        Err(error) => return Err(refused(error.code, error.message))
+    }
+    let section =
+        document.sections.filter(fn(found) { found.name == "package" }).get(0)
+            ?? return Err(
+                refused(
+                    "missing-package-field",
+                    "the package file needs a `[package]` table",
+                ),
+            )
+    let carriage = if original.contains("\r\n") { "\r" } else { "" }
+    let line = "level = \"{level}\"{carriage}"
+    var lines = original.split("\n")
+    if let Some(found) = section
+        .entries
+        .filter(fn(entry) { entry.key == "level" })
+        .get(0) {
+        lines[found.at.line - 1] = line
+    } else {
+        let after =
+            section.entries.last().map(fn(entry) { entry.at.line }) ?? section.at.line
+        var inserted = lines[0..after]
+        inserted.push(line)
+        inserted.extend(lines[after..lines.len()])
+        lines = inserted
+    }
+    let rewritten = lines.join("\n")
+    if let Err(error) = manifest.read("wzi.toml", rewritten, true, toolchain) {
+        return Err(refused(error.code, error.message))
+    }
+    Ok(rewritten)
+}

@@ -1,6 +1,7 @@
 import std.io
 import std.json
 import diagnostics
+import fix_migrate
 import fix_plan
 import fix_plan.Change
 import fix_plan.Plan
@@ -29,27 +30,27 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    if let Some(level) = parsed.values["--to"] {
-        if !tree.running.levels.contains(level) {
-            refuse(
-                machine,
-                "unsupported-level",
-                "toolchain {tree.running.named} reads language level {tree.running.levels.join(", ")}, not `{level}`",
-            )
-            exit(1)
-        }
-        refuse(
-            machine,
-            "no-such-migration",
-            "the root package has no supported next language level to migrate to",
-        )
-        exit(1)
-    }
     let target = query_inputs.target_of(caps, parsed.positionals.get(0))
     let root = query_inputs.project_directory(target)
     let complete = match target {
         query_inputs.Target.Project(_) => true
         _ => false
+    }
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let migration = match parsed.values["--to"] {
+        Some(level) => match fix_migrate.prepare(caps, input, root, target, level) {
+            Ok(intent) => Some(intent)
+            Err(error) => {
+                refuse(machine, error.code, error.message)
+                exit(1)
+            }
+        }
+        None => None
     }
     let opened = match tool_package.checked(
         caps,
@@ -65,21 +66,34 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    let input = Input(
-        standard: tree.standard,
-        skill: tree.skill,
-        root: None,
-        toolchain: tree.running,
-    )
-    let planned = match fix_plan.make(caps, input, root, opened, complete) {
-        Ok(plan) => plan
-        Err(error) => {
-            refuse(machine, error.code, error.message)
-            exit(1)
+    let (planned, manifest) = match migration {
+        Some(intent) => {
+            let moved = match fix_migrate.plan(caps, input, root, opened, intent) {
+                Ok(moved) => moved
+                Err(error) => {
+                    refuse(machine, error.code, error.message)
+                    exit(1)
+                }
+            }
+            (moved.plan, Some(moved.manifest))
+        }
+        None => {
+            let planned = match fix_plan.make(caps, input, root, opened, complete, None) {
+                Ok(plan) => plan
+                Err(error) => {
+                    refuse(machine, error.code, error.message)
+                    exit(1)
+                }
+            }
+            (planned, None)
         }
     }
-    if !check && planned.changes.len() > 0 {
-        let changes = planned.changes.map(replacement)
+    if !check && (planned.changes.len() > 0 || manifest.is_some()) {
+        var changes = List<json.Value>()
+        if let Some(change) = manifest {
+            changes.push(replacement(change))
+        }
+        changes.extend(planned.changes.map(replacement))
         let request = tool_json.object(
             [
                 tool_json.member("version", tool_json.number(1)),
@@ -92,7 +106,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
     }
     show(planned, check, machine)
-    if planned.withheld.len() > 0 || (check && planned.changes.len() > 0) {
+    if planned.withheld.len() > 0
+        || (check && (planned.changes.len() > 0 || manifest.is_some())) {
         exit(1)
     }
 }

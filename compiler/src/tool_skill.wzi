@@ -157,12 +157,22 @@ fn install(caps: Caps, named: String?, words: List<String>)
                     unchanged = false
                     differing.push(path)
                     files.push(
-                        InstallFile(path: path, source: source, original: Some(original)),
+                        InstallFile(
+                            path: path,
+                            source: source.encode_utf8(),
+                            original: Some(original),
+                        ),
                     )
                 }
                 Some(None) => {
                     unchanged = false
-                    files.push(InstallFile(path: path, source: source, original: None))
+                    files.push(
+                        InstallFile(
+                            path: path,
+                            source: source.encode_utf8(),
+                            original: None,
+                        ),
+                    )
                 }
                 None => {}
             }

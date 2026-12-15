@@ -214,6 +214,7 @@ pub fn program_identity(
 pub enum Unloaded {
     Refused(LoadError)
     NotYet(String)
+    Tools(List<String>)
 }
 
 conform LoadError to ConvertsTo<Unloaded> {
@@ -228,6 +229,7 @@ pub struct Root {
     folder: fs.Dir
     shown: String
     paths: Map<String, Result<fs.Dir, LoadError>>
+    tools: Map<String, String>
 }
 
 /// The root at `folder`, with each path dependency resolved lexically from `shown` and opened by
@@ -243,18 +245,18 @@ pub fn reach(
     var paths = Map<String, Result<fs.Dir, LoadError>>()
     let text = match fs.read_text(folder, "wzi.toml") {
         Ok(text) => text
-        Err(_) => return Root(folder, shown, paths)
+        Err(_) => return Root(folder, shown, paths, tools: Map<String, String>())
     }
     let package = match manifest.read("wzi.toml", text, true, toolchain) {
         Ok(package) => package
-        Err(_) => return Root(folder, shown, paths)
+        Err(_) => return Root(folder, shown, paths, tools: Map<String, String>())
     }
     for dependency in package.dependencies {
         if let manifest.Requirement.Path(relative) = dependency.requirement {
             paths[relative] = dependency_folder(shown, relative, open)
         }
     }
-    Root(folder, shown, paths)
+    Root(folder, shown, paths, tools: Map<String, String>())
 }
 
 /// `relative` from `shown` as stage 0 reaches it: never absolute, and a `..` leaves a real
@@ -643,7 +645,7 @@ fn package_graph(
         None => None
     }
     let (resolved, direct) = try verified(root, toolchain, names, sources, package, held)
-    try check_trust(root.folder, package, resolved.members, direct, held)
+    try check_trust(root, package, resolved.members, direct, held)
     Ok(Some(describe(package, resolved, locked_text, Some(toolchain.target))))
 }
 
@@ -1416,9 +1418,54 @@ fn check_declared_steps(package: PackageFile, held: lock.Lock?) -> Result<(), Un
     Ok(())
 }
 
+pub struct Build {
+    step: manifest.Step
+    plugin: manifest.Plugin
+    label: String
+    artifact: String
+    modules: List<Module>
+    inputs: List<TreeFile>
+}
+
+pub fn build_steps(
+    root: Root,
+    toolchain: Toolchain,
+    names: world.Names,
+    package: PackageFile,
+    held: lock.Lock?,
+) -> Result<List<Build>, Unloaded>
+    uses fs.read
+{
+    let (resolved, imports) = try verified(
+        root,
+        toolchain,
+        names,
+        Map<String, String>(),
+        package,
+        held,
+    )
+    let members = resolved.members
+    var steps = List<Build>()
+    for step in package.steps {
+        let index = try plugin_of(package, members, imports, step)
+        let member = members[index]
+        let plugin = member.file.plugin ?? panic("the verified plugin declares its entry")
+        var modules = List<Module>()
+        for module in member.modules {
+            let key = ModuleKey(package: "", name: module.key.name)
+            modules.push(Module(..module, key))
+        }
+        let label = "{member.name}@{manifest.shown(member.version)}"
+        let inputs = try step_inputs(root.folder, step)
+        steps.push(Build(step, plugin, label, artifact: member.tree, modules, inputs))
+    }
+    steps.sort_by_key(fn(build) { build.step.name })
+    Ok(steps)
+}
+
 /// Every step is covered by a lock row for the files the project still holds.
 fn check_trust(
-    project: fs.Dir,
+    root: Root,
     package: PackageFile,
     members: List<Member>,
     imports: Map<String, Int>,
@@ -1429,6 +1476,18 @@ fn check_trust(
     try check_declared_steps(package, held)
     let trusted = held.map(fn(found) { found.trust }) ?? []
     let libraries = held.map(fn(found) { found.libraries }) ?? []
+    var names = Set<String>()
+    for step in package.steps {
+        let index = try plugin_of(package, members, imports, step)
+        if let Some(plugin) = members[index].file.plugin {
+            for name in plugin.tools {
+                names.add(name)
+            }
+        }
+    }
+    if names.len() > 0 && root.tools.len() == 0 {
+        return Err(Unloaded.Tools(names.to_list().sorted()))
+    }
     for step in package.steps {
         let index = try plugin_of(package, members, imports, step)
         let member = members[index]
@@ -1438,10 +1497,7 @@ fn check_trust(
         let row =
             trusted.filter(fn(candidate) { candidate.step == step.name }).get(0)
                 ?? return Err(missing_trust(step.name, "it"))
-        let inputs = try step_inputs(project, step)
-        if plugin.tools.len() > 0 {
-            return Err(Unloaded.NotYet("build tool executable digests"))
-        }
+        let inputs = try step_inputs(root.folder, step)
         if row.plugin != "{member.name}@{manifest.shown(member.version)}"
             || row.artifact != member.tree {
             return Err(missing_trust(step.name, "this plugin artifact"))
@@ -1449,11 +1505,17 @@ fn check_trust(
         if row.inputs != tree_digest(inputs) {
             return Err(missing_trust(step.name, "these inputs"))
         }
-        if row.tools.len() > 0 {
+        var pins = List<String>()
+        for name in plugin.tools {
+            pins.push(
+                root.tools[name] ?? return Err(missing_trust(step.name, "these tools")),
+            )
+        }
+        if row.tools != pins.sorted() {
             return Err(missing_trust(step.name, "these tools"))
         }
         let placed =
-            (try step_outputs(project, step))
+            (try step_outputs(root.folder, step))
                 ?? return Err(missing_trust(step.name, "the outputs in the tree"))
         if row.outputs != tree_digest(placed) {
             return Err(missing_trust(step.name, "the outputs in the tree"))
@@ -1541,7 +1603,7 @@ fn step_inputs(project: fs.Dir, step: manifest.Step) -> Result<List<TreeFile>, L
     Ok(files)
 }
 
-fn step_outputs(
+pub fn step_outputs(
     project: fs.Dir,
     step: manifest.Step,
 ) -> Result<List<TreeFile>?, LoadError>
@@ -1567,7 +1629,7 @@ fn step_outputs(
     Ok(Some(files))
 }
 
-fn read_step_file(
+pub fn read_step_file(
     directory: fs.Dir,
     name: String,
     count: Int,

@@ -1,0 +1,260 @@
+import std.crypto
+import std.env
+import std.fs
+import std.json
+import language
+import loader
+import loader.Build
+import loader.TreeFile
+import lock
+import manifest
+import manifest.LoadError
+import tool_files.InstallFile
+import tool_json
+import tool_plugin
+import toolchain
+
+pub struct Step {
+    step: String
+    plugin: String
+    key: String
+    outputs: List<String>
+    tools: List<String>
+    runs: Int
+}
+
+pub struct Plan {
+    steps: List<Step>
+    changes: List<InstallFile>
+    candidate: lock.Lock
+}
+
+fn digest(text: String) -> String {
+    loader.hex(crypto.sha256(text.encode_utf8()))
+}
+
+fn cache_key(build: Build, inputs: String, tools: List<String>, release: String) -> String
+    uses env
+{
+    var lines = [
+        "wizzy.build-v1",
+        "plugin {build.artifact}",
+        "inputs {inputs}",
+        "toolchain {release}",
+    ]
+    for tool in tools {
+        lines.push("tool {digest(tool)}")
+    }
+    for name in build.plugin.environment {
+        let item = match env.var(name) {
+            Some(value) => "{name}={value}"
+            None => name
+        }
+        lines.push("env {digest(item)}")
+    }
+    for output in build.step.outputs {
+        lines.push("output {digest(output)}")
+    }
+    digest("{lines.join("\n")}\n")
+}
+
+fn cached(
+    folder: fs.Dir,
+    directory: String,
+    previous: lock.Lock,
+    build: Build,
+    inputs: String,
+    tools: List<String>,
+) -> Result<List<TreeFile>?, LoadError>
+    uses fs.read
+{
+    let covers =
+        fn(row: lock.Trust) {
+            row.step == build.step.name && row.artifact == build.artifact
+                && row.inputs == inputs
+                && row.tools == tools
+        }
+    let row = previous.trust.filter(covers).get(0) ?? return Ok(None)
+    let cache = match fs.read_only(folder, directory) {
+        Ok(cache) => cache
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err(loader.cannot_read(directory, manifest.reason(error)))
+    }
+    let files = (try loader.step_outputs(cache, build.step)) ?? return Ok(None)
+    if loader.tree_digest(files) != row.outputs {
+        return Ok(None)
+    }
+    Ok(Some(files))
+}
+
+fn originals(
+    folder: fs.Dir,
+    paths: List<String>,
+    prefix: String,
+) -> Result<Map<String, Bytes>, LoadError>
+    uses fs.read
+{
+    var result = Map<String, Bytes>()
+    var held = 0
+    for path in paths {
+        let destination = "{prefix}/{path}"
+        let (parent, name) = manifest.split_last(destination)
+        let dir = match fs.read_only(folder, parent) {
+            Ok(dir) => dir
+            Err(fs.Error.NotFound(_)) => continue
+            Err(error) =>
+                return Err(loader.cannot_read(destination, manifest.reason(error)))
+        }
+        match fs.lstat(dir, name) {
+            Ok(seen) if seen.kind == fs.Kind.File => {}
+            Ok(_) => return Err(loader.cannot_read(destination, "not a regular file"))
+            Err(fs.Error.NotFound(_)) => continue
+            Err(error) =>
+                return Err(loader.cannot_read(destination, manifest.reason(error)))
+        }
+        let bytes = try loader.read_step_file(dir, name, result.len(), held, destination)
+        held += bytes.len()
+        result[path] = bytes
+    }
+    Ok(result)
+}
+
+fn collect(
+    changes: inout List<InstallFile>,
+    prefix: String,
+    outputs: List<TreeFile>,
+    prior: Map<String, Bytes>,
+) {
+    for file in outputs {
+        let original = prior[file.path]
+        if original != Some(file.content) {
+            changes.push(
+                InstallFile(path: "{prefix}/{file.path}", source: file.content, original),
+            )
+        }
+    }
+}
+
+fn produce(
+    caps: Caps,
+    tree: toolchain.Tree,
+    standard: fs.Dir,
+    language: language.Language,
+    build: Build,
+    triple: String,
+) -> Result<(List<TreeFile>, Int), LoadError>
+    uses env, fs, io, process, random
+{
+    let program = try tool_plugin.compile(caps, tree, standard, language, build)
+    let first = try tool_plugin.run(caps, tree, build, program, triple)
+    if !build.plugin.reproducible {
+        return Ok((first, 1))
+    }
+    let second = try tool_plugin.run(caps, tree, build, program, triple)
+    if loader.tree_digest(first) != loader.tree_digest(second) {
+        let name = build.step.name
+        let why =
+            "the plugin of step `{name}` declares `reproducible` and two runs on the same inputs wrote different outputs: fix it, or declare `tool_dependent`"
+        return Err(manifest.refusal("nonreproducible-plugin", name, None, why))
+    }
+    Ok((first, 2))
+}
+
+pub fn plan(
+    caps: Caps,
+    tree: toolchain.Tree,
+    folder: fs.Dir,
+    standard: fs.Dir,
+    language: language.Language,
+    builds: List<Build>,
+    previous: lock.Lock,
+) -> Result<Plan, LoadError>
+    uses env, fs, io, process, random
+{
+    var changes = List<InstallFile>()
+    var steps = List<Step>()
+    var trust = List<lock.Trust>()
+    var libraries = List<lock.Library>()
+    var stored = Map<String, String>()
+    for build in builds {
+        let step = build.step
+        let pins = try tool_plugin.pins(caps, tree, build.plugin.tools)
+        let tools = pins.tools.values().sorted()
+        let inputs = loader.tree_digest(build.inputs)
+        let key = cache_key(build, inputs, tools, tree.running.named)
+        let directory = ".wzi/cache/build/{key}"
+        let original = try originals(folder, step.outputs, ".")
+        let hit = try cached(folder, directory, previous, build, inputs, tools)
+        let (outputs, runs) = match hit {
+            Some(files) => (files, 0)
+            None => {
+                let before = try originals(folder, step.outputs, directory)
+                let (files, ran) = try produce(
+                    caps,
+                    tree,
+                    standard,
+                    language,
+                    build,
+                    pins.triple,
+                )
+                if !stored.contains_key(key) {
+                    collect(&changes, directory, files, before)
+                    stored[key] = loader.tree_digest(files)
+                } else if stored[key] != Some(loader.tree_digest(files)) {
+                    return Err(
+                        manifest.refusal(
+                            "nonreproducible-plugin",
+                            step.name,
+                            None,
+                            "the same build key produced different outputs",
+                        ),
+                    )
+                }
+                (files, ran)
+            }
+        }
+        collect(&changes, ".", outputs, original)
+        for (name, path) in step.libraries {
+            let file =
+                outputs.filter(fn(file) { file.path == path }).get(0)
+                    ?? return Err(
+                        manifest.refusal("missing-output", step.name, None, path),
+                    )
+            libraries.push(
+                lock.Library(
+                    step: step.name,
+                    library: name,
+                    triple: pins.triple,
+                    sha256: file.sha256,
+                    path,
+                ),
+            )
+        }
+        trust.push(
+            lock.Trust(
+                step: step.name,
+                plugin: build.label,
+                artifact: build.artifact,
+                inputs,
+                tools,
+                outputs: loader.tree_digest(outputs),
+            ),
+        )
+        steps.push(
+            Step(
+                step: step.name,
+                plugin: build.label,
+                key,
+                outputs: step.outputs,
+                tools,
+                runs,
+            ),
+        )
+    }
+    let candidate = lock.Lock(..previous, trust, libraries)
+    Ok(Plan(steps, changes, candidate))
+}
+
+pub fn document(steps: List<Step>) -> json.Value {
+    tool_json.document(steps)
+}

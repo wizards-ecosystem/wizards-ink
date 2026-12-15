@@ -9,26 +9,20 @@ import toolchain
 
 pub struct InstallFile {
     path: String
-    source: String
+    source: Bytes
     original: Bytes?
 }
 
 fn install_value(file: InstallFile) -> json.Value {
-    let original = match file.original {
-        Some(bytes) => {
-            var encoded = List<json.Value>()
-            for byte in bytes {
-                encoded.push(tool_json.number(Int(byte)))
-            }
-            json.Value.Array(encoded)
-        }
+    let original_length = match file.original {
+        Some(bytes) => tool_json.number(bytes.len())
         None => json.Value.Null
     }
     tool_json.object(
         [
             tool_json.member("path", json.Value.Text(file.path)),
-            tool_json.member("source", json.Value.Text(file.source)),
-            tool_json.member("original", original),
+            tool_json.member("source_length", tool_json.number(file.source.len())),
+            tool_json.member("original_length", original_length),
         ],
     )
 }
@@ -72,13 +66,17 @@ pub fn install(
     if files.len() == 0 {
         return Ok(())
     }
-    let request = tool_json.object(
-        [
-            tool_json.member("version", tool_json.number(1)),
-            tool_json.member("installs", json.Value.Array(files.map(install_value))),
-        ],
+    let header = tool_json.object(
+        [tool_json.member("files", json.Value.Array(files.map(install_value)))],
     )
-    transact(caps, tree, request)
+    var payload = "{json.write(header)}\n".encode_utf8()
+    for file in files {
+        if let Some(original) = file.original {
+            payload.extend(original)
+        }
+        payload.extend(file.source)
+    }
+    send(caps, tree, ["install"], payload)
 }
 
 pub fn cache(
@@ -230,57 +228,72 @@ fn exchange(
 ) -> Result<Bytes, String>
     uses process
 {
-    let host = executable(tree)
+    exchange_with(caps, executable(tree), args, bytes, [], 16777216)
+}
+
+pub fn exchange_with(
+    caps: Caps,
+    host: String,
+    args: List<String>,
+    bytes: Bytes,
+    environment: List<(String, String)>,
+    limit: Int,
+) -> Result<Bytes, String>
+    uses process
+{
+    if limit < 0 {
+        return Err("invalid host reply limit")
+    }
     var argv = [host]
     argv.extend(args)
     let command = process.Command(
         exe: host,
         argv,
         cwd: ".",
-        env: [],
+        env: environment,
         stdin: process.Stdio.Piped,
         stdout: process.Stdio.Piped,
         stderr: process.Stdio.Inherit,
     )
     var child = match process.spawn(process.runner(caps), command) {
         Ok(child) => child
-        Err(error) => return Err("cannot start file transaction host: {error}")
+        Err(error) => return Err("cannot start host: {error}")
     }
     let written = match process.take_stdin(&child) {
         Some(pipe) => write_all(pipe, bytes)
-        None => Err("the file transaction host has no input pipe")
+        None => Err("the host has no input pipe")
     }
     let reply = match process.take_stdout(&child) {
-        Some(pipe) => read_reply(pipe)
-        None => Err("the file transaction host has no reply pipe")
+        Some(pipe) => read_reply(pipe, limit)
+        None => Err("the host has no reply pipe")
     }
     let finished = process.wait(child)
     try written
     match finished {
         Ok(process.Status.Exited(0)) => reply
-        Ok(process.Status.Exited(code)) =>
-            Err("file transaction host exited with status {code}")
+        Ok(process.Status.Exited(code)) => Err("host exited with status {code}")
         Ok(process.Status.Signaled(signal)) =>
-            Err("file transaction host was terminated by signal {signal}")
-        Err(error) => Err("cannot wait for the file transaction host: {error}")
+            Err("host was terminated by signal {signal}")
+        Err(error) => Err("cannot wait for the host: {error}")
     }
 }
 
-fn read_reply(stream: process.Pipe) -> Result<Bytes, String> uses process {
+fn read_reply(stream: process.Pipe, limit: Int) -> Result<Bytes, String> uses process {
     var pipe = stream
     var reply = Bytes()
-    while reply.len() <= 16777216 {
-        let chunk = match process.read(&pipe, 65536) {
+    loop {
+        let chunk = match process.read(&pipe, min(65536, limit - reply.len() + 1)) {
             Ok(bytes) => bytes
-            Err(error) =>
-                return Err("cannot read from the file transaction host: {error}")
+            Err(error) => return Err("cannot read from the host: {error}")
         }
         if chunk.len() == 0 {
             return Ok(reply)
         }
+        if chunk.len() > limit - reply.len() {
+            return Err("the host exceeded the reply limit")
+        }
         reply.extend(chunk)
     }
-    Err("the file transaction host exceeded the answer limit")
 }
 
 fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses process {
@@ -290,10 +303,10 @@ fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses proc
         let stop = min(bytes.len(), at + 65536)
         let count = match process.write(&stream, bytes[at..stop]) {
             Ok(count) => count
-            Err(error) => return Err("cannot write to the file transaction host: {error}")
+            Err(error) => return Err("cannot write to the host: {error}")
         }
         if count <= 0 || count > stop - at {
-            return Err("the file transaction host did not accept its input")
+            return Err("the host did not accept its input")
         }
         at += count
     }

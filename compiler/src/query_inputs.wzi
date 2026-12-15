@@ -61,6 +61,7 @@ pub enum OpenError {
     Load(manifest.LoadError)
     Refused(String, String)
     Pending(String)
+    Tools(List<String>)
 }
 
 /// What a command line's path names: a directory is a project, anything else a file, and no
@@ -88,6 +89,7 @@ pub fn error_detail(error: OpenError) -> (String, String) {
         Load(found) => (found.code, found.message)
         Refused(code, message) => (code, message)
         Pending(what) => ("not-yet", "not-yet {what}")
+        Tools(_) => ("missing-trust", "this load cannot verify build tool digests")
     }
 }
 
@@ -119,10 +121,24 @@ pub fn open_checked(
 ) -> Result<Snapshot, OpenError>
     uses env, fs.read
 {
+    open_with_tools(caps, input, target, buffers, every_body, Map<String, String>())
+}
+
+pub fn open_with_tools(
+    caps: Caps,
+    input: Input,
+    target: Target,
+    buffers: Map<String, String>,
+    every_body: Bool,
+    tools: Map<String, String>,
+) -> Result<Snapshot, OpenError>
+    uses env, fs.read
+{
     let (sources, language) = try standard_sources(caps, input)
     let loaded = match target {
-        Project(root) => try load_project(caps, input, root, sources, language, buffers)
-        File(path) => try load_file(caps, input, path, sources, language, buffers)
+        Project(root) =>
+            try load_project(caps, input, root, sources, language, buffers, tools)
+        File(path) => try load_file(caps, input, path, sources, language, buffers, tools)
         Virtual(uri) => {
             let text =
                 buffers[uri]
@@ -200,10 +216,11 @@ fn load_project(
     standard: fs.Dir,
     language: language.Language,
     buffers: Map<String, String>,
+    tools: Map<String, String>,
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
-    let reach = try project_root(caps, input, root)
+    let reach = try project_root(caps, input, root, tools)
     unloaded(
         loader.load_project_with_sources(
             reach,
@@ -216,18 +233,22 @@ fn load_project(
 }
 
 /// The project at `root`, reaching no further than it and the path dependencies it names.
-fn project_root(caps: Caps, input: Input, root: String) -> Result<loader.Root, OpenError>
+fn project_root(
+    caps: Caps,
+    input: Input,
+    root: String,
+    tools: Map<String, String>,
+) -> Result<loader.Root, OpenError>
     uses fs.read
 {
     let folder = try directory(caps, input, root)
-    Ok(
-        loader.reach(
-            folder,
-            root,
-            input.toolchain,
-            fn(path) { folder_at(caps, input, path) },
-        ),
+    let reached = loader.reach(
+        folder,
+        root,
+        input.toolchain,
+        fn(path) { folder_at(caps, input, path) },
     )
+    Ok(loader.Root(..reached, tools))
 }
 
 fn unloaded(
@@ -237,6 +258,7 @@ fn unloaded(
         Ok(loaded) => Ok(loaded)
         Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
         Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
+        Err(loader.Unloaded.Tools(names)) => Err(OpenError.Tools(names))
     }
 }
 
@@ -263,6 +285,7 @@ fn load_file(
     standard: fs.Dir,
     language: language.Language,
     buffers: Map<String, String>,
+    tools: Map<String, String>,
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
@@ -344,7 +367,7 @@ fn load_file(
     let root = package_root(path)
     unloaded(
         loader.load_entry(
-            try project_root(caps, input, root),
+            try project_root(caps, input, root, tools),
             standard,
             input.toolchain,
             language.names,
@@ -442,7 +465,7 @@ fn folder_at(caps: Caps, input: Input, path: String) -> Result<fs.Dir, fs.Error>
     }
 }
 
-fn complete(
+pub fn complete(
     standard: fs.Dir,
     modules: List<Module>,
     names: world.Names,

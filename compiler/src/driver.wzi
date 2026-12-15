@@ -167,6 +167,17 @@ pub fn read_project(
     let loaded = match loader.load_project(root, sources, wanted.toolchain, found.names) {
         Ok(loaded) => loaded
         Err(loader.Unloaded.Refused(error)) => return Ok(Err(refused(error)))
+        Err(loader.Unloaded.Tools(_)) => {
+            return Ok(
+                Err(
+                    ProjectFailure(
+                        code: "missing-trust",
+                        message: "this load cannot verify build tool digests",
+                        path: Some("wzi.lock"),
+                    ),
+                ),
+            )
+        }
         Err(loader.Unloaded.NotYet(what)) => {
             return Ok(
                 Err(

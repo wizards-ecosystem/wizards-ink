@@ -1,6 +1,11 @@
+import std.crypto
 import std.env
 import std.fs
+import std.io
 import std.random
+import loader
+import tool_paths
+import toolchain
 import manifest
 
 pub fn temporary() -> String uses env {
@@ -38,4 +43,72 @@ pub fn write(file: fs.File, bytes: Bytes) -> Result<(), String> uses fs.write {
     }
     file.close()
     Ok(())
+}
+
+pub fn host(tree: toolchain.Tree) -> String {
+    let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
+    tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
+}
+
+pub fn staged<T>(
+    caps: Caps,
+    bytes: Bytes,
+    run: fn(String, String) -> Result<T, String> uses process,
+) -> Result<T, String>
+    uses env, fs, io, process, random
+{
+    let directory = temporary()
+    let dir = match fs.read_write(caps, directory) {
+        Ok(dir) => dir
+        Err(error) => return Err("cannot open {directory}: {manifest.reason(error)}")
+    }
+    let name = ".wzi-{nonce()}.wzm"
+    let file = match fs.create_private(dir, name) {
+        Ok(file) => file
+        Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
+    }
+    let identity = match fs.stat(file) {
+        Ok(seen) => seen.identity
+        Err(error) => {
+            file.close()
+            return Err(
+                "cannot identify the empty file {name} in {directory}: {manifest.reason(error)}",
+            )
+        }
+    }
+    let staged = Staged(dir, name, identity)
+    let result = match write(file, bytes) {
+        Err(why) => Err(why)
+        Ok(()) => {
+            let path = tool_paths.join(directory, name)
+            let digest = loader.hex(crypto.sha256(bytes))
+            run(path, digest)
+        }
+    }
+    let Staged(dir: folder, name: entry, identity: id) = staged
+    try discard(folder, entry, id)
+    result
+}
+
+resource Staged {
+    dir: fs.Dir
+    name: String
+    identity: String
+}
+
+fn close(staged: Staged) uses fs, io {
+    let Staged(dir: dir, name: name, identity: identity) = staged
+    if let Err(why) = discard(dir, name, identity) {
+        io.eprint("error: {why}\n")
+    }
+}
+
+fn discard(dir: fs.Dir, name: String, identity: String) -> Result<(), String> uses fs {
+    match fs.lstat(dir, name) {
+        Ok(seen) if seen.identity == identity => match fs.remove_file(dir, name) {
+            Ok(()) => Ok(())
+            Err(error) => Err("cannot remove {name}: {manifest.reason(error)}")
+        }
+        _ => Err("the staged program {name} changed during execution")
+    }
 }
