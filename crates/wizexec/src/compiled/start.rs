@@ -257,7 +257,7 @@ pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: Stri
 
 /// # Safety
 /// The current constant's body failed. Its slot is live and uninitialized.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_remember))]
 pub unsafe extern "C" fn wizzy_remember(context: *mut Context, slot: *mut abi::Constant) {
     // SAFETY: The caller owns the slot until publication and a failure is pending.
     unsafe {
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn wizzy_remember(context: *mut Context, slot: *mut abi::C
 
 /// # Safety
 /// The slot holds the failure of this constant in the active run.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_replay))]
 pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::Constant) {
     // SAFETY: The state was checked by the generated constant reference.
     unsafe {
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn wizzy_replay(context: *mut Context, slot: *const abi::C
 
 /// # Safety
 /// The active task holds the backing list of a verified element transfer.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_retire_index))]
 pub unsafe extern "C" fn wizzy_retire_index(
     context: *mut Context,
     buffer: *mut abi::Buffer,
@@ -309,7 +309,7 @@ pub unsafe extern "C" fn wizzy_retire_index(
 
 /// # Safety
 /// The index and length belong to the failed projection at this site of the active task.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_index_error))]
 pub unsafe extern "C" fn wizzy_index_error(
     context: *mut Context,
     index: i64,
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn wizzy_index_error(
 
 /// # Safety
 /// The range and length belong to the projection at the given site on the active task.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_slice_len))]
 pub unsafe extern "C" fn wizzy_slice_len(
     context: *mut Context,
     from: i64,
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn wizzy_slice_len(
 /// # Safety
 /// The destination owns its window, the segment borrows a distinct count and the
 /// two buffers share a copyable element layout. Both descriptors live on the caller's stack.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_splice))]
 pub unsafe extern "C" fn wizzy_splice(
     context: *mut Context,
     destination: *mut abi::Sequence,
@@ -387,7 +387,7 @@ pub unsafe extern "C" fn wizzy_splice(
 
 /// # Safety
 /// Both windows borrow initialized buffers of the same element type for the call.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_concat))]
 pub unsafe extern "C" fn wizzy_concat(
     context: *mut Context,
     left: *const abi::Sequence,
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn wizzy_concat(
 /// # Safety
 /// The caller owns the given window of a live buffer with the specified layout.
 /// Any elements outside the window are copyable.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_reserve))]
 pub unsafe extern "C" fn wizzy_reserve(
     context: *mut Context,
     sequence: *mut abi::Sequence,
@@ -435,7 +435,7 @@ pub(super) unsafe fn exhausted(context: *mut Context) -> *mut Header {
 /// # Safety
 /// The source is an initialized borrowed value. The destination is disjoint writable
 /// storage for the target. It takes ownership only when the call succeeds.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_adapt))]
 pub unsafe extern "C" fn wizzy_adapt(
     context: *mut Context,
     source: LayoutId,
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn wizzy_adapt(
 /// # Safety
 /// The context is active. The requested size includes the full header and matches the
 /// layout and tag the caller will initialize before any use of the returned object.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_alloc))]
 pub unsafe extern "C" fn wizzy_alloc(
     context: *mut Context,
     layout: LayoutId,
@@ -475,7 +475,7 @@ pub unsafe extern "C" fn wizzy_alloc(
 
 /// # Safety
 /// The active task owns the queues left by its last channel releases.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_collect))]
 pub unsafe extern "C" fn wizzy_collect(context: *mut Context) -> Status {
     let mut status = abi::RETURNED;
     // SAFETY: Detach the batch before guest closers can retire further channels.
@@ -495,7 +495,7 @@ pub unsafe extern "C" fn wizzy_collect(context: *mut Context) -> Status {
 /// # Safety
 /// The context is active. The caller just decremented the object's last count to zero.
 /// The object's initialized fields and live child counts match its layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_free))]
 pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) {
     let root = NonNull::new(object).expect("a counted object");
     // SAFETY: The last count transfers this object to the active task's pool.
@@ -511,7 +511,7 @@ pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) 
 /// # Safety
 /// The active task gives up one intact owner. All reachable layouts and closers must
 /// belong to the running program. A closer consumes its argument even on failure.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_cleanup))]
 pub unsafe extern "C" fn wizzy_cleanup(context: *mut Context, object: *mut Header) -> Status {
     // SAFETY: The caller transfers one intact owner.
     unsafe { cleanup(context, object, Release::Abandoned) }
@@ -520,7 +520,7 @@ pub unsafe extern "C" fn wizzy_cleanup(context: *mut Context, object: *mut Heade
 /// # Safety
 /// The task owns the argument of the current closer. Only its remaining fields
 /// are abandoned, as calling the root closer again would recurse.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_retire))]
 pub unsafe extern "C" fn wizzy_retire(context: *mut Context, object: *mut Header) -> Status {
     // SAFETY: The caller transfers the current closer's argument.
     unsafe { cleanup(context, object, Release::Retiring) }
@@ -649,7 +649,7 @@ unsafe fn run_close(context: *mut Context, close: abi::Close, value: NonNull<Hea
 /// # Safety
 /// The context is active and owns one count of an initialized object with valid child counts.
 /// A null return leaves the original count with the caller.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_separate))]
 pub unsafe extern "C" fn wizzy_separate(context: *mut Context, object: *mut Header) -> *mut Header {
     let source = NonNull::new(object).expect("a counted object");
     // SAFETY: The current task owns the source count for the duration of this copy.
@@ -663,7 +663,7 @@ pub unsafe extern "C" fn wizzy_separate(context: *mut Context, object: *mut Head
 
 /// # Safety
 /// The context is active. The message is borrowed UTF-8 text, live through this call.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_panic))]
 pub unsafe extern "C" fn wizzy_panic(
     context: *mut Context,
     message: *mut Text,
@@ -686,7 +686,7 @@ pub unsafe extern "C" fn wizzy_panic(
 
 /// # Safety
 /// The caller retains a verified None or Err variant throughout rendering.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_unwrap_failed))]
 pub unsafe extern "C" fn wizzy_unwrap_failed(
     context: *mut Context,
     object: *const Header,
@@ -710,7 +710,7 @@ pub unsafe extern "C" fn wizzy_unwrap_failed(
 
 /// # Safety
 /// The context is active and the trap belongs to this body's site.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_trap))]
 pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: SiteId) -> Status {
     let trap = TrapKind::from_raw(kind).expect("a compiled trap");
     // SAFETY: The current body holds the active context.
@@ -723,7 +723,7 @@ pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: Site
 
 /// # Safety
 /// The caller owns the running context and a site in its program.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_stack_exhausted))]
 pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: The attempted call has not yet transferred any arguments.
     unsafe {
@@ -737,7 +737,7 @@ pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: Site
 
 /// # Safety
 /// The context belongs to the task whose attempted frame exceeded the remaining budget.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_memory_exceeded))]
 pub unsafe extern "C" fn wizzy_memory_exceeded(
     context: *mut Context,
     bytes: usize,
@@ -756,7 +756,7 @@ pub unsafe extern "C" fn wizzy_memory_exceeded(
 
 /// # Safety
 /// The context holds the active caller's depth.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_depth_exceeded))]
 pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: The profile bounds the admitted depth well below u32::MAX.
     unsafe {
@@ -778,7 +778,7 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
 
 /// # Safety
 /// The context is active and a failure is returning across this call site.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_trace))]
 pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
     // SAFETY: The current frame owns the active unwinding context.
     unsafe {
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn wizzy_trace(context: *mut Context, site: SiteId) {
 
 /// # Safety
 /// The context is active. A cleanup has failed while another failure was already unwinding.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_suppress))]
 pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
     // SAFETY: The cleanup returned to the unwinding frame on this task.
     unsafe { active(context, |task| task.state.unwind.suppress()) }
@@ -798,7 +798,7 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
 
 /// # Safety
 /// The context belongs to the running task.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_checkpoint))]
 pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: No guest code runs while the active task is borrowed.
     unsafe {
@@ -823,7 +823,7 @@ pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_float_rem))]
 pub extern "C" fn wizzy_float_rem(left: f64, right: f64) -> f64 {
     left % right
 }

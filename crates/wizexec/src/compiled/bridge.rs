@@ -159,7 +159,7 @@ pub(super) unsafe extern "C" fn release(context: *mut Context, object: *mut Head
 
 /// # Safety
 /// The active entry supplies its root handle layout and takes one count on success.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_root))]
 pub unsafe extern "C" fn wizzy_root(context: *mut Context, layout: LayoutId) -> *mut Header {
     let mut root: *mut Header = ptr::null_mut();
     // SAFETY: The launch supplied this root, and the pointer slot fits one owned handle.
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn wizzy_root(context: *mut Context, layout: LayoutId) -> 
 
 /// # Safety
 /// The entry transfers its initialized Result<Unit, E> with a displayable error.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_outcome))]
 pub unsafe extern "C" fn wizzy_outcome(context: *mut Context, result: *mut Header) -> Status {
     // SAFETY: The checked entry returns one complete variant and its sole field.
     unsafe {
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn wizzy_outcome(context: *mut Context, result: *mut Heade
 /// The verified call supplies the exact language row and live, layout-matched
 /// argument slots. The result has room for its representation. Only the first
 /// inout parameter can be changed and the caller lends it exclusively.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_host_call))]
 pub unsafe extern "C" fn wizzy_host_call(
     context: *mut Context,
     index: u32,

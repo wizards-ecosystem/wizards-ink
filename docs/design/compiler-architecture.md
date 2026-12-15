@@ -372,12 +372,13 @@ commits any transfer. On refusal the ordinary call cleanup retires the argument
 tuple, preserving the refusal even if a destructor panics. After transfer the
 guest owns the resources and a trap ends that instance.
 
-The entry symbol binds an object to the archive's native ABI at link time.
-An incompatible change to the shared layouts or calling convention requires
-a new symbol in `wizexec::compiled_entry_symbol!`. The core archive exports
-`wizbin_abi1_core_main`. An object that declares a component names
-`wizbin_abi1_component_main` and
-links `libwizbin_component.a`. An import calls its typed adapter on the current
+The process entry and every runtime helper share a version suffix from
+`wizexec::compiled_symbol!`. The object writer and in-process compiler import
+the same names. An incompatible change to a layout, helper signature or calling
+convention requires a new suffix so the linker rejects an older archive.
+The core archive exports `wizbin_core_main_abi2`. An object that declares a
+component names `wizbin_component_main_abi2` and links `libwizbin_component.a`.
+An import calls its typed adapter on the current
 task. The adapter borrows the callable from the running session and consumes
 guest call depth. A foreign call that needs more stack can borrow a separate
 stack segment for its duration. A callback can refill fuel and enter a

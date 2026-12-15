@@ -35,7 +35,7 @@ pub enum Parse {
 
 /// # Safety
 /// The caller borrows initialized text and uses a predicate returned by `class`.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_class))]
 pub unsafe extern "C" fn wizzy_class(source: *const Text, predicate: u32) -> u8 {
     // SAFETY: The caller keeps the source live throughout this operation.
     u8::from(character_class(CLASSES[predicate as usize], unsafe {
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn wizzy_class(source: *const Text, predicate: u32) -> u8 
 
 /// # Safety
 /// The task lends live UTF-8 text. A negative return signals a pending failure at the site.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_code_point))]
 pub unsafe extern "C" fn wizzy_code_point(
     context: *mut Context,
     source: *const Text,
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn wizzy_code_point(
 
 /// # Safety
 /// The active task supplies the layouts of `Option<String>` and its text.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_character))]
 pub unsafe extern "C" fn wizzy_character(
     context: *mut Context,
     option: LayoutId,
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn wizzy_character(
 
 /// # Safety
 /// The task lends live UTF-8 and supplies the concrete result and parse-error layouts.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_parse))]
 pub unsafe extern "C" fn wizzy_parse(
     context: *mut Context,
     result: LayoutId,
@@ -120,7 +120,7 @@ pub unsafe extern "C" fn wizzy_parse(
 
 /// # Safety
 /// The active task lends three live strings, and the result layout is String.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_replace))]
 pub unsafe extern "C" fn wizzy_replace(
     context: *mut Context,
     layout: LayoutId,

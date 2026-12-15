@@ -1,15 +1,15 @@
 //! The contract between compiled code and the runtime it calls ([ADR-0236]): the object header, the
 //! value forms compiled code holds, the task context it reads, the status every call returns, and the
-//! signatures of the shared runtime entries, each exported as `wizzy_` and its name in snake case.
+//! signatures of the shared runtime entries.
 
 use std::cell::Cell;
 use std::mem::{offset_of, size_of};
 
-/// Change the link name when an object's layouts or calling convention become incompatible.
+/// Bump the suffix for incompatible layouts, helper signatures or calling conventions.
 #[macro_export]
-macro_rules! compiled_entry_symbol {
-    ($runtime:ident) => {
-        concat!("wizbin_abi1_", stringify!($runtime), "_main")
+macro_rules! compiled_symbol {
+    ($name:ident) => {
+        concat!(stringify!($name), "_abi2")
     };
 }
 

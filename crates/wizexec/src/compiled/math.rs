@@ -96,7 +96,7 @@ pub fn opcode(kind: Builtin, source: Target) -> Option<u32> {
 /// # Safety
 /// `context` is the running task; `out` names two writable `u64` words. `opcode` comes from
 /// `opcode` for the verified source domain. Counts and exponents use their declared widths.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_math))]
 pub unsafe extern "C" fn wizzy_math(
     context: *mut Context,
     opcode: u32,

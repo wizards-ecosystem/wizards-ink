@@ -20,7 +20,7 @@ pub enum Search {
 /// # Safety
 /// Both addresses hold live values of the same verified type and representation.
 /// The calling task keeps both values alive until the comparison returns.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_compare))]
 pub unsafe extern "C" fn wizzy_compare(
     context: *mut Context,
     repr: Repr,
@@ -182,7 +182,7 @@ pub const SEARCH_FAILED: i64 = -2;
 
 /// # Safety
 /// The sequence and the key for a keyed search are live, borrowed values of the verified types.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_search))]
 pub unsafe extern "C" fn wizzy_search(
     context: *mut Context,
     sequence: *const Sequence,
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn wizzy_search(
 
 /// # Safety
 /// The caller exclusively owns the full buffer. No element is moved until all comparisons succeed.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_sort))]
 pub unsafe extern "C" fn wizzy_sort(
     context: *mut Context,
     buffer: *mut Buffer,
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn wizzy_sort(
 
 /// # Safety
 /// The caller exclusively owns the complete initialized buffer.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_swap))]
 pub unsafe extern "C" fn wizzy_swap(
     context: *mut Context,
     buffer: *mut Buffer,

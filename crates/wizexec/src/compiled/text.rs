@@ -15,7 +15,7 @@ use crate::interp::value::{FormatInput, SliceRequest, format_input};
 
 /// # Safety
 /// Both pointers name live, initialized text objects for the duration of the call.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_compare))]
 pub unsafe extern "C" fn wizzy_text_compare(left: *const Text, right: *const Text) -> i32 {
     // SAFETY: The caller keeps both immutable text objects live.
     let order = unsafe { text_bytes(left).cmp(text_bytes(right)) };
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn wizzy_text_compare(left: *const Text, right: *const Tex
 
 /// # Safety
 /// `text` names a live UTF-8 text object.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_length))]
 pub unsafe extern "C" fn wizzy_text_length(text: *const Text, bytes: u32) -> i64 {
     // SAFETY: The caller keeps the text live for this call.
     let text = unsafe { text_str(text) };
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn wizzy_text_length(text: *const Text, bytes: u32) -> i64
 
 /// # Safety
 /// `text` and `pattern` name live UTF-8 text objects.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_match))]
 pub unsafe extern "C" fn wizzy_text_match(
     text: *const Text,
     pattern: *const Text,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn wizzy_text_match(
 
 /// # Safety
 /// `context` is active and `text` names a live UTF-8 text object. `layout` is its text layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_slice))]
 pub unsafe extern "C" fn wizzy_text_slice(
     context: *mut Context,
     layout: LayoutId,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn wizzy_text_slice(
 
 /// # Safety
 /// `context` is active and `text` names a live UTF-8 text object. `layout` is its text layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_repeat))]
 pub unsafe extern "C" fn wizzy_text_repeat(
     context: *mut Context,
     layout: LayoutId,
@@ -198,7 +198,7 @@ unsafe fn text_refusal(context: *mut Context, site: SiteId) {
 /// # Safety
 /// The active task lends a live UTF-8 `text` and a live `separator` for Split.
 /// The layouts describe a List<String> buffer and a String object.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_parts))]
 pub unsafe extern "C" fn wizzy_text_parts(
     context: *mut Context,
     buffer_layout: LayoutId,
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn wizzy_text_parts(
 /// # Safety
 /// The active task lends a live List<String> window and a live separator text.
 /// `layout` describes the String result.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_join))]
 pub unsafe extern "C" fn wizzy_text_join(
     context: *mut Context,
     layout: LayoutId,
@@ -344,7 +344,7 @@ pub enum Transform {
 
 /// # Safety
 /// The caller lends a live text object with the indicated layout on the active task.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_text_transform))]
 pub unsafe extern "C" fn wizzy_text_transform(
     context: *mut Context,
     layout: LayoutId,
@@ -531,7 +531,7 @@ unsafe fn display<'input>(
 /// # Safety
 /// The calling frame borrows initialized parts. Each data pointer names live text or a
 /// typed aggregate slot as specified by its kind. Format words and domains are verified.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_render))]
 pub unsafe extern "C" fn wizzy_render(
     context: *mut Context,
     layout: LayoutId,

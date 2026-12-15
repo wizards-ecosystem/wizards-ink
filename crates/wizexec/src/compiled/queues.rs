@@ -8,7 +8,7 @@ use super::{queue, start, stores};
 /// # Safety
 /// `store` is uniquely owned with spare capacity. `value` is a disjoint,
 /// initialized element whose count transfers to the store only on success.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_queue_push))]
 pub unsafe extern "C" fn wizzy_queue_push(
     context: *mut Context,
     store: *mut Store,
@@ -33,7 +33,7 @@ pub unsafe extern "C" fn wizzy_queue_push(
 /// # Safety
 /// `store` is uniquely owned and nonempty. `some` is a fresh block with the
 /// option result layout, and `payload` is its element field.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_queue_pop))]
 pub unsafe extern "C" fn wizzy_queue_pop(
     context: *mut Context,
     store: *mut Store,
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn wizzy_queue_pop(
 /// # Safety
 /// `store` is live and nonempty. Its entries remain stable until the caller
 /// has copied and retained the returned element.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_queue_peek))]
 pub unsafe extern "C" fn wizzy_queue_peek(
     context: *mut Context,
     store: *const Store,

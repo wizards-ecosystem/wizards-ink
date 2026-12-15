@@ -41,7 +41,7 @@ pub fn opcode(numeric: Numeric) -> u32 {
 /// # Safety
 /// `context` is the running task, and `out` points to two writable `u64` words.
 /// `opcode` names a verified numeric instruction with operands in its declared domain.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_numeric))]
 pub unsafe extern "C" fn wizzy_numeric(
     context: *mut Context,
     opcode: u32,

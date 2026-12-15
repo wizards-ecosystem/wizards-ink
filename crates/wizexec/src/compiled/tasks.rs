@@ -36,7 +36,7 @@ pub(super) unsafe fn checkpoint(context: *mut Context, site: SiteId, yield_turn:
 
 /// # Safety
 /// The task owns this scope boundary and retires it once on every exit.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_scope))]
 pub unsafe extern "C" fn wizzy_scope(
     context: *mut Context,
     action: ScopeAction,
@@ -112,7 +112,7 @@ pub(super) unsafe fn retire(
 /// # Safety
 /// The closure and adapter agree on the zero-argument signature and task result layout.
 /// The caller retains the closure throughout this request.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_spawn))]
 pub unsafe extern "C" fn wizzy_spawn(
     context: *mut Context,
     closure: NonNull<Closure>,
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn wizzy_spawn(
 
 /// # Safety
 /// The caller holds the task handle until this returns, then moves the result on success.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_join))]
 pub unsafe extern "C" fn wizzy_join(context: *mut Context, handle: NonNull<Task>) -> Status {
     // SAFETY: The caller owns a handle throughout the wait.
     unsafe { perform(context, Request::Join(handle)) }
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn wizzy_join(context: *mut Context, handle: NonNull<Task>
 
 /// # Safety
 /// The caller holds the task handle until this returns.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_cancel))]
 pub unsafe extern "C" fn wizzy_cancel(context: *mut Context, handle: NonNull<Task>) -> Status {
     // SAFETY: The caller owns a handle throughout the request.
     unsafe { perform(context, Request::Cancel(handle)) }

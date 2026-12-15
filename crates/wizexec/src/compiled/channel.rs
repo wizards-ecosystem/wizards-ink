@@ -29,7 +29,7 @@ pub(super) enum Operation {
 
 /// # Safety
 /// The layout describes a channel on the active task.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_open))]
 pub unsafe extern "C" fn wizzy_channel_open(
     context: *mut Context,
     layout: LayoutId,
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn wizzy_channel_open(
 
 /// # Safety
 /// The caller owns the typed Some packet until a successful send transfers it.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_send))]
 pub unsafe extern "C" fn wizzy_channel_send(
     context: *mut Context,
     channel: NonNull<Channel>,
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn wizzy_channel_send(
 
 /// # Safety
 /// The caller keeps the channel live and supplies a writable result pointer.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_receive))]
 pub unsafe extern "C" fn wizzy_channel_receive(
     context: *mut Context,
     channel: NonNull<Channel>,
@@ -93,7 +93,7 @@ pub unsafe extern "C" fn wizzy_channel_receive(
 
 /// # Safety
 /// The caller retains the live channel during this request.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_close))]
 pub unsafe extern "C" fn wizzy_channel_close(
     context: *mut Context,
     channel: NonNull<Channel>,

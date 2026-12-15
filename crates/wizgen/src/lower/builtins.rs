@@ -44,7 +44,7 @@ macro_rules! runtime {
         }
 
         pub(crate) fn register(jit: &mut JITBuilder) {
-            $(jit.symbol(stringify!($name), $name as *const u8);)+
+            $(jit.symbol(wizexec::compiled_symbol!($name), $name as *const u8);)+
         }
 
         impl Runtime<FuncId> {
@@ -54,7 +54,7 @@ macro_rules! runtime {
                         let mut signature = module.make_signature();
                         $(signature.params.push(AbiParam::new($arg));)*
                         $(signature.returns.push(AbiParam::new($result));)?
-                        module.declare_function(stringify!($name), Linkage::Import, &signature)
+                        module.declare_function(wizexec::compiled_symbol!($name), Linkage::Import, &signature)
                             .map_err(|error| error.to_string())?
                     },)+
                 })
@@ -77,9 +77,9 @@ runtime! {
     depth: wizzy_depth_exceeded(I64, I32) -> I32;
     checkpoint: wizzy_checkpoint(I64, I32) -> I32;
     trace: wizzy_trace(I64, I32);
-    root: wizzy_root(I64,I32)->I64;
-    outcome: wizzy_outcome(I64,I64)->I32;
-    host: wizzy_host_call(I64,I32,I64,I64,I32) -> I32;
+    root: wizzy_root(I64, I32) -> I64;
+    outcome: wizzy_outcome(I64, I64) -> I32;
+    host: wizzy_host_call(I64, I32, I64, I64, I32) -> I32;
     byte_error: wizzy_byte_error(I64, I64, I64, I32, I32) -> I32;
     encode_utf8: wizzy_encode_utf8(I64, I32, I64) -> I64;
     list_to_bytes: wizzy_list_to_bytes(I64, I32, I64) -> I64;
@@ -94,16 +94,16 @@ runtime! {
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
-    channel_open: wizzy_channel_open(I64,I32,I64)->I64;
-    channel_send: wizzy_channel_send(I64,I64,I64)->I32;
-    channel_receive: wizzy_channel_receive(I64,I64,I64)->I32;
-    channel_close: wizzy_channel_close(I64,I64)->I32;
-    supervise: wizzy_supervise(I64,I64,I64,I32,I32,I64,I32)->I64;
-    fault_kind: wizzy_fault_kind(I64)->I32;
-    fault_restarts: wizzy_fault_restarts(I64)->I64;
-    fault_text: wizzy_fault_text(I64,I64,I32,I32)->I64;
-    fault_suppressed: wizzy_fault_suppressed(I64,I64,I32)->I64;
-    fault_propagate: wizzy_fault_propagate(I64,I64)->I32;
+    channel_open: wizzy_channel_open(I64, I32, I64) -> I64;
+    channel_send: wizzy_channel_send(I64, I64, I64) -> I32;
+    channel_receive: wizzy_channel_receive(I64, I64, I64) -> I32;
+    channel_close: wizzy_channel_close(I64, I64) -> I32;
+    supervise: wizzy_supervise(I64, I64, I64, I32, I32, I64, I32) -> I64;
+    fault_kind: wizzy_fault_kind(I64) -> I32;
+    fault_restarts: wizzy_fault_restarts(I64) -> I64;
+    fault_text: wizzy_fault_text(I64, I64, I32, I32) -> I64;
+    fault_suppressed: wizzy_fault_suppressed(I64, I64, I32) -> I64;
+    fault_propagate: wizzy_fault_propagate(I64, I64) -> I32;
     spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
     collect: wizzy_collect(I64) -> I32;
     scope: wizzy_scope(I64, I32, I32) -> I32;
@@ -112,22 +112,22 @@ runtime! {
     adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
-    splice: wizzy_splice(I64,I64,I64,I64,I64,I32) -> I32;
-    concat: wizzy_concat(I64,I64,I64) -> I64;
-    text_parts: wizzy_text_parts(I64,I32,I32,I64,I64,I32,I32) -> I64;
-    text_join: wizzy_text_join(I64,I32,I64,I64,I32) -> I64;
-    store_new:wizzy_store_new(I64,I32,I64)->I64;
-    store_reserve:wizzy_store_reserve(I64,I64)->I64;
-    store_probe:wizzy_store_probe(I64,I64,I64,I32,I32)->I64;
-    store_at:wizzy_store_at(I64,I64,I64,I32)->I64;
-    store_advance:wizzy_store_advance(I64,I64)->I64;
-    retire_key:wizzy_retire_key(I64,I64,I64,I32)->I32;
-    store_erase:wizzy_store_erase(I64,I64,I64);
-    column:wizzy_column(I64,I32,I64,I32)->I64;
-    set_combine:wizzy_set_combine(I64,I64,I64,I32)->I64;
-    queue_push:wizzy_queue_push(I64,I64,I8,I64,I32)->I32;
-    queue_pop:wizzy_queue_pop(I64,I64,I8,I64,I64,I32)->I32;
-    queue_peek:wizzy_queue_peek(I64,I64,I8)->I64;
+    splice: wizzy_splice(I64, I64, I64, I64, I64, I32) -> I32;
+    concat: wizzy_concat(I64, I64, I64) -> I64;
+    text_parts: wizzy_text_parts(I64, I32, I32, I64, I64, I32, I32) -> I64;
+    text_join: wizzy_text_join(I64, I32, I64, I64, I32) -> I64;
+    store_new: wizzy_store_new(I64, I32, I64) -> I64;
+    store_reserve: wizzy_store_reserve(I64, I64) -> I64;
+    store_probe: wizzy_store_probe(I64, I64, I64, I32, I32) -> I64;
+    store_at: wizzy_store_at(I64, I64, I64, I32) -> I64;
+    store_advance: wizzy_store_advance(I64, I64) -> I64;
+    retire_key: wizzy_retire_key(I64, I64, I64, I32) -> I32;
+    store_erase: wizzy_store_erase(I64, I64, I64);
+    column: wizzy_column(I64, I32, I64, I32) -> I64;
+    set_combine: wizzy_set_combine(I64, I64, I64, I32) -> I64;
+    queue_push: wizzy_queue_push(I64, I64, I8, I64, I32) -> I32;
+    queue_pop: wizzy_queue_pop(I64, I64, I8, I64, I64, I32) -> I32;
+    queue_peek: wizzy_queue_peek(I64, I64, I8) -> I64;
     reserve: wizzy_reserve(I64, I64, I32, I64) -> I32;
     separate: wizzy_separate(I64, I64) -> I64;
     free: wizzy_free(I64, I64);
@@ -136,15 +136,15 @@ runtime! {
     cleanup: wizzy_cleanup(I64, I64) -> I32;
     suppress: wizzy_suppress(I64);
     slice_len: wizzy_slice_len(I64, I64, I64, I8, I64, I32) -> I64;
-    text_transform: wizzy_text_transform(I64,I32,I64,I32,I32) -> I64;
+    text_transform: wizzy_text_transform(I64, I32, I64, I32, I32) -> I64;
     text_length: wizzy_text_length(I64, I32) -> I64;
     text_match: wizzy_text_match(I64, I64, I32) -> I8;
     text_slice: wizzy_text_slice(I64, I32, I64, I64, I64, I8, I8, I32) -> I64;
     text_repeat: wizzy_text_repeat(I64, I32, I64, I64, I32) -> I64;
-    order: wizzy_compare(I64,I32,I64,I64,I32) -> I32;
-    search: wizzy_search(I64,I64,I32,I64,I32) -> I64;
-    sort: wizzy_sort(I64,I64,I32) -> I32;
-    swap: wizzy_swap(I64,I64,I64,I64,I32) -> I32;
+    order: wizzy_compare(I64, I32, I64, I64, I32) -> I32;
+    search: wizzy_search(I64, I64, I32, I64, I32) -> I64;
+    sort: wizzy_sort(I64, I64, I32) -> I32;
+    swap: wizzy_swap(I64, I64, I64, I64, I32) -> I32;
     compare: wizzy_text_compare(I64, I64) -> I32;
     render: wizzy_render(I64, I32, I64, I32, I32, I32, I32) -> I64;
     panic: wizzy_panic(I64, I64, I32) -> I32;

@@ -76,7 +76,7 @@ pub(super) unsafe fn next(store: *const Store, cursor: &mut usize) -> Option<usi
 
 /// # Safety
 /// The layout describes a store in the active run.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_new))]
 pub unsafe extern "C" fn wizzy_store_new(
     context: *mut Context,
     layout: LayoutId,
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn wizzy_store_new(
 
 /// # Safety
 /// The caller transfers a count of a live store on success. Refusal leaves it unchanged.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_reserve))]
 pub unsafe extern "C" fn wizzy_store_reserve(
     context: *mut Context,
     store: *mut Store,
@@ -197,7 +197,7 @@ pub const FAILED: i64 = -2;
 /// The key matches the store's key representation. Mutation requires one owned
 /// count. Literal insertion requires a unique store with capacity for all pairs.
 /// The caller initializes a new row immediately.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_probe))]
 pub unsafe extern "C" fn wizzy_store_probe(
     context: *mut Context,
     store: *mut *mut Store,
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn wizzy_store_probe(
 
 /// # Safety
 /// The table and its physical iteration cursor belong to the active run.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_advance))]
 pub unsafe extern "C" fn wizzy_store_advance(store: *const Store, index: usize) -> usize {
     // SAFETY: The index walk is bounded by the live link prefix.
     unsafe { advance(store, index) }
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn wizzy_store_advance(store: *const Store, index: usize) 
 
 /// # Safety
 /// The table owns its entries. The caller may write only with an exclusive count.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_at))]
 pub unsafe extern "C" fn wizzy_store_at(
     context: *mut Context,
     store: *const Store,
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn wizzy_store_at(
 
 /// # Safety
 /// The caller has removed the counts at this live position from a unique indexed store.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_store_erase))]
 pub unsafe extern "C" fn wizzy_store_erase(context: *mut Context, store: *mut Store, index: usize) {
     // SAFETY: No reference to a moved entry survives this operation.
     unsafe {
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn wizzy_store_erase(context: *mut Context, store: *mut St
 
 /// # Safety
 /// The selected map slot stayed exclusive throughout the failed transfer.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_retire_key))]
 pub unsafe extern "C" fn wizzy_retire_key(
     context: *mut Context,
     store: *mut Store,

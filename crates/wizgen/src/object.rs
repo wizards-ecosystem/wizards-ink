@@ -26,8 +26,8 @@ impl Runtime {
 
     pub(super) const fn entry(self) -> &'static str {
         match self {
-            Self::Core => wizexec::compiled_entry_symbol!(core),
-            Self::Component => wizexec::compiled_entry_symbol!(component),
+            Self::Core => wizexec::compiled_symbol!(wizbin_core_main),
+            Self::Component => wizexec::compiled_symbol!(wizbin_component_main),
         }
     }
 }

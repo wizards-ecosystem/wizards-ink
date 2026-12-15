@@ -59,19 +59,19 @@ impl Reservation {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_fault_kind))]
 pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
     fault.failure.cause.fault_kind().unwrap_or(FaultKind::Panic) as u32
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_fault_restarts))]
 pub extern "C" fn wizzy_fault_restarts(fault: &Fault) -> i64 {
     i64::from(fault.restarts)
 }
 
 /// # Safety
 /// The caller retains a fault from this run and supplies the String layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_fault_text))]
 pub unsafe extern "C" fn wizzy_fault_text(
     context: *mut Context,
     fault: &Fault,
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn wizzy_fault_text(
 
 /// # Safety
 /// The caller retains a fault from the active run until the failure is installed.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_fault_propagate))]
 pub unsafe extern "C" fn wizzy_fault_propagate(context: *mut Context, fault: &Fault) -> Status {
     let mut raised = fault.failure.clone();
     raised.supervisors = std::iter::once(fault.supervisor)
@@ -127,7 +127,7 @@ fn suppressed(failure: &Failure) -> Vec<&Failure> {
 
 /// # Safety
 /// The caller retains a fault from this run and supplies the List<Fault> layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_fault_suppressed))]
 pub unsafe extern "C" fn wizzy_fault_suppressed(
     context: *mut Context,
     fault: &Fault,
@@ -266,7 +266,7 @@ unsafe fn attempt(
 /// # Safety
 /// The caller transfers one closure count, lends the optional Restart policy, and
 /// supplies matching task and Result layouts. Restartable captures are copyable.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_supervise))]
 pub unsafe extern "C" fn wizzy_supervise(
     context: *mut Context,
     closure: NonNull<Closure>,

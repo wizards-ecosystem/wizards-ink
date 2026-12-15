@@ -6,7 +6,7 @@ use std::ffi::{c_char, c_int};
 ///
 /// The object provides live code and immutable descriptors compiled from the same program.
 /// `argv` contains `argc` NUL-terminated process arguments.
-#[unsafe(export_name = wizexec::compiled_entry_symbol!(component))]
+#[unsafe(export_name = wizexec::compiled_symbol!(wizbin_component_main))]
 pub unsafe extern "C" fn wizbin_compiled_component_main(
     argc: c_int,
     argv: *const *const c_char,

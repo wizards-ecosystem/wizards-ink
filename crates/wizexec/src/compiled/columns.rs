@@ -9,7 +9,7 @@ use super::{object, start, stores, table};
 /// # Safety
 /// `store` borrows a live Map in the active run. `layout` is the exact List layout
 /// of its key column (0) or value column (1), and both objects share the active table.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_column))]
 pub unsafe extern "C" fn wizzy_column(
     context: *mut Context,
     layout: LayoutId,
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn wizzy_column(
 /// # Safety
 /// `left` and `right` borrow live Sets of the same verified layout. `operation`
 /// is union (0), intersection (1), or difference (2).
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_set_combine))]
 pub unsafe extern "C" fn wizzy_set_combine(
     context: *mut Context,
     left: *const Store,

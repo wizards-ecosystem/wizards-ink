@@ -11,7 +11,7 @@ use super::text::{owned_text, text_bytes};
 
 /// # Safety
 /// The active task reports a failed numeric write at `site`.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_byte_error))]
 pub unsafe extern "C" fn wizzy_byte_error(
     context: *mut Context,
     offset: i64,
@@ -85,7 +85,7 @@ unsafe fn byte_window<'source>(
 
 /// # Safety
 /// The active task lends a live UTF-8 text and `layout` is the Bytes buffer layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_encode_utf8))]
 pub unsafe extern "C" fn wizzy_encode_utf8(
     context: *mut Context,
     layout: LayoutId,
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn wizzy_encode_utf8(
 
 /// # Safety
 /// The active task lends a live List<Byte> window and `layout` is the Bytes buffer layout.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_list_to_bytes))]
 pub unsafe extern "C" fn wizzy_list_to_bytes(
     context: *mut Context,
     layout: LayoutId,
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn wizzy_list_to_bytes(
 /// # Safety
 /// The active task lends a live Bytes window. `result`, `text_layout` and `error` are the
 /// concrete `Result<String, Utf8Error>`, `String` and `Utf8Error` layouts.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_decode_utf8))]
 pub unsafe extern "C" fn wizzy_decode_utf8(
     context: *mut Context,
     result: LayoutId,
