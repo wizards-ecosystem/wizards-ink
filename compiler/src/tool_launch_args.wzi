@@ -72,8 +72,10 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         "--matrix-report-bytes",
     ] {
         if let Some(value) = parsed.values[name] {
-            let number =
-                tool_args.unsigned(value, if name == "--max-call-depth" { 32 } else { 64 })
+            let number = tool_args.unsigned(
+                value,
+                if name == "--max-call-depth" { 32 } else { 64 },
+            )
             if name == "--max-memory" {
                 if let Some(bytes) = number {
                     if bytes <= Uint64(2147483648) {
