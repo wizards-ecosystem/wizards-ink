@@ -127,8 +127,6 @@ struct FrameBuilder {
     /// Per slot, the register that keeps a copy to the block's end when the slot's value
     /// reaches a channel at its last use ([ADR-0209]).
     shadows: Vec<Option<Reg>>,
-    /// Whether a plan of this body names a copyable owner kept to its block's end.
-    holds_copies: bool,
     holds_channels: bool,
 }
 
@@ -533,7 +531,6 @@ impl<'checked> Compiler<'checked> {
             return drops;
         }
         let frame = self.frame_mut();
-        frame.holds_copies = true;
         frame.holds_channels |= temps.iter().any(|temp| temp.lexical);
         let temps = temps
             .into_iter()
@@ -911,7 +908,6 @@ fn new_compiler<'checked>(
             paths: vec![Vec::new()],
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             world,
-            entry_effects: crate::authority::granted(checked),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
             #[cfg(not(target_family = "wasm"))]

@@ -197,8 +197,22 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
     assert_eq!(original.native, [toucher(EvidenceClass::OpaqueNative)]);
     let edits: [ImageEdit; 4] = [
         (
-            "entry effects cleared",
-            |program| program.entry_effects.clear(),
+            "source text erased",
+            |program| {
+                assert!(
+                    program
+                        .locations
+                        .parts()
+                        .any(|(_, source)| source.bytes().any(|byte| byte != b' '))
+                );
+                program.locations = wizir::run_world::Locations::from_parts(
+                    program
+                        .locations
+                        .parts()
+                        .map(|(path, source)| (path.to_owned(), " ".repeat(source.len())))
+                        .collect(),
+                );
+            },
             Some(vec![toucher(EvidenceClass::OpaqueNative)]),
         ),
         (

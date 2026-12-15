@@ -246,7 +246,6 @@ impl Compiler<'_> {
             shadow_start: 0,
             shadow_end: 0,
             shadow_cleanups: Vec::new(),
-            holds_copies: false,
             holds_channels: false,
         });
         BodyId(self.program.bodies.len() as u32 - 1)
@@ -445,12 +444,11 @@ impl Compiler<'_> {
         info: Option<&crate::check::BodyInfo>,
         bounds: &[crate::check::traits::TraitSet],
         (slots, params): (u32, &[ParamDecl]),
-    ) -> (Vec<Option<Reg>>, bool, bool) {
+    ) -> (Vec<Option<Reg>>, bool) {
         let Some(info) = info else {
-            return (Vec::new(), false, false);
+            return (Vec::new(), false);
         };
         let mut shadows = vec![None; slots as usize];
-        let mut holds = false;
         let mut channels = false;
         let mut next = slots;
         for (slot, ty) in info.slot_tys.iter().enumerate().take(slots as usize) {
@@ -472,21 +470,17 @@ impl Compiler<'_> {
                 CleanupHold::None => {}
                 CleanupHold::Lexical if lent => channels = true,
                 _ if lent => {}
-                CleanupHold::Tested if param.is_some() || info.cells.contains(&(slot as u32)) => {
-                    holds = true;
-                }
+                CleanupHold::Tested if param.is_some() || info.cells.contains(&(slot as u32)) => {}
                 CleanupHold::Lexical => {
-                    holds = true;
                     channels = true;
                 }
                 CleanupHold::Tested => {
-                    holds = true;
                     shadows[slot] = Some(next);
                     next += 1;
                 }
             }
         }
-        (shadows, holds, channels)
+        (shadows, channels)
     }
 
     fn new_frame(&mut self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
@@ -501,7 +495,7 @@ impl Compiler<'_> {
         let info = self.tables(module).bodies.get(&info_key);
         let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
         let slots = info.map_or(0, |info| info.slots);
-        let (shadows, holds_copies, holds_channels) =
+        let (shadows, holds_channels) =
             self.copy_holds(module, info, &param_bounds, (slots, &plan.params));
         let shadow_count = shadows.iter().flatten().count() as u32;
         let slot_ownership = info
@@ -572,7 +566,6 @@ impl Compiler<'_> {
             loops: Vec::new(),
             scopes: Vec::new(),
             shadows,
-            holds_copies,
             holds_channels,
             param_bounds,
             dictionaries,
@@ -676,7 +669,6 @@ impl Compiler<'_> {
         target.code = frame.code;
         target.spans = frame.spans;
         target.annotations = frame.annotations;
-        target.holds_copies = frame.holds_copies;
         target.holds_channels = frame.holds_channels;
         if frame.shadows.iter().any(Option::is_some) {
             target.shadows = vec![Reg::MAX; target.registers as usize];

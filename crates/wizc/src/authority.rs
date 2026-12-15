@@ -7,8 +7,6 @@ use wizir::language;
 
 use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
-use crate::check::effects::{EffectSet, FnEffects};
-use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 use crate::interp::ModuleUnit;
 use crate::project::ModuleData;
@@ -123,26 +121,4 @@ pub(super) fn is_full_authority(path: &str) -> bool {
     language::effects()
         .iter()
         .any(|effect| effect.full_authority && within(path, effect.path))
-}
-
-/// The effects the checked entry needs, canonical and sorted: what the image's entry effects record.
-pub(crate) fn granted(checked: &Checked) -> Vec<String> {
-    required(checked).map_or_else(Vec::new, |needed| {
-        canonical(checked.world(), &needed.ground)
-    })
-}
-
-fn canonical(world: &World, needed: &EffectSet) -> Vec<String> {
-    let mut effects: Vec<String> = needed
-        .iter()
-        .map(|id| world.effects.path(id).to_string())
-        .collect();
-    effects.sort();
-    effects.dedup();
-    effects
-}
-
-fn required(checked: &Checked) -> Option<&FnEffects> {
-    let entry = checked.main_entry()?;
-    Some(&checked.effects().fns[entry.function.0 as usize])
 }

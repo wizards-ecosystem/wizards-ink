@@ -465,7 +465,6 @@ pub struct Body {
     shadow_start: Int
     shadow_end: Int
     shadow_cleanups: List<Int>
-    holds_copies: Bool
     holds_channels: Bool
     /// The bindings its scopes release, as the lowering made them; the disposition pass reads them.
     bindings: List<ScopeBinding>
@@ -719,7 +718,6 @@ pub struct Program {
     constant_ids: Map<Int, ConstantId>
     tests: List<BodyId>
     main: Main?
-    entry_effects: List<String>
     /// The type table; per entry, one past the highest type parameter in it; each closed type of
     /// the world by its entry.
     shapes: Pool<Shape>
@@ -824,7 +822,6 @@ pub fn new(table: Instructions) -> Program {
         constant_ids: Map<Int, ConstantId>(),
         tests: [],
         main: None,
-        entry_effects: [],
         shapes: pool<Shape>(),
         shape_params: [],
         shape_ids: Map<TypeId, ShapeId>(),
@@ -1085,7 +1082,6 @@ pub fn body(
         shadow_start: slots,
         shadow_end: slots,
         shadow_cleanups: [],
-        holds_copies: false,
         holds_channels: false,
         bindings: [],
         top: slots,
@@ -2141,9 +2137,6 @@ pub fn dump(program: Program) -> List<String> {
     if let Some(entry) = program.main {
         lines.push("main function {entry.function.index} {entry.abi}")
     }
-    for granted in program.entry_effects {
-        lines.push("entry effect {granted}")
-    }
     pool_lines(&lines, "type", program.shapes)
     pool_lines(&lines, "builtin", program.builtins)
     pool_lines(&lines, "string", program.strings)
@@ -2207,7 +2200,7 @@ fn body_lines(lines: inout List<String>, b: Body) {
         lines.push("  failures {failures}")
     }
     lines.push(
-        "  retires argument {b.retires_argument} shadows {b.shadows} {b.shadow_start}..{b.shadow_end} {b.shadow_cleanups} holds copies {b.holds_copies} channels {b.holds_channels}",
+        "  retires argument {b.retires_argument} shadows {b.shadows} {b.shadow_start}..{b.shadow_end} {b.shadow_cleanups} channels {b.holds_channels}",
     )
 }
 

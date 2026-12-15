@@ -139,8 +139,6 @@ fn image_with(
             MainAbi::RootCaps => 1,
         });
     });
-    writer.part = "entry effects";
-    writer.seq(&program.entry_effects, |writer, effect| writer.str(effect));
     writer.part = "strings";
     writer.seq(&program.strings, |writer, text| writer.str(text));
     writer.part = "numbers";
@@ -669,8 +667,6 @@ impl<'program> Writer<'program> {
         self.u32(body.shadow_end);
         self.part = "body shadow cleanups";
         self.seq(&body.shadow_cleanups, |writer, plan| writer.u32(*plan));
-        self.part = "body holds copies";
-        self.bool(body.holds_copies);
         self.part = "body holds channels";
         self.bool(body.holds_channels);
     }

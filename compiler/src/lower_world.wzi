@@ -2,7 +2,6 @@
 // toolchain's built-in types first, the compiler-owned types, the graph domains, conformance
 // slots, foreign sites and locations, and the roots the host enters by id.
 
-import effects
 import foreign
 import foreign.Foreign
 import foreign.Member
@@ -73,27 +72,6 @@ pub fn lower_world(
     program.conformances = conformances(&program, found)
     foreign_sites(&program, found, modules)
     Ok(())
-}
-
-/// The effects `main` needs, canonical and sorted, which an unflagged launch grants: its ground
-/// set from the effect analysis.
-pub fn entry_effects(
-    found: World,
-    analysis: effects.Analysis,
-) -> Result<List<String>, Unlowered> {
-    let entered = found.main ?? return Ok([])
-    if let Some(what) = analysis.functions[entered.function].pending {
-        return Err(NotYet(what))
-    }
-    var paths = analysis.main.map(fn(id) { found.effects[id].path })
-    paths.sort()
-    var canonical = List<String>()
-    for path in paths {
-        if canonical.last() != Some(path) {
-            canonical.push(path)
-        }
-    }
-    Ok(canonical)
 }
 
 /// The representation of a value of world definition `def`: its row in the type tables, and the
