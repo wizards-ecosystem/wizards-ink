@@ -33,6 +33,7 @@ mod typing;
 mod unwind;
 mod vacancy;
 mod values;
+mod writebacks;
 
 use std::collections::BTreeMap;
 use std::mem::{self, ManuallyDrop};

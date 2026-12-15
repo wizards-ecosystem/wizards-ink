@@ -2,7 +2,7 @@ use cranelift::codegen::ir::{StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, Value, types};
 use wizexec::compiled::abi::LayoutId;
-use wizir::code::{Body, ParamMode, Reg};
+use wizir::code::{Body, Reg};
 
 use super::body::Emit;
 use super::layouts::Form;
@@ -29,7 +29,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().stack_addr(types::I64, slot, 0)
     }
 
-    fn adapt(
+    pub(super) fn adapt(
         &mut self,
         source: LayoutId,
         input: &[Value],
@@ -65,16 +65,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         &mut self,
         callee: &Body,
         start: Reg,
+        updates: &[super::writebacks::Update],
     ) -> Result<Vec<Option<Vec<Value>>>, String> {
         let mut converted = Vec::with_capacity(callee.params.len());
         let mut held = Vec::new();
-        for (i, param) in callee.params.iter().enumerate() {
-            if param.mode == ParamMode::Inout {
-                converted.push(None);
-                continue;
-            }
+        for i in 0..callee.params.len() {
             let reg = start + i as Reg;
-            let source = self.read_layout(reg)?;
+            let update = updates.iter().find(|u| u.param == i as Reg);
+            let source = match update {
+                Some(u) => u.target.layout,
+                None => self.read_layout(reg)?,
+            };
             let target = self
                 .compiler
                 .layout(callee.entry[i].id().ok_or("untyped call parameter")?)?;
@@ -82,7 +83,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 converted.push(None);
                 continue;
             }
-            let input = self.read(reg)?;
+            let input = match update {
+                Some(u) => self.load_target(u.target)?,
+                None => self.read(reg)?,
+            };
             let values = self.adapt(source, &input, target, |emit| {
                 for &pointer in held.iter().rev() {
                     emit.release_pointer(pointer);
@@ -95,27 +99,5 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             converted.push(Some(values));
         }
         Ok(converted)
-    }
-
-    pub(super) fn deliver_result(
-        &mut self,
-        dst: Reg,
-        source: LayoutId,
-        values: &[Value],
-        target: LayoutId,
-    ) -> Result<(), String> {
-        if self.compatible(source, target) {
-            return self.write(dst, values);
-        }
-        let output = self.adapt(source, values, target, |emit| {
-            if emit.counted_layout(source) {
-                emit.abandon_returned(values[0]);
-            }
-            emit.suspended_failure();
-        })?;
-        if self.counted_layout(source) {
-            self.release_pointer(values[0]);
-        }
-        self.write(dst, &output)
     }
 }

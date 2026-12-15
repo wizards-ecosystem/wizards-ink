@@ -2,14 +2,13 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{BodyId, Mode, Op, ParamMode, Reg, Shape, Type, Writeback};
+use wizir::code::{BodyId, Op, ParamMode, Reg, Shape, Type};
 
 use super::body::Emit;
-use super::places::Target;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
-    fn context_word(&mut self, offset: i32) -> Value {
+    pub(super) fn context_word(&mut self, offset: i32) -> Value {
         self.b
             .ins()
             .load(types::I32, MemFlagsData::trusted(), self.ctx, offset)
@@ -131,11 +130,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         if self.guest.is_some() {
             self.require_frame();
         }
-        let mut writebacks = Vec::new();
-        for &write in &program.writebacks[writes as usize] {
-            let target = self.project(write.source.place, true)?;
-            writebacks.push((target, write, 0usize));
-        }
+        let mut writebacks = self.direct_updates(callee, start, writes)?;
         let bottom = matches!(program.types.get(callee.result), Some(Shape::Never));
         let layout = if bottom {
             None
@@ -148,41 +143,26 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Some(self.compiler.layout(callee.result)?)
         };
         let width = returned_layout.map_or(0, |id| parts(self.compiler.layouts.layout(id)).len());
-        if !writebacks.is_empty()
-            && let (Some(source), Some(target)) = (returned_layout, layout)
-            && !self.compatible(source, target)
-        {
-            return Err("erased result requires adapted writebacks".to_owned());
-        }
-        let mut converted = self.prepare_arguments(callee, start)?;
+        let mut converted = self.prepare_arguments(callee, start, &writebacks)?;
         let mut borrowed = Vec::new();
         let mut offset = 1 + width;
         let mut args = vec![self.ctx];
         let mut lent = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {
-                let (destination, write, output) = writebacks
+                let update = writebacks
                     .iter_mut()
-                    .find(|(_, write, _)| write.param == i as u32)
+                    .find(|u| u.param == i as Reg)
                     .ok_or("missing inout writeback")?;
-                let target = *destination;
                 let param_layout = self
                     .compiler
-                    .layout(callee.entry[i].id().ok_or("untyped inout parameter")?)?;
-                if !self.compatible(target.layout, param_layout) {
-                    return Err("erased inout requires an adapted writeback".to_owned());
-                }
-                let values = self.load_target(target)?;
-                *output = offset;
-                offset += values.len();
-                if self.counted_layout(target.layout) {
-                    if write.source.mode == Mode::Copy {
-                        self.retain(values[0]);
-                    } else {
-                        self.move_out(target, values[0]);
-                    }
-                }
-                args.extend(values);
+                    .layout(callee.entry[i].id().ok_or("untyped inout")?)?;
+                args.extend(self.pass_update(
+                    update,
+                    converted[i].take(),
+                    param_layout,
+                    &mut offset,
+                )?);
                 continue;
             }
             let reg = start + i as u32;
@@ -237,62 +217,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.raise(kind);
             return Ok(());
         };
-        for (index, &(target, write, start)) in writebacks.iter().enumerate() {
-            let size = parts(self.compiler.layouts.layout(target.layout)).len();
-            let values = &returned[start..start + size];
-            if let Some(window) = target.window {
-                let failed = self.b.create_block();
-                self.splice(target.backing(), window, values, failed)?;
-                self.release_pointer(values[0]);
-                let done = self.b.create_block();
-                self.b.ins().jump(done, &[]);
-                self.b.switch_to_block(failed);
-                self.b.set_cold_block(failed);
-                self.failed_delivery(&writebacks[index..], &returned, layout);
-                self.b.switch_to_block(done);
-            } else {
-                if write.source.mode == Mode::Copy && self.counted_layout(target.layout) {
-                    let previous = self.load_target(target)?;
-                    self.release_pointer(previous[0]);
-                }
-                self.store_target(target, values)?;
-            }
-        }
-        self.deliver_result(
+        self.deliver(
             dst,
+            &writebacks,
+            &returned,
             returned_layout.expect("returning call"),
-            &returned[1..][..width],
             layout,
         )
-    }
-
-    fn failed_delivery(
-        &mut self,
-        pending: &[(Target, Writeback, usize)],
-        returned: &[Value],
-        result: abi::LayoutId,
-    ) {
-        let depth = self.context_word(abi::CONTEXT_DEPTH);
-        let occupied = self.b.ins().iadd_imm_s(depth, 1);
-        self.b.ins().store(
-            MemFlagsData::trusted(),
-            occupied,
-            self.ctx,
-            abi::CONTEXT_DEPTH,
-        );
-        for &(target, _, start) in pending.iter().rev() {
-            if self.counted_layout(target.layout) {
-                self.abandon_returned(returned[start]);
-            }
-        }
-        if self.counted_layout(result) {
-            self.abandon_returned(returned[1]);
-        }
-        self.b
-            .ins()
-            .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
-        let plan = self.plan(pending[0].1.return_plan);
-        self.b.ins().jump(plan, &[]);
     }
 
     pub(super) fn finish(&mut self, reg: Reg) -> Result<(), String> {

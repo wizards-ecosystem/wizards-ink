@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{AbiParam, InstBuilder, Signature, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{Callee, Program, Reg, Shape, Type, TypeId};
+use wizir::code::{Callee, ParamDecl, ParamMode, Program, Reg, Shape, Type, TypeId};
 
 use super::body::Emit;
 use super::layouts::Layouts;
@@ -14,6 +14,7 @@ pub(super) fn signature(
     program: &Program,
     params: &[TypeId],
     result: TypeId,
+    modes: &[ParamDecl],
 ) -> Result<Signature, String> {
     let pointer = module.target_config().pointer_type();
     if pointer != types::I64 {
@@ -37,6 +38,14 @@ pub(super) fn signature(
         signature
             .returns
             .extend(parts(layouts.layout(layout)).into_iter().map(AbiParam::new));
+    }
+    for (&ty, param) in params.iter().zip(modes) {
+        if param.mode == ParamMode::Inout {
+            let layout = layouts.define(&program.world, ty)?;
+            signature
+                .returns
+                .extend(parts(layouts.layout(layout)).into_iter().map(AbiParam::new));
+        }
     }
     Ok(signature)
 }
@@ -94,9 +103,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         count: u32,
         writes: u32,
     ) -> Result<(), String> {
-        if writes != 0 {
-            return Err("a value call cannot have writebacks".to_owned());
-        }
+        let mut updates = self.updates(writes)?;
         let (callee, params, result, method) = match callee {
             Callee::Value(reg) => {
                 let layout = self.read_layout(reg)?;
@@ -111,6 +118,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Callee::Bound(reg, index) => {
                 let params = (start..start + count)
                     .map(|arg| {
+                        if let Some(update) = updates.iter().find(|u| u.param == arg - start) {
+                            return Ok(self.compiler.layouts.layout(update.target.layout).ty);
+                        }
                         self.typing
                             .before(self.pc, arg)
                             .and_then(Type::id)
@@ -135,6 +145,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.compiler.program,
             &params,
             result,
+            method.map_or(&[][..], |index| {
+                &self.compiler.program.bound_calls[index as usize].params
+            }),
         )?;
         let signature = self.b.import_signature(signature);
         let closure = self.single(callee)?;
@@ -150,7 +163,18 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         };
         self.require_frame();
         let mut args = vec![self.ctx, closure];
+        let layout = if self.compiler.layouts.types().is_never(result) {
+            None
+        } else {
+            Some(self.compiler.layout(result)?)
+        };
+        let mut offset = 1 + layout.map_or(0, |id| parts(self.compiler.layouts.layout(id)).len());
         for index in 0..count {
+            if let Some(update) = updates.iter_mut().find(|u| u.param == index) {
+                let layout = update.target.layout;
+                args.extend(self.pass_update(update, None, layout, &mut offset)?);
+                continue;
+            }
             let reg = start + index;
             let values = self.read(reg)?;
             if let Some(&owner) = values.first() {
@@ -184,17 +208,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let call = self.b.ins().call_indirect(signature, code, &args);
         let returned = self.b.inst_results(call).to_vec();
         self.status(returned[0]);
-        if matches!(
-            self.compiler.layouts.types().get(result),
-            Some(Shape::Never)
-        ) {
+        let Some(layout) = layout else {
             let kind = self
                 .b
                 .ins()
                 .iconst(types::I32, abi::TrapKind::Unreachable as i64);
             self.raise(kind);
             return Ok(());
-        }
-        self.write(dst, &returned[1..])
+        };
+        self.deliver(dst, &updates, &returned, layout, layout)
     }
 }

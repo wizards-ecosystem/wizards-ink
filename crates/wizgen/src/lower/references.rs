@@ -21,6 +21,7 @@ pub(super) enum Reference {
 #[derive(Clone, Copy)]
 enum Forward {
     Function(BodyId),
+    Method(BodyId),
     Builtin(u32),
     Struct,
     Variant(u32),
@@ -113,6 +114,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let count = params.len() as Reg;
         let dst = count;
         match target {
+            Forward::Method(body) => self.call(dst, body, 0, count, 0)?,
             Forward::Function(body) => {
                 let callee = program.body(body);
                 if callee
@@ -142,6 +144,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let mut results = vec![self.b.ins().iconst(types::I32, i64::from(abi::RETURNED))];
             results.extend(self.read_as(dst, result)?);
             self.take(dst);
+            if let Forward::Method(body) = target {
+                for (i, param) in program.body(body).params.iter().enumerate() {
+                    if param.mode == ParamMode::Inout {
+                        results.extend(self.read(i as Reg)?);
+                        self.take(i as Reg);
+                    }
+                }
+            }
             self.leave(&results);
         }
         Ok(())
@@ -155,23 +165,17 @@ pub(super) fn method_adapter<M: Module>(
     result: TypeId,
 ) -> Result<FuncId, String> {
     let program = compiler.program;
-    let target = program.dictionary_calls[arm as usize].function;
-    let body = program.fns[target.0 as usize];
+    let declaration = &program.dictionary_calls[arm as usize];
+    let body = program.fns[declaration.function.0 as usize];
     let callee = program.body(body);
-    if callee.params.len() < params.len() {
+    if declaration.params.len() < params.len() {
         return Err("method has fewer parameters than its requirement".to_owned());
     }
     let mut all = params.to_vec();
-    for entry in &callee.entry[params.len()..callee.params.len()] {
+    for entry in &callee.entry[params.len()..declaration.params.len()] {
         all.push(entry.id().ok_or("untyped method witness")?);
     }
-    define_adapter(
-        compiler,
-        Forward::Function(body),
-        &all,
-        params.len(),
-        result,
-    )
+    define_adapter(compiler, Forward::Method(body), &all, params.len(), result)
 }
 
 fn define_adapter<M: Module>(
@@ -187,6 +191,10 @@ fn define_adapter<M: Module>(
         compiler.program,
         &params[..supplied_count],
         result,
+        match target {
+            Forward::Method(body) => &compiler.program.body(body).params,
+            _ => &[],
+        },
     )?;
     let adapter = compiler
         .module
