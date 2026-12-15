@@ -8,6 +8,27 @@ import query_accounting.Request
 import resolve.ModuleKey
 import resolve.Program
 
+pub struct Size {
+    modules: Int
+    import_edges: Int
+}
+
+pub fn count(
+    size: inout Size,
+    module: Module,
+    request: inout Request,
+) -> Result<(), String> {
+    size.modules += 1
+    if size.modules > request.limits.modules {
+        return query_accounting.stop_field(&request, "modules")
+    }
+    size.import_edges += module.outlined.outline.imports.len()
+    if size.import_edges > request.limits.import_edges {
+        return query_accounting.stop_field(&request, "import_edges")
+    }
+    Ok(())
+}
+
 pub fn admit(
     request: inout Request,
     modules: List<Module>,
@@ -27,26 +48,16 @@ pub fn admit(
             ),
         )
     }
-    let limits = request.limits
-    if let Some(field) = exceeded(
-        modules,
-        program,
-        entry,
-        limits.modules,
-        limits.import_edges,
-    ) {
-        return query_accounting.stop_field(&request, field)
-    }
+    try check_program(modules, program, entry, &request)
     query_accounting.target(&request, entry, sources)
 }
 
-fn exceeded(
+fn check_program(
     modules: List<Module>,
     program: Program,
     entry: Int,
-    modules_limit: Int,
-    import_edges_limit: Int,
-) -> String? {
+    request: inout Request,
+) -> Result<(), String> {
     var positions = Map<ModuleKey, Int>()
     for index in 0..modules.len() {
         positions[modules[index].key] = index
@@ -61,22 +72,13 @@ fn exceeded(
     var cursor = 0
     var wanted_cursor = 0
     var prelude = true
-    var counted = 0
-    var edges = 0
+    var size = Size(modules: 0, import_edges: 0)
     loop {
         if let Some(index) = queue.get(cursor) {
             cursor += 1
-            counted += 1
-            if counted > modules_limit {
-                return Some("modules")
-            }
             let module = modules[index]
-            let imports = module.outlined.outline.imports
-            edges += imports.len()
-            if edges > import_edges_limit {
-                return Some("import_edges")
-            }
-            for written in imports {
+            try count(&size, module, &request)
+            for written in module.outlined.outline.imports {
                 if module.key.package != "std" {
                     if let Some(key) = local(program, module.key, written) {
                         enqueue(positions, key, &seen, &queue)
@@ -98,7 +100,7 @@ fn exceeded(
         }
         enqueue(positions, ModuleKey(package: "std", name), &seen, &queue)
     }
-    None
+    Ok(())
 }
 
 fn enqueue(

@@ -170,7 +170,8 @@ pub fn open_with_tools(
     let loaded = match target {
         Project(root) =>
             try load_project(caps, input, root, sources, language, buffers, tools)
-        File(path) => try load_file(caps, input, path, sources, language, buffers, tools)
+        File(path) =>
+            try load_file(caps, input, path, sources, language, buffers, tools, &request)
         Virtual(uri) => {
             let text =
                 buffers[uri]
@@ -289,9 +290,7 @@ fn project_root(
     Ok(loader.Root(..reached, tools))
 }
 
-fn unloaded(
-    result: Result<loader.Loaded, loader.Unloaded>,
-) -> Result<loader.Loaded, OpenError> {
+fn unloaded<T>(result: Result<T, loader.Unloaded>) -> Result<T, OpenError> {
     match result {
         Ok(loaded) => Ok(loaded)
         Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
@@ -323,6 +322,7 @@ fn load_file(
     language: language.Language,
     buffers: Map<String, String>,
     tools: Map<String, String>,
+    request: inout Request,
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
@@ -333,18 +333,36 @@ fn load_file(
             ?? return Err(
                 OpenError.Refused("not-source", "`{path}` is not a .wzi source file"),
             )
+    let root = package_root(path)
+    let graph = try unloaded(
+        loader.package_graph(
+            try project_root(caps, input, root, tools),
+            input.toolchain,
+            language.names,
+            relative_buffers(root, buffers),
+        ),
+    )
+    let level = graph.map(fn(found) { found.package.level })
     let text = try read(caps, input, buffers, path)
-    let key = ModuleKey(package: "", name: stem)
-    var modules = [Module(key, path, outlined: loader.outlined(text, language.names))]
-    var visited = [stem].to_set()
-    let local = try directory(caps, input, parent)
-    let (_, folder_name) = tool_paths.split(parent)
-    let search = if folder_name == "tests" {
-        let (root, _) = tool_paths.split(parent)
-        [parent, tool_paths.join(root, "src")]
-    } else {
-        [parent]
+    var search = [(parent, Some(try directory(caps, input, parent)))]
+    let (_, folder) = tool_paths.split(parent)
+    if folder == "tests" {
+        let sibling = tool_paths.join(root, "src")
+        let source = match folder_at(caps, input, sibling) {
+            Ok(found) => Some(found)
+            Err(fs.Error.NotFound(_)) => None
+            Err(error) =>
+                return Err(
+                    OpenError.Load(loader.cannot_read(sibling, manifest.reason(error))),
+                )
+        }
+        search.push((sibling, source))
+        let _ = try find_module(search, buffers, stem)
     }
+    var size = program_limits.Size(modules: 0, import_edges: 0)
+    let first = try file_module(stem, path, text, language.names, level, &size, &request)
+    var modules = [first]
+    var visited = [stem].to_set()
     var cursor = 0
     while cursor < modules.len() {
         let module = modules[cursor]
@@ -363,55 +381,72 @@ fn load_file(
             if !local_import || wanted == "std" || visited.contains(wanted) {
                 continue
             }
-            let file = "{wanted}.wzi"
-            var matched: String? = None
-            for place in search {
-                let candidate = tool_paths.join(place, file)
-                let exists = if place == parent {
-                    local_source(local, file)
-                } else {
-                    match directory(caps, input, place) {
-                        Ok(folder) => local_source(folder, file)
-                        Err(_) => false
-                    }
-                }
-                if exists || buffers.contains_key(tool_paths.absolute(candidate)) {
-                    if let Some(previous) = matched {
-                        return Err(
-                            OpenError.Refused(
-                                "duplicate-module",
-                                "two files are both module `{wanted}`: {previous} and {candidate}",
-                            ),
-                        )
-                    }
-                    matched = Some(candidate)
-                }
-            }
             visited.add(wanted)
-            if let Some(wanted_path) = matched {
-                let text = try read(caps, input, buffers, wanted_path)
-                let key = ModuleKey(package: "", name: wanted)
+            if let Some(found) = try find_module(search, buffers, wanted) {
+                let source = try read(caps, input, buffers, found)
                 modules.push(
-                    Module(
-                        key,
-                        path: wanted_path,
-                        outlined: loader.outlined(text, language.names),
+                    try file_module(
+                        wanted,
+                        found,
+                        source,
+                        language.names,
+                        level,
+                        &size,
+                        &request,
                     ),
                 )
             }
         }
     }
-    let root = package_root(path)
-    unloaded(
-        loader.load_entry(
-            try project_root(caps, input, root, tools),
-            standard,
-            input.toolchain,
-            language.names,
-            modules,
-            relative_buffers(root, buffers),
-        ),
-    )
+    match loader.finish_program(modules, graph, standard, language.names) {
+        Ok(loaded) => Ok(loaded)
+        Err(error) => Err(OpenError.Load(error))
+    }
+}
+
+fn find_module(
+    search: List<(String, fs.Dir?)>,
+    buffers: Map<String, String>,
+    name: String,
+) -> Result<String?, OpenError>
+    uses env, fs.read
+{
+    let file = "{name}.wzi"
+    var matched: String? = None
+    for (place, folder) in search {
+        let path = tool_paths.under(place, file)
+        let exists = match folder {
+            Some(dir) => local_source(dir, file)
+            None => false
+        }
+        if exists || buffers.contains_key(tool_paths.absolute(path)) {
+            if let Some(previous) = matched {
+                return Err(OpenError.Load(loader.duplicate_module(name, previous, path)))
+            }
+            matched = Some(path)
+        }
+    }
+    Ok(matched)
+}
+
+fn file_module(
+    name: String,
+    path: String,
+    text: String,
+    names: world.Names,
+    level: String?,
+    size: inout program_limits.Size,
+    request: inout Request,
+) -> Result<Module, OpenError> {
+    if let Err(why) = query_accounting.admit(&request, path, text) {
+        return Err(OpenError.Refused("analysis-failed", why))
+    }
+    let key = ModuleKey(package: "", name)
+    let module = Module(key, path, outlined: loader.outlined_at(text, names, level))
+    if let Err(why) = program_limits.count(&size, module, &request) {
+        return Err(OpenError.Refused("analysis-failed", why))
+    }
+    Ok(module)
 }
 
 /// The project governing an explicit entry matches the file loader's search.

@@ -393,34 +393,7 @@ pub fn no_sources(shown: String) -> LoadError {
     LoadError(code: "no-sources", path: shown, message)
 }
 
-pub fn load_entry(
-    root: Root,
-    standard: fs.Dir,
-    toolchain: Toolchain,
-    names: world.Names,
-    modules: List<Module>,
-    sources: Map<String, String>,
-) -> Result<Loaded, Unloaded>
-    uses fs.read
-{
-    let graph = try package_graph(root, toolchain, names, sources)
-    let level = graph.map(fn(found) { found.package.level })
-    let modules = if level != None && level != Some(toolchain.levels[0]) {
-        modules.map(
-            fn(module) {
-                Module(
-                    ..module,
-                    outlined: outlined_at(module.outlined.text, names, level),
-                )
-            },
-        )
-    } else {
-        modules
-    }
-    Ok(try finish_program(modules, graph, standard, names))
-}
-
-fn finish_program(
+pub fn finish_program(
     ordinary: List<Module>,
     graph: Graph?,
     standard: fs.Dir,
@@ -429,19 +402,13 @@ fn finish_program(
     uses fs.read
 {
     var modules = ordinary
-    var packages: Map<String, Map<String, String>>? = None
     if let Some(found) = graph {
-        var scopes = ["": found.imports]
-        for member in found.members {
-            scopes[member.label] = member.imports
-            modules.extend(member.modules)
-        }
-        packages = Some(scopes)
+        modules.extend(found.modules)
     }
     let known = try readable(written(standard))
     var program = Program(
         outlines: Map<ModuleKey, Outline>(),
-        packages,
+        packages: graph.map(fn(found) { found.scopes }),
         written: known,
         names,
     )
@@ -491,10 +458,7 @@ fn load_directory(
         let key = ModuleKey(package: "", name: stem(name))
         for known in modules {
             if known.key == key {
-                let module = resolve.qualified(key)
-                let why =
-                    "two files are both module `{module}`: {known.path} and {path}; an `import {module}` cannot say which"
-                return Err(manifest.refusal("duplicate-module", path, None, why))
+                return Err(duplicate_module(resolve.qualified(key), known.path, path))
             }
         }
         let text = match sources[relative] {
@@ -504,6 +468,12 @@ fn load_directory(
         modules.push(Module(key, path, outlined: outlined_at(text, names, level)))
     }
     Ok(())
+}
+
+pub fn duplicate_module(name: String, first: String, second: String) -> LoadError {
+    let why =
+        "two files are both module `{name}`: {first} and {second}; an `import {name}` cannot say which"
+    LoadError(code: "duplicate-module", path: second, message: why)
 }
 
 pub fn source_names(
@@ -594,10 +564,10 @@ fn stem(name: String) -> String {
 
 /// The packages a root's lock pins, checked as stage 0 checks a lock against the package file and
 /// the trees it names, with each module read at its package's level.
-struct Graph {
+pub struct Graph {
     package: Package
-    imports: Map<String, String>
-    members: List<Member>
+    scopes: Map<String, Map<String, String>>
+    modules: List<Module>
 }
 
 /// A dependency the lock pins, read from the tree its digest covers: its package file, its
@@ -621,7 +591,7 @@ struct Member {
 }
 
 /// The checked graph of the root's lock, or None when the root has no package file.
-fn package_graph(
+pub fn package_graph(
     root: Root,
     toolchain: Toolchain,
     names: world.Names,
@@ -791,7 +761,13 @@ fn describe(
         lock_digest: locked_text.map(fn(text) { hex(crypto.sha256(text.encode_utf8())) }),
         members: locked_members,
     )
-    Graph(package: described, imports, members)
+    var scopes = ["": imports]
+    var modules = List<Module>()
+    for member in members {
+        scopes[member.label] = member.imports
+        modules.extend(member.modules)
+    }
+    Graph(package: described, scopes, modules)
 }
 
 /// The complete verified lock. Every edge points into the canonical member list,
