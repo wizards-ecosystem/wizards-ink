@@ -1,8 +1,7 @@
-// Witness tuples hold the conformance id followed by the dictionaries for its own bounds.
-
 import entail
 import lower
 import lower.Lowering
+import lower_world
 import types
 import types.Type
 import types.TypeId
@@ -40,7 +39,7 @@ pub fn named(
 
 enum Build {
     Evidence(Register, TypeId, Int, List<TypeId>)
-    Pack(Register, Register, Int, Int)
+    Pack(Register, Register, Int, Int, Int)
 }
 
 fn emit(
@@ -55,8 +54,8 @@ fn emit(
     var pending = [Build.Evidence(into, subject, contract, args)]
     while let Some(step) = pending.pop() {
         match step {
-            Pack(dst, tuple, size, mark) => {
-                let pc = l.b.gather("Tuple", dst, tuple, size, at)
+            Pack(dst, start, count, conformance, mark) => {
+                let pc = l.b.dictionary(dst, conformance, start, count, at)
                 l.b.set_class(pc, Counted)
                 l.b.free_to(mark)
             }
@@ -82,16 +81,15 @@ fn emit(
                             ?? return Err("a dictionary of no conformance")
                     let witnesses = l.world.conformances[id].generics.witnesses
                     let actual = entail.arguments_of(l.world, ty)
-                    let size = 1 + witnesses.len()
+                    let size = witnesses.len()
                     let mark = l.b.mark()
                     let tuple = l.b.window(size)
-                    let _ = l.b.int(tuple, id, at)
-                    pending.push(Build.Pack(dst, tuple, size, mark))
+                    pending.push(Build.Pack(dst, tuple, size, id, mark))
                     var position = witnesses.len()
                     while position > 0 {
                         position -= 1
                         let witness = witnesses[position]
-                        let reg = Register(index: tuple.index + 1 + position)
+                        let reg = Register(index: tuple.index + position)
                         let arg =
                             actual.get(witness.param)
                                 ?? return Err("a conformance bound of no type argument")
@@ -183,6 +181,11 @@ fn dispatch(
     at: wirm.Span,
 ) -> Result<(wirm.Callee, Int), String> {
     let signature = l.world.interfaces[contract].requirements[requirement].signature
+    var templates = List<wirm.ShapeId>()
+    for param in signature.params {
+        templates.push(lower_world.shape(&l.program, l.world, param.ty, true))
+    }
+    let result = lower_world.shape(&l.program, l.world, signature.result, true)
     var args = witness.args
     args.push(types.intern(&l.world.types, Generic(witness.param)))
     var params = List<wirm.Param>()
@@ -211,7 +214,10 @@ fn dispatch(
     }
     let dictionary = l.b.temp()
     try load(&l, bound, dictionary, at)
-    let id = wirm.bound_call(&l.program, wirm.BoundCall(params, arms))
+    let id = wirm.bound_call(
+        &l.program,
+        wirm.BoundCall(params, contract, types: templates, result, arms),
+    )
     Ok((wirm.Callee.ToBound(dictionary, id), count))
 }
 

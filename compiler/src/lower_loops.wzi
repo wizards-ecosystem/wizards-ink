@@ -26,7 +26,7 @@ import wirm.Mode
 import wirm.Ownership
 import wirm.Proj
 import wirm.Register
-import wirm.Rep
+import wirm.Shape
 import wirm.Root
 import world
 
@@ -412,9 +412,9 @@ fn head_for(
             Falling
         }
         RangeValue => {
-            field(&l, index, source, [ToField(0)], IntRep, at)
-            field(&l, limit, source, [ToField(1)], IntRep, at)
-            field(&l, inclusive, source, [ToField(2)], BoolRep, at)
+            field(&l, index, source, [ToField(0)], IntShape, at)
+            field(&l, limit, source, [ToField(1)], IntShape, at)
+            field(&l, inclusive, source, [ToField(2)], BoolShape, at)
             let enter = l.b.label()
             l.b.bind(top)
             let _ = l.b.binary("Lt", flag, index, limit, at)
@@ -426,9 +426,9 @@ fn head_for(
             Rising
         }
         StrideValue => {
-            field(&l, limit, source, [ToField(0), ToField(0)], IntRep, at)
-            field(&l, index, source, [ToField(0), ToField(1)], IntRep, at)
-            field(&l, inclusive, source, [ToField(0), ToField(2)], BoolRep, at)
+            field(&l, limit, source, [ToField(0), ToField(0)], IntShape, at)
+            field(&l, index, source, [ToField(0), ToField(1)], IntShape, at)
+            field(&l, inclusive, source, [ToField(0), ToField(2)], BoolShape, at)
             let closed = l.b.label()
             let _ = l.b.branch("JumpIfTrue", inclusive, closed, at)
             descend(&l, base, false, exit, at)
@@ -603,19 +603,20 @@ fn descend(l: inout Lowering, base: Int, inclusive: Bool, exit: Label, at: wirm.
     }
 }
 
-/// A field of a range or stride value, copied out with the representation it is known to have.
+/// A field of a range or stride value, copied out with the scalar type it is known to have.
 fn field(
     l: inout Lowering,
     dst: Register,
     source: Register,
     steps: List<Proj>,
-    rep: Rep,
+    made: wirm.Shape,
     at: wirm.Span,
 ) {
     let path = wirm.path(&l.program, steps)
     let operand = wirm.Operand(place: wirm.Place(root: Local(source), path), mode: Copied)
     let pc = l.b.read_path(dst, operand, at)
-    l.b.narrow(pc, rep)
+    let ty = wirm.shape(&l.program, made)
+    l.b.narrow(pc, ty)
 }
 
 fn whole(reg: Register) -> wirm.Place {

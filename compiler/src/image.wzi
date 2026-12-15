@@ -31,7 +31,8 @@ import wirm.Probe
 import wirm.Program
 import wirm.Returns
 import wirm.Proj
-import wirm.Rep
+import wirm.Shape
+import wirm.ShapeId
 import wirm.Root
 import wirm.Scalar
 import wirm.Spec
@@ -40,18 +41,39 @@ import wirm.Type
 import wirm.Wit
 import world.MainAbi
 
-let format_version = 11
+let format_version = 12
 
 let no_shadow = 4294967295
 
+/// The image's type table: each type the encoding names, numbered as it first names it, its
+/// components before it.
+struct Numbering {
+    /// Per entry of the program's table, its number in the image's, or -1.
+    numbered: List<Int>
+    table: List<Shape>
+}
+
 /// The program's image: every section in the order the format fixes. The program must be
-/// complete: every requested body built, its prelude types named.
+/// complete: every requested body built, its prelude types named. The sections after the type
+/// table are encoded first, since they number the types it holds.
 pub fn encode(program: Program) -> Bytes {
     var out = Bytes()
     header(&out)
     let builtins = builtin_table(&out, program)
-    world_tables(&out, program, builtins)
-    bodies(&out, program, builtins)
+    var t = Numbering(numbered: program.shapes.items.map(fn(_) { -1 }), table: [])
+    let rest = sections(&t, program, builtins)
+    u32(&out, t.table.len())
+    for entry in t.table {
+        shape(&out, entry)
+    }
+    out.extend(rest)
+    out
+}
+
+fn sections(t: inout Numbering, program: Program, builtins: List<Int>) -> Bytes {
+    var out = Bytes()
+    world_tables(&out, &t, program, builtins)
+    bodies(&out, &t, program, builtins)
     functions(&out, program)
     body_list(&out, program.tests)
     body_list(&out, program.constants)
@@ -66,8 +88,8 @@ pub fn encode(program: Program) -> Bytes {
     plans(&out, program)
     decompositions(&out, program)
     dictionary_calls(&out, program)
-    bound_calls(&out, program)
-    ints(&out, program.conformance_slots)
+    bound_calls(&out, &t, program)
+    conformances(&out, &t, program)
     closures(&out, program)
     components(&out, program)
     bindings(&out, program)
@@ -149,12 +171,116 @@ fn builtin_table(out: inout Bytes, program: Program) -> List<Int> {
     places
 }
 
-fn world_tables(out: inout Bytes, program: Program, builtins: List<Int>) {
+/// The image's number for an entry of the program's type table.
+fn type_number(t: inout Numbering, program: Program, id: ShapeId) -> Int {
+    if t.numbered[id.index] >= 0 {
+        return t.numbered[id.index]
+    }
+    let made = program.shapes.items[id.index]
+    var parts = List<ShapeId>()
+    for part in wirm.components(made) {
+        parts.push(ShapeId(index: type_number(&t, program, part)))
+    }
+    let number = t.table.len()
+    t.table.push(wirm.with_components(made, parts))
+    t.numbered[id.index] = number
+    number
+}
+
+fn type_id(out: inout Bytes, t: inout Numbering, program: Program, id: ShapeId) {
+    u32(&out, type_number(&t, program, id))
+}
+
+fn shape(out: inout Bytes, entry: Shape) {
+    match entry {
+        NeverShape => u8(&out, 0)
+        IntShape => u8(&out, 1)
+        FloatShape => u8(&out, 2)
+        FixedShape(kind) => {
+            u8(&out, 3)
+            u8(&out, wirm.int_kind_code(kind))
+        }
+        RawShape(kind) => {
+            u8(&out, 4)
+            u8(&out, float_kind(kind))
+        }
+        BoolShape => u8(&out, 5)
+        UnitShape => u8(&out, 6)
+        StrShape => u8(&out, 7)
+        BytesShape => u8(&out, 8)
+        ListShape(element) => parts(&out, 9, [element])
+        MapShape(key, item) => parts(&out, 10, [key, item])
+        SetShape(element) => parts(&out, 11, [element])
+        DequeShape(element) => parts(&out, 12, [element])
+        HeapShape(element) => parts(&out, 13, [element])
+        TupleShape(items) => {
+            u8(&out, 14)
+            shape_ids(&out, items)
+        }
+        StructShape(id, args) => {
+            u8(&out, 15)
+            u32(&out, id.index)
+            shape_ids(&out, args)
+        }
+        EnumShape(id, args) => {
+            u8(&out, 16)
+            u32(&out, id.index)
+            shape_ids(&out, args)
+        }
+        ClosureShape(params, result) => {
+            u8(&out, 17)
+            shape_ids(&out, params)
+            u32(&out, result.index)
+        }
+        CallableShape(params, result) => {
+            u8(&out, 18)
+            shape_ids(&out, params)
+            u32(&out, result.index)
+        }
+        TaskShape(element) => parts(&out, 19, [element])
+        ChanShape(element) => parts(&out, 20, [element])
+        ParamShape(index) => {
+            u8(&out, 21)
+            u32(&out, index)
+        }
+        DictShape(contract, args) => {
+            u8(&out, 22)
+            u32(&out, contract)
+            shape_ids(&out, args)
+        }
+    }
+}
+
+fn parts(out: inout Bytes, tag: Int, ids: List<ShapeId>) {
+    u8(&out, tag)
+    for id in ids {
+        u32(&out, id.index)
+    }
+}
+
+fn shape_ids(out: inout Bytes, ids: List<ShapeId>) {
+    u32(&out, ids.len())
+    for id in ids {
+        u32(&out, id.index)
+    }
+}
+
+fn world_tables(
+    out: inout Bytes,
+    t: inout Numbering,
+    program: Program,
+    builtins: List<Int>,
+) {
     texts(&out, program.modules)
     u32(&out, program.structs.len())
     for decl in program.structs {
         text(&out, decl.name)
-        texts(&out, decl.fields)
+        u32(&out, decl.generics)
+        u32(&out, decl.fields.len())
+        for at in 0..decl.fields.len() {
+            text(&out, decl.fields[at])
+            type_id(&out, &t, program, decl.field_types[at])
+        }
         match decl.close {
             None => u8(&out, 0)
             Some(ClosedByFunction(id)) => {
@@ -171,16 +297,20 @@ fn world_tables(out: inout Bytes, program: Program, builtins: List<Int>) {
     }
     u32(&out, program.enums.len())
     for decl in program.enums {
-        if decl.arities.len() != decl.variants.len() {
+        if decl.payloads.len() != decl.variants.len() {
             panic(
-                "enum `{decl.name}` has {decl.variants.len()} variants and {decl.arities.len()} arities",
+                "enum `{decl.name}` has {decl.variants.len()} variants and {decl.payloads.len()} payloads",
             )
         }
         text(&out, decl.name)
+        u32(&out, decl.generics)
         u32(&out, decl.variants.len())
         for at in 0..decl.variants.len() {
             text(&out, decl.variants[at])
-            u32(&out, decl.arities[at])
+            u32(&out, decl.payloads[at].len())
+            for part in decl.payloads[at] {
+                type_id(&out, &t, program, part)
+            }
         }
         u32(&out, decl.labels.len())
         for labels in decl.labels {
@@ -211,17 +341,23 @@ fn world_tables(out: inout Bytes, program: Program, builtins: List<Int>) {
     }
 }
 
-fn bodies(out: inout Bytes, program: Program, builtins: List<Int>) {
+fn bodies(out: inout Bytes, t: inout Numbering, program: Program, builtins: List<Int>) {
     u32(&out, program.bodies.len())
     for at in 0..program.bodies.len() {
         if !program.built[at] {
             panic("body {at} is requested and never built")
         }
-        body(&out, program.bodies[at], builtins)
+        body(&out, &t, program, program.bodies[at], builtins)
     }
 }
 
-fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
+fn body(
+    out: inout Bytes,
+    t: inout Numbering,
+    program: Program,
+    b: Body,
+    builtins: List<Int>,
+) {
     match b.failures {
         None => u8(&out, 0)
         Some(failures) => {
@@ -242,19 +378,20 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
             u32(&out, site.instance)
         }
     }
+    u32(&out, b.generics)
     params(&out, b.params)
     u32(&out, b.captures.len())
     for capture in b.captures {
-        capture_decl(&out, capture)
+        capture_decl(&out, &t, program, capture)
     }
     u32(&out, b.registers)
     // Persistent locals belong to a session `main`, which a compiled program has none of.
     u32(&out, 0)
     u32(&out, b.entry.len())
     for entry_type in b.entry {
-        ty(&out, entry_type)
+        ty(&out, &t, program, entry_type)
     }
-    rep(&out, b.result)
+    type_id(&out, &t, program, b.result)
     u32(&out, b.classes.len())
     for class in b.classes {
         u8(&out, class)
@@ -262,7 +399,11 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     ints(&out, b.unwind)
     // Reuse capacity: frame reuse is an optimisation pass not written yet, and 0 keeps no cell.
     u32(&out, 0)
-    ints(&out, b.cells)
+    u32(&out, b.cells.len())
+    for at in 0..b.cells.len() {
+        u32(&out, b.cells[at])
+        type_id(&out, &t, program, b.cell_types[at])
+    }
     let count = b.ops.len()
     u32(&out, count)
     for pc in 0..count {
@@ -275,9 +416,9 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     u32(&out, b.narrow_pcs.len())
     for at in 0..b.narrow_pcs.len() {
         u32(&out, b.narrow_pcs[at])
-        rep(&out, b.narrow_reps[at])
+        type_id(&out, &t, program, b.narrow_types[at])
     }
-    frames(&out, b)
+    frames(&out, &t, program, b)
     flag(&out, b.retires_argument)
     u32(&out, b.shadows.len())
     for shadow in b.shadows {
@@ -290,7 +431,7 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     flag(&out, b.holds_channels)
 }
 
-fn frames(out: inout Bytes, b: Body) {
+fn frames(out: inout Bytes, t: inout Numbering, program: Program, b: Body) {
     let count = b.frame_pcs.len()
     u32(&out, count)
     for f in 0..count {
@@ -301,10 +442,15 @@ fn frames(out: inout Bytes, b: Body) {
             b.frame_registers.len()
         }
         u32(&out, b.frame_pcs[f])
+        if !b.frame_reached[f] {
+            u8(&out, 1)
+            continue
+        }
+        u8(&out, 0)
         u32(&out, end - start)
         for at in start..end {
             u32(&out, b.frame_registers[at])
-            ty(&out, b.frame_types[at])
+            ty(&out, &t, program, b.frame_types[at])
         }
     }
 }
@@ -442,7 +588,12 @@ fn params(out: inout Bytes, list: List<Param>) {
     }
 }
 
-fn capture_decl(out: inout Bytes, capture: CaptureDecl) {
+fn capture_decl(
+    out: inout Bytes,
+    t: inout Numbering,
+    program: Program,
+    capture: CaptureDecl,
+) {
     u8(
         &out,
         match capture.storage {
@@ -451,7 +602,7 @@ fn capture_decl(out: inout Bytes, capture: CaptureDecl) {
         },
     )
     u8(&out, wirm.class_code(capture.class))
-    rep(&out, capture.rep)
+    type_id(&out, &t, program, capture.ty)
 }
 
 fn float_kind(kind: FloatKind) -> Int {
@@ -461,60 +612,17 @@ fn float_kind(kind: FloatKind) -> Int {
     }
 }
 
-fn rep(out: inout Bytes, value: Rep) {
+/// A register's type; `Void` is never written.
+fn ty(out: inout Bytes, t: inout Numbering, program: Program, value: Type) {
     match value {
-        IntRep => u8(&out, 0)
-        FloatRep => u8(&out, 1)
-        FixedRep(kind) => {
-            u8(&out, 2)
-            u8(&out, wirm.int_kind_code(kind))
-        }
-        RawRep(kind) => {
-            u8(&out, 3)
-            u8(&out, float_kind(kind))
-        }
-        BoolRep => u8(&out, 4)
-        UnitRep => u8(&out, 5)
-        StrRep => u8(&out, 6)
-        BytesRep => u8(&out, 7)
-        SecretRep => u8(&out, 8)
-        ListRep => u8(&out, 9)
-        MapRep => u8(&out, 10)
-        SetRep => u8(&out, 11)
-        DequeRep => u8(&out, 12)
-        HeapRep => u8(&out, 13)
-        TupleRep(arity) => {
-            u8(&out, 14)
-            u32(&out, arity)
-        }
-        StructRep(id) => {
-            u8(&out, 15)
-            u32(&out, id.index)
-        }
-        EnumRep(id) => {
-            u8(&out, 16)
-            u32(&out, id.index)
-        }
-        ClosureRep => u8(&out, 17)
-        CallableRep => u8(&out, 18)
-        TaskRep => u8(&out, 19)
-        ChanRep => u8(&out, 20)
-        FaultRep => u8(&out, 21)
-        LeaseRep => u8(&out, 22)
-        AnyRep => u8(&out, 23)
-    }
-}
-
-fn ty(out: inout Bytes, value: Type) {
-    match value {
-        Void => u8(&out, 0)
+        Void => panic("a register type written to the image is void")
         Owned(held) => {
             u8(&out, 1)
-            rep(&out, held)
+            type_id(&out, &t, program, held)
         }
         Lent(held) => {
             u8(&out, 2)
-            rep(&out, held)
+            type_id(&out, &t, program, held)
         }
     }
 }
@@ -662,6 +770,11 @@ fn paths(out: inout Bytes, program: Program) {
                     u8(&out, 0)
                     u32(&out, index)
                 }
+                ToPayload(variant, field) => {
+                    u8(&out, 4)
+                    u32(&out, variant)
+                    u32(&out, field)
+                }
                 AtIndex(reg) => {
                     u8(&out, 1)
                     u32(&out, reg.index)
@@ -772,13 +885,45 @@ fn dictionary_calls(out: inout Bytes, program: Program) {
     }
 }
 
-fn bound_calls(out: inout Bytes, program: Program) {
+fn bound_calls(out: inout Bytes, t: inout Numbering, program: Program) {
     u32(&out, program.bound_calls.items.len())
     for call in program.bound_calls.items {
         params(&out, call.params)
+        u32(&out, call.contract)
+        u32(&out, call.types.len())
+        for ty in call.types {
+            type_id(&out, &t, program, ty)
+        }
+        type_id(&out, &t, program, call.result)
         u32(&out, call.arms.len())
         for arm in call.arms {
             u32(&out, arm.index)
+        }
+    }
+}
+
+fn conformances(out: inout Bytes, t: inout Numbering, program: Program) {
+    u32(&out, program.conformances.len())
+    for conformance in program.conformances {
+        match conformance.contract {
+            None => u8(&out, 0)
+            Some(contract) => {
+                u8(&out, 1)
+                u32(&out, contract)
+            }
+        }
+        u32(&out, conformance.generics)
+        u32(&out, conformance.args.len())
+        for arg in conformance.args {
+            type_id(&out, &t, program, arg)
+        }
+        u32(&out, conformance.witnesses.len())
+        for (contract, args) in conformance.witnesses {
+            u32(&out, contract)
+            u32(&out, args.len())
+            for arg in args {
+                type_id(&out, &t, program, arg)
+            }
         }
     }
 }

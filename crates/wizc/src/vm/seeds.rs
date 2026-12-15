@@ -1,4 +1,4 @@
-//! The image seeds of the `wirm_image` fuzz target, which `examples/image_seeds.rs` writes.
+//! Programs compiled from source for the verifier's tests, and malformed images they refuse.
 
 use crate::project;
 use wizir::code::{Body, Callee, Op, Reg};
@@ -8,7 +8,7 @@ use wizir::ids::MainAbi;
 use wizir::code::Program;
 
 /// A one-module program from source, compiled as `wzi run` compiles it; panics on source that does not check.
-pub fn compile_source(source: &str) -> Program {
+pub(super) fn compile_source(source: &str) -> Program {
     let module =
         project::analyze_source("main", "main.wzi", source.into()).expect("the source parses");
     assert!(module.syntax_diagnostics().is_empty());
@@ -27,7 +27,7 @@ pub fn compile_source(source: &str) -> Program {
     super::compile(&checked, &units).expect("checked source has structural bytecode")
 }
 
-const BOUND: &str = "interface Area {\n fn area(value: Self) -> Int\n}\n\
+pub(super) const BOUND: &str = "interface Area {\n fn area(value: Self) -> Int\n}\n\
      struct Square {\n side: Int\n}\n\
      struct Rect {\n width: Int\n height: Int\n}\n\
      conform Square to Area {\n fn area(value: Square) -> Int {\n value.side * value.side\n }\n}\n\
@@ -46,23 +46,16 @@ const RESOURCE: &str = "resource Handle {\n id: Int\n}\n\
 
 type Change = fn(&mut Program);
 
-/// The malformed image seeds of the `wirm_image` fuzz target, by name: each is refused by the
+/// Malformed images, by name: each is refused by the
 /// verifier, or verifies and traps with the named message where the verifier cannot see a register's type.
-pub fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
-    const DICTIONARY: Option<&str> = Some("invalid WIR dictionary for a bound call");
+pub(super) fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
     const SUPERVISE: Option<&str> = Some("invalid WIR operand for `supervise`");
-    let changes: [(&str, &str, Change, Option<&str>); 12] = [
+    let changes: [(&str, &str, Change, Option<&str>); 11] = [
         (
-            "bound_conformance_negative",
+            "bound_conformance_out_of_range",
             BOUND,
-            |program| dictionary_ints(program, -1),
-            DICTIONARY,
-        ),
-        (
-            "bound_slots_out_of_range",
-            BOUND,
-            |program| program.conformance_slots.fill(99),
-            DICTIONARY,
+            |program| dictionary_conformances(program, 99),
+            None,
         ),
         ("bound_dictionary_int", BOUND, dictionary_int, None),
         (
@@ -126,22 +119,10 @@ pub fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static st
         .collect()
 }
 
-fn dictionary_ints(program: &mut Program, value: i64) {
-    for body in &mut program.bodies {
-        let tuples: Vec<Reg> = body
-            .code
-            .iter()
-            .filter_map(|op| match op {
-                Op::Tuple(_, start, 1) => Some(*start),
-                _ => None,
-            })
-            .collect();
-        for op in &mut body.code {
-            if let Op::Int(reg, _) = *op
-                && tuples.contains(&reg)
-            {
-                *op = Op::Int(reg, value);
-            }
+fn dictionary_conformances(program: &mut Program, conformance: u32) {
+    for op in program.bodies.iter_mut().flat_map(|body| &mut body.code) {
+        if let Op::Dictionary(dst, _, start, count) = *op {
+            *op = Op::Dictionary(dst, conformance, start, count);
         }
     }
 }

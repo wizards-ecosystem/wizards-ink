@@ -17,6 +17,7 @@ workspace = true
 
 [features]
 rehearsal-level = []
+type-oracle = ["wizvm/type-oracle"]
 
 [[test]]
 name = "host_process"
@@ -39,6 +40,7 @@ unicode-width.workspace = true
 
 [dev-dependencies]
 wizcore = { path = "../wizcore" }
+wizvm = { workspace = true, features = ["type-oracle"] }
 wat.workspace = true
 wit-component.workspace = true
 wit-parser.workspace = true

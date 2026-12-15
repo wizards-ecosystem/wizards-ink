@@ -472,12 +472,13 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 11 |
+| Format version | `u32`, exactly 12 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
+| Types | `seq` type, below: each type the image names, once, numbered in the order the later sections first name it, its components before it |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
-| Structs | `seq` of `str` name, `seq str` field names, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
-| Enums | `seq` of `str` name, `seq` of `str` variant and `u32` payload arity, `seq seq str` payload labels |
+| Structs | `seq` of `str` name, `u32` type parameters, `seq` of `str` field name and `u32` field type, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
+| Enums | `seq` of `str` name, `u32` type parameters, `seq` of `str` variant and `seq u32` payload types, `seq seq str` payload labels |
 | Prelude types | `u32` struct indices of `Range`, `Caps` and `Utf8Error`; `u32` enum indices of `Option`, `Result`, `ParseError`, `FsError`, `Desc` and `FaultKind`; `opt` graph domains, the `u32` struct indices of `Arena` and `Graph` |
 | Bodies | `seq` body, below |
 | Functions | `seq` of `u32` body, `item` site and `u32` instance, which instance of its site's generic function the body is; a function's name, module and span are its body's |
@@ -489,37 +490,54 @@ An image is these sections in this order, and nothing follows them.
 | Cleanup plans | `seq plan` |
 | Decompositions | `seq` of `u32` struct and `seq ownership` fields |
 | Dictionary calls | `seq` of `u32` function and `seq param` |
-| Bound calls | `seq` of `seq param` erased parameters and `seq u32` arms, each a dictionary call, one per conformance of the interface in declaration order |
-| Conformance slots | `seq u32`: each conformance's position among its interface's conformances |
+| Bound calls | `seq` of `seq param` erased parameters, `u32` interface, `seq u32` requirement parameter types and `u32` result type (over the interface's type arguments, then Self), and `seq u32` arms, each a dictionary call, one per conformance of the interface in declaration order |
+| Conformances | `seq` of `opt u32` interface, `u32` type parameters, `seq u32` the interface's type arguments then the conforming type, and `seq` bounds, each `u32` interface and `seq u32` its arguments then the bounded type; a conformance's arm is its position among its interface's |
 | Closure sites | `seq` of `u32` module, `closure`, `u32` instance and `u32` body, strictly ascending by module, then owner (`main` first, then items by index), then ordinal, then instance |
 | Components | `seq` of `u32` module, `u32` item and a declaration |
 | Bindings | `seq` of `u32` module, `u32` item and a binding |
 | Locations | `seq` of `str` shown path and `str` source |
 
 A body is, in order: `opt failures`; `str` name; `u32` module; `span`; `opt` closure site
-(`u32` module, `closure`, `u32` instance); `seq param`; `seq` captures (cell or snapshot, then `ownership` and
-`rep`); `u32` registers; `u32` persistent locals, the registers a session `main` keeps from one
-entry to the next; `seq type` entry, the type of each parameter register and each persistent
-local, as many as the larger of the two counts; `rep` result, what every return delivers;
+(`u32` module, `closure`, `u32` instance); `u32` type parameters its types may name (a closure's and
+a default's are its function's); `seq param`; `seq` captures (cell or snapshot, then `ownership` and
+`u32` type); `u32` registers; `u32` persistent locals, the registers a session `main` keeps from one
+entry to the next; `seq` entry, the owned or lent type of each parameter register and each persistent
+local, as many as the larger of the two counts; `u32` result type, what every return delivers;
 `seq ownership` result ownership of each instruction; `seq u32` abnormal-exit plan of each
-instruction; `u32` reuse capacity; `seq u32` cell slots; `seq` instructions; `seq span`, one per
-instruction; `seq` narrowings, each `u32` instruction and the `rep` its result has where its
-operands leave it any, strictly ascending; `seq` frames, each `u32` instruction and `seq` of
-`u32` register and `type`, strictly ascending by instruction and by register; `bool` whether the
+instruction; `u32` reuse capacity; `seq` cells, each `u32` slot and the `u32` type it holds for the frame's life; `seq` instructions; `seq span`, one per
+instruction; `seq` annotations, each `u32` instruction and the `u32` instance of a result its
+operands leave a type variable of unbound, strictly ascending; `seq` frames, each `u32` instruction, then `u8` 1
+for a frame no path reaches, or 0 and `seq` of `u32` register and its owned or lent type, strictly
+ascending by instruction and by register; `bool` whether the
 body is a resource's own `close`; `seq u32` shadows, per register the shadow that keeps its value
 to its block's end or 2³²−1, empty when no register has one; `u32` shadow start and `u32` shadow
 end, the range of shadow registers; `seq u32` the cleanup plans whose every owner is a shadow;
 `bool` whether a plan names a copyable owner kept to its block's end; and `bool` whether a
 binding's type holds a channel.
 
+A type is a `u8` tag and its components, each a `u32` type that precedes it ([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) item 2):
+never (0), which no value has; `Int`, `Float`, a fixed integer domain other than `Int` then `int-kind`, a raw float then
+its kind, `Bool`, unit, string, bytes (1 to 8); a list, map (key, value), set, deque or heap of
+its elements (9 to 13); a tuple, `seq` of its parts (14); a struct or enum, its `u32` declaration
+and `seq` type arguments (15, 16), its fields the declaration's field types at those arguments; a
+closure or any function value, `seq` parameters and result (17, 18); a task or channel of its
+value (19, 20); a type parameter, `u32` index, of the declaration, body or conformance it is
+named in (21); and a dictionary, `u32` interface and `seq` its arguments then Self (22). No type
+has a closure as a component, and none nests deeper than 128. A register type is owned (1) or lent
+(2) and a type; void is never written. A projection step is a field, index, key or slice (0 to 3,
+then `u32`), or a payload (4, then `u32` variant and `u32` field), an enum's only projection.
+
 A register enters a body as its entry type, or void when it has none. A frame is written at every
 instruction a branch targets or that follows an instruction with no fall-through (a jump, a back
 edge, an increment, a return, a panic or unreachable), and names every register that is not void
 there. Stage 0 computes the frames after the memory passes, in a pass of its own
 (`wizir::types::settle`): each instruction's result is derived from its operands' types and the
-program's tables, a narrowing applies where that result is any, and where paths meet a register's
-types join (two representations to the least one above both, owned and lent to void). A frame point
-no path reaches has an empty frame.
+program's tables (a builtin's catalogue signature at its arguments' types, a projection's field or
+element type, a generic callee's result at what its arguments bind), an annotation gives the
+instance where they leave a type variable unbound, and where paths meet a register's types join
+(equal types, never to the other, a closure to its function type; anything else to void). A frame point no path
+reaches is written as such: what follows it is not checked until the next frame, and no path may
+enter it.
 
 A component declaration is `str` name, artifact and world; `seq` imports and `seq` functions,
 each `u32` member, `str` name, `seq wit` parameters and `wit` result; and `seq` resources,
@@ -614,9 +632,10 @@ those by position; `wizir` reads each type row's name and an enum's variant name
 of its declaration and the leading word of each variant. A version or level the decoder does not know is refused by name.
 
 Narrowings and frames name instructions of their body in strictly ascending order, and a frame's
-registers are strictly ascending registers of the body, none of them void; a fixed
-representation is not `Int64`; the entry has one type per parameter or persistent local, whichever
-is more; and every struct and enum a representation names exists.
+registers are strictly ascending registers of the body, none of them void; a fixed domain is not
+`Int64`; each type is in the table once; the entry has one type per parameter or persistent local,
+whichever is more; every struct and enum a type names exists at its number of type parameters; and
+the built-in declarations' field types are the catalogue's.
 
 Every count is checked against the bytes that remain before anything is allocated for it, so
 the decoder allocates in proportion to its input. An image is at most 256 MiB. A body has at
@@ -630,30 +649,25 @@ of a body, of its failure sites and of its calls' writebacks renders at a charac
 its module's source. A failed check is `ImageError::Malformed` with the byte where reading
 stopped.
 
-The verifier checks structure, initialization, places and ownership. Its type pass scans reachable
-instructions from the entry and checks each arriving state against the destination frame. Frames
-appear exactly at branch targets and after instructions that cannot fall through. It checks
-each operand against its instruction, each return against its declared result, and arguments to a
-known function against its entry. It reads direct builtin argument and result representations from
-the catalogue. This checks whole-place `inout` arguments and the resource type of a builtin close.
-It checks index and slice selector representations and whether the known base type permits a
-projection. A field of an enum must be within the largest payload of its declaration. The VM
-checks that the active variant has that field. An erased field or element may leave later
-projection steps unchecked by the verifier.
-Iteration requires a collection of a kind the instruction handles. Moving an element requires an
-owned collection.
-`Any` is accepted only where the instruction does not require a specific representation. A
-narrowing is accepted where the instruction leaves the result `Any`,
-and its declared representation still depends on the compiler. An image is therefore as trusted as the
-compiler that produced it, and `wzi` never runs an image from a source it would not run a native
-executable from. Today every image the VM or the native tier runs is one the toolchain's own
-compiler just wrote, and none is read from a file. On the VM, a hostile image that verifies could
-stop the run with a host panic; on the native tier it could do worse, which is why the typed
-register verification of [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)
-must come before any image from elsewhere runs. The engines read what a register holds (its one
+The verifier checks structure, initialization, places and ownership. Its type pass checks every
+instruction outside an unreachable frame's reach, and each arriving state against the destination frame. Frames
+appear exactly at branch targets and after instructions that cannot fall through. Its typing is sound by construction ([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md)
+item 2, as amended): every register at every reachable instruction holds a value of exactly its
+type, whoever wrote the image. Generic bodies are typed once over their type parameters, and every
+call, builtin call and construction by instantiation, one matcher binding the callee's variables
+from the arguments; an annotation only instantiates what the operands leave unbound. No type is
+within another but `Never` and a closure within its own function type, and an `inout` place's type
+equals its parameter's. Every write is typed: path writes, tuple leaves, capture stores, closure
+captures, map keys, arguments and writebacks; a cell keeps one type. A dictionary has a type, built
+by `Dictionary` from the conformance table, and a bound call takes its requirement's types at the
+dictionary's arguments, each arm checked once against its conformance. Iteration requires a
+collection of a kind the instruction handles, and moving an element an owned collection. The
+engines check one thing the verifier cannot know: the variant an enum value has at a payload
+projection. Reading and verification are linear in the image. The engines read what a register holds (its one
 representation, whether it only ever holds scalars, what each instruction writes) from the
 verifier's typing, never from the image. The `wirm_image` fuzz target checks that decoding never
-panics and that every accepted image re-encodes to its own bytes.
+panics and that every accepted image re-encodes to its own bytes; test and fuzz builds turn on the
+VM's type oracle, which checks every written register against its type.
 
 ## Compiler queries
 

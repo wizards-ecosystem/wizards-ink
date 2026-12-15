@@ -19,20 +19,21 @@ impl<'checked> Compiler<'checked> {
         index
     }
 
-    pub(super) fn field_operand(&mut self, source: Reg, mode: OperandMode, field: u32) -> Operand {
-        let path = self.intern_path(vec![Proj::Field(field)]);
+    pub(super) fn part_operand(&mut self, source: Reg, mode: OperandMode, part: Proj) -> Operand {
+        let path = self.intern_path(vec![part]);
         Operand::at(Root::Local(source), path, mode)
     }
 
+    /// Loads a field of a struct or tuple, or a payload of an enum value of a known variant.
     pub(super) fn emit_field(
         &mut self,
         dst: Reg,
         source: Reg,
         mode: OperandMode,
-        field: u32,
+        part: Proj,
         at: At,
     ) -> usize {
-        let operand = self.field_operand(source, mode, field);
+        let operand = self.part_operand(source, mode, part);
         self.emit(Op::Load(dst, operand), at)
     }
 
@@ -169,7 +170,7 @@ impl<'checked> Compiler<'checked> {
         domain.extend([
             Proj::Field(domains.values),
             Proj::Index(slot),
-            Proj::Field(0),
+            Proj::Payload(0, 0),
         ]);
         (guard, domain)
     }

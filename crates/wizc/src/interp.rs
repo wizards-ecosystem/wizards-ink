@@ -249,15 +249,19 @@ pub(crate) fn run_world(world: &World) -> RunWorld {
             })
             .collect(),
         world.fns.iter().map(run_fn).collect(),
+        &mut wizir::code::Types::default(),
     )
 }
 
-/// The world of a compiled program: its builtins and its functions, each a checked function.
+/// The world of a compiled program: its builtins and its functions, each a checked function, and
+/// each declaration's field types in `types`.
 pub(crate) fn compiled_world(
     world: &World,
     builtins: Vec<BuiltinDeclaration>,
     fns: Vec<RunFn>,
+    types: &mut wizir::code::Types,
 ) -> RunWorld {
+    let mut declared = |ty: &crate::check::types::Ty| crate::vm::intern_type(types, ty);
     let mut run = RunWorld {
         modules: world
             .modules
@@ -269,7 +273,9 @@ pub(crate) fn compiled_world(
             .iter()
             .map(|info| RunStruct {
                 name: info.name.clone(),
+                generics: info.generics,
                 fields: info.fields.iter().map(|(name, _)| name.clone()).collect(),
+                field_types: info.fields.iter().map(|(_, ty)| declared(ty)).collect(),
                 close: if info.resource { info.close } else { None },
             })
             .collect(),
@@ -278,7 +284,13 @@ pub(crate) fn compiled_world(
             .iter()
             .map(|info| RunEnum {
                 name: info.name.clone(),
+                generics: info.generics,
                 variants: info.variants.iter().map(|(name, _)| name.clone()).collect(),
+                payloads: info
+                    .variants
+                    .iter()
+                    .map(|(_, payload)| payload.iter().map(&mut declared).collect())
+                    .collect(),
                 labels: info.labels.clone(),
             })
             .collect(),

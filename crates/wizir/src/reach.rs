@@ -241,6 +241,7 @@ impl Walk<'_> {
                 | Op::Cleanup(..)
                 | Op::List(..)
                 | Op::Tuple(..)
+                | Op::Dictionary(..)
                 | Op::Set(..)
                 | Op::Deque(..)
                 | Op::MapLit(..)

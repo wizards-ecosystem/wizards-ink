@@ -162,6 +162,8 @@ impl<'program> Vm<'program> {
             }
         }
         self.frames.push(Frame {
+            #[cfg(feature = "type-oracle")]
+            written: None,
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
             ownership,
             body,

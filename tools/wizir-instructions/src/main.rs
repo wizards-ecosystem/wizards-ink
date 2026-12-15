@@ -16,7 +16,7 @@ use toml::{EntryLine, Line, Syntax, read_line};
 const PATH: &str = "crates/wizir/src/instructions.toml";
 
 /// Each operand kind's word and the Rust type that holds it.
-const KINDS: [(&str, &str); 28] = [
+const KINDS: [(&str, &str); 29] = [
     ("reg", "Reg"),
     ("reg?", "Option<Reg>"),
     ("int", "i64"),
@@ -33,6 +33,7 @@ const KINDS: [(&str, &str); 28] = [
     ("writebacks", "u32"),
     ("plan", "u32"),
     ("decomposition", "u32"),
+    ("conformance", "u32"),
     ("fn", "FnId"),
     ("builtin", "BuiltinId"),
     ("struct", "StructId"),
@@ -69,23 +70,16 @@ const NEEDS: [(&str, &str); 4] = [
 ];
 
 /// Each result that names no operand, and its rule.
-const FIXED: [(&str, &str); 16] = [
+const FIXED: [(&str, &str); 9] = [
     ("none", "Nothing"),
-    ("int", "Fixed(Rep::Int)"),
-    ("float", "Fixed(Rep::Float)"),
-    ("bool", "Fixed(Rep::Bool)"),
-    ("unit", "Fixed(Rep::Unit)"),
-    ("str", "Fixed(Rep::Str)"),
-    ("any", "Fixed(Rep::Any)"),
-    ("callable", "Fixed(Rep::Callable)"),
-    ("closure", "Fixed(Rep::Closure)"),
-    ("list", "Fixed(Rep::List)"),
-    ("set", "Fixed(Rep::Set)"),
-    ("deque", "Fixed(Rep::Deque)"),
-    ("map", "Fixed(Rep::Map)"),
-    ("task", "Fixed(Rep::Task)"),
-    ("option", "OptionEnum"),
-    ("result", "ResultEnum"),
+    ("int", "Fixed(Base::Int)"),
+    ("float", "Fixed(Base::Float)"),
+    ("bool", "Fixed(Base::Bool)"),
+    ("unit", "Fixed(Base::Unit)"),
+    ("str", "Fixed(Base::Str)"),
+    ("set", "Fixed(Base::Set)"),
+    ("deque", "Fixed(Base::Deque)"),
+    ("option", "Fixed(Base::Option)"),
 ];
 
 struct Operand {
@@ -420,12 +414,29 @@ fn rule(number: u32, row: &str, written: &str, operands: &[Operand]) -> Rule {
     let names: Vec<&str> = at.iter().map(|&at| operands[at].name.as_str()).collect();
     let expression = match (word, kinds.as_slice(), names.as_slice()) {
         ("domain", ["number"], [index]) => format!("Number({index})"),
-        ("domain", ["numeric"], [numeric]) => format!("Fixed(Rep::of_number({numeric}.kind))"),
+        ("domain", ["numeric"], [numeric]) => format!("Fixed(Base::Number({numeric}.kind))"),
         ("operand", ["operand"], [source]) => format!("Operand({source})"),
+        ("path", ["operand"], [source]) => format!("Path({source})"),
         ("store", ["place", "operand"], [target, source]) => format!("Store({target}, {source})"),
+        ("function", ["fn"], [id]) => format!("Function({id})"),
+        ("builtin", ["builtin"], [id]) => format!("Builtin({id})"),
+        ("constructor", ["struct"], [id]) => format!("Constructor({id})"),
         ("variant", ["enum", "variant"], [id, variant]) => format!("Variant({id}, {variant})"),
-        ("tuple", ["count"], [count]) => format!("Fixed(Rep::Tuple({count}))"),
-        ("tuple", ["decomposition"], [declaration]) => format!("Decomposition({declaration})"),
+        ("list", ["reg", "count"], [start, count]) => format!("List({start}, {count})"),
+        ("tuple", ["reg", "count"], [start, count]) => format!("Tuple({start}, {count})"),
+        ("map", ["reg", "count"], [start, pairs]) => format!("Map({start}, {pairs})"),
+        ("closure", ["body"], [body]) => format!("Closure({body})"),
+        ("dictionary", ["conformance", "reg", "count"], [conformance, start, count]) => {
+            format!("Dictionary({conformance}, {start}, {count})")
+        }
+        ("element", ["reg", "path"], [tuple, path]) => format!("Element({tuple}, {path})"),
+        ("item", ["operand"], [source]) => format!("Item({source})"),
+        ("some", ["operand"], [source]) => format!("Some({source})"),
+        ("task", ["reg"], [closure]) => format!("Task({closure})"),
+        ("supervised", ["reg"], [closure]) => format!("Supervised({closure})"),
+        ("fields", ["operand", "decomposition"], [source, declaration]) => {
+            format!("Fields({source}, {declaration})")
+        }
         ("returns", ["const"], [id]) => format!("Constant({id})"),
         ("returns", ["body"], [body]) => format!("Body({body})"),
         ("returns", ["callee"], [callee]) => format!("Call({callee})"),

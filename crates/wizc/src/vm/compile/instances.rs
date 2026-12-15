@@ -6,11 +6,11 @@ use crate::check::types::Ty;
 use crate::check::world::Evidence;
 use crate::interp::run_fn;
 use crate::mono::{Discovery, InstanceId, Unit};
-use wizir::code::{Rep, ScalarType};
+use wizir::code::{ScalarType, TypeId};
 use wizir::ids::{ExprId, FnId, ItemId, ModuleId};
 
 use super::bodies::Pending;
-use super::{Compiler, rep_of, scalar_type};
+use super::{Compiler, intern_type, scalar_entry, scalar_type};
 
 /// The instances discovery found and the program function each one became.
 pub(super) struct Mono {
@@ -74,8 +74,15 @@ impl Compiler<'_> {
             .is_none_or(|targets| mono.discovery.instances.get(targets[0]).args.is_none())
     }
 
-    pub(super) fn rep_of(&self, ty: &Ty) -> Rep {
-        rep_of(&self.close(ty))
+    /// The entry of a type of the body being lowered, read at its instance's arguments.
+    pub(super) fn type_of(&mut self, ty: &Ty) -> TypeId {
+        let closed = self.close(ty).into_owned();
+        intern_type(&mut self.program.types, &closed)
+    }
+
+    /// The entry of a scalar slot's type.
+    pub(super) fn scalar_type_of(&mut self, scalar: ScalarType) -> TypeId {
+        scalar_entry(&mut self.program.types, scalar)
     }
 
     /// How the body of an instance is lowered.
@@ -185,9 +192,15 @@ impl Compiler<'_> {
 
     /// The direct call a requirement call in an instance makes: its implementation's instance and
     /// the dictionaries that implementation takes, every one a conformance.
-    pub(super) fn requirement_target(&mut self, expr: ExprId) -> Option<(FnId, Vec<Evidence>)> {
+    pub(super) fn requirement_target(
+        &mut self,
+        expr: ExprId,
+    ) -> Option<(FnId, Vec<Evidence>, Vec<TypeId>)> {
         self.instancing.theta.as_ref()?;
         let target = self.targets_at(expr)?[0];
+        let instance = self.mono.as_ref()?.discovery.instances.get(target);
+        let checked = instance.function;
+        let args = instance.args.clone()?;
         let steps = if self.passes_dictionaries(expr) {
             // An erased implementation takes its conformance's own bounds' dictionaries.
             let crate::check::CallTarget::Requirement { bound, .. } =
@@ -208,7 +221,8 @@ impl Compiler<'_> {
         } else {
             Vec::new()
         };
-        Some((self.instance_function(target), steps))
+        let expected = self.dictionary_types_for_args(checked, &args);
+        Some((self.instance_function(target), steps, expected))
     }
 
     /// The instance a resource's `close` became, or the function itself in an erased program.

@@ -6,11 +6,11 @@ use std::sync::Arc;
 use crate::code::{BindingSite, ComponentSite};
 use crate::code::{
     Body, BodyId, BoundCallDecl, BuiltinDeclaration, Callee, CaptureDecl, CaptureSrc,
-    CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
+    CaptureStorage, CleanupDrop, CleanupPlan, ConformanceDecl, Decomposition, DictionaryCallDecl,
     FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSite,
-    FailureSiteId, FailureSiteKind, Frame, Mode, Number, Numeric, Op, Operand, OwnershipClass,
-    ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Rep, Root, Type, Typing, Writeback,
-    instructions,
+    FailureSiteId, FailureSiteKind, Frame, MAX_TYPE_DEPTH, Mode, Number, Numeric, Op, Operand,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Shape, Type,
+    TypeId, Types, Typing, Writeback, conformance_slots, instructions,
 };
 use crate::expr::{Align, FmtKind, FormatSpec};
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Returns, Scalar};
@@ -28,7 +28,7 @@ use crate::span::Span;
 
 use super::{
     Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_BODY_REGISTERS,
-    MAX_FOREIGN_TYPE_DEPTH, MAX_IMAGE_BYTES, VerifierSize,
+    MAX_FOREIGN_TYPE_DEPTH, MAX_GENERICS, MAX_IMAGE_BYTES, VerifierSize,
 };
 
 type Read<T> = Result<T, ImageError>;
@@ -87,6 +87,10 @@ struct Reader<'bytes> {
     /// The image's builtin table, and whether anything named each entry.
     builtins: Vec<(BuiltinDeclaration, bool)>,
     size: VerifierSize,
+    /// The image's type table, then what reading derives from it.
+    types: Types,
+    /// How many entries the image's own table has, which its type ids index.
+    table: u32,
 }
 
 #[expect(
@@ -99,6 +103,8 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         at: 0,
         builtins: Vec::new(),
         size: VerifierSize::default(),
+        types: Types::default(),
+        table: 0,
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return reader.fail("the image is larger than the format allows");
@@ -118,7 +124,8 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         return Err(ImageError::UnknownLevel(level));
     }
     reader.builtin_table()?;
-    let (mut world, enum_variant_arities) = reader.world(catalogue)?;
+    reader.type_table()?;
+    let mut world = reader.world(catalogue)?;
     let bodies = reader.seq(1, Reader::body)?;
     let (fns, run_fns) = reader
         .seq(5, |reader| {
@@ -176,13 +183,26 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
             params: reader.seq(2, Reader::param)?,
         })
     })?;
-    let bound_calls = reader.seq(8, |reader| {
+    let bound_calls = reader.seq(20, |reader| {
         Ok(BoundCallDecl {
             params: reader.seq(2, Reader::param)?,
+            interface: reader.u32()?,
+            types: reader.seq(4, Reader::declared_type)?,
+            result: reader.declared_type()?,
             arms: reader.seq(4, Reader::u32)?,
         })
     })?;
-    let conformance_slots = reader.seq(4, Reader::u32)?;
+    let conformances = reader.seq(13, |reader| {
+        Ok(ConformanceDecl {
+            interface: reader.option(Reader::u32)?,
+            generics: reader.generics()?,
+            args: reader.seq(4, Reader::declared_type)?,
+            witnesses: reader.seq(8, |reader| {
+                Ok((reader.u32()?, reader.seq(4, Reader::declared_type)?))
+            })?,
+        })
+    })?;
+    let conformance_slots = conformance_slots(&conformances);
     let closures = reader.seq(13, |reader| {
         let module = reader.u32()?;
         let site = reader.closure_id()?;
@@ -230,12 +250,13 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         return reader.fail("each function has its own site");
     }
     let program = Program {
+        types: std::mem::take(&mut reader.types),
         bodies,
         decompositions,
         dictionary_calls,
         bound_calls,
+        conformances,
         conformance_slots,
-        enum_variant_arities,
         fns,
         tests,
         consts,
@@ -309,10 +330,10 @@ fn references(program: &Program) -> Result<(), &'static str> {
     let enums = world.enums.len();
     let struct_id = |id: StructId| (id.0 as usize) < structs;
     let variant = |id: EnumId, variant: u32| {
-        program
-            .enum_variant_arities
+        world
+            .enums
             .get(id.0 as usize)
-            .is_some_and(|variants| (variant as usize) < variants.len())
+            .is_some_and(|info| (variant as usize) < info.payloads.len())
     };
     require(
         [world.range, world.caps, world.utf8_error]
@@ -363,27 +384,21 @@ fn references(program: &Program) -> Result<(), &'static str> {
         "a site names an existing module",
     )?;
     let located = |id: ModuleId, span: Span| program.locations.locatable(id, span);
-    let named = |rep: Rep| match rep {
-        Rep::Struct(id) => struct_id(id),
-        Rep::Enum(id) => (id.0 as usize) < enums,
-        _ => true,
-    };
+    require(
+        program.types.shapes().iter().all(|shape| match shape {
+            Shape::Struct(id, args) => world
+                .structs
+                .get(id.0 as usize)
+                .is_some_and(|info| args.len() == info.generics as usize),
+            Shape::Enum(id, args) => world
+                .enums
+                .get(id.0 as usize)
+                .is_some_and(|info| args.len() == info.generics as usize),
+            _ => true,
+        }),
+        "a type names an existing declaration at its type parameters",
+    )?;
     for body in &program.bodies {
-        require(
-            named(body.result)
-                && body.captures.iter().all(|capture| named(capture.rep))
-                && body.narrowings.iter().flatten().all(|&rep| named(rep))
-                && body
-                    .entry
-                    .iter()
-                    .chain(
-                        body.frames
-                            .iter()
-                            .flat_map(|frame| frame.registers.iter().map(|(_, ty)| ty)),
-                    )
-                    .all(|ty| ty.rep().is_none_or(named)),
-            "a representation names an existing type",
-        )?;
         require(
             located(body.module, body.span)
                 && body.spans.iter().all(|&span| located(body.module, span)),
@@ -555,30 +570,128 @@ impl Reader<'_> {
         Ok(BuiltinId(index))
     }
 
-    fn world(&mut self, catalogue: &Catalogue) -> Read<(RunWorld, Vec<Vec<u32>>)> {
+    /// The image's type table: each entry once, its components before it.
+    fn type_table(&mut self) -> Read<()> {
+        let count = self.count(1)?;
+        for index in 0..count {
+            let shape = match self.tag(23)? {
+                0 => Shape::Never,
+                1 => Shape::Int,
+                2 => Shape::Float,
+                3 => match self.int_kind()? {
+                    IntKind::I64 => return self.fail("an Int is not a fixed-width domain"),
+                    kind => Shape::Fixed(kind),
+                },
+                4 => Shape::Raw(self.float_kind()?),
+                5 => Shape::Bool,
+                6 => Shape::Unit,
+                7 => Shape::Str,
+                8 => Shape::Bytes,
+                9 => Shape::List(self.component()?),
+                10 => Shape::Map(self.component()?, self.component()?),
+                11 => Shape::Set(self.component()?),
+                12 => Shape::Deque(self.component()?),
+                13 => Shape::Heap(self.component()?),
+                14 => Shape::Tuple(self.seq(4, Reader::component)?),
+                15 => Shape::Struct(StructId(self.u32()?), self.seq(4, Reader::component)?),
+                16 => Shape::Enum(EnumId(self.u32()?), self.seq(4, Reader::component)?),
+                17 => Shape::Closure(self.seq(4, Reader::component)?, self.component()?),
+                18 => Shape::Callable(self.seq(4, Reader::component)?, self.component()?),
+                19 => Shape::Task(self.component()?),
+                20 => Shape::Chan(self.component()?),
+                21 => Shape::Param(self.u32()?),
+                _ => Shape::Dict(self.u32()?, self.seq(4, Reader::component)?),
+            };
+            let id = self.types.intern(shape);
+            if id != TypeId(index as u32) {
+                return self.fail("each type is in the table once");
+            }
+            if self.types.depth(id) > MAX_TYPE_DEPTH {
+                return self.fail("a type nests within the format's limit");
+            }
+            self.table += 1;
+        }
+        Ok(())
+    }
+
+    /// A type an entry names, which precedes it and is no closure.
+    fn component(&mut self) -> Read<TypeId> {
+        let id = self.u32()?;
+        if id >= self.table {
+            self.at -= 4;
+            return self.fail("a type's components precede it in the table");
+        }
+        if matches!(self.types.get(TypeId(id)), Some(Shape::Closure(..))) {
+            self.at -= 4;
+            return self.fail("a closure type is no part of another type");
+        }
+        Ok(TypeId(id))
+    }
+
+    /// A count of type parameters, within the format's limit.
+    fn generics(&mut self) -> Read<u32> {
+        let generics = self.u32()?;
+        if generics > MAX_GENERICS {
+            self.at -= 4;
+            return self.fail("type parameters are within the format's limit");
+        }
+        Ok(generics)
+    }
+
+    fn type_id(&mut self) -> Read<TypeId> {
+        let id = self.u32()?;
+        if id >= self.table {
+            self.at -= 4;
+            return self.fail("a type id names an entry of the type table");
+        }
+        Ok(TypeId(id))
+    }
+
+    fn declared_type(&mut self) -> Read<TypeId> {
+        let id = self.type_id()?;
+        if matches!(self.types.get(id), Some(Shape::Closure(..))) {
+            self.at -= 4;
+            return self.fail("a declaration's type is not a closure");
+        }
+        Ok(id)
+    }
+
+    fn world(&mut self, catalogue: &Catalogue) -> Read<RunWorld> {
         let modules = self.seq(4, Reader::str)?;
-        let structs = self.seq(9, |reader| {
+        let structs = self.seq(13, |reader| {
             let name = reader.str()?;
-            let fields = reader.seq(4, Reader::str)?;
+            let generics = reader.generics()?;
+            let (fields, field_types) = reader
+                .seq(8, |reader| Ok((reader.str()?, reader.declared_type()?)))?
+                .into_iter()
+                .unzip();
             let close = reader.option(|reader| match reader.tag(2)? {
                 0 => Ok(Close::Fn(FnId(reader.u32()?))),
                 _ => Ok(Close::Builtin(reader.builtin()?)),
             })?;
             Ok(RunStruct {
                 name,
+                generics,
                 fields,
+                field_types,
                 close,
             })
         })?;
-        let mut arities = Vec::new();
-        let enums = self.seq(12, |reader| {
+        let enums = self.seq(16, |reader| {
             let name = reader.str()?;
-            let variants = reader.seq(8, |reader| Ok((reader.str()?, reader.u32()?)))?;
+            let generics = reader.generics()?;
+            let (variants, payloads) = reader
+                .seq(8, |reader| {
+                    Ok((reader.str()?, reader.seq(4, Reader::declared_type)?))
+                })?
+                .into_iter()
+                .unzip();
             let labels = reader.seq(4, |reader| reader.seq(4, Reader::str))?;
-            arities.push(variants.iter().map(|(_, arity)| *arity).collect());
             Ok(RunEnum {
                 name,
-                variants: variants.into_iter().map(|(name, _)| name).collect(),
+                generics,
+                variants,
+                payloads,
                 labels,
             })
         })?;
@@ -594,6 +707,27 @@ impl Reader<'_> {
                 .all(|(info, (name, variants))| info.name == *name && info.variants == *variants);
         if !leads {
             return self.fail("the type tables begin with this toolchain's built-in types");
+        }
+        let (built_structs, built_enums) = crate::types::catalogue::world(&mut self.types);
+        let declared = structs.iter().zip(&built_structs).all(|(info, built)| {
+            info.generics == built.generics && info.field_types == built.field_types
+        }) && enums.iter().zip(&built_enums).all(|(info, built)| {
+            info.generics == built.generics && info.payloads == built.payloads
+        });
+        let within = |generics: u32, ty: &TypeId| self.types.params(*ty) <= generics;
+        let parameters = structs
+            .iter()
+            .all(|info| info.field_types.iter().all(|ty| within(info.generics, ty)))
+            && enums.iter().all(|info| {
+                info.payloads
+                    .iter()
+                    .flatten()
+                    .all(|ty| within(info.generics, ty))
+            });
+        if !declared || !parameters {
+            return self.fail(
+                "a declaration's field types name only its type parameters, and the built-in ones are this toolchain's",
+            );
         }
         let mut world = RunWorld {
             modules,
@@ -616,7 +750,31 @@ impl Reader<'_> {
                 graph: StructId(reader.u32()?),
             })
         })?;
-        Ok((world, arities))
+        if (world.range, world.caps, world.utf8_error)
+            != (
+                crate::prelude::RANGE,
+                crate::prelude::CAPS,
+                crate::prelude::UTF8_ERROR,
+            )
+            || (
+                world.option,
+                world.result,
+                world.parse_error,
+                world.fs_error,
+                world.desc,
+                world.fault_kind,
+            ) != (
+                crate::prelude::OPTION,
+                crate::prelude::RESULT,
+                crate::prelude::PARSE_ERROR,
+                crate::prelude::FS_ERROR,
+                crate::prelude::DESC,
+                crate::prelude::FAULT_KIND,
+            )
+        {
+            return self.fail("the prelude's type ids are this toolchain's");
+        }
+        Ok(world)
     }
 
     fn item(&mut self) -> Read<ItemId> {
@@ -642,6 +800,7 @@ impl Reader<'_> {
         let span = self.span()?;
         let site =
             self.option(|reader| Ok((reader.module()?, reader.closure_id()?, reader.u32()?)))?;
+        let generics = self.generics()?;
         let params = self.seq(2, Reader::param)?;
         let captures = self.seq(2, |reader| {
             let storage = match reader.tag(2)? {
@@ -651,7 +810,7 @@ impl Reader<'_> {
             Ok(CaptureDecl {
                 storage,
                 ownership: reader.ownership()?,
-                rep: reader.rep()?,
+                ty: reader.type_id()?,
             })
         })?;
         let registers = self.u32()?;
@@ -664,15 +823,18 @@ impl Reader<'_> {
             self.at -= 4;
             return self.fail("a body's persistent locals are among its registers");
         }
-        let entry = self.seq(1, Reader::ty)?;
+        let entry = self.seq(5, Reader::ty)?;
         if entry.len() != params.len().max(persistent as usize) {
             return self.fail("a body's entry types its parameters and persistent locals");
         }
-        let result = self.rep()?;
+        let result = self.type_id()?;
         let result_ownership = self.seq(1, Reader::ownership)?;
         let unwind = self.seq(4, Reader::u32)?;
         let reuse_capacity = self.u32()?;
-        let cells = self.seq(4, Reader::u32)?;
+        let (cells, cell_types) = self
+            .seq(8, |reader| Ok((reader.u32()?, reader.type_id()?)))?
+            .into_iter()
+            .unzip();
         let instructions = self.u32()?;
         self.at -= 4;
         if !self.size.instructions(registers, instructions as usize) {
@@ -680,28 +842,30 @@ impl Reader<'_> {
         }
         let code = self.seq(1, Reader::op)?;
         let spans = self.seq(8, Reader::span)?;
-        let mut narrowings = vec![None; code.len()];
+        let mut annotations = vec![None; code.len()];
         let mut next = 0;
-        for (pc, rep) in self.seq(5, |reader| Ok((reader.u32()?, reader.rep()?)))? {
-            let Some(narrowing) = narrowings.get_mut(pc as usize).filter(|_| pc >= next) else {
-                return self.fail("narrowings name ascending instructions of their body");
+        for (pc, ty) in self.seq(8, |reader| Ok((reader.u32()?, reader.type_id()?)))? {
+            let Some(annotation) = annotations.get_mut(pc as usize).filter(|_| pc >= next) else {
+                return self.fail("annotations name ascending instructions of their body");
             };
-            *narrowing = Some(rep);
+            *annotation = Some(ty);
             next = pc + 1;
         }
-        let frames = self.seq(8, |reader| {
+        let frames = self.seq(5, |reader| {
             let pc = reader.u32()?;
-            let registers = reader.seq(5, |reader| Ok((reader.u32()?, reader.ty()?)))?;
+            let registers = match reader.tag(2)? {
+                0 => Some(reader.seq(9, |reader| Ok((reader.u32()?, reader.ty()?)))?),
+                _ => None,
+            };
             Ok(Frame { pc, registers })
         })?;
         let framed = frames.windows(2).all(|pair| pair[0].pc < pair[1].pc)
             && frames.iter().all(|frame| {
                 (frame.pc as usize) < code.len()
-                    && frame.registers.windows(2).all(|pair| pair[0].0 < pair[1].0)
-                    && frame
-                        .registers
-                        .iter()
-                        .all(|&(reg, ty)| reg < registers && ty != Type::Void)
+                    && frame.registers.iter().all(|typed| {
+                        typed.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                            && typed.iter().all(|&(reg, _)| reg < registers)
+                    })
             });
         if !framed {
             return self
@@ -723,6 +887,7 @@ impl Reader<'_> {
             module,
             span,
             site,
+            generics,
             params,
             captures,
             registers,
@@ -733,9 +898,10 @@ impl Reader<'_> {
             unwind,
             reuse_capacity,
             cells,
+            cell_types,
             code,
             spans,
-            narrowings,
+            annotations,
             frames,
             typing: Typing::default(),
             retires_argument,
@@ -823,49 +989,17 @@ impl Reader<'_> {
         })
     }
 
-    fn rep(&mut self) -> Read<Rep> {
-        Ok(match self.tag(24)? {
-            0 => Rep::Int,
-            1 => Rep::Float,
-            2 => {
-                let kind = self.int_kind()?;
-                if kind == IntKind::I64 {
-                    return self.fail("a fixed representation is an integer domain other than Int");
-                }
-                Rep::Fixed(kind)
-            }
-            3 => Rep::Raw(self.float_kind()?),
-            4 => Rep::Bool,
-            5 => Rep::Unit,
-            6 => Rep::Str,
-            7 => Rep::Bytes,
-            8 => Rep::Secret,
-            9 => Rep::List,
-            10 => Rep::Map,
-            11 => Rep::Set,
-            12 => Rep::Deque,
-            13 => Rep::Heap,
-            14 => Rep::Tuple(self.u32()?),
-            15 => Rep::Struct(StructId(self.u32()?)),
-            16 => Rep::Enum(EnumId(self.u32()?)),
-            17 => Rep::Closure,
-            18 => Rep::Callable,
-            19 => Rep::Task,
-            20 => Rep::Chan,
-            21 => Rep::Fault,
-            22 => Rep::Lease,
-            _ => Rep::Any,
-        })
-    }
-
+    /// A register's type: owned or lent, never void, which the format does not write.
     fn ty(&mut self) -> Read<Type> {
-        Ok(match self.tag(3)? {
-            0 => Type::Void,
-            1 => Type::Owned(self.rep()?),
-            _ => Type::Lent(self.rep()?),
-        })
+        match self.u8()? {
+            1 => Ok(Type::Owned(self.type_id()?)),
+            2 => Ok(Type::Lent(self.type_id()?)),
+            _ => {
+                self.at -= 1;
+                self.fail("a register's type is owned or lent")
+            }
+        }
     }
-
     fn num_kind(&mut self) -> Read<NumKind> {
         Ok(match self.tag(2)? {
             0 => NumKind::Int(self.int_kind()?),
@@ -975,13 +1109,14 @@ impl Reader<'_> {
     }
 
     fn proj(&mut self) -> Read<Proj> {
-        let tag = self.tag(4)?;
+        let tag = self.tag(5)?;
         let value = self.u32()?;
         Ok(match tag {
             0 => Proj::Field(value),
             1 => Proj::Index(value),
             2 => Proj::Key(value),
-            _ => Proj::Slice(value),
+            3 => Proj::Slice(value),
+            _ => Proj::Payload(value, self.u32()?),
         })
     }
 

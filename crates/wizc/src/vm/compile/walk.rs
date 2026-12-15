@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::ast::ExprKind;
 use crate::check::world::CleanupHold;
-use wizir::code::{Access, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Rep};
+use wizir::code::{Access, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, TypeId};
 use wizir::ids::ExprId;
 use wizir::types::{branch_target, falls_through};
 
@@ -35,7 +35,7 @@ impl<'checked> Compiler<'checked> {
                     let module = self.module();
                     let ty = self.tables(module).expr_tys.get(&expr);
                     let scalar = ty.and_then(|ty| self.scalar_of(ty));
-                    let rep = ty.map(|ty| self.rep_of(ty));
+                    let narrowed = ty.map(|ty| self.type_of(ty));
                     let start = self.frame().code.len();
                     let diverges =
                         crate::check::never_yields(self.tables(module), self.ast(module), expr);
@@ -69,8 +69,8 @@ impl<'checked> Compiler<'checked> {
                             }
                         }
                         this.clear_scalar_hint(dst);
-                        if let Some(rep) = rep {
-                            this.narrow_final_writes(start, dst, rep);
+                        if let Some(ty) = narrowed {
+                            this.narrow_final_writes(start, dst, ty);
                         }
                     });
                     self.expr_inner(expr, dst);
@@ -97,10 +97,7 @@ impl<'checked> Compiler<'checked> {
         });
     }
 
-    fn narrow_final_writes(&mut self, start: usize, dst: Reg, rep: Rep) {
-        if rep == Rep::Any {
-            return;
-        }
+    fn narrow_final_writes(&mut self, start: usize, dst: Reg, ty: TypeId) {
         let tables = self.program.tables();
         let code = &self.frame().code;
         let mut jumps = HashMap::<usize, Vec<usize>>::new();
@@ -136,7 +133,7 @@ impl<'checked> Compiler<'checked> {
         }
         for pc in writes {
             if !later_access[pc - start] {
-                self.narrow(pc, rep);
+                self.narrow(pc, ty);
             }
         }
     }
@@ -194,7 +191,7 @@ impl<'checked> Compiler<'checked> {
         let at = self.at_expr(expr);
         let ty = &self.tables(self.module()).expr_tys[&expr];
         let class = self.ownership_class(self.module(), ty, &self.frame().param_bounds);
-        let rep = self.rep_of(ty);
+        let narrowed = self.type_of(ty);
         self.note_ownership(dst, class);
         self.place_of(
             expr,
@@ -203,7 +200,7 @@ impl<'checked> Compiler<'checked> {
                     Op::Load(dst, Operand::at(root, path, OperandMode::Borrow)),
                     at,
                 );
-                this.narrow(pc, rep);
+                this.narrow(pc, narrowed);
                 next(this);
             }),
         );

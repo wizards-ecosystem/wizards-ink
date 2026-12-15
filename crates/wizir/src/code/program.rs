@@ -9,9 +9,9 @@ use crate::run_world::{Locations, RunWorld};
 use crate::span::Span;
 
 use super::{
-    BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupPlan, DictionaryCallDecl, FailureMetadata,
-    Frame, Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Rep, Tables, Type, Typing,
-    Writeback, call_window,
+    BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupPlan, ConformanceDecl, DictionaryCallDecl,
+    FailureMetadata, Frame, Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Tables, Type,
+    TypeId, Types, Typing, Writeback, call_window,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,7 +78,7 @@ pub enum CaptureStorage {
 pub struct CaptureDecl {
     pub storage: CaptureStorage,
     pub ownership: OwnershipClass,
-    pub rep: Rep,
+    pub ty: TypeId,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -90,6 +90,9 @@ pub struct Body {
     pub span: Span,
     /// For a closure body, its source-stable site, which survives a REPL recompilation.
     pub site: Option<(ModuleId, ClosureId, u32)>,
+    /// How many type parameters its types may name: its scope's, a closure's or default's being its
+    /// lexical function's.
+    pub generics: u32,
     pub params: Vec<ParamDecl>,
     pub captures: Vec<CaptureDecl>,
     pub registers: u32,
@@ -100,7 +103,7 @@ pub struct Body {
     /// other register enters `Void`.
     pub entry: Vec<Type>,
     /// What every `Return` delivers.
-    pub result: Rep,
+    pub result: TypeId,
     pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
     pub unwind: Vec<u32>,
@@ -108,11 +111,13 @@ pub struct Body {
     pub reuse_capacity: u32,
     /// Slots that a non-escaping closure shares, so they live in cells; ascending, for lookup.
     pub cells: Vec<u32>,
+    /// Each cell's one type for the frame's whole life, in `cells`' order.
+    pub cell_types: Vec<TypeId>,
     pub code: Vec<Op>,
     /// One span per opcode, so a panic points at source.
     pub spans: Vec<Span>,
-    /// Per instruction, the representation of a result its operands leave `Any`.
-    pub narrowings: Vec<Option<Rep>>,
+    /// Per instruction, the instance of a result its operands leave a type variable of unbound.
+    pub annotations: Vec<Option<TypeId>>,
     /// The register types where control arrives other than by falling through.
     pub frames: Vec<Frame>,
     /// What the verifier proves of the registers; not part of the image.
@@ -168,13 +173,14 @@ pub fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
 
 #[derive(Debug)]
 pub struct Program {
+    pub types: Types,
     pub bodies: Vec<Body>,
     pub decompositions: Vec<Decomposition>,
     pub dictionary_calls: Vec<DictionaryCallDecl>,
     pub bound_calls: Vec<BoundCallDecl>,
+    pub conformances: Vec<ConformanceDecl>,
     /// Each conformance's position among its interface's conformances, the index of its arm.
     pub conformance_slots: Vec<u32>,
-    pub enum_variant_arities: Vec<Vec<u32>>,
     pub fns: Vec<BodyId>,
     pub tests: Vec<BodyId>,
     pub consts: Vec<BodyId>,
@@ -234,10 +240,13 @@ impl Program {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn enum_variant_arity(&self, id: crate::ids::EnumId, variant: u32) -> Option<u32> {
-        self.enum_variant_arities
+        let payload = self
+            .world
+            .enums
             .get(id.0 as usize)?
-            .get(variant as usize)
-            .copied()
+            .payloads
+            .get(variant as usize)?;
+        Some(payload.len() as u32)
     }
 
     pub fn function(&self, callee: Callee) -> Option<FnId> {
@@ -388,12 +397,13 @@ impl Program {
 impl Default for Program {
     fn default() -> Self {
         Self {
+            types: Types::default(),
             bodies: Vec::new(),
             decompositions: Vec::new(),
             dictionary_calls: Vec::new(),
             bound_calls: Vec::new(),
+            conformances: Vec::new(),
             conformance_slots: Vec::new(),
-            enum_variant_arities: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             consts: Vec::new(),

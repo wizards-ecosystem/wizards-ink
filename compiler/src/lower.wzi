@@ -188,31 +188,37 @@ pub fn lower(
     match l.missing {
         Some(why) => Err(why)
         None => {
-            l.program.builtin_results = builtin_results(l.program, l.world)
+            l.program.builtin_signatures = builtin_signatures(&l)
             Ok(l.program)
         }
     }
 }
 
-fn builtin_results(program: wirm.Program, found: World) -> List<Rep> {
-    var results = Map<String, Rep>()
-    for builtin in found.builtins {
-        if program.builtins.index[builtin.identity].is_some() {
-            results[builtin.identity] = representation(
-                program,
-                found,
+/// Each pooled builtin's parameter and result types over its type variables.
+fn builtin_signatures(l: inout Lowering) -> List<(List<wirm.ShapeId>, wirm.ShapeId)> {
+    var found = Map<String, (List<wirm.ShapeId>, wirm.ShapeId)>()
+    for builtin in l.world.builtins {
+        if l.program.builtins.index[builtin.identity].is_some() {
+            var params = List<wirm.ShapeId>()
+            for param in builtin.signature.params {
+                params.push(lower_world.shape(&l.program, l.world, param.ty, true))
+            }
+            let result = lower_world.shape(
+                &l.program,
+                l.world,
                 builtin.signature.result,
+                true,
             )
+            found[builtin.identity] = (params, result)
         }
     }
-    program
-        .builtins
-        .items
-        .map(
-            fn(signature) {
-                results[signature] ?? panic("missing builtin signature `{signature}`")
-            },
+    var signatures = List<(List<wirm.ShapeId>, wirm.ShapeId)>()
+    for signature in l.program.builtins.items {
+        signatures.push(
+            found[signature] ?? panic("missing builtin signature `{signature}`"),
         )
+    }
+    signatures
 }
 
 fn lower_body(l: inout Lowering, id: wirm.BodyId) {
@@ -241,7 +247,7 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
     var entry = List<wirm.Type>()
     var passing = List<Passing>()
     for param in f.signature.params {
-        let rep = rep(&l, param.ty)
+        let ty = shape(&l, param.ty)
         let mode = match param.passing {
             ByValue => wirm.ParamMode.ByValue
             Inout => wirm.ParamMode.ByInout
@@ -249,25 +255,22 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
         }
         params.push(wirm.Param(mode, class: class(&l, param.ty)))
         entry.push(
-            if param.passing == Read {
-                wirm.Type.Lent(rep)
-            } else {
-                wirm.Type.Owned(rep)
-            },
+            if param.passing == Read { wirm.Type.Lent(ty) } else { wirm.Type.Owned(ty) },
         )
         passing.push(param.passing)
     }
     let hidden = if l.erased { f.generics.witnesses.len() } else { 0 }
-    for _ in 0..hidden {
+    for index in 0..hidden {
         params.push(dictionary_param())
-        entry.push(wirm.Type.Owned(AnyRep))
+        entry.push(wirm.Type.Owned(dictionary_shape(&l, f.generics.witnesses[index])))
     }
     let span = wirm.Span(start: f.start, end: f.end)
     let slots = if t.slots.len() > params.len() { t.slots.len() } else { params.len() }
     l.b = wirm.body(l.program.table, f.name, f.module, span, params, slots)
+    l.b.generics = if l.erased { f.generics.names.len() } else { 0 }
     l.b.entry = entry
     l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
-    l.b.result = rep(&l, f.signature.result)
+    l.b.result = shape(&l, f.signature.result)
     for index in 0..hidden {
         let source = wirm.Root.Local(Register(index: passing.len() + index))
         let dst = l.b.temp()
@@ -297,7 +300,8 @@ fn default_body(
     begin(&l, t, f.module, types, f.generics.bounds)
     let at = span(l, node)
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
-    l.b.result = rep(&l, f.signature.params[param].ty)
+    l.b.generics = if wanted.is_none() { f.generics.names.len() } else { 0 }
+    l.b.result = shape(&l, f.signature.params[param].ty)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
     let _ = l.b.ret(result, at)
@@ -325,7 +329,7 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
         [],
         t.slots.len(),
     )
-    l.b.result = rep(&l, ty)
+    l.b.result = shape(&l, ty)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
     let _ = l.b.ret(result, span)
@@ -409,16 +413,20 @@ fn closure_body(
         } else {
             wirm.Storage.Snapshotted
         }
-        declared.push(wirm.CaptureDecl(storage, class: class(&l, ty), rep: rep(&l, ty)))
+        declared.push(wirm.CaptureDecl(storage, class: class(&l, ty), ty: shape(&l, ty)))
         l.captured.push(Captured(root: wirm.Root.Captured(index), ty))
     }
-    for _ in 0..enclosed.dictionaries {
+    for index in 0..enclosed.dictionaries {
         l.dictionaries.push(wirm.Root.Captured(declared.len()))
+        let witness = match enclosed.owner {
+            OfFunction(owner) => l.world.fns[owner].generics.witnesses[index]
+            _ => panic("a dictionary captured outside a function")
+        }
         declared.push(
             wirm.CaptureDecl(
                 storage: wirm.Storage.Snapshotted,
                 class: Counted,
-                rep: AnyRep,
+                ty: dictionary_shape(&l, witness),
             ),
         )
     }
@@ -431,11 +439,15 @@ fn closure_body(
         for slot in 0..view.children_of(l.s, list, Param).len() {
             let ty = found.slots[slot]
             params.push(wirm.Param(mode: wirm.ParamMode.ByValue, class: class(&l, ty)))
-            entry.push(wirm.Type.Owned(rep(&l, ty)))
+            entry.push(wirm.Type.Owned(shape(&l, ty)))
         }
     }
     let span = span(l, node)
     l.b = wirm.body(l.program.table, "fn(..)", module, span, params, found.slots.len())
+    l.b.generics = match enclosed.owner {
+        OfFunction(owner) if l.erased => l.world.fns[owner].generics.names.len()
+        _ => 0
+    }
     l.b.site = Some(
         wirm.Site(module, item, ordinal: ordinal(l, typed_body, node), instance),
     )
@@ -446,7 +458,7 @@ fn closure_body(
             view.child(l.s, node, Block) ?? return broken(&l, "a closure without a block")
         let result =
             type_of(l, block) ?? return broken(&l, "a closure's body no check typed")
-        l.b.result = rep(&l, result)
+        l.b.result = shape(&l, result)
     }
     frame(&l, node, entry.map(fn(_) { Passing.ByValue }))
     finish(&l, id)
@@ -539,6 +551,7 @@ fn begin(
 fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let at = span(l, root)
     l.b.cells = l.typed.cells.sorted()
+    l.b.cell_types = l.b.cells.map(fn(slot) { shape(&l, l.typed.slots[slot]) })
     lower_cleanup.open(&l, root)
     if let Some(list) = view.child(l.s, root, ParamList) {
         let params = view.children_of(l.s, list, Param)
@@ -578,7 +591,7 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let block = body ?? return broken(&l, "a body without a block")
     if task {
         let ty = type_of(l, block) ?? return broken(&l, "an untyped task body")
-        l.b.result = rep(&l, ty)
+        l.b.result = shape(&l, ty)
     }
     let result = l.b.temp()
     let _ = expr(&l, block, Into(result)) ?? return
@@ -775,6 +788,15 @@ pub fn dictionary_param() -> wirm.Param {
     wirm.Param(mode: wirm.ParamMode.ByValue, class: Counted)
 }
 
+fn dictionary_shape(l: inout Lowering, witness: world.Witness) -> wirm.ShapeId {
+    var args = List<wirm.ShapeId>()
+    for arg in witness.args {
+        args.push(shape(&l, arg))
+    }
+    args.push(wirm.shape(&l.program, wirm.Shape.ParamShape(witness.param)))
+    wirm.shape(&l.program, wirm.Shape.DictShape(witness.wanted, args))
+}
+
 pub fn dictionary_operand(root: wirm.Root, mode: wirm.Mode) -> wirm.Operand {
     wirm.Operand(place: wirm.Place(root, path: wirm.PathId(index: 0)), mode)
 }
@@ -785,14 +807,12 @@ pub fn builtin_id(l: inout Lowering, index: Int) -> wirm.BuiltinId {
 }
 
 /// Records that instruction `pc` writes a value of `ty`, by the ownership class it has here, and
-/// the representation it has for the frame pass to narrow an `Any` to (ADR-0228 item 9).
+/// the concrete type it has for the frame pass to retain when an annotation is required.
 pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
     let found = class(&l, ty)
     l.b.set_class(pc, found)
-    let rep = rep(&l, ty)
-    if rep != AnyRep {
-        l.b.narrow(pc, rep)
-    }
+    let written = shape(&l, ty)
+    l.b.narrow(pc, written)
     if found == Counted {
         let release = holds.release(l.world, l.held, closed(&l, ty))
         if release != holds.Release.Unordered {
@@ -829,10 +849,12 @@ fn record_temporary(b: inout wirm.Body, pc: Int, release: holds.Release) {
 pub fn lends(l: inout Lowering, pc: Int, ty: TypeId) {
     let found = class(&l, ty)
     l.b.set_class(pc, found)
-    let rep = rep(&l, ty)
-    match rep {
+    match rep(&l, ty) {
         AnyRep | IntRep | FloatRep | FixedRep(_) | RawRep(_) | BoolRep | UnitRep => {}
-        _ => l.b.narrow(pc, rep)
+        _ => {
+            let lent = shape(&l, ty)
+            l.b.narrow(pc, lent)
+        }
     }
 }
 
@@ -860,6 +882,17 @@ fn representation(program: wirm.Program, found: World, ty: TypeId) -> Rep {
         Nominal(def, _) => lower_world.nominal(program, found, def)
         Failed | Unsolved(_) => AnyRep
     }
+}
+
+/// The concrete type a value of a type of the body has in this instance (ADR-0236 item 2).
+pub fn shape(l: inout Lowering, ty: TypeId) -> wirm.ShapeId {
+    let at = closed(&l, ty)
+    if let Some(found) = l.program.shape_ids[at] {
+        return found
+    }
+    let made = lower_world.shape(&l.program, l.world, at, false)
+    l.program.shape_ids[at] = made
+    made
 }
 
 fn scalar_rep(name: String) -> Rep {

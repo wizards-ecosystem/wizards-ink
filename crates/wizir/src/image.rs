@@ -7,12 +7,12 @@ mod write;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::code::{Program, Rep};
+use crate::code::{Program, Shape};
 use crate::language::{self, Nominal};
 use crate::verify::InvalidBytecode;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
 
@@ -24,6 +24,8 @@ pub const MAX_BODY_INSTRUCTIONS: u32 = 1 << 20;
 /// instructions and frame entries the type pass reads once each.
 pub const MAX_VERIFIER_CELLS: u64 = 1 << 30;
 pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
+/// How many type parameters a declaration, body or conformance may have.
+pub const MAX_GENERICS: u32 = 256;
 
 /// Charge the same verifier dimensions before writing an object and before decoding its tables.
 #[derive(Default)]
@@ -43,7 +45,9 @@ impl VerifierSize {
 
     fn frames(&mut self, frames: &[crate::code::Frame]) -> bool {
         for frame in frames {
-            self.0 = self.0.saturating_add(frame.registers.len() as u64);
+            self.0 = self
+                .0
+                .saturating_add(frame.registers.as_ref().map_or(0, Vec::len) as u64);
             if self.0 > MAX_VERIFIER_CELLS {
                 return false;
             }
@@ -128,43 +132,42 @@ pub fn encode_fields(program: &Program) -> Result<(Vec<u8>, Vec<Field>), ImageEr
 /// The program an image holds, after the WIR-M verifier accepts it.
 pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
     let mut program = read::image(bytes, catalogue())?;
-    let typings = crate::verify::verify(&program).map_err(ImageError::Unverified)?;
+    let (typings, types) = crate::verify::verify(&program).map_err(ImageError::Unverified)?;
     for (body, typing) in program.bodies.iter_mut().zip(typings) {
         body.typing = typing;
     }
+    program.types = types;
     Ok(program)
 }
 
-/// A representation's tag, in the order ADR-0228 lists them.
-const fn rep_tag(rep: Rep) -> u8 {
-    match rep {
-        Rep::Int => 0,
-        Rep::Float => 1,
-        Rep::Fixed(_) => 2,
-        Rep::Raw(_) => 3,
-        Rep::Bool => 4,
-        Rep::Unit => 5,
-        Rep::Str => 6,
-        Rep::Bytes => 7,
-        Rep::Secret => 8,
-        Rep::List => 9,
-        Rep::Map => 10,
-        Rep::Set => 11,
-        Rep::Deque => 12,
-        Rep::Heap => 13,
-        Rep::Tuple(_) => 14,
-        Rep::Struct(_) => 15,
-        Rep::Enum(_) => 16,
-        Rep::Closure => 17,
-        Rep::Callable => 18,
-        Rep::Task => 19,
-        Rep::Chan => 20,
-        Rep::Fault => 21,
-        Rep::Lease => 22,
-        Rep::Any => 23,
+/// A type table entry's tag, in the order the format lists them.
+const fn shape_tag(shape: &Shape) -> u8 {
+    match shape {
+        Shape::Never => 0,
+        Shape::Int => 1,
+        Shape::Float => 2,
+        Shape::Fixed(_) => 3,
+        Shape::Raw(_) => 4,
+        Shape::Bool => 5,
+        Shape::Unit => 6,
+        Shape::Str => 7,
+        Shape::Bytes => 8,
+        Shape::List(_) => 9,
+        Shape::Map(..) => 10,
+        Shape::Set(_) => 11,
+        Shape::Deque(_) => 12,
+        Shape::Heap(_) => 13,
+        Shape::Tuple(_) => 14,
+        Shape::Struct(..) => 15,
+        Shape::Enum(..) => 16,
+        Shape::Closure(..) => 17,
+        Shape::Callable(..) => 18,
+        Shape::Task(_) => 19,
+        Shape::Chan(_) => 20,
+        Shape::Param(_) => 21,
+        Shape::Dict(..) => 22,
     }
 }
-
 /// The nominal types the substrate's runtime knows by position, which an image's type tables begin with.
 struct Catalogue {
     structs: Vec<String>,

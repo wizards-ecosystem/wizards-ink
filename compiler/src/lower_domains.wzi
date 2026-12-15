@@ -46,7 +46,7 @@ pub fn project(
     guards.push(Guard(node, domain: path, handle, slot, link: kind == GraphLink))
     path.push(ToField(fields.values))
     path.push(AtIndex(slot))
-    path.push(ToField(0))
+    path.push(ToPayload(0, 0))
 }
 
 pub fn checked(l: inout Lowering, location: Location, at: wirm.Span) -> wirm.Place {

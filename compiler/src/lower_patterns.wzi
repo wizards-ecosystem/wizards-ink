@@ -373,6 +373,7 @@ fn check(
     match view.kind(l.s, node) {
         PathPat | TuplePat => {
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
+            var payload_variant: Int? = None
             let parts = match l.typed.matched[row] {
                 Some(MatchesVariant(_, variant, parts)) => {
                     let ty =
@@ -385,6 +386,7 @@ fn check(
                     let same = l.b.temp()
                     let _ = l.b.is_variant(same, value, id, variant, at)
                     let _ = l.b.branch("JumpIfFalse", same, fail, at)
+                    payload_variant = Some(variant)
                     parts
                 }
                 Some(MatchesStruct(_, parts)) => parts
@@ -395,7 +397,14 @@ fn check(
             }
             l.b.free_to(mark)
             for (field, inner) in parts {
-                if !check(&l, pattern, inner, extended(path, field), from, fail) {
+                if !check(
+                    &l,
+                    pattern,
+                    inner,
+                    extended(path, payload_variant, field),
+                    from,
+                    fail,
+                ) {
                     return false
                 }
             }
@@ -431,9 +440,14 @@ fn numbered(nodes: List<NodeId>) -> List<(Int, NodeId)> {
     found
 }
 
-fn extended(path: List<Proj>, field: Int) -> List<Proj> {
+fn extended(path: List<Proj>, variant: Int?, field: Int) -> List<Proj> {
     var found = path
-    found.push(ToField(field))
+    found.push(
+        match variant {
+            Some(selected) => ToPayload(selected, field)
+            None => ToField(field)
+        },
+    )
     found
 }
 
@@ -668,6 +682,7 @@ fn take(
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
             var root = from
             var base = path
+            var payload_variant: Int? = None
             let parts = match l.typed.matched[row] {
                 Some(BindsSlot(slot)) if wildcard(l, node) => {
                     if let Some(pos) = apart.discards.starts[node.index] {
@@ -695,7 +710,10 @@ fn take(
                     }
                     []
                 }
-                Some(MatchesVariant(_, _, parts)) => parts
+                Some(MatchesVariant(_, variant, parts)) => {
+                    payload_variant = Some(variant)
+                    parts
+                }
                 Some(MatchesStruct(def, parts)) => {
                     if apart.taking == Kept && l.world.defs[def].kind == ResourceDef {
                         let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
@@ -711,10 +729,17 @@ fn take(
                 None => return refuse(&l, "a pattern the check left unresolved")
             }
             for left in apart.discards.lefts[node.index] ?? [] {
-                leave(&l, apart, left, root, base, node)
+                leave(&l, apart, left, root, base, payload_variant, node)
             }
             for (field, inner) in parts {
-                if !take(&l, apart, inner, root, extended(base, field), &bound) {
+                if !take(
+                    &l,
+                    apart,
+                    inner,
+                    root,
+                    extended(base, payload_variant, field),
+                    &bound,
+                ) {
                     return false
                 }
             }
@@ -882,11 +907,20 @@ fn leave(
     left: Left,
     from: Register,
     path: List<Proj>,
+    variant: Int?,
     node: NodeId,
 ) {
     let pos = apart.discards.positions[left.position]
     let at = lower.span(l, node)
-    discard_into(&l, pos, left.ty, left.class, from, extended(path, left.field), at)
+    discard_into(
+        &l,
+        pos,
+        left.ty,
+        left.class,
+        from,
+        extended(path, variant, left.field),
+        at,
+    )
 }
 
 /// Moves the abandoned part at `path` of `from` into the register of its class at its position,

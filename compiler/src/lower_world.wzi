@@ -11,13 +11,19 @@ import loader.Module
 import resolve
 import token.TokenKind
 import tree.NodeId
+import types
+import types.Type
+import types.TypeId
 import tree.NodeKind
 import view
 import view.Syntax
 import wirm
 import wirm.Close
+import wirm.FloatKind
+import wirm.IntKind
 import wirm.Nominal
 import wirm.Scalar
+import wirm.Shape
 import wirm.Wit
 import world
 import world.BuiltinTypes
@@ -64,7 +70,7 @@ pub fn lower_world(
     try type_tables(&program, found)
     program.prelude = Some(try prelude_types(program, found))
     program.domains = domains(program, found)
-    program.conformance_slots = try slots(found)
+    program.conformances = conformances(&program, found)
     foreign_sites(&program, found, modules)
     Ok(())
 }
@@ -138,37 +144,156 @@ fn shown(module: Module, root: String?) -> String {
 }
 
 /// The struct and enum tables in definition order, so the toolchain's built-in types, which the
-/// language source declares first, lead both.
+/// language source declares first, lead both; every definition has its place before any field
+/// type names one.
 fn type_tables(program: inout wirm.Program, found: World) -> Result<(), Unlowered> {
+    var structs = 0
+    var enums = 0
     for def in found.defs {
         if def.kind == EnumDef {
-            let id = wirm.EnumId(index: program.enums.len())
-            program.nominals.push(Nominal.InEnums(id))
-            program.enums.push(enum_decl(def))
+            program.nominals.push(Nominal.InEnums(wirm.EnumId(index: enums)))
+            enums += 1
         } else {
-            let id = wirm.StructId(index: program.structs.len())
-            program.nominals.push(Nominal.InStructs(id))
+            program.nominals.push(Nominal.InStructs(wirm.StructId(index: structs)))
+            structs += 1
+        }
+    }
+    for def in found.defs {
+        if def.kind == EnumDef {
+            let decl = enum_decl(&program, found, def)
+            program.enums.push(decl)
+        } else {
             let close = try closer(&program, found, def)
-            let fields = def.fields.map(fn(field) { field.name })
-            program.structs.push(wirm.StructDecl(name: def.name, fields, close))
+            var field_types = List<wirm.ShapeId>()
+            for field in def.fields {
+                field_types.push(shape(&program, found, field.ty, true))
+            }
+            program
+                .structs
+                .push(
+                    wirm.StructDecl(
+                        name: def.name,
+                        generics: def.generics.names.len(),
+                        fields: def.fields.map(fn(field) { field.name }),
+                        field_types,
+                        close,
+                    ),
+                )
         }
     }
     Ok(())
 }
 
-/// An enum's variants with their arities, and each variant's labels when any variant has them.
-fn enum_decl(def: world.Def) -> wirm.EnumDecl {
+/// An enum's variants with their payload types, and each variant's labels when any variant has
+/// them.
+fn enum_decl(program: inout wirm.Program, found: World, def: world.Def) -> wirm.EnumDecl {
+    var payloads = List<List<wirm.ShapeId>>()
+    for variant in def.variants {
+        var payload = List<wirm.ShapeId>()
+        for part in variant.payload {
+            payload.push(shape(&program, found, part, true))
+        }
+        payloads.push(payload)
+    }
     let labeled = def.variants.any(fn(variant) { variant.labels.len() > 0 })
     wirm.EnumDecl(
         name: def.name,
+        generics: def.generics.names.len(),
         variants: def.variants.map(fn(variant) { variant.name }),
-        arities: def.variants.map(fn(variant) { variant.payload.len() }),
+        payloads,
         labels: if labeled {
             def.variants.map(fn(variant) { variant.labels })
         } else {
             []
         },
     )
+}
+
+/// The type table entry for a world type; a type variable retains its scope's index.
+pub fn shape(
+    program: inout wirm.Program,
+    found: World,
+    ty: TypeId,
+    template: Bool,
+) -> wirm.ShapeId {
+    let made = match found.types.kind(ty) {
+        Scalar(name) => scalar_shape(name)
+        Generic(index) => Shape.ParamShape(index)
+        Never => Shape.NeverShape
+        Failed | Unsolved(_) => Shape.UnitShape
+        Tuple(parts) =>
+            if parts.count == 0 {
+                Shape.UnitShape
+            } else {
+                Shape.TupleShape(shapes(&program, found, parts, template))
+            }
+        Container(name, parts) =>
+            container_shape(name, shapes(&program, found, parts, template))
+        Callable(parts, result, _) => {
+            let params = shapes(&program, found, parts, template)
+            Shape.CallableShape(params, shape(&program, found, result, template))
+        }
+        Nominal(def, args) => {
+            let parts = shapes(&program, found, args, template)
+            match program.nominals[def] {
+                InStructs(id) => Shape.StructShape(id, parts)
+                InEnums(id) => Shape.EnumShape(id, parts)
+            }
+        }
+    }
+    wirm.shape(&program, made)
+}
+
+fn shapes(
+    program: inout wirm.Program,
+    found: World,
+    parts: types.Run,
+    template: Bool,
+) -> List<wirm.ShapeId> {
+    var made = List<wirm.ShapeId>()
+    for part in found.types.items(parts) {
+        made.push(shape(&program, found, part, template))
+    }
+    made
+}
+
+fn scalar_shape(name: String) -> Shape {
+    match name {
+        "Int" => Shape.IntShape
+        "Float" => Shape.FloatShape
+        "Bool" => Shape.BoolShape
+        "String" => Shape.StrShape
+        "Bytes" => Shape.BytesShape
+        "Never" => Shape.NeverShape
+        "Int8" => Shape.FixedShape(I8)
+        "Int16" => Shape.FixedShape(I16)
+        "Int32" => Shape.FixedShape(I32)
+        "Int128" => Shape.FixedShape(I128)
+        "Uint8" => Shape.FixedShape(U8)
+        "Uint16" => Shape.FixedShape(U16)
+        "Uint32" => Shape.FixedShape(U32)
+        "Uint64" => Shape.FixedShape(U64)
+        "Uint128" => Shape.FixedShape(U128)
+        "Float32" => Shape.RawShape(F32)
+        "Float64" => Shape.RawShape(F64)
+        _ => panic("the language source names a scalar `{name}` no type holds")
+    }
+}
+
+fn container_shape(name: String, parts: List<wirm.ShapeId>) -> Shape {
+    match (name, parts.len()) {
+        ("List", 1) => Shape.ListShape(parts[0])
+        ("Map", 2) => Shape.MapShape(parts[0], parts[1])
+        ("Set", 1) => Shape.SetShape(parts[0])
+        ("Deque", 1) => Shape.DequeShape(parts[0])
+        ("Heap", 1) => Shape.HeapShape(parts[0])
+        ("Task", 1) => Shape.TaskShape(parts[0])
+        ("Channel", 1) => Shape.ChanShape(parts[0])
+        _ =>
+            panic(
+                "the language source names a container `{name}` of {parts.len()} types no type holds",
+            )
+    }
 }
 
 /// A function's erased instance, the one entered with no type arguments. With no type parameters
@@ -211,6 +336,7 @@ fn prelude_types(
             range: try struct_of(program, found, "", "Range"),
             caps: try struct_of(program, found, "", "Caps"),
             utf8_error: try struct_of(program, found, "", "Utf8Error"),
+            fault: try struct_of(program, found, "", "Fault"),
             option: try enum_of(program, found, "", "Option"),
             result: try enum_of(program, found, "", "Result"),
             parse_error: try enum_of(program, found, "", "ParseError"),
@@ -337,21 +463,39 @@ fn prelude_struct(found: World, name: String) -> Int? {
     }
 }
 
-/// Each conformance's place among its interface's, in declaration order.
-fn slots(found: World) -> Result<List<Int>, Unlowered> {
-    var out = List<Int>()
+fn conformances(program: inout wirm.Program, found: World) -> List<wirm.Conformance> {
+    var out = List<wirm.Conformance>()
     for conformance in found.conformances {
-        match conformance.slot {
-            Some(slot) => out.push(slot)
-            None =>
-                return Err(
-                    Broken(
-                        "a conformance in module {conformance.module} names no interface",
-                    ),
-                )
+        var args = List<wirm.ShapeId>()
+        for arg in conformance.args {
+            args.push(shape(&program, found, arg, true))
         }
+        if let Some(target) = conformance.target {
+            args.push(shape(&program, found, target, true))
+        }
+        var witnesses = List<(Int, List<wirm.ShapeId>)>()
+        for witness in conformance.generics.witnesses {
+            var bound = List<wirm.ShapeId>()
+            for arg in witness.args {
+                bound.push(shape(&program, found, arg, true))
+            }
+            bound.push(wirm.shape(&program, Shape.ParamShape(witness.param)))
+            witnesses.push((witness.wanted, bound))
+        }
+        out.push(
+            wirm.Conformance(
+                contract: if conformance.target.is_some() {
+                    conformance.conformed
+                } else {
+                    None
+                },
+                generics: conformance.generics.names.len(),
+                args,
+                witnesses,
+            ),
+        )
     }
-    Ok(out)
+    out
 }
 
 /// Every component, then every binding, the runtime calls through, in module and item order; an

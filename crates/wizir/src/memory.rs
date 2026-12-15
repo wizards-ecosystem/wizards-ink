@@ -22,7 +22,7 @@ use crate::code::{
     Access, Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg,
     Root, Tables, shadow_in,
 };
-use crate::types::{Context, builtins};
+use crate::types::Context;
 use crate::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, plan_flows, root_local, solve_liveness};
@@ -207,7 +207,7 @@ impl RetainedRegisters<'_> {
 }
 
 pub fn optimize(program: &mut Program) {
-    let borrowable = borrowable_params(program);
+    let borrowable = borrowable_params(&program.bodies, program.tables());
     let load_classes: Vec<_> = program
         .bodies
         .iter()
@@ -501,12 +501,11 @@ pub fn strengthen_inout_seating(
 
 /// A by-value argument may be lent when the callee only reads it; a parameter the callee's
 /// cleanup releases, one held to its return ([ADR-0209]), owns its argument.
-fn borrowable_params(program: &Program) -> Vec<Vec<bool>> {
-    program
-        .bodies
+pub(crate) fn borrowable_params(bodies: &[Body], tables: Tables<'_>) -> Vec<Vec<bool>> {
+    bodies
         .iter()
         .map(|body| {
-            let cleaned = cleaned_slots(body, program.tables());
+            let cleaned = cleaned_slots(body, tables);
             body.params
                 .iter()
                 .enumerate()
@@ -568,8 +567,8 @@ fn optimize_body(
 
 /// Scalar copy propagation over every body, after ownership insertion.
 pub fn propagate(program: &mut Program) {
-    let results = program.bodies.iter().map(|body| body.result).collect();
     let Program {
+        types,
         bodies,
         dictionary_calls,
         bound_calls,
@@ -579,14 +578,14 @@ pub fn propagate(program: &mut Program) {
         writebacks,
         numbers,
         decompositions,
-        enum_variant_arities,
         fns,
         consts,
         world,
+        conformances,
         ..
     } = program;
-    let context = Context {
-        tables: Tables {
+    let context = Context::of_parts(
+        Tables {
             paths,
             captures,
             cleanups,
@@ -596,14 +595,13 @@ pub fn propagate(program: &mut Program) {
         },
         numbers,
         decompositions,
-        enum_variant_arities,
+        world,
         fns,
         consts,
-        results,
-        builtin_results: builtins::results(&world.builtins),
-        option: world.option,
-        result: world.result,
-    };
+        conformances,
+        bodies,
+        types,
+    );
     for body in bodies.iter_mut() {
         propagate_scalars(body, &context);
     }

@@ -3,7 +3,7 @@
 
 use crate::code::{
     Body, Effects, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, Reg,
-    ScalarType, Tables, Typing,
+    ScalarType, Tables, Types, Typing,
 };
 use crate::code::{binary, constant, local_operand, local_place, unary};
 use crate::types::{Context, infer};
@@ -60,7 +60,7 @@ fn round(body: &mut Body, context: &Context<'_>) -> bool {
     let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     let typing = infer(context, body).typing;
-    let held = held_before(body, &typing, &flows, tables);
+    let held = held_before(body, &typing, &context.types.borrow(), &flows, tables);
     let mut starts = vec![false; body.code.len() + 1];
     for start in verify::block_starts(body) {
         starts[start] = true;
@@ -510,14 +510,20 @@ fn compare_branch(body: &Body, facts: &Facts, pc: usize) -> Option<Rewrite> {
         })
 }
 
-fn held_before(body: &Body, typing: &Typing, flows: &[Flow], tables: Tables<'_>) -> Vec<Vec<Held>> {
+fn held_before(
+    body: &Body,
+    typing: &Typing,
+    types: &Types,
+    flows: &[Flow],
+    tables: Tables<'_>,
+) -> Vec<Vec<Held>> {
     let registers = body.registers as usize;
     let mut entry = vec![Held::Nothing; registers];
     let params = body.param_count() as usize;
     for (held, ty) in entry.iter_mut().zip(&body.entry).take(params) {
         *held = ty
-            .rep()
-            .and_then(|rep| rep.scalar())
+            .id()
+            .and_then(|id| types.rep(id).scalar())
             .map_or(Held::Unknown, Held::Scalar);
     }
     let mut before: Vec<Option<Vec<Held>>> = vec![None; body.code.len()];
@@ -641,7 +647,7 @@ fn retain(body: &mut Body, keep: &[bool]) {
         })
         .collect();
     retain_column(&mut body.spans, keep);
-    retain_column(&mut body.narrowings, keep);
+    retain_column(&mut body.annotations, keep);
     retain_column(&mut body.result_ownership, keep);
     retain_column(&mut body.unwind, keep);
     if let Some(metadata) = &mut body.failure_metadata {

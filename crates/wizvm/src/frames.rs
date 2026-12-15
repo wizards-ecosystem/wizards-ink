@@ -128,6 +128,8 @@ impl Vm<'_> {
             self.const_frames += 1;
         }
         self.frames.push(Frame {
+            #[cfg(feature = "type-oracle")]
+            written: None,
             heap: FrameContext::new(info.reuse_capacity as usize),
             ownership,
             body,
@@ -314,7 +316,7 @@ impl Vm<'_> {
             .expect("the checker guarantees definite assignment")
     }
 
-    fn available_absolute(&self, slot: usize) -> Option<Value> {
+    pub(super) fn available_absolute(&self, slot: usize) -> Option<Value> {
         Some(match self.resolved_slot(slot) {
             Slot::BorrowedPlace { owner, path } => {
                 return self.available_borrowed_place(*owner, path);

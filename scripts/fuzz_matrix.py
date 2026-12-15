@@ -19,6 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "fuzz-matrix"
 BUILD = ROOT / "target" / "fuzz-build"
+IMAGE_SEEDS = OUT / "wirm-image-seeds"
 MANIFEST = ROOT / "fuzz" / "Cargo.toml"
 DEFAULT_CORPUS = Path.home() / "wizzy-fuzz-corpus"
 BUILD_SECONDS = 3600
@@ -75,7 +76,7 @@ def targets():
 
 def seeds(target):
     for kind in ("corpus", "regressions"):
-        directory = ROOT / "fuzz" / kind / target
+        directory = IMAGE_SEEDS if (kind, target) == ("corpus", "wirm_image") else ROOT / "fuzz" / kind / target
         for path in sorted(directory.rglob("*")):
             if path.is_file() and path.name != ".gitkeep":
                 yield f"{kind}-{path.relative_to(directory)}".replace("/", "_"), path
@@ -191,10 +192,16 @@ def main():
         "tools": {"cargo_afl": version("cargo", "afl", "--version"), "rustc": version("rustc", "--version")},
         "targets": {},
     }
-    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz"]
+    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz",
+             "--features", "type-oracle"]
     for target in chosen:
         build += ["--bin", target]
     reason = run(build, OUT / "build.log", BUILD_SECONDS)
+    if not reason and "wirm_image" in chosen:
+        # The image seeds are this toolchain's images of the v0.1 examples, made fresh for each campaign.
+        images = ["cargo", "run", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz",
+                  "--example", "image_seeds", "--", str(IMAGE_SEEDS)]
+        reason = run(images, OUT / "image-seeds.log", BUILD_SECONDS)
     if reason:
         report["failure"] = f"build {reason}"
     else:

@@ -17,6 +17,8 @@ mod frames;
 mod hosts;
 mod iteration;
 pub mod matrix;
+#[cfg(feature = "type-oracle")]
+mod oracle;
 mod places;
 mod scheduler;
 mod supervise;
@@ -34,7 +36,7 @@ use wizexec::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite
 use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
-    BLOCK_TUPLE, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
+    BLOCK_TUPLE, Block, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
     compare_values, drain_deferred, float_binary, format_value, render_display, values_equal,
 };
 use wizexec::interp::{ConstantCache, Panic, StackEntry};
@@ -133,6 +135,9 @@ pub struct MainState {
 }
 
 struct Frame {
+    /// The instruction whose result the oracle checks when the frame next runs one.
+    #[cfg(feature = "type-oracle")]
+    written: Option<usize>,
     heap: FrameContext,
     ownership: CallOwnership,
     body: BodyId,
@@ -228,6 +233,40 @@ pub struct Vm<'program> {
 }
 
 impl Vm<'_> {
+    /// Checks the register the frame's previous instruction wrote against the type the verifier
+    /// gave it, and remembers this one; an instruction that parks and runs again is checked once.
+    #[cfg(feature = "type-oracle")]
+    fn check_written(&mut self, index: usize, info: &wizir::code::Body, pc: usize) {
+        let frame = &mut self.frames[index];
+        let base = frame.base;
+        let Some(previous) = frame.written.replace(pc).filter(|&previous| previous != pc) else {
+            return;
+        };
+        let Some(ty) = info
+            .typing
+            .results
+            .get(previous)
+            .copied()
+            .flatten()
+            .and_then(|ty| ty.id())
+        else {
+            return;
+        };
+        let op = info.code[previous];
+        let Some(reg) = wizir::types::written(op, self.program.tables()) else {
+            return;
+        };
+        let Some(value) = self.available_absolute(base + reg as usize) else {
+            return;
+        };
+        assert!(
+            oracle::conforms(&self.program.types, &self.program.world, &value, ty),
+            "type oracle: `{}` instruction {previous} ({op:?}) wrote {value:?} where its type is {:?}",
+            info.name,
+            self.program.types.get(ty),
+        );
+    }
+
     fn step(&mut self) -> Trap<Option<Value>> {
         if self.unwind.is_some() {
             return self.drive_unwind();
@@ -374,6 +413,8 @@ impl Vm<'_> {
         {
             return result.map(Step::Leave);
         }
+        #[cfg(feature = "type-oracle")]
+        self.check_written(index, info, pc);
         let frame = &mut self.frames[index];
         frame.entry_params = None;
         frame.pc += 1;
@@ -463,9 +504,7 @@ impl Vm<'_> {
             Op::BuiltinRef(dst, id) => self.set_reg(base, dst, Value::Builtin(id)),
             Op::StructCtorRef(dst, id) => self.set_reg(base, dst, Value::StructCtor(id)),
             Op::VariantRef(dst, enumeration, variant) => {
-                let empty = self.program.enum_variant_arities[enumeration.0 as usize]
-                    [variant as usize]
-                    == 0;
+                let empty = self.program.enum_variant_arity(enumeration, variant) == Some(0);
                 let value = if empty {
                     Value::new_enum(enumeration, variant, [])
                 } else {
@@ -915,6 +954,13 @@ impl Vm<'_> {
             Op::Tuple(dst, start, count) => {
                 let items = self.collect_block(base, start, count, (BLOCK_TUPLE, 0, 0));
                 self.set_reg(base, dst, Value::Tuple(items));
+            }
+            Op::Dictionary(dst, conformance, start, count) => {
+                let fields: Vec<Value> = std::iter::once(Value::Int(i64::from(conformance)))
+                    .chain((0..count).map(|offset| self.take_reg(base, start + offset)))
+                    .collect();
+                let dictionary = Block::new(BLOCK_TUPLE, 0, 0, fields.into_iter());
+                self.set_reg(base, dst, Value::Tuple(dictionary));
             }
             Op::Set(dst) => {
                 self.set_reg(base, dst, Value::Set(Heap::new(WzSet::default())));
@@ -1651,6 +1697,7 @@ fn count_dispatch(dispatched: &mut heap::Instructions, op: Op) {
         Op::Cleanup(..) => &mut dispatched.cleanups,
         Op::List(..)
         | Op::Tuple(..)
+        | Op::Dictionary(..)
         | Op::Set(..)
         | Op::Deque(..)
         | Op::MapLit(..)

@@ -205,11 +205,25 @@ fn field_call(
     let function = l.b.temp()
     let source = wirm.Operand(place: selected, mode: Copied)
     let pc = l.b.load(function, source, lower.span(l, node))
-    lower.writes(&l, pc, function_ty)
+    let declared = declared_field(&l, ty, field) ?? function_ty
+    lower.writes(&l, pc, declared)
     hold_arguments(&l, items, window)
     let places = arguments(&l, items, window, window_size(l, found, items)) ?? return None
     let called = Called(dst, mark, window, value: Some(function), receiver)
     finish(&l, node, want, found, items, places, called)
+}
+
+/// A struct field's declared type at the arguments of the holder's type in this instance.
+fn declared_field(l: inout Lowering, holder: TypeId, field: Int) -> TypeId? {
+    let closed = lower.closed(&l, holder)
+    match types.kind(l.world.types, closed) {
+        Nominal(def, run) => {
+            let declared = l.world.defs[def].fields.get(field) ?? return None
+            let args = types.items(l.world.types, run)
+            Some(types.instantiate(&l.world.types, declared.ty, args))
+        }
+        _ => None
+    }
 }
 
 /// Tests the receiver before seating it or evaluating any of the written arguments.
@@ -267,7 +281,7 @@ fn optional_call(
         Some(param) => {
             let seated = Register(index: window.index + param)
             let mode = if !linear { Copied } else if reads { Borrowed } else { Moved }
-            let path = wirm.path(&l.program, [ToField(0)])
+            let path = wirm.path(&l.program, [ToPayload(0, 0)])
             let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode)
             let pc = l.b.load(seated, source, at)
             if reads && linear {
@@ -295,13 +309,14 @@ fn optional_call(
                 )
             }
             let function = l.b.temp()
-            let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+            let path = wirm.path(&l.program, [ToPayload(0, 0), ToField(field)])
             let source = wirm.Operand(
                 place: wirm.Place(root: Local(value), path),
                 mode: Copied,
             )
             let pc = l.b.load(function, source, at)
-            lower.writes(&l, pc, field_ty)
+            let declared = declared_field(&l, inner, field) ?? field_ty
+            lower.writes(&l, pc, declared)
             Some(function)
         }
     }
@@ -821,26 +836,21 @@ pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let _ = l.b.is_variant(is_err, value, result, 1, at)
     let ok = l.b.label()
     let _ = l.b.branch("JumpIfFalse", is_err, ok, at)
-    let returned = match l.typed.calls[row] {
-        Some(conversion) => match convert(
-            &l,
-            conversion,
-            value,
-            operand_ty,
-            result,
-            node,
-        ) {
-            Ok(converted) => converted
+    let conversion = l.typed.calls[row]
+    let returned = if conversion.is_none() && lower.shape(&l, operand_ty) == l.b.result {
+        value
+    } else {
+        match rewrap(&l, conversion, value, operand_ty, result, node) {
+            Ok(wrapped) => wrapped
             Err(what) => return lower.stop(&l, what)
         }
-        None => value
     }
     lower_cleanup.unwind_to(&l, 0, node)
     let _ = l.b.ret(returned, at)
     l.b.bind(ok)
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `try`")
     let mode = if l.typed.linear[row] { Mode.Moved } else { Mode.Copied }
-    let payload = wirm.path(&l.program, [Proj.ToField(0)])
+    let payload = wirm.path(&l.program, [Proj.ToPayload(0, 0)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path: payload), mode)
     let pc = l.b.load(dst, source, at)
     lower.writes(&l, pc, ty)
@@ -849,9 +859,11 @@ pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     lower.delivered(want, dst)
 }
 
-fn convert(
+/// The error of a `try`'s operand as an `Err` of the body's own result type, converted first when
+/// the check resolved a conversion.
+fn rewrap(
     l: inout Lowering,
-    conversion: typed.Call,
+    conversion: typed.Call?,
     value: Register,
     operand_ty: TypeId,
     result: wirm.EnumId,
@@ -865,8 +877,12 @@ fn convert(
         }
             ?? return Err("a `try` of no `Result`")
     let at = lower.span(l, node)
-    let window = l.b.window(1 + dictionary_count(l, conversion))
-    let payload = wirm.path(&l.program, [Proj.ToField(0)])
+    let hidden = match conversion {
+        Some(call) => dictionary_count(l, call)
+        None => 0
+    }
+    let window = l.b.window(1 + hidden)
+    let payload = wirm.path(&l.program, [Proj.ToPayload(1, 0)])
     let copied = lower_places.copyable(&l, operand_ty)
     let source = wirm.Operand(
         place: wirm.Place(root: Local(value), path: payload),
@@ -879,15 +895,22 @@ fn convert(
         lower_cleanup.discard(&l, value, operand_ty, node)
         lower_cleanup.let_go(&l, window)
     }
-    let converted = l.b.temp()
     let none = wirm.WritebacksId(index: 0)
-    let (target, count) = try callee_of(&l, conversion, None, window, at)
-    let call = l.b.call(converted, target, window, count, none, at)
-    let class = try converted_class(&l, conversion)
-    l.b.set_class(call, class)
+    var payload_reg = window
+    var class = lower.class(&l, error)
+    if let Some(call) = conversion {
+        payload_reg = l.b.temp()
+        let (target, count) = try callee_of(&l, call, None, window, at)
+        let converting = l.b.call(payload_reg, target, window, count, none, at)
+        class = try converted_class(&l, call)
+        l.b.set_class(converting, class)
+    }
     let wrapped = l.b.temp()
-    let err = l.b.call(wrapped, wirm.Callee.ToVariant(result, 1), converted, 1, none, at)
+    let err = l
+        .b
+        .call(wrapped, wirm.Callee.ToVariant(result, 1), payload_reg, 1, none, at)
     l.b.set_class(err, if class == Plain { Counted } else { class })
+    l.b.narrow(err, l.b.result)
     Ok(wrapped)
 }
 

@@ -2,7 +2,7 @@ use crate::ast;
 use crate::check::types::Ty;
 use wizir::code::{
     Callee, CleanupPlan, FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind,
-    Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Rep, Root, ScalarType,
+    Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Root, ScalarType, TypeId,
     local_operand, local_place, operand,
 };
 use wizir::ids::ModuleId;
@@ -63,7 +63,9 @@ impl Compiler<'_> {
             Op::Assign(_, local_operand!(_, _))
             | Op::Load(_, local_operand!(_, _))
             | Op::Store(_, local_operand!(_, _)) => None,
-            _ => scalar_result.map(Rep::from).or(hinted_boxed),
+            _ => scalar_result
+                .map(|scalar| self.scalar_type_of(scalar))
+                .or(hinted_boxed),
         };
         if let Some(dst) = assigned {
             if let Op::Store(local_place!(_), local_operand!(src, _)) = op {
@@ -77,7 +79,7 @@ impl Compiler<'_> {
         frame.failure_metadata.instructions.push(Vec::new());
         frame.spans.push(span);
         frame.unwind.push(plan);
-        frame.narrowings.push(narrowing);
+        frame.annotations.push(narrowing);
         frame.result_ownership.push(ownership);
         if let Some(reg) = assigned {
             frame
@@ -118,28 +120,26 @@ impl Compiler<'_> {
         self.frame_mut().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
-    /// Narrows the field load at `pc` to the representation its value's type has.
     pub(super) fn note_field(&mut self, pc: usize, ty: &Ty) {
-        let rep = self.rep_of(ty);
-        self.narrow(pc, rep);
+        let ty = self.type_of(ty);
+        self.narrow(pc, ty);
     }
 
-    /// Narrows the result written at `pc` to `rep` unless it is narrowed already; a scalar owns
-    /// nothing, and a loan is narrowed only to a boxed representation.
-    pub(super) fn narrow(&mut self, pc: usize, rep: Rep) {
+    /// Offers the source type of the result written at `pc` as its annotation unless one is offered
+    /// already; the frame pass keeps it only where the operands leave the result unbound. A scalar
+    /// owns nothing.
+    pub(super) fn narrow(&mut self, pc: usize, ty: TypeId) {
         let tables = self.program.tables();
+        let rep = self.program.types.rep(ty);
         let Some(frame) = self.frames.last_mut() else {
             return;
         };
         let op = frame.code[pc];
         let scalar = rep.scalar().is_some();
-        if rep == Rep::Any
-            || frame.narrowings[pc].is_some()
-            || (scalar && op.effects(tables).borrows.is_some())
-        {
+        if frame.annotations[pc].is_some() || (scalar && op.effects(tables).borrows.is_some()) {
             return;
         }
-        frame.narrowings[pc] = Some(rep);
+        frame.annotations[pc] = Some(ty);
         if scalar {
             frame.result_ownership[pc] = OwnershipClass::None;
             if let Some(reg) = op.assigned_reg() {
@@ -241,13 +241,13 @@ impl Compiler<'_> {
         let ownership = self.ownership_class(module, ty, &self.frame().param_bounds);
         self.note_ownership(reg, ownership);
         self.set_scalar_hint(reg, self.scalar_of(ty));
-        let rep = self.rep_of(ty);
+        let ty = self.type_of(ty);
+        let rep = self.program.types.rep(ty);
         let frame = self.frame_mut();
         frame
             .boxed_hints
             .resize(frame.max_reg.max(reg + 1) as usize, None);
-        frame.boxed_hints[reg as usize] =
-            (rep != Rep::Any && rep.scalar().is_none()).then_some(rep);
+        frame.boxed_hints[reg as usize] = rep.scalar().is_none().then_some(ty);
         ownership
     }
 

@@ -107,7 +107,7 @@ pub use program::{BindingSite, ComponentSite};
 pub use program::{
     Body, CaptureDecl, CaptureStorage, Decomposition, Number, Program, ScalarType, shadow_in,
 };
-pub use types::{Frame, Rep, Type, Typing};
+pub use types::{Binding, Frame, MAX_TYPE_DEPTH, Rep, Shape, Type, TypeId, Types, Typing};
 
 use crate::ids::{BuiltinId, ConstId, EnumId, FnId, StructId};
 use crate::numeric::{NumKind, NumOp};
@@ -179,6 +179,8 @@ impl Operand {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Proj {
     Field(u32),
+    /// A payload of an enum value of that variant, which the engine checks it is.
+    Payload(u32, u32),
     /// A list index, held in a register because it is evaluated in order.
     Index(Reg),
     /// A map key, likewise.
@@ -322,18 +324,51 @@ instructions!(define_op);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ResultRule {
     Nothing,
-    Fixed(Rep),
-    OptionEnum,
-    ResultEnum,
+    Fixed(Base),
     /// An entry of the number pool.
     Number(u32),
+    /// The type the operand reads as a place.
     Operand(Operand),
+    /// The type the operand reads as a value: a map key reads as an option.
+    Path(Operand),
     Store(Place, Operand),
+    Function(FnId),
+    Builtin(BuiltinId),
+    Constructor(StructId),
     Variant(EnumId, u32),
-    Decomposition(u32),
+    List(Reg, u32),
+    Tuple(Reg, u32),
+    Map(Reg, u32),
+    Closure(BodyId),
+    /// A conformance's dictionary from its bounds' dictionaries in a run.
+    Dictionary(u32, Reg, u32),
+    /// The part of a tuple register at a path.
+    Element(Reg, u32),
+    /// The element a loop over the operand's collection visits.
+    Item(Operand),
+    Some(Operand),
+    Task(Reg),
+    Supervised(Reg),
+    /// A tuple of the fields of the struct the operand holds.
+    Fields(Operand, u32),
     Constant(ConstId),
     Body(BodyId),
     Call(Callee),
+}
+
+/// A result whose type no operand gives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Base {
+    Int,
+    Float,
+    Bool,
+    Unit,
+    Str,
+    Number(NumKind),
+    /// An empty set or deque, or `None`: of a type its annotation gives.
+    Set,
+    Deque,
+    Option,
 }
 
 /// What an operand must hold for the instruction to read it.
@@ -483,7 +518,7 @@ impl Effects {
     fn projections(&mut self, path: &[Proj]) {
         for &proj in path {
             match proj {
-                Proj::Field(_) => {}
+                Proj::Field(_) | Proj::Payload(..) => {}
                 Proj::Index(reg) => self.add(reg, Access::Read(Need::Int)),
                 Proj::Key(reg) | Proj::Slice(reg) => self.add(reg, Access::Read(Need::Any)),
             }
@@ -677,6 +712,7 @@ impl Op {
             | Self::IncrementInt(dst, _)
             | Self::List(dst, _, _)
             | Self::Tuple(dst, _, _)
+            | Self::Dictionary(dst, _, _, _)
             | Self::Set(dst)
             | Self::Deque(dst)
             | Self::MapLit(dst, _, _, _)
@@ -761,12 +797,40 @@ pub struct DictionaryCallDecl {
     pub params: Vec<ParamDecl>,
 }
 
-/// One requirement call in generic code: the erased parameters every implementation takes, and
-/// each conformance's call by its slot among its interface's conformances.
+/// One requirement call in generic code: the erased parameters every implementation takes, the
+/// interface and the requirement's types over its type arguments then Self, and each conformance's
+/// call by its slot among its interface's conformances.
 #[derive(Debug)]
 pub struct BoundCallDecl {
     pub params: Vec<ParamDecl>,
+    pub interface: u32,
+    pub types: Vec<TypeId>,
+    pub result: TypeId,
     pub arms: Vec<u32>,
+}
+
+/// A conformance as dictionaries see it: its interface, its type parameters, the interface's type
+/// arguments then the conforming type, and each bound's interface and arguments then its type, all
+/// over its own parameters.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ConformanceDecl {
+    pub interface: Option<u32>,
+    pub generics: u32,
+    pub args: Vec<TypeId>,
+    pub witnesses: Vec<(u32, Vec<TypeId>)>,
+}
+
+/// Each conformance's arm: its position among the conformances of its interface.
+pub fn conformance_slots(conformances: &[ConformanceDecl]) -> Vec<u32> {
+    let mut next: std::collections::HashMap<Option<u32>, u32> = std::collections::HashMap::new();
+    conformances
+        .iter()
+        .map(|conformance| {
+            let slot = next.entry(conformance.interface).or_insert(0);
+            *slot += 1;
+            *slot - 1
+        })
+        .collect()
 }
 
 /// A bound call's arm also writes its conformance's dictionaries after the arguments.

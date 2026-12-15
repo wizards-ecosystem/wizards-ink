@@ -39,11 +39,11 @@ impl Compiler<'_> {
         let at = self.at(site);
         let module = self.module();
         let source_mode = self.source_mode(value);
-        let target_rep = self
+        let target_type = self
             .tables(module)
             .expr_tys
             .get(&target)
-            .map(|ty| self.rep_of(ty));
+            .map(|ty| self.type_of(ty));
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             self.after_temp(value, move |this, source| {
                 let targets = this.flatten_tuple_targets(&targets);
@@ -80,8 +80,8 @@ impl Compiler<'_> {
                     Op::Load(current, Operand::at(root, read_path, OperandMode::Copy)),
                     at,
                 );
-                if let Some(rep) = target_rep {
-                    this.narrow(load, rep);
+                if let Some(ty) = target_type {
+                    this.narrow(load, ty);
                 }
                 this.after_temp(value, move |this, rhs| {
                     let dst = this.temp();

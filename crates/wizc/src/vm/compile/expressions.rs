@@ -179,7 +179,8 @@ impl Compiler<'_> {
         self.after_read(base, move |this, base_reg| {
             let index = this.tables(module).field_resolutions[&expr];
             if !optional {
-                let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, at);
+                let load =
+                    this.emit_field(dst, base_reg, OperandMode::Copy, Proj::Field(index), at);
                 this.note_expr_field(load, expr);
                 this.complete_expr(expr, dst, Site::Expr(expr), false);
                 this.release(mark);
@@ -187,7 +188,7 @@ impl Compiler<'_> {
             }
             let to_none = this.jump_unless_some(base_reg, at);
             let payload = this.borrow_payload(base, base_reg, at);
-            this.emit_field(dst, payload, OperandMode::Copy, index, at);
+            this.emit_field(dst, payload, OperandMode::Copy, Proj::Field(index), at);
             this.join_optional(expr, dst, to_none, at);
             this.complete_expr(expr, dst, Site::Expr(expr), false);
             this.release(mark);
@@ -407,14 +408,14 @@ impl Compiler<'_> {
             .iter()
             .map(|&(index, root)| {
                 let frame = self.frame();
-                let (ownership, rep) = match root {
+                let (ownership, ty) = match root {
                     Root::Local(slot) => (
                         frame.slot_ownership[slot as usize],
-                        frame.slot_reps[slot as usize],
+                        frame.slot_types[slot as usize],
                     ),
                     Root::Capture(index) => {
                         let capture = frame.captures[index as usize];
-                        (capture.ownership, capture.rep)
+                        (capture.ownership, capture.ty)
                     }
                 };
                 CaptureDecl {
@@ -424,7 +425,7 @@ impl Compiler<'_> {
                         CaptureStorage::Snapshot
                     },
                     ownership,
-                    rep,
+                    ty,
                 }
             })
             .collect();
@@ -559,18 +560,37 @@ impl Compiler<'_> {
                     failure_when_taken: false,
                 },
             );
+            // An error passed on as it is returns the operand's own value only when that value is
+            // already of the body's result type; otherwise its payload is wrapped again.
+            let result_type = this.frame().result_type;
+            let operand_ty = this.expr_ty(inner).cloned().unwrap_or(Ty::Error);
+            let operand_type = this.type_of(&operand_ty);
             let returned = if this.tables(module).call_resolutions.contains_key(&expr) {
                 this.convert_error(expr, inner, value, at)
-            } else {
+            } else if operand_type == result_type {
                 value
+            } else {
+                let closed = this.close(&operand_ty).into_owned();
+                let Ty::Enum(_, parts) = &closed else {
+                    unreachable!("a checked try operand is a Result")
+                };
+                let error_ty = parts[1].clone();
+                let ownership = this.ownership_class(module, &error_ty, &this.frame().param_bounds);
+                let window = this.temp();
+                this.move_error_into_window(inner, value, window, &error_ty, at);
+                this.wrap_converted_error(window, ownership, at)
             };
+            if returned != value {
+                let pc = this.frame().code.len() - 1;
+                this.narrow(pc, result_type);
+            }
             this.leave_scopes(Site::Expr(expr), 0, this.left_temps(0));
             let signal = this.emit(Op::Return(returned), at);
             this.failure_probe(signal, site, FailureProbePhase::Signal);
             let ok_at = this.here();
             this.patch(skip, ok_at);
             let moved = this.frame_tables().linear_expr(expr);
-            this.emit_field(dst, value, moved_or_copied(moved), 0, at);
+            this.emit_field(dst, value, moved_or_copied(moved), Proj::Payload(0, 0), at);
             if this.frame_tables().linear_expr(inner) && this.owns_residue(value) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                     moved: if moved { vec![vec![0]] } else { Vec::new() },

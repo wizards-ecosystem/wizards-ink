@@ -37,7 +37,7 @@ impl Subject {
 
 enum Step<'alternatives> {
     Visit(PatId, Subject),
-    Project(PatId, Subject, u32),
+    Project(PatId, Subject, Proj),
     Release(u32),
     Dispose(Reg, Vec<Vec<u32>>),
     Alternative(Alternative<'alternatives>),
@@ -223,8 +223,8 @@ impl<'checked> Compiler<'checked> {
         while let Some(step) = walk.pending.pop() {
             match step {
                 Step::Visit(pat, value) => self.visit_pattern(&mut walk, pat, value),
-                Step::Project(pat, value, index) => {
-                    self.project_pattern(&mut walk, pat, value, index);
+                Step::Project(pat, value, part) => {
+                    self.project_pattern(&mut walk, pat, value, part);
                 }
                 Step::Release(mark) => self.release(mark),
                 Step::Dispose(value, moved) => self.dispose_residue(value, moved, at),
@@ -318,13 +318,13 @@ impl<'checked> Compiler<'checked> {
         walk: &mut PatternWalk<'_, 'checked>,
         pat: PatId,
         value: Subject,
-        index: u32,
+        step: Proj,
     ) {
         let (at, mode) = (walk.at, walk.mode);
         if let Mode::Test { bindings } = mode {
             if bindings || self.pattern_needs_test(pat) {
                 let mut path = self.program.paths[value.path as usize].clone();
-                path.push(Proj::Field(index));
+                path.push(step);
                 let subject = Subject {
                     path: self.intern_path(path),
                     ..value
@@ -335,7 +335,7 @@ impl<'checked> Compiler<'checked> {
         }
         let part = self.temp();
         let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
-        let source = self.field_operand(value.root, operand_mode, index);
+        let source = self.part_operand(value.root, operand_mode, step);
         self.load_pattern_part(pat, part, source, at);
         walk.pending.push(Step::Visit(pat, Subject::whole(part)));
     }
@@ -486,12 +486,22 @@ impl<'checked> Compiler<'checked> {
     }
 
     /// Moves each linear field a struct or variant pattern's `..` leaves into its position.
-    fn leave_parts(&mut self, walk: &PatternWalk<'_, 'checked>, pat: PatId, value: Reg) {
+    fn leave_parts(
+        &mut self,
+        walk: &PatternWalk<'_, 'checked>,
+        pat: PatId,
+        value: Reg,
+        variant: Option<u32>,
+    ) {
         let Some(discarded) = &walk.discarded else {
             return;
         };
         for left in discarded.left.get(&pat).into_iter().flatten() {
-            let source = self.field_operand(value, OperandMode::Move, left.field);
+            let part = match variant {
+                Some(tag) => Proj::Payload(tag, left.field),
+                None => Proj::Field(left.field),
+            };
+            let source = self.part_operand(value, OperandMode::Move, part);
             let pc = self.discard_into(
                 discarded.positions[left.position],
                 left.class,
@@ -771,7 +781,7 @@ impl<'checked> Compiler<'checked> {
                 .iter()
                 .enumerate()
                 .rev()
-                .map(|(index, &element)| Step::Project(element, value, index as u32)),
+                .map(|(index, &element)| Step::Project(element, value, Proj::Field(index as u32))),
         );
     }
 
@@ -791,7 +801,7 @@ impl<'checked> Compiler<'checked> {
             self.emit(Op::IsVariant(test, value, enumeration, variant), at);
             walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), at));
         } else {
-            self.leave_parts(walk, pat, value.root);
+            self.leave_parts(walk, pat, value.root, Some(variant));
             if self.frame_tables().linear_pat(pat) {
                 let moved = self.taken(walk, pat, fields);
                 walk.pending.push(Step::Dispose(value.root, moved));
@@ -801,7 +811,7 @@ impl<'checked> Compiler<'checked> {
             fields
                 .iter()
                 .rev()
-                .map(|&(index, sub)| Step::Project(sub, value, index)),
+                .map(|&(index, sub)| Step::Project(sub, value, Proj::Payload(variant, index))),
         );
     }
 
@@ -819,7 +829,7 @@ impl<'checked> Compiler<'checked> {
             if self.checked.world.struct_info(id).resource {
                 value = Subject::whole(self.decompose_resource(pat, value.root, id, at));
             }
-            self.leave_parts(walk, pat, value.root);
+            self.leave_parts(walk, pat, value.root, None);
             if self.frame().ownership[value.root as usize].is_some_and(OwnershipClass::is_linear) {
                 let moved = self.taken(walk, pat, fields);
                 walk.pending.push(Step::Dispose(value.root, moved));
@@ -829,7 +839,7 @@ impl<'checked> Compiler<'checked> {
             fields
                 .iter()
                 .rev()
-                .map(|&(index, pat)| Step::Project(pat, value, index)),
+                .map(|&(index, pat)| Step::Project(pat, value, Proj::Field(index))),
         );
     }
 

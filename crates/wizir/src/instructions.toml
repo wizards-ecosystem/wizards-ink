@@ -1,13 +1,19 @@
 # The WIR-M instructions, read by both compilers: a row's place is its opcode (ADR-0226, ADR-0228).
-# `result` is the type the instruction's write gives its register, owned unless an operand is lent:
-# `none` when it writes none; a representation (`int`, `float`, `bool`, `unit`, `str`, `any`,
-# `callable`, `closure`, `list`, `set`, `deque`, `map`, `task`), or `option` or `result` for the
-# prelude's enum; or a rule on named operands: `domain(x)`, a `number`'s or `numeric`'s domain;
-# `operand(x)`, the type an `operand` reads there; `store(p, x)`, that type for a whole local
-# `place`, `any` under a path, none for a capture; `variant(e, v)`, an `enum` variant's value, or
-# `callable` when it has fields; `tuple(x)`, a tuple of a `count` or of a `decomposition`'s fields;
-# `returns(x)`, the result of a `const`, a `body` or a `callee`.
-
+# `result` is the type the instruction's write gives its register, owned unless an operand is lent
+# (ADR-0236 item 2): `none` when it writes none; `int`, `float`, `bool`, `unit`, `str`; `set`,
+# `deque` or `option` of a type variable; or a rule on named operands: `domain(x)`, a `number`'s
+# or `numeric`'s domain; `operand(x)`, the type an `operand` reads as a place; `path(x)`, as a
+# value, where a map key reads as an Option of the value; `store(p, x)`, that type for a whole
+# local `place` (a cell keeps its own), the root's own under a path, none for a capture;
+# `function(f)`, `builtin(b)` or `constructor(s)`, a function value of that signature over its type
+# variables; `variant(e, v)`, the enum over its type variables, or a function value to it when the
+# variant has fields; `list(s, n)`, `tuple(s, n)`, `map(s, n)`, of the run's types; `closure(b)`, a
+# closure of the body's parameters and result; `dictionary(c, s, n)`, the conformance's dictionary
+# at what its bounds' dictionaries bind; `element(t, p)`, the part of tuple `t` at path `p`;
+# `item(x)`, the element a `for` visits; `some(x)`, an Option of `x`; `task(c)` or `supervised(c)`,
+# a Task of, or a Result of and Fault, the closure's result; `fields(x, d)`, a tuple of the fields
+# of the struct `x` holds; `returns(x)`, the result of a `const`, a `body` or a `callee`. A type
+# variable the operands leave unbound is given by the instruction's annotation.
 [[instruction]]
 name = "Int"
 operands = ["dst: reg", "value: int"]
@@ -64,19 +70,19 @@ result = "none"
 name = "FnRef"
 operands = ["dst: reg", "id: fn"]
 effects = ["dst: write"]
-result = "callable"
+result = "function(id)"
 
 [[instruction]]
 name = "BuiltinRef"
 operands = ["dst: reg", "id: builtin"]
 effects = ["dst: write"]
-result = "callable"
+result = "builtin(id)"
 
 [[instruction]]
 name = "StructCtorRef"
 operands = ["dst: reg", "id: struct"]
 effects = ["dst: write"]
-result = "callable"
+result = "constructor(id)"
 
 [[instruction]]
 name = "VariantRef"
@@ -310,13 +316,13 @@ name = "List"
 docs = "`dst`, first register of the run, how many."
 operands = ["dst: reg", "start: reg", "count: count"]
 effects = ["take-run(start, count)", "dst: write"]
-result = "list"
+result = "list(start, count)"
 
 [[instruction]]
 name = "Tuple"
 operands = ["dst: reg", "start: reg", "count: count"]
 effects = ["take-run(start, count)", "dst: write"]
-result = "tuple(count)"
+result = "tuple(start, count)"
 
 [[instruction]]
 name = "Set"
@@ -335,21 +341,21 @@ name = "MapLit"
 docs = "Keys and values interleaved; the count is the number of pairs."
 operands = ["dst: reg", "start: reg", "pairs: count", "cleanup_displaced: bool"]
 effects = ["take-pairs(start, pairs)", "dst: write"]
-result = "map"
+result = "map(start, pairs)"
 
 [[instruction]]
 name = "Closure"
 docs = "`dst`, body, index into the capture table."
 operands = ["dst: reg", "body: body", "captures: captures"]
 effects = ["captures(captures)", "dst: write"]
-result = "closure"
+result = "closure(body)"
 
 [[instruction]]
 name = "ReadPath"
 docs = "`dst`, source operand; a missing map key reads as `None`."
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
-result = "any"
+result = "path(source)"
 
 [[instruction]]
 name = "WritePath"
@@ -363,7 +369,7 @@ name = "TupleWrite"
 docs = "Root, target path, tuple, source path: moves one tuple-assignment leaf, leaving a hole."
 operands = ["root: root", "path: path", "tuple: reg", "source_path: path", "class: class"]
 effects = ["assign-place(root, path)", "tuple: update", "selectors(source_path)"]
-result = "any"
+result = "element(tuple, source_path)"
 
 [[instruction]]
 name = "CheckPlace"
@@ -376,7 +382,7 @@ result = "none"
 name = "Decompose"
 operands = ["dst: reg", "source: operand", "declaration: decomposition"]
 effects = ["operand(source)", "dst: write"]
-result = "tuple(declaration)"
+result = "fields(source, declaration)"
 
 [[instruction]]
 name = "Call"
@@ -417,7 +423,7 @@ result = "bool"
 name = "Some"
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
-result = "option"
+result = "some(source)"
 
 [[instruction]]
 name = "None"
@@ -444,7 +450,7 @@ name = "IterElem"
 docs = "The element at an index: a list item, or a `(key, value)` pair."
 operands = ["dst: reg", "source: operand", "index: reg"]
 effects = ["element(source)", "index: read int", "dst: write"]
-result = "any"
+result = "item(source)"
 
 [[instruction]]
 name = "Panic"
@@ -464,14 +470,14 @@ name = "Spawn"
 docs = "Starts the thunk in `src` on a green task attached to the innermost open scope."
 operands = ["dst: reg", "source: reg"]
 effects = ["source: take boxed", "dst: write"]
-result = "task"
+result = "task(source)"
 
 [[instruction]]
 name = "Supervise"
 docs = "Runs the thunk in `closure` as the one child of a fault domain and answers its `Result<T, Fault>`; a `Restart` in `policy` runs a faulted body again. Re-runs when it parks, so it has no resume point."
 operands = ["dst: reg", "closure: reg", "policy: reg?"]
 effects = ["closure: take boxed", "policy: take boxed", "dst: write"]
-result = "result"
+result = "supervised(closure)"
 
 [[instruction]]
 name = "ScopeEnter"
@@ -492,3 +498,10 @@ docs = "A loop's one fuel checkpoint per iteration ([R-SCHEDULE])."
 operands = ["target: target"]
 effects = []
 result = "none"
+
+[[instruction]]
+name = "Dictionary"
+docs = "`dst`, conformance, first register of its bounds' dictionaries, how many."
+operands = ["dst: reg", "conformance: conformance", "start: reg", "count: count"]
+effects = ["take-run(start, count)", "dst: write"]
+result = "dictionary(conformance, start, count)"
