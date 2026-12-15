@@ -423,7 +423,7 @@ fn main() uses io {
 "#
     .to_owned();
     let resource = component::assemble(
-        &[r#"
+        &[r"
             package wizzy:example;
             interface sessions {
                 resource session { width: func() -> s32; }
@@ -431,7 +431,7 @@ fn main() uses io {
                 finish: func(s: session);
             }
             world tally { export sessions; }
-        "#],
+        "],
         r#"(module
             (import "[export]wizzy:example/sessions" "[resource-new]session" (func $new (param i32) (result i32)))
             (import "[export]wizzy:example/sessions" "[resource-drop]session" (func $drop (param i32)))
