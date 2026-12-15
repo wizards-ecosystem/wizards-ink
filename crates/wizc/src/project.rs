@@ -18,7 +18,7 @@ pub(super) use analysis::{
 };
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
-    with_prelude, with_prelude_with_request,
+    imports_resolve, with_prelude, with_prelude_with_request,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use confined::ConfinedSourceRoot;

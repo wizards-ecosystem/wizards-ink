@@ -1,6 +1,8 @@
 //! `wzi reduce`: hierarchical delta debugging (Misherghi and Su, ICSE 2006) kept syntax-guided as Perses keeps it
 //! (Sun et al., ICSE 2018). Each tree level costs ddmin's O(n^2) test runs at worst, O(k log n) when k elements matter.
 
+mod project;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,7 +26,7 @@ const LITERALS: [&str; 3] = ["0", "false", "\"\""];
 
 #[derive(clap::Args)]
 pub(super) struct Reduction {
-    /// The program to reduce; it must parse, and it is only rewritten with `--in-place`
+    /// A source file or a project directory containing wzi.toml
     file: PathBuf,
     /// Seconds one run of the test may take; a run that takes longer is not interesting
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
@@ -32,7 +34,7 @@ pub(super) struct Reduction {
     /// The most test runs to make; the smallest program found by then is the result
     #[arg(long, default_value_t = 2000, value_parser = clap::value_parser!(u32).range(1..))]
     max_runs: u32,
-    /// Write the result over the input instead of beside it as `<name>_reduced.wzi`
+    /// Overwrite a single input file. Projects always go to a new `<name>.reduced` directory
     #[arg(long)]
     in_place: bool,
     /// The test, after `--`: exit status 0 means a candidate is still interesting. It runs in a
@@ -47,6 +49,9 @@ enum Stop {
 }
 
 pub(super) fn reduce(args: &Reduction) -> ExitCode {
+    if args.file.is_dir() {
+        return project::reduce(args);
+    }
     let original = match std::fs::read(&args.file).and_then(wizexec::io::utf8) {
         Ok(text) => text,
         Err(error) => {
@@ -63,29 +68,15 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
             args.file.display()
         ));
     }
-    let mut test = match Test::new(args) {
+    let mut test = match Test::new(args, Input::File) {
         Ok(test) => test,
         Err(message) => return refuse(&message),
     };
-    let refusal = match test.interesting(&original) {
-        Ok(true) => None,
-        Ok(false) => Some(format!(
-            "the test does not find {} interesting: {}",
-            args.file.display(),
-            test.verdict()
-        )),
-        Err(Stop::Failed(message)) => Some(message),
-        Err(Stop::Ceiling) => Some("--max-runs allows no run".to_owned()),
-    };
-    if let Some(message) = refusal {
+    let initial = test.file(&original);
+    if let Err(message) = test.require_interesting(&args.file, initial) {
         return refuse(&message);
     }
-    let mut search = Search {
-        best: original.clone(),
-        level,
-        test,
-    };
-    let stopped = search.fixed_point();
+    let (best, stopped) = minimize(original.clone(), level, |text| test.file(text));
     let target = if args.in_place {
         args.file.clone()
     } else {
@@ -94,15 +85,27 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
         args.file.with_file_name(name)
     };
     let expected = args.in_place.then_some(original.as_bytes());
-    if let Err(failure) = edit::publish(&target, search.best.as_bytes(), expected) {
+    if let Err(failure) = edit::publish(&target, best.as_bytes(), expected) {
         return fail(Format::Human, failure);
     }
-    let Search { best, test, .. } = search;
-    let mut lines = vec![format!(
-        "reduced {} from {} lines to {} in {} test run{}: {}",
-        args.file.display(),
+    let change = format!(
+        "{} lines to {}",
         original.lines().count(),
-        best.lines().count(),
+        best.lines().count()
+    );
+    report(args, &test, &change, &target, stopped)
+}
+
+fn report(
+    args: &Reduction,
+    test: &Test,
+    change: &str,
+    target: &Path,
+    stopped: Result<(), Stop>,
+) -> ExitCode {
+    let mut lines = vec![format!(
+        "reduced {} from {change} in {} test run{}: {}",
+        args.file.display(),
         test.runs,
         plural(test.runs as usize),
         target.display()
@@ -138,13 +141,29 @@ fn refuse(message: &str) -> ExitCode {
     console::exit(eoutln!("error: {message}"), ExitCode::FAILURE)
 }
 
-struct Search {
+fn minimize(
     best: String,
     level: Level,
-    test: Test,
+    mut interesting: impl FnMut(&str) -> Result<bool, Stop>,
+) -> (String, Result<(), Stop>) {
+    let mut search = Search {
+        best,
+        level,
+        interesting: &mut interesting,
+        seen: HashSet::new(),
+    };
+    let stopped = search.fixed_point();
+    (search.best, stopped)
 }
 
-impl Search {
+struct Search<'test> {
+    best: String,
+    level: Level,
+    interesting: &'test mut dyn FnMut(&str) -> Result<bool, Stop>,
+    seen: HashSet<[u8; 32]>,
+}
+
+impl Search<'_> {
     fn fixed_point(&mut self) -> Result<(), Stop> {
         self.strip_comments()?;
         loop {
@@ -163,7 +182,12 @@ impl Search {
         let Ok(candidate) = wizc::fmt::format_at(raw, self.level) else {
             return Ok(false);
         };
-        if candidate.len() >= self.best.len() || !self.test.interesting(&candidate)? {
+        if candidate.len() >= self.best.len()
+            || !self
+                .seen
+                .insert(wizexec::sha256::sha256(candidate.as_bytes()))
+            || !(self.interesting)(&candidate)?
+        {
             return Ok(false);
         }
         self.best = candidate;
@@ -205,66 +229,16 @@ impl Search {
                 .filter(|elements| !elements.is_empty())
                 .collect();
             let count = groups.iter().map(Vec::len).sum();
-            self.ddmin(count, &|removed: &[bool]| {
+            ddmin(count, |removed| {
                 let mut edits = Vec::new();
                 let mut at = 0;
                 for group in &groups {
                     program.cuts(group, &removed[at..at + group.len()], &mut edits);
                     at += group.len();
                 }
-                apply(&program.text, edits)
+                self.adopt(&apply(&program.text, edits))
             })?;
             depth += 1;
-        }
-    }
-
-    /// Zeller and Hildebrandt's ddmin (TSE 2002) over which of `count` elements to remove, after first trying all.
-    fn ddmin(&mut self, count: usize, build: &dyn Fn(&[bool]) -> String) -> Result<(), Stop> {
-        if count == 0 || self.adopt(&build(&vec![true; count]))? {
-            return Ok(());
-        }
-        let mut removed = vec![false; count];
-        let mut chunks = 2;
-        loop {
-            let kept: Vec<usize> = (0..count).filter(|&index| !removed[index]).collect();
-            if kept.len() < 2 {
-                return Ok(());
-            }
-            chunks = chunks.min(kept.len());
-            let parts: Vec<&[usize]> = kept.chunks(kept.len().div_ceil(chunks)).collect();
-            let mut reduced = false;
-            for part in &parts {
-                let mut trial = vec![true; count];
-                for &index in *part {
-                    trial[index] = false;
-                }
-                if self.adopt(&build(&trial))? {
-                    removed = trial;
-                    chunks = 2;
-                    reduced = true;
-                    break;
-                }
-            }
-            if !reduced && parts.len() > 2 {
-                for part in &parts {
-                    let mut trial = removed.clone();
-                    for &index in *part {
-                        trial[index] = true;
-                    }
-                    if self.adopt(&build(&trial))? {
-                        removed = trial;
-                        chunks = (chunks - 1).max(2);
-                        reduced = true;
-                        break;
-                    }
-                }
-            }
-            if !reduced {
-                if chunks == kept.len() {
-                    return Ok(());
-                }
-                chunks = (chunks * 2).min(kept.len());
-            }
         }
     }
 
@@ -287,6 +261,56 @@ impl Search {
             }
         }
         Ok(())
+    }
+}
+
+/// Zeller and Hildebrandt's ddmin (TSE 2002) over which of `count` elements to remove, after first trying all.
+fn ddmin(count: usize, mut adopt: impl FnMut(&[bool]) -> Result<bool, Stop>) -> Result<(), Stop> {
+    if count == 0 || adopt(&vec![true; count])? {
+        return Ok(());
+    }
+    let mut removed = vec![false; count];
+    let mut chunks = 2;
+    loop {
+        let kept: Vec<usize> = (0..count).filter(|&index| !removed[index]).collect();
+        if kept.len() < 2 {
+            return Ok(());
+        }
+        chunks = chunks.min(kept.len());
+        let parts: Vec<&[usize]> = kept.chunks(kept.len().div_ceil(chunks)).collect();
+        let mut reduced = false;
+        for part in &parts {
+            let mut trial = vec![true; count];
+            for &index in *part {
+                trial[index] = false;
+            }
+            if adopt(&trial)? {
+                removed = trial;
+                chunks = 2;
+                reduced = true;
+                break;
+            }
+        }
+        if !reduced && parts.len() > 2 {
+            for part in &parts {
+                let mut trial = removed.clone();
+                for &index in *part {
+                    trial[index] = true;
+                }
+                if adopt(&trial)? {
+                    removed = trial;
+                    chunks = (chunks - 1).max(2);
+                    reduced = true;
+                    break;
+                }
+            }
+        }
+        if !reduced {
+            if chunks == kept.len() {
+                return Ok(());
+            }
+            chunks = (chunks * 2).min(kept.len());
+        }
     }
 }
 
@@ -635,7 +659,14 @@ fn apply(text: &str, mut edits: Vec<Edit>) -> String {
     out
 }
 
+#[derive(Clone, Copy)]
+enum Input {
+    File,
+    Project,
+}
+
 struct Test {
+    input: Input,
     command: SpawnSpec,
     directory: ClaimedPath,
     candidate: PathBuf,
@@ -644,21 +675,29 @@ struct Test {
     runs: u32,
     timeouts: u32,
     last: Option<ExitStatus>,
-    rejected: HashSet<[u8; 32]>,
 }
 
 impl Test {
-    fn new(args: &Reduction) -> Result<Self, String> {
+    fn new(args: &Reduction, input: Input) -> Result<Self, String> {
         let Some((program, rest)) = args.test.split_first() else {
             return Err("the test command is empty".to_owned());
         };
-        let Some(name) = args.file.file_name() else {
-            return Err(format!("{} names no file", args.file.display()));
+        let name = match input {
+            Input::File => args
+                .file
+                .file_name()
+                .ok_or_else(|| format!("{} names no file", args.file.display()))?
+                .to_str()
+                .ok_or("the file name is not UTF-8")?,
+            Input::Project => "project",
         };
-        let name = name.to_str().ok_or("the file name is not UTF-8")?;
         let (cwd, directory) = scratch_directory()?;
         let candidate = Path::new(&cwd).join(name);
         let path = candidate.to_str().expect("both path components are UTF-8");
+        let cwd = match input {
+            Input::File => cwd,
+            Input::Project => path.to_owned(),
+        };
         let mut argv = vec![program.clone()];
         let mut inserted = false;
         for arg in rest {
@@ -686,6 +725,7 @@ impl Test {
             stderr: Stdio::Null,
         };
         Ok(Self {
+            input,
             command,
             directory,
             candidate,
@@ -694,24 +734,39 @@ impl Test {
             runs: 0,
             timeouts: 0,
             last: None,
-            rejected: HashSet::new(),
         })
     }
 
-    fn interesting(&mut self, text: &str) -> Result<bool, Stop> {
-        let digest = wizexec::sha256::sha256(text.as_bytes());
-        if self.rejected.contains(&digest) {
-            return Ok(false);
+    fn require_interesting(&self, path: &Path, initial: Result<bool, Stop>) -> Result<(), String> {
+        match initial {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!(
+                "the test does not find {} interesting: {}",
+                path.display(),
+                self.verdict()
+            )),
+            Err(Stop::Failed(message)) => Err(message),
+            Err(Stop::Ceiling) => Err("--max-runs allows no run".to_owned()),
         }
+    }
+
+    fn ready(&self) -> Result<(), Stop> {
         if self.runs == self.ceiling {
             return Err(Stop::Ceiling);
         }
         self.directory
             .verify_directory("reducer directory")
-            .map_err(|error| Stop::Failed(error.to_string()))?;
-        self.runs += 1;
+            .map_err(|error| Stop::Failed(error.to_string()))
+    }
+
+    fn file(&mut self, text: &str) -> Result<bool, Stop> {
+        self.ready()?;
         crate::transaction::publish(&self.candidate, text.as_bytes(), None)
             .map_err(|failure| Stop::Failed(failure.message))?;
+        self.execute()
+    }
+
+    fn execute(&mut self) -> Result<bool, Stop> {
         let mut host = HostIo::default();
         let result = self.run(&mut host);
         host.finish();
@@ -722,18 +777,15 @@ impl Test {
                 io_reason(&error)
             ))
         })?;
-        let interesting = self.last == Some(ExitStatus::Exited(0));
         if self.last.is_none() {
             self.timeouts += 1;
         }
-        if !interesting {
-            self.rejected.insert(digest);
-        }
-        Ok(interesting)
+        Ok(self.last == Some(ExitStatus::Exited(0)))
     }
 
-    fn run(&self, host: &mut HostIo) -> std::io::Result<Option<ExitStatus>> {
+    fn run(&mut self, host: &mut HostIo) -> std::io::Result<Option<ExitStatus>> {
         let child = host.spawn(&self.command)?.child;
+        self.runs += 1;
         host.submit(&HostOp::Wait { child });
         let mut left = self.timeout;
         while left > 0 {
@@ -773,12 +825,15 @@ impl Drop for Test {
         if let Err(error) = self
             .directory
             .verify_directory("reducer directory")
-            .and_then(|()| std::fs::remove_dir_all(&self.command.cwd))
+            .and_then(|()| match self.input {
+                Input::File => std::fs::remove_dir_all(self.directory.path()),
+                Input::Project => std::fs::remove_dir(self.directory.path()),
+            })
             && error.kind() != std::io::ErrorKind::NotFound
         {
             let _ = eoutln!(
                 "warning: {} is left behind: {}",
-                self.command.cwd,
+                self.directory.path().display(),
                 io_reason(&error)
             );
         }

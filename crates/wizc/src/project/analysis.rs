@@ -250,6 +250,47 @@ fn loaded_packages(
     Ok((!scopes.is_empty()).then(|| std::sync::Arc::new(crate::package::Packages::of(scopes))))
 }
 
+fn module_references<'modules>(
+    budget: &dyn Budget,
+    modules: &'modules [ModuleData],
+) -> Result<check::ModuleReferences<'modules>, CompilerError> {
+    let mut refs = check::ModuleReferences::new(budget)?;
+    for module in modules {
+        refs.push(budget, &module.name, module.ast())?;
+    }
+    Ok(refs)
+}
+
+fn standard_modules<'packages>(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    prelude: usize,
+    packages: Option<&'packages std::sync::Arc<crate::package::Packages>>,
+) -> Result<check::StandardModules<'packages>, CompilerError> {
+    let mut positions = [None; crate::standard::MODULE_COUNT];
+    for (at, source) in positions.iter_mut().zip(crate::standard::MODULES) {
+        *at = standard_position(budget, modules, source.name)?;
+    }
+    Ok(check::StandardModules {
+        prelude,
+        modules: positions,
+        packages,
+    })
+}
+
+/// Resolve imports in a loaded project without requiring its definitions or bodies to type-check.
+pub fn imports_resolve(modules: &[ModuleData]) -> Result<bool, CompilerError> {
+    publish_default(|request| {
+        let budget = request.control();
+        let refs = module_references(budget, modules)?;
+        let prelude = prelude_position(budget, modules)?.ok_or(CompilerError::Invalidated)?;
+        let packages = loaded_packages(budget, modules)?;
+        let standard = standard_modules(budget, modules, prelude, packages.as_ref())?;
+        let result = check::imports_resolve(budget, refs.as_slice(), standard);
+        refs.finish(budget, result)
+    })
+}
+
 fn check_loaded_with(
     budget: &dyn Budget,
     modules: &[ModuleData],
@@ -257,10 +298,7 @@ fn check_loaded_with(
     fallback_prelude: Option<&ModuleData>,
     inference: Option<&mut check::InferenceRequest<'_>>,
 ) -> Result<check::PreparedChecked, CompilerError> {
-    let mut refs = check::ModuleReferences::new(budget)?;
-    for module in modules {
-        refs.push(budget, &module.name, module.ast())?;
-    }
+    let mut refs = module_references(budget, modules)?;
     let (prelude, bound_fallback) = if let Some(prelude) = prelude_position(budget, modules)? {
         (prelude, None)
     } else {
@@ -276,15 +314,7 @@ fn check_loaded_with(
         (prelude_index, Some(prelude))
     };
     let packages = loaded_packages(budget, modules)?;
-    let mut standard_modules = [None; crate::standard::MODULE_COUNT];
-    for (at, source) in standard_modules.iter_mut().zip(crate::standard::MODULES) {
-        *at = standard_position(budget, modules, source.name)?;
-    }
-    let standard = check::StandardModules {
-        prelude,
-        modules: standard_modules,
-        packages: packages.as_ref(),
-    };
+    let standard = standard_modules(budget, modules, prelude, packages.as_ref())?;
     let result = match inference {
         Some(inference) => check::check_loaded_program_recording(
             budget,

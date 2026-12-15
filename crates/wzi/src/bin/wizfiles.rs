@@ -20,6 +20,15 @@ fn run() -> Result<(), String> {
         changes: Option<Vec<Replacement>>,
         scaffold: Option<Scaffold>,
         publish: Option<Publication>,
+        copy: Option<TreeCopy>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TreeCopy {
+        from: PathBuf,
+        root: PathBuf,
+        changes: std::collections::BTreeMap<String, Option<String>>,
     }
 
     #[derive(Deserialize)]
@@ -56,6 +65,18 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next()) {
         (None, None) => {}
+        (Some(name), Some(directory)) if name == "canonical" && args.next().is_none() => {
+            use std::io::Write;
+
+            let resolved =
+                wzi::transaction::scaffold::canonical_directory(std::path::Path::new(&directory))
+                    .map_err(|error| wizexec::io::io_reason(&error).to_string())?;
+            let path = resolved.to_str().ok_or("the directory name is not UTF-8")?;
+            return std::io::stdout()
+                .lock()
+                .write_all(path.as_bytes())
+                .map_err(|error| error.to_string());
+        }
         (Some(name), None) if name == "input" => {
             return input().map_err(|error| format!("cannot forward standard input: {error}"));
         }
@@ -83,8 +104,16 @@ fn run() -> Result<(), String> {
     if version != 1 {
         return Err(format!("unknown file transaction version {version}"));
     }
-    let result = match (request.changes, request.scaffold, request.publish) {
-        (None, Some(project), None) => {
+    let result = match (
+        request.changes,
+        request.scaffold,
+        request.publish,
+        request.copy,
+    ) {
+        (None, None, None, Some(tree)) => {
+            wzi::transaction::scaffold::copy(&tree.from, &tree.root, &tree.changes)
+        }
+        (None, Some(project), None, None) => {
             use wzi::transaction::scaffold::{self, File};
             let files: Vec<_> = project
                 .files
@@ -96,7 +125,7 @@ fn run() -> Result<(), String> {
                 .collect();
             scaffold::project(&project.root, &files)
         }
-        (Some(replacements), None, None) => {
+        (Some(replacements), None, None, None) => {
             let changes: Vec<_> = replacements
                 .into_iter()
                 .map(|change| CommitChange {
@@ -108,7 +137,7 @@ fn run() -> Result<(), String> {
                 .collect();
             commit_changes(&changes)
         }
-        (None, None, Some(file)) => wzi::transaction::publish(
+        (None, None, Some(file), None) => wzi::transaction::publish(
             &file.path,
             file.source.as_bytes(),
             file.expected.as_deref().map(str::as_bytes),

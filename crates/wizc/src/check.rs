@@ -1129,7 +1129,7 @@ fn declare_modules(
     modules: &[(String, &ast::Module)],
     standard: StandardModules<'_>,
 ) -> Result<Declarations, CompilerError> {
-    let (mut world, mut slots) = outlined(budget, modules, standard)?;
+    let (mut world, mut slots, _) = outlined(budget, modules, standard)?;
     check_signatures(budget, &mut world, modules, &mut slots)?;
     world.register_derived_codecs_in(budget, modules, slots.ids.as_slice())?;
     world.publish_prelude_in(budget, slots.ids.as_slice()[standard.prelude])?;
@@ -1173,7 +1173,7 @@ pub(super) fn outline(
     modules: &[(String, &ast::Module)],
     standard: StandardModules<'_>,
 ) -> Result<(Arc<World>, Vec<Vec<Diagnostic>>), CompilerError> {
-    let (world, slots) = outlined(budget, modules, standard)?;
+    let (world, slots, _) = outlined(budget, modules, standard)?;
     let diagnostics = slots
         .tables
         .as_slice()
@@ -1183,11 +1183,20 @@ pub(super) fn outline(
     Ok((output::freeze_world(budget, world)?, diagnostics))
 }
 
+pub(super) fn imports_resolve(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    standard: StandardModules<'_>,
+) -> Result<bool, CompilerError> {
+    let (_, _, resolved) = outlined(budget, modules, standard)?;
+    Ok(resolved)
+}
+
 fn outlined(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     standard: StandardModules<'_>,
-) -> Result<(World, ModuleSlots), CompilerError> {
+) -> Result<(World, ModuleSlots, bool), CompilerError> {
     let mut world = World::new_in(budget)?;
     for (held, at) in world.standard_modules.iter_mut().zip(standard.modules) {
         *held = at
@@ -1206,8 +1215,8 @@ fn outlined(
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
     world.seal_domains_in(budget, slots.ids.as_slice()[standard.prelude])?;
-    resolve_imports(budget, &mut world, modules, &mut slots)?;
-    Ok((world, slots))
+    let resolved = resolve_imports(budget, &mut world, modules, &mut slots)?;
+    Ok((world, slots, resolved))
 }
 
 fn sound(budget: &dyn Budget, tables: &[ModuleTables]) -> Result<bool, CompilerError> {
@@ -1259,9 +1268,11 @@ fn resolve_imports(
     world: &mut World,
     modules: &[(String, &ast::Module)],
     slots: &mut ModuleSlots,
-) -> Result<(), CompilerError> {
+) -> Result<bool, CompilerError> {
     let by_name = module_names::index(budget, modules, slots.ids.as_slice())?;
+    let mut resolved = true;
     for ((_, module), (id, table, storage)) in modules.iter().zip(slots.each()) {
+        let before = table.diagnostics.len();
         world.resolve_imports_in(
             budget,
             id,
@@ -1270,8 +1281,9 @@ fn resolve_imports(
             &mut table.diagnostics,
             storage,
         )?;
+        resolved &= table.diagnostics.len() == before;
     }
-    transaction::retire::finish(budget, by_name, Ok(()))
+    transaction::retire::finish(budget, by_name, Ok(resolved))
 }
 
 fn check_signatures(
