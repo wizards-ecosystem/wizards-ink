@@ -328,8 +328,7 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
             .iter()
             .zip(&next.world.structs)
             .any(|(left, right)| {
-                left.name != right.name
-                    || left.generics != right.generics
+                left.generics != right.generics
                     || left.fields != right.fields
                     || left.close != right.close
                     || left.field_types.len() != right.field_types.len()
@@ -345,8 +344,7 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
             .iter()
             .zip(&next.world.enums)
             .any(|(left, right)| {
-                left.name != right.name
-                    || left.generics != right.generics
+                left.generics != right.generics
                     || left.variants != right.variants
                     || left.labels != right.labels
                     || left.payloads.len() != right.payloads.len()

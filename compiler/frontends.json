@@ -313,9 +313,9 @@
   }
 },
 {
-  "name": "the session keeps a captured value across a failed entry",
+  "name": "the session keeps a captured value across a new type and a failed entry",
   "args": ["repl"],
-  "stdin": "let n = 40\nlet get = fn() { n }\npanic(\"stop\")\nprint(\"{get()}\")\n:source\n:q\n"
+  "stdin": "struct Sample { value: Int }\nlet first = Sample(value: 42)\nstruct Sample { label: String }\nlet get = fn() { first.value }\npanic(\"stop\")\nprint(\"{get()}\")\n:source\n:q\n"
 },
 {
   "name": "new project",
