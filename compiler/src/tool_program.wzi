@@ -1,0 +1,107 @@
+import std.fs
+import std.io
+import std.json
+import diagnostics
+import loader
+import lower_world.Unlowered
+import manifest
+import program_image
+import query_inputs
+import query_inputs.Snapshot
+import tool_cli
+import tool_json
+import tool_package
+import tool_sarif
+import toolchain
+import wirm
+
+pub struct Source {
+    tree: toolchain.Tree
+    root: String
+    checked: Snapshot
+}
+
+pub fn open(
+    caps: Caps,
+    named: String?,
+    file: String?,
+    offline: Bool,
+    machine: Bool,
+) -> Source
+    uses env, fs.read, io, proc, process
+{
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(machine, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    let target = query_inputs.target_of(caps, file)
+    let root = query_inputs.project_directory(target)
+    let checked = match tool_package.checked(caps, tree, target, offline, true) {
+        Ok(checked) => checked
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            tool_cli.fail(machine, code, message)
+            exit(1)
+        }
+    }
+    if !accept(checked, machine) {
+        exit(1)
+    }
+    Source(tree, root, checked)
+}
+
+fn accept(checked: Snapshot, machine: Bool) -> Bool uses io {
+    let rows = match tool_sarif.checked_rows(checked) {
+        Ok(rows) => rows
+        Err(why) => {
+            tool_cli.fail(machine, "not-yet", why)
+            return false
+        }
+    }
+    let clean = rows.all(fn(row) { row.issue.warning })
+    if !machine {
+        for row in rows {
+            io.eprint("{diagnostics.render(row.source, row.issue)}\n\n")
+        }
+    } else if !clean {
+        let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
+        let report = tool_json.object(
+            [tool_json.member("diagnostics", json.Value.Array(found))],
+        )
+        io.write("{tool_json.pretty(report)}\n")
+        io.flush()
+    }
+    clean
+}
+
+pub fn lower(caps: Caps, source: Source, every: Bool) -> Result<wirm.Program, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, source.tree.standard) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot open standard sources: {manifest.reason(error)}")
+    }
+    let table = match program_image.table_of(folder) {
+        Ok(result) => try result
+        Err(error) =>
+            return Err("cannot read instructions.toml: {manifest.reason(error)}")
+    }
+    let checked = source.checked
+    let root = source.root
+    match program_image.prepare(
+        checked.analysis,
+        checked.modules,
+        checked.declarations,
+        checked.solved,
+        table,
+        if loader.absolute_path(root) { Some(root) } else { None },
+        every,
+    ) {
+        Ok(program) => Ok(program)
+        Err(Broken(why)) => Err("defect {why}")
+        Err(NotYet(what)) => Err("not-yet {what}")
+    }
+}

@@ -1,0 +1,162 @@
+import std.json
+import memory_report.Action
+import memory_report.Crossing
+import memory_report.Decision
+import memory_report.Declaration
+import memory_report.Function
+import tool_json
+import tool_locations
+import tool_locations.Location
+
+pub fn show(
+    functions: List<Function>,
+    declarations: List<Declaration>,
+    machine: Bool,
+) -> String {
+    if machine {
+        let report = tool_json.object(
+            [
+                tool_json.member(
+                    "functions",
+                    json.Value.Array(functions.map(function_row)),
+                ),
+                tool_json.member(
+                    "declarations",
+                    json.Value.Array(declarations.map(declared_row)),
+                ),
+            ],
+        )
+        return "{tool_json.pretty(report)}\n"
+    }
+    if functions.len() == 0 && declarations.len() == 0 {
+        return empty
+    }
+    var lines = List<String>()
+    for item in declarations {
+        lines.push("{item.name}: {short(item.at)}\n  {item.layout}\n\n")
+    }
+    for item in functions {
+        lines.push("{item.name}: {short(item.at)}\n")
+        let places = item.decisions.map(fn(row) { place(row.at) })
+        var width = 0
+        for text in places {
+            width = max(width, text.len())
+        }
+        for index in 0..item.decisions.len() {
+            let row = item.decisions[index]
+            let text = places[index]
+            let pad = " ".repeat(width - text.len())
+            let hops = match row.hops {
+                0 => ""
+                1 => ", 1 hop uniquified"
+                count => ", {count} hops uniquified"
+            }
+            lines.push("  {text}{pad}  {summary(row.action)}{hops}\n")
+        }
+        lines.push("\n")
+    }
+    lines.push(footer)
+    lines.join("")
+}
+
+fn short(at: Location) -> String {
+    let point = tool_locations.position(at.source, at.start, tool_locations.Units.Scalar)
+    "{at.source.name}:{point.line + 1}"
+}
+
+fn place(at: Location) -> String {
+    match at.source.bytes[at.start..at.end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => panic("an instruction span split a UTF-8 character")
+    }
+}
+
+fn summary(action: Action) -> String {
+    match action {
+        Threaded(Some(name)) => "moved out and put back around `{name}`"
+        Threaded(None) => "moved out and put back"
+        Shared(Some(name)) =>
+            "shared with its place around `{name}`, so a write there copies it"
+        Shared(None) => "shared with its place, so a write there copies it"
+        Sent(mode) => "sent to another task, {crossed(mode)}"
+        Captured(mode) => "taken by a spawned task, {crossed(mode)}"
+        Sliced => "a window over shared storage, which it keeps alive while it lives"
+        Built(layout) => layout
+        Written => "written through"
+    }
+}
+
+fn crossed(mode: Crossing) -> String {
+    match mode {
+        Moved => "moves: its type forbids a copy"
+        IfUnshared => "moves unless something else shares it"
+        Copied => "is copied, so both sides hold it"
+    }
+}
+
+fn declared_row(item: Declaration) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("declaration", json.Value.Text(item.name)),
+            tool_json.member("layout", json.Value.Text(item.layout)),
+            tool_json.member("at", tool_locations.structured(item.at)),
+        ],
+    )
+}
+
+fn function_row(item: Function) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("function", json.Value.Text(item.name)),
+            tool_json.member("at", tool_locations.structured(item.at)),
+            tool_json.member(
+                "decisions",
+                json.Value.Array(item.decisions.map(decision_row)),
+            ),
+        ],
+    )
+}
+
+fn crossing(mode: Crossing) -> String {
+    match mode {
+        Moved => "move"
+        IfUnshared => "move-if-unshared"
+        Copied => "copy"
+    }
+}
+
+fn nullable(text: String?) -> json.Value {
+    match text {
+        Some(value) => json.Value.Text(value)
+        None => json.Value.Null
+    }
+}
+
+fn decision_row(row: Decision) -> json.Value {
+    let (kind, callee, mode, layout) = match row.action {
+        Threaded(name) => ("threaded", name, None, None)
+        Shared(name) => ("shared", name, None, None)
+        Sent(how) => ("sent", None, Some(crossing(how)), None)
+        Captured(how) => ("captured", None, Some(crossing(how)), None)
+        Sliced => ("sliced", None, None, None)
+        Written => ("written", None, None, None)
+        Built(shape) => ("built", None, None, Some(shape))
+    }
+    tool_json.object(
+        [
+            tool_json.member("kind", json.Value.Text(kind)),
+            tool_json.member("place", json.Value.Text(place(row.at))),
+            tool_json.member("hops", tool_json.number(row.hops)),
+            tool_json.member("callee", nullable(callee)),
+            tool_json.member("crossing", nullable(mode)),
+            tool_json.member("layout", nullable(layout)),
+            tool_json.member("at", tool_locations.structured(row.at)),
+        ],
+    )
+}
+
+let empty =
+    "nothing here owns anything long enough to decide about.\n\nWIR-M still makes ownership explicit: it borrows read-only arguments,\ntransfers last uses, releases dead registers on their exact CFG edge,\nreuses dead exact-type cells within one frame, and budgets large drops\nper green task. See docs/design/memory.md.\n"
+
+let footer =
+    "Every threaded or written line above is a value the engine does not copy:\nit moves out of its place, the callee or the write mutates it in place\nbecause nothing else holds it, and it goes back. A path costs one clone\nper hop that something else really does share. A sent or taken value\ncrosses to another task by value: a copy shares its storage until either\nside writes, and runtime observations count each crossing as a move or\na copy. A sliced value is made in O(1) and keeps its source's whole\nstorage alive while it lives; the runtime counters report the bytes a\n`Bytes` slice retains and the bytes a separating write copies. A built\nvalue names the layout both engines give it: a struct, enum value or\ntuple is one block, and a list of one scalar type is flat.\n\nWIR-M borrows read-only arguments, transfers last uses, and releases dead\nregisters on their exact CFG edge. Raw non-atomic headers answer uniqueness;\ndead exact-type cells may be reused only by the same active frame; large\ndrops are drained by budget on their owning green task, and a task\nthat retires still holding drops hands them to the scheduler at the same\nbudget rather than paying for them in one step. Runtime event totals are\navailable through `wizc::memory::runtime_counters`.\n"

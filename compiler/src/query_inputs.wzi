@@ -532,6 +532,19 @@ fn checked(
     )
 }
 
+pub fn program_function(snapshot: Snapshot, index: Int) -> Bool {
+    let found = snapshot.analysis.program.world
+    let def = found.fns[index]
+    let unit = def.module - found.hosts
+    if unit < 0 || unit >= snapshot.count || found.modules[def.module].standard {
+        return false
+    }
+    match def.conformance {
+        Some(id) => !found.conformances[id].derived
+        None => true
+    }
+}
+
 pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot, String> {
     let (modules, program) = replacement(snapshot, index, text)
     checked_replacement(snapshot, modules, program)

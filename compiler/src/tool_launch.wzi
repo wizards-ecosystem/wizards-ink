@@ -5,24 +5,17 @@ import std.io
 import std.json
 import std.process
 import std.random
-import diagnostics
 import image
 import loader
-import lower_world.Unlowered
 import manifest
 import portable_domains
-import program_image
 import query_authority
-import query_inputs
-import query_inputs.Snapshot
 import tool_cli
 import tool_json
 import tool_launch_args
 import tool_launch_args.Options
-import tool_package
 import tool_paths
-import tool_sarif
-import toolchain
+import tool_program
 
 pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     uses env, fs, io, proc, process, random
@@ -44,28 +37,15 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
         )
         exit(1)
     }
-    let tree = match toolchain.locate(caps, named) {
-        Ok(tree) => tree
-        Err(why) => {
-            tool_cli.fail(options.machine, "invalid-toolchain", why)
-            exit(1)
-        }
-    }
-    let target = query_inputs.target_of(caps, options.file)
-    let root = query_inputs.project_directory(target)
-    let checked = match tool_package.checked(caps, tree, target, options.offline, true) {
-        Ok(checked) => checked
-        Err(error) => {
-            let (code, message) = query_inputs.error_detail(error)
-            tool_cli.fail(options.machine, code, message)
-            exit(1)
-        }
-    }
-    if !accept(checked, options.machine) {
-        exit(1)
-    }
+    let source = tool_program.open(
+        caps,
+        named,
+        options.file,
+        options.offline,
+        options.machine,
+    )
     let entry = options.file ?? "."
-    if command != "test" && checked.analysis.program.world.main.is_none() {
+    if command != "test" && source.checked.analysis.program.world.main.is_none() {
         if options.emit == "image" {
             tool_cli.fail(false, "missing-main", "program has no `fn main()`")
             exit(1)
@@ -78,7 +58,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
         tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
         exit(1)
     }
-    match execute(caps, tree, checked, root, command, options) {
+    match execute(caps, source, command, options) {
         Ok(0) => {}
         Ok(code) => exit(code)
         Err(why) => {
@@ -88,86 +68,28 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     }
 }
 
-fn accept(checked: Snapshot, machine: Bool) -> Bool uses io {
-    let rows = match tool_sarif.checked_rows(checked) {
-        Ok(rows) => rows
-        Err(why) => {
-            tool_cli.fail(machine, "not-yet", why)
-            return false
-        }
-    }
-    let clean = rows.all(fn(row) { row.issue.warning })
-    if !machine {
-        for row in rows {
-            io.eprint("{diagnostics.render(row.source, row.issue)}\n\n")
-        }
-    } else if !clean {
-        let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
-        let report = tool_json.object(
-            [tool_json.member("diagnostics", json.Value.Array(found))],
-        )
-        io.write("{tool_json.pretty(report)}\n")
-        io.flush()
-    }
-    clean
-}
-
-fn compile(
-    caps: Caps,
-    standard: String,
-    checked: Snapshot,
-    root: String,
-    options: Options,
-) -> Result<Bytes, String>
-    uses fs.read
-{
-    let folder = match fs.read_only(caps, standard) {
-        Ok(folder) => folder
-        Err(error) => return Err("cannot open standard sources: {manifest.reason(error)}")
-    }
-    let table = match program_image.table_of(folder) {
-        Ok(result) => try result
-        Err(error) =>
-            return Err("cannot read instructions.toml: {manifest.reason(error)}")
-    }
-    let every =
-        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
-    let program = match program_image.prepare(
-        checked.analysis,
-        checked.modules,
-        checked.declarations,
-        checked.solved,
-        table,
-        if loader.absolute_path(root) { Some(root) } else { None },
-        every,
-    ) {
-        Ok(program) => program
-        Err(Broken(why)) => return Err("defect {why}")
-        Err(NotYet(what)) => return Err("not-yet {what}")
-    }
-    if options.emit == "image" {
-        if let Some(why) = portable_domains.refusal(program, checked) {
-            return Err(why)
-        }
-    }
-    Ok(image.encode(program))
-}
-
 fn execute(
     caps: Caps,
-    tree: toolchain.Tree,
-    checked: Snapshot,
-    root: String,
+    source: tool_program.Source,
     command: String,
     options: Options,
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
-    let compiled = try compile(caps, tree.standard, checked, root, options)
+    let every =
+        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
+    let program = try tool_program.lower(caps, source, every)
+    let checked = source.checked
+    if options.emit == "image" {
+        if let Some(why) = portable_domains.refusal(program, checked) {
+            return Err(why)
+        }
+    }
+    let tree = source.tree
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let host = tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
     var flags = options.host
-    flags.push("--project={root}")
+    flags.push("--project={source.root}")
     var bytes = if options.audit.is_some() {
         let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
         let report = json.write(tool_json.object(facts)).encode_utf8()
@@ -176,7 +98,7 @@ fn execute(
     } else {
         Bytes()
     }
-    bytes.extend(compiled)
+    bytes.extend(image.encode(program))
     if command == "run" {
         let entry = options.file ?? "."
         flags.push("--entry={entry}")

@@ -3,6 +3,7 @@ import diagnostics
 import effect_rows
 import effects.Summary
 import manifest
+import query_inputs
 import query_inputs.Snapshot
 import tool_json
 import tool_locations
@@ -77,7 +78,7 @@ pub fn effects(snapshot: Snapshot) -> List<EffectRow> {
     let found = snapshot.analysis.program.world
     var keyed = List<((String, String, Int), Int)>()
     for index in 0..found.fns.len() {
-        if program_function(snapshot, index) {
+        if query_inputs.program_function(snapshot, index) {
             let def = found.fns[index]
             let summary = snapshot.analysis.effects.functions[index]
             let inferred = effect_rows.canonical(found, summary.ground)
@@ -121,7 +122,7 @@ pub fn capabilities(snapshot: Snapshot) -> Manifest {
     var main = List<Declaration>()
     var public_api = List<Declaration>()
     for index in 0..found.fns.len() {
-        if !program_function(snapshot, index) {
+        if !query_inputs.program_function(snapshot, index) {
             continue
         }
         let def = found.fns[index]
@@ -201,20 +202,6 @@ fn requirement_json(row: Requirement) -> json.Value {
             tool_json.member("reached_by", tool_json.strings(row.reached_by)),
         ],
     )
-}
-
-fn program_function(snapshot: Snapshot, index: Int) -> Bool {
-    let found = snapshot.analysis.program.world
-    let def = found.fns[index]
-    let unit = def.module - found.hosts
-    if unit < 0 || unit >= snapshot.count || found.modules[def.module].standard {
-        return false
-    }
-    // The seed hides derived codecs. Foreign wrappers are callable declarations.
-    match def.conformance {
-        Some(id) => !found.conformances[id].derived
-        None => true
-    }
 }
 
 pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
