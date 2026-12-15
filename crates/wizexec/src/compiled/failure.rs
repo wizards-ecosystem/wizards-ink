@@ -53,7 +53,7 @@ impl Failure {
         }
     }
 
-    pub(super) fn suppress(&mut self, mut failure: Failure) {
+    pub(super) fn suppress(&mut self, mut failure: Self) {
         if failure.contains_deadlock() && self.contains_deadlock() {
             if matches!(failure.cause, Cause::Deadlock) {
                 self.suppressed.append(&mut failure.suppressed);
