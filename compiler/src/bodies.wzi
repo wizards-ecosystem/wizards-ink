@@ -1552,6 +1552,8 @@ fn require_copyable(
     let detail = match culprit {
         Generic(_) if shown == blamed => "`{blamed}` is marked `resource`"
         Generic(_) => "`{shown}` holds `{blamed}`, which is marked `resource`"
+        Container("Task", _) if shown == blamed => "`{blamed}` is a moved value"
+        Container("Task", _) => "`{shown}` holds the moved value `{blamed}`"
         _ if shown == blamed => "`{blamed}` is a resource"
         _ => "`{shown}` holds the resource `{blamed}`"
     }

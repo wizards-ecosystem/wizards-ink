@@ -157,7 +157,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
         if let Some(target) = local.imports[word.text] {
             var entries = query_symbols.module_types(snapshot, target, true)
             if !type_position(syntax, syntax.tokens.starts[access.operator]) {
-                entries.extend(query_symbols.module_values(snapshot, target, true))
+                entries.extend(query_symbols.module_values(snapshot, target, true, true))
             }
             return Some(
                 query_symbols.json_symbols(snapshot, query_symbols.ordered(entries)),

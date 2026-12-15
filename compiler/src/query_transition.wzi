@@ -397,8 +397,6 @@ pub fn structured(found: Comparison) -> json.Value {
     tool_json.object(
         [
             tool_json.member("source_pair", source_json(found.sources)),
-            // This service has no declared request-accounting profile.
-            tool_json.member("profile", json.Value.Null),
             tool_json.member("before", version_json(found.before)),
             tool_json.member("after", version_json(found.after)),
             tool_json.member("assessed", json.Value.Bool(found.reason.is_none())),
