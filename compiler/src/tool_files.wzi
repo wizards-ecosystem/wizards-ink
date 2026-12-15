@@ -61,25 +61,41 @@ pub fn publish(
     transact(caps, tree, request)
 }
 
+fn sized(path: String, length: Int) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(path)),
+            tool_json.member("length", tool_json.number(length)),
+        ],
+    )
+}
+
 pub fn install(
     caps: Caps,
     tree: toolchain.Tree,
     files: List<InstallFile>,
+    inputs: List<(String, Bytes)>,
 ) -> Result<(), String>
     uses process
 {
     if files.len() == 0 {
         return Ok(())
     }
-    let header = tool_json.object(
-        [tool_json.member("files", json.Value.Array(files.map(install_value)))],
-    )
+    var fields = [tool_json.member("files", json.Value.Array(files.map(install_value)))]
+    if inputs.len() > 0 {
+        let lengths = inputs.map(fn((path, bytes)) { sized(path, bytes.len()) })
+        fields.push(tool_json.member("inputs", json.Value.Array(lengths)))
+    }
+    let header = tool_json.object(fields)
     var payload = "{json.write(header)}\n".encode_utf8()
     for file in files {
         if let Some(original) = file.original {
             payload.extend(original)
         }
         payload.extend(file.source)
+    }
+    for (_, bytes) in inputs {
+        payload.extend(bytes)
     }
     match transaction(caps, tree, ["install"], payload) {
         Ok(()) => Ok(())
@@ -96,16 +112,7 @@ pub fn cache(
 ) -> Result<(), String>
     uses process
 {
-    let lengths = files.map(
-        fn(file) {
-            tool_json.object(
-                [
-                    tool_json.member("path", json.Value.Text(file.path)),
-                    tool_json.member("length", tool_json.number(file.content.len())),
-                ],
-            )
-        },
-    )
+    let lengths = files.map(fn(file) { sized(file.path, file.content.len()) })
     let header = tool_json.object(
         [
             tool_json.member("root", json.Value.Text(root)),

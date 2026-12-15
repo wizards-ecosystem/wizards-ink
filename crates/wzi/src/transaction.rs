@@ -31,6 +31,12 @@ pub struct InstallChange {
     pub source: Vec<u8>,
 }
 
+#[derive(Debug)]
+pub struct InstallInput {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Clone, Copy)]
 struct Original<'change> {
     path: &'change Path,
@@ -51,6 +57,12 @@ struct StagedChange<'change> {
     staged: ClaimedFile,
     backup: Option<ClaimedFile>,
     installed: bool,
+}
+
+struct InputClaim<'input> {
+    original: Original<'input>,
+    parent: DirectoryClaim,
+    source: same_file::Handle,
 }
 
 struct ClaimedFile {
@@ -245,12 +257,26 @@ fn install_parent(path: &Path, create: bool) -> Result<(), Failure> {
 }
 
 pub fn commit_installs(changes: &[InstallChange]) -> Result<(), Failure> {
+    commit_installs_with_inputs(changes, &[])
+}
+
+pub fn commit_installs_with_inputs(
+    changes: &[InstallChange],
+    inputs: &[InstallInput],
+) -> Result<(), Failure> {
     for change in changes {
         inspect_install(&change.path)?;
     }
-    for change in changes {
-        install_parent(&change.path, true)?;
+    for input in inputs {
+        inspect_install(&input.path)?;
     }
+    let originals: Vec<_> = inputs
+        .iter()
+        .map(|input| Original {
+            path: &input.path,
+            bytes: &input.bytes,
+        })
+        .collect();
     let edits: Vec<_> = changes
         .iter()
         .map(|change| Edit {
@@ -262,7 +288,32 @@ pub fn commit_installs(changes: &[InstallChange]) -> Result<(), Failure> {
             source: &change.source,
         })
         .collect();
-    commit(&edits)
+    validate_input_names(&edits, &originals)?;
+    for change in changes {
+        install_parent(&change.path, true)?;
+    }
+    commit(&edits, &originals)
+}
+
+fn validate_input_names(changes: &[Edit<'_>], inputs: &[Original<'_>]) -> Result<(), Failure> {
+    for (index, input) in inputs.iter().enumerate() {
+        let conflicts = inputs[..index]
+            .iter()
+            .any(|earlier| same_file_path(earlier.path, input.path))
+            || changes
+                .iter()
+                .any(|change| same_file_path(change.new_path, input.path));
+        if conflicts {
+            return Err(Failure {
+                code: "duplicate-source",
+                message: format!(
+                    "{} is named by more than one transaction input or edit",
+                    input.path.display()
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn write_failure(path: &Path, error: &std::io::Error, cleanup: &[String]) -> Failure {
@@ -293,13 +344,17 @@ pub fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
             source: &change.source,
         })
         .collect();
-    commit(&edits)
+    commit(&edits, &[])
 }
 
-fn commit(changes: &[Edit<'_>]) -> Result<(), Failure> {
-    if changes.is_empty() {
+fn commit(changes: &[Edit<'_>], inputs: &[Original<'_>]) -> Result<(), Failure> {
+    let Some(first) = changes
+        .first()
+        .map(|change| change.new_path)
+        .or_else(|| inputs.first().map(|input| input.path))
+    else {
         return Ok(());
-    }
+    };
     if let Err((path, error)) = validate_destinations(changes) {
         return Err(Failure {
             code: "cannot-commit-edits",
@@ -315,14 +370,25 @@ fn commit(changes: &[Edit<'_>]) -> Result<(), Failure> {
         let item = prepare(*change, &mut staged)?;
         staged.push(item);
     }
+    let mut held_inputs = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let parent = DirectoryClaim::open(input.path)
+            .map_err(|error| roll_back_commit(&mut staged, input.path, &error))?;
+        let (source, _) = claim_source(*input, &mut staged, &held_inputs, false)?;
+        held_inputs.push(InputClaim {
+            original: *input,
+            parent,
+            source,
+        });
+    }
     for index in 0..staged.len() {
         link_backup(&mut staged, index)?;
     }
     let parents = parent_directories(changes);
     if let Err(error) = sync_all_parents(&parents) {
-        let path = changes[0].new_path;
-        return Err(roll_back_commit(&mut staged, path, &error));
+        return Err(roll_back_commit(&mut staged, first, &error));
     }
+    verify_inputs(&held_inputs, &mut staged)?;
     for index in 0..staged.len() {
         let path = staged[index].change.new_path;
         match still_claimed(index, &staged[index]) {
@@ -334,6 +400,7 @@ fn commit(changes: &[Edit<'_>]) -> Result<(), Failure> {
             return Err(roll_back_commit(&mut staged, path, &error));
         }
     }
+    verify_inputs(&held_inputs, &mut staged)?;
     if let Err(error) = sync_all_parents(&parents) {
         let rollback = rollback_changes(&mut staged);
         return Err(Failure {
@@ -394,7 +461,7 @@ fn prepare<'change>(
         .map_err(|error| roll_back_commit(staged, change.new_path, &error))?;
     let (source, permissions) = match change.original {
         Some(old) => {
-            let (held, mode) = claim_source(old, staged)?;
+            let (held, mode) = claim_source(old, staged, &[], true)?;
             (Some(held), Some(mode))
         }
         None => (None, None),
@@ -465,6 +532,29 @@ fn still_claimed(index: usize, item: &StagedChange<'_>) -> std::io::Result<bool>
         Some(backup) => Ok(backup.names(item.change.new_path)? && backup.names(&backup.path)?),
         None => Ok(true),
     }
+}
+
+impl InputClaim<'_> {
+    fn unchanged(&self) -> std::io::Result<bool> {
+        self.parent.verify()?;
+        Ok(names(self.original.path, &self.source)?
+            && exact_contents(self.source.as_file(), self.original.bytes)?)
+    }
+}
+
+fn verify_inputs(
+    inputs: &[InputClaim<'_>],
+    staged: &mut [StagedChange<'_>],
+) -> Result<(), Failure> {
+    for input in inputs {
+        let path = input.original.path;
+        match input.unchanged() {
+            Ok(true) => {}
+            Ok(false) => return Err(stale(staged, path)),
+            Err(error) => return Err(roll_back_commit(staged, path, &error)),
+        }
+    }
+    Ok(())
 }
 
 fn install(item: &mut StagedChange<'_>) -> std::io::Result<()> {
@@ -653,6 +743,8 @@ fn rollback_summary(failures: &[String]) -> String {
 fn claim_source(
     original: Original<'_>,
     staged: &mut [StagedChange<'_>],
+    inputs: &[InputClaim<'_>],
+    writable: bool,
 ) -> Result<(same_file::Handle, std::fs::Permissions), Failure> {
     let path = original.path;
     let metadata =
@@ -678,15 +770,21 @@ fn claim_source(
     if staged
         .iter()
         .any(|item| item.source.as_ref() == Some(&source))
+        || inputs.iter().any(|input| input.source == source)
     {
         return Err(roll_back_refused(
             staged,
             "duplicate-source",
             path,
-            "is named by more than one edit",
+            "shares a file with another transaction source",
         ));
     }
-    match source.as_file().try_lock() {
+    let lock = if writable {
+        source.as_file().try_lock()
+    } else {
+        source.as_file().try_lock_shared()
+    };
+    match lock {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => {
             return Err(roll_back_refused(
@@ -705,7 +803,7 @@ fn claim_source(
         .metadata()
         .map_err(|error| roll_back_commit(staged, path, &error))?
         .permissions();
-    if permissions.readonly() {
+    if writable && permissions.readonly() {
         return Err(roll_back_refused(
             staged,
             "source-read-only",

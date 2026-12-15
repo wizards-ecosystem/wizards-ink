@@ -222,6 +222,14 @@ fn read_input(
 }
 
 #[cfg(not(target_family = "wasm"))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Payload {
+    path: String,
+    length: u64,
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn cache() -> Result<(), String> {
     use std::io::{BufRead, Read};
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -231,14 +239,7 @@ fn cache() -> Result<(), String> {
     struct Header {
         root: std::path::PathBuf,
         tree: String,
-        files: Vec<Entry>,
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Entry {
-        path: String,
-        length: u64,
+        files: Vec<Payload>,
     }
 
     let profile = CompilerProfile::default();
@@ -281,12 +282,14 @@ fn cache() -> Result<(), String> {
 #[cfg(not(target_family = "wasm"))]
 fn install() -> Result<(), String> {
     use std::io::{BufRead, Read};
-    use wzi::transaction::{InstallChange, commit_installs};
+    use wzi::transaction::{InstallChange, InstallInput, commit_installs_with_inputs};
 
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Header {
         files: Vec<Entry>,
+        #[serde(default)]
+        inputs: Vec<Payload>,
     }
 
     #[derive(serde::Deserialize)]
@@ -309,7 +312,7 @@ fn install() -> Result<(), String> {
     }
     let request: Header = serde_json::from_slice(&header)
         .map_err(|error| format!("invalid file transaction header: {error}"))?;
-    if request.files.len() > 4096 {
+    if request.files.len() + request.inputs.len() > 4096 {
         return Err("file transaction exceeds the file count limit".to_string());
     }
     let mut remaining = profile.limits().operation_source_bytes;
@@ -333,6 +336,16 @@ fn install() -> Result<(), String> {
             source,
         });
     }
+    let mut inputs = Vec::with_capacity(request.inputs.len());
+    for entry in request.inputs {
+        remaining = remaining
+            .checked_sub(entry.length)
+            .ok_or("file transaction exceeds the byte limit")?;
+        inputs.push(InstallInput {
+            path: entry.path.into(),
+            bytes: read_payload(&mut input, entry.length)?,
+        });
+    }
     if !input
         .fill_buf()
         .map_err(|error| error.to_string())?
@@ -340,7 +353,7 @@ fn install() -> Result<(), String> {
     {
         return Err("extra bytes after the file transaction".to_string());
     }
-    report(commit_installs(&changes))
+    report(commit_installs_with_inputs(&changes, &inputs))
 }
 
 #[cfg(not(target_family = "wasm"))]

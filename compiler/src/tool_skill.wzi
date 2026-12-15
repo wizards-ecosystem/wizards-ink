@@ -186,7 +186,7 @@ fn install(caps: Caps, named: String?, words: List<String>)
             "nothing was written: {differing.join(", ")} differ from this toolchain's skill; rerun with `--force` to replace them",
         )
     }
-    if let Err(why) = tool_files.install(caps, tree, files) {
+    if let Err(why) = tool_files.install(caps, tree, files, []) {
         fail(why)
     }
     for target in current {

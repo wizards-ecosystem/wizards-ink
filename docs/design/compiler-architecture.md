@@ -1593,6 +1593,12 @@ declarations for the new lock. When reading a saved lock, the loader compares
 the recorded facts with those derived from the verified tree. Both paths
 check the graph, import scopes and plugin declarations before assessment.
 
+The file transaction checks both `wzi.toml` and `wzi.lock` when it publishes
+package changes. For a file it replaces, the transaction checks the old bytes
+or requires a new destination. It holds an unchanged input under a shared lock
+and checks its name and contents before and after installing the changes.
+A stale input triggers rollback. An unchanged manifest can be read-only.
+
 When policy denies a change, `add` and `update` ask for confirmation only if
 `--non-interactive` is absent and `wizfiles terminal` confirms that the
 inherited input is a terminal. The host reads no input. The driver asks once

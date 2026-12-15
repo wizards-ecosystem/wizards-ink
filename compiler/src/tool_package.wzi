@@ -349,7 +349,7 @@ pub fn trust(
             }
         }
     }
-    let _ = try publish(caps, project, previous, plan.candidate, plan.changes)
+    let _ = try publish(caps, project, text, None, previous, plan.candidate, plan.changes)
     Ok(plan.steps)
 }
 
@@ -432,7 +432,7 @@ pub fn acknowledge(
 {
     let project = try open_project(caps, named)
     let row = try acknowledgment(package, fact, digest, project.tree.running.levels)
-    let (_, file) = try root_text(project)
+    let (text, file) = try root_text(project)
     let previous = try held_lock(project)
     let held = previous.map(fn((found, _)) { found }) ?? empty_lock(project, file)
     for found in held.packages {
@@ -449,7 +449,7 @@ pub fn acknowledge(
     }
     var updated = declared_trust(file, held)
     updated.acknowledgments.push(row)
-    publish(caps, project, previous, lock.ordered(updated), [])
+    publish(caps, project, text, None, previous, lock.ordered(updated), [])
 }
 
 /// `wzi add`: require `key` at `wanted`, or at the latest its registry has, then lock.
@@ -703,17 +703,7 @@ fn lock_project(
         ..checked,
         acknowledgments: package_report.standing(checked),
     )
-    var edits = List<tool_files.InstallFile>()
-    if let Some(text) = edited {
-        edits.push(
-            tool_files.InstallFile(
-                path: "./wzi.toml",
-                original: Some(original.encode_utf8()),
-                source: text.encode_utf8(),
-            ),
-        )
-    }
-    let relock = try publish(caps, project, previous, candidate, edits)
+    let relock = try publish(caps, project, original, edited, previous, candidate, [])
     let locked = members.map(fn(member) { (member.identity.name, member.version) })
     Ok(Outcome.Locked(locked, relock || edited.is_some(), report))
 }
@@ -721,6 +711,8 @@ fn lock_project(
 fn publish(
     caps: Caps,
     project: Project,
+    original: String,
+    edited: String?,
     previous: (lock.Lock, String)?,
     candidate: lock.Lock,
     changes: List<tool_files.InstallFile>,
@@ -729,7 +721,22 @@ fn publish(
 {
     let emitted = lock.write(candidate)
     let relock = previous.map(fn((_, text)) { text }) != Some(emitted)
+    if !relock && edited.is_none() && changes.len() == 0 {
+        return Ok(false)
+    }
     var edits = changes
+    var inputs = List<(String, Bytes)>()
+    if let Some(text) = edited {
+        edits.push(
+            tool_files.InstallFile(
+                path: "./wzi.toml",
+                original: Some(original.encode_utf8()),
+                source: text.encode_utf8(),
+            ),
+        )
+    } else {
+        inputs.push(("./wzi.toml", original.encode_utf8()))
+    }
     if relock {
         let held = previous.map(fn((_, text)) { text.encode_utf8() })
         edits.push(
@@ -739,8 +746,10 @@ fn publish(
                 source: emitted.encode_utf8(),
             ),
         )
+    } else if let Some((_, text)) = previous {
+        inputs.push(("./wzi.lock", text.encode_utf8()))
     }
-    if let Err(why) = tool_files.install(caps, project.tree, edits) {
+    if let Err(why) = tool_files.install(caps, project.tree, edits, inputs) {
         return Err(manifest.refusal("cannot-write", "wzi.lock", None, why))
     }
     Ok(relock)
