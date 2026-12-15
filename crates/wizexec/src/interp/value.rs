@@ -817,11 +817,11 @@ pub struct Fault {
     pub report: String,
     pub site: String,
     pub restarts: u32,
-    pub(crate) suppressed: Vec<Heap<Fault>>,
+    pub(crate) suppressed: Vec<Heap<Self>>,
 }
 
 impl Fault {
-    pub(super) fn suppressed(&self) -> Vec<&Heap<Fault>> {
+    pub(super) fn suppressed(&self) -> Vec<&Heap<Self>> {
         let mut found = Vec::new();
         let mut pending: Vec<_> = self.suppressed.iter().rev().collect();
         while let Some(child) = pending.pop() {
