@@ -1481,17 +1481,30 @@ the same project supplies the sources, lock and audit acknowledgments.
 lowered program before encoding it. Source spans connect those decisions to
 the checked declarations and expressions. Human and JSON output use one report.
 
-`reduce` runs the supplied command on a copy of the original, then on
-strictly smaller candidates that the formatter can read back. It tries
-deletions one tree level at a time and replacements in source order.
-It can drop a local binding and keep its initializer as a statement when a
-call or spawn matters to the result. Exit status zero accepts a candidate.
-Both compilers run the command with host authority in a temporary working
-directory. They use the runtime's process driver to wait for the command or
-its timeout. The driver closes the Unix process group or Windows job when
-the trial ends. A timeout rejects the candidate. The run limit preserves the smallest accepted program so far.
-`reduce` and `merge` use the same file transaction as stage 0 to publish
-the result. An in-place edit checks the original contents again at commit.
+`reduce` runs the supplied command on a copy of the original. Exit status
+zero accepts that input and each later candidate. Both compilers run the
+command with host authority. The runtime closes the Unix process group or
+Windows job when the trial ends. A timeout rejects the candidate. The
+original and every command launch count toward one limit. At the limit
+the reducer publishes the smallest accepted result so far.
+
+For one file, the formatter must be able to read back each smaller
+candidate. The reducer tries deletions one tree level at a time and
+replacements in source order. It can drop a local binding while keeping
+a call or spawn. An in-place edit checks the input again at commit.
+
+For a directory with `wzi.toml`, the reducer takes a snapshot of ordinary
+files and directories, skipping `.git` and refusing links and special files.
+Each command starts in a fresh copy of that snapshot with accepted edits
+and the proposed change applied. The project must load offline, its own
+modules must parse and imports must resolve before the command runs.
+Type errors can still be the subject of the reduction.
+
+The reducer tries removing whole modules while keeping the entry file,
+then applies the file passes in loader order. Finally it tries removing
+dependencies from the manifest and discards unreachable pins from the
+lock. A fresh sibling `<name>.reduced` receives the result. Both compilers
+use the same file transaction to create it and refuse an existing path.
 
 `check`, `fix`, `explain-memory`, `run`, `test` and `build` share package preparation. Unless
 `--offline` is set, the frontend reads the named registries to check the

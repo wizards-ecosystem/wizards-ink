@@ -127,11 +127,12 @@ pub fn canonical(
 ) -> Result<String, String>
     uses process
 {
-    let path = try exchange(caps, tree, ["canonical", directory], Bytes())
-    match path.decode_utf8() {
-        Ok(found) => Ok(found)
-        Err(_) => Err("the directory name is not UTF-8")
+    let bytes = try exchange(caps, tree, ["canonical", directory], Bytes())
+    let answer = try tool_wire.parsed(bytes)
+    if let Some(why) = tool_json.text(answer, "error") {
+        return Err(why)
     }
+    Ok(tool_json.text(answer, "path") ?? return Err("the host returned no directory"))
 }
 
 pub fn copy_tree(

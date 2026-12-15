@@ -66,15 +66,17 @@ fn run() -> Result<(), String> {
     match (args.next(), args.next()) {
         (None, None) => {}
         (Some(name), Some(directory)) if name == "canonical" && args.next().is_none() => {
-            use std::io::Write;
-
-            let resolved =
-                wzi::transaction::scaffold::canonical_directory(std::path::Path::new(&directory))
-                    .map_err(|error| wizexec::io::io_reason(&error).to_string())?;
-            let path = resolved.to_str().ok_or("the directory name is not UTF-8")?;
-            return std::io::stdout()
-                .lock()
-                .write_all(path.as_bytes())
+            let path = std::path::Path::new(&directory);
+            let reply = match wzi::transaction::scaffold::canonical_directory(path) {
+                Ok(resolved) => match resolved.to_str() {
+                    Some(path) => serde_json::json!({ "path": path }),
+                    None => serde_json::json!({ "error": "the directory name is not UTF-8" }),
+                },
+                Err(error) => {
+                    serde_json::json!({ "error": wizexec::io::io_reason(&error).to_string() })
+                }
+            };
+            return serde_json::to_writer(std::io::stdout().lock(), &reply)
                 .map_err(|error| error.to_string());
         }
         (Some(name), None) if name == "input" => {

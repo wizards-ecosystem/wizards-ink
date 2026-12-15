@@ -6,6 +6,12 @@
   "tree": true
 },
 {
+  "name": "reduce a project with imports in fresh copies under one run limit",
+  "args": ["reduce", "{dir}/report", "--max-runs", "12", "--", "{python}", "-c", "from pathlib import Path\nimport sys\nroot = Path(sys.argv[1])\nsrc = (root / 'src/main.wzi').read_text()\nif 'import support' in src and not (root / 'src/support.wzi').exists():\n    Path(sys.argv[2]).touch()\nmarker = root / 'residue'\nok = root == Path.cwd() and not marker.exists() and 'import support' in src and 'keep' in src\nmarker.touch()\nsys.exit(not ok)", "{}", "{dir}/unresolved"],
+  "files": {"report/wzi.toml": "[package]\nname = \"report\"\nversion = \"0.1.0\"\n", "report/src/main.wzi": "import support\n\nfn main() {\n    let unused = keep()\n}\n", "report/src/support.wzi": "pub fn keep() {}\n", "report/tests/spare.wzi": "fn unused() {}\n"},
+  "tree": true
+},
+{
   "name": "memory decisions match emitted list and aggregate layouts",
   "args": ["explain-memory", "{dir}/sample.wzi", "--json"],
   "files": {"sample.wzi": "struct Point { x: Int }\n\nfn main() {\n    var xs = [1, 2]\n    xs.push(3)\n    assert Point(x: xs[2]).x == 3\n}\n"}
