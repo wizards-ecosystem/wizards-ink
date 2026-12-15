@@ -134,7 +134,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             next += width;
         }
-        self.write(dst, &returned[1..1 + width])
+        self.write(dst, &returned[1..=width])
     }
 
     pub(super) fn finish(&mut self, reg: Reg) -> Result<(), String> {

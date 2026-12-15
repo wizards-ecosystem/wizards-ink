@@ -41,7 +41,7 @@ impl Runtime {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct NativeObject {
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     pub(super) target: Target,
     pub(super) runtime: Runtime,
     pub(super) opens_native: bool,
@@ -91,7 +91,7 @@ pub fn object(
     } else {
         Runtime::Component
     };
-    define_main(&mut module, [entries, image_data, launch], runtime)?;
+    define_main(&mut module, [entries, image_data, launch], runtime.entry())?;
     let bytes = (*module)
         .finish()
         .emit()
@@ -104,7 +104,7 @@ pub fn object(
     })
 }
 
-fn object_module(target: Target) -> Result<ObjectModule, String> {
+pub(super) fn object_module(target: Target) -> Result<ObjectModule, String> {
     let isa = isa::lookup_by_name(target.triple())
         .map_err(|error| error.to_string())?
         .finish(settings::Flags::new(isa_flags(true, true)?))
@@ -144,7 +144,7 @@ fn define_bytes(module: &mut ObjectModule, symbol: &str, bytes: &[u8]) -> Result
     define(module, symbol, DataDescription::new(), contents)
 }
 
-fn define(
+pub(super) fn define(
     module: &mut ObjectModule,
     symbol: &str,
     mut description: DataDescription,
@@ -161,12 +161,10 @@ fn define(
     Ok(data)
 }
 
-/// `int main(int argc, char **argv)`, which returns
-/// `wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch)`.
-fn define_main(
+pub(super) fn define_main<const N: usize>(
     module: &mut ObjectModule,
-    data: [DataId; 3],
-    runtime: Runtime,
+    data: [DataId; N],
+    entry: &str,
 ) -> Result<(), String> {
     let pointer = module.target_config().pointer_type();
     let mut signature = module.make_signature();
@@ -181,7 +179,7 @@ fn define_main(
         .params
         .extend(std::iter::repeat_n(AbiParam::new(pointer), data.len()));
     let start = module
-        .declare_function(runtime.entry(), Linkage::Import, &start_signature)
+        .declare_function(entry, Linkage::Import, &start_signature)
         .map_err(|error| error.to_string())?;
     let mut context = module.make_context();
     context.func.signature = signature;

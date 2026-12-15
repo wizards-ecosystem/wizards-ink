@@ -27,7 +27,7 @@ HOST_BUDGET = {
 }
 # ADR-0230 item 6: each runtime crate's dependencies, and those only an optional feature may add.
 RUNTIME_BUDGET = {
-    "wizexec": ({"wizir", "cap-std", "libc", "rustix", "windows-sys", "getrandom"}, {"serde", "serde_json"}),
+    "wizexec": ({"wizir", "cap-std", "corosensei", "libc", "rustix", "windows-sys", "getrandom"}, {"serde", "serde_json"}),
     "wizvm": ({"wizir", "wizexec", "wizcomp"}, {"serde"}),
     "wizgen": ({"wizir", "wizexec", "cranelift"}, set()),
     "wizcomp": ({"wizir", "wizexec", "wasmtime", "wasmparser"}, set()),

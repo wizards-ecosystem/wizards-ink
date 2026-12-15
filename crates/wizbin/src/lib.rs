@@ -3,6 +3,7 @@
 //! is linked. Builtins reach the host only through what the launch record grants.
 
 mod boundary;
+mod compiled;
 pub mod layout;
 
 pub use boundary::{Core, Extension};

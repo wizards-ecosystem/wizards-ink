@@ -120,6 +120,18 @@ const _: () = assert!(BUFFER_ELEMENTS % 16 == 0 && TEXT_BYTES % 8 == 0);
 
 /// A new object of `bytes` bytes, header included, with count one; null when the memory budget refuses it,
 /// with the failure set.
+pub type Entry = unsafe extern "C" fn(*mut Context) -> Status;
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct Launch {
+    pub entry: Entry,
+    pub frame: usize,
+    pub name_bytes: usize,
+    pub site_count: usize,
+    pub depth_limit: u32,
+}
+
 pub type Alloc = unsafe extern "C" fn(*mut Context, LayoutId, u64) -> *mut Header;
 /// The object whose count reached zero: its children released by its layout and its memory reused.
 pub type Free = unsafe extern "C" fn(*mut Context, *mut Header);

@@ -87,6 +87,7 @@ clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 same-file = "1.0.6"
 cap-std = "4"
+corosensei = { version = "0.3.4", default-features = false, features = ["default-stack"] }
 ct-codecs = "1"
 ed25519-compact = { version = "2", default-features = false, features = ["std"] }
 libc = "0.2"

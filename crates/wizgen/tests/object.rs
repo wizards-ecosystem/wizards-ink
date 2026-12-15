@@ -53,8 +53,7 @@ fn a_program_builds_to_identical_object_bytes_twice() {
         let profile = wizexec::execution::ExecutionOptions { max_call_depth }
             .validate()
             .unwrap();
-        // SAFETY: This scalar program has small frames and the run is capped at 32 frames.
-        unsafe { compiled.run(profile, 0, 0) }
+        compiled.run(profile, 0)
     };
     run(32).expect("native loops and recursive calls");
     let failure = run(2).expect_err("recursive call exceeds the profile");

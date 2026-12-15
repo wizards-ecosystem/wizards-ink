@@ -1,0 +1,149 @@
+use std::mem::{align_of, offset_of, size_of};
+
+use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift::object::ObjectModule;
+use cranelift::prelude::types;
+use wizexec::compiled::layouts::{Layout, Payload, StaticTable, Table};
+
+pub(super) fn define(
+    module: &mut ObjectModule,
+    table: Table<'_>,
+    closers: &[(u32, FuncId)],
+) -> Result<DataId, String> {
+    if size_of::<usize>() != 8 || module.target_config().pointer_type() != types::I64 {
+        return Err("native layout data requires a 64-bit target and host".to_owned());
+    }
+
+    let mut close_by_layout = vec![None; table.layouts.len()];
+    for &(index, function) in closers {
+        let Some(slot) = close_by_layout.get_mut(index as usize) else {
+            return Err(format!("native closer names unknown layout {index}"));
+        };
+        if slot.replace(function).is_some() {
+            return Err(format!("native layout {index} has multiple closers"));
+        }
+    }
+
+    let layout_bytes = byte_count(table.layouts.len(), size_of::<Layout>())?;
+    let mut layouts = vec![0; layout_bytes.max(size_of::<Layout>())];
+    let mut layout_description = DataDescription::new();
+    for (index, row) in table.layouts.iter().enumerate() {
+        if row.close.is_some() {
+            return Err(format!(
+                "native layout {index} already has a closer address"
+            ));
+        }
+        let base = index * size_of::<Layout>();
+        write_u32(
+            &mut layouts,
+            base + offset_of!(Layout, kind),
+            row.kind as u32,
+        );
+        write_u32(&mut layouts, base + offset_of!(Layout, first), row.first);
+        write_u32(
+            &mut layouts,
+            base + offset_of!(Layout, variants),
+            row.variants,
+        );
+        if let Some(function) = close_by_layout[index] {
+            let offset = u32::try_from(base + offset_of!(Layout, close))
+                .map_err(|_| "native layout table exceeds 4 GiB".to_owned())?;
+            let reference = module.declare_func_in_data(function, &mut layout_description);
+            layout_description.write_function_addr(offset, reference);
+        }
+    }
+    let layouts_id = define_array(module, layout_description, layouts, align_of::<Layout>())?;
+
+    let payload_bytes = byte_count(table.payloads.len(), size_of::<Payload>())?;
+    let mut payloads = vec![0; payload_bytes.max(size_of::<Payload>())];
+    for (index, row) in table.payloads.iter().enumerate() {
+        let base = index * size_of::<Payload>();
+        write_u32(&mut payloads, base + offset_of!(Payload, bytes), row.bytes);
+        write_u32(&mut payloads, base + offset_of!(Payload, first), row.first);
+        write_u32(
+            &mut payloads,
+            base + offset_of!(Payload, pointers),
+            row.pointers,
+        );
+    }
+    let payloads_id = define_array(
+        module,
+        DataDescription::new(),
+        payloads,
+        align_of::<Payload>(),
+    )?;
+
+    let offset_bytes = byte_count(table.offsets.len(), size_of::<u32>())?;
+    let mut offsets = vec![0; offset_bytes.max(size_of::<u32>())];
+    for (index, &offset) in table.offsets.iter().enumerate() {
+        write_u32(&mut offsets, index * size_of::<u32>(), offset);
+    }
+    let offsets_id = define_array(module, DataDescription::new(), offsets, align_of::<u32>())?;
+
+    let mut root = vec![0; size_of::<StaticTable>()];
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, layout_count),
+        table.layouts.len() as u64,
+    );
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, payload_count),
+        table.payloads.len() as u64,
+    );
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, offset_count),
+        table.offsets.len() as u64,
+    );
+    let mut description = DataDescription::new();
+    for (offset, data) in [
+        (offset_of!(StaticTable, layouts), layouts_id),
+        (offset_of!(StaticTable, payloads), payloads_id),
+        (offset_of!(StaticTable, offsets), offsets_id),
+    ] {
+        let reference = module.declare_data_in_data(data, &mut description);
+        description.write_data_addr(offset as u32, reference, 0);
+    }
+    description.define(root.into_boxed_slice());
+    description.set_align(align_of::<StaticTable>() as u64);
+    let symbol = module
+        .declare_data("wizzy_layouts", Linkage::Export, false, false)
+        .map_err(|error| error.to_string())?;
+    module
+        .define_data(symbol, &description)
+        .map_err(|error| error.to_string())?;
+    Ok(symbol)
+}
+
+fn byte_count(count: usize, stride: usize) -> Result<usize, String> {
+    count
+        .checked_mul(stride)
+        .filter(|&bytes| bytes <= u32::MAX as usize)
+        .ok_or_else(|| "native layout data exceeds 4 GiB".to_owned())
+}
+
+fn define_array(
+    module: &mut ObjectModule,
+    mut description: DataDescription,
+    bytes: Vec<u8>,
+    align: usize,
+) -> Result<DataId, String> {
+    description.define(bytes.into_boxed_slice());
+    description.set_align(align as u64);
+    let data = module
+        .declare_anonymous_data(false, false)
+        .map_err(|error| error.to_string())?;
+    module
+        .define_data(data, &description)
+        .map_err(|error| error.to_string())?;
+    Ok(data)
+}
+
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
+}
+
+fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {
+    bytes[offset..offset + size_of::<u64>()].copy_from_slice(&value.to_le_bytes());
+}

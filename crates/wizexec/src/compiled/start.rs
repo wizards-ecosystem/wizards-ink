@@ -24,6 +24,29 @@ impl Task<'_, '_> {
     }
 }
 
+/// # Safety
+/// The entry and every closer must be live code compiled against this table.
+/// The frame bound includes the calling convention's stack overhead.
+pub unsafe fn run(
+    entry: abi::Entry,
+    table: super::layouts::Table<'_>,
+    profile: ExecutionProfile,
+    frame: usize,
+    limit: u64,
+) -> Result<(), Failure> {
+    let memory = RefCell::new(Objects::new(table, limit));
+    let status = super::fiber::run(profile, frame, |floor| {
+        enter(&memory, profile, floor, |context| {
+            // SAFETY: Entry is the verified function for this module and this stack.
+            unsafe { entry(context) }
+        })
+    });
+    let stats = memory.borrow().stats();
+    debug_assert_eq!(stats.live, 0);
+    debug_assert_eq!(stats.allocations, stats.frees);
+    status
+}
+
 pub fn enter(
     memory: &RefCell<Objects<'_>>,
     profile: ExecutionProfile,

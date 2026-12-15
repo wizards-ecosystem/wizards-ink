@@ -8,6 +8,7 @@ use super::layouts::{Form, Layouts};
 #[derive(Debug, Default)]
 pub struct Metadata {
     layouts: Vec<Layout>,
+    pub(super) closers: Vec<(u32, Target)>,
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
 }
@@ -18,10 +19,17 @@ impl Metadata {
         world: &RunWorld,
         mut resolve: impl FnMut(Target) -> Result<Close, String>,
     ) -> Result<Self, String> {
+        let mut data = Self::unlinked(layouts, world)?;
+        for &(index, target) in &data.closers {
+            data.layouts[index as usize].close = Some(resolve(target)?);
+        }
+        Ok(data)
+    }
+
+    pub(super) fn unlinked(layouts: &Layouts, world: &RunWorld) -> Result<Self, String> {
         let mut data = Self::default();
         for entry in layouts.entries() {
             let first = index(data.payloads.len())?;
-            let mut close = None;
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
                 Form::Text => {
@@ -34,11 +42,10 @@ impl Metadata {
                     Kind::Buffer
                 }
                 Form::Tuple | Form::Struct { .. } => {
-                    if let Form::Struct { declaration } = entry.form {
-                        close = world.structs[declaration.0 as usize]
-                            .close
-                            .map(&mut resolve)
-                            .transpose()?;
+                    if let Form::Struct { declaration } = entry.form
+                        && let Some(close) = world.structs[declaration.0 as usize].close
+                    {
+                        data.closers.push((index(data.layouts.len())?, close));
                     }
                     data.payload(entry.object_size, &entry.counted)?;
                     Kind::Block
@@ -54,7 +61,7 @@ impl Metadata {
                 kind,
                 first,
                 variants: index(data.payloads.len())? - first,
-                close,
+                close: None,
             });
         }
         Ok(data)

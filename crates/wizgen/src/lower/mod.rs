@@ -5,11 +5,13 @@ mod calls;
 pub mod layouts;
 pub mod metadata;
 mod signatures;
+mod standalone;
+mod static_data;
+pub use standalone::object;
 mod typing;
 mod unwind;
 mod values;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::mem::{self, ManuallyDrop};
 
@@ -17,7 +19,6 @@ use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::prelude::FunctionBuilderContext;
 use wizexec::compiled::abi::{self, LayoutId, SiteId};
 use wizexec::compiled::failure::Failure;
-use wizexec::compiled::object::Objects;
 use wizexec::compiled::start;
 use wizexec::execution::ExecutionProfile;
 use wizir::code::{BodyId, Program, Shape, TypeId};
@@ -30,13 +31,23 @@ use layouts::{Form, Layouts};
 use metadata::Metadata;
 use typing::Typing;
 
-type Entry = unsafe extern "C" fn(*mut abi::Context) -> abi::Status;
+use abi::Entry;
 
 pub struct Executable {
     entry: Entry,
+    frame: usize,
     metadata: Metadata,
     sites: Vec<(BodyId, u32)>,
     _code: JitCode,
+}
+
+impl std::fmt::Debug for Executable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Executable")
+            .field("sites", &self.sites.len())
+            .field("layouts", &self.metadata.table().layouts.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Executable {
@@ -44,23 +55,18 @@ impl Executable {
         self.sites[id.0 as usize]
     }
 
-    /// # Safety
-    /// The caller supplies a task stack reserved for this program's frames up to
-    /// the profile's depth limit, with runtime headroom below `floor`.
-    pub unsafe fn run(
-        &self,
-        profile: ExecutionProfile,
-        limit: u64,
-        floor: usize,
-    ) -> Result<(), Failure> {
-        let memory = RefCell::new(Objects::new(self.metadata.table(), limit));
-        let status = start::enter(&memory, profile, floor, |context| {
-            // SAFETY: The module owns this verified, parameterless Unit entry and all its
-            // closers for the whole call. The caller provides the program's task stack.
-            unsafe { (self.entry)(context) }
-        });
-        debug_assert_eq!(memory.borrow().stats().live, 0);
-        status
+    pub fn run(&self, profile: ExecutionProfile, limit: u64) -> Result<(), Failure> {
+        // SAFETY: The verified module owns this entry, all closers and the data
+        // describing its objects for the full duration of the call.
+        unsafe {
+            start::run(
+                self.entry,
+                self.metadata.table(),
+                profile,
+                self.frame,
+                limit,
+            )
+        }
     }
 }
 
@@ -82,6 +88,7 @@ pub fn load(program: &Program, optimized: bool) -> Result<Executable, String> {
     })?;
     Ok(Executable {
         entry,
+        frame: code.frame,
         metadata,
         sites: code.sites,
         _code: module,
@@ -113,6 +120,7 @@ struct Code {
     functions: BTreeMap<BodyId, FuncId>,
     sites: Vec<(BodyId, u32)>,
     entry: FuncId,
+    frame: usize,
 }
 
 struct Compiler<'module, M> {
@@ -153,6 +161,7 @@ fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
     let mut builder = FunctionBuilderContext::new();
     let mut sites = Vec::new();
     let mut checked = 0;
+    let mut frame = 0;
     while let Some(id) = compiler.pending.pop() {
         let body = program.body(id);
         let typing = Typing::new(&analysis, body)?;
@@ -160,8 +169,9 @@ fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
         let length = u32::try_from(body.code.len()).map_err(|_| "native body exceeds u32")?;
         start.checked_add(length).ok_or("too many native sites")?;
         sites.extend((0..length).map(|pc| (id, pc)));
-        body::emit(&mut compiler, &mut builder, id, &typing, start)
+        let bytes = body::emit(&mut compiler, &mut builder, id, &typing, start)
             .map_err(|error| format!("native body {}: {error}", body.name))?;
+        frame = frame.max(bytes);
         while checked < compiler.layouts.entries().len() {
             if let Form::Struct { declaration } = compiler.layouts.entries()[checked].form
                 && let Some(target) = program.world.structs[declaration.0 as usize].close
@@ -172,6 +182,7 @@ fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
         }
     }
     Ok(Code {
+        frame,
         layouts: compiler.layouts,
         functions: compiler.functions,
         entry,

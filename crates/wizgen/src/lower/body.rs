@@ -34,7 +34,7 @@ pub(super) fn emit<M: Module>(
     id: BodyId,
     typing: &Typing,
     sites: u32,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let body = compiler.program.body(id);
     if body.site.is_some() || !body.cells.is_empty() || body.persistent != 0 {
         return Err("needs native cell, closure or session storage".to_owned());
@@ -80,7 +80,11 @@ pub(super) fn emit<M: Module>(
         .module
         .define_function(function, &mut context)
         .map_err(|error| format!("{error:?}"))?;
-    Ok(())
+    let frame = context
+        .compiled_code()
+        .and_then(|code| code.buffer.frame_layout())
+        .ok_or("the native backend returned no frame layout")?;
+    Ok(frame.frame_to_fp_offset as usize + crate::NATIVE_FRAME_SETUP)
 }
 
 impl<M: Module> Emit<'_, '_, '_, M> {

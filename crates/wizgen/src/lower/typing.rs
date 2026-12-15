@@ -30,12 +30,11 @@ impl Typing {
                     let mut instruction = Instruction::default();
                     for &(reg, access) in &effects.accesses {
                         let ty = state.get(reg as usize).copied().unwrap_or(Type::Void);
-                        if access.reads() {
-                            if ty != Type::Void
-                                && !instruction.before.iter().any(|&(seen, _)| seen == reg)
-                            {
-                                instruction.before.push((reg, ty));
-                            }
+                        if access.reads()
+                            && ty != Type::Void
+                            && !instruction.before.iter().any(|&(seen, _)| seen == reg)
+                        {
+                            instruction.before.push((reg, ty));
                         }
                         if matches!(access, Access::Write)
                             && ty != Type::Void

@@ -44,3 +44,30 @@ impl<'data> Table<'data> {
         (row.kind, payload.bytes as usize, offsets)
     }
 }
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct StaticTable {
+    pub layouts: *const Layout,
+    pub layout_count: usize,
+    pub payloads: *const Payload,
+    pub payload_count: usize,
+    pub offsets: *const u32,
+    pub offset_count: usize,
+}
+
+impl StaticTable {
+    /// # Safety
+    /// All three arrays and every referenced closer are immutable and live for
+    /// the borrow. Each pointer is non-null and aligned, even for an empty array.
+    pub unsafe fn table(&self) -> Table<'_> {
+        // SAFETY: Each pointer and length are supplied together by the object writer.
+        unsafe {
+            Table {
+                layouts: std::slice::from_raw_parts(self.layouts, self.layout_count),
+                payloads: std::slice::from_raw_parts(self.payloads, self.payload_count),
+                offsets: std::slice::from_raw_parts(self.offsets, self.offset_count),
+            }
+        }
+    }
+}
