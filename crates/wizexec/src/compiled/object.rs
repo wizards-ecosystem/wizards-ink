@@ -11,6 +11,13 @@ pub struct Objects<'data> {
     pool: Pool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Release {
+    Consumed,
+    Abandoned,
+    Retiring,
+}
+
 struct Extent<'data> {
     bytes: usize,
     base: usize,
@@ -80,7 +87,7 @@ impl<'data> Objects<'data> {
         &mut self,
         mut first: Option<NonNull<Header>>,
         pending: &mut Vec<NonNull<Header>>,
-        abandon: bool,
+        mut release: Release,
     ) -> Option<(Close, NonNull<Header>)> {
         while let Some(object) = first.take().or_else(|| pending.pop()) {
             // SAFETY: Only the transition to zero queues a child. Its storage and children
@@ -88,9 +95,14 @@ impl<'data> Objects<'data> {
             unsafe {
                 let header = object.as_ref();
                 debug_assert_eq!(header.count.get(), 0);
-                if abandon && let Some(close) = self.table.layouts[header.layout.0 as usize].close {
+                if release == Release::Abandoned
+                    && let Some(close) = self.table.layouts[header.layout.0 as usize].close
+                {
                     header.count.set(1);
                     return Some((close, object));
+                }
+                if release == Release::Retiring {
+                    release = Release::Abandoned;
                 }
                 let extent = self.extent(object);
                 extent.children(object, |child| {

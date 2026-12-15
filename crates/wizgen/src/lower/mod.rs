@@ -1,2 +1,227 @@
+mod arithmetic;
+mod body;
+mod builtins;
+mod calls;
 pub mod layouts;
 pub mod metadata;
+mod signatures;
+mod typing;
+mod unwind;
+mod values;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::mem::{self, ManuallyDrop};
+
+use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift::prelude::FunctionBuilderContext;
+use wizexec::compiled::abi::{self, LayoutId, SiteId};
+use wizexec::compiled::failure::Failure;
+use wizexec::compiled::object::Objects;
+use wizexec::compiled::start;
+use wizexec::execution::ExecutionProfile;
+use wizir::code::{BodyId, Program, Shape, TypeId};
+use wizir::ids::{Close, MainAbi};
+
+use super::JitCode;
+use builtins::Runtime;
+pub(crate) use builtins::register;
+use layouts::{Form, Layouts};
+use metadata::Metadata;
+use typing::Typing;
+
+type Entry = unsafe extern "C" fn(*mut abi::Context) -> abi::Status;
+
+pub struct Executable {
+    entry: Entry,
+    metadata: Metadata,
+    sites: Vec<(BodyId, u32)>,
+    _code: JitCode,
+}
+
+impl Executable {
+    pub fn site(&self, id: SiteId) -> (BodyId, u32) {
+        self.sites[id.0 as usize]
+    }
+
+    /// # Safety
+    /// The caller supplies a task stack reserved for this program's frames up to
+    /// the profile's depth limit, with runtime headroom below `floor`.
+    pub unsafe fn run(
+        &self,
+        profile: ExecutionProfile,
+        limit: u64,
+        floor: usize,
+    ) -> Result<(), Failure> {
+        let memory = RefCell::new(Objects::new(self.metadata.table(), limit));
+        let status = start::enter(&memory, profile, floor, |context| {
+            // SAFETY: The module owns this verified, parameterless Unit entry and all its
+            // closers for the whole call. The caller provides the program's task stack.
+            unsafe { (self.entry)(context) }
+        });
+        debug_assert_eq!(memory.borrow().stats().live, 0);
+        status
+    }
+}
+
+pub fn load(program: &Program, optimized: bool) -> Result<Executable, String> {
+    let mut module = JitCode(ManuallyDrop::new(super::jit_module(optimized)?));
+    let code = lower(program, &mut *module)?;
+    module
+        .finalize_definitions()
+        .map_err(|error| error.to_string())?;
+    // SAFETY: The entry and closer signatures are checked before taking any code address.
+    // All of the addresses stay private to the owner of the finalized module.
+    let entry =
+        unsafe { mem::transmute::<*const u8, Entry>(module.get_finalized_function(code.entry)) };
+    let metadata = Metadata::new(&code.layouts, &program.world, |target| {
+        let body = close_body(program, target)?;
+        let address = module.get_finalized_function(code.functions[&body]);
+        // SAFETY: This body takes only the concrete resource object and returns status.
+        Ok(unsafe { mem::transmute::<*const u8, abi::Close>(address) })
+    })?;
+    Ok(Executable {
+        entry,
+        metadata,
+        sites: code.sites,
+        _code: module,
+    })
+}
+
+fn close_body(program: &Program, target: Close) -> Result<BodyId, String> {
+    let Close::Fn(id) = target else {
+        return Err("native host resource closer is unavailable".to_owned());
+    };
+    let id = program.fns[id.0 as usize];
+    let body = program.body(id);
+    if body.params.len() != 1
+        || body.site.is_some()
+        || body.params[0].mode != wizir::code::ParamMode::ByValue
+        || !matches!(program.types.get(body.result), Some(Shape::Unit))
+        || !matches!(
+            body.entry[0].id().and_then(|id| program.types.get(id)),
+            Some(Shape::Struct(..))
+        )
+    {
+        return Err(format!("invalid native closer {}", body.name));
+    }
+    Ok(id)
+}
+
+struct Code {
+    layouts: Layouts,
+    functions: BTreeMap<BodyId, FuncId>,
+    sites: Vec<(BodyId, u32)>,
+    entry: FuncId,
+}
+
+struct Compiler<'a, M> {
+    program: &'a Program,
+    module: &'a mut M,
+    runtime: Runtime<FuncId>,
+    layouts: Layouts,
+    functions: BTreeMap<BodyId, FuncId>,
+    pending: Vec<BodyId>,
+    strings: BTreeMap<u32, DataId>,
+}
+
+fn lower(program: &Program, module: &mut impl Module) -> Result<Code, String> {
+    let (_, types) = wizir::verify::verify(program).map_err(|error| error.to_string())?;
+    let main = program.main.ok_or("native program needs a main function")?;
+    let id = program.fns[main.function.0 as usize];
+    let root = program.body(id);
+    if main.abi != MainAbi::Ambient
+        || root.site.is_some()
+        || !root.params.is_empty()
+        || !matches!(types.get(root.result), Some(Shape::Unit))
+    {
+        return Err("native entry requires fn main() returning Unit".to_owned());
+    }
+    let analysis = program.context();
+    analysis.types.replace(types.clone());
+    let runtime = Runtime::declare(module)?;
+    let mut compiler = Compiler {
+        program,
+        module,
+        runtime,
+        layouts: Layouts::new(types),
+        functions: BTreeMap::new(),
+        pending: Vec::new(),
+        strings: BTreeMap::new(),
+    };
+    let entry = compiler.declare(id)?;
+    let mut builder = FunctionBuilderContext::new();
+    let mut sites = Vec::new();
+    let mut checked = 0;
+    while let Some(id) = compiler.pending.pop() {
+        let body = program.body(id);
+        let typing = Typing::new(&analysis, body)?;
+        let start = u32::try_from(sites.len()).map_err(|_| "too many native sites")?;
+        let length = u32::try_from(body.code.len()).map_err(|_| "native body exceeds u32")?;
+        start.checked_add(length).ok_or("too many native sites")?;
+        sites.extend((0..length).map(|pc| (id, pc)));
+        body::emit(&mut compiler, &mut builder, id, &typing, start)
+            .map_err(|error| format!("native body {}: {error}", body.name))?;
+        while checked < compiler.layouts.entries().len() {
+            if let Form::Struct { declaration } = compiler.layouts.entries()[checked].form
+                && let Some(target) = program.world.structs[declaration.0 as usize].close
+            {
+                compiler.declare(close_body(program, target)?)?;
+            }
+            checked += 1;
+        }
+    }
+    Ok(Code {
+        layouts: compiler.layouts,
+        functions: compiler.functions,
+        entry,
+        sites,
+    })
+}
+
+impl<M: Module> Compiler<'_, M> {
+    fn declare(&mut self, id: BodyId) -> Result<FuncId, String> {
+        if let Some(&func) = self.functions.get(&id) {
+            return Ok(func);
+        }
+        let body = self.program.body(id);
+        let signature =
+            signatures::signature(self.module, &mut self.layouts, &self.program.world, body)?;
+        let func = self
+            .module
+            .declare_function(&format!("wizzy_body_{}", id.0), Linkage::Local, &signature)
+            .map_err(|error| error.to_string())?;
+        self.functions.insert(id, func);
+        self.pending.push(id);
+        Ok(func)
+    }
+
+    fn layout(&mut self, ty: TypeId) -> Result<LayoutId, String> {
+        self.layouts.define(&self.program.world, ty)
+    }
+
+    fn literal(&mut self, index: u32, layout: LayoutId) -> Result<DataId, String> {
+        if let Some(&data) = self.strings.get(&index) {
+            return Ok(data);
+        }
+        let string = &self.program.strings[index as usize];
+        let mut bytes = Vec::with_capacity(size_of::<abi::Text>() + string.len());
+        bytes.extend_from_slice(&abi::STATIC_COUNT.to_le_bytes());
+        bytes.extend_from_slice(&layout.0.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&(string.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(string.as_bytes());
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(8);
+        let data = self
+            .module
+            .declare_anonymous_data(true, false)
+            .map_err(|e| e.to_string())?;
+        self.module
+            .define_data(data, &description)
+            .map_err(|e| e.to_string())?;
+        self.strings.insert(index, data);
+        Ok(data)
+    }
+}

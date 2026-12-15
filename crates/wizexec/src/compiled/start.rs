@@ -4,7 +4,7 @@ use std::ptr::{self, NonNull};
 use super::Refused;
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
 use super::failure::{Cause, Failure, Unwind};
-use super::object::Objects;
+use super::object::{Objects, Release};
 use crate::execution::{ExecutionProfile, FUEL};
 
 struct Task<'run, 'data> {
@@ -51,6 +51,11 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
 }
 
+pub(super) unsafe fn exhausted(context: *mut Context) -> *mut Header {
+    // SAFETY: The allocation entry holds the active task.
+    unsafe { active(context, |task| task.allocated(Err(Refused::Exhausted))) }
+}
+
 /// # Safety
 /// The context is active. The requested size includes the full header and matches the
 /// layout and tag the caller will initialize before any use of the returned object.
@@ -80,7 +85,7 @@ pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) 
         active(context, |task| {
             task.memory
                 .borrow_mut()
-                .drain(Some(root), &mut Vec::new(), false);
+                .drain(Some(root), &mut Vec::new(), Release::Consumed);
         });
     }
 }
@@ -90,6 +95,20 @@ pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) 
 /// belong to the running program. A closer consumes its argument even on failure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_cleanup(context: *mut Context, object: *mut Header) -> Status {
+    // SAFETY: The caller transfers one intact owner.
+    unsafe { cleanup(context, object, Release::Abandoned) }
+}
+
+/// # Safety
+/// The task owns the argument of the current closer. Only its remaining fields
+/// are abandoned, as calling the root closer again would recurse.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_retire(context: *mut Context, object: *mut Header) -> Status {
+    // SAFETY: The caller transfers the current closer's argument.
+    unsafe { cleanup(context, object, Release::Retiring) }
+}
+
+unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Release) -> Status {
     let Some(root) = NonNull::new(object) else {
         return abi::RETURNED;
     };
@@ -109,12 +128,13 @@ pub unsafe extern "C" fn wizzy_cleanup(context: *mut Context, object: *mut Heade
             active(context, |task| {
                 task.memory
                     .borrow_mut()
-                    .drain(first.take(), &mut pending, true)
+                    .drain(first.take(), &mut pending, release)
             })
         };
         let Some((close, value)) = next else {
             return result;
         };
+        release = Release::Abandoned;
         // SAFETY: The table supplies the consuming entry for this concrete layout.
         if unsafe { close(context, value.as_ptr()) } != abi::RETURNED {
             if result == abi::UNWINDING {
@@ -205,14 +225,34 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
     unsafe { active(context, |task| task.unwind.suppress()) }
 }
 
+/// # Safety
+/// The context belongs to the running task.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -> Status {
+    // SAFETY: No guest code runs while the active task is borrowed.
+    unsafe {
+        (*context).fuel = FUEL;
+        active(context, |task| {
+            if (*context).interrupt == 0 || task.unwind.active() {
+                abi::RETURNED
+            } else {
+                (*context).interrupt = 0;
+                task.unwind.raise(Cause::Interrupted, Some(site))
+            }
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn wizzy_float_rem(left: f64, right: f64) -> f64 {
     left % right
 }
 
+const _: abi::Checkpoint = wizzy_checkpoint;
 const _: abi::Alloc = wizzy_alloc;
 const _: abi::Free = wizzy_free;
 const _: abi::Close = wizzy_cleanup;
+const _: abi::Close = wizzy_retire;
 const _: abi::Separate = wizzy_separate;
 const _: abi::Panic = wizzy_panic;
 const _: abi::Trap = wizzy_trap;

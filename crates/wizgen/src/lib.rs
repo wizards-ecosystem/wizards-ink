@@ -262,6 +262,7 @@ fn jit_module(optimized: bool) -> Result<JITModule, String> {
         .finish(settings::Flags::new(isa_flags(optimized, false)?))
         .map_err(|error| error.to_string())?;
     let mut jit = JITBuilder::with_isa(isa, default_libcall_names());
+    lower::register(&mut jit);
     for (name, address) in helper_symbols() {
         jit.symbol(name, address);
     }
@@ -424,6 +425,9 @@ fn compile_prepared_bodies(
 /// Code generation flags shared by both outputs; `pic` for code a linker places.
 fn isa_flags(optimized: bool, pic: bool) -> Result<settings::Builder, String> {
     let mut flags = settings::builder();
+    flags
+        .set("enable_multi_ret_implicit_sret", "true")
+        .map_err(|error| error.to_string())?;
     flags
         .set("use_colocated_libcalls", "false")
         .map_err(|error| error.to_string())?;

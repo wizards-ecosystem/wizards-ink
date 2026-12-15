@@ -1,0 +1,59 @@
+use cranelift::codegen::ir::{FuncRef, Function};
+use cranelift::jit::JITBuilder;
+use cranelift::module::{FuncId, Linkage, Module};
+use cranelift::prelude::{
+    AbiParam,
+    types::{F64, I32, I64},
+};
+use wizexec::compiled::{
+    start::*,
+    text::{wizzy_concat, wizzy_text_compare},
+};
+
+macro_rules! runtime {
+    ($($field:ident: $name:ident ($($arg:ident),*) $(-> $result:ident)?;)+) => {
+        pub(super) struct Runtime<T> {
+            $(pub(super) $field: T,)+
+        }
+
+        pub(crate) fn register(jit: &mut JITBuilder) {
+            $(jit.symbol(stringify!($name), $name as *const u8);)+
+        }
+
+        impl Runtime<FuncId> {
+            pub(super) fn declare(module: &mut impl Module) -> Result<Self, String> {
+                Ok(Self {
+                    $($field: {
+                        let mut signature = module.make_signature();
+                        $(signature.params.push(AbiParam::new($arg));)*
+                        $(signature.returns.push(AbiParam::new($result));)?
+                        module.declare_function(stringify!($name), Linkage::Import, &signature)
+                            .map_err(|error| error.to_string())?
+                    },)+
+                })
+            }
+
+            pub(super) fn imports(&self, module: &mut impl Module, function: &mut Function) -> Runtime<FuncRef> {
+                Runtime {
+                    $($field: module.declare_func_in_func(self.$field, function),)+
+                }
+            }
+        }
+    };
+}
+
+runtime! {
+    trap: wizzy_trap(I64, I32, I32) -> I32;
+    depth: wizzy_depth_exceeded(I64, I32) -> I32;
+    checkpoint: wizzy_checkpoint(I64, I32) -> I32;
+    trace: wizzy_trace(I64, I32);
+    rem_float: wizzy_float_rem(F64, F64) -> F64;
+    alloc: wizzy_alloc(I64, I32, I64) -> I64;
+    free: wizzy_free(I64, I64);
+    retire: wizzy_retire(I64, I64) -> I32;
+    cleanup: wizzy_cleanup(I64, I64) -> I32;
+    suppress: wizzy_suppress(I64);
+    compare: wizzy_text_compare(I64, I64) -> I32;
+    concat: wizzy_concat(I64, I32, I64, I64) -> I64;
+    panic: wizzy_panic(I64, I64, I32) -> I32;
+}

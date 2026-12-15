@@ -1,0 +1,348 @@
+use cranelift::codegen::ir::{FuncRef, UserFuncName};
+use cranelift::module::Module;
+use cranelift::prelude::{
+    Block, FunctionBuilder, FunctionBuilderContext, Ieee64, InstBuilder, IntCC, Type as Machine,
+    Value, Variable, types,
+};
+use std::collections::{BTreeMap, HashMap};
+use wizexec::compiled::abi;
+use wizir::code::{Body, BodyId, Callee, Number, Op, Reg, Root};
+use wizir::types::{branch_target, falls_through};
+
+use super::layouts::{Form, Scalar};
+use super::{Compiler, Runtime, Typing, arithmetic, signatures};
+
+pub(super) struct Emit<'f, 'c, 'p, M> {
+    pub(super) b: FunctionBuilder<'f>,
+    pub(super) compiler: &'c mut Compiler<'p, M>,
+    pub(super) runtime: Runtime<FuncRef>,
+    pub(super) ctx: Value,
+    pub(super) id: BodyId,
+    pub(super) body: &'p Body,
+    pub(super) typing: &'c Typing,
+    pub(super) pc: usize,
+    pub(super) sites: u32,
+    pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
+    pub(super) owners: BTreeMap<Reg, Variable>,
+    pub(super) unwind: BTreeMap<u32, Block>,
+    pub(super) failed: Block,
+}
+
+pub(super) fn emit<M: Module>(
+    compiler: &mut Compiler<'_, M>,
+    frontend: &mut FunctionBuilderContext,
+    id: BodyId,
+    typing: &Typing,
+    sites: u32,
+) -> Result<(), String> {
+    let body = compiler.program.body(id);
+    if body.site.is_some() || !body.cells.is_empty() || body.persistent != 0 {
+        return Err("needs native cell, closure or session storage".to_owned());
+    }
+    let function = compiler.functions[&id];
+    let mut context = compiler.module.make_context();
+    context.func.signature = signatures::signature(
+        compiler.module,
+        &mut compiler.layouts,
+        &compiler.program.world,
+        body,
+    )?;
+    context.func.name = UserFuncName::user(0, function.as_u32());
+    let runtime = compiler.runtime.imports(compiler.module, &mut context.func);
+    let mut b = FunctionBuilder::new(&mut context.func, frontend);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let ctx = b.block_params(entry)[0];
+    let failed = b.create_block();
+    let mut emit = Emit {
+        b,
+        compiler,
+        runtime,
+        ctx,
+        id,
+        body,
+        typing,
+        pc: 0,
+        sites,
+        variables: HashMap::new(),
+        owners: BTreeMap::new(),
+        unwind: BTreeMap::new(),
+        failed,
+    };
+    emit.bind(entry)?;
+    emit.enter()?;
+    emit.instructions()?;
+    emit.exits()?;
+    emit.b.seal_all_blocks();
+    emit.b.finalize();
+    compiler
+        .module
+        .define_function(function, &mut context)
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(())
+}
+
+impl<M: Module> Emit<'_, '_, '_, M> {
+    fn instructions(&mut self) -> Result<(), String> {
+        let mut blocks = BTreeMap::new();
+        for (pc, &op) in self.body.code.iter().enumerate() {
+            if self.typing.reachable(pc)
+                && let Some(target) = branch_target(op)
+            {
+                blocks
+                    .entry(target)
+                    .or_insert_with(|| self.b.create_block());
+            }
+        }
+        let mut flowing = true;
+        for (pc, &op) in self.body.code.iter().enumerate() {
+            if !self.typing.reachable(pc) {
+                continue;
+            }
+            self.pc = pc;
+            if let Some(&block) = blocks.get(&(pc as u32)) {
+                if flowing {
+                    self.b.ins().jump(block, &[]);
+                }
+                self.b.switch_to_block(block);
+            } else if !flowing {
+                return Err(format!("no predecessor for instruction {pc}"));
+            }
+            match op {
+                Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
+                    if let Op::IncrementInt(reg, _) = op {
+                        let index = self.single(reg)?;
+                        let next = self.b.ins().iadd_imm(index, 1);
+                        self.set(reg, &[next]);
+                    }
+                    if target as usize <= pc {
+                        self.checkpoint(true)?;
+                    }
+                    self.b.ins().jump(blocks[&target], &[]);
+                }
+                Op::JumpIfTrue(reg, target) | Op::JumpIfFalse(reg, target) => {
+                    let cond = self.single(reg)?;
+                    self.branch(
+                        cond,
+                        blocks[&target],
+                        matches!(op, Op::JumpIfTrue(..)),
+                        target as usize <= pc,
+                    )?;
+                }
+                Op::JumpIfIntGe(left, right, target) => {
+                    let (left, right) = (self.single(left)?, self.single(right)?);
+                    let cond = self
+                        .b
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, left, right);
+                    self.branch(cond, blocks[&target], true, target as usize <= pc)?;
+                }
+                Op::Return(reg) => self.finish(reg)?,
+                Op::Panic(reg) => {
+                    let message = self.single(reg)?;
+                    let site = self.site();
+                    self.b
+                        .ins()
+                        .call(self.runtime.panic, &[self.ctx, message, site]);
+                    self.propagate();
+                }
+                Op::Unreachable => {
+                    let kind = self
+                        .b
+                        .ins()
+                        .iconst(types::I32, abi::TrapKind::Unreachable as i64);
+                    self.raise(kind);
+                }
+                _ => self
+                    .instruction(op)
+                    .map_err(|error| format!("at instruction {pc}: {error}"))?,
+            }
+            flowing = falls_through(op);
+        }
+        if flowing {
+            return Err("native body falls off its end".to_owned());
+        }
+        Ok(())
+    }
+
+    fn branch(
+        &mut self,
+        condition: Value,
+        target: Block,
+        when: bool,
+        back: bool,
+    ) -> Result<(), String> {
+        let next = self.b.create_block();
+        let taken = if back { self.b.create_block() } else { target };
+        let (yes, no) = if when { (taken, next) } else { (next, taken) };
+        self.b.ins().brif(condition, yes, &[], no, &[]);
+        if back {
+            self.b.switch_to_block(taken);
+            self.checkpoint(true)?;
+            self.b.ins().jump(target, &[]);
+        }
+        self.b.switch_to_block(next);
+        Ok(())
+    }
+
+    fn instruction(&mut self, op: Op) -> Result<(), String> {
+        match op {
+            Op::Int(dst, value) => {
+                let value = self.b.ins().iconst(types::I64, value);
+                self.write(dst, &[value])
+            }
+            Op::Bool(dst, value) => {
+                let value = self.b.ins().iconst(types::I8, i64::from(value));
+                self.write(dst, &[value])
+            }
+            Op::Float(dst, value) => {
+                let value = self.b.ins().f64const(Ieee64::with_bits(value.to_bits()));
+                self.write(dst, &[value])
+            }
+            Op::Number(dst, index) => {
+                let number = self.compiler.program.numbers[index as usize];
+                self.number(dst, number)
+            }
+            Op::Unit(dst) => self.write(dst, &[]),
+            Op::Concat(dst, start, count) => self.concat(dst, start, count),
+            Op::Str(dst, index) => {
+                let id = self.result_layout()?;
+                let data = self.compiler.literal(index, id)?;
+                let data = self.compiler.module.declare_data_in_func(data, self.b.func);
+                let value = self.b.ins().global_value(types::I64, data);
+                self.retain(value);
+                self.write(dst, &[value])
+            }
+            Op::Assign(dst, operand) | Op::Load(dst, operand) | Op::ReadPath(dst, operand) => {
+                self.assign(dst, operand)
+            }
+            Op::Store(target, operand) if target.path == 0 => {
+                let Root::Local(dst) = target.root else {
+                    return Err("native capture store".to_owned());
+                };
+                self.assign(dst, operand)
+            }
+            Op::Release(reg) => {
+                self.release(reg);
+                Ok(())
+            }
+            Op::Call(dst, Callee::Fn(function), start, count, writes) => self.call(
+                dst,
+                self.compiler.program.fns[function.0 as usize],
+                start,
+                count,
+                writes,
+            ),
+            Op::CallDefault(dst, id) => self.call(dst, id, 0, 0, 0),
+            Op::Call(dst, Callee::Struct(_), start, count, _) | Op::Tuple(dst, start, count) => {
+                self.construct(dst, 0, start, count)
+            }
+            Op::Call(dst, Callee::Variant(_, tag), start, count, _) => {
+                self.construct(dst, tag, start, count)
+            }
+            Op::IsVariant(dst, source, _, tag) => self.variant(dst, source, tag),
+            Op::Cleanup(_, plan) => self.clean(plan),
+            Op::AddInt(dst, a, b)
+            | Op::SubInt(dst, a, b)
+            | Op::MulInt(dst, a, b)
+            | Op::DivInt(dst, a, b)
+            | Op::RemInt(dst, a, b)
+            | Op::AddFloat(dst, a, b)
+            | Op::SubFloat(dst, a, b)
+            | Op::MulFloat(dst, a, b)
+            | Op::DivFloat(dst, a, b)
+            | Op::RemFloat(dst, a, b)
+            | Op::Eq(dst, a, b)
+            | Op::Ne(dst, a, b)
+            | Op::Lt(dst, a, b)
+            | Op::Le(dst, a, b)
+            | Op::Gt(dst, a, b)
+            | Op::Ge(dst, a, b) => self.arithmetic(op, dst, a, Some(b)),
+            Op::AddIntImm(dst, a, _)
+            | Op::SubIntImm(dst, a, _)
+            | Op::MulIntImm(dst, a, _)
+            | Op::DivIntImm(dst, a, _)
+            | Op::RemIntImm(dst, a, _)
+            | Op::NegInt(dst, a)
+            | Op::NegFloat(dst, a)
+            | Op::Not(dst, a) => self.arithmetic(op, dst, a, None),
+            _ => Err(format!("no native lowering for {op:?}")),
+        }
+    }
+
+    fn number(&mut self, dst: Reg, number: Number) -> Result<(), String> {
+        let layout = self.result_layout()?;
+        let parts = signatures::parts(self.compiler.layouts.layout(layout));
+        let values = match number {
+            Number::Fixed(int) => parts
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| {
+                    let bits = (int.bits() >> (64 * i)) as u64;
+                    self.b.ins().iconst(ty, bits as i64)
+                })
+                .collect::<Vec<_>>(),
+            Number::Raw(raw) => {
+                let bits = raw.bits();
+                let value = if parts[0] == types::F32 {
+                    self.b
+                        .ins()
+                        .f32const(cranelift::prelude::Ieee32::with_bits(bits as u32))
+                } else {
+                    self.b.ins().f64const(Ieee64::with_bits(bits))
+                };
+                vec![value]
+            }
+        };
+        self.write(dst, &values)
+    }
+
+    fn arithmetic(&mut self, op: Op, dst: Reg, a: Reg, b: Option<Reg>) -> Result<(), String> {
+        let layout = self.read_layout(a)?;
+        let form = self.compiler.layouts.layout(layout).form;
+        if form == Form::Text {
+            return self.compare_text(op, dst, a, b.ok_or("missing text operand")?);
+        }
+        let Form::Scalar(scalar) = form else {
+            return Err(format!("unsupported native operands {form:?}"));
+        };
+        let (left, right) = if scalar == Scalar::Unit {
+            let unit = self.b.ins().iconst(types::I8, 0);
+            (unit, Some(unit))
+        } else {
+            (self.single(a)?, b.map(|reg| self.single(reg)).transpose()?)
+        };
+        let trap = self.b.create_block();
+        self.b.append_block_param(trap, types::I32);
+        let result = arithmetic::emit(
+            &mut self.b,
+            op,
+            scalar,
+            left,
+            right,
+            trap,
+            self.runtime.rem_float,
+        )?;
+        if matches!(
+            op,
+            Op::Eq(..)
+                | Op::Ne(..)
+                | Op::Lt(..)
+                | Op::Le(..)
+                | Op::Gt(..)
+                | Op::Ge(..)
+                | Op::NegFloat(..)
+                | Op::Not(..)
+        ) {
+            return self.write(dst, &[result]);
+        }
+        let next = self.b.create_block();
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(trap);
+        let kind = self.b.block_params(trap)[0];
+        self.raise(kind);
+        self.b.switch_to_block(next);
+        self.write(dst, &[result])
+    }
+}

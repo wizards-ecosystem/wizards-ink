@@ -3,6 +3,7 @@ use super::alloc::Refused;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cause {
+    Interrupted,
     Panic(String),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },
@@ -20,6 +21,10 @@ pub struct Failure {
 pub(super) struct Unwind(Vec<Failure>);
 
 impl Unwind {
+    pub(super) fn active(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub(super) fn raise(&mut self, cause: Cause, site: Option<SiteId>) -> Status {
         self.0.push(Failure {
             cause,

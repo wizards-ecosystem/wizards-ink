@@ -1,0 +1,96 @@
+//! Sparse instruction typing for native lowering.
+
+use wizir::code::{Access, Body, Reg, Type};
+use wizir::types::{self, Event};
+
+#[derive(Default)]
+struct Instruction {
+    before: Vec<(Reg, Type)>,
+    displaced: Vec<(Reg, Type)>,
+    result: Option<Type>,
+}
+
+/// The verified types a lowering actually reads, not a register-by-instruction matrix.
+pub(super) struct Typing {
+    instructions: Vec<Option<Instruction>>,
+}
+
+impl Typing {
+    /// Walks one verified body with a context the caller reuses for the complete program.
+    pub(super) fn new(context: &types::Context<'_>, body: &Body) -> Result<Self, String> {
+        let mut instructions: Vec<Option<Instruction>> =
+            (0..body.code.len()).map(|_| None).collect();
+        let walked = types::walk(
+            context,
+            body,
+            &body.frames,
+            |event| match event {
+                Event::Before(pc, state) => {
+                    let effects = body.code[pc].effects(context.tables);
+                    let mut instruction = Instruction::default();
+                    for &(reg, access) in &effects.accesses {
+                        let ty = state.get(reg as usize).copied().unwrap_or(Type::Void);
+                        if access.reads() {
+                            if ty != Type::Void
+                                && !instruction.before.iter().any(|&(seen, _)| seen == reg)
+                            {
+                                instruction.before.push((reg, ty));
+                            }
+                        }
+                        if matches!(access, Access::Write)
+                            && ty != Type::Void
+                            && !instruction.displaced.iter().any(|&(seen, _)| seen == reg)
+                        {
+                            instruction.displaced.push((reg, ty));
+                        }
+                    }
+                    instructions[pc] = Some(instruction);
+                    Ok(())
+                }
+                Event::Arrives(..) | Event::Branches(..) => Ok(()),
+            },
+            true,
+        )
+        .map_err(|refused| {
+            format!(
+                "native typing refuses instruction {}: {}",
+                refused.pc, refused.invariant
+            )
+        })?;
+        for (instruction, result) in instructions.iter_mut().zip(walked.typing.results) {
+            if let Some(instruction) = instruction {
+                instruction.result = result;
+            }
+        }
+        Ok(Self { instructions })
+    }
+
+    pub(super) fn reachable(&self, pc: usize) -> bool {
+        self.instructions.get(pc).is_some_and(Option::is_some)
+    }
+
+    /// The type a reachable instruction reads from `reg`, including its access checks and selectors.
+    pub(super) fn before(&self, pc: usize, reg: Reg) -> Option<Type> {
+        self.instructions
+            .get(pc)?
+            .as_ref()?
+            .before
+            .iter()
+            .find_map(|&(seen, ty)| (seen == reg).then_some(ty))
+    }
+
+    /// The type an instruction writes after its operands have been checked.
+    pub(super) fn result(&self, pc: usize) -> Option<Type> {
+        self.instructions.get(pc)?.as_ref()?.result
+    }
+
+    /// A live destination the instruction overwrites and whose old owned value lowering releases.
+    pub(super) fn displaced(&self, pc: usize, reg: Reg) -> Option<Type> {
+        self.instructions
+            .get(pc)?
+            .as_ref()?
+            .displaced
+            .iter()
+            .find_map(|&(seen, ty)| (seen == reg).then_some(ty))
+    }
+}
