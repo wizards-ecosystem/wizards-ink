@@ -192,9 +192,15 @@ impl Compiler<'_> {
 
     /// The direct call a requirement call in an instance makes: its implementation's instance and
     /// the dictionaries that implementation takes, every one a conformance.
-    pub(super) fn requirement_target(&mut self, expr: ExprId) -> Option<(FnId, Vec<Evidence>)> {
+    pub(super) fn requirement_target(
+        &mut self,
+        expr: ExprId,
+    ) -> Option<(FnId, Vec<Evidence>, Vec<TypeId>)> {
         self.instancing.theta.as_ref()?;
         let target = self.targets_at(expr)?[0];
+        let instance = self.mono.as_ref()?.discovery.instances.get(target);
+        let checked = instance.function;
+        let args = instance.args.clone()?;
         let steps = if self.passes_dictionaries(expr) {
             // An erased implementation takes its conformance's own bounds' dictionaries.
             let crate::check::CallTarget::Requirement { bound, .. } =
@@ -215,7 +221,8 @@ impl Compiler<'_> {
         } else {
             Vec::new()
         };
-        Some((self.instance_function(target), steps))
+        let expected = self.dictionary_types_for_args(checked, &args);
+        Some((self.instance_function(target), steps, expected))
     }
 
     /// The instance a resource's `close` became, or the function itself in an erased program.

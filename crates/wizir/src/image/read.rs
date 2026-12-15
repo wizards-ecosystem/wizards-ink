@@ -187,8 +187,8 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         Ok(BoundCallDecl {
             params: reader.seq(2, Reader::param)?,
             interface: reader.u32()?,
-            types: reader.seq(4, Reader::type_id)?,
-            result: reader.type_id()?,
+            types: reader.seq(4, Reader::declared_type)?,
+            result: reader.declared_type()?,
             arms: reader.seq(4, Reader::u32)?,
         })
     })?;
@@ -196,9 +196,9 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         Ok(ConformanceDecl {
             interface: reader.option(Reader::u32)?,
             generics: reader.generics()?,
-            args: reader.seq(4, Reader::type_id)?,
+            args: reader.seq(4, Reader::declared_type)?,
             witnesses: reader.seq(8, |reader| {
-                Ok((reader.u32()?, reader.seq(4, Reader::type_id)?))
+                Ok((reader.u32()?, reader.seq(4, Reader::declared_type)?))
             })?,
         })
     })?;
@@ -639,13 +639,22 @@ impl Reader<'_> {
         Ok(TypeId(id))
     }
 
+    fn declared_type(&mut self) -> Read<TypeId> {
+        let id = self.type_id()?;
+        if matches!(self.types.get(id), Some(Shape::Closure(..))) {
+            self.at -= 4;
+            return self.fail("a declaration's type is not a closure");
+        }
+        Ok(id)
+    }
+
     fn world(&mut self, catalogue: &Catalogue) -> Read<RunWorld> {
         let modules = self.seq(4, Reader::str)?;
         let structs = self.seq(13, |reader| {
             let name = reader.str()?;
             let generics = reader.generics()?;
             let (fields, field_types) = reader
-                .seq(8, |reader| Ok((reader.str()?, reader.type_id()?)))?
+                .seq(8, |reader| Ok((reader.str()?, reader.declared_type()?)))?
                 .into_iter()
                 .unzip();
             let close = reader.option(|reader| match reader.tag(2)? {
@@ -665,7 +674,7 @@ impl Reader<'_> {
             let generics = reader.generics()?;
             let (variants, payloads) = reader
                 .seq(8, |reader| {
-                    Ok((reader.str()?, reader.seq(4, Reader::type_id)?))
+                    Ok((reader.str()?, reader.seq(4, Reader::declared_type)?))
                 })?
                 .into_iter()
                 .unzip();
@@ -733,6 +742,30 @@ impl Reader<'_> {
                 graph: StructId(reader.u32()?),
             })
         })?;
+        if (world.range, world.caps, world.utf8_error)
+            != (
+                crate::prelude::RANGE,
+                crate::prelude::CAPS,
+                crate::prelude::UTF8_ERROR,
+            )
+            || (
+                world.option,
+                world.result,
+                world.parse_error,
+                world.fs_error,
+                world.desc,
+                world.fault_kind,
+            ) != (
+                crate::prelude::OPTION,
+                crate::prelude::RESULT,
+                crate::prelude::PARSE_ERROR,
+                crate::prelude::FS_ERROR,
+                crate::prelude::DESC,
+                crate::prelude::FAULT_KIND,
+            )
+        {
+            return self.fail("the prelude's type ids are this toolchain's");
+        }
         Ok(world)
     }
 

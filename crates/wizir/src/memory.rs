@@ -207,7 +207,7 @@ impl RetainedRegisters<'_> {
 }
 
 pub fn optimize(program: &mut Program) {
-    let borrowable = borrowable_params(program);
+    let borrowable = borrowable_params(&program.bodies, program.tables());
     let load_classes: Vec<_> = program
         .bodies
         .iter()
@@ -501,12 +501,11 @@ pub fn strengthen_inout_seating(
 
 /// A by-value argument may be lent when the callee only reads it; a parameter the callee's
 /// cleanup releases, one held to its return ([ADR-0209]), owns its argument.
-fn borrowable_params(program: &Program) -> Vec<Vec<bool>> {
-    program
-        .bodies
+pub(crate) fn borrowable_params(bodies: &[Body], tables: Tables<'_>) -> Vec<Vec<bool>> {
+    bodies
         .iter()
         .map(|body| {
-            let cleaned = cleaned_slots(body, program.tables());
+            let cleaned = cleaned_slots(body, tables);
             body.params
                 .iter()
                 .enumerate()

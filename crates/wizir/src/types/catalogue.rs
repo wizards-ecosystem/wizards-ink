@@ -242,7 +242,7 @@ fn parse(
         .or_else(|| written.strip_prefix("read "))
         .unwrap_or(written)
         .trim();
-    let mut read = |types: &mut Types, part: &str| parse(types, line, part, vars, module);
+    let read = |types: &mut Types, part: &str| parse(types, line, part, vars, module);
     if let Some(inner) = ty.strip_suffix('?') {
         let inner = read(types, inner);
         return types.intern(Shape::Enum(OPTION, vec![inner]));

@@ -3,9 +3,9 @@ use crate::check::types::{InterfaceId, Ty};
 use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use wizir::code::{
-    BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, TypeId,
-    Writeback,
+    Binding, BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl,
+    Mode as OperandMode, Op, Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root,
+    ScalarType, Shape, TypeId, Writeback,
 };
 use wizir::ids::{ExprId, Site};
 use wizir::ids::{FnId, ModuleId};
@@ -92,6 +92,8 @@ struct OpenDictionary {
     start: Reg,
     size: u32,
     filled: u32,
+    expected: TypeId,
+    children: Vec<TypeId>,
 }
 
 impl<'checked> Compiler<'checked> {
@@ -354,7 +356,10 @@ impl<'checked> Compiler<'checked> {
         match target {
             CallTarget::Fn(id) => {
                 let passed = match self.dictionary_steps(expr) {
-                    Some(steps) => self.pass_dictionaries(window + 1, &steps, at, &[]),
+                    Some(steps) => {
+                        let expected = self.dictionary_types_for_call(expr, id);
+                        self.pass_dictionaries(window + 1, &steps, &expected, at, &[])
+                    }
                     None => 0,
                 };
                 let function = self.callee_at(expr, id);
@@ -535,11 +540,39 @@ impl<'checked> Compiler<'checked> {
         });
     }
 
+    pub(super) fn dictionary_types_for_args(&mut self, function: FnId, args: &[Ty]) -> Vec<TypeId> {
+        let witnesses = self.checked.world.fn_info(function).witnesses.clone();
+        let arguments: Vec<TypeId> = args.iter().map(|ty| self.type_of(ty)).collect();
+        let binding = Binding::of(&arguments);
+        witnesses
+            .iter()
+            .map(|witness| {
+                let (interface, parts) = super::witness_type(&mut self.program.types, witness);
+                let template = self.program.types.intern(Shape::Dict(interface, parts));
+                self.program
+                    .types
+                    .instantiate(template, &binding)
+                    .expect("a call binds its witness types")
+            })
+            .collect()
+    }
+
+    fn dictionary_types_for_call(&mut self, expr: ExprId, function: FnId) -> Vec<TypeId> {
+        let args = self
+            .frame_tables()
+            .call_type_args
+            .get(&expr)
+            .cloned()
+            .unwrap_or_default();
+        self.dictionary_types_for_args(function, &args)
+    }
+
     /// The count of dictionaries seated from `first` on, each its conformance's index and its bounds'.
     fn pass_dictionaries(
         &mut self,
         first: Reg,
         steps: &[Evidence],
+        expected: &[TypeId],
         at: At,
         pending: &[CleanupDrop],
     ) -> u32 {
@@ -549,6 +582,10 @@ impl<'checked> Compiler<'checked> {
             let dst = match open.last() {
                 Some(parent) => parent.start + parent.filled,
                 None => first + passed,
+            };
+            let ty = match open.last() {
+                Some(parent) => parent.children[parent.filled as usize],
+                None => expected[passed as usize],
             };
             self.note_ownership(dst, OwnershipClass::Counted);
             match *step {
@@ -562,6 +599,7 @@ impl<'checked> Compiler<'checked> {
                 }
                 Evidence::Conformance(id) => {
                     let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
+                    let children = self.dictionary_children(id.0, ty);
                     if size > 0 {
                         let start = self.temps(size);
                         open.push(OpenDictionary {
@@ -570,10 +608,13 @@ impl<'checked> Compiler<'checked> {
                             start,
                             size,
                             filled: 0,
+                            expected: ty,
+                            children,
                         });
                         continue;
                     }
-                    self.emit_pending(Op::Dictionary(dst, id.0, dst, 0), at, pending);
+                    let pc = self.emit_pending(Op::Dictionary(dst, id.0, dst, 0), at, pending);
+                    self.narrow(pc, ty);
                 }
             }
             loop {
@@ -586,14 +627,38 @@ impl<'checked> Compiler<'checked> {
                     break;
                 }
                 let done = open.pop().expect("an open dictionary");
-                self.emit_pending(
+                let pc = self.emit_pending(
                     Op::Dictionary(done.dst, done.conformance, done.start, done.size),
                     at,
                     pending,
                 );
+                self.narrow(pc, done.expected);
             }
         }
         passed
+    }
+
+    fn dictionary_children(&mut self, id: u32, expected: TypeId) -> Vec<TypeId> {
+        let declared = &self.program.conformances[id as usize];
+        let interface = declared.interface.expect("evidence has an interface");
+        let args = declared.args.clone();
+        let witnesses = declared.witnesses.clone();
+        let types = &mut self.program.types;
+        let template = types.intern(Shape::Dict(interface, args));
+        let mut binding = Binding::default();
+        assert!(
+            types.bind(template, expected, &mut binding),
+            "evidence meets its dictionary type"
+        );
+        witnesses
+            .into_iter()
+            .map(|(interface, args)| {
+                let template = types.intern(Shape::Dict(interface, args));
+                types
+                    .instantiate(template, &binding)
+                    .expect("evidence binds its witnesses")
+            })
+            .collect()
     }
 
     /// A call of the implementation the `bound` dictionary names, its own dictionaries after the arguments.
@@ -603,6 +668,7 @@ impl<'checked> Compiler<'checked> {
         call: BoundCall,
         function: FnId,
         steps: &[Evidence],
+        expected: &[TypeId],
         pending: &[CleanupDrop],
     ) {
         let BoundCall {
@@ -613,7 +679,7 @@ impl<'checked> Compiler<'checked> {
             at,
             ..
         } = call;
-        let passed = self.pass_dictionaries(window + count, steps, at, pending);
+        let passed = self.pass_dictionaries(window + count, steps, expected, at, pending);
         self.emit_pending(
             Op::Call(
                 dst,
@@ -636,8 +702,8 @@ impl<'checked> Compiler<'checked> {
         pending: &[CleanupDrop],
     ) {
         let BoundCall { expr, dst, at, .. } = call;
-        if let Some((function, steps)) = self.requirement_target(expr) {
-            return self.call_implementation(call, function, &steps, pending);
+        if let Some((function, steps, expected)) = self.requirement_target(expr) {
+            return self.call_implementation(call, function, &steps, &expected, pending);
         }
         let erased = self.erased_requirement(interface, requirement, bound);
         let arms = self.conformance_arms(interface, requirement);
@@ -1107,7 +1173,13 @@ impl<'checked> Compiler<'checked> {
         };
         if let Some(callee) = callee {
             let passed = match self.dictionary_steps(expr) {
-                Some(steps) => self.pass_dictionaries(window + count, &steps, at, pending),
+                Some(steps) => {
+                    let CallTarget::Fn(id) = resolution.target else {
+                        unreachable!("only a named function passes dictionaries")
+                    };
+                    let expected = self.dictionary_types_for_call(expr, id);
+                    self.pass_dictionaries(window + count, &steps, &expected, at, pending)
+                }
                 None => 0,
             };
             self.emit_pending(
