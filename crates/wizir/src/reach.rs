@@ -45,7 +45,7 @@ pub fn reach(program: &Program, entry: Entry) -> Reach {
         seen: vec![false; program.bodies.len()],
         pending: Vec::new(),
         made: vec![false; program.world.structs.len()],
-        produced: BTreeSet::new(),
+        builtins: BTreeSet::new(),
     };
     walk.construct(program.world.caps);
     walk.body(start);
@@ -66,28 +66,7 @@ struct Walk<'program> {
     pending: Vec<BodyId>,
     /// The structs a value of which can exist in the run.
     made: Vec<bool>,
-    /// The type names a reached builtin can produce a value of.
-    produced: BTreeSet<&'static str>,
-}
-
-/// The identifiers a type or declaration text names.
-fn names(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
-        .filter(|word| word.starts_with(|c: char| c.is_ascii_uppercase()))
-}
-
-/// The language's own type a name declares, by the word after its kind.
-fn declaration(name: &str) -> Option<&'static str> {
-    crate::language::types().iter().find_map(|ty| {
-        let text: &'static str = ty.declaration.as_ref();
-        let mut words = text.split_whitespace();
-        words
-            .find(|word| matches!(*word, "struct" | "resource" | "enum"))
-            .and_then(|_| words.next())
-            .map(|word| word.trim_end_matches(|c: char| !(c == '_' || c.is_ascii_alphanumeric())))
-            .is_some_and(|declared| declared == name)
-            .then_some(text)
-    })
+    builtins: BTreeSet<BuiltinId>,
 }
 
 impl Walk<'_> {
@@ -117,29 +96,15 @@ impl Walk<'_> {
         }
     }
 
-    /// The structs a type text names, and the ones the language's own types it names hold in their fields.
-    fn produce(&mut self, text: &'static str) {
-        let mut pending: Vec<&'static str> = names(text).collect();
-        while let Some(name) = pending.pop() {
-            if !self.produced.insert(name) {
-                continue;
-            }
-            if let Some(declared) = declaration(name) {
-                pending.extend(names(declared));
-            }
-            let structs = &self.program.world.structs;
-            let named: Vec<_> = (0..structs.len())
-                .filter(|&at| structs[at].name.rsplit('.').next() == Some(name))
-                .collect();
-            for at in named {
-                self.construct(crate::ids::StructId(at as u32));
-            }
-        }
-    }
-
     fn builtin(&mut self, id: BuiltinId) {
-        let row = self.program.world.builtins[id.0 as usize].row;
-        self.produce(row.result.as_ref());
+        if !self.builtins.insert(id) {
+            return;
+        }
+        let builtin = self.program.world.builtins[id.0 as usize];
+        for &produced in crate::types::catalogue::result_structs(builtin.id) {
+            self.construct(produced);
+        }
+        let row = builtin.row;
         let capability = matches!(row.kind, Builtin::Cap(op) if !op.is_ambient());
         for &effect in &row.effects {
             self.reach.effects.insert(effect);

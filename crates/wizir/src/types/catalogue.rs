@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use crate::code::{Shape, TypeId, Types};
-use crate::ids::{EnumId, StructId};
+use crate::ids::{BuiltinId, EnumId, StructId};
 use crate::language::{self, Nominal};
 use crate::numeric::{FloatKind, IntKind, NumKind};
 use crate::prelude::OPTION;
@@ -70,6 +70,48 @@ fn catalogue() -> &'static Catalogue {
             declarations,
         }
     })
+}
+
+/// The structs a builtin result can contain, through its type arguments, fields and payloads.
+pub(crate) fn result_structs(builtin: BuiltinId) -> &'static [StructId] {
+    static RESULTS: OnceLock<Vec<Vec<StructId>>> = OnceLock::new();
+    let results = RESULTS.get_or_init(|| {
+        let catalogue = catalogue();
+        let (mut structs, mut enums) = (Vec::new(), Vec::new());
+        for (row, declaration) in language::types().iter().zip(&catalogue.declarations) {
+            match row.nominal() {
+                Nominal::Struct(_) => structs.push(declaration),
+                Nominal::Enum(..) => enums.push(declaration),
+            }
+        }
+        catalogue
+            .signatures
+            .iter()
+            .map(|signature| {
+                let mut seen = std::collections::BTreeSet::new();
+                let mut pending = vec![signature.result];
+                let mut made = Vec::new();
+                while let Some(id) = pending.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    let shape = catalogue.types.shape(id);
+                    pending.extend(shape.components());
+                    let declaration = match shape {
+                        Shape::Struct(id, _) => {
+                            made.push(*id);
+                            structs[id.0 as usize]
+                        }
+                        Shape::Enum(id, _) => enums[id.0 as usize],
+                        _ => continue,
+                    };
+                    pending.extend(declaration.fields.iter().flatten().copied());
+                }
+                made
+            })
+            .collect()
+    });
+    &results[builtin.0 as usize]
 }
 
 /// A builtin's signature as templates in `types`.
