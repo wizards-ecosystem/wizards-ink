@@ -14,6 +14,7 @@ enum Open {
     Dir(String),
     File {
         path: String,
+        node: Option<u64>,
         at: usize,
         readable: bool,
         writable: bool,
@@ -22,13 +23,20 @@ enum Open {
     },
 }
 
+#[derive(Debug)]
+struct Node {
+    modified_ms: i64,
+    read_only: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Handles {
     next: Handle,
     open: BTreeMap<Handle, Open>,
     nodes: BTreeMap<String, u64>,
-    /// The last identity given out; one is never given out twice, as a host's inode is not while
-    /// a name that held it is observed.
+    metadata: BTreeMap<u64, Node>,
+    live_files: BTreeMap<u64, String>,
+    unlinked_files: BTreeMap<u64, Vec<u8>>,
     last_node: u64,
 }
 
@@ -121,7 +129,7 @@ impl SimulationDriver {
             }
             FsRequest::Open { dir, path, mode } => {
                 let reads = matches!(mode, OpenMode::Read | OpenMode::Entry);
-                let target = if *mode == OpenMode::Entry {
+                let target = if matches!(mode, OpenMode::Entry | OpenMode::CreateNew) {
                     self.entry(*dir, path)?
                 } else {
                     self.beneath(*dir, path)?
@@ -143,15 +151,22 @@ impl SimulationDriver {
                             return Err(failure(io::ErrorKind::NotFound, target));
                         }
                     }
-                    OpenMode::CreateNew if exists => {
+                    OpenMode::CreateNew
+                        if exists
+                            || self.links.contains_key(&target)
+                            || self.others.contains(&target)
+                            || self.is_directory(&target) =>
+                    {
                         return Err(failure(io::ErrorKind::AlreadyExists, target));
                     }
                     OpenMode::Truncate | OpenMode::CreateNew => self.store(target.clone(), &[])?,
                     OpenMode::Append if !exists => self.store(target.clone(), &[])?,
                     OpenMode::Append => {}
                 }
+                let node = self.files.contains_key(&target).then(|| self.node(&target));
                 Ok(FsReply::Handle(self.adopt(Open::File {
                     path: target,
+                    node,
                     at: 0,
                     readable: reads,
                     writable: !reads,
@@ -160,13 +175,19 @@ impl SimulationDriver {
                 })))
             }
             FsRequest::CreatePrivate { dir, path } => {
-                let target = self.beneath(*dir, path)?;
-                if self.files.contains_key(&target) {
+                let target = self.entry(*dir, path)?;
+                if self.files.contains_key(&target)
+                    || self.links.contains_key(&target)
+                    || self.others.contains(&target)
+                    || self.is_directory(&target)
+                {
                     return Err(failure(io::ErrorKind::AlreadyExists, target));
                 }
                 self.store(target.clone(), &[])?;
+                let node = Some(self.node(&target));
                 Ok(FsReply::Handle(self.adopt(Open::File {
                     path: target,
+                    node,
                     at: 0,
                     readable: false,
                     writable: true,
@@ -175,10 +196,10 @@ impl SimulationDriver {
                 })))
             }
             FsRequest::Read { file, max } => {
-                let (path, at, readable) = match self.handles.open.get(file) {
+                let (path, node, at, readable) = match self.handles.open.get(file) {
                     Some(Open::File {
-                        path, at, readable, ..
-                    }) => (path.clone(), *at, *readable),
+                        path, node, at, readable, ..
+                    }) => (path.clone(), *node, *at, *readable),
                     _ => return Err(Self::unknown(*file)),
                 };
                 if !readable {
@@ -187,7 +208,10 @@ impl SimulationDriver {
                         "not open for reading",
                     ));
                 }
-                let data = self.load(&path)?;
+                let data = match node {
+                    Some(node) => self.file_bytes(node)?.to_vec(),
+                    None => self.load(&path)?,
+                };
                 let end = data
                     .len()
                     .min(at.saturating_add((*max).min(READ_CHUNK) as usize));
@@ -198,14 +222,14 @@ impl SimulationDriver {
                 Ok(FsReply::Bytes(chunk))
             }
             FsRequest::Write { file, bytes } => {
-                let (path, at, writable, append) = match self.handles.open.get(file) {
+                let (node, at, writable, append) = match self.handles.open.get(file) {
                     Some(Open::File {
-                        path,
+                        node,
                         at,
                         writable,
                         append,
                         ..
-                    }) => (path.clone(), *at, *writable, *append),
+                    }) => (*node, *at, *writable, *append),
                     _ => return Err(Self::unknown(*file)),
                 };
                 if !writable {
@@ -214,13 +238,14 @@ impl SimulationDriver {
                         "not open for writing",
                     ));
                 }
-                let mut data = self.load(&path)?;
+                let node = node.ok_or_else(|| failure(io::ErrorKind::NotFound, "file"))?;
+                let mut data = self.file_bytes(node)?.to_vec();
                 let start = if append { data.len() } else { at };
                 if data.len() < start + bytes.len() {
                     data.resize(start + bytes.len(), 0);
                 }
                 data[start..start + bytes.len()].copy_from_slice(bytes);
-                self.store(path, &data)?;
+                self.write_node(node, &data)?;
                 if let Some(Open::File { at, .. }) = self.handles.open.get_mut(file) {
                     *at = start + bytes.len();
                 }
@@ -231,10 +256,10 @@ impl SimulationDriver {
                 _ => Err(Self::unknown(*file)),
             },
             FsRequest::FileStat { file } => match self.handles.open.get(file) {
-                Some(Open::File { path, .. }) => {
-                    let path = path.clone();
-                    self.describe(path)
+                Some(Open::File { node: Some(node), .. }) => {
+                    self.file_metadata(*node).map(FsReply::Metadata)
                 }
+                Some(Open::File { path, .. }) => self.describe(path.clone()),
                 _ => Err(Self::unknown(*file)),
             },
             FsRequest::Stat { dir, path, follow } => {
@@ -261,7 +286,8 @@ impl SimulationDriver {
                 if !self.is_directory(parent(&target)) {
                     return Err(self.not_a_directory(parent(&target)));
                 }
-                self.directories.insert(target);
+                self.directories.insert(target.clone());
+                self.node(&target);
                 Ok(FsReply::Done)
             }
             FsRequest::Mkdir {
@@ -283,7 +309,9 @@ impl SimulationDriver {
                 let mut built = String::new();
                 for part in target.split('/').filter(|part| !part.is_empty()) {
                     built = format!("{built}/{part}");
-                    self.directories.insert(built.clone());
+                    if self.directories.insert(built.clone()) {
+                        self.node(&built);
+                    }
                 }
                 Ok(FsReply::Done)
             }
@@ -311,11 +339,17 @@ impl SimulationDriver {
                         return Err(failure(io::ErrorKind::DirectoryNotEmpty, target));
                     }
                     self.directories.remove(&target);
-                    self.handles.nodes.remove(&target);
+                    if let Some(node) = self.handles.nodes.remove(&target) {
+                        self.handles.metadata.remove(&node);
+                    }
+                    self.read_only.remove(&target);
                     return Ok(FsReply::Done);
                 }
                 let target = self.beneath(*dir, path)?;
                 if self.links.remove(&target).is_some() || self.others.remove(&target) {
+                    if let Some(node) = self.handles.nodes.remove(&target) {
+                        self.handles.metadata.remove(&node);
+                    }
                     return Ok(FsReply::Done);
                 }
                 if *what == Removal::Tree {
@@ -326,20 +360,46 @@ impl SimulationDriver {
                         return Err(failure(io::ErrorKind::NotFound, target));
                     }
                     let prefix = format!("{target}/");
+                    let removed: Vec<_> = self
+                        .files
+                        .keys()
+                        .filter(|name| name.starts_with(&prefix))
+                        .cloned()
+                        .collect();
+                    for name in &removed {
+                        self.retire_file(name);
+                    }
                     self.files
                         .retain(|name, _| name != &target && !name.starts_with(&prefix));
                     self.directories
                         .retain(|name| name != &target && !name.starts_with(&prefix));
                     self.links.retain(|name, _| !name.starts_with(&prefix));
+                    self.others.retain(|name| !name.starts_with(&prefix));
+                    let removed_nodes: Vec<_> = self
+                        .handles
+                        .nodes
+                        .iter()
+                        .filter(|(name, _)| name.starts_with(&prefix) || name.as_str() == target)
+                        .map(|(name, node)| (name.clone(), *node))
+                        .collect();
+                    for (name, node) in removed_nodes {
+                        self.handles.nodes.remove(&name);
+                        if !self.handles.unlinked_files.contains_key(&node) {
+                            self.handles.metadata.remove(&node);
+                        }
+                    }
+                    self.read_only.retain(|name| !name.starts_with(&prefix) && name != &target);
                     return Ok(FsReply::Done);
                 }
                 if self.is_directory(&target) {
                     return Err(failure(io::ErrorKind::IsADirectory, target));
                 }
-                if self.files.remove(&target).is_none() {
+                if !self.files.contains_key(&target) {
                     return Err(failure(io::ErrorKind::NotFound, target));
                 }
-                self.handles.nodes.remove(&target);
+                self.retire_file(&target);
+                self.files.remove(&target);
+                self.read_only.remove(&target);
                 Ok(FsReply::Done)
             }
             FsRequest::Replace {
@@ -368,42 +428,56 @@ impl SimulationDriver {
                         "{target} changed since it was observed"
                     )));
                 }
-                self.store(target.clone(), bytes)?;
-                self.handles.nodes.remove(&target);
+                if found.is_some() {
+                    self.retire_file(&target);
+                    self.files.remove(&target);
+                }
+                self.store(target, bytes)?;
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
                 let source = self.beneath(*dir, from)?;
                 let target = self.beneath(*dir, to)?;
+                if source == target {
+                    return if self.files.contains_key(&source) || self.is_directory(&source) {
+                        Ok(FsReply::Done)
+                    } else {
+                        Err(failure(io::ErrorKind::NotFound, source))
+                    };
+                }
                 if !self.files.contains_key(&source) && self.is_directory(&source) {
                     return self.rename_directory(&source, &target);
                 }
                 if self.is_directory(&target) {
                     return Err(failure(io::ErrorKind::IsADirectory, target));
                 }
-                let bytes = self
-                    .files
-                    .remove(&source)
-                    .ok_or_else(|| failure(io::ErrorKind::NotFound, source.clone()))?;
-                match self.handles.nodes.remove(&source) {
-                    Some(node) => {
-                        self.handles.nodes.insert(target.clone(), node);
-                    }
-                    None => {
-                        self.handles.nodes.remove(&target);
-                    }
+                if !self.files.contains_key(&source) {
+                    return Err(failure(io::ErrorKind::NotFound, source));
                 }
+                let node = self.node(&source);
+                if self.files.contains_key(&target) {
+                    self.retire_file(&target);
+                }
+                let source_read_only = self.read_only.remove(&source);
+                self.read_only.remove(&target);
+                if source_read_only {
+                    self.read_only.insert(target.clone());
+                }
+                let bytes = self.files.remove(&source).expect("source checked");
+                self.handles.nodes.remove(&source);
+                self.handles.nodes.insert(target.clone(), node);
+                self.handles.live_files.insert(node, target.clone());
                 self.files.insert(target, bytes);
                 Ok(FsReply::Done)
             }
             FsRequest::Lock { file } => {
-                let path = match self.handles.open.get(file) {
-                    Some(Open::File { path, .. }) => path.clone(),
+                let node = match self.handles.open.get(file) {
+                    Some(Open::File { node, .. }) => *node,
                     _ => return Err(Self::unknown(*file)),
                 };
                 let held = self.handles.open.iter().any(|(other, open)| {
                     other != file
-                        && matches!(open, Open::File { path: held, locked: true, .. } if *held == path)
+                        && matches!(open, Open::File { node: held, locked: true, .. } if *held == node)
                 });
                 if !held && let Some(Open::File { locked, .. }) = self.handles.open.get_mut(file) {
                     *locked = true;
@@ -411,7 +485,17 @@ impl SimulationDriver {
                 Ok(FsReply::Flag(!held))
             }
             FsRequest::Close { handle } => {
-                self.handles.open.remove(handle);
+                let closed = self.handles.open.remove(handle);
+                if let Some(Open::File { node: Some(node), .. }) = closed
+                    && !self.handles.open.values().any(|open| {
+                        matches!(open, Open::File { node: Some(held), .. } if *held == node)
+                    })
+                {
+                    self.handles.unlinked_files.remove(&node);
+                    if !self.handles.live_files.contains_key(&node) {
+                        self.handles.metadata.remove(&node);
+                    }
+                }
                 Ok(FsReply::Done)
             }
         }
@@ -437,6 +521,9 @@ impl SimulationDriver {
         }
         if !self.is_directory(parent(target)) {
             return Err(failure(io::ErrorKind::NotFound, target));
+        }
+        if let Some(node) = self.handles.nodes.remove(target) {
+            self.handles.metadata.remove(&node);
         }
         let moved = |name: String| -> String {
             if name == source {
@@ -467,6 +554,13 @@ impl SimulationDriver {
             .into_iter()
             .map(|(name, node)| (moved(name), node))
             .collect();
+        for path in self.handles.live_files.values_mut() {
+            *path = moved(std::mem::take(path));
+        }
+        self.read_only = std::mem::take(&mut self.read_only)
+            .into_iter()
+            .map(moved)
+            .collect();
         Ok(FsReply::Done)
     }
 
@@ -487,10 +581,11 @@ impl SimulationDriver {
             return Err(failure(io::ErrorKind::NotFound, target));
         };
         let identity = self.node(&target);
+        let modified_ms = self.handles.metadata[&identity].modified_ms;
         Ok(Metadata {
             kind,
             size: size as u64,
-            modified_ms: self.now_ms,
+            modified_ms,
             identity: format!("sim:{identity}"),
             read_only: self.read_only.contains(&target),
         })
@@ -534,10 +629,68 @@ impl SimulationDriver {
             return node;
         }
         self.handles.last_node += 1;
-        self.handles
-            .nodes
-            .insert(path.to_string(), self.handles.last_node);
-        self.handles.last_node
+        let node = self.handles.last_node;
+        self.handles.nodes.insert(path.to_string(), node);
+        self.handles.metadata.insert(
+            node,
+            Node {
+                modified_ms: self.now_ms,
+                read_only: self.read_only.contains(path),
+            },
+        );
+        if self.files.contains_key(path) {
+            self.handles.live_files.insert(node, path.to_string());
+        }
+        node
+    }
+
+    fn file_bytes(&self, node: u64) -> io::Result<&[u8]> {
+        if let Some(path) = self.handles.live_files.get(&node) {
+            self.files.get(path).map(Vec::as_slice)
+        } else {
+            self.handles.unlinked_files.get(&node).map(Vec::as_slice)
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("file identity {node}")))
+    }
+
+    fn file_metadata(&self, node: u64) -> Result<Metadata, FsFailure> {
+        let bytes = self.file_bytes(node)?;
+        let found = &self.handles.metadata[&node];
+        Ok(Metadata {
+            kind: Kind::File,
+            size: bytes.len() as u64,
+            modified_ms: found.modified_ms,
+            identity: format!("sim:{node}"),
+            read_only: found.read_only,
+        })
+    }
+
+    fn retire_file(&mut self, path: &str) {
+        let node = self.node(path);
+        self.handles.nodes.remove(path);
+        self.handles.live_files.remove(&node);
+        if self.handles.open.values().any(|open| {
+            matches!(open, Open::File { node: Some(held), .. } if *held == node)
+        }) {
+            self.handles
+                .unlinked_files
+                .insert(node, self.files[path].clone());
+        } else {
+            self.handles.metadata.remove(&node);
+        }
+    }
+
+    fn write_node(&mut self, node: u64, bytes: &[u8]) -> io::Result<()> {
+        if self.handles.metadata[&node].read_only {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "file"));
+        }
+        if let Some(path) = self.handles.live_files.get(&node).cloned() {
+            self.store(path, bytes)
+        } else {
+            self.handles.unlinked_files.insert(node, bytes.to_vec());
+            self.handles.metadata.get_mut(&node).unwrap().modified_ms = self.now_ms;
+            Ok(())
+        }
     }
 
     fn not_a_directory(&self, path: &str) -> FsFailure {
@@ -664,7 +817,10 @@ impl SimulationDriver {
         if parent_missing {
             return Err(io::Error::new(io::ErrorKind::NotFound, path));
         }
-        self.files.insert(path, bytes.to_vec());
+        let node = self.node(&path);
+        self.handles.metadata.get_mut(&node).unwrap().modified_ms = self.now_ms;
+        self.files.insert(path.clone(), bytes.to_vec());
+        self.handles.live_files.insert(node, path);
         Ok(())
     }
 }
