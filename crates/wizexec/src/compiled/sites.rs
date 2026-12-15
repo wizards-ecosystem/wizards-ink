@@ -79,6 +79,26 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         }
         writeln!(rendered, "  --> {}", location(suppressed, sites, names))
             .expect("a String accepts every write");
+        if matches!(suppressed.cause, Cause::Memory(Refused::Exhausted))
+            && suppressed.suppressed.is_empty()
+        {
+            let before = pending.len();
+            while pending.last().is_some_and(|next| {
+                next.cause == suppressed.cause
+                    && next.suppressed.is_empty()
+                    && next.trace.first() == suppressed.trace.first()
+            }) {
+                pending.pop();
+            }
+            if pending.len() < before {
+                writeln!(
+                    rendered,
+                    "  ... {} more identical failures ...",
+                    before - pending.len()
+                )
+                .expect("a String accepts every write");
+            }
+        }
     }
     rendered
 }

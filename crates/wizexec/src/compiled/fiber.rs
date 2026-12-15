@@ -10,6 +10,10 @@ use super::failure::{Cause, Failure};
 
 const HEADROOM: usize = 64 << 10;
 
+pub(super) fn recovered(here: usize, floor: usize) -> bool {
+    here.saturating_sub(floor) >= HEADROOM / 2
+}
+
 /// Runs the root task on its reserved coroutine stack.
 pub(super) fn run(
     profile: ExecutionProfile,

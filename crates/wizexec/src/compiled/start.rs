@@ -372,7 +372,13 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
             } else {
                 (*context).admission = abi::Admission::Cleanup;
                 let status = close(context, value.as_ptr());
-                finish_closes(context, status)
+                if status == abi::UNWINDING
+                    && super::fiber::recovered(ptr::from_ref(&result).addr(), (*context).floor)
+                {
+                    finish_closes(context, status)
+                } else {
+                    status
+                }
             }
         };
         // SAFETY: The task retains the prior failure until all its closers return.
