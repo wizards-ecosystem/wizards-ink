@@ -158,8 +158,8 @@ docs = "A file opened through a directory, closed exactly once."
 
 [[type]]
 module = "fs"
-declaration = "struct Metadata { kind: fs.Kind, size: Int, modified_ms: Int, identity: String }"
-docs = "What `fs.stat` or `fs.lstat` found: the kind, size, modification time and identity of what a name leads to, or for `lstat` of the entry itself."
+declaration = "struct Metadata { kind: fs.Kind, size: Int, modified_ms: Int, identity: String, read_only: Bool }"
+docs = "What `fs.stat` or `fs.lstat` found: the kind, size, modification time, identity and whether its permissions refuse a write, of what a name leads to, or for `lstat` of the entry itself."
 
 [[type]]
 module = "env"
@@ -265,8 +265,8 @@ docs = "Why a `parse_int` or `parse_float` did not work."
 
 [[type]]
 module = "fs"
-declaration = "enum Error { NotFound(String), PermissionDenied(String), Other(String), Denied(Denial), Unsupported(String) }"
-docs = "Why a filesystem call did not work."
+declaration = "enum Error { NotFound(String), PermissionDenied(String), Other(String), Denied(Denial), Unsupported(String), Changed(String), Unsynced(String) }"
+docs = "Why a filesystem call did not work. `Changed`: a name no longer held what the caller observed, and nothing changed. `Unsynced`: the change was made, but the host did not confirm it durable."
 
 [[type]]
 declaration = "enum Desc<T> { Desc(T) }"
@@ -4826,6 +4826,16 @@ allocates = true
 implementation = "cap stat"
 
 [[function]]
+name = "mkdir"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap mkdir"
+
+[[function]]
 name = "mkdir_all"
 module = "fs"
 params = ["fs.Dir", "String"]
@@ -4846,6 +4856,16 @@ allocates = true
 implementation = "cap remove-file"
 
 [[function]]
+name = "remove_dir"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap remove-dir"
+
+[[function]]
 name = "remove_dir_all"
 module = "fs"
 params = ["fs.Dir", "String"]
@@ -4864,6 +4884,16 @@ uses = ["fs.write"]
 behavior = ["state", "nonportable"]
 allocates = true
 implementation = "cap rename-replace"
+
+[[function]]
+name = "replace"
+module = "fs"
+params = ["fs.Dir", "String", "Bytes", "fs.Metadata?"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap replace"
 
 [[function]]
 name = "open_read"

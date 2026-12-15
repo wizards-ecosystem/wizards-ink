@@ -683,6 +683,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `list_dir` | `fn list_dir(Dir, String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `list_dir` | `fn list_dir(String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `lstat` | `fn lstat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `mkdir` | `fn mkdir(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `mkdir_all` | `fn mkdir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `open_append` | `fn open_append(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `open_entry` | `fn open_entry(Dir, String) -> Result<File, Error>` | primitive | fs.read | state, nonportable |
@@ -697,9 +698,11 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `read_text` | `fn read_text(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `read_write` | `fn read_write(Caps, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
 | `std.fs` | `read_write` | `fn read_write(Dir, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
+| `std.fs` | `remove_dir` | `fn remove_dir(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `remove_dir_all` | `fn remove_dir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `remove_file` | `fn remove_file(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `replace` | `fn replace(Dir, String, Bytes, Option<Metadata>) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `stat` | `fn stat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `stat` | `fn stat(read File) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `sync` | `fn sync(inout File) -> Result<(), Error>` | primitive | fs.write | state, nonportable |

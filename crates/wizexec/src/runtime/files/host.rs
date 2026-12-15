@@ -6,7 +6,9 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
 use super::bound_remainder;
-use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode};
+use super::{
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
+};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -145,18 +147,34 @@ impl HostFiles {
                 let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
-            FsRequest::Mkdir { dir, path } => {
-                self.dir(*dir)?.create_dir_all(path.to_path()?)?;
-                Ok(FsReply::Done)
-            }
-            FsRequest::Remove { dir, path, all } => {
+            FsRequest::Mkdir { dir, path, all } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
                 if *all {
-                    dir.remove_dir_all(path)?;
+                    dir.create_dir_all(path)?;
                 } else {
-                    dir.remove_file(path)?;
+                    dir.create_dir(path)?;
+                    sync_parent(dir, path).map_err(|error| unsynced(path, &error))?;
                 }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Remove { dir, path, what } => {
+                let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
+                match what {
+                    Removal::File => dir.remove_file(path)?,
+                    Removal::Dir => dir.remove_dir(path)?,
+                    Removal::Tree => dir.remove_dir_all(path)?,
+                }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Replace {
+                dir,
+                path,
+                bytes,
+                expected,
+            } => {
+                replace(self.dir(*dir)?, path.to_path()?, bytes, expected.as_ref())?;
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
@@ -239,6 +257,140 @@ impl HostFiles {
             root.open_dir(rest)?
         })
     }
+}
+
+/// The bytes are written and synced under a fresh sibling name, which takes the target's name
+/// in one rename once the name is seen to still hold what `expected` describes. An existing
+/// file's permissions carry over, and the sibling is private to its owner until they do.
+fn replace(
+    dir: &Dir,
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&Metadata>,
+) -> Result<(), FsFailure> {
+    static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if path.file_name().is_none() {
+        return Err(FsFailure::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} names no file", path.display()),
+        )));
+    }
+    let found = observe(dir, path)?;
+    let permissions = match &found {
+        Some(found) if found.kind == Kind::File && found.read_only => {
+            return Err(FsFailure::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is read-only", path.display()),
+            )));
+        }
+        Some(found) if found.kind == Kind::File => Some(dir.symlink_metadata(path)?.permissions()),
+        Some(_) => {
+            return Err(FsFailure::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )));
+        }
+        None => None,
+    };
+    if found.as_ref() != expected {
+        return Err(changed(path));
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() {
+        cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let (staged, mut file) = loop {
+        let count = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let staged = path.with_file_name(format!(".wzi-{}-{count}", std::process::id()));
+        match dir.open_with(&staged, &options) {
+            Ok(file) => break (staged, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| match permissions {
+            Some(permissions) => file.set_permissions(permissions),
+            None => Ok(()),
+        })
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let installed = written.map_err(FsFailure::from).and_then(|()| {
+        if observe(dir, path)?.as_ref() == expected {
+            Ok(dir.rename(&staged, dir, path)?)
+        } else {
+            Err(changed(path))
+        }
+    });
+    if let Err(failure) = installed {
+        return Err(match dir.remove_file(&staged) {
+            Ok(()) => failure,
+            Err(cleanup) => noted(failure, &format!("{} remains: {cleanup}", staged.display())),
+        });
+    }
+    sync_parent(dir, path).map_err(|error| unsynced(path, &error))
+}
+
+/// What the name holds now, its last component never followed; `None` when it holds nothing.
+fn observe(dir: &Dir, path: &Path) -> Result<Option<Metadata>, FsFailure> {
+    match dir.symlink_metadata(path) {
+        Ok(found) => {
+            let identity = identity(dir, path, &found, false)?;
+            Ok(Some(measure(&found, identity)))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn changed(path: &Path) -> FsFailure {
+    FsFailure::Changed(format!("{} changed since it was observed", path.display()))
+}
+
+fn unsynced(path: &Path, error: &io::Error) -> FsFailure {
+    FsFailure::Unsynced(format!(
+        "{} was written, but its directory was not synced: {error}",
+        path.display()
+    ))
+}
+
+fn noted(failure: FsFailure, note: &str) -> FsFailure {
+    match failure {
+        FsFailure::Io(error) => {
+            FsFailure::Io(io::Error::new(error.kind(), format!("{error}; {note}")))
+        }
+        FsFailure::Escape(message) => FsFailure::Escape(format!("{message}; {note}")),
+        FsFailure::Changed(message) => FsFailure::Changed(format!("{message}; {note}")),
+        FsFailure::Unsynced(message) => FsFailure::Unsynced(format!("{message}; {note}")),
+        FsFailure::Unsupported(what) => FsFailure::Unsupported(what),
+    }
+}
+
+/// Makes a new or renamed entry survive a crash; only Unix can sync a directory. A `Dir` may hold
+/// a path-only descriptor, which cannot be synced, so the directory is reopened to read.
+#[cfg(unix)]
+fn sync_parent(dir: &Dir, path: &Path) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags, fsync, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let opened = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            openat(&dir.open_dir(parent)?, ".", flags, Mode::empty())
+        }
+        _ => openat(dir, ".", flags, Mode::empty()),
+    };
+    Ok(fsync(opened?)?)
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature the Unix half shares"
+)]
+fn sync_parent(_dir: &Dir, _path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -327,6 +479,7 @@ fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
             .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as i64),
         identity,
+        read_only: found.permissions().readonly(),
     }
 }
 

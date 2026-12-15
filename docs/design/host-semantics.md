@@ -90,7 +90,9 @@ virtual time to the first one, so a replay delivers it at the same point.
 A failed host call maps to a guest error by the host's error kind: `NotFound`, `PermissionDenied`,
 `Unsupported` and everything else as `Other`. `Unsupported(what)` names the path or operation the
 host could not honor and carries none of the host's message, so its text is the same on every
-target. `fs.Error` and `process.Error` both carry it, after their existing variants. A hosting
+target. `fs.Error` and `process.Error` both carry it, after their existing variants. `fs.Error`
+then has `Changed`, a precondition `fs.replace` was given no longer held and nothing changed, and
+`Unsynced`, the change was made but the directory sync failed. A hosting
 target with no filesystem or processes, such as a `wasm32` build, answers `Unsupported` for every
 filesystem and process request.
 

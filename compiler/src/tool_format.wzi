@@ -11,20 +11,14 @@ import tool_args
 import tool_args.Spec
 import tool_cli
 import tool_files
+import tool_files.Edit as Change
 import tool_json
 import tool_paths
 import toolchain
 
-/// A source `wzi fmt` reformats: the path it is shown by, its text and its canonical text.
-struct Change {
-    path: String
-    original: String
-    source: String
-}
-
 /// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
 pub fn run(caps: Caps, named: String?, words: List<String>)
-    uses env, fs.read, io, proc, process
+    uses env, fs, io, proc
 {
     let parsed = tool_args.parse(accepted, words) ?? return
     let paths = parsed.positionals
@@ -138,15 +132,9 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             out.push("formatted {changes.len()} of {checked} file{plural(checked)}\n")
         }
     }
-    if !check && !failed && changes.len() > 0 {
-        let request = tool_json.object(
-            [
-                tool_json.member("version", tool_json.number(1)),
-                tool_json.member("changes", json.Value.Array(changes.map(replacement))),
-            ],
-        )
-        if let Err(why) = tool_files.transact(caps, tree, request) {
-            tool_cli.fail(machine, "commit-failed", why)
+    if !check && !failed {
+        if let Err(failure) = tool_files.commit(caps, changes) {
+            tool_cli.fail(machine, failure.code, failure.message)
             exit(1)
         }
     }
@@ -186,16 +174,6 @@ fn level_at(
         Err(error) => return Err(unreadable(tool_paths.under(root, "wzi.toml"), error))
     }
     Ok(Some((try manifest.read("wzi.toml", text, true, running)).level))
-}
-
-fn replacement(change: Change) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("path", json.Value.Text(change.path)),
-            tool_json.member("original", json.Value.Text(change.original)),
-            tool_json.member("source", json.Value.Text(change.source)),
-        ],
-    )
 }
 
 /// The diagnostic as a problem of the report: its fields without the line and column pairs.
