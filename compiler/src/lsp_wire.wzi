@@ -5,7 +5,7 @@ import tool_wire
 
 pub enum Frame {
     End
-    Received(json.Value)
+    Received(json.Value, Int)
     Refused(String)
     Unrecoverable(String)
 }
@@ -124,7 +124,7 @@ pub fn read() -> Frame uses io {
         Err(_) => return Refused("the message body is not UTF-8")
     }
     match json.parse(text) {
-        Ok(value) => Received(value)
+        Ok(value) => Received(value, declared)
         Err(_) => Refused("the message body is not JSON")
     }
 }

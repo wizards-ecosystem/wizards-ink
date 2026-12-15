@@ -2,12 +2,14 @@ import std.json
 import diagnostics.Located
 import lsp_actions
 import lsp_paths
+import lsp_queue
 import lsp_wire
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
 import query_authority
 import query_facts
+import query_facts.Cursor
 import query_holes
 import query_members
 import query_prefix
@@ -58,6 +60,22 @@ struct Server {
     completion: Completion
     quickfix: Bool
     workspace_edits: WorkspaceEdits
+    outbox: List<json.Value>
+}
+
+enum Event {
+    Read(lsp_wire.Frame)
+    Done(generation: Int, id: json.Value, answer: Result<json.Value, (Int, String)>)
+    Commit(generation: Int)
+}
+
+struct Job {
+    id: json.Value
+    method: String
+    snapshot: Snapshot
+    cursor: Cursor
+    completion: Completion
+    documents: Map<String, Document>
 }
 
 struct Completion {
@@ -74,54 +92,255 @@ struct WorkspaceEdits {
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
     uses env, fs.read, io
 {
-    var server = Server(
-        phase: Phase.AwaitingInitialize,
-        service: query_service.new(input),
-        documents: Map<String, Document>(),
-        published: Map<String, String>(),
-        release,
-        completion: Completion(
-            kinds: (1..19).to_list().to_set(),
-            preselect: false,
-            prefix_typability: false,
-        ),
-        quickfix: false,
-        workspace_edits: WorkspaceEdits(document_changes: false, rename_files: false),
-    )
-    loop {
-        let value = match lsp_wire.read() {
-            lsp_wire.Frame.End => return Ok(())
-            lsp_wire.Frame.Received(value) => value
-            lsp_wire.Frame.Refused(why) => {
-                error(json.Value.Null, -32700, why)
-                continue
-            }
-            lsp_wire.Frame.Unrecoverable(why) => {
-                error(json.Value.Null, -32700, why)
-                return Err(why)
-            }
-        }
-        let message = match parse_message(value) {
-            Ok(Some(message)) => message
-            Ok(None) => continue
-            Err(invalid) => {
-                error(invalid.id ?? json.Value.Null, invalid.code, invalid.message)
-                continue
+    let events: Channel<Event> = channel(64)
+    scope {
+        var server = Server(
+            phase: Phase.AwaitingInitialize,
+            service: query_service.new(input),
+            documents: Map<String, Document>(),
+            published: Map<String, String>(),
+            release,
+            completion: Completion(
+                kinds: (1..19).to_list().to_set(),
+                preselect: false,
+                prefix_typability: false,
+            ),
+            quickfix: false,
+            workspace_edits: WorkspaceEdits(document_changes: false, rename_files: false),
+            outbox: [],
+        )
+        let reader = spawn {
+            loop {
+                let frame = lsp_wire.read()
+                let finished = match frame {
+                    lsp_wire.Frame.End | lsp_wire.Frame.Unrecoverable(_) => true
+                    _ => false
+                }
+                events.send(Event.Read(frame))
+                if finished {
+                    break
+                }
             }
         }
-        let method = classify(message.method)
-        if refuse_shape(message, method) {
-            continue
+        var queue = lsp_queue.empty()
+        var workers = List<Task<()>>()
+        var active_id: json.Value? = None
+        var active_generation = 0
+        var generation = 0
+        var candidate: Server? = None
+        var candidate_stop: Result<(), String>? = None
+        loop {
+            if workers.len() == 0 {
+                if let Some(pending) = lsp_queue.pop(&queue) {
+                    if pending.cancelled {
+                        if let lsp_wire.Frame.Received(value, _) = pending.frame {
+                            if let Ok(Some(message)) = parse_message(value) {
+                                let method = classify(message.method)
+                                if refuse_shape(&server, message, method) {
+                                    flush(&server)
+                                    continue
+                                }
+                                if let Some((code, why)) = lifecycle(
+                                    server.phase,
+                                    method,
+                                ) {
+                                    error(
+                                        &server,
+                                        pending.id ?? json.Value.Null,
+                                        code,
+                                        why,
+                                    )
+                                    flush(&server)
+                                    continue
+                                }
+                            }
+                        }
+                        if let Some(id) = pending.id {
+                            lsp_wire.write(
+                                tool_rpc.error(
+                                    Some(id),
+                                    -32800,
+                                    "the request was cancelled",
+                                    None,
+                                ),
+                            )
+                        }
+                        continue
+                    }
+                    if let Some(job) = feature_job(server, pending.frame) {
+                        generation += 1
+                        active_generation = generation
+                        active_id = Some(job.id)
+                        let serial = generation
+                        workers.push(
+                            spawn {
+                                let answer = snapshot_feature(job)
+                                events.send(
+                                    Event.Done(generation: serial, id: job.id, answer),
+                                )
+                            },
+                        )
+                    } else {
+                        var current = server
+                        let stop = step(caps, &current, pending.frame)
+                        if let Some(id) = pending.id {
+                            generation += 1
+                            active_generation = generation
+                            active_id = Some(id)
+                            candidate = Some(current)
+                            candidate_stop = stop
+                            let serial = generation
+                            workers.push(
+                                spawn {
+                                    events.send(Event.Commit(generation: serial))
+                                },
+                            )
+                        } else {
+                            server = current
+                            flush(&server)
+                            if let Some(stop) = stop {
+                                reader.cancel()
+                                return stop
+                            }
+                            continue
+                        }
+                    }
+                }
+            }
+            let event = events.receive() ?? return Err("the LSP event stream ended")
+            match event {
+                Event.Read(frame) => {
+                    var id: json.Value? = None
+                    if let lsp_wire.Frame.Received(value, _) = frame {
+                        if let Ok(Some(message)) = parse_message(value) {
+                            if message.method == "$/cancelRequest"
+                                && message.id.is_none() {
+                                if let Some(cancelled) = tool_json.get(
+                                    message.params,
+                                    "id",
+                                ) {
+                                    if valid_id(cancelled) {
+                                        lsp_queue.cancel(&queue, cancelled)
+                                        if active_id == Some(cancelled)
+                                            && workers.len() > 0 {
+                                            let worker =
+                                                workers.pop()
+                                                    ?? panic(
+                                                        "an active worker has a handle",
+                                                    )
+                                            worker.cancel()
+                                            active_id = None
+                                            candidate = None
+                                            candidate_stop = None
+                                            lsp_wire.write(
+                                                tool_rpc.error(
+                                                    Some(cancelled),
+                                                    -32800,
+                                                    "the request was cancelled",
+                                                    None,
+                                                ),
+                                            )
+                                        }
+                                        continue
+                                    }
+                                }
+                            }
+                            id = message.id
+                        }
+                    }
+                    if !lsp_queue.push(&queue, frame, id) {
+                        let why = "the LSP request backlog limit was exceeded"
+                        lsp_wire.write(
+                            tool_rpc.error(Some(json.Value.Null), -32000, why, None),
+                        )
+                        for worker in workers {
+                            worker.cancel()
+                        }
+                        reader.cancel()
+                        return Err(why)
+                    }
+                }
+                Event.Done(generation, id, answer) => {
+                    if generation != active_generation || workers.len() == 0 {
+                        continue
+                    }
+                    let worker = workers.pop() ?? panic("an active worker has a handle")
+                    worker.join()
+                    active_id = None
+                    lsp_wire.write(
+                        match answer {
+                            Ok(value) => tool_rpc.result(id, value)
+                            Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
+                        },
+                    )
+                }
+                Event.Commit(generation) => {
+                    if generation != active_generation || workers.len() == 0 {
+                        continue
+                    }
+                    let worker =
+                        workers.pop() ?? panic("an active transaction has a handle")
+                    worker.join()
+                    active_id = None
+                    server = candidate ?? panic("an active transaction has a candidate")
+                    candidate = None
+                    flush(&server)
+                    if let Some(stop) = candidate_stop {
+                        reader.cancel()
+                        return stop
+                    }
+                    candidate_stop = None
+                }
+            }
         }
-        if method == Method.Exit {
-            return if server.phase == Phase.ShuttingDown {
+    }
+}
+
+fn step(caps: Caps, server: inout Server, frame: lsp_wire.Frame) -> Result<(), String>?
+    uses env, fs.read
+{
+    let value = match frame {
+        lsp_wire.Frame.End => return Some(Ok(()))
+        lsp_wire.Frame.Received(value, _) => value
+        lsp_wire.Frame.Refused(why) => {
+            error(&server, json.Value.Null, -32700, why)
+            return None
+        }
+        lsp_wire.Frame.Unrecoverable(why) => {
+            error(&server, json.Value.Null, -32700, why)
+            return Some(Err(why))
+        }
+    }
+    let message = match parse_message(value) {
+        Ok(Some(message)) => message
+        Ok(None) => return None
+        Err(invalid) => {
+            error(&server, invalid.id ?? json.Value.Null, invalid.code, invalid.message)
+            return None
+        }
+    }
+    let method = classify(message.method)
+    if refuse_shape(&server, message, method) {
+        return None
+    }
+    if method == Method.Exit {
+        return Some(
+            if server.phase == Phase.ShuttingDown {
                 Ok(())
             } else {
                 Err("exit without shutdown")
-            }
-        }
-        dispatch(caps, &server, message, method)
+            },
+        )
     }
+    dispatch(caps, &server, message, method)
+    None
+}
+
+fn flush(server: inout Server) uses io {
+    for reply in server.outbox {
+        lsp_wire.write(reply)
+    }
+    server.outbox = []
 }
 
 fn parse_message(value: json.Value) -> Result<Message?, Invalid> {
@@ -206,7 +425,7 @@ fn classify(method: String) -> Method {
     }
 }
 
-fn refuse_shape(message: Message, method: Method) -> Bool uses io {
+fn refuse_shape(server: inout Server, message: Message, method: Method) -> Bool {
     let notification = match method {
         Method.Initialized | Method.Exit | Method.Cancel | Method.Document => true
         _ => false
@@ -218,6 +437,7 @@ fn refuse_shape(message: Message, method: Method) -> Bool uses io {
     if let Some(id) = message.id {
         if notification {
             error(
+                &server,
                 id,
                 -32600,
                 "`{message.method}` is a notification and must not carry an id",
@@ -232,17 +452,25 @@ fn refuse_shape(message: Message, method: Method) -> Bool uses io {
         json.Value.Array(_) if !notification && !request => false
         json.Value.Array(_) => {
             if let Some(id) = message.id {
-                error(id, -32602, "standard LSP method parameters must be an object")
+                error(
+                    &server,
+                    id,
+                    -32602,
+                    "standard LSP method parameters must be an object",
+                )
             } else {
-                show("Wizzy: standard LSP notification parameters must be an object")
+                show(
+                    &server,
+                    "Wizzy: standard LSP notification parameters must be an object",
+                )
             }
             true
         }
         _ => {
             if let Some(id) = message.id {
-                error(id, -32602, "LSP method parameters must be structured")
+                error(&server, id, -32602, "LSP method parameters must be structured")
             } else if notification {
-                show("Wizzy: notification parameters must be structured")
+                show(&server, "Wizzy: notification parameters must be structured")
             }
             true
         }
@@ -263,11 +491,11 @@ fn lifecycle(phase: Phase, method: Method) -> (Int, String)? {
 }
 
 fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
-    uses env, fs.read, io
+    uses env, fs.read
 {
     if let Some((code, why)) = lifecycle(server.phase, method) {
         if let Some(id) = message.id {
-            error(id, code, why)
+            error(&server, id, code, why)
         }
         return
     }
@@ -275,27 +503,27 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
         match method {
             Method.Initialize => {
                 if server.phase != Phase.AwaitingInitialize {
-                    error(id, -32600, "the server is already initialized")
+                    error(&server, id, -32600, "the server is already initialized")
                 } else if let Err((code, why)) = initialize(
                     caps,
                     &server,
                     id,
                     message.params,
                 ) {
-                    error(id, code, why)
+                    error(&server, id, code, why)
                 }
             }
             Method.Shutdown => {
                 server.phase = Phase.ShuttingDown
-                lsp_wire.write(tool_rpc.result(id, json.Value.Null))
+                server.outbox.push(tool_rpc.result(id, json.Value.Null))
             }
             Method.Feature => {
                 match feature(caps, &server, message.method, message.params) {
-                    Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
-                    Err((code, why)) => error(id, code, why)
+                    Ok(answer) => server.outbox.push(tool_rpc.result(id, answer))
+                    Err((code, why)) => error(&server, id, code, why)
                 }
             }
-            _ => error(id, -32601, "no method `{message.method}`")
+            _ => error(&server, id, -32601, "no method `{message.method}`")
         }
     } else {
         match method {
@@ -305,6 +533,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
                     publish(&server)
                 } else {
                     show(
+                        &server,
                         "Wizzy: client initialization failed: the client sent `initialized` more than once",
                     )
                 }
@@ -312,7 +541,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
             Method.Document => {
                 match update(caps, &server, message.method, message.params) {
                     Ok(()) => publish(&server)
-                    Err(why) => show(why)
+                    Err(why) => show(&server, why)
                 }
             }
             _ => {}
@@ -360,7 +589,7 @@ fn initialize(
     id: json.Value,
     params: json.Value,
 ) -> Result<(), (Int, String)>
-    uses env, fs.read, io
+    uses env, fs.read
 {
     let chosen = match settings(params) {
         Ok(chosen) => chosen
@@ -417,19 +646,21 @@ fn initialize(
             tool_json.member("version", json.Value.Text(server.release)),
         ],
     )
-    lsp_wire.write(
-        tool_rpc.result(
-            id,
-            tool_json.object(
-                [
-                    tool_json.member("capabilities", announced),
-                    tool_json.member("serverInfo", identity),
-                ],
+    server
+        .outbox
+        .push(
+            tool_rpc.result(
+                id,
+                tool_json.object(
+                    [
+                        tool_json.member("capabilities", announced),
+                        tool_json.member("serverInfo", identity),
+                    ],
+                ),
             ),
-        ),
-    )
+        )
     if let Some(why) = warning {
-        show(why)
+        show(&server, why)
     }
     Ok(())
 }
@@ -662,6 +893,64 @@ fn feature(
     let (snapshot, cursor) = try invalid(
         query_service.selection(server.service, path, at, Units.Utf16),
     )
+    compute_feature(method, snapshot, cursor, server.completion, server.documents)
+}
+
+fn feature_job(server: Server, frame: lsp_wire.Frame) -> Job? uses env {
+    let value = match frame {
+        lsp_wire.Frame.Received(value, _) => value
+        _ => return None
+    }
+    let message = match parse_message(value) {
+        Ok(Some(message)) => message
+        _ => return None
+    }
+    if message.id.is_none() || server.phase != Phase.Ready {
+        return None
+    }
+    if message.method != "textDocument/completion"
+        && message.method != "textDocument/hover"
+        && message.method != "textDocument/definition" {
+        return None
+    }
+    let (path, at) = match position(message.params) {
+        Ok(position) => position
+        Err(_) => return None
+    }
+    let (snapshot, cursor) = match query_service.selection(
+        server.service,
+        path,
+        at,
+        Units.Utf16,
+    ) {
+        Ok(selected) => selected
+        Err(_) => return None
+    }
+    Some(
+        Job(
+            id: message.id ?? json.Value.Null,
+            method: message.method,
+            snapshot,
+            cursor,
+            completion: server.completion,
+            documents: server.documents,
+        ),
+    )
+}
+
+fn snapshot_feature(job: Job) -> Result<json.Value, (Int, String)> uses env {
+    compute_feature(job.method, job.snapshot, job.cursor, job.completion, job.documents)
+}
+
+fn compute_feature(
+    method: String,
+    snapshot: Snapshot,
+    cursor: Cursor,
+    completion: Completion,
+    documents: Map<String, Document>,
+) -> Result<json.Value, (Int, String)>
+    uses env
+{
     if method == "textDocument/completion" {
         let (symbols, ranks) = match try invalid(query_members.at(snapshot, cursor)) {
             Some(members) => (members, Map<String, Int>())
@@ -682,14 +971,12 @@ fn feature(
             json.Value.Array(items) => items
             _ => return Err((-32803, "completion candidates must be an array"))
         }
-        let items = list.map(
-            fn(symbol) { completion_item(symbol, server.completion, ranks) },
-        )
+        let items = list.map(fn(symbol) { completion_item(symbol, completion, ranks) })
         var reply = [
             tool_json.member("isIncomplete", json.Value.Bool(false)),
             tool_json.member("items", json.Value.Array(items)),
         ]
-        if server.completion.prefix_typability {
+        if completion.prefix_typability {
             let revision = snapshot.revisions[cursor.index]
             let answer = try failed(query_prefix.at(snapshot, cursor, revision))
             reply.push(tool_json.member("prefixTypability", answer))
@@ -725,7 +1012,7 @@ fn feature(
             [
                 tool_json.member(
                     "uri",
-                    json.Value.Text(document_uri(server, location.source.name)),
+                    json.Value.Text(document_uri_from(documents, location.source.name)),
                 ),
                 tool_json.member("range", tool_locations.range(location, Units.Utf16)),
             ],
@@ -955,14 +1242,18 @@ fn completion_item(
 }
 
 fn document_uri(server: Server, path: String) -> String uses env {
+    document_uri_from(server.documents, path)
+}
+
+fn document_uri_from(documents: Map<String, Document>, path: String) -> String uses env {
     let key = tool_paths.absolute(path)
-    match server.documents[key] {
+    match documents[key] {
         Some(document) => document.uri
         None => lsp_paths.uri(path)
     }
 }
 
-fn publish(server: inout Server) uses env, io {
+fn publish(server: inout Server) uses env {
     var reported = Map<String, List<json.Value>>()
     for entry in query_service.workspace_diagnostics(server.service) {
         let key = tool_paths.absolute(entry.source.name)
@@ -1002,10 +1293,10 @@ fn publish(server: inout Server) uses env, io {
         }
     }
     for uri in stale.sorted() {
-        publish_one(uri, None, [])
+        publish_one(&server, uri, None, [])
     }
     for (uri, version, issues) in fresh {
-        publish_one(uri, version, issues)
+        publish_one(&server, uri, version, issues)
     }
     server.published = current
 }
@@ -1027,7 +1318,12 @@ fn lsp_diagnostic(entry: Located) -> json.Value {
     )
 }
 
-fn publish_one(uri: String, version: Int?, issues: List<json.Value>) uses io {
+fn publish_one(
+    server: inout Server,
+    uri: String,
+    version: Int?,
+    issues: List<json.Value>,
+) {
     var params = [
         tool_json.member("uri", json.Value.Text(uri)),
         tool_json.member("diagnostics", json.Value.Array(issues)),
@@ -1035,26 +1331,28 @@ fn publish_one(uri: String, version: Int?, issues: List<json.Value>) uses io {
     if let Some(version) = version {
         params.push(tool_json.member("version", tool_json.number(version)))
     }
-    lsp_wire.write(
-        tool_rpc.notification(
-            "textDocument/publishDiagnostics",
-            tool_json.object(params),
-        ),
-    )
+    server
+        .outbox
+        .push(
+            tool_rpc.notification(
+                "textDocument/publishDiagnostics",
+                tool_json.object(params),
+            ),
+        )
 }
 
-fn show(why: String) uses io {
+fn show(server: inout Server, why: String) {
     let params = tool_json.object(
         [
             tool_json.member("type", tool_json.number(1)),
             tool_json.member("message", json.Value.Text(why)),
         ],
     )
-    lsp_wire.write(tool_rpc.notification("window/showMessage", params))
+    server.outbox.push(tool_rpc.notification("window/showMessage", params))
 }
 
-fn error(id: json.Value, code: Int, why: String) uses io {
-    lsp_wire.write(tool_rpc.error(Some(id), code, why, None))
+fn error(server: inout Server, id: json.Value, code: Int, why: String) {
+    server.outbox.push(tool_rpc.error(Some(id), code, why, None))
 }
 
 fn listed(facts: json.Value, key: String) -> List<String> {
