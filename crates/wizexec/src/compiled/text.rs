@@ -138,6 +138,36 @@ pub unsafe extern "C" fn wizzy_text_repeat(
     result.as_ptr()
 }
 
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+pub enum Transform {
+    Upper,
+    Lower,
+    Trim,
+}
+
+/// # Safety
+/// The caller lends a live text object with the indicated layout on the active task.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_text_transform(
+    context: *mut Context,
+    layout: LayoutId,
+    text: *const Text,
+    transform: Transform,
+    site: super::abi::SiteId,
+) -> *mut Text {
+    // SAFETY: The source remains live while the operation borrows its UTF-8.
+    unsafe {
+        let text = text_str(text);
+        let changed = match transform {
+            Transform::Upper => Cow::Owned(text.to_uppercase()),
+            Transform::Lower => Cow::Owned(text.to_lowercase()),
+            Transform::Trim => Cow::Borrowed(text.trim()),
+        };
+        copy_text(context, layout, changed.as_bytes(), site)
+    }
+}
+
 /// # Safety
 /// `text` names a live UTF-8 text object.
 unsafe fn text_str<'text>(text: *const Text) -> &'text str {

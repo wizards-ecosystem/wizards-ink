@@ -35,10 +35,10 @@ pub const STDOUT_FAILED: &str = "write to standard output failed";
 const STDERR_FAILED: &str = "write to standard error failed";
 const STDIN_FAILED: &str = "read from standard input failed";
 
-pub(crate) enum Output<'a> {
-    Line(&'a str),
-    Error(&'a str),
-    Bytes(&'a [u8]),
+pub(crate) enum Output<'input> {
+    Line(&'input str),
+    Error(&'input str),
+    Bytes(&'input [u8]),
     Flush,
 }
 

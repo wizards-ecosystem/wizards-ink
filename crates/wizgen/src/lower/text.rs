@@ -1,6 +1,7 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, Value, types};
+use wizexec::compiled::text::Transform;
 use wizir::builtin::Builtin as B;
 use wizir::code::Reg;
 
@@ -59,6 +60,24 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let call = self.b.ins().call(
                     self.runtime.text_slice,
                     &[self.ctx, layout, text, from, to, inclusive, byte_mode, site],
+                );
+                let result = self.b.inst_results(call)[0];
+                self.text_result(dst, result)
+            }
+            B::StrToUpper | B::StrToLower | B::StrTrim if count == 1 => {
+                let transform = match kind {
+                    B::StrToUpper => Transform::Upper,
+                    B::StrToLower => Transform::Lower,
+                    _ => Transform::Trim,
+                };
+                let op = self.b.ins().iconst(types::I32, transform as i64);
+                let text = self.single(start)?;
+                let id = self.result_layout()?;
+                let layout = self.b.ins().iconst(types::I32, i64::from(id.0));
+                let site = self.site();
+                let call = self.b.ins().call(
+                    self.runtime.text_transform,
+                    &[self.ctx, layout, text, op, site],
                 );
                 let result = self.b.inst_results(call)[0];
                 self.text_result(dst, result)

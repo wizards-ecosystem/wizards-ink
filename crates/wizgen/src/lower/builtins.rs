@@ -16,7 +16,7 @@ use wizexec::compiled::{
     },
     text::{
         wizzy_render, wizzy_text_compare, wizzy_text_length, wizzy_text_match, wizzy_text_repeat,
-        wizzy_text_slice,
+        wizzy_text_slice, wizzy_text_transform,
     },
 };
 
@@ -71,6 +71,7 @@ runtime! {
     cleanup: wizzy_cleanup(I64, I64) -> I32;
     suppress: wizzy_suppress(I64);
     slice_len: wizzy_slice_len(I64, I64, I64, I8, I64, I32) -> I64;
+    text_transform: wizzy_text_transform(I64,I32,I64,I32,I32) -> I64;
     text_length: wizzy_text_length(I64, I32) -> I64;
     text_match: wizzy_text_match(I64, I64, I32) -> I8;
     text_slice: wizzy_text_slice(I64, I32, I64, I64, I64, I8, I8, I32) -> I64;

@@ -10,8 +10,8 @@ use wizexec::execution::ExecutionOptions;
 use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 
 /// # Safety
-/// The caller forwards main’s argc and argv. The object writer supplies immutable tables, their exact lengths and a live entry
-/// with the same layouts, sites and frame bound for the whole process.
+/// The caller forwards the process arguments. The object writer supplies immutable
+/// tables, their exact lengths and a live entry with matching layouts, sites and frame bound.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizbin_compiled_main(
     argc: c_int,
