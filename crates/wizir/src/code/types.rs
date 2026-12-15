@@ -438,16 +438,26 @@ impl Types {
         binding: &mut Binding,
         done: &mut std::collections::HashSet<(TypeId, TypeId)>,
     ) -> bool {
-        if self.is_never(actual) || !done.insert((template, actual)) {
+        if !done.insert((template, actual)) {
             return true;
-        }
-        if self.params(template) == 0 {
-            return template == self.widen(actual) || template == actual;
         }
         let shape = self.shape(template).clone();
         if let Shape::Param(index) = shape {
             let actual = self.widen(actual);
+            if let Some((_, bound)) = binding.0.iter_mut().find(|(slot, _)| *slot == index) {
+                if self.is_never(*bound) {
+                    *bound = actual;
+                    return true;
+                }
+                return self.within(actual, *bound);
+            }
             return binding.set(index, actual);
+        }
+        if self.is_never(actual) {
+            return true;
+        }
+        if self.params(template) == 0 {
+            return template == self.widen(actual) || template == actual;
         }
         let actual = self.widen(actual);
         let held = self.shape(actual).clone();
