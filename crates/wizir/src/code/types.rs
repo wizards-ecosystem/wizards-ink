@@ -431,9 +431,23 @@ impl Types {
         result
     }
 
-    /// Matches a template against an actual type: a variable binds to the actual widened, at its first
-    /// occurrence, and must equal it at every other; one constructor matches its components; an
-    /// actual Never matches anything. Each pair is compared once.
+    /// A whole Never argument supplies a binding only after the other arguments have constrained it.
+    pub(crate) fn bind_arguments(
+        &mut self,
+        pairs: impl Iterator<Item = (TypeId, TypeId)> + Clone,
+        binding: &mut Binding,
+    ) -> bool {
+        for bottom in [false, true] {
+            for (template, actual) in pairs.clone() {
+                if self.is_never(actual) == bottom && !self.bind(template, actual, binding) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Whole values can widen. A variable inside a constructor must match exactly.
     pub fn bind(&mut self, template: TypeId, actual: TypeId, binding: &mut Binding) -> bool {
         let mut done = std::collections::HashSet::new();
         self.bind_in(template, actual, binding, &mut done, true)

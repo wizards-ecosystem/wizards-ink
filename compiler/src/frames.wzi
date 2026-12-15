@@ -424,39 +424,6 @@ fn widen(w: inout Walk, ty: Int) -> Int {
     }
 }
 
-/// The arguments `generics` parameters take from actual types, leaving unbound parameters open.
-fn constructed(
-    w: inout Walk,
-    generics: Int,
-    templates: List<ShapeId>,
-    actual: List<Int>?,
-) -> (List<Int>, List<Int>) {
-    var bound = List<Int>()
-    for _ in 0..generics {
-        bound.push(-1)
-    }
-    if let Some(given) = actual {
-        for at in 0..templates.len() {
-            if at < given.len() {
-                if !bind(&w, templates[at].index, given[at], &bound) {
-                    panic("a constructor argument does not match its field type")
-                }
-            }
-        }
-    }
-    var args = List<Int>()
-    for index in 0..bound.len() {
-        args.push(
-            if bound[index] < 0 { intern(&w, ParamShape(index)) } else { bound[index] },
-        )
-    }
-    var fields = List<Int>()
-    for template in templates {
-        fields.push(instantiate(&w, template.index, args))
-    }
-    (args, fields)
-}
-
 fn ids(list: List<Int>) -> List<ShapeId> {
     list.map(fn(id) { ShapeId(index: id) })
 }
@@ -849,12 +816,12 @@ fn derive(
             return owned(result_at(&w, template, unbound(w, template), known))
         }
         OfConstructor(operand) => {
-            let template = intern(&w, constructor(&w, words[at + offsets[operand]], None))
+            let template = intern(&w, constructor(&w, words[at + offsets[operand]]))
             return owned(result_at(&w, template, unbound(w, template), known))
         }
         OfVariant(id, variant) => {
             let index = words[at + offsets[id]]
-            let made = variant_value(&w, index, words[at + offsets[variant]], None)
+            let made = variant_value(&w, index, words[at + offsets[variant]])
             let template = match made {
                 CallableShape(fields, result) if fields.len() == 0 => result.index
                 _ => intern(&w, made)
@@ -1084,20 +1051,19 @@ fn function_value(w: Walk, body: Int, closure: Bool) -> Shape {
     }
 }
 
-/// A struct constructor over its declaration's parameters or matched field arguments.
-fn constructor(w: inout Walk, id: Int, fields: List<Int>?) -> Shape {
+fn constructor(w: inout Walk, id: Int) -> Shape {
     let decl = w.program.structs[id]
-    let (args, types) = constructed(&w, decl.generics, decl.field_types, fields)
+    let args = generic_params(&w, decl.generics)
     let instance = intern(&w, StructShape(wirm.StructId(index: id), ids(args)))
-    CallableShape(ids(types), ShapeId(index: instance))
+    CallableShape(decl.field_types, ShapeId(index: instance))
 }
 
-fn variant_value(w: inout Walk, id: Int, variant: Int, fields: List<Int>?) -> Shape {
+fn variant_value(w: inout Walk, id: Int, variant: Int) -> Shape {
     let decl = w.program.enums.get(id) ?? return NeverShape
     let payload = decl.payloads.get(variant) ?? return NeverShape
-    let (args, types) = constructed(&w, decl.generics, payload, fields)
+    let args = generic_params(&w, decl.generics)
     let instance = intern(&w, EnumShape(wirm.EnumId(index: id), ids(args)))
-    CallableShape(ids(types), ShapeId(index: instance))
+    CallableShape(payload, ShapeId(index: instance))
 }
 
 fn call_result(
@@ -1230,10 +1196,12 @@ fn call_template(
             bound.push(-1)
         }
     }
-    for at in 0..params.len() {
-        let actual = arguments[at] ?? panic("a call argument is empty")
-        if !bind(&w, params[at], actual, &bound) {
-            panic("a call argument does not match its parameter")
+    for bottom in [false, true] {
+        for at in 0..params.len() {
+            let actual = arguments[at] ?? panic("a call argument is empty")
+            if (actual == never) == bottom && !bind(&w, params[at], actual, &bound) {
+                panic("a call argument does not match its parameter")
+            }
         }
     }
     for at in 0..params.len() {

@@ -297,10 +297,9 @@ fn arm_matches(
         return Err(MISMATCH);
     }
     let mut binding = Binding::default();
-    for (&param, &actual) in params.iter().zip(&expected) {
-        if !types.bind(param, actual, &mut binding) {
-            return Err(MISMATCH);
-        }
+    let pairs = params.iter().copied().zip(expected.iter().copied());
+    if !types.bind_arguments(pairs, &mut binding) {
+        return Err(MISMATCH);
     }
     for ((&param, &actual), declaration) in params.iter().zip(&expected).zip(&body.params) {
         let param = types.instantiate(param, &binding).ok_or(MISMATCH)?;

@@ -1194,10 +1194,12 @@ impl Walker<'_, '_> {
             return Err("a call supplies every parameter");
         }
         let mut types = self.context.types.borrow_mut();
-        for (&param, &(argument, _)) in params.iter().zip(arguments) {
-            if !types.bind(param, argument, binding) {
-                return Err(MISMATCH);
-            }
+        let pairs = params
+            .iter()
+            .copied()
+            .zip(arguments.iter().map(|&(ty, _)| ty));
+        if !types.bind_arguments(pairs, binding) {
+            return Err(MISMATCH);
         }
         for (&param, &(argument, inout)) in params.iter().zip(arguments) {
             let Some(param) = types.instantiate(param, binding) else {
