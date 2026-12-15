@@ -889,7 +889,10 @@ fn every_route_to_a_mistyped_register_is_refused() {
                         "{name}: {:?}",
                         run.failure
                     ),
-                    Prints(expected) => assert_eq!(driver.stdout_text(), *expected, "{name}"),
+                    Prints(expected) => {
+                        assert!(run.failure.is_none(), "{name}: {:?}", run.failure);
+                        assert_eq!(driver.stdout_text(), *expected, "{name}");
+                    }
                     _ => unreachable!("a run outcome"),
                 }
             }

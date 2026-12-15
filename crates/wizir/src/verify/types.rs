@@ -200,7 +200,10 @@ fn dictionaries(program: &Program, context: &Context<'_>) -> Result<(), InvalidB
     {
         let types = context.types.borrow();
         for (index, conformance) in program.conformances.iter().enumerate() {
-            let own = |ty: &TypeId| types.params(*ty) <= conformance.generics;
+            let own = |ty: &TypeId| {
+                types.params(*ty) <= conformance.generics
+                    && !matches!(types.get(*ty), Some(Shape::Closure(..)))
+            };
             site.require(
                 conformance.args.iter().all(own)
                     && conformance
@@ -220,6 +223,17 @@ fn dictionaries(program: &Program, context: &Context<'_>) -> Result<(), InvalidB
         }
     }
     for declared in &program.bound_calls {
+        {
+            let types = context.types.borrow();
+            site.require(
+                declared
+                    .types
+                    .iter()
+                    .chain(std::iter::once(&declared.result))
+                    .all(|ty| !matches!(types.get(*ty), Some(Shape::Closure(..)))),
+                "a requirement's types are not closures",
+            )?;
+        }
         let conformances = by_interface
             .get(&declared.interface)
             .map_or(&[][..], Vec::as_slice);

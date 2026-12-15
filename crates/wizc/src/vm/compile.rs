@@ -624,7 +624,7 @@ fn compile_validated(
         body.entry.extend(persistent);
     }
     wizir::types::settle(&mut program);
-    wizir::verify::verify(&program).inspect_err(|error| debug_dump(&program, *error))?;
+    wizir::verify::verify(&program)?;
     wizir::memory::optimize(&mut program);
     if build != Build::Unpropagated {
         wizir::memory::propagate(&mut program);
@@ -873,21 +873,4 @@ fn param_mode(inout: bool, read: bool) -> ParamMode {
     } else {
         ParamMode::ByValue
     }
-}
-
-fn debug_dump(program: &Program, error: wizir::verify::InvalidBytecode) {
-    let Some(index) = error.body else { return };
-    let body = &program.bodies[index as usize];
-    let ty = |id: TypeId| format!("{:?}", program.types.get(id));
-    eprintln!("REFUSED {error:?} in `{}` generics {} entry {:?} result {}", body.name, body.generics,
-        body.entry.iter().map(|t| t.id().map(ty)).collect::<Vec<_>>(), ty(body.result));
-    for (pc, op) in body.code.iter().enumerate() {
-        let frame = body.frames.iter().find(|frame| frame.pc as usize == pc);
-        if let Some(frame) = frame {
-            eprintln!("  FRAME {:?}", frame.registers.as_ref().map(|r| r.iter().map(|(reg, t)| (reg, t.id().map(ty))).collect::<Vec<_>>()));
-        }
-        eprintln!("  {pc}: {op:?} ann={:?} res={:?}", body.annotations[pc].map(ty),
-            body.typing.results.get(pc).copied().flatten().and_then(|t| t.id()).map(ty));
-    }
-    for (index, path) in program.paths.iter().enumerate() { eprintln!("  path {index}: {path:?}"); }
 }

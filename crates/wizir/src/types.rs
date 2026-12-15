@@ -33,6 +33,7 @@ pub struct Context<'program> {
     /// Each body's parameter types and result.
     pub signatures: Vec<(Vec<TypeId>, TypeId)>,
     pub parameter_modes: Vec<Vec<ParamMode>>,
+    pub borrowable: Vec<Vec<bool>>,
     /// Each body's type parameter count and capture declarations, which a closure of it meets.
     pub closures: Vec<(u32, Vec<CaptureDecl>)>,
     /// The program's types and every type derived from them.
@@ -66,8 +67,9 @@ pub fn signatures(bodies: &[Body]) -> Vec<(Vec<TypeId>, TypeId)> {
 
 impl Program {
     pub fn context(&self) -> Context<'_> {
+        let tables = self.tables();
         Context {
-            tables: self.tables(),
+            tables,
             numbers: &self.numbers,
             decompositions: &self.decompositions,
             world: &self.world,
@@ -80,6 +82,7 @@ impl Program {
                 .iter()
                 .map(|body| body.params.iter().map(|param| param.mode).collect())
                 .collect(),
+            borrowable: crate::memory::borrowable_params(&self.bodies, tables),
             closures: closures(&self.bodies),
             types: RefCell::new(self.types.clone()),
             builtins: RefCell::new(HashMap::new()),
@@ -117,6 +120,7 @@ impl<'program> Context<'program> {
                 .iter()
                 .map(|body| body.params.iter().map(|param| param.mode).collect())
                 .collect(),
+            borrowable: crate::memory::borrowable_params(bodies, tables),
             closures: closures(bodies),
             types: RefCell::new(types.clone()),
             builtins: RefCell::new(HashMap::new()),
@@ -1218,7 +1222,7 @@ impl Walker<'_, '_> {
         for (slot, &(_, writeback)) in arguments.iter().enumerate() {
             if !writeback
                 && matches!(state.get(window.0 as usize + slot), Some(Type::Lent(_)))
-                && !self.read_parameter(callee, slot)
+                && !self.accepts_lent(callee, slot)
             {
                 return Err("a by-value call argument is owned");
             }
@@ -1299,23 +1303,39 @@ impl Walker<'_, '_> {
         self.result(result, binding, annotation, taken)
     }
 
-    fn read_parameter(&self, callee: Callee, slot: usize) -> bool {
+    fn accepts_lent(&self, callee: Callee, slot: usize) -> bool {
         let context = self.context;
         match callee {
             Callee::Fn(id) => {
-                context
-                    .fns
-                    .get(id.0 as usize)
-                    .and_then(|body| context.parameter_modes.get(body.0 as usize))
-                    .and_then(|modes| modes.get(slot))
-                    == Some(&ParamMode::Read)
+                let body = context.fns.get(id.0 as usize).map(|body| body.0 as usize);
+                body.is_some_and(|body| {
+                    context
+                        .parameter_modes
+                        .get(body)
+                        .and_then(|modes| modes.get(slot))
+                        == Some(&ParamMode::Read)
+                        || context
+                            .borrowable
+                            .get(body)
+                            .and_then(|borrowable| borrowable.get(slot))
+                            == Some(&true)
+                })
             }
             Callee::Dictionary(index) => context
                 .tables
                 .dictionary_calls
                 .get(index as usize)
-                .and_then(|call| call.params.get(slot))
-                .is_some_and(|param| param.mode == ParamMode::Read),
+                .is_some_and(|call| {
+                    let param = call.params.get(slot);
+                    param.is_some_and(|param| param.mode == ParamMode::Read)
+                        || (param.is_some_and(|param| !param.ownership.is_linear())
+                            && context
+                                .fns
+                                .get(call.function.0 as usize)
+                                .and_then(|body| context.borrowable.get(body.0 as usize))
+                                .and_then(|borrowable| borrowable.get(slot))
+                                == Some(&true))
+                }),
             Callee::Bound(_, index) => context
                 .tables
                 .bound_calls
