@@ -81,7 +81,7 @@ pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) 
             task.memory
                 .borrow_mut()
                 .drain(Some(root), &mut Vec::new(), false);
-        })
+        });
     }
 }
 
