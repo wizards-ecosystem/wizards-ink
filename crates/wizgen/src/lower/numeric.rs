@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
+use cranelift::codegen::ir::{FuncRef, MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Type as Machine, Value, types};
 use wizir::code::{Numeric, Op, Reg};
@@ -23,63 +23,76 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return self.bits(dst, left, right, numeric);
         }
 
-        let left = self.read(left)?;
-        let right = right.map(|reg| self.read(reg)).transpose()?;
-        let zero = self.b.ins().iconst(types::I64, 0);
-        let left_low = left.first().map_or(zero, |&value| self.word(value));
-        let left_high = left.get(1).copied().unwrap_or(zero);
-        let right_low = right
-            .as_ref()
-            .and_then(|values| values.first())
-            .map_or(zero, |&value| self.word(value));
-        let right_high = right
-            .as_ref()
-            .and_then(|values| values.get(1))
-            .copied()
-            .unwrap_or(zero);
+        let opcode = wizexec::compiled::numeric::opcode(numeric);
+        let (_, out) = self.number_call(self.runtime.numeric, opcode, left, right)?;
+        let layout = self.result_layout()?;
+        let values = self.math_result(out, layout)?;
+        self.write(dst, &values)
+    }
 
+    pub(super) fn number_call(
+        &mut self,
+        entry: FuncRef,
+        opcode: u32,
+        left: Reg,
+        right: Option<Reg>,
+    ) -> Result<(Value, Value), String> {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let mut words = |reg| -> Result<[Value; 2], String> {
+            let values = self.read(reg)?;
+            match values.as_slice() {
+                [one] => Ok([self.word(*one), zero]),
+                [low, high] => Ok([*low, *high]),
+                _ => Err("native numeric operands need one or two machine words".to_owned()),
+            }
+        };
+        let [left_low, left_high] = words(left)?;
+        let [right_low, right_high] = right.map(words).transpose()?.unwrap_or([zero, zero]);
         let slot =
             self.b
                 .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
         let out = self.b.ins().stack_addr(types::I64, slot, 0);
-        let opcode = self.b.ins().iconst(
-            types::I32,
-            i64::from(wizexec::compiled::numeric::opcode(numeric)),
-        );
+        let opcode = self.b.ins().iconst(types::I32, i64::from(opcode));
         let site = self.site();
         let call = self.b.ins().call(
-            self.runtime.numeric,
+            entry,
             &[
                 self.ctx, opcode, left_low, left_high, right_low, right_high, out, site,
             ],
         );
         let status = self.b.inst_results(call)[0];
-        let failed = self.b.create_block();
+        let failed = self.b.ins().icmp_imm_s(
+            IntCC::Equal,
+            status,
+            i64::from(wizexec::compiled::abi::UNWINDING),
+        );
+        let failure = self.plan(self.body.unwind[self.pc]);
         let continued = self.b.create_block();
-        self.b.ins().brif(status, failed, &[], continued, &[]);
-        self.b.switch_to_block(failed);
-        self.propagate();
+        self.b.ins().brif(failed, failure, &[], continued, &[]);
         self.b.switch_to_block(continued);
+        Ok((status, out))
+    }
 
-        let layout = self.result_layout()?;
-        let values = parts(self.compiler.layouts.layout(layout));
-        let low = self
-            .b
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 0);
-        let high = self
-            .b
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 8);
-        let values = values
+    pub(super) fn math_result(
+        &mut self,
+        out: Value,
+        layout: wizexec::compiled::abi::LayoutId,
+    ) -> Result<Vec<Value>, String> {
+        let machine = parts(self.compiler.layouts.layout(layout));
+        if machine.len() > 2 {
+            return Err("native math result has more than two machine words".to_owned());
+        }
+        machine
             .into_iter()
             .enumerate()
-            .map(|(index, ty)| self.decode_word(if index == 0 { low } else { high }, ty))
-            .collect::<Result<Vec<_>, _>>()?;
-        if values.len() > 2 {
-            return Err("native numeric result has more than two machine words".to_owned());
-        }
-        self.write(dst, &values)
+            .map(|(index, ty)| {
+                let word =
+                    self.b
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), out, (index * 8) as i32);
+                self.decode_word(word, ty)
+            })
+            .collect()
     }
 
     pub(super) fn wide_compare(

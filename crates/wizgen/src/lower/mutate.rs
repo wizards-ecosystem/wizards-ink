@@ -22,6 +22,30 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.checkpoint();
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
+            (
+                B::Sqrt
+                | B::AbsInt
+                | B::AbsFloat
+                | B::MinInt
+                | B::MinFloat
+                | B::MaxInt
+                | B::MaxFloat
+                | B::Convert { .. }
+                | B::Integer(..)
+                | B::ToBits
+                | B::FromBits
+                | B::TotalKey
+                | B::CountOnes
+                | B::CheckedAddFloat
+                | B::CheckedSubFloat
+                | B::CheckedMulFloat
+                | B::CheckedDivFloat
+                | B::CheckedRemFloat
+                | B::CheckedSqrt,
+                [],
+            ) => {
+                self.math(dst, kind, start, count)?;
+            }
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
             (B::StrEncodeUtf8 | B::ListToBytes | B::BytesDecodeUtf8, []) if count == 1 => {
                 self.convert_bytes(dst, kind, start)?;

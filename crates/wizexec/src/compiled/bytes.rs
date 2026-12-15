@@ -4,8 +4,9 @@ use std::slice;
 
 use super::Refused;
 use super::abi::{Buffer, Context, Header, LayoutId, Sequence, SiteId, Status, Text};
-use super::layouts::{Kind, Repr, Table};
-use super::start::{exhausted, inspect, panic_at, wizzy_alloc, wizzy_free};
+use super::layouts::{Kind, Repr};
+use super::results::{Field, construct};
+use super::start::{exhausted, inspect, panic_at, wizzy_alloc};
 use super::text::{owned_text, text_bytes};
 
 /// # Safety
@@ -110,62 +111,6 @@ pub unsafe extern "C" fn wizzy_list_to_bytes(
     unsafe { buffer(context, layout, bytes) }
 }
 
-#[derive(Clone, Copy)]
-struct Variant {
-    bytes: u64,
-    child: usize,
-}
-
-#[derive(Clone, Copy)]
-struct Decode {
-    ok: Variant,
-    err: Variant,
-    error_bytes: u64,
-    error_at: usize,
-}
-
-fn decode_layouts(table: Table<'_>, result: LayoutId, text: LayoutId, error: LayoutId) -> Decode {
-    assert_eq!(table.payload(text, 0).0, Kind::Text);
-    let (kind, ok_size, _) = table.payload(result, 0);
-    assert_eq!(kind, Kind::Variant);
-    let (kind, err_size, _) = table.payload(result, 1);
-    assert_eq!(kind, Kind::Variant);
-    let (kind, error_size, _) = table.payload(error, 0);
-    assert_eq!(kind, Kind::Block);
-    let [ok_child] = table.slots(result, 0) else {
-        unreachable!("Ok has one String payload")
-    };
-    let [err_child] = table.slots(result, 1) else {
-        unreachable!("Err has one Utf8Error payload")
-    };
-    let [at] = table.slots(error, 0) else {
-        unreachable!("Utf8Error has one Int field")
-    };
-    assert_eq!(ok_child.repr, Repr::Pointer);
-    assert_eq!(err_child.repr, Repr::Pointer);
-    assert_eq!(at.repr, Repr::I64);
-    Decode {
-        ok: Variant {
-            bytes: ok_size as u64,
-            child: ok_child.offset as usize,
-        },
-        err: Variant {
-            bytes: err_size as u64,
-            child: err_child.offset as usize,
-        },
-        error_bytes: error_size as u64,
-        error_at: at.offset as usize,
-    }
-}
-
-unsafe fn free_child(context: *mut Context, child: *mut Header) {
-    // SAFETY: The unpublished child holds its sole count and all of its fields are initialized.
-    unsafe {
-        (*child).count.set(0);
-        wizzy_free(context, child);
-    }
-}
-
 /// # Safety
 /// The active task lends a live Bytes window. `result`, `text_layout` and `error` are the
 /// concrete `Result<String, Utf8Error>`, `String` and `Utf8Error` layouts.
@@ -181,52 +126,15 @@ pub unsafe extern "C" fn wizzy_decode_utf8(
     let Some(bytes) = (unsafe { byte_window(context, source, Kind::Bytes) }) else {
         return ptr::null_mut();
     };
-    // SAFETY: The table borrow ends before any allocation and only plain offsets survive.
-    let Some(layouts) = (unsafe {
-        inspect(context, None, |table| {
-            Ok(decode_layouts(table, result, text_layout, error))
-        })
-    }) else {
-        return ptr::null_mut();
-    };
-    let (tag, variant, child) = match std::str::from_utf8(bytes) {
-        Ok(text) => {
-            // SAFETY: Validation established that the borrowed bytes are UTF-8.
-            let child = unsafe { owned_text(context, text_layout, text).cast::<Header>() };
-            (0, layouts.ok, child)
-        }
-        Err(reason) => {
-            // SAFETY: The error allocation is large enough for its one Int field.
-            let child = unsafe { wizzy_alloc(context, error, layouts.error_bytes) };
-            if !child.is_null() {
-                // SAFETY: The field offset comes from this concrete Utf8Error layout.
-                unsafe {
-                    ptr::write_unaligned(
-                        child.cast::<u8>().add(layouts.error_at).cast::<i64>(),
-                        reason.valid_up_to() as i64,
-                    );
-                }
-            }
-            (1, layouts.err, child)
-        }
-    };
-    if child.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: The chosen variant size includes its one counted child field.
-    let parent = unsafe { wizzy_alloc(context, result, variant.bytes) };
-    if parent.is_null() {
-        // SAFETY: The unpublished child has no other owner.
-        unsafe { free_child(context, child) };
-        return ptr::null_mut();
-    }
-    // SAFETY: Both concrete variants hold one child pointer at the copied typed offset.
+    // SAFETY: Both concrete variants transfer one initialized child into the result.
     unsafe {
-        (*parent).tag = tag;
-        ptr::write_unaligned(
-            parent.cast::<u8>().add(variant.child).cast::<*mut Header>(),
-            child,
-        );
+        let (tag, child) = match std::str::from_utf8(bytes) {
+            Ok(text) => (0, owned_text(context, text_layout, text).cast::<Header>()),
+            Err(reason) => (
+                1,
+                construct(context, error, 0, Field::Int(reason.valid_up_to() as i64)),
+            ),
+        };
+        construct(context, result, tag, Field::Owned(child))
     }
-    parent
 }

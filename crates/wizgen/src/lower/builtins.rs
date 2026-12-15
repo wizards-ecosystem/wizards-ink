@@ -8,6 +8,8 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     bridge::wizzy_host_call,
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
+    characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
+    math::wizzy_math,
     numeric::wizzy_numeric,
     ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     start::{
@@ -65,6 +67,12 @@ runtime! {
     encode_utf8: wizzy_encode_utf8(I64, I32, I64) -> I64;
     list_to_bytes: wizzy_list_to_bytes(I64, I32, I64) -> I64;
     decode_utf8: wizzy_decode_utf8(I64, I32, I32, I32, I64) -> I64;
+    math: wizzy_math(I64, I32, I64, I64, I64, I64, I64, I32) -> I32;
+    class: wizzy_class(I64, I32) -> I8;
+    code_point: wizzy_code_point(I64, I64, I32) -> I64;
+    character: wizzy_character(I64, I32, I32, I64) -> I64;
+    parse: wizzy_parse(I64, I32, I32, I64, I32) -> I64;
+    replace: wizzy_replace(I64, I32, I64, I64, I64) -> I64;
     numeric: wizzy_numeric(I64, I32, I64, I64, I64, I64, I64, I32) -> I32;
     remember: wizzy_remember(I64, I64);
     replay: wizzy_replay(I64, I64);

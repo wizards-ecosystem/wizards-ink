@@ -9,6 +9,7 @@ mod conversion;
 mod format;
 mod host;
 pub mod layouts;
+mod math;
 pub mod metadata;
 mod mutate;
 mod numeric;

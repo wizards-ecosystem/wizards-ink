@@ -1,6 +1,6 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
-use cranelift::prelude::{InstBuilder, Value, types};
+use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::text::{Parts, Transform};
 use wizir::builtin::Builtin as B;
 use wizir::code::Reg;
@@ -16,7 +16,37 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         start: Reg,
         count: u32,
     ) -> Result<(), String> {
+        if count == 1
+            && let Some(class) = wizexec::compiled::characters::class(kind)
+        {
+            let text = self.single(start)?;
+            let class = self.b.ins().iconst(types::I32, i64::from(class));
+            let call = self.b.ins().call(self.runtime.class, &[text, class]);
+            let pass = self.b.inst_results(call)[0];
+            return self.write(dst, &[pass]);
+        }
         match kind {
+            B::StrCodePoint if count == 1 => {
+                let text = self.single(start)?;
+                let site = self.site();
+                let call = self
+                    .b
+                    .ins()
+                    .call(self.runtime.code_point, &[self.ctx, text, site]);
+                let code = self.b.inst_results(call)[0];
+                let failed = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, code, 0);
+                let unwind = self.plan(self.body.unwind[self.pc]);
+                let valid = self.b.create_block();
+                self.b.ins().brif(failed, unwind, &[], valid, &[]);
+                self.b.switch_to_block(valid);
+                self.write(dst, &[code])
+            }
+            B::IntCharacter | B::StrParseInt | B::StrParseFloat | B::StrParseFloat32
+                if count == 1 =>
+            {
+                self.parse_text(dst, kind, start)
+            }
+            B::StrReplace if count == 3 => self.parse_text(dst, kind, start),
             B::ListJoin if count == 2 => {
                 let layout = self.result_layout()?;
                 let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));

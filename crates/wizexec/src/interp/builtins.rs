@@ -3,6 +3,7 @@
 mod bytes;
 mod capabilities;
 mod net;
+pub(crate) mod number;
 mod process;
 mod secrets;
 
@@ -16,8 +17,8 @@ use std::collections::VecDeque;
 use crate::interp::Panic;
 use crate::interp::value::{
     Fault, Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
-    checked_float, compare_values, float_binary, render_debug, render_float, repeat_text,
-    slice_string, values_equal,
+    checked_float, compare_values, float_binary, render_debug, repeat_text, slice_string,
+    values_equal,
 };
 use wizir::builtin::Builtin;
 use wizir::expr::BinOp;
@@ -713,7 +714,7 @@ impl dyn Host + '_ {
             | B::StrIsAsciiAlphanumeric
             | B::StrIsAsciiSpace
             | B::StrIsAlpha
-            | B::StrIsSpace => plain(character_class(kind, args)),
+            | B::StrIsSpace => plain(Value::Bool(character_class(kind, args.text(0)))),
             B::StrLines => {
                 let text = args.text(0);
                 plain(Value::List(WzList::new(
@@ -1016,32 +1017,22 @@ impl dyn Host + '_ {
         module: ModuleId,
         span: Span,
     ) -> Result<Value, Box<Panic>> {
-        let answer = match (to, source) {
-            (Target::Int(kind), Value::Float(float)) => {
-                FixedInt::from_float(kind, *float).map(Value::integer)
-            }
-            (Target::Int(kind), _) => source
-                .as_integer()
-                .expect("an integer source")
-                .convert(kind)
-                .map(Value::integer),
-            (Target::Float, Value::Raw(raw)) => raw.finite().map(Value::Float),
-            (Target::Float, _) => Some(Value::Float(
-                checked_float(source.as_integer().expect("an integer source").to_f64())
-                    .expect("every integer converts to a finite Float"),
-            )),
-            (Target::Raw(kind), Value::Float(float)) => {
-                Some(Value::Raw(RawFloat::from_finite(kind, *float)))
-            }
-            (Target::Raw(kind), Value::Raw(raw)) => Some(Value::Raw(raw.convert(kind))),
-            (Target::Raw(_), _) => unreachable!("only a float converts into a raw float"),
+        let source = match source {
+            Value::Float(value) => number::Number::Float(*value),
+            Value::Raw(value) => number::Number::Raw(*value),
+            _ => number::Number::Integer(source.as_integer().expect("an integer source")),
         };
+        let answer = number::convert(source, to).map(|value| match value {
+            number::Number::Integer(value) => Value::integer(value),
+            number::Number::Float(value) => Value::Float(value),
+            number::Number::Raw(value) => Value::Raw(value),
+        });
         match (answer, checked) {
             (Some(value), false) => Ok(value),
             (Some(value), true) => Ok(self.some_value(value)),
             (None, true) => Ok(self.none_value()),
             (None, false) => {
-                let shown = shown_number(source);
+                let shown = number::shown(source);
                 Err(self.panic_at(
                     module,
                     span,
@@ -1173,19 +1164,9 @@ impl dyn Host + '_ {
     }
 
     fn str_code_point(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
-        let text = args.text(0);
-        let mut chars = text.chars();
-        let (Some(character), None) = (chars.next(), chars.next()) else {
-            return Err(self.panic_at(
-                module,
-                span,
-                format!(
-                    "code_point expects one character, found {}",
-                    text.chars().count()
-                ),
-            ));
-        };
-        Ok((Value::Int(i64::from(character as u32)), None))
+        let code =
+            code_point(args.text(0)).map_err(|message| self.panic_at(module, span, message))?;
+        Ok((Value::Int(code), None))
     }
 
     fn str_repeat(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1308,9 +1289,18 @@ fn set_algebra(kind: Builtin, args: &BuiltinArgs) -> Value {
     Value::Set(Heap::new(members))
 }
 
-// Non-empty and every character, so no predicate has to panic.
-fn character_class(kind: Builtin, args: &BuiltinArgs) -> Value {
-    let text = args.text(0);
+pub(crate) fn code_point(text: &str) -> Result<i64, String> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(character), None) => Ok(i64::from(u32::from(character))),
+        _ => Err(format!(
+            "code_point expects one character, found {}",
+            text.chars().count()
+        )),
+    }
+}
+
+pub(crate) fn character_class(kind: Builtin, text: &str) -> bool {
     let holds = |character: char| match kind {
         Builtin::StrIsAsciiDigit => character.is_ascii_digit(),
         Builtin::StrIsAsciiAlpha => character.is_ascii_alphabetic(),
@@ -1319,7 +1309,7 @@ fn character_class(kind: Builtin, args: &BuiltinArgs) -> Value {
         Builtin::StrIsSpace => character.is_whitespace(),
         _ => character == ' ' || character == '\t' || character == '\n' || character == '\r',
     };
-    Value::Bool(!text.is_empty() && text.chars().all(holds))
+    !text.is_empty() && text.chars().all(holds)
 }
 
 #[inline(always)]
@@ -1328,17 +1318,6 @@ fn take_payload(args: &mut BuiltinArgs) -> Value {
         unreachable!("a checked enum argument")
     };
     std::mem::replace(&mut payload.make_mut()[0], Value::unit())
-}
-
-fn shown_number(source: &Value) -> String {
-    match source {
-        Value::Float(float) => format!("Float value {}", render_float(*float)),
-        Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
-        _ => {
-            let value = source.as_integer().expect("an integer source");
-            format!("{} value {value}", value.kind().name())
-        }
-    }
 }
 
 fn sift_down(heap: &mut [Value], desc: wizir::ids::EnumId) {
