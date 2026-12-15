@@ -12,7 +12,7 @@ use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 /// # Safety
 /// The caller forwards the process arguments. The object writer supplies immutable
 /// tables, their exact lengths and a live entry with matching layouts, sites and frame bound.
-#[unsafe(no_mangle)]
+#[unsafe(export_name = wizexec::compiled_entry_symbol!(core))]
 pub unsafe extern "C" fn wizbin_compiled_main(
     argc: c_int,
     argv: *const *const c_char,

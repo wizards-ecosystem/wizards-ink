@@ -5,6 +5,14 @@
 use std::cell::Cell;
 use std::mem::{offset_of, size_of};
 
+/// Change the link name when an object's layouts or calling convention become incompatible.
+#[macro_export]
+macro_rules! compiled_entry_symbol {
+    ($runtime:ident) => {
+        concat!("wizbin_abi1_", stringify!($runtime), "_main")
+    };
+}
+
 /// An object's entry in the executable's layout table.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -1925,7 +1925,7 @@ pub fn record_immortal_hit() {
 
 pub fn record_guest_peak(memory: &GuestMemory) {
     count(|counters| {
-        counters.peak_guest_bytes = counters.peak_guest_bytes.max(memory.peak_bytes())
+        counters.peak_guest_bytes = counters.peak_guest_bytes.max(memory.peak_bytes());
     });
 }
 
