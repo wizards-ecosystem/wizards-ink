@@ -9,6 +9,7 @@ use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::Kind;
 use wizir::builtin::Builtin;
 use wizir::code::ComponentSite;
+use wizir::ids::ModuleId;
 
 use super::{Site, Vm};
 
