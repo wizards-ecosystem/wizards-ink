@@ -684,8 +684,9 @@ fn must_replace(body: &Body, flows: &[liveness::Flow], reg: Reg) -> Vec<bool> {
                 continue;
             }
             let flow = &flows[pc];
-            if matches!(body.code[pc], Op::Store(local_place!(target), _) if target == reg)
-                && !flow.uses.contains(&reg)
+            if !flow.uses.contains(&reg)
+                && (body.code[pc].assigned_reg() == Some(reg)
+                    || matches!(body.code[pc], Op::Store(local_place!(target), _) if target == reg))
             {
                 proven[pc] = true;
                 changed = true;

@@ -1,4 +1,7 @@
 import disposition
+import instructions.Access
+import instructions.Effect
+import instructions.Kind
 import ownership_flow
 import wirm
 import wirm.Body
@@ -44,8 +47,30 @@ pub fn sites(b: Body, kept: Set<Int>) -> Map<Int, List<(Int, Int)>> {
     candidates
 }
 
-/// A loop cannot prove its own overwrite. Start at whole stores and work
-/// back through instructions whose every continuation already has a store.
+fn writes_whole(b: Body, pc: Int, reg: Int) -> Bool {
+    let row = b.table.rows[b.ops[pc]]
+    for written in row.effects {
+        if let Plain(at, Write) = written {
+            let word = disposition.word_of(b, pc, at)
+            match row.operands[at].kind {
+                RegArg if b.words[word] == reg => return true
+                PlaceArg => {
+                    let target = wirm.place_at(b.words, word)
+                    if let Local(dst) = target.root {
+                        if dst.index == reg && target.path.index == 0 {
+                            return true
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A loop cannot prove its own overwrite. Start at whole writes and work
+/// back through instructions whose every continuation already has a write.
 pub fn replaced_before_use(
     b: Body,
     indexed: ownership_flow.Liveness,
@@ -55,8 +80,8 @@ pub fn replaced_before_use(
     var pending = List<Int>()
     for pc in 0..b.ops.len() {
         let flow = indexed.flows[pc]
-        if b.table.rows[b.ops[pc]].name == "Store" && flow.replaced.contains(reg)
-            && !flow.reads.contains(reg) {
+        if flow.replaced.contains(reg) && !flow.reads.contains(reg)
+            && writes_whole(b, pc, reg) {
             pending.push(pc)
         }
     }

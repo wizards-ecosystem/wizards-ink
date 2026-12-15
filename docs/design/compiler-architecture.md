@@ -107,8 +107,9 @@ in [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evid
 
 A return reads every `inout` parameter for writeback. The optimizer may move
 a whole counted input into a different register when every continuation
-replaces it before another read. The proof works back from whole stores.
-An early return, a field update or a loop without a proven store stops it.
+replaces it before another read. The proof starts at a whole store
+or a result written directly to the parameter. An early return, a field
+update or a loop without a proven write stops it.
 Cells, borrows, cleanup obligations and values that could reach channels
 keep their existing owners. Both compilers discard the proof after lowering.
 
