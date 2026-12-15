@@ -52,19 +52,28 @@ def archive(entry: object, base: Path) -> Path:
     return path
 
 
-def extract(path: Path, destination: Path) -> None:
-    destination.mkdir()
-    with tarfile.open(path, "r:*") as bundle:
-        seen = set()
-        for member in bundle:
-            parts = Path(member.name).parts
-            if (not parts or member.name.startswith("/") or ".." in parts
-                    or not (member.isfile() or member.isdir() or member.issym() or member.islnk())):
-                raise ValueError(f"unsupported archive member: {member.name}")
-            if member.isfile() and member.name in seen:
-                raise ValueError(f"duplicate archive member: {member.name}")
-            seen.add(member.name)
-            bundle.extract(member, destination, filter="data")
+def extract(path: Path, destination: Path, expected: str) -> None:
+    with tempfile.TemporaryFile(dir=destination.parent) as verified:
+        checksum = hashlib.sha256()
+        with path.open("rb") as archive_file:
+            while chunk := archive_file.read(1 << 20):
+                checksum.update(chunk)
+                verified.write(chunk)
+        if checksum.hexdigest() != expected:
+            raise ValueError(f"archive changed before extraction: {path}")
+        verified.seek(0)
+        destination.mkdir()
+        with tarfile.open(fileobj=verified, mode="r:*") as bundle:
+            seen = set()
+            for member in bundle:
+                parts = Path(member.name).parts
+                if (not parts or member.name.startswith("/") or ".." in parts
+                        or not (member.isfile() or member.isdir() or member.issym() or member.islnk())):
+                    raise ValueError(f"unsupported archive member: {member.name}")
+                if member.isfile() and member.name in seen:
+                    raise ValueError(f"duplicate archive member: {member.name}")
+                seen.add(member.name)
+                bundle.extract(member, destination, filter="data")
 
 
 @dataclass(frozen=True)
@@ -74,15 +83,16 @@ class Inputs:
     identity: dict
     source: Path
     vendor: Path
+    vendor_sha256: str
     rust: tuple[Path, ...]
 
     def materialize(self, root: Path) -> None:
-        extract(self.source, root / "source")
+        extract(self.source, root / "source", self.identity["sha256"])
         pin = root / "source" / "rust-toolchain.toml"
         release = tomllib.loads(pin.read_text(encoding="utf-8"))["toolchain"]["channel"]
         if release != RUST_RELEASE:
             raise ValueError(f"no archive pins for Rust {release}")
-        extract(self.vendor, root / "vendor")
+        extract(self.vendor, root / "vendor", self.vendor_sha256)
         home = root / "cargo-home"
         home.mkdir()
         configure_cargo(home, root / "vendor")
@@ -108,7 +118,8 @@ def inputs(manifest_path: Path) -> Inputs:
     }
     vendor = archive(manifest["vendor"], base)
     rust = tuple(archive({"path": name, "sha256": sha}, base) for name, sha in RUST.items())
-    return Inputs(manifest_path, hashlib.sha256(raw).hexdigest(), identity, source, vendor, rust)
+    return Inputs(manifest_path, hashlib.sha256(raw).hexdigest(), identity, source, vendor,
+                  manifest["vendor"]["sha256"], rust)
 
 
 def configure_cargo(home: Path, vendor: Path) -> None:
@@ -122,7 +133,7 @@ def install_rust(root: Path, rust: tuple[Path, ...]) -> dict[str, str]:
     prefix = root / "rust"
     for index, component in enumerate(rust):
         unpack = root / f"component-{index}"
-        extract(component, unpack)
+        extract(component, unpack, RUST[component.name])
         entries = list(unpack.iterdir())
         if len(entries) != 1 or not entries[0].is_dir() or not (entries[0] / "install.sh").is_file():
             raise ValueError(f"expected one Rust component installer: {component}")
@@ -148,7 +159,7 @@ class Hop:
     reference_sha256: str | None
 
 
-def successors(seed: Inputs, reference: Path, hops: list[tuple[Path, Path]], record: Path | None) -> list[Hop]:
+def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, Path]], record: Inputs | None) -> list[Hop]:
     previous = read_manifest(reference)
     if previous.get("source") != seed.identity:
         raise ValueError("seed source differs from the clean bootstrap reference")
@@ -157,8 +168,7 @@ def successors(seed: Inputs, reference: Path, hops: list[tuple[Path, Path]], rec
     revisions = {seed.identity["revision"]}
     plan = []
     steps = [*hops, (record, None)] if record else hops
-    for path, baseline in steps:
-        bundle = inputs(path)
+    for bundle, baseline in steps:
         revision = bundle.identity["revision"]
         if revision in revisions:
             raise ValueError(f"repeated compiler revision in the seed chain: {revision}")
@@ -192,7 +202,6 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
     reference = reference.resolve(strict=True)
     reference_digest = digest(reference)
     seed = inputs(manifest_path)
-    plan = successors(seed, reference, hops, record)
     out = out.absolute()
     if out.exists() or out.is_symlink():
         raise ValueError(f"output already exists: {out}")
@@ -200,11 +209,17 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
     with tempfile.TemporaryDirectory(prefix=f".{out.name}-", dir=out.parent) as temporary:
         root = Path(temporary) / "replay"
         root.mkdir()
+        baseline = root / "reference.json"
+        shutil.copyfile(reference, baseline)
+        if digest(baseline) != reference_digest:
+            raise ValueError("the bootstrap reference changed before replay")
+        plan = successors(seed, baseline, [(inputs(path), ref) for path, ref in hops],
+                          inputs(record) if record else None)
         seed.materialize(root)
         env = install_rust(root, seed.rust)
         previous = root / "bootstrap"
         subprocess.run([sys.executable, "scripts/verify.py", "bootstrap", "--out", str(previous),
-                        "--against", str(reference)], cwd=root / "source", env=env, check=True)
+                        "--against", str(baseline)], cwd=root / "source", env=env, check=True)
         receipt = {
             "kind": "wizzy-seed-replay-v2",
             "source": seed.identity,
@@ -234,8 +249,8 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
             raise ValueError("the seed or reference manifest changed during replay")
         if any(digest(hop.inputs.path) != hop.inputs.sha256 for hop in plan):
             raise ValueError("a successor manifest changed during replay")
-        for (_, baseline), hop in zip(hops, plan):
-            if digest(baseline) != hop.reference_sha256:
+        for (_, retained), hop in zip(hops, plan):
+            if digest(retained) != hop.reference_sha256:
                 raise ValueError("a hop reference changed during replay")
         (root / "replay.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         configure_cargo(root / "cargo-home", out / "vendor")

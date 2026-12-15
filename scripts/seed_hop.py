@@ -17,12 +17,16 @@ class Compiler:
     binary: Path
     toolchain: Path
 
-    def build(self, source: Path, directory: Path, name: str) -> tuple[Path, Path]:
+    def build(self, source: Path, directory: Path, name: str, *,
+              package: dict, standard: dict | None) -> tuple[Path, Path]:
         shutil.copytree(source, directory / "compiler")
+        require_match("compiler sources", tree_fingerprint(directory / "compiler"), package)
         library = self.toolchain / "lib" / "wizzy"
         staged = directory / "toolchain" / "lib" / "wizzy"
         shutil.copytree(library / "std", staged / "std")
         shutil.copyfile(library / "toolchain.toml", staged / "toolchain.toml")
+        if standard is not None:
+            require_match("compiler inputs", tree_fingerprint(directory / "toolchain"), standard)
         image = directory / f"{name}.wzm"
         executable = directory / f"{name}{EXE}"
         with image.open("xb") as stream:
@@ -59,8 +63,7 @@ def rebuild(previous: Path, root: Path, env: dict[str, str], parent: dict,
     old = Compiler(previous / "builds" / "first" / f"B{EXE}", previous / "toolchain")
     require_match("parent compiler", fingerprint(old.binary), parent["compiler"])
     bridge = root / "builds" / "bridge"
-    image, a = old.build(compiler, bridge, "A")
-    require_match("parent inputs", tree_fingerprint(bridge / "toolchain"), parent["toolchain"])
+    image, a = old.build(compiler, bridge, "A", package=artifacts["compiler"], standard=parent["toolchain"])
     retain("A.wzm", fingerprint(image))
     retain("A", fingerprint(a))
 
@@ -72,11 +75,15 @@ def rebuild(previous: Path, root: Path, env: dict[str, str], parent: dict,
     host = {"image_host": fingerprint(tools / IMAGE_HOST), "host_tools": tree_fingerprint(tools / "bin")}
     first = root / "builds" / "first"
     second = root / "builds" / "second"
-    image, b = Compiler(a, tools).build(compiler, first, "B")
+    image, b = Compiler(a, tools).build(
+        compiler, first, "B", package=artifacts["compiler"], standard=expected["toolchain"] if expected else None,
+    )
     retain("B.wzm", fingerprint(image))
     retain("B", fingerprint(b))
     retain("toolchain", tree_fingerprint(first / "toolchain"))
-    image, c = Compiler(b, tools).build(compiler, second, "C")
+    image, c = Compiler(b, tools).build(
+        compiler, second, "C", package=artifacts["compiler"], standard=artifacts["toolchain"],
+    )
     retain("C.wzm", fingerprint(image))
     retain("C", fingerprint(c))
     require_match("B and C images", artifacts["B.wzm"], artifacts["C.wzm"])

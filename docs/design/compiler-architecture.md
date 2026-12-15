@@ -1362,8 +1362,9 @@ for runs that predate those fields.
 python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json --out ../seed-replay
 ```
 
-The script checks the exact set of Rust pins and verifies every archive before
-extraction. It checks the installed `rustc` release
+The script checks the exact set of Rust pins. It hashes a private copy of each
+archive as it reads it and extracts that copy only after the digest matches.
+It checks the installed `rustc` release
 against the source pin, sets an isolated Cargo home with vendored sources and offline mode,
 and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
 runtime maps registry and versioned vendor source directories to the same virtual path;
@@ -1371,9 +1372,55 @@ a reference made before that normalization needs to be rebuilt before comparison
 comparison writes `replay.json` with the source identity and the digests of the
 seed, reference and rebuilt manifests. Cargo offline mode
 alone leaves build scripts able to use the network. Run replay in a new network
-namespace when checking network independence. This exercises the first hop. Holding
-G-113 and G-114 also requires the reference host, permanent retention and the other
-checks in ADR-0225.
+namespace when checking network independence.
+
+#### Rebuilding later compilers
+
+Keep the original seed and reference when a compiler starts using a feature
+the seed cannot read. Each later step, or hop, names the compiler source and
+the runtime it links. Use `seed_inputs.py` at each new revision to collect
+that revision's archives. The current replay accepts the same pinned Rust
+release throughout the chain.
+
+To create the first successor's candidate record, supply the new inputs
+with `--record-hop`. The predecessor must be able to compile the successor's
+source. If a feature changes, first record a compiler that implements it
+while still using the previous language.
+
+```sh
+python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json \
+  --record-hop ../next/seed.json --out ../candidate
+```
+
+The runner rebuilds the seed first. Its freshly built B compiles the new
+source to A using the previous standard library, image host and runtime.
+The new revision supplies the host tools, standard sources, linker and runtime
+for B and C. Its `wizhost` reports the workspace release and supported levels.
+The staging command checks the new standard library with A and omits `bin/wzi`.
+A emits B's image and B emits C's image in separate directories.
+The new host verifies and links both. The two images must match byte for byte,
+as must the two executables.
+
+Keep `../candidate/hop-1/hop.json` and its SHA-256 separately. To check
+the record on another machine, supply it with the same inputs. Repeat
+`--hop` in build order for a longer chain. To append one candidate after
+the verified steps, add `--record-hop` with its new inputs.
+
+```sh
+python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json \
+  --hop ../next/seed.json ../candidate/hop-1/hop.json --out ../reproduced
+```
+
+Each record binds the predecessor's revision, reference digest, input digest,
+compiler and standard sources to the new input digest and the rebuilt artifacts.
+Replay refuses skipped, reordered or repeated revisions. It never takes a
+retained executable as the starting compiler. The run's `replay.json` records
+host tool hashes separately. A new candidate has no comparison reference yet.
+Only a successful run publishes the output directory. Holding G-113 and G-114
+also requires the reference host, permanent retention and the other checks in
+[ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).
+
+#### Comparing compiler sizes
 
 For a size comparison, start with the instruction counts the runner prints for the
 two lowerings of the same compiler. A and B share the native backend. Differences in
