@@ -657,45 +657,114 @@ pub fn add(
     offline: bool,
     acknowledged: &[Acknowledgment],
 ) -> Result<Outcome, CompilerError> {
+    change_dependency(
+        request,
+        root,
+        key,
+        version,
+        Change::Add(registry),
+        offline,
+        acknowledged,
+    )
+}
+
+/// Raise the root's minimum for `key` to `version`, or to the latest the registry has, then lock.
+pub fn raise(
+    request: &CompilerRequest,
+    root: &Path,
+    key: &str,
+    version: Option<Version>,
+    offline: bool,
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
+    change_dependency(
+        request,
+        root,
+        key,
+        version,
+        Change::Raise,
+        offline,
+        acknowledged,
+    )
+}
+
+enum Change<'a> {
+    Add(Option<&'a str>),
+    Raise,
+}
+
+fn registry_for<'a>(
+    key: &str,
+    existing: Option<&'a super::schema::Dependency>,
+    change: Change<'a>,
+) -> Result<(&'a str, Option<u32>), CompilerError> {
+    let requested = match change {
+        Change::Add(registry) => {
+            if let Err(reason) = super::schema::valid_name(key) {
+                return Err(refuse(
+                    "invalid-package-field",
+                    PACKAGE_FILE,
+                    None,
+                    format_args!("`{key}` is not a package name: {reason}"),
+                ));
+            }
+            registry
+        }
+        Change::Raise if existing.is_none() => {
+            return Err(refuse(
+                "unknown-dependency",
+                PACKAGE_FILE,
+                None,
+                format_args!("`{key}` is not in `[dependencies]`: `wzi add {key}` requires it"),
+            ));
+        }
+        Change::Raise => None,
+    };
+    let (held, major) = match existing {
+        Some(dependency) => match &dependency.requirement {
+            Requirement::Registry {
+                registry, version, ..
+            } => (Some(registry.as_str()), Some(version.major)),
+            Requirement::Path(path) => {
+                if matches!(change, Change::Raise) {
+                    return Err(refuse(
+                        "unknown-dependency",
+                        PACKAGE_FILE,
+                        Some(dependency.pos),
+                        format_args!("`{key}` is a path dependency: it has no version to raise"),
+                    ));
+                }
+                return Err(refuse(
+                    "dependency-form-conflict",
+                    PACKAGE_FILE,
+                    Some(dependency.pos),
+                    format_args!(
+                        "`{key}` is already a path dependency (`{{ path = \"{path}\" }}`): adding it as a registry dependency (`{{ version = ... }}`) would replace it, so remove the path form first"
+                    ),
+                ));
+            }
+        },
+        None => (None, None),
+    };
+    Ok((requested.or(held).unwrap_or(DEFAULT_REGISTRY), major))
+}
+
+fn change_dependency(
+    request: &CompilerRequest,
+    root: &Path,
+    key: &str,
+    version: Option<Version>,
+    change: Change<'_>,
+    offline: bool,
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
-    if let Err(reason) = super::schema::valid_name(key) {
-        return Err(refuse(
-            "invalid-package-field",
-            PACKAGE_FILE,
-            None,
-            format_args!("`{key}` is not a package name: {reason}"),
-        ));
-    }
     let existing = file
         .dependencies
         .iter()
         .find(|dependency| dependency.key == key);
-    if let Some(dependency) = existing
-        && let Requirement::Path(path) = &dependency.requirement
-    {
-        return Err(refuse(
-            "dependency-form-conflict",
-            PACKAGE_FILE,
-            Some(dependency.pos),
-            format_args!(
-                "`{key}` is already a path dependency (`{{ path = \"{path}\" }}`): adding it as a registry dependency (`{{ version = ... }}`) would replace it, so remove the path form first"
-            ),
-        ));
-    }
-    let registry_name = registry
-        .map(str::to_string)
-        .or_else(
-            || match existing.map(|dependency| &dependency.requirement) {
-                Some(Requirement::Registry { registry, .. }) => Some(registry.clone()),
-                _ => None,
-            },
-        )
-        .unwrap_or_else(|| DEFAULT_REGISTRY.to_string());
-    let major = match existing.map(|dependency| &dependency.requirement) {
-        Some(Requirement::Registry { version, .. }) => Some(version.major),
-        _ => None,
-    };
+    let (registry_name, major) = registry_for(key, existing, change)?;
     let definition = file
         .registries
         .iter()
@@ -708,13 +777,16 @@ pub fn add(
     };
     let version = match (version, &opened) {
         (Some(version), _) => version,
-        (None, Some(opened)) => latest(request, opened, &registry_name, key, major)?,
-        (None, None) => return Err(unread_registry(&registry_name, definition.is_some())),
+        (None, Some(opened)) => latest(request, opened, registry_name, key, major)?,
+        (None, None) => return Err(unread_registry(registry_name, definition.is_some())),
     };
-    let edited = with_dependency(request, &text, &file, key, version, &registry_name)?;
+    let edited = with_dependency(request, &text, &file, key, version, registry_name)?;
+    if crate::compiler_control::materialize::text_eq(request.control(), &text, &edited)? {
+        return lock_project(request, &project, &file, None, offline, acknowledged);
+    }
     let edited_file = parse_package_file(request, PACKAGE_FILE, &edited, true)?;
     let warnings = match &opened {
-        Some(opened) if existing.is_none() => near_names(request, opened, &registry_name, key)?,
+        Some(opened) if existing.is_none() => near_names(request, opened, registry_name, key)?,
         _ => Vec::new(),
     };
     let outcome = lock_project(
@@ -783,49 +855,6 @@ fn latest(
                 format_args!("registry `{registry}` has no unyanked version of `{key}`"),
             )
         })
-}
-
-/// Raise the root's minimum for `key` to `version`, or to the latest the registry has, then lock.
-pub fn raise(
-    request: &CompilerRequest,
-    root: &Path,
-    key: &str,
-    version: Option<Version>,
-    offline: bool,
-    acknowledged: &[Acknowledgment],
-) -> Result<Outcome, CompilerError> {
-    let project = Project::ambient(root)?;
-    let (_, file) = root_text(request, &project)?;
-    let Some(dependency) = file
-        .dependencies
-        .iter()
-        .find(|dependency| dependency.key == key)
-    else {
-        return Err(refuse(
-            "unknown-dependency",
-            PACKAGE_FILE,
-            None,
-            format_args!("`{key}` is not in `[dependencies]`: `wzi add {key}` requires it"),
-        ));
-    };
-    let Requirement::Registry { registry, .. } = &dependency.requirement else {
-        return Err(refuse(
-            "unknown-dependency",
-            PACKAGE_FILE,
-            Some(dependency.pos),
-            format_args!("`{key}` is a path dependency: it has no version to raise"),
-        ));
-    };
-    let registry = registry.clone();
-    add(
-        request,
-        root,
-        key,
-        version,
-        Some(&registry),
-        offline,
-        acknowledged,
-    )
 }
 
 #[derive(Debug)]

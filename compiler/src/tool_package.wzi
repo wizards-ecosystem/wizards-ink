@@ -91,16 +91,7 @@ fn install(caps: Caps, project: Project, flags: Set<String>, change: Change)
 {
     var request = Install(offline: flags.contains("--offline"), accepted: [])
     loop {
-        let outcome = match change {
-            Change.Add(name, version, from) =>
-                added(caps, project, name, version, from, request)
-            Change.Raise(name, version) => raised(caps, project, name, version, request)
-            Change.Resolve => match root_text(project) {
-                Ok((text, file)) => lock_project(caps, project, file, text, None, request)
-                Err(error) => Err(error)
-            }
-        }
-        match outcome {
+        match change_dependency(caps, project, change, request) {
             Ok(Outcome.Locked(members, changed, shown)) => {
                 io.write(package_report.render(shown))
                 let noun = if members.len() == 1 { "package" } else { "packages" }
@@ -452,21 +443,27 @@ pub fn acknowledge(
     publish(caps, project, text, None, previous, lock.ordered(updated), [])
 }
 
-/// `wzi add`: require `key` at `wanted`, or at the latest its registry has, then lock.
-fn added(
+fn change_dependency(
     caps: Caps,
     project: Project,
-    key: String,
-    wanted: Version?,
-    from: String?,
+    change: Change,
     request: Install,
 ) -> Result<Outcome, LoadError>
     uses fs.read, io, process
 {
     let (text, file) = try root_text(project)
-    if let Some(why) = manifest.name_problem(key, project.tree.running.levels) {
-        let message = "`{key}` is not a package name: {why}"
-        return Err(manifest.refusal("invalid-package-field", "wzi.toml", None, message))
+    let (key, wanted, from) = match change {
+        Change.Resolve => return lock_project(caps, project, file, text, None, request)
+        Change.Add(name, version, registry) => {
+            if let Some(why) = manifest.name_problem(name, project.tree.running.levels) {
+                let message = "`{name}` is not a package name: {why}"
+                return Err(
+                    manifest.refusal("invalid-package-field", "wzi.toml", None, message),
+                )
+            }
+            (name, version, registry)
+        }
+        Change.Raise(name, version) => (name, version, None)
     }
     let existing = file
         .dependencies
@@ -478,6 +475,16 @@ fn added(
     if let Some(dependency) = existing {
         match dependency.requirement {
             manifest.Requirement.Path(path) => {
+                if let Change.Raise(_, _) = change {
+                    return Err(
+                        manifest.refusal(
+                            "unknown-dependency",
+                            "wzi.toml",
+                            Some(dependency.at),
+                            "`{key}` is a path dependency: it has no version to raise",
+                        ),
+                    )
+                }
                 let why =
                     "`{key}` is already a path dependency (`{{ path = \"{path}\" }}`): adding it as a registry dependency (`{{ version = ... }}`) would replace it, so remove the path form first"
                 return Err(
@@ -495,6 +502,15 @@ fn added(
                 targets = listed
             }
         }
+    } else if let Change.Raise(_, _) = change {
+        return Err(
+            manifest.refusal(
+                "unknown-dependency",
+                "wzi.toml",
+                None,
+                "`{key}` is not in `[dependencies]`: `wzi add {key}` requires it",
+            ),
+        )
     }
     let name = from ?? (held_registry ?? "main")
     let defined = file.registries[name].is_some()
@@ -510,6 +526,9 @@ fn added(
         (None, None) => return Err(resolution.unknown_registry(name))
     }
     let edited = try with_dependency(text, key, version, name, targets)
+    if edited == text {
+        return lock_project(caps, project, file, text, None, request)
+    }
     let edited_file = try manifest.read("wzi.toml", edited, true, project.tree.running)
     let warnings = match opened {
         Some(found) if existing.is_none() =>
@@ -541,44 +560,6 @@ fn added(
             Outcome.Denied(report) => Outcome.Denied(Report(..report, warnings))
         },
     )
-}
-
-/// `wzi update NAME`: raise the root's minimum for `key`, then lock.
-fn raised(
-    caps: Caps,
-    project: Project,
-    key: String,
-    wanted: Version?,
-    request: Install,
-) -> Result<Outcome, LoadError>
-    uses fs.read, io, process
-{
-    let (_, file) = try root_text(project)
-    let dependency =
-        file.dependencies.filter(fn(held) { held.key == key }).get(0)
-            ?? return Err(
-                manifest.refusal(
-                    "unknown-dependency",
-                    "wzi.toml",
-                    None,
-                    "`{key}` is not in `[dependencies]`: `wzi add {key}` requires it",
-                ),
-            )
-    match dependency.requirement {
-        manifest.Requirement.Path(_) => {
-            let why = "`{key}` is a path dependency: it has no version to raise"
-            Err(
-                manifest.refusal(
-                    "unknown-dependency",
-                    "wzi.toml",
-                    Some(dependency.at),
-                    why,
-                ),
-            )
-        }
-        manifest.Requirement.Registry(_, name, _) =>
-            added(caps, project, key, wanted, Some(name), request)
-    }
 }
 
 fn latest(
