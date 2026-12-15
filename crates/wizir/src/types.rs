@@ -1126,7 +1126,21 @@ impl Walker<'_, '_> {
         let template = self
             .context
             .intern(Shape::Dict(interface, declared.args.clone()));
-        let ty = self.result(template, binding, annotation, taken)?;
+        let ty = self.result(template, binding.clone(), annotation, taken)?;
+        let mut types = self.context.types.borrow_mut();
+        if !types.bind(template, ty, &mut binding) {
+            return Err("a dictionary takes its conformance's bounds' dictionaries");
+        }
+        for (index, (bound, args)) in (0..).zip(&declared.witnesses) {
+            let held = Self::value(state, start + index)?;
+            if types.is_never(held) {
+                continue;
+            }
+            let witness = types.intern(Shape::Dict(*bound, args.clone()));
+            if types.instantiate(witness, &binding) != Some(held) {
+                return Err("a dictionary takes its conformance's bounds' dictionaries");
+            }
+        }
         Ok(Some(Type::Owned(ty)))
     }
 

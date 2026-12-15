@@ -1014,7 +1014,22 @@ fn derive(
                     decl.args,
                 ),
             )
-            return owned(result_at(&w, template, bound, known))
+            let result = result_at(&w, template, bound, known)
+            if !bind(&w, template, result, &bound) {
+                panic("a dictionary result changes its conformance arguments")
+            }
+            for index in 0..many {
+                let actual = held(state, first + index) ?? never
+                if actual == never {
+                    continue
+                }
+                let (contract, args) = decl.witnesses[index]
+                let witness = intern(&w, DictShape(contract, args))
+                if instantiate(&w, witness, bound) != actual {
+                    panic("a dictionary witness does not match its bound")
+                }
+            }
+            return owned(result)
         }
     }
     owned(intern(&w, made))
