@@ -23,10 +23,8 @@ impl Reference {
         match self {
             Self::Function(id) => format!("fn {}", world.fn_info(FnId(id)).name),
             Self::Builtin(id) => format!("fn {}", world.builtin(BuiltinId(id))),
-            Self::Struct(id) => world.struct_info(StructId(id)).name.to_string(),
-            Self::Variant(id, tag) => {
-                world.enum_info(EnumId(id)).variants[tag as usize].to_string()
-            }
+            Self::Struct(id) => world.struct_info(StructId(id)).name.clone(),
+            Self::Variant(id, tag) => world.enum_info(EnumId(id)).variants[tag as usize].clone(),
         }
     }
 }
