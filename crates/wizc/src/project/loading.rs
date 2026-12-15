@@ -133,14 +133,14 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     /// The prelude, unless present, and every standard module any loaded module imports, each once.
     fn append_prelude(&mut self, request: &CompilerRequest) -> Result<(), CompilerError> {
         if !has_standard(request, self.modules, PRELUDE)? {
-            self.append_standard(request, &crate::standard::PRELUDE_SOURCE)?;
+            self.append_standard(request, &crate::standard::PRELUDE_SOURCE, PRELUDE)?;
         }
         let mut index = 0;
         while index < self.modules.len() {
             request.control().charge_work(1)?;
             for import in standard_imports(request, self.modules[index].ast())? {
                 if !has_standard(request, self.modules, import.name)? {
-                    self.append_standard(request, import)?;
+                    self.append_standard(request, import, import.path)?;
                 }
             }
             index += 1;
@@ -152,13 +152,14 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
         &mut self,
         request: &CompilerRequest,
         standard: &'static crate::standard::StandardSource,
+        path: &str,
     ) -> Result<(), CompilerError> {
-        request.admit_source(standard.path, standard.text)?;
+        request.admit_source(path, standard.text)?;
         let source = copy_prepaid_text(request.control(), standard.text)?;
         let module = self.analyze_module(
             request,
             standard.name,
-            standard.path,
+            path,
             &source,
             ModuleOrigin::Standard,
         )?;
@@ -813,9 +814,11 @@ pub(crate) fn load_standard_with_analyzer(
     )?;
     sources.sort_by_key(|source| source.name);
     for source in sources {
-        loaded.append_standard(request, source)?;
+        let path = request.format_text(format_args!("std/{}.wzi", source.imported_name()))?;
+        loaded.append_standard(request, source, &path)?;
+        retire_text(request.control(), &path)?;
     }
-    loaded.append_prelude(request)?;
+    loaded.append_standard(request, &crate::standard::PRELUDE_SOURCE, "std/prelude.wzi")?;
     Ok(modules)
 }
 

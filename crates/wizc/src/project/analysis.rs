@@ -130,7 +130,7 @@ pub(crate) fn module_input(
         let Some(source) = crate::standard::named(request.control(), name)? else {
             return Err(request.control().stop_error(CompilerError::Invalidated));
         };
-        return ModuleFile::standard(request, db, source);
+        return ModuleFile::standard(request, db, source, path);
     };
     ModuleFile::new(request, db, path, source, name, level)
 }

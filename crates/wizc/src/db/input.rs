@@ -66,7 +66,12 @@ impl ModuleFile {
 
     /// The prelude, which checks every program that has none of its own.
     pub(crate) fn prelude(request: &CompilerRequest, db: &dyn Db) -> Result<Self, CompilerError> {
-        Self::standard(request, db, &crate::standard::PRELUDE_SOURCE)
+        Self::standard(
+            request,
+            db,
+            &crate::standard::PRELUDE_SOURCE,
+            crate::project::PRELUDE,
+        )
     }
 
     /// A standard source; its text comes from the compiler, so nothing outside can claim to be one.
@@ -74,17 +79,11 @@ impl ModuleFile {
         request: &CompilerRequest,
         db: &dyn Db,
         source: &'static StandardSource,
+        path: &str,
     ) -> Result<Self, CompilerError> {
         operation::require_detached(request)?;
         request
-            .retain_module_input(
-                db,
-                source.path,
-                source.text,
-                source.name,
-                true,
-                Level::CURRENT,
-            )
+            .retain_module_input(db, path, source.text, source.name, true, Level::CURRENT)
             .map(Self)
     }
 }

@@ -408,7 +408,7 @@ impl Session {
             if seen {
                 continue;
             }
-            let file = ModuleFile::standard(request, db, source)?;
+            let file = ModuleFile::standard(request, db, source, source.path)?;
             request.push_vec(&mut files, &mut capacity, file)?;
             request.push_vec(&mut revisions, &mut revisions_capacity, 0)?;
             let module = request.analyze_for_role(db, file, &self.role)?;

@@ -95,7 +95,7 @@ pub fn add_retained_standard(
             program.outlines[module.key] = module.outlined.outline
             added.push(module)
         } else {
-            added.push(try standard_module(standard, name, &program))
+            added.push(try standard_module(standard, name, "<std.{name}>", &program))
         }
     }
     Ok(added)
@@ -126,9 +126,9 @@ pub fn load_standard(standard: fs.Dir, names: world.Names) -> Result<Loaded, fs.
     )
     var modules = List<Module>()
     for name in known {
-        modules.push(try standard_module(standard, name, &program))
+        modules.push(try standard_module(standard, name, "std/{name}.wzi", &program))
     }
-    modules.push(try add_prelude(standard, &program))
+    modules.push(try standard_module(standard, "prelude", "std/prelude.wzi", &program))
     Ok(Loaded(modules, standard: [], program, package: None))
 }
 
@@ -136,12 +136,13 @@ pub fn load_standard(standard: fs.Dir, names: world.Names) -> Result<Loaded, fs.
 pub fn add_prelude(standard: fs.Dir, program: inout Program) -> Result<Module, fs.Error>
     uses fs.read
 {
-    standard_module(standard, "prelude", &program)
+    standard_module(standard, "prelude", "<prelude>", &program)
 }
 
 fn standard_module(
     standard: fs.Dir,
     name: String,
+    path: String,
     program: inout Program,
 ) -> Result<Module, fs.Error>
     uses fs.read
@@ -150,7 +151,6 @@ fn standard_module(
     let key = ModuleKey(package: "std", name)
     let found = outlined(text, program.names)
     program.outlines[key] = found.outline
-    let path = if name == "prelude" { "<prelude>" } else { "<std.{name}>" }
     Ok(Module(key, path, outlined: found))
 }
 
