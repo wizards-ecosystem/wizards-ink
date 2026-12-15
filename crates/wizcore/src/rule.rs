@@ -154,6 +154,7 @@ pub const IMPLEMENTED: &[Rule] = &[
     Rule::RSupervise,
     Rule::RDomainFail,
     Rule::RRestart,
+    Rule::RDirty,
     Rule::RChannel,
     Rule::RSend,
     Rule::RReceive,

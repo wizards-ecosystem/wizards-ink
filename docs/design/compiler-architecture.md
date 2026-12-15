@@ -212,8 +212,10 @@ a twin fails at the call. For components, the reference uses the locked artifact
 and the shared Wasmtime host, with its own conversion between Core values and
 component values. An owned guest resource stays with the caller while arguments
 are checked. The guest takes it when the call begins. A borrow carries only the
-handle, and closing an owned resource invokes its guest destructor. Callable
-imports remain outside this comparison.
+handle, and closing an owned resource invokes its guest destructor. A guest
+import runs its Wizzy callable on the calling Core task. Its entry shares that
+task's call depth, defers scheduling and cancellation, and carries a failure
+back through the guest before the caller unwinds.
 
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported

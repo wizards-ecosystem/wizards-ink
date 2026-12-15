@@ -6,7 +6,7 @@ pub(super) const UNSUPPORTED_NATIVE: &[Rule] = if cfg!(all(
 )) {
     &[]
 } else {
-    &[Rule::GEvidence, Rule::RDirty]
+    &[Rule::GEvidence]
 };
 
 macro_rules! core_rules {

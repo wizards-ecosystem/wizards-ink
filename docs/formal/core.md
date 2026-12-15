@@ -41,10 +41,13 @@ them and no program claims their rules.
 
 **Fixtures.** The corpus programs that exercise a rule claim it in a `// rules:` header, and
 `crates/wizc/tests/corpus.rs` fails while any rule is claimed by no passing program, a rule
-other than an `S-` rule only by a `run` program. On x86-64 and AArch64 Linux,
+other than an `S-` rule only by a `run` program. The [locked component
+comparison](../../crates/wizc/tests/corpus/oracle.rs) exercises `P-COMPONENT`
+and `R-DIRTY` with guest resources and a Wizzy callable that returns or
+raises a panic. On x86-64 and AArch64 Linux,
 [`native_core_coverage`](../../crates/wizc/tests/corpus/bootstrap.rs) supplies
 `G-EVIDENCE` and `R-DIRTY` through a locked native binding and callbacks that
-return normally and raise a panic. Other targets exempt those two rules
+return normally and raise a panic. Other targets exempt only `G-EVIDENCE`
 ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
 ---

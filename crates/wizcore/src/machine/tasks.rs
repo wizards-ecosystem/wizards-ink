@@ -18,6 +18,7 @@ use crate::value::{Capability, Captured, ChanRef, Closure, Fault, Tag, Value, ta
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 const CANCELLED: &str = "task cancelled";
+const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
 
 #[derive(Debug)]
 pub(super) struct Task {
@@ -315,7 +316,7 @@ impl Machine<'_> {
         self.due = regs.due;
     }
 
-    /// The scopes a running cleanup found open, below which its shield keeps cancellation out.
+    /// Scopes outside the current cleanup or foreign callback keep their pending cancellation.
     fn floor(&self) -> Option<usize> {
         let cleanup = self.frames.iter().rev().find_map(|frame| match frame {
             Frame::Clean(clean) => Some(clean.floor),
@@ -447,6 +448,11 @@ impl Machine<'_> {
         task.state = State::Ready;
         self.ready.push_back(id);
         self.current = None;
+    }
+
+    fn refuse_park(&mut self, held: Vec<Value>, site: Site) {
+        let failure = self.failure(Kind::Panic, CALLBACK_PARKED.to_owned(), site);
+        self.raise_holding(held, Box::new(failure), site);
     }
 
     fn block(&mut self, op: Op, wait: Wait) {
@@ -679,6 +685,10 @@ impl Machine<'_> {
     /// innermost open scope, admitted and published in `ready`.
     pub(super) fn spawn(&mut self, thunk: Value, site: Site) -> Stepped {
         self.fire(Rule::RSpawn);
+        if !self.dirty.is_empty() {
+            self.refuse_park(vec![thunk], site);
+            return Ok(());
+        }
         let Value::Closure(thunk) = thunk else {
             return Err(self.no_rule(Rule::RSpawn, "a spawn of something other than a thunk"));
         };
@@ -894,6 +904,10 @@ impl Machine<'_> {
     /// `[R-SUPERVISE]`: a domain scope with the thunk as its one child, and the owner waits for it.
     pub(super) fn supervise(&mut self, thunk: Value, limit: u32, site: Site) -> Stepped {
         self.fire(Rule::RSupervise);
+        if !self.dirty.is_empty() {
+            self.refuse_park(vec![thunk], site);
+            return Ok(());
+        }
         let Value::Closure(thunk) = thunk else {
             return Err(self.no_rule(
                 Rule::RSupervise,
@@ -1226,6 +1240,11 @@ impl Machine<'_> {
                 self.finish_primitive(call.prim, call.writeback, call.temps, call.site, outcome)
             }
             HostAction::Pending(request) => {
+                if !self.dirty.is_empty() {
+                    let failure = self.failure(Kind::Panic, CALLBACK_PARKED.to_owned(), call.site);
+                    self.abort_host(call, Box::new(failure));
+                    return Ok(());
+                }
                 if let Some(failure) = self.checkpoint(call.site) {
                     self.abort_host(call, failure);
                     return Ok(());
@@ -1470,6 +1489,10 @@ impl Machine<'_> {
             self.wake(receiver);
         } else if state.queue.len() < state.capacity {
             state.queue.push_back(value);
+        } else if !self.dirty.is_empty() {
+            held.push(value);
+            self.refuse_park(held, site);
+            return Ok(());
         } else {
             state.senders.push_back((me, value));
             let op = Op::Send {
@@ -1519,6 +1542,9 @@ impl Machine<'_> {
             (Some(value), Some(sender))
         } else if !state.open {
             (None, None)
+        } else if !self.dirty.is_empty() {
+            self.refuse_park(held, site);
+            return Ok(());
         } else {
             state.receivers.push_back(me);
             self.block(Op::Receive { chan, held, site }, Wait::Receive(id));
@@ -1567,6 +1593,10 @@ impl Machine<'_> {
                     unreachable!("a finished handle")
                 };
                 self.unwind_values(held, site, Pending::Value(result));
+                return;
+            }
+            Handle::Live(_) if !self.dirty.is_empty() => {
+                self.refuse_park(held, site);
                 return;
             }
             Handle::Live(task) => {

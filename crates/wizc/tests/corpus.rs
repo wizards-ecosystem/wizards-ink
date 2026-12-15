@@ -1727,16 +1727,13 @@ fn every_program_behaves_as_recorded() {
             "no passing corpus program writes what gives meaning to the Core rules {unexercised:?}"
         ));
     }
-    let claimed = claimed.into_inner().unwrap();
+    let mut claimed = claimed.into_inner().unwrap();
+    claimed.extend(oracle::component_core_coverage());
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    let claimed = {
-        let mut observed = claimed;
-        observed.extend(frontend::native_core_coverage());
-        observed
-    };
+    claimed.extend(frontend::native_core_coverage());
     let unclaimed: BTreeSet<_> = Rule::ALL
         .iter()
         .filter(|rule| !claimed.contains(*rule) && !UNSUPPORTED_NATIVE.contains(*rule))

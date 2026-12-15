@@ -159,9 +159,14 @@ impl OracleTally {
             ids(&mut claimed_unjudged.iter().copied())
         );
         let mut failures = Vec::new();
+        let component = component_core_coverage();
+        println!(
+            "independent locked component comparison: {}",
+            ids(&mut component.iter())
+        );
         let never: Vec<&str> = IMPLEMENTED
             .iter()
-            .filter(|rule| !self.fired.contains(rule))
+            .filter(|rule| !self.fired.contains(rule) && !component.contains(rule))
             .map(|rule| rule.id())
             .collect();
         if !never.is_empty() {
@@ -396,6 +401,15 @@ pub(super) fn oracle_replays(
 
 #[test]
 fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
+    assert!(component_core_coverage().contains(&Rule::RDirty));
+}
+
+pub(super) fn component_core_coverage() -> &'static BTreeSet<Rule> {
+    static COVERED: OnceLock<BTreeSet<Rule>> = OnceLock::new();
+    COVERED.get_or_init(locked_components)
+}
+
+fn locked_components() -> BTreeSet<Rule> {
     use wizexec::foreign::sources::{LockedComponent, Sources};
 
     let path = repo().join(
@@ -403,6 +417,7 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
     );
     let case = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
     let mut session = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+    session.claims.push(Rule::RDirty.id().to_owned());
     session.source = r#"component tally from "tally.wasm" {
     world "wizzy:example/tally"
     import measure(n: Int32) -> Int32 uses io
@@ -428,6 +443,7 @@ fn main() uses io {
 "#
     .to_owned();
     let mut raised = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+    raised.claims.clone_from(&session.claims);
     raised.source = session.source.replace(
         "n + 1",
         "if n == 0 { panic(\"measurement failed\") }\n        n + 1",
@@ -466,6 +482,7 @@ fn main() uses io {
         ))
         .unwrap()
     };
+    let mut covered = BTreeSet::new();
     for (case, bytes, expected) in [
         (
             &case,
@@ -513,9 +530,14 @@ fn main() uses io {
             true,
         ) {
             Judgement::Agree(rules) => {
-                assert!(rules.contains(&Rule::PComponent));
-                if case.source.contains("import measure") {
-                    assert!(rules.contains(&Rule::RDirty));
+                for rule in case.claims.iter().filter_map(|claim| Rule::named(claim)) {
+                    if !rule.is_static() {
+                        assert!(
+                            rules.contains(&rule),
+                            "a locked component did not fire {rule}"
+                        );
+                        covered.insert(rule);
+                    }
                 }
             }
             Judgement::NotJudged(why) | Judgement::Fails(why) => panic!("{why}"),
@@ -523,6 +545,7 @@ fn main() uses io {
     }
     std::fs::remove_file(root.join("tally.wasm")).unwrap();
     std::fs::remove_dir(root).unwrap();
+    covered
 }
 
 #[test]
