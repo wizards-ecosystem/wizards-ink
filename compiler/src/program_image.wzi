@@ -1,0 +1,48 @@
+import std.fs
+import declare
+import driver
+import frames
+import image
+import loader
+import lower
+import lower_world
+import lower_world.Unlowered
+import traits
+import typed
+import wirm
+
+pub fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Error>
+    uses fs.read
+{
+    match wirm.table(try fs.read_text(sources, "instructions.toml")) {
+        Ok(table) => Ok(Ok(table))
+        Err(why) => Ok(Err("instructions.toml:{why}"))
+    }
+}
+
+pub fn encode(
+    analysis: driver.Analysis,
+    modules: List<loader.Module>,
+    units: List<declare.Unit>,
+    solved: traits.Solved,
+    table: wirm.Instructions,
+    root: String?,
+) -> Result<Bytes, Unlowered> {
+    let program = analysis.program
+    var bodies = List<typed.Body>()
+    for checked in program.modules {
+        bodies.extend(checked.bodies)
+    }
+    var made = wirm.new(table)
+    try lower_world.lower_world(&made, program.world, modules, root)
+    var lowered = try lower.lower(
+        made,
+        program.world,
+        analysis.held,
+        solved,
+        units,
+        bodies,
+    )
+    frames.settle(&lowered)
+    Ok(image.encode(lowered))
+}

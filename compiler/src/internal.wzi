@@ -11,17 +11,16 @@ import dump
 import effects
 import entry
 import format_check
-import frames
 import holds
 import image
 import language
 import lexer
 import loader
 import loader.Module
-import lower
 import lower_world
 import lower_world.Unlowered
 import manifest
+import program_image
 import report
 import syntax
 import resolve
@@ -30,7 +29,6 @@ import resolve.Program
 import tree
 import tool_sarif
 import toolchain
-import typed
 import wirm
 import world
 
@@ -735,7 +733,7 @@ fn image_source(
         Ok(found) => found
         Err(line) => return Ok(Refused(line))
     }
-    let table = match try table_of(sources) {
+    let table = match try program_image.table_of(sources) {
         Ok(table) => table
         Err(line) => return Ok(Refused(line))
     }
@@ -747,7 +745,9 @@ fn image_source(
 
 /// The image of a project, its module paths shown from its root.
 fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses fs.read {
-    let table = match try table_of(try fs.read_only(caps, wanted.standard)) {
+    let table = match try program_image.table_of(
+        try fs.read_only(caps, wanted.standard),
+    ) {
         Ok(table) => table
         Err(line) => return Ok(Refused(line))
     }
@@ -757,16 +757,6 @@ fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses f
             Ok(image_of(d, o.count, o.language, table, Some(wanted.root)))
         }
         Err(line) => Ok(Refused(line))
-    }
-}
-
-/// The instruction table among the standard sources, or the line of why it does not read.
-fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Error>
-    uses fs.read
-{
-    match wirm.table(try fs.read_text(sources, "instructions.toml")) {
-        Ok(table) => Ok(Ok(table))
-        Err(why) => Ok(Err("instructions.toml:{why}"))
     }
 }
 
@@ -791,32 +781,18 @@ fn image_of(
             }
         }
     }
-    let program = analysis.program
-    var typed_bodies = List<typed.Body>()
-    for checked in program.modules {
-        typed_bodies.extend(checked.bodies)
-    }
-    var made = wirm.new(table)
-    match lower_world.lower_world(&made, program.world, d.modules, root) {
-        Ok(()) => {}
-        Err(Broken(why)) => return Refused("defect {why}")
-        Err(NotYet(what)) => return Pending(what)
-    }
-    let held = analysis.held
-    var lowered = match lower.lower(
-        made,
-        program.world,
-        held,
-        d.declared.solved,
+    match program_image.encode(
+        analysis,
+        d.modules,
         d.units,
-        typed_bodies,
+        d.declared.solved,
+        table,
+        root,
     ) {
-        Ok(lowered) => lowered
-        Err(Broken(why)) => return Refused("defect {why}")
-        Err(NotYet(what)) => return Pending(what)
+        Ok(bytes) => Encoded(bytes)
+        Err(Broken(why)) => Refused("defect {why}")
+        Err(NotYet(what)) => Pending(what)
     }
-    frames.settle(&lowered)
-    Encoded(image.encode(lowered))
 }
 
 fn try_sample(caps: Caps, standard: String, text: String) -> Result<wirm.Program, String>
@@ -842,7 +818,7 @@ fn sample(
         Ok(found) => found
         Err(line) => return Ok(Err(line))
     }
-    let table = match try table_of(sources) {
+    let table = match try program_image.table_of(sources) {
         Ok(table) => table
         Err(line) => return Ok(Err(line))
     }

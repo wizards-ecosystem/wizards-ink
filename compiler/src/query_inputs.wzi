@@ -1,5 +1,6 @@
 import std.fs
 import bodies.Demand
+import declare
 import diagnostics
 import driver
 import dump
@@ -43,6 +44,7 @@ pub struct Snapshot {
     count: Int
     units: List<diagnostics.Source>
     analysis: driver.Analysis
+    declarations: List<declare.Unit>
     language: language.Language
     program: Program
     solved: traits.Solved
@@ -501,6 +503,7 @@ fn checked(
             count,
             units,
             analysis,
+            declarations: declaration.units,
             language,
             program,
             solved: declaration.declared.solved,
