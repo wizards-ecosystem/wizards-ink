@@ -309,18 +309,25 @@ fn sibling_sources(directory: String) -> String? {
 
 fn local_import(item: Import) -> String? {
     let first = item.path.get(0) ?? return None
-    if first.text == "std" {
-        return None
-    }
     if item.path.len() == 1
         || (
-            item.path.len() == 2
+            item.path.len() == 2 && first.text != "std"
                 && names.is_canonical(item.path[1].text, NameClass.UpperCamel)
         ) {
         Some(first.text)
     } else {
         None
     }
+}
+
+fn local_imports(module: Module) -> List<String> {
+    var names = List<String>()
+    for item in module.outlined.outline.imports {
+        if let Some(name) = local_import(item) {
+            names.push(name)
+        }
+    }
+    names
 }
 
 pub fn supplies_import(snapshot: Snapshot, entry: String, file: String) -> Bool uses env {
@@ -401,8 +408,7 @@ fn load_file(
     while cursor < modules.len() {
         let module = modules[cursor]
         cursor += 1
-        for import_item in module.outlined.outline.imports {
-            let wanted = local_import(import_item) ?? continue
+        for wanted in local_imports(module) {
             if visited.contains(wanted) {
                 continue
             }
@@ -758,45 +764,31 @@ pub fn recheck(
     text: String,
     request: inout Request,
 ) -> Result<Snapshot, String> {
-    let (modules, program) = replacement(snapshot, index, text)
+    let edited = edited_module(snapshot, index, text)
+    let (modules, program) = replacement(snapshot, index, edited)
     checked_replacement(snapshot, modules, program, Some(index), false, &request)
 }
 
-/// The snapshot with one module's text replaced, or `None` when the edit changes what it imports.
+/// Only loose files discover source files through their local imports.
 pub fn revised(
+    caps: Caps,
+    input: Input,
+    target: Target,
     snapshot: Snapshot,
     index: Int,
     text: String,
     request: inout Request,
-) -> Result<Snapshot?, String> {
-    let (modules, program) = replacement(snapshot, index, text)
-    if imported(modules[index]) != imported(snapshot.modules[index]) {
-        return Ok(None)
+) -> Result<Snapshot?, String>
+    uses fs.read
+{
+    let edited = edited_module(snapshot, index, text)
+    if let Target.File(_) = target {
+        if local_imports(edited) != local_imports(snapshot.modules[index]) {
+            return Ok(None)
+        }
     }
-    let next = try checked_replacement(
-        snapshot,
-        modules,
-        program,
-        Some(index),
-        true,
-        &request,
-    )
+    let next = try checked_imports(caps, input, snapshot, index, edited, true, &request)
     Ok(Some(next))
-}
-
-fn imported(module: Module) -> List<(List<String>, String?)> {
-    module
-        .outlined
-        .outline
-        .imports
-        .map(
-            fn(entry) {
-                (
-                    entry.path.map(fn(word) { word.text }),
-                    entry.binding.map(fn(word) { word.text }),
-                )
-            },
-        )
 }
 
 pub fn recheck_standard(
@@ -809,7 +801,22 @@ pub fn recheck_standard(
 ) -> Result<Snapshot, String>
     uses fs.read
 {
-    let (sources, graph) = replacement(snapshot, index, text)
+    let edited = edited_module(snapshot, index, text)
+    checked_imports(caps, input, snapshot, index, edited, false, &request)
+}
+
+fn checked_imports(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+    index: Int,
+    edited: Module,
+    published: Bool,
+    request: inout Request,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
+    let (sources, graph) = replacement(snapshot, index, edited)
     var modules = sources
     var program = graph
     let before = standard_imports(snapshot.modules[index], program.written)
@@ -820,7 +827,7 @@ pub fn recheck_standard(
             modules,
             program,
             Some(index),
-            false,
+            published,
             &request,
         )
     }
@@ -839,7 +846,7 @@ pub fn recheck_standard(
         Ok(loaded) => modules.extend(loaded)
         Err(error) => return Err(error.message)
     }
-    checked_replacement(snapshot, modules, program, None, false, &request)
+    checked_replacement(snapshot, modules, program, None, published, &request)
 }
 
 fn standard_imports(module: Module, written: List<String>) -> List<String> {
@@ -848,13 +855,21 @@ fn standard_imports(module: Module, written: List<String>) -> List<String> {
     names
 }
 
-fn replacement(snapshot: Snapshot, index: Int, text: String) -> (List<Module>, Program) {
+fn edited_module(snapshot: Snapshot, index: Int, text: String) -> Module {
     let previous = snapshot.modules[index]
     let outlined = load_outline(snapshot, previous.outlined, Some(text))
+    Module(..previous, outlined)
+}
+
+fn replacement(
+    snapshot: Snapshot,
+    index: Int,
+    edited: Module,
+) -> (List<Module>, Program) {
     var modules = snapshot.modules
-    modules[index] = Module(..previous, outlined)
+    modules[index] = edited
     var program = snapshot.program
-    program.outlines[previous.key] = outlined.outline
+    program.outlines[edited.key] = edited.outlined.outline
     (modules, program)
 }
 

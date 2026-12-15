@@ -662,6 +662,9 @@
     },
     {"remove": "src/extra.wzi"},
     {"write": "src/terms.wzi", "text": "/// Saved after the check.\npub fn answer(ready: Int) -> Int { ready }\n"},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "import terms as numbers\n\nfn main() { let _ = numbers.answer(ready: 1) }\n"}, "id": "alias"}},
+    {"send": {"method": "format", "params": {"file": "{dir}/src/terms.wzi"}, "id": "retained"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "import std.json\nimport terms\n\nfn main() { let _ = json.write(terms.answer(ready: 1)) }\n"}, "id": "standard"}},
     {
       "send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 0, "column": 8, "new_name": "fetch"}, "id": "saved"},
       "expect": {"ok": false, "error": "rename-source-changed: cannot verify `{dir}/src/terms.wzi` (the saved bytes differ from the checked revision); reopen the project before retrying"}

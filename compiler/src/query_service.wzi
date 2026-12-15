@@ -753,6 +753,9 @@ fn refresh(
 {
     if let (Some(text), Some(at)) = (source, program.by_path[path]) {
         if let Some(snapshot) = try query_inputs.revised(
+            caps,
+            candidate.input,
+            program.target,
             program.snapshot,
             at,
             text,
