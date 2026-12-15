@@ -243,8 +243,7 @@ fn populate(
         }
         let target = "{at}/{parts.last() ?? ""}"
         let bytes = text.encode_utf8()
-        try create(here, target, bytes)
-        try claim(here, &claims, target, Some(bytes))
+        try create(here, &claims, target, bytes)
     }
     for made in claims {
         try held(here, made)
@@ -253,11 +252,21 @@ fn populate(
 }
 
 /// Writes `bytes` to a file this call creates, refused if anything holds the name.
-fn create(here: fs.Dir, path: String, bytes: Bytes) -> Result<(), String> uses fs.write {
+fn create(
+    here: fs.Dir,
+    claims: inout List<Claim>,
+    path: String,
+    bytes: Bytes,
+) -> Result<(), String>
+    uses fs
+{
     var file = match fs.create_new(here, path) {
         Ok(file) => file
         Err(error) => return Err(manifest.reason(error))
     }
+    let found = try reasoned(fs.stat(file))
+    let claim_index = claims.len()
+    claims.push(Claim(path, identity: found.identity, contents: Some(Bytes())))
     var at = 0
     while at < bytes.len() {
         let count = try reasoned(fs.write(&file, bytes[at..bytes.len()]))
@@ -265,6 +274,7 @@ fn create(here: fs.Dir, path: String, bytes: Bytes) -> Result<(), String> uses f
             return Err("{path} accepted no bytes")
         }
         at += count
+        claims[claim_index].contents = Some(bytes[0..at])
     }
     try reasoned(fs.sync(&file))
     close(file)
@@ -320,6 +330,19 @@ fn abandon(here: fs.Dir, claims: List<Claim>) -> List<String> uses fs {
         if found.identity != made.identity {
             kept.push("{made.path} changed identity")
             continue
+        }
+        if let Some(bytes) = made.contents {
+            match fs.read_bytes(here, made.path) {
+                Ok(current) if current == bytes => {}
+                Ok(_) => {
+                    kept.push("{made.path} changed contents")
+                    continue
+                }
+                Err(error) => {
+                    kept.push("{made.path}: {manifest.reason(error)}")
+                    continue
+                }
+            }
         }
         let removed = if made.contents.is_none() {
             fs.remove_dir(here, made.path)
