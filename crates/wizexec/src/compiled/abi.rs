@@ -124,6 +124,7 @@ pub type Alloc = unsafe extern "C" fn(*mut Context, LayoutId, u64) -> *mut Heade
 /// The object whose count reached zero: its children released by its layout and its memory reused.
 pub type Free = unsafe extern "C" fn(*mut Context, *mut Header);
 /// A copy of a shared object for writing, its children retained, replacing one count of the original.
+pub type Close = unsafe extern "C" fn(*mut Context, *mut Header) -> Status;
 pub type Separate = unsafe extern "C" fn(*mut Context, *mut Header) -> *mut Header;
 /// Room for `additional` elements after the window of a sequence its caller owns, the buffer made unique.
 pub type Reserve = unsafe extern "C" fn(*mut Context, *mut Sequence, LayoutId, u64) -> Status;
@@ -156,6 +157,7 @@ pub enum TrapKind {
     FloatMulOverflow,
     FloatDivOverflow,
     Unreachable,
+    FloatRemOverflow,
 }
 
 impl TrapKind {
@@ -172,6 +174,7 @@ impl TrapKind {
             Self::FloatSubOverflow => "Float overflow in `-`",
             Self::FloatMulOverflow => "Float overflow in `*`",
             Self::FloatDivOverflow => "Float overflow in `/`",
+            Self::FloatRemOverflow => "Float overflow in `%`",
             Self::Unreachable => crate::execution::INVALID_CONTROL_FLOW,
         }
     }
@@ -190,6 +193,7 @@ impl TrapKind {
             10 => Self::FloatMulOverflow,
             11 => Self::FloatDivOverflow,
             12 => Self::Unreachable,
+            13 => Self::FloatRemOverflow,
             _ => return None,
         })
     }

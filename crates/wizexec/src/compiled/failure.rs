@@ -48,12 +48,11 @@ impl Unwind {
 
     pub(super) fn finish(mut self, status: Status) -> Result<(), Failure> {
         assert_eq!(self.0.len(), usize::from(status == UNWINDING));
-        match self.0.pop() {
-            Some(failure) => Err(failure),
-            None => {
-                assert_eq!(status, super::abi::RETURNED);
-                Ok(())
-            }
+        if let Some(failure) = self.0.pop() {
+            Err(failure)
+        } else {
+            assert_eq!(status, super::abi::RETURNED);
+            Ok(())
         }
     }
 }

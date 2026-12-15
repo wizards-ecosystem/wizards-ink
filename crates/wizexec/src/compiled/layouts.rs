@@ -1,4 +1,4 @@
-use super::abi::LayoutId;
+use super::abi::{Close, LayoutId};
 
 /// A block's map describes one constructor. A buffer's map describes one element.
 #[repr(u32)]
@@ -11,11 +11,12 @@ pub enum Kind {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Layout {
     pub kind: Kind,
     pub first: u32,
     pub variants: u32,
+    pub close: Option<Close>,
 }
 
 #[repr(C)]

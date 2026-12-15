@@ -95,7 +95,7 @@ impl Pool {
             let class = &mut self.classes[index];
             let next = class.free.map_or(std::ptr::null_mut(), NonNull::as_ptr);
             // SAFETY: every small block is at least 16 bytes and aligned for a pointer.
-            unsafe { ptr.as_ptr().cast::<*mut u8>().write(next) };
+            unsafe { ptr.cast::<*mut u8>().write(next) };
             class.free = Some(ptr);
         } else {
             let layout = self
@@ -118,7 +118,7 @@ impl Pool {
         let class = &mut self.classes[index];
         if let Some(ptr) = class.free.take() {
             // SAFETY: `free` is an intrusive link inside a block of this class.
-            let next = unsafe { ptr.as_ptr().cast::<*mut u8>().read() };
+            let next = unsafe { ptr.cast::<*mut u8>().read() };
             class.free = NonNull::new(next);
             return Ok(ptr);
         }

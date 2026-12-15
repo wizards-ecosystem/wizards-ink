@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ptr::{self, NonNull};
 
+use super::Refused;
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
 use super::failure::{Cause, Failure, Unwind};
 use super::object::Objects;
@@ -9,6 +10,18 @@ use crate::execution::{ExecutionProfile, FUEL};
 struct Task<'run, 'data> {
     memory: &'run RefCell<Objects<'data>>,
     unwind: Unwind,
+}
+
+impl Task<'_, '_> {
+    fn allocated(&mut self, result: Result<NonNull<Header>, Refused>) -> *mut Header {
+        match result {
+            Ok(block) => block.as_ptr(),
+            Err(error) => {
+                self.unwind.raise(Cause::Memory(error), None);
+                ptr::null_mut()
+            }
+        }
+    }
 }
 
 pub fn enter(
@@ -51,13 +64,7 @@ pub unsafe extern "C" fn wizzy_alloc(
     unsafe {
         active(context, |task| {
             let allocation = task.memory.borrow_mut().allocate(layout, bytes as usize);
-            match allocation {
-                Ok(object) => object.as_ptr(),
-                Err(error) => {
-                    task.unwind.raise(Cause::Memory(error), None);
-                    ptr::null_mut()
-                }
-            }
+            task.allocated(allocation)
         })
     }
 }
@@ -69,7 +76,54 @@ pub unsafe extern "C" fn wizzy_alloc(
 pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) {
     let root = NonNull::new(object).expect("a counted object");
     // SAFETY: The last count transfers this object to the active task's pool.
-    unsafe { active(context, |task| task.memory.borrow_mut().free(root)) }
+    unsafe {
+        active(context, |task| {
+            task.memory
+                .borrow_mut()
+                .drain(Some(root), &mut Vec::new(), false);
+        })
+    }
+}
+
+/// # Safety
+/// The active task gives up one intact owner. All reachable layouts and closers must
+/// belong to the running program. A closer consumes its argument even on failure.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_cleanup(context: *mut Context, object: *mut Header) -> Status {
+    let Some(root) = NonNull::new(object) else {
+        return abi::RETURNED;
+    };
+    // SAFETY: An intact owner holds a live count until this decrement.
+    let count = unsafe { &root.as_ref().count };
+    count.set(count.get() - 1);
+    if count.get() != 0 {
+        return abi::RETURNED;
+    }
+    let mut first = Some(root);
+    let mut pending = Vec::new();
+    let mut result = abi::RETURNED;
+    loop {
+        // SAFETY: Every queued value is exclusively owned. No task or pool borrow
+        // survives a call to guest code, which may allocate or clean up recursively.
+        let next = unsafe {
+            active(context, |task| {
+                task.memory
+                    .borrow_mut()
+                    .drain(first.take(), &mut pending, true)
+            })
+        };
+        let Some((close, value)) = next else {
+            return result;
+        };
+        // SAFETY: The table supplies the consuming entry for this concrete layout.
+        if unsafe { close(context, value.as_ptr()) } != abi::RETURNED {
+            if result == abi::UNWINDING {
+                // SAFETY: Both this failure and the earlier one are still pending.
+                unsafe { wizzy_suppress(context) };
+            }
+            result = abi::UNWINDING;
+        }
+    }
 }
 
 /// # Safety
@@ -82,13 +136,7 @@ pub unsafe extern "C" fn wizzy_separate(context: *mut Context, object: *mut Head
     unsafe {
         active(context, |task| {
             let copy = task.memory.borrow_mut().separate(source);
-            match copy {
-                Ok(fresh) => fresh.as_ptr(),
-                Err(error) => {
-                    task.unwind.raise(Cause::Memory(error), None);
-                    ptr::null_mut()
-                }
-            }
+            task.allocated(copy)
         })
     }
 }
@@ -157,8 +205,14 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
     unsafe { active(context, |task| task.unwind.suppress()) }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn wizzy_float_rem(left: f64, right: f64) -> f64 {
+    left % right
+}
+
 const _: abi::Alloc = wizzy_alloc;
 const _: abi::Free = wizzy_free;
+const _: abi::Close = wizzy_cleanup;
 const _: abi::Separate = wizzy_separate;
 const _: abi::Panic = wizzy_panic;
 const _: abi::Trap = wizzy_trap;

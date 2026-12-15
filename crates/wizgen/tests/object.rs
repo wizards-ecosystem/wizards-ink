@@ -47,3 +47,96 @@ fn a_program_builds_to_identical_object_bytes_twice() {
     };
     assert!(emit() == emit(), "rebuilding changes the object bytes");
 }
+
+#[test]
+fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
+    use std::cell::RefCell;
+    use wizexec::compiled::Refused;
+    use wizexec::compiled::abi::{Context, Header, SiteId, Status, Text, TrapKind, UNWINDING};
+    use wizexec::compiled::failure::Cause;
+    use wizexec::compiled::object::Objects;
+    use wizexec::compiled::start::{
+        enter, wizzy_alloc, wizzy_cleanup, wizzy_free, wizzy_separate, wizzy_suppress, wizzy_trap,
+    };
+    use wizgen::lower::{layouts::Layouts, metadata::Metadata};
+    use wizir::code::{Shape, Types};
+    use wizir::ids::{Close, FnId, StructId};
+    use wizir::run_world::{RunStruct, RunWorld};
+
+    unsafe extern "C" fn close(ctx: *mut Context, value: *mut Header) -> Status {
+        // SAFETY: This closer consumes a unique Ticket whose only field follows its header.
+        unsafe {
+            let site = (*value.add(1).cast::<i64>()) as u32;
+            (*value).count.set(0);
+            wizzy_free(ctx, value);
+            wizzy_trap(ctx, TrapKind::Unreachable as u32, SiteId(site))
+        }
+    }
+
+    let mut types = Types::default();
+    let int = types.intern(Shape::Int);
+    let text = types.intern(Shape::Str);
+    let record = types.intern(Shape::Tuple(vec![text]));
+    let mut world = RunWorld::default();
+    world.structs.push(RunStruct {
+        name: "Ticket".to_owned(),
+        generics: 0,
+        fields: vec!["number".to_owned()],
+        field_types: vec![int],
+        close: Some(Close::Fn(FnId(0))),
+    });
+    let ticket = types.intern(Shape::Struct(StructId(0), vec![]));
+    let pair = types.intern(Shape::Tuple(vec![ticket, ticket]));
+    let mut layouts = Layouts::new(types);
+    let mut define = |ty| layouts.define(&world, ty).unwrap();
+    let (text, record, ticket, pair) = (define(text), define(record), define(ticket), define(pair));
+    let data = Metadata::new(&layouts, &world, |_| Ok(close)).unwrap();
+    let bytes = |id| u64::from(layouts.layout(id).object_size);
+    let limit = bytes(pair) + 2 * bytes(ticket) + bytes(text) + 2 * bytes(record);
+    let memory = RefCell::new(Objects::new(data.table(), limit));
+    let failure = enter(&memory, Default::default(), 0, |ctx| {
+        // SAFETY: Each allocation is within the budget up to the deliberately refused
+        // copy. Every initialized child transfers one count to the containing object.
+        unsafe {
+            let tickets = wizzy_alloc(ctx, pair, bytes(pair));
+            for (i, field) in layouts.layout(pair).fields.iter().enumerate() {
+                let child = wizzy_alloc(ctx, ticket, bytes(ticket));
+                child.add(1).cast::<i64>().write(i as i64);
+                tickets
+                    .byte_add(field.offset as usize)
+                    .cast::<*mut Header>()
+                    .write(child);
+            }
+            let string = wizzy_alloc(ctx, text, bytes(text)).cast::<Text>();
+            (*string).len = 0;
+            let value = wizzy_alloc(ctx, record, bytes(record));
+            value.add(1).cast::<*mut Text>().write(string);
+            (*value).count.set(3);
+            let copy = wizzy_separate(ctx, value);
+            assert!(!copy.is_null() && copy != value);
+            assert!(wizzy_separate(ctx, value).is_null());
+            assert_eq!((*value).count.get(), 2);
+            assert_eq!((*string).header.count.get(), 2);
+            for owner in [copy, value, value] {
+                assert_eq!(wizzy_cleanup(ctx, owner), 0);
+            }
+            assert_eq!(wizzy_cleanup(ctx, tickets), UNWINDING);
+            wizzy_suppress(ctx);
+            UNWINDING
+        }
+    })
+    .unwrap_err();
+    assert_eq!(
+        failure.cause,
+        Cause::Memory(Refused::Limit {
+            limit,
+            attempted: limit + bytes(record)
+        })
+    );
+    let secondary = &failure.suppressed[0];
+    assert_eq!(secondary.trace, [SiteId(1)]);
+    assert_eq!(secondary.suppressed[0].trace, [SiteId(0)]);
+    let stats = memory.borrow().stats();
+    assert_eq!(stats.live, 0);
+    assert_eq!(stats.frees, stats.allocations);
+}

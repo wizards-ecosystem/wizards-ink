@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::ptr::NonNull;
 
-use super::abi::{Buffer, Header, LayoutId, Text};
+use super::abi::{Buffer, Close, Header, LayoutId, Text};
 use super::alloc::{Pool, Refused, Stats};
 use super::layouts::{Kind, Table};
 
@@ -74,15 +74,24 @@ impl<'data> Objects<'data> {
     }
 
     /// # Safety
-    /// The caller just released the last count of `root` from this pool. All remaining edges
-    /// are counted as the object's layout describes. Moved fields contain null pointers.
-    pub unsafe fn free(&mut self, root: NonNull<Header>) {
-        let mut pending = Vec::new();
-        let mut object = root;
-        loop {
+    /// Each entry has reached zero counts. All remaining edges match its layout.
+    /// Moved fields contain null pointers. A closer takes ownership of the entire value.
+    pub(super) unsafe fn drain(
+        &mut self,
+        mut first: Option<NonNull<Header>>,
+        pending: &mut Vec<NonNull<Header>>,
+        abandon: bool,
+    ) -> Option<(Close, NonNull<Header>)> {
+        while let Some(object) = first.take().or_else(|| pending.pop()) {
             // SAFETY: Only the transition to zero queues a child. Its storage and children
             // remain intact until this loop reaches it.
             unsafe {
+                let header = object.as_ref();
+                debug_assert_eq!(header.count.get(), 0);
+                if abandon && let Some(close) = self.table.layouts[header.layout.0 as usize].close {
+                    header.count.set(1);
+                    return Some((close, object));
+                }
                 let extent = self.extent(object);
                 extent.children(object, |child| {
                     let count = &child.as_ref().count;
@@ -94,11 +103,8 @@ impl<'data> Objects<'data> {
                 });
                 self.pool.free(object.cast(), extent.bytes);
             }
-            let Some(next) = pending.pop() else {
-                break;
-            };
-            object = next;
         }
+        None
     }
 
     unsafe fn extent(&self, object: NonNull<Header>) -> Extent<'data> {

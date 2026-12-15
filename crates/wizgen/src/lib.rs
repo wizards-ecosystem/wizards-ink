@@ -6,6 +6,7 @@ mod emit;
 #[cfg(debug_assertions)]
 mod invariants;
 mod link;
+pub mod lower;
 mod object;
 mod preparation;
 mod registers;
