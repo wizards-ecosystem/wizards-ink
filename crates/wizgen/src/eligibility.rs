@@ -884,12 +884,7 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
     }
 }
 
-fn load_is_native(
-    op: Op,
-    body: &Body,
-    kinds: &[Option<ScalarType>],
-    program: &Program,
-) -> bool {
+fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &Program) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
