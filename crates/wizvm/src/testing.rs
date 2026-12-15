@@ -42,6 +42,7 @@ pub struct TestRun {
     pub failure_detail: Option<Panic>,
 }
 
+#[derive(Debug)]
 pub struct Tests<'program> {
     program: &'program Program,
     selected: Vec<usize>,
