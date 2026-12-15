@@ -962,8 +962,11 @@ pub fn verify_session_suffix(
     from: usize,
     occupied: &[bool],
 ) -> Result<(), InvalidBytecode> {
-    let body = &program.bodies[main.0 as usize];
     let site = CodeLocation::in_body(main.0 as usize);
+    let body = site.present(
+        program.bodies.get(main.0 as usize),
+        "a session main body exists",
+    )?;
     site.require(
         body.entry.len() == body.persistent as usize
             && program.main_fn().and_then(|id| program.fn_body(id)) == Some(main),

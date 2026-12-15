@@ -1378,6 +1378,11 @@ fn render_repl_diagnostics<'diagnostics>(
     source.retire().and(rendered)
 }
 
+pub fn session_allowance_text(withheld: &Withheld) -> Result<String, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    prepare_allowance_text(&request, withheld)
+}
+
 fn prepare_allowance_text(
     request: &CompilerRequest,
     withheld: &Withheld,

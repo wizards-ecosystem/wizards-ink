@@ -378,12 +378,10 @@ impl HostIo {
     pub fn process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => {
-                if self.closed_stdin
-                    && (spec.stdout == Stdio::Inherit || spec.stderr == Stdio::Inherit)
-                {
+                if self.closed_stdin && spec.stdout == Stdio::Inherit {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
-                        "a session child must pipe or discard its output",
+                        "a session child must pipe or discard stdout",
                     ));
                 }
                 let malformed = spec.env.iter().any(|(name, value)| {

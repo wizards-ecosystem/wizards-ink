@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,7 +11,7 @@ use wizexec::authority::{Allowance, AuditDriver, AuditLog, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::report::render_with;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver};
-use wizir::code::{Body, Program, Shape, Type, TypeId};
+use wizir::code::{Program, Shape, Type, TypeId};
 use wizir::image::{MAX_IMAGE_BYTES, decode};
 use wizvm::{MainState, Vm};
 
@@ -70,7 +71,7 @@ pub(super) fn run(args: &Args) -> ExitCode {
     let allowance = match Allowance::parse(&args.allow, args.deny_all) {
         Ok(allowance) => allowance,
         Err(error) => {
-            return failure(&format!("{}", super::super::allowance_error(&error)));
+            return failure(&super::super::allowance_error(&error));
         }
     };
     if args.allow.iter().any(|grant| grant.starts_with("native:")) {
@@ -128,10 +129,10 @@ pub(super) fn run(args: &Args) -> ExitCode {
             return failure(&format!("session reply: {error}"));
         }
     }
-    if let (Some(path), Some(log)) = (args.audit.as_deref(), session.audit) {
-        if let Err(error) = audit::write(path, &log.report(session.manifest)) {
-            return fail(Format::Human, error);
-        }
+    if let (Some(path), Some(log)) = (args.audit.as_deref(), session.audit)
+        && let Err(error) = audit::write(path, &log.report(session.manifest))
+    {
+        return fail(Format::Human, error);
     }
     ExitCode::SUCCESS
 }
@@ -168,8 +169,10 @@ fn reply(output: &mut impl Write, accepted: bool, text: &str) -> io::Result<()> 
 }
 
 fn failure(message: &str) -> ExitCode {
-    eprintln!("error: {message}");
-    ExitCode::FAILURE
+    crate::console::exit(
+        crate::console::eoutln!("error: {message}"),
+        ExitCode::FAILURE,
+    )
 }
 
 impl Session {
@@ -181,7 +184,7 @@ impl Session {
     }
 
     fn try_entry(&mut self, entry: Entry, image: &[u8]) -> Result<String, String> {
-        let program = decode(image).map_err(|error| rejected(error))?;
+        let program = decode(image).map_err(rejected)?;
         let main = program
             .main_fn()
             .ok_or_else(|| rejected("a session image has no main"))?;
@@ -203,8 +206,14 @@ impl Session {
         if let Some(previous) = &self.previous {
             compatible(previous, &program)?;
         }
-        let launch = Launch::derive(&program, &self.allowance)
-            .map_err(|refusal| format!("{}\n", refusal.withheld.explain("the session", "uses")))?;
+        let launch = match Launch::derive(&program, &self.allowance) {
+            Ok(launch) => launch,
+            Err(refusal) => {
+                let text =
+                    wizc::repl::session_allowance_text(&refusal.withheld).map_err(rejected)?;
+                return Err(format!("{text}\n"));
+            }
+        };
         let from = match entry.start {
             None => None,
             Some(start) => {
@@ -302,13 +311,54 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
         .and_then(|main| next.fn_body(main))
         .map(|id| next.body(id))
         .ok_or_else(|| rejected("the new session main is missing"))?;
+    let mut compared = HashSet::new();
     if old.persistent > new.persistent
         || old.entry[..old.persistent as usize]
             .iter()
             .zip(&new.entry[..old.persistent as usize])
-            .any(|(&left, &right)| !same_type(previous, left, next, right))
+            .any(|(&left, &right)| !same_type(previous, left, next, right, &mut compared))
     {
         return Err(rejected("a retained local's type changed"));
+    }
+    if previous.world.structs.len() > next.world.structs.len()
+        || previous.world.enums.len() > next.world.enums.len()
+        || previous
+            .world
+            .structs
+            .iter()
+            .zip(&next.world.structs)
+            .any(|(left, right)| {
+                left.name != right.name
+                    || left.generics != right.generics
+                    || left.fields != right.fields
+                    || left.close != right.close
+                    || left.field_types.len() != right.field_types.len()
+                    || left
+                        .field_types
+                        .iter()
+                        .zip(&right.field_types)
+                        .any(|(&a, &b)| !same_shape(previous, a, next, b, &mut compared))
+            })
+        || previous
+            .world
+            .enums
+            .iter()
+            .zip(&next.world.enums)
+            .any(|(left, right)| {
+                left.name != right.name
+                    || left.generics != right.generics
+                    || left.variants != right.variants
+                    || left.labels != right.labels
+                    || left.payloads.len() != right.payloads.len()
+                    || left.payloads.iter().zip(&right.payloads).any(|(a, b)| {
+                        a.len() != b.len()
+                            || a.iter()
+                                .zip(b)
+                                .any(|(&a, &b)| !same_shape(previous, a, next, b, &mut compared))
+                    })
+            })
+    {
+        return Err(rejected("a retained nominal declaration changed"));
     }
     for body in &previous.bodies {
         let Some((module, site, instance)) = body.site else {
@@ -318,37 +368,65 @@ fn compatible(previous: &Program, next: &Program) -> Result<(), String> {
             return Err(rejected("a retained closure's declaration changed"));
         };
         let next_body = next.body(*id);
-        if body.params != next_body.params || body.captures != next_body.captures {
+        if body.params != next_body.params
+            || body.captures.len() != next_body.captures.len()
+            || body
+                .captures
+                .iter()
+                .zip(&next_body.captures)
+                .any(|(left, right)| {
+                    left.storage != right.storage
+                        || left.ownership != right.ownership
+                        || !same_shape(previous, left.ty, next, right.ty, &mut compared)
+                })
+        {
             return Err(rejected("a retained closure's declaration changed"));
         }
     }
     Ok(())
 }
 
-fn same_type(old: &Program, left: Type, new: &Program, right: Type) -> bool {
+fn same_type(
+    old: &Program,
+    left: Type,
+    new: &Program,
+    right: Type,
+    compared: &mut HashSet<(TypeId, TypeId)>,
+) -> bool {
     match (left, right) {
         (Type::Void, Type::Void) => true,
         (Type::Owned(left), Type::Owned(right)) | (Type::Lent(left), Type::Lent(right)) => {
-            same_shape(old, left, new, right)
+            same_shape(old, left, new, right, compared)
         }
         _ => false,
     }
 }
 
-fn same_shape(old: &Program, left: TypeId, new: &Program, right: TypeId) -> bool {
-    let (left, right) = (old.types.shape(left), new.types.shape(right));
-    let head = match (left, right) {
-        (Shape::Struct(a, _), Shape::Struct(b, _)) => a == b,
-        (Shape::Enum(a, _), Shape::Enum(b, _)) => a == b,
-        (Shape::Dict(a, _), Shape::Dict(b, _)) => a == b,
-        (Shape::Fixed(a), Shape::Fixed(b)) => a == b,
-        (Shape::Raw(a), Shape::Raw(b)) => a == b,
-        (Shape::Param(a), Shape::Param(b)) => a == b,
-        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
-    };
-    head && left.components().count() == right.components().count()
-        && left
-            .components()
-            .zip(right.components())
-            .all(|(a, b)| same_shape(old, a, new, b))
+fn same_shape(
+    old: &Program,
+    left: TypeId,
+    new: &Program,
+    right: TypeId,
+    compared: &mut HashSet<(TypeId, TypeId)>,
+) -> bool {
+    let mut pending = vec![(left, right)];
+    while let Some((a, b)) = pending.pop() {
+        if !compared.insert((a, b)) {
+            continue;
+        }
+        let (left, right) = (old.types.shape(a), new.types.shape(b));
+        let head = match (left, right) {
+            (Shape::Struct(a, _), Shape::Struct(b, _)) => a == b,
+            (Shape::Enum(a, _), Shape::Enum(b, _)) => a == b,
+            (Shape::Dict(a, _), Shape::Dict(b, _)) | (Shape::Param(a), Shape::Param(b)) => a == b,
+            (Shape::Fixed(a), Shape::Fixed(b)) => a == b,
+            (Shape::Raw(a), Shape::Raw(b)) => a == b,
+            _ => std::mem::discriminant(left) == std::mem::discriminant(right),
+        };
+        if !head || left.components().count() != right.components().count() {
+            return false;
+        }
+        pending.extend(left.components().zip(right.components()));
+    }
+    true
 }

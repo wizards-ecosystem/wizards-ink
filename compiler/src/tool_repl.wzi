@@ -86,6 +86,7 @@ fn start(
         standard,
         language,
         table,
+        tree.running.named,
         options.audit.is_some(),
         sent,
         received,
@@ -131,6 +132,7 @@ fn interact(
     standard: fs.Dir,
     language: Language,
     table: wirm.Instructions,
+    version: String,
     audit: Bool,
     sent: process.Pipe,
     received: process.Pipe,
@@ -143,6 +145,7 @@ fn interact(
     if !ready.accepted {
         return Err(ready.text)
     }
+    print("Wizzy {version}. :help for commands")
     var session = repl_input.empty()
     while let Some(line) = try repl_input.read() {
         match line.trim() {
