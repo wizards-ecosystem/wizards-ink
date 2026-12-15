@@ -114,7 +114,7 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False)
         if missing:
             sys.exit(f"stage Windows with the pinned {target} Rust host toolchain and rust-mingw component "
                      f"(missing {', '.join(missing)})")
-    binaries = ["-p", "wzi", "-p", "wizrun"]
+    binaries = ["-p", "wzi", "-p", "wizrun", "--features", "wzi/image-host"]
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target], cwd=ROOT
     ))

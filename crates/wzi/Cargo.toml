@@ -18,6 +18,12 @@ workspace = true
 
 [features]
 rehearsal-level = ["wizc/rehearsal-level"]
+image-host = []
+
+[[bin]]
+name = "wizhost"
+path = "src/bin/wizhost.rs"
+required-features = ["image-host"]
 
 [dependencies]
 wizc.workspace = true

@@ -1330,7 +1330,8 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
-The private host at `lib/wizzy/bin/wizhost` reads a WIR-M image from a file or
+Full toolchain staging enables `wzi/image-host` and installs the private host
+at `lib/wizzy/bin/wizhost`. It reads a WIR-M image from a file or
 from standard input (`-`). It verifies the image before selecting an entry or
 opening the project's locked artifacts. Standard input remains available to
 the guest when the image comes from a file.
