@@ -44,6 +44,22 @@
   "stdin": "hello\n"
 },
 {
+  "name": "lsp cancel queued request",
+  "args": ["lsp"],
+  "steps": [
+    {"send": {"method": "initialize", "params": {"capabilities": {"general": {"positionEncodings": ["utf-8"]}}}, "id": "utf-8 only", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialize", "params": {}, "id": "init", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialize", "params": {}, "id": "again", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "$/cancelRequest", "params": {"id": "init"}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/documentSymbol", "params": {"textDocument": {"uri": "untitled:x"}}, "id": "unknown", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "untitled:missing"}, "position": {"line": 0, "character": 0}}, "id": "not open", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "file:///etc/passwd"}, "position": {"line": 0, "character": 0}}, "id": "outside", "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "id": "end", "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
+},
+{
   "name": "lsp lifecycle",
   "args": ["lsp"],
   "steps": [

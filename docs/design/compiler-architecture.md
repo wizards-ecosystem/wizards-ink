@@ -857,8 +857,9 @@ position/workspace-edit representations explicitly
 ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
 
 The Wizzy LSP reader starts one `wizfiles input` child. The child forwards
-each standard input read, up to 64 KiB, through a cancellable pipe. The
-server decodes all complete messages in that read before dispatching work.
+standard input in batches of up to 64 KiB through a cancellable pipe. On
+Unix it collects immediately readable bytes after a short read. The server
+decodes all complete messages in a batch before dispatching work.
 A partial message stays in the decoder and never delays a ready reply.
 One queue bounds both the message count and the total payload bytes.
 

@@ -72,6 +72,12 @@ enum Event {
     Prepared(serial: Int, replies: List<String>)
 }
 
+enum Terminal {
+    End
+    Refused(Invalid)
+    Failed(String)
+}
+
 struct Job {
     id: json.Value
     method: String
@@ -143,8 +149,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
         }
         var queue = lsp_queue.empty()
         var decoder = lsp_wire.decoder()
-        var ended = false
-        var failure: Invalid? = None
+        var terminal: Terminal? = None
         var workers = List<Task<()>>()
         var active_id: json.Value? = None
         var generation = 0
@@ -221,30 +226,34 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                         flush(&server)
                         continue
                     }
-                } else if ended {
+                } else if let Some(reason) = terminal {
                     reader.cancel()
-                    if let Some(invalid) = failure {
-                        reject(invalid)
-                        return Err(invalid.message)
+                    return match reason {
+                        Terminal.End => Ok(())
+                        Terminal.Refused(invalid) => {
+                            reject(invalid)
+                            Err(invalid.message)
+                        }
+                        Terminal.Failed(why) => Err(why)
                     }
-                    return Ok(())
                 }
             }
             let event = events.receive() ?? return Err("the LSP event stream ended")
             match event {
                 Event.Failed(why) => {
-                    for worker in workers {
-                        worker.cancel()
+                    if terminal.is_none() {
+                        terminal = Some(Terminal.Failed(why))
                     }
-                    reader.cancel()
-                    return Err(why)
                 }
                 Event.Input(chunk) => {
-                    if ended {
+                    if terminal.is_some() {
                         continue
                     }
                     var at = 0
-                    ended = chunk.len() == 0
+                    let ended = chunk.len() == 0
+                    if ended {
+                        terminal = Some(Terminal.End)
+                    }
                     loop {
                         let frame = if ended {
                             lsp_wire.finish(decoder) ?? break
@@ -263,8 +272,8 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                             }
                             Ok(_) => {}
                             Err(invalid) => {
-                                failure = Some(invalid)
-                                ended = true
+                                terminal = Some(Terminal.Refused(invalid))
+                                break
                             }
                         }
                         if ended {

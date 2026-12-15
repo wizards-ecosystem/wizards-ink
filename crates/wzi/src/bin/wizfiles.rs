@@ -127,23 +127,64 @@ fn run() -> Result<(), String> {
 
 #[cfg(not(target_family = "wasm"))]
 fn input() -> std::io::Result<()> {
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut buffer = vec![0; 64 * 1024];
     loop {
-        let size = match input.read(&mut buffer) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result?,
+        let mut size = 0;
+        let end = loop {
+            match read_input(&mut input, &mut buffer[size..], size == 0) {
+                Ok(Some(0)) => break Some(Ok(())),
+                Ok(Some(read)) => size += read,
+                Ok(None) => break None,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => break Some(Err(error)),
+            }
+            if size == buffer.len() {
+                break None;
+            }
         };
-        output.write_all(&(size as u32).to_le_bytes())?;
-        output.write_all(&buffer[..size])?;
-        output.flush()?;
-        if size == 0 {
-            return Ok(());
+        if size > 0 {
+            output.write_all(&(size as u32).to_le_bytes())?;
+            output.write_all(&buffer[..size])?;
+            output.flush()?;
+        }
+        if let Some(result) = end {
+            result?;
+            output.write_all(&0u32.to_le_bytes())?;
+            return output.flush();
         }
     }
+}
+
+#[cfg(unix)]
+fn read_input(
+    input: &mut std::io::StdinLock<'_>,
+    buffer: &mut [u8],
+    wait: bool,
+) -> std::io::Result<Option<usize>> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    if !wait {
+        let mut watched = [PollFd::new(input, PollFlags::IN)];
+        if poll(&mut watched, Some(&Timespec::default()))? == 0 {
+            return Ok(None);
+        }
+    }
+    Ok(Some(rustix::io::read(input, buffer)?))
+}
+
+#[cfg(not(any(unix, target_family = "wasm")))]
+fn read_input(
+    input: &mut std::io::StdinLock<'_>,
+    buffer: &mut [u8],
+    wait: bool,
+) -> std::io::Result<Option<usize>> {
+    use std::io::Read;
+
+    wait.then(|| input.read(buffer)).transpose()
 }
 
 #[cfg(not(target_family = "wasm"))]
