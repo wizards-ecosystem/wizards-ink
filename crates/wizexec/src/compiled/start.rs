@@ -26,6 +26,10 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn cancellation_due(&self) -> bool {
+        self.identity.is_some_and(|(_, cancelling)| cancelling) && !self.shielded()
+    }
+
     pub(super) fn shielded(&self) -> bool {
         self.unwind.active() || self.closes != 0
     }
@@ -611,8 +615,14 @@ unsafe fn run_close(context: *mut Context, close: abi::Close, value: NonNull<Hea
     unsafe {
         active(context, |task| task.state.closes += 1);
         let status = close(context, value.as_ptr());
-        active(context, |task| task.state.closes -= 1);
-        status
+        active(context, |task| {
+            task.state.closes -= 1;
+            if status == abi::RETURNED && !(*context).dirty && task.state.cancellation_due() {
+                task.state.unwind.raise(Cause::Interrupted, None)
+            } else {
+                status
+            }
+        })
     }
 }
 

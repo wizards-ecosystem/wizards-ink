@@ -163,8 +163,7 @@ impl Caller {
     }
 
     pub fn cancellation_due(&self) -> bool {
-        let state = &self.active().state;
-        state.identity.is_some_and(|(_, cancelling)| cancelling) && !state.shielded()
+        self.active().state.cancellation_due()
     }
 
     pub fn raise(&self, message: String) -> Box<Panic> {
