@@ -531,10 +531,11 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
+        use std::io::{BufRead as _, Read as _};
+
         if self.closed_stdin {
             return Ok((count == 0).then(Vec::new));
         }
-        use std::io::{BufRead as _, Read as _};
         let mut bytes = Vec::new();
         let mut input = std::io::stdin().lock().take(count as u64);
         let read = match until {
@@ -564,10 +565,11 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        use std::io::BufRead as _;
+
         if self.closed_stdin {
             return Ok(None);
         }
-        use std::io::BufRead as _;
         let mut line = Vec::new();
         let result = std::io::stdin()
             .lock()
