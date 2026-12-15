@@ -7,11 +7,14 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::{align_of, size_of};
 
+use super::Instance;
 use wizexec::compiled::abi::{
     self, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
 };
 use wizexec::compiled::layouts::Kind;
-use wizir::code::{Binding, BodyId, CaptureStorage, Program, Rep, Shape, TypeId, Types};
+use wizir::code::{
+    Binding, CaptureStorage, MAX_TYPE_DEPTH, Program, Rep, Shape, Type, TypeId, Types,
+};
 use wizir::ids::{EnumId, StructId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::prelude::FAULT;
@@ -96,7 +99,9 @@ pub struct Layout {
 pub struct Layouts {
     types: Types,
     by_type: HashMap<TypeId, LayoutId>,
-    by_environment: HashMap<BodyId, LayoutId>,
+    by_environment: HashMap<Instance, LayoutId>,
+    receivers: HashMap<TypeId, Binding>,
+    substitutions: HashMap<(TypeId, TypeId), TypeId>,
     by_cell: HashMap<TypeId, LayoutId>,
     by_boxed: HashMap<TypeId, LayoutId>,
     by_dictionary: HashMap<(TypeId, u32), LayoutId>,
@@ -111,6 +116,8 @@ impl Layouts {
             types,
             by_type: HashMap::new(),
             by_environment: HashMap::new(),
+            receivers: HashMap::new(),
+            substitutions: HashMap::new(),
             by_cell: HashMap::new(),
             by_boxed: HashMap::new(),
             by_dictionary: HashMap::new(),
@@ -134,8 +141,13 @@ impl Layouts {
         Ok(id)
     }
 
-    pub fn environment(&mut self, program: &Program, id: BodyId) -> Result<LayoutId, String> {
-        if let Some(&layout) = self.by_environment.get(&id) {
+    pub(super) fn environment(
+        &mut self,
+        program: &Program,
+        instance: Instance,
+    ) -> Result<LayoutId, String> {
+        let id = instance.body;
+        if let Some(&layout) = self.by_environment.get(&instance) {
             return Ok(layout);
         }
         let body = program
@@ -144,18 +156,27 @@ impl Layouts {
             .ok_or_else(|| format!("native environment names unknown body {}", id.0))?;
         let params = (0..body.params.len())
             .map(|index| {
-                body.entry
+                let ty = body
+                    .entry
                     .get(index)
                     .copied()
                     .and_then(wizir::code::Type::id)
-                    .ok_or_else(|| format!("native body parameter {index} has no entry type"))
+                    .ok_or_else(|| format!("native body parameter {index} has no entry type"))?;
+                self.resolve(instance, ty)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let ty = self.types.intern(Shape::Closure(params, body.result));
+        let result = self.resolve(instance, body.result)?;
+        let ty = self.types.intern(Shape::Closure(params, result));
         let captures = body
             .captures
             .iter()
-            .map(|capture| (capture.ty, capture.storage == CaptureStorage::Cell));
+            .map(|capture| {
+                Ok::<_, String>((
+                    self.resolve(instance, capture.ty)?,
+                    capture.storage == CaptureStorage::Cell,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let (fields, size, align, counted) = self.pack_with(
             captures,
             size_of::<Closure>() as u32,
@@ -175,7 +196,7 @@ impl Layouts {
             },
             None,
         )?;
-        self.by_environment.insert(id, layout);
+        self.by_environment.insert(instance, layout);
         Ok(layout)
     }
 
@@ -483,13 +504,45 @@ impl Layouts {
         &self.entries
     }
 
-    pub(super) fn specialize(
+    pub(super) fn bind_receiver(
         &mut self,
-        typing: &mut super::Typing,
         template: TypeId,
         receiver: TypeId,
     ) -> Result<(), String> {
-        typing.specialize(&mut self.types, template, receiver)
+        let mut binding = Binding::default();
+        if !self.types.bind(template, receiver, &mut binding) {
+            return Err("closer does not accept its concrete receiver".to_owned());
+        }
+        self.receivers.insert(receiver, binding);
+        Ok(())
+    }
+
+    pub(super) fn resolve(&mut self, instance: Instance, ty: TypeId) -> Result<TypeId, String> {
+        let Some(receiver) = instance.receiver else {
+            return Ok(ty);
+        };
+        if self.types.params(ty) == 0 {
+            return Ok(ty);
+        }
+        if let Some(&actual) = self.substitutions.get(&(receiver, ty)) {
+            return Ok(actual);
+        }
+        let actual = self
+            .types
+            .instantiate(ty, &self.receivers[&receiver])
+            .ok_or("unbound type in a resource closer")?;
+        if self.types.depth(actual) > MAX_TYPE_DEPTH {
+            return Err("resource closer exceeds the image type depth".to_owned());
+        }
+        self.substitutions.insert((receiver, ty), actual);
+        Ok(actual)
+    }
+
+    pub(super) fn resolve_type(&mut self, instance: Instance, ty: Type) -> Result<Type, String> {
+        match ty.id() {
+            Some(id) => Ok(ty.with(self.resolve(instance, id)?)),
+            None => Ok(ty),
+        }
     }
 
     pub fn types(&self) -> &Types {

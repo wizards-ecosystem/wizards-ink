@@ -1,6 +1,6 @@
 use cranelift::module::Module;
 use cranelift::prelude::{AbiParam, Signature, Type, types};
-use wizir::code::{Body, ParamMode, Shape, TypeId};
+use wizir::code::{ParamMode, Program, Shape, TypeId};
 use wizir::numeric::{FloatKind, IntKind};
 use wizir::run_world::RunWorld;
 
@@ -9,10 +9,11 @@ use super::layouts::{Form, Layout, Layouts, Scalar};
 pub(super) fn signature(
     module: &impl Module,
     layouts: &mut Layouts,
-    world: &RunWorld,
-    body: &Body,
-    receiver: Option<TypeId>,
+    program: &Program,
+    instance: super::Instance,
 ) -> Result<Signature, String> {
+    let world = &program.world;
+    let body = program.body(instance.body);
     let pointer = module.target_config().pointer_type();
     if pointer != types::I64 {
         return Err("native body ABI requires 64-bit pointers".to_owned());
@@ -24,42 +25,27 @@ pub(super) fn signature(
         signature.params.push(AbiParam::new(pointer));
     }
 
-    for index in 0..body.params.len() {
-        let ty = body
-            .entry
-            .get(index)
-            .copied()
-            .and_then(wizir::code::Type::id)
-            .ok_or_else(|| format!("native body parameter {index} has no entry type"))?;
-        signature.params.extend(
-            parts_for(layouts, world, receiver.unwrap_or(ty))?
-                .into_iter()
-                .map(AbiParam::new),
-        );
+    let mut updated = Vec::new();
+    for (index, param) in body.params.iter().enumerate() {
+        let ty = body.entry[index].id().ok_or("untyped native parameter")?;
+        let ty = layouts.resolve(instance, ty)?;
+        let parts = parts_for(layouts, world, ty)?;
+        signature
+            .params
+            .extend(parts.iter().copied().map(AbiParam::new));
+        if param.mode == ParamMode::Inout {
+            updated.extend(parts.into_iter().map(AbiParam::new));
+        }
     }
 
+    let result = layouts.resolve(instance, body.result)?;
     signature.returns.push(AbiParam::new(types::I32));
     signature.returns.extend(
-        parts_for(layouts, world, body.result)?
+        parts_for(layouts, world, result)?
             .into_iter()
             .map(AbiParam::new),
     );
-    for (index, param) in body.params.iter().enumerate() {
-        if param.mode != ParamMode::Inout {
-            continue;
-        }
-        let ty = body
-            .entry
-            .get(index)
-            .copied()
-            .and_then(wizir::code::Type::id)
-            .ok_or_else(|| format!("native inout parameter {index} has no entry type"))?;
-        signature.returns.extend(
-            parts_for(layouts, world, ty)?
-                .into_iter()
-                .map(AbiParam::new),
-        );
-    }
+    signature.returns.extend(updated);
     Ok(signature)
 }
 

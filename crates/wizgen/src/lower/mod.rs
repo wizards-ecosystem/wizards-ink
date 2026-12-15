@@ -188,11 +188,10 @@ fn close_body(program: &Program, target: Close) -> Result<BodyId, String> {
     Ok(id)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Instance {
     body: BodyId,
     receiver: Option<TypeId>,
-    function: FuncId,
 }
 
 struct Code {
@@ -217,8 +216,8 @@ struct Compiler<'module, M> {
     module: &'module mut M,
     runtime: Runtime<FuncId>,
     layouts: Layouts,
-    functions: BTreeMap<BodyId, FuncId>,
-    pending: Vec<Instance>,
+    functions: BTreeMap<Instance, FuncId>,
+    pending: Vec<(Instance, FuncId)>,
     statics: BTreeMap<(u32, Static), DataId>,
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
@@ -269,33 +268,26 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
     let mut checked = 0;
     let mut frame = 0;
     let mut closers = BTreeMap::new();
-    while let Some(instance) = compiler.pending.pop() {
+    while let Some((instance, function)) = compiler.pending.pop() {
         let id = instance.body;
         let body = program.body(id);
         let mut typing = Typing::new(&analysis, body)?;
-        if let Some(receiver) = instance.receiver {
-            if !body.cells.is_empty()
-                || body
-                    .code
-                    .iter()
-                    .any(|op| matches!(op, wizir::code::Op::Closure(..)))
-            {
-                return Err(
-                    "specialized resource closer requires a bound closure environment".to_owned(),
-                );
-            }
-            compiler.layouts.specialize(
-                &mut typing,
-                body.entry[0].id().ok_or("missing resource receiver")?,
-                receiver,
-            )?;
+        if instance.receiver.is_some() {
+            typing.specialize(&mut compiler.layouts, instance)?;
         }
         let start = u32::try_from(sites.len()).map_err(|_| "too many native sites")?;
         let length = u32::try_from(body.code.len()).map_err(|_| "native body exceeds u32")?;
         start.checked_add(length).ok_or("too many native sites")?;
         sites.extend((0..length).map(|pc| (id, pc)));
-        let bytes = body::emit(&mut compiler, &mut builder, instance, &typing, start)
-            .map_err(|error| format!("native body {}: {error}", body.name))?;
+        let bytes = body::emit(
+            &mut compiler,
+            &mut builder,
+            instance,
+            function,
+            &typing,
+            start,
+        )
+        .map_err(|error| format!("native body {}: {error}", body.name))?;
         frame = frame.max(bytes);
         while checked < compiler.layouts.entries().len() {
             if let Form::Struct { declaration } = compiler.layouts.entries()[checked].form
@@ -303,11 +295,19 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
             {
                 let close = close_body(program, target)?;
                 let ty = compiler.layouts.entries()[checked].ty;
-                let function = if program.body(close).entry[0].id() == Some(ty) {
-                    compiler.declare(close)?
+                let template = program.body(close).entry[0]
+                    .id()
+                    .ok_or("missing resource receiver")?;
+                let receiver = if template == ty {
+                    None
                 } else {
-                    compiler.define_instance(close, Some(ty))?
+                    compiler.layouts.bind_receiver(template, ty)?;
+                    Some(ty)
                 };
+                let function = compiler.declare_instance(Instance {
+                    body: close,
+                    receiver,
+                })?;
                 closers.insert(ty, function);
             }
             checked += 1;
@@ -327,36 +327,29 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
 
 impl<M: Module> Compiler<'_, M> {
     fn declare(&mut self, id: BodyId) -> Result<FuncId, String> {
-        if let Some(&func) = self.functions.get(&id) {
-            return Ok(func);
-        }
-        let func = self.define_instance(id, None)?;
-        self.functions.insert(id, func);
-        Ok(func)
+        self.declare_instance(Instance {
+            body: id,
+            receiver: None,
+        })
     }
 
-    fn define_instance(&mut self, id: BodyId, receiver: Option<TypeId>) -> Result<FuncId, String> {
-        let body = self.program.body(id);
-        let signature = signatures::signature(
-            self.module,
-            &mut self.layouts,
-            &self.program.world,
-            body,
-            receiver,
-        )?;
-        let name = match receiver {
-            Some(ty) => format!("wizzy_close_{}_{}", id.0, ty.0),
-            None => format!("wizzy_body_{}", id.0),
+    fn declare_instance(&mut self, instance: Instance) -> Result<FuncId, String> {
+        if let Some(&func) = self.functions.get(&instance) {
+            return Ok(func);
+        }
+        let signature =
+            signatures::signature(self.module, &mut self.layouts, self.program, instance)?;
+        let id = instance.body.0;
+        let name = match instance.receiver {
+            Some(ty) => format!("wizzy_body_{id}_for_{}", ty.0),
+            None => format!("wizzy_body_{id}"),
         };
         let function = self
             .module
             .declare_function(&name, Linkage::Local, &signature)
             .map_err(|error| error.to_string())?;
-        self.pending.push(Instance {
-            body: id,
-            receiver,
-            function,
-        });
+        self.pending.push((instance, function));
+        self.functions.insert(instance, function);
         Ok(function)
     }
 

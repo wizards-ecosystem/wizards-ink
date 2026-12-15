@@ -15,9 +15,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     ) -> Result<(), String> {
         let program = self.compiler.program;
         let sources = &program.captures[captures as usize];
-        let layout = self.compiler.layouts.environment(program, id)?;
+        let instance = super::Instance {
+            body: id,
+            ..self.guest().instance
+        };
+        let layout = self.compiler.layouts.environment(program, instance)?;
         let fields = self.compiler.layouts.layout(layout).fields.clone();
-        let target = self.compiler.declare(id)?;
+        let target = self.compiler.declare_instance(instance)?;
         let function = self
             .compiler
             .module

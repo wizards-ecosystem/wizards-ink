@@ -89,7 +89,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.plan(
                 self.compiler
                     .program
-                    .suspended_plan(guest.id, self.pc as u32),
+                    .suspended_plan(guest.instance.body, self.pc as u32),
             )
         } else {
             self.failed

@@ -6,7 +6,7 @@ use cranelift::prelude::{
 };
 use std::collections::{BTreeMap, HashMap};
 use wizexec::compiled::abi;
-use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Operand, Place, Reg, Root};
+use wizir::code::{Body, Callee, Mode, Number, Op, Operand, Place, Reg, Root};
 use wizir::types::branch_target;
 
 use super::layouts::{Form, Scalar};
@@ -16,9 +16,8 @@ use super::{Compiler, Runtime, Typing, arithmetic, signatures};
 #[derive(Clone, Copy)]
 pub(super) struct Guest<'program> {
     pub(super) body: &'program Body,
-    pub(super) id: BodyId,
+    pub(super) instance: super::Instance,
     pub(super) sites: u32,
-    pub(super) receiver: Option<wizir::code::TypeId>,
 }
 
 pub(super) const TEMPORARY: Reg = Reg::MAX;
@@ -98,6 +97,7 @@ pub(super) fn emit<M: Module>(
     compiler: &mut Compiler<'_, M>,
     frontend: &mut FunctionBuilderContext,
     instance: super::Instance,
+    function: cranelift::module::FuncId,
     typing: &Typing,
     sites: u32,
 ) -> Result<usize, String> {
@@ -106,23 +106,20 @@ pub(super) fn emit<M: Module>(
     if body.persistent != 0 {
         return Err("native sessions need persistent storage".to_owned());
     }
-    let function = instance.function;
     let mut context = compiler.module.make_context();
-    context.func.signature = signatures::signature(
-        compiler.module,
-        &mut compiler.layouts,
-        &compiler.program.world,
-        body,
-        instance.receiver,
-    )?;
+    context.func.signature = compiler
+        .module
+        .declarations()
+        .get_function_decl(function)
+        .signature
+        .clone();
     context.func.name = UserFuncName::user(0, function.as_u32());
     let runtime = compiler.runtime.imports(compiler.module, &mut context.func);
     let b = FunctionBuilder::new(&mut context.func, frontend);
     let guest = Guest {
         body,
-        id,
+        instance,
         sites,
-        receiver: instance.receiver,
     };
     let (mut emit, entry) = Emit::begin(compiler, typing, Some(guest), b, runtime);
     emit.bind(entry)?;

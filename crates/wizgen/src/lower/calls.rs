@@ -302,7 +302,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         results.extend(values);
         for (i, param) in self.guest().body.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {
-                let ty = self.guest().body.entry[i].id().ok_or("untyped inout")?;
+                let ty = self.parameter(i)?.id().ok_or("untyped inout")?;
                 results.extend(self.read_as(i as Reg, ty)?);
                 self.take(i as Reg);
             }

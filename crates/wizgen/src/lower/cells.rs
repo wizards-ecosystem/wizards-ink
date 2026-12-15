@@ -43,6 +43,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .iter()
             .zip(&self.guest().body.cell_types)
         {
+            let ty = self.compiler.layouts.resolve(self.guest().instance, ty)?;
             let layout = self.compiler.layouts.cell(ty)?;
             let object = self.fixed_block(layout);
             let valid = self.b.create_block();
@@ -68,7 +69,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         for (reg, cell) in pending {
             if (reg as usize) < self.guest().body.params.len() {
-                let ty = self.guest().body.entry[reg as usize];
+                let ty = self.parameter(reg as usize)?;
                 let values = self.read_as(reg, ty.id().ok_or("untyped shared parameter")?)?;
                 if self.counted_layout(cell.layout)
                     && matches!(ty, Type::Lent(_))
@@ -89,7 +90,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let layout = self
             .compiler
             .layouts
-            .environment(self.compiler.program, self.guest().id)?;
+            .environment(self.compiler.program, self.guest().instance)?;
         let offset = self.compiler.layouts.layout(layout).fields[index as usize].offset;
         Ok(self.b.ins().iadd_imm_s(closure, i64::from(offset)))
     }
@@ -126,16 +127,20 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             Root::Local(reg) => Ok(Target::register(reg, self.read_layout(reg)?)),
             Root::Capture(index) => {
                 let capture = self.guest().body.captures[index as usize];
+                let ty = self
+                    .compiler
+                    .layouts
+                    .resolve(self.guest().instance, capture.ty)?;
                 let address = match capture.storage {
                     CaptureStorage::Cell => {
                         let object = self.shared(root)?;
-                        self.cell_slot(object, capture.ty)?.address
+                        self.cell_slot(object, ty)?.address
                     }
                     CaptureStorage::Snapshot => self.captured_address(index)?,
                 };
                 Ok(Target {
                     location: Location::Memory(address),
-                    layout: self.compiler.layout(capture.ty)?,
+                    layout: self.compiler.layout(ty)?,
                     window: None,
                 })
             }
