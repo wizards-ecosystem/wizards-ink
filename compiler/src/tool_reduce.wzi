@@ -1,9 +1,13 @@
+import std.fs
 import std.io
 import diagnostics
 import driver
 import format_check
+import reduce_project
 import reduce_search
+import reduce_search.Outcome
 import reduce_search.Stop
+import reduce_search.Summary
 import reduce_trial
 import tool_args
 import tool_args.Choice
@@ -28,55 +32,49 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let timeout = positive(timeout_option, parsed.values["--timeout"] ?? "10", 64)
     let ceiling = Int(positive(runs_option, parsed.values["--max-runs"] ?? "2000", 32))
     let path = parsed.positionals[0]
-    let original = tool_source.read(caps, path)
+    let in_place = parsed.flags.contains("--in-place")
+    let project = match fs.read_only(caps, path) {
+        Ok(_) => true
+        Err(_) => false
+    }
+    if project && in_place {
+        refuse("--in-place requires a single source file")
+    }
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => return refuse(why)
     }
-    let level = match tool_source.package_level(caps, path, tree.running) {
-        Ok(level) => level
+    let result = if project {
+        let (scratch, trial) = match reduce_trial.prepare(
+            caps,
+            tree,
+            None,
+            test_command,
+            timeout,
+        ) {
+            Ok(prepared) => prepared
+            Err(why) => return refuse(why)
+        }
+        let result = reduce_project.shrink(caps, tree, path, trial, ceiling)
+        scratch.close()
+        result
+    } else {
+        file(caps, tree, path, in_place, test_command, timeout, ceiling)
+    }
+    let summary = match result {
+        Ok(summary) => summary
         Err(why) => return refuse(why)
     }
-    if let Err(_) = driver.canonical(original, format_check.read_at(original, level)) {
-        refuse(
-            "{path} does not parse: the reducer keeps every candidate parsing, so it starts from a program that does",
-        )
-    }
-    let (_, name) = tool_paths.split(path.replace("\\", "/"))
-    if name == "" || name == "." || name == ".." {
-        refuse("{path} names no file")
-    }
-    let (scratch, trial) = match reduce_trial.prepare(
-        caps,
-        tree,
-        name,
-        test_command,
-        timeout,
-    ) {
-        Ok(prepared) => prepared
-        Err(why) => return refuse(why)
-    }
-    let result = reduce_search.shrink(path, original, level, trial, ceiling)
-    scratch.close()
-    let report = match result {
-        Ok(report) => report
-        Err(why) => return refuse(why)
-    }
-    let in_place = parsed.flags.contains("--in-place")
-    let target = if in_place { path } else { sibling(path, name) }
-    let expected = if in_place { Some(original) } else { None }
-    if let Err(why) = tool_files.publish(caps, tree, target, report.best, expected) {
-        refuse(why)
-    }
+    let budget = summary.budget
     io.write(
-        "reduced {path} from {lines(original)} lines to {lines(report.best)} in {report.runs} test run{plural(report.runs)}: {target}\n",
+        "reduced {path} from {summary.change} in {budget.runs} test run{plural(budget.runs)}: {summary.target}\n",
     )
-    if report.timeouts > 0 {
+    if budget.timeouts > 0 {
         io.write(
-            "{report.timeouts} run{plural(report.timeouts)} passed the {timeout}-second timeout and counted as not interesting\n",
+            "{budget.timeouts} run{plural(budget.timeouts)} passed the {timeout}-second timeout and counted as not interesting\n",
         )
     }
-    match report.stopped {
+    match summary.stopped {
         Some(Stop.Ceiling) =>
             io.write(
                 "stopped at the ceiling of {ceiling} runs; reducing the result again continues\n",
@@ -88,6 +86,54 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         None => {}
     }
     io.flush()
+}
+
+fn file(
+    caps: Caps,
+    tree: toolchain.Tree,
+    path: String,
+    in_place: Bool,
+    test_command: List<String>,
+    timeout: Uint64,
+    ceiling: Int,
+) -> Result<Summary, String>
+    uses env, fs, io, proc, process, random, time
+{
+    let original = tool_source.read(caps, path)
+    let level = try tool_source.package_level(caps, path, tree.running)
+    if let Err(_) = driver.canonical(original, format_check.read_at(original, level)) {
+        return Err(
+            "{path} does not parse: the reducer keeps every candidate parsing, so it starts from a program that does",
+        )
+    }
+    let (_, name) = tool_paths.split(path.replace("\\", "/"))
+    if name == "" || name == "." || name == ".." {
+        return Err("{path} names no file")
+    }
+    let (scratch, trial) = try reduce_trial.prepare(
+        caps,
+        tree,
+        Some(name),
+        test_command,
+        timeout,
+    )
+    try reduce_trial.stage(trial, name, original.encode_utf8())
+    let budget = try reduce_search.original(path, trial, ceiling)
+    let report = reduce_search.shrink(
+        original,
+        level,
+        budget,
+        fn(text) {
+            try reduce_trial.stage(trial, name, text.encode_utf8())
+            Ok(Outcome.Ran(try reduce_trial.run(trial)))
+        },
+    )
+    scratch.close()
+    let target = if in_place { path } else { sibling(path, name) }
+    let expected = if in_place { Some(original) } else { None }
+    try tool_files.publish(caps, tree, target, report.best, expected)
+    let change = "{lines(original)} lines to {lines(report.best)}"
+    Ok(Summary(target, change, budget: report.budget, stopped: report.stopped))
 }
 
 fn refuse(why: String) uses io, proc {
@@ -144,7 +190,7 @@ let runs_option = Choice(name: "--max-runs", shown: "--max-runs <MAX_RUNS>", val
 let accepted =
     Spec(
         command: "reduce",
-        help: "Shrink a program to the smallest one a test still finds interesting\n\nUsage: wzi reduce [OPTIONS] <FILE> -- <TEST>...\n\nArguments:\n  <FILE>     The program to reduce; it must parse, and it is only rewritten with `--in-place`\n  <TEST>...  The test, after `--`: exit status 0 means a candidate is still interesting. It runs in a temporary directory on a copy; `{{}}` stands for the copy's path, otherwise appended\n\nOptions:\n      --timeout <TIMEOUT>    Seconds one run of the test may take; a run that takes longer is not interesting [default: 10]\n      --max-runs <MAX_RUNS>  The most test runs to make; the smallest program found by then is the result [default: 2000]\n      --in-place             Write the result over the input instead of beside it as `<name>_reduced.wzi`\n  -h, --help                 Print help\n",
+        help: "Shrink a program to the smallest one a test still finds interesting\n\nUsage: wzi reduce [OPTIONS] <FILE> -- <TEST>...\n\nArguments:\n  <FILE>     A source file or a project directory containing wzi.toml\n  <TEST>...  The test, after `--`: exit status 0 means a candidate is still interesting. It runs in a temporary directory on a copy; `{{}}` stands for the copy's path, otherwise appended\n\nOptions:\n      --timeout <TIMEOUT>    Seconds one run of the test may take; a run that takes longer is not interesting [default: 10]\n      --max-runs <MAX_RUNS>  The most test runs to make; the smallest program found by then is the result [default: 2000]\n      --in-place             Overwrite a single input file. Projects always go to a new `<name>.reduced` directory\n  -h, --help                 Print help\n",
         brief: None,
         flags: ["--in-place"],
         options: [timeout_option, runs_option],

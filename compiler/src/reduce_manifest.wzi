@@ -1,0 +1,163 @@
+import lock
+import manifest
+import reduce_edits
+
+pub struct Plan {
+    text: String
+    count: Int
+    cuts: List<reduce_edits.Edit>
+    pins: Pins?
+}
+
+pub struct Pins {
+    text: String
+    saved: lock.Lock
+    roots: List<String>
+    edges: Map<String, List<String>>
+}
+
+pub fn plan(
+    text: String,
+    locked: String?,
+    running: manifest.Toolchain,
+) -> Result<Plan, String> {
+    let package = match manifest.read("wzi.toml", text, true, running) {
+        Ok(file) => file
+        Err(error) => return Err(error.message)
+    }
+    let count = package.dependencies.len()
+    let pins = match locked {
+        Some(raw) => Some(try index(raw, package.dependencies))
+        None if count > 0 => return Err("the package has dependencies and no `wzi.lock`")
+        None => None
+    }
+    let bytes = text.encode_utf8()
+    var starts = [0]
+    for at in 0..bytes.len() {
+        if bytes[at] == 0x0a {
+            starts.push(at + 1)
+        }
+    }
+    starts.push(bytes.len())
+    var cuts = List<reduce_edits.Edit>()
+    for dependency in package.dependencies {
+        let line = dependency.at.line
+        let start = starts[line - 1]
+        let key = start + dependency.at.column - 1
+        cuts.push(entry_cut(bytes, start, key, starts[line]))
+    }
+    Ok(Plan(text, count, cuts, pins))
+}
+
+fn entry_cut(bytes: Bytes, start: Int, key: Int, end: Int) -> reduce_edits.Edit {
+    var quote: Uint8? = None
+    var at = key
+    while at < end {
+        let byte = bytes[at]
+        if let Some(delimiter) = quote {
+            if byte == delimiter {
+                quote = None
+            } else if delimiter == 0x22 && byte == 0x5c {
+                at += 1
+            }
+        } else if byte == 0x22 || byte == 0x27 {
+            quote = Some(byte)
+        } else if byte == 0x23 {
+            return reduce_edits.cut(key, at)
+        }
+        at += 1
+    }
+    reduce_edits.cut(start, end)
+}
+
+fn identity(row: lock.Row) -> String {
+    "{row.name}@{manifest.shown(row.version)}"
+}
+
+fn direct(
+    dependency: manifest.Dependency,
+    packages: List<lock.Row>,
+) -> Result<String, String> {
+    for row in packages {
+        if dependency.key != row.name {
+            continue
+        }
+        let matches = match (dependency.requirement, row.source) {
+            (manifest.Requirement.Path(path), lock.Source.Path(held)) => path == held
+            (
+                manifest.Requirement.Registry(minimum, registry, _),
+                lock.Source.Registry(held),
+            ) =>
+                registry == held && row.version.major == minimum.major
+                    && row.version >= minimum
+            _ => false
+        }
+        if matches {
+            return Ok(identity(row))
+        }
+    }
+    Err("no locked package matches `{dependency.key}`")
+}
+
+fn index(text: String, dependencies: List<manifest.Dependency>) -> Result<Pins, String> {
+    let saved = match lock.read("wzi.lock", text) {
+        Ok(found) => found
+        Err(error) => return Err(error.message)
+    }
+    var edges = Map<String, List<String>>()
+    for row in saved.packages {
+        edges[identity(row)] = row.dependencies
+    }
+    var roots = List<String>()
+    for dependency in dependencies {
+        roots.push(try direct(dependency, saved.packages))
+    }
+    Ok(Pins(text, saved, roots, edges))
+}
+
+fn pruned(pins: Pins, removed: List<Bool>) -> String? {
+    var pending = List<String>()
+    for at in 0..removed.len() {
+        if !removed[at] {
+            pending.push(pins.roots[at])
+        }
+    }
+    var reached = Set<String>()
+    while let Some(name) = pending.pop() {
+        if !reached.contains(name) {
+            reached.add(name)
+            pending.extend(pins.edges[name] ?? return None)
+        }
+    }
+    let saved = pins.saved
+    let packages = saved.packages.filter(fn(row) { reached.contains(identity(row)) })
+    let acknowledgments = saved
+        .acknowledgments
+        .filter(
+            fn(held) {
+                reached.contains("{held.package}@{manifest.shown(held.version)}")
+            },
+        )
+    if packages.len() == saved.packages.len()
+        && acknowledgments.len() == saved.acknowledgments.len() {
+        return Some(pins.text)
+    }
+    Some(lock.write(lock.Lock(..saved, packages, acknowledgments)))
+}
+
+pub fn excluding(plan: Plan, removed: List<Bool>) -> (String, String?)? {
+    if removed.len() != plan.count {
+        return None
+    }
+    var edits = List<reduce_edits.Edit>()
+    for at in 0..plan.count {
+        if removed[at] {
+            edits.push(plan.cuts[at])
+        }
+    }
+    let locked = match plan.pins {
+        Some(pins) => Some(pruned(pins, removed) ?? return None)
+        None => None
+    }
+    Some((reduce_edits.apply(plan.text, edits), locked))
+}

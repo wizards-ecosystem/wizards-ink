@@ -6,40 +6,48 @@ import reduce_tree
 import reduce_tree.Program
 import reduce_trial
 import reduce_trial.Trial
-import tree.NodeId
 
 pub enum Stop {
     Ceiling
     Failed(String)
 }
 
-pub struct Report {
-    best: String
+pub struct Budget {
+    ceiling: Int
     runs: Int
     timeouts: Int
+}
+
+pub enum Outcome {
+    Invalid
+    Ran(process.Status?)
+}
+
+pub struct Summary {
+    target: String
+    change: String
+    budget: Budget
+    stopped: Stop?
+}
+
+pub struct Report {
+    best: String
+    budget: Budget
     stopped: Stop?
 }
 
 struct Search {
     best: String
     level: String?
-    trial: Trial
-    ceiling: Int
-    runs: Int
-    timeouts: Int
+    attempt: fn(String) -> Result<Outcome, String> uses (fs, io, process, random, time)
+    budget: Budget
     rejected: Set<Bytes>
 }
 
-pub fn shrink(
-    path: String,
-    original: String,
-    level: String?,
-    trial: Trial,
-    ceiling: Int,
-) -> Result<Report, String>
-    uses fs.write, process, random, time
+pub fn original(path: String, trial: Trial, ceiling: Int) -> Result<Budget, String>
+    uses process, time
 {
-    let reason = match try reduce_trial.run(trial, original.encode_utf8()) {
+    let reason = match try reduce_trial.run(trial) {
         Some(process.Status.Exited(0)) => ""
         Some(process.Status.Exited(code)) =>
             "expected exit status 0 for the original, got {code}"
@@ -50,20 +58,43 @@ pub fn shrink(
     if reason != "" {
         return Err("the test does not find {path} interesting: {reason}")
     }
-    var search = Search(
-        best: original,
-        level,
-        trial,
-        ceiling,
-        runs: 1,
-        timeouts: 0,
-        rejected: Set<Bytes>(),
-    )
+    Ok(Budget(ceiling, runs: 1, timeouts: 0))
+}
+
+pub fn accept(
+    budget: inout Budget,
+    result: Result<Outcome, String>,
+) -> Result<Bool, Stop> {
+    let status = match result {
+        Err(why) => return Err(Stop.Failed(why))
+        Ok(Outcome.Invalid) => return Ok(false)
+        Ok(Outcome.Ran(status)) => status
+    }
+    budget.runs += 1
+    match status {
+        Some(process.Status.Exited(0)) => Ok(true)
+        Some(_) => Ok(false)
+        None => {
+            budget.timeouts += 1
+            Ok(false)
+        }
+    }
+}
+
+pub fn shrink(
+    original: String,
+    level: String?,
+    budget: Budget,
+    attempt: fn(String) -> Result<Outcome, String> uses (fs, io, process, random, time),
+) -> Report
+    uses fs, io, process, random, time
+{
+    var search = Search(best: original, level, attempt, budget, rejected: Set<Bytes>())
     let stopped = match fixed_point(&search) {
         Ok(()) => None
         Err(why) => Some(why)
     }
-    Ok(Report(best: search.best, runs: search.runs, timeouts: search.timeouts, stopped))
+    Report(best: search.best, budget: search.budget, stopped)
 }
 
 fn current(search: Search) -> Result<Program, Stop> {
@@ -74,7 +105,7 @@ fn current(search: Search) -> Result<Program, Stop> {
 }
 
 fn adopt(search: inout Search, raw: String) -> Result<Bool, Stop>
-    uses fs.write, process, random, time
+    uses fs, io, process, random, time
 {
     let text = match driver.canonical(raw, format_check.read_at(raw, search.level)) {
         Ok((text, _)) => text
@@ -88,27 +119,20 @@ fn adopt(search: inout Search, raw: String) -> Result<Bool, Stop>
     if search.rejected.contains(digest) {
         return Ok(false)
     }
-    if search.runs == search.ceiling {
+    if search.budget.runs == search.budget.ceiling {
         return Err(Stop.Ceiling)
     }
-    search.runs += 1
-    match reduce_trial.run(search.trial, bytes) {
-        Ok(Some(process.Status.Exited(0))) => {
-            search.best = text
-            return Ok(true)
-        }
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            search.timeouts += 1
-        }
-        Err(why) => return Err(Stop.Failed(why))
+    let result = search.attempt(text)
+    if try accept(&search.budget, result) {
+        search.best = text
+        return Ok(true)
     }
     search.rejected.add(digest)
     Ok(false)
 }
 
 fn fixed_point(search: inout Search) -> Result<(), Stop>
-    uses fs.write, process, random, time
+    uses fs, io, process, random, time
 {
     if let Some(raw) = reduce_tree.strip_comments(try current(search)) {
         let _ = try adopt(&search, raw)
@@ -118,7 +142,14 @@ fn fixed_point(search: inout Search) -> Result<(), Stop>
         var program = try current(search)
         var depth = 1
         while let Some(groups) = reduce_tree.groups(program, depth) {
-            try minimize(&search, program, groups)
+            var count = 0
+            for group in groups {
+                count += group.len()
+            }
+            try minimize(
+                count,
+                fn(mask) { adopt(&search, reduce_tree.excluding(program, groups, mask)) },
+            )
             if program.text != search.best {
                 program = try current(search)
             }
@@ -143,22 +174,15 @@ fn fixed_point(search: inout Search) -> Result<(), Stop>
     }
 }
 
-fn minimize(
-    search: inout Search,
-    program: Program,
-    groups: List<List<NodeId>>,
-) -> Result<(), Stop>
-    uses fs.write, process, random, time
-{
-    var count = 0
-    for group in groups {
-        count += group.len()
-    }
+pub fn minimize(
+    count: Int,
+    attempt: fn(List<Bool>) -> Result<Bool, Stop>,
+) -> Result<(), Stop> {
     if count == 0 {
         return Ok(())
     }
     let all = (0..count).map(fn(_) { true })
-    if try adopt(&search, reduce_tree.excluding(program, groups, all)) {
+    if try attempt(all) {
         return Ok(())
     }
     var removed = (0..count).map(fn(_) { false })
@@ -187,7 +211,7 @@ fn minimize(
                 for at in start..min(kept.len(), start + width) {
                     mask[kept[at]] = complement
                 }
-                if try adopt(&search, reduce_tree.excluding(program, groups, mask)) {
+                if try attempt(mask) {
                     removed = mask
                     chunks = if complement { max(2, chunks - 1) } else { 2 }
                     reduced = true

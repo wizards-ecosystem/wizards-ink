@@ -120,6 +120,56 @@ pub fn cache(
     send(caps, tree, ["cache"], bytes)
 }
 
+pub fn canonical(
+    caps: Caps,
+    tree: toolchain.Tree,
+    directory: String,
+) -> Result<String, String>
+    uses process
+{
+    let path = try exchange(caps, tree, ["canonical", directory], Bytes())
+    match path.decode_utf8() {
+        Ok(found) => Ok(found)
+        Err(_) => Err("the directory name is not UTF-8")
+    }
+}
+
+pub fn copy_tree(
+    caps: Caps,
+    tree: toolchain.Tree,
+    from: String,
+    root: String,
+    changes: Map<String, String?>,
+) -> Result<(), String>
+    uses process
+{
+    var entries = List<json.Member>()
+    for (path, source) in changes {
+        let value = match source {
+            Some(text) => json.Value.Text(text)
+            None => json.Value.Null
+        }
+        entries.push(tool_json.member(path, value))
+    }
+    let copy = tool_json.object(
+        [
+            tool_json.member("from", json.Value.Text(from)),
+            tool_json.member("root", json.Value.Text(root)),
+            tool_json.member("changes", tool_json.object(entries)),
+        ],
+    )
+    transact(
+        caps,
+        tree,
+        tool_json.object(
+            [
+                tool_json.member("version", tool_json.number(1)),
+                tool_json.member("copy", copy),
+            ],
+        ),
+    )
+}
+
 pub fn scaffold(root: String, files: List<json.Value>) -> json.Value {
     let directory = tool_json.object(
         [

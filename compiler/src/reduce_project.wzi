@@ -1,0 +1,306 @@
+import std.fs
+import driver
+import loader
+import manifest
+import reduce_manifest
+import reduce_search
+import reduce_search.Budget
+import reduce_search.Outcome
+import reduce_search.Stop
+import reduce_search.Summary
+import reduce_trial
+import reduce_trial.Trial
+import resolve
+import tool_files
+import tool_paths
+import toolchain
+import world
+
+struct Workspace {
+    tree: toolchain.Tree
+    standard: fs.Dir
+    names: world.Names
+    trial: Trial
+    snapshot: String
+    identity: String
+}
+
+struct Source {
+    path: String
+    text: String
+}
+
+struct State {
+    changes: Map<String, String?>
+    budget: Budget
+}
+
+fn loaded(caps: Caps, work: Workspace, name: String) -> loader.Loaded? uses fs.read {
+    let folder = match fs.read_only(work.trial.folder, name) {
+        Ok(folder) => folder
+        Err(_) => return None
+    }
+    let path = tool_paths.join(work.trial.root, name)
+    let running = work.tree.running
+    let root = loader.reach(folder, path, running, fn(path) { fs.read_only(caps, path) })
+    let project = match loader.load_project(root, work.standard, running, work.names) {
+        Ok(project) => project
+        Err(_) => return None
+    }
+    for module in project.modules {
+        if module.key.package == "" && module.outlined.has_syntax_issues {
+            return None
+        }
+        if resolve.resolve(project.program, module.key).diagnostics.len() != 0 {
+            return None
+        }
+    }
+    Some(project)
+}
+
+fn verify(caps: Caps, work: Workspace) -> Result<(), String> uses fs.read {
+    let failed = "the reducer's original project changed identity"
+    let folder = match fs.read_only(caps, work.trial.root) {
+        Ok(folder) => folder
+        Err(_) => return Err(failed)
+    }
+    match fs.lstat(folder, "original") {
+        Ok(info) if info.kind == fs.Kind.Dir && info.identity == work.identity => Ok(())
+        _ => Err(failed)
+    }
+}
+
+fn stage(
+    caps: Caps,
+    work: Workspace,
+    changes: Map<String, String?>,
+) -> Result<reduce_trial.Scratch, String>
+    uses fs.read, process
+{
+    try verify(caps, work)
+    try tool_files.copy_tree(
+        caps,
+        work.tree,
+        work.snapshot,
+        work.trial.command.cwd,
+        changes,
+    )
+    reduce_trial.claim(work.trial.folder, "project")
+}
+
+fn attempt(
+    caps: Caps,
+    work: Workspace,
+    changes: Map<String, String?>,
+) -> Result<Outcome, String>
+    uses fs, io, process, time
+{
+    let guard = try stage(caps, work, changes)
+    let result = if let Some(_) = loaded(caps, work, "project") {
+        Ok(Outcome.Ran(try reduce_trial.run(work.trial)))
+    } else {
+        Ok(Outcome.Invalid)
+    }
+    try reduce_trial.discard(guard)
+    result
+}
+
+fn adopt(
+    caps: Caps,
+    work: Workspace,
+    state: inout State,
+    changes: Map<String, String?>,
+) -> Result<Bool, Stop>
+    uses fs, io, process, time
+{
+    if state.budget.runs == state.budget.ceiling {
+        return Err(Stop.Ceiling)
+    }
+    if try reduce_search.accept(&state.budget, attempt(caps, work, changes)) {
+        state.changes = changes
+        return Ok(true)
+    }
+    Ok(false)
+}
+
+fn minimize(
+    caps: Caps,
+    work: Workspace,
+    state: inout State,
+    files: List<Source>,
+    entry: Int,
+    level: String,
+    plan: reduce_manifest.Plan,
+) -> Result<(), Stop>
+    uses fs, io, process, random, time
+{
+    var seen = Set<List<Bool>>()
+    try reduce_search.minimize(
+        files.len() - 1,
+        fn(mask) {
+            if seen.contains(mask) {
+                return Ok(false)
+            }
+            seen.add(mask)
+            var changes = Map<String, String?>()
+            for index in 0..mask.len() {
+                if mask[index] {
+                    let at = if index < entry { index } else { index + 1 }
+                    changes[files[at].path] = None
+                }
+            }
+            adopt(caps, work, &state, changes)
+        },
+    )
+    for file in files {
+        if state.changes.contains_key(file.path) {
+            continue
+        }
+        let base = state.changes
+        let report = reduce_search.shrink(
+            file.text,
+            Some(level),
+            state.budget,
+            fn(text) {
+                var changes = base
+                changes[file.path] = Some(text)
+                attempt(caps, work, changes)
+            },
+        )
+        state.budget = report.budget
+        if report.best != file.text {
+            state.changes[file.path] = Some(report.best)
+        }
+        if let Some(why) = report.stopped {
+            return Err(why)
+        }
+    }
+    let base = state.changes
+    seen = Set<List<Bool>>()
+    reduce_search.minimize(
+        plan.count,
+        fn(mask) {
+            if seen.contains(mask) {
+                return Ok(false)
+            }
+            seen.add(mask)
+            let (updated, held) =
+                reduce_manifest.excluding(plan, mask) ?? return Ok(false)
+            var changes = base
+            changes["wzi.toml"] = Some(updated)
+            if let Some(text) = held {
+                changes["wzi.lock"] = Some(text)
+            }
+            adopt(caps, work, &state, changes)
+        },
+    )
+}
+
+fn destination(caps: Caps, source: String) -> Result<String, String> uses fs.read {
+    let (parent, name) = tool_paths.split(source.replace("\\", "/"))
+    if name == "" {
+        return Err("project reduction needs a directory with a parent")
+    }
+    let folder = match fs.read_only(caps, parent) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot open {parent}: {manifest.reason(error)}")
+    }
+    let target = "{source}.reduced"
+    match fs.lstat(folder, "{name}.reduced") {
+        Ok(_) => Err("`{target}` already exists")
+        Err(fs.Error.NotFound(_)) => Ok(target)
+        Err(error) => Err("{target}: {manifest.reason(error)}")
+    }
+}
+
+fn dependencies(work: Workspace, invalid: String) -> Result<reduce_manifest.Plan, String>
+    uses fs.read
+{
+    let text = match fs.read_text(work.trial.folder, "original/wzi.toml") {
+        Ok(text) => text
+        Err(_) => return Err(invalid)
+    }
+    let locked = match fs.read_text(work.trial.folder, "original/wzi.lock") {
+        Ok(held) => Some(held)
+        Err(fs.Error.NotFound(_)) => None
+        Err(_) => return Err(invalid)
+    }
+    match reduce_manifest.plan(text, locked, work.tree.running) {
+        Ok(plan) => Ok(plan)
+        Err(_) => Err(invalid)
+    }
+}
+
+pub fn shrink(
+    caps: Caps,
+    tree: toolchain.Tree,
+    path: String,
+    trial: Trial,
+    ceiling: Int,
+) -> Result<Summary, String>
+    uses fs, io, process, random, time
+{
+    let source = try tool_files.canonical(caps, tree, path)
+    let target = try destination(caps, source)
+    let missing = "{path} needs a wzi.toml file for project reduction"
+    let folder = match fs.read_only(caps, source) {
+        Ok(folder) => folder
+        Err(_) => return Err(missing)
+    }
+    match fs.stat(folder, "wzi.toml") {
+        Ok(info) if info.kind == fs.Kind.File => {}
+        _ => return Err(missing)
+    }
+    let standard = match fs.read_only(caps, tree.standard) {
+        Ok(standard) => standard
+        Err(error) => return Err(manifest.reason(error))
+    }
+    let names = match driver.language_of(standard) {
+        Ok(Ok(language)) => language.names
+        Ok(Err(why)) => return Err(why)
+        Err(error) => return Err(manifest.reason(error))
+    }
+    let snapshot = tool_paths.join(trial.root, "original")
+    let changes = Map<String, String?>()
+    try tool_files.copy_tree(caps, tree, source, snapshot, changes)
+    let invalid =
+        "cannot reduce {path}: the project must load, parse and resolve its imports"
+    let identity = match fs.lstat(trial.folder, "original") {
+        Ok(info) if info.kind == fs.Kind.Dir => info.identity
+        _ => return Err(invalid)
+    }
+    let work = Workspace(tree, standard, names, trial, snapshot, identity)
+    let project = loaded(caps, work, "original") ?? return Err(invalid)
+    let package = project.package ?? return Err(invalid)
+    let plan = try dependencies(work, invalid)
+    var files = List<Source>()
+    var entry = 0
+    for module in project.modules {
+        if module.key.package != "" {
+            continue
+        }
+        if module.key.name == "main" {
+            entry = files.len()
+        }
+        let relative = module.path.slice(snapshot.len() + 1..module.path.len())
+        files.push(Source(path: relative, text: module.outlined.text))
+    }
+    let guard = try stage(caps, work, changes)
+    let budget = try reduce_search.original(path, trial, ceiling)
+    try reduce_trial.discard(guard)
+    var state = State(changes, budget)
+    let stopped = match minimize(caps, work, &state, files, entry, package.level, plan) {
+        Ok(()) => None
+        Err(why) => Some(why)
+    }
+    try verify(caps, work)
+    try tool_files.copy_tree(caps, tree, snapshot, target, state.changes)
+    var kept = files.len()
+    for (_, edit) in state.changes {
+        if edit == None {
+            kept -= 1
+        }
+    }
+    let change = "{files.len()} to {kept} source files"
+    Ok(Summary(target, change, budget: state.budget, stopped))
+}

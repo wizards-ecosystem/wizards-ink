@@ -199,7 +199,7 @@ impl Project {
             stopped?;
         }
         self.remove(manifest.len(), |removed, changes| {
-            manifest.prune(removed, changes)
+            manifest.prune(removed, changes);
         })
     }
 }

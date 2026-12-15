@@ -10,7 +10,7 @@ import toolchain
 
 pub struct Trial {
     folder: fs.Dir
-    name: String
+    root: String
     runner: process.Runner
     command: process.Command
     timeout: Uint64
@@ -24,24 +24,40 @@ pub resource Scratch {
 
 pub fn close(scratch: Scratch) uses fs, io {
     let Scratch(parent: parent, name: name, identity: identity) = scratch
+    if let Err(why) = remove(parent, name, identity) {
+        io.eprint("warning: {why}\n")
+    }
+}
+
+pub fn discard(scratch: Scratch) -> Result<(), String> uses fs {
+    let Scratch(parent: parent, name: name, identity: identity) = scratch
+    remove(parent, name, identity)
+}
+
+fn remove(parent: fs.Dir, name: String, identity: String) -> Result<(), String> uses fs {
     match fs.lstat(parent, name) {
         Ok(found) if found.kind == fs.Kind.Dir && found.identity == identity => {
-            if let Err(error) = fs.remove_dir_all(parent, name) {
-                io.eprint("warning: {name} is left behind: {manifest.reason(error)}\n")
+            match fs.remove_dir_all(parent, name) {
+                Ok(()) => Ok(())
+                Err(error) => Err("{name} is left behind: {manifest.reason(error)}")
             }
         }
-        Err(fs.Error.NotFound(_)) => {}
-        _ =>
-            io.eprint(
-                "warning: the reducer's working directory {name} changed identity\n",
-            )
+        _ => Err("the reducer's working directory {name} changed identity")
+    }
+}
+
+pub fn claim(parent: fs.Dir, name: String) -> Result<Scratch, String> uses fs.read {
+    match fs.lstat(parent, name) {
+        Ok(found) if found.kind == fs.Kind.Dir =>
+            Ok(Scratch(parent, name, identity: found.identity))
+        _ => Err("cannot identify the reducer's working directory {name}")
     }
 }
 
 pub fn prepare(
     caps: Caps,
     tree: toolchain.Tree,
-    name: String,
+    name: String?,
     words: List<String>,
     timeout: Uint64,
 ) -> Result<(Scratch, Trial), String>
@@ -56,20 +72,16 @@ pub fn prepare(
     let entry = "wzi-reduce-{tool_stage.nonce()}"
     let cwd = tool_paths.join(base, entry)
     try tool_files.transact(caps, tree, tool_files.scaffold(cwd, []))
-    let identity = match fs.lstat(parent, entry) {
-        Ok(found) if found.kind == fs.Kind.Dir => found.identity
-        _ => return Err("cannot identify the reducer's working directory {cwd}")
-    }
-    let scratch = Scratch(parent, name: entry, identity)
+    let scratch = try claim(parent, entry)
     let folder = match fs.read_write(parent, entry) {
         Ok(folder) => folder
         Err(error) => return Err("cannot open {cwd}: {manifest.reason(error)}")
     }
     match fs.stat(folder, ".") {
-        Ok(found) if found.identity == identity => {}
+        Ok(found) if found.identity == scratch.identity => {}
         _ => return Err("the reducer's working directory {cwd} changed identity")
     }
-    let candidate = tool_paths.join(cwd, name)
+    let candidate = tool_paths.join(cwd, name ?? "project")
     var argv = [program]
     var inserted = false
     for argument in words[1..words.len()] {
@@ -86,25 +98,32 @@ pub fn prepare(
     let command = process.Command(
         exe: program,
         argv,
-        cwd,
+        cwd: if name == None { candidate } else { cwd },
         env: tool_stage.environment(caps),
         stdin: process.Stdio.Null,
         stdout: process.Stdio.Null,
         stderr: process.Stdio.Null,
     )
-    Ok((scratch, Trial(folder, name, runner: process.runner(caps), command, timeout)))
+    Ok(
+        (
+            scratch,
+            Trial(folder, root: cwd, runner: process.runner(caps), command, timeout),
+        ),
+    )
 }
 
-fn stage(trial: Trial, bytes: Bytes) -> Result<(), String> uses fs.write, random {
+pub fn stage(trial: Trial, name: String, bytes: Bytes) -> Result<(), String>
+    uses fs.write, random
+{
     let temporary = ".candidate-{tool_stage.nonce()}"
     let file = match fs.create_private(trial.folder, temporary) {
         Ok(file) => file
         Err(error) => return Err("cannot create the candidate: {manifest.reason(error)}")
     }
     try tool_stage.write(file, bytes)
-    match fs.rename_replace(trial.folder, temporary, trial.name) {
+    match fs.rename_replace(trial.folder, temporary, name) {
         Ok(()) => Ok(())
-        Err(error) => Err("cannot replace {trial.name}: {manifest.reason(error)}")
+        Err(error) => Err("cannot replace {name}: {manifest.reason(error)}")
     }
 }
 
@@ -117,10 +136,7 @@ fn delay(seconds: Uint64) uses time {
     time.sleep_ms(Int(left) * 1000)
 }
 
-pub fn run(trial: Trial, bytes: Bytes) -> Result<process.Status?, String>
-    uses fs.write, process, random, time
-{
-    try stage(trial, bytes)
+pub fn run(trial: Trial) -> Result<process.Status?, String> uses process, time {
     let command = trial.command
     let child = match process.spawn(trial.runner, command) {
         Ok(child) => child
