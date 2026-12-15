@@ -128,15 +128,15 @@ impl LaunchRecord {
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
-pub struct VerifiedLaunch<'a> {
-    program: &'a Program,
-    launch: &'a Launch,
+pub struct VerifiedLaunch<'program> {
+    program: &'program Program,
+    launch: &'program Launch,
     types: wizir::code::Types,
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl<'a> VerifiedLaunch<'a> {
-    pub fn new(program: &'a Program, launch: &'a Launch) -> Result<Self, RecordError> {
+impl<'program> VerifiedLaunch<'program> {
+    pub fn new(program: &'program Program, launch: &'program Launch) -> Result<Self, RecordError> {
         let (_, types) = wizir::verify::verify(program)
             .map_err(wizir::image::ImageError::Unverified)
             .map_err(RecordError::Image)?;
@@ -179,7 +179,7 @@ impl<'a> VerifiedLaunch<'a> {
         })
     }
 
-    pub fn into_parts(self) -> (&'a Program, wizir::code::Types) {
+    pub fn into_parts(self) -> (&'program Program, wizir::code::Types) {
         (self.program, self.types)
     }
 
