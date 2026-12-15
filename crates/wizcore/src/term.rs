@@ -21,6 +21,7 @@ pub struct Program {
     pub desc: u32,
     pub parse_error: u32,
     pub fs_error: u32,
+    pub capabilities: CapabilityTypes,
     pub files: FileTypes,
     pub process: crate::machine::process::Types,
     pub net: crate::machine::net::Types,
@@ -285,13 +286,17 @@ impl BinOp {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct FileTypes {
-    pub file: u32,
+pub struct CapabilityTypes {
     pub revoker: u32,
-    pub metadata: u32,
-    pub kind: u32,
     pub denial: u32,
     pub enforcer: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FileTypes {
+    pub file: u32,
+    pub metadata: u32,
+    pub kind: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -306,8 +311,6 @@ pub enum Closer {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileOp {
     OpenDir { write: bool },
-    Revocable,
-    Revoke,
     ReadText,
     WriteText,
     ReadBytes,
@@ -356,6 +359,8 @@ pub enum Prim {
     FsWriteBytes,
     FsExists,
     FsList,
+    Revocable,
+    Revoke,
     Files(FileOp),
     Process(crate::machine::process::Op),
     Net(crate::machine::net::Op),

@@ -100,6 +100,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         Prim::Process(_) => Rule::PProcess,
         Prim::Net(_) => Rule::PNet,
         Prim::Mint(_)
+        | Prim::Revocable
+        | Prim::Revoke
         | Prim::Files(_)
         | Prim::Through(_)
         | Prim::EnvOnly
@@ -141,7 +143,7 @@ pub(crate) fn rule(prim: Prim) -> Rule {
     }
 }
 
-fn done(value: Value) -> Outcome {
+pub(crate) fn done(value: Value) -> Outcome {
     Outcome::Done {
         value,
         inout: Vec::new(),
@@ -1285,7 +1287,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
             matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
         )),
-        Prim::Files(_) | Prim::Net(_) | Prim::Process(_) => {
+        Prim::Revocable | Prim::Revoke | Prim::Files(_) | Prim::Net(_) | Prim::Process(_) => {
             unreachable!("resource calls run on the machine")
         }
         Prim::Sleep

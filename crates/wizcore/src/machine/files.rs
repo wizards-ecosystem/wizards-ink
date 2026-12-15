@@ -5,7 +5,7 @@ use super::{Machine, Stepped, Stuck};
 use crate::files::{Failure, Kind, Metadata, OpenMode, Removal, Reply, Request};
 use crate::prim::{Fail, Outcome, fs_result};
 use crate::rule::Rule;
-use crate::term::{Closer, FileOp as Op, FileTypes, Program};
+use crate::term::{FileOp as Op, FileTypes, Program};
 use crate::value::{Capability, Datum, Value};
 
 #[derive(Clone, Copy)]
@@ -53,7 +53,6 @@ impl Access {
 fn operation(op: Op) -> (&'static str, Access) {
     use Access::{Inspect, Read, Write};
     match op {
-        Op::Revocable | Op::Revoke => unreachable!("revocation does not access a file"),
         Op::OpenDir { write: false } => ("fs.read_only", Read),
         Op::OpenDir { write: true } => ("fs.read_write", Write),
         Op::ReadText => ("fs.read_text", Read),
@@ -313,55 +312,16 @@ impl Machine<'_> {
         });
     }
 
-    pub(super) fn close_handle(&mut self, datum: &Datum, closer: Closer) -> Stepped {
-        let Some(tag) = datum.tag else {
-            return Err(self.no_rule(Rule::RClean, "a resource without a live owner"));
+    pub(super) fn close_file(&mut self, datum: &Datum) -> Stepped {
+        let (Some(tag), [Value::Capability(Capability::File { handle, .. })]) =
+            (datum.tag, datum.fields.as_slice())
+        else {
+            return Err(self.no_rule(Rule::RClean, "a file without its owner or handle"));
         };
         self.retire(tag)?;
-        match (closer, datum.fields.as_slice()) {
-            (Closer::File, [Value::Capability(Capability::File { handle, .. })]) => {
-                self.fire(Rule::PDriver);
-                let _ = self.driver.fs(Request::Close { handle: *handle });
-            }
-            (Closer::Revoker, [Value::Int(id)])
-                if *id > 0 && *id as usize <= self.revoked.len() =>
-            {
-                if !std::mem::replace(&mut self.revoked[*id as usize - 1], true) {
-                    self.fire(Rule::PDriver);
-                    self.driver.revoke(*id);
-                }
-            }
-            _ => return Err(self.no_rule(Rule::RClean, "a resource without its handle")),
-        }
+        self.fire(Rule::PDriver);
+        let _ = self.driver.fs(Request::Close { handle: *handle });
         Ok(())
-    }
-
-    fn revocable(&mut self, value: &Value) -> Outcome {
-        let mut view = value.clone();
-        let chain = match &mut view {
-            Value::Capability(Capability::Directory { chain, .. }) => Some(chain),
-            Value::Capability(Capability::Runner(runner)) => Some(&mut Rc::make_mut(runner).chain),
-            Value::Capability(Capability::Net(handle)) => handle.chain_mut(),
-            _ => None,
-        };
-        let Some(chain) = chain else {
-            return Outcome::Undefined("a revocable view without a capability chain");
-        };
-        let mut ids = chain.to_vec();
-        ids.push(self.revoked.len());
-        *chain = ids.into();
-        self.revoked.push(false);
-        let revoker = Value::Datum(Rc::new(Datum {
-            data: self.program.files.revoker,
-            ctor: 0,
-            fields: vec![Value::Int(self.revoked.len() as i64)],
-            tag: Some(self.fresh_tag()),
-        }));
-        Outcome::Done {
-            value: Value::Tuple(Rc::new(vec![view, revoker])),
-            inout: vec![],
-            rest: vec![],
-        }
     }
 
     fn revoked_view(&self, op: Op, chain: &[usize]) -> Option<Outcome> {
@@ -379,23 +339,9 @@ impl Machine<'_> {
     }
 
     pub(super) fn file_operation(&mut self, op: Op, values: &[Value]) -> Result<Outcome, Stuck> {
-        if let (Op::Revocable, [held]) = (op, values) {
-            return Ok(self.revocable(held));
-        }
-        if let (Op::Revoke | Op::FileRelease, [Value::Datum(resource)]) = (op, values) {
-            self.close_handle(
-                resource,
-                if op == Op::Revoke {
-                    Closer::Revoker
-                } else {
-                    Closer::File
-                },
-            )?;
-            return Ok(Outcome::Done {
-                value: Value::unit(),
-                inout: vec![],
-                rest: vec![],
-            });
+        if let (Op::FileRelease, [Value::Datum(resource)]) = (op, values) {
+            self.close_file(resource)?;
+            return Ok(crate::prim::done(Value::unit()));
         }
         self.fire(Rule::PHost);
         match values {

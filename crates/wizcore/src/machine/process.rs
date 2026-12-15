@@ -6,7 +6,7 @@ use super::{HostAction, Machine, Stepped, Stuck};
 use crate::host::{
     ExitStatus, HostOp, Identity, Liveness, ProcReply, ProcRequest, Reply, SpawnSpec, Stdio,
 };
-use crate::prim::{Fail, Outcome};
+use crate::prim::{Fail, Outcome, done};
 use crate::rule::Rule;
 use crate::term::Program;
 use crate::value::{Capability as ValueCapability, Datum, Value};
@@ -55,14 +55,6 @@ pub(super) struct State {
 struct Child {
     runner: u64,
     identity: Option<Identity>,
-}
-
-fn done(value: Value) -> Outcome {
-    Outcome::Done {
-        value,
-        inout: vec![],
-        rest: vec![],
-    }
 }
 
 fn ok(program: &Program, value: Value) -> Outcome {

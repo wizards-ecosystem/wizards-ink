@@ -8,8 +8,8 @@ use crate::rule::Rule;
 use crate::seq::{Holds, Seq};
 use crate::table::Table;
 use crate::term::{
-    ArgKind, BinOp, Callee, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site, Stmt, T,
-    Term, UnOp,
+    ArgKind, BinOp, Callee, Closer, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site,
+    Stmt, T, Term, UnOp,
 };
 use crate::value::{
     Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
@@ -335,7 +335,7 @@ struct HostCall {
 }
 
 fn denial(program: &Program, name: &str, required: &str, granted: &str, enforcer: &str) -> Value {
-    let types = program.files;
+    let types = program.capabilities;
     let index = program.data[types.enforcer as usize]
         .ctors
         .iter()
@@ -768,6 +768,48 @@ impl<'program> Machine<'program> {
     fn fresh_tag(&mut self) -> Tag {
         self.retired.push(false);
         Tag(self.retired.len() as u64 - 1)
+    }
+
+    fn revocable(&mut self, value: &Value) -> Outcome {
+        let mut view = value.clone();
+        let chain = match &mut view {
+            Value::Capability(Capability::Directory { chain, .. }) => Some(chain),
+            Value::Capability(Capability::Runner(runner)) => Some(&mut Rc::make_mut(runner).chain),
+            Value::Capability(Capability::Net(handle)) => handle.chain_mut(),
+            _ => None,
+        };
+        let Some(chain) = chain else {
+            return Outcome::Undefined("a revocable view without a capability chain");
+        };
+        let mut ids = chain.to_vec();
+        ids.push(self.revoked.len());
+        *chain = ids.into();
+        self.revoked.push(false);
+        let revoker = Value::Datum(Rc::new(Datum {
+            data: self.program.capabilities.revoker,
+            ctor: 0,
+            fields: vec![Value::Int(self.revoked.len() as i64)],
+            tag: Some(self.fresh_tag()),
+        }));
+        crate::prim::done(Value::Tuple(Rc::new(vec![view, revoker])))
+    }
+
+    fn revoke(&mut self, datum: &Datum) -> Stepped {
+        let (Some(tag), [Value::Int(id)]) = (datum.tag, datum.fields.as_slice()) else {
+            return Err(self.no_rule(Rule::RClean, "a revoker without its owner or handle"));
+        };
+        self.retire(tag)?;
+        let Some(revoked) = (*id as usize)
+            .checked_sub(1)
+            .and_then(|index| self.revoked.get_mut(index))
+        else {
+            return Err(self.no_rule(Rule::RClean, "an unknown revocation handle"));
+        };
+        if !std::mem::replace(revoked, true) {
+            self.fire(Rule::PDriver);
+            self.driver.revoke(*id);
+        }
+        Ok(())
     }
 
     fn is_revoked(&self, chain: &[usize]) -> bool {
@@ -1577,25 +1619,26 @@ impl<'program> Machine<'program> {
         };
         let site = clean.site;
         self.frames.push(Frame::Clean(clean));
-        let crate::term::Closer::Function(close) = close else {
-            self.fire(Rule::RClean);
-            match close {
-                crate::term::Closer::Process => self.close_process(datum)?,
-                crate::term::Closer::Net => self.close_net(datum)?,
-                _ => self.close_handle(datum, close)?,
+        match close {
+            Closer::Function(code) => {
+                self.enter(
+                    code,
+                    None,
+                    vec![Slot::Val(leaf)],
+                    Vec::new(),
+                    Vec::new(),
+                    site,
+                    true,
+                );
+                return Ok(());
             }
-            self.control = Control::Value(Value::unit());
-            return Ok(());
-        };
-        self.enter(
-            close,
-            None,
-            vec![Slot::Val(leaf)],
-            Vec::new(),
-            Vec::new(),
-            site,
-            true,
-        );
+            Closer::Process => self.close_process(datum)?,
+            Closer::Net => self.close_net(datum)?,
+            Closer::File => self.close_file(datum)?,
+            Closer::Revoker => self.revoke(datum)?,
+        }
+        self.fire(Rule::RClean);
+        self.control = Control::Value(Value::unit());
         Ok(())
     }
 
@@ -2214,21 +2257,35 @@ impl<'program> Machine<'program> {
                 site,
             });
         }
-        let outcome = if let Prim::Files(op) = prim {
-            self.file_operation(op, &values)?
-        } else {
-            let mut host = crate::prim::Host::new(
-                self.program,
-                &mut *self.driver,
-                &mut self.stdout,
-                &mut self.stderr,
-                &mut self.remembered,
-            );
-            let outcome = crate::prim::apply(&mut host, prim, values);
-            if host.requested() {
-                self.fire(Rule::PDriver);
+        let outcome = match prim {
+            Prim::Revocable => {
+                let [held] = values.as_slice() else {
+                    return Err(self.no_rule(Rule::PCap, "revocable without a capability"));
+                };
+                self.revocable(held)
             }
-            outcome
+            Prim::Revoke => {
+                let [Value::Datum(revoker)] = values.as_slice() else {
+                    return Err(self.no_rule(Rule::PCap, "revoke without a revoker"));
+                };
+                self.revoke(revoker)?;
+                crate::prim::done(Value::unit())
+            }
+            Prim::Files(op) => self.file_operation(op, &values)?,
+            _ => {
+                let mut host = crate::prim::Host::new(
+                    self.program,
+                    &mut *self.driver,
+                    &mut self.stdout,
+                    &mut self.stderr,
+                    &mut self.remembered,
+                );
+                let outcome = crate::prim::apply(&mut host, prim, values);
+                if host.requested() {
+                    self.fire(Rule::PDriver);
+                }
+                outcome
+            }
         };
         self.finish_primitive(prim, writeback, temps, site, outcome)
     }

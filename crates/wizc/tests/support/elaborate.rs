@@ -22,7 +22,7 @@ use wizcore::term::{
     Draw, Encoding, Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim,
     Program, Proj, Radix, Root, Site, Stmt, T, Term, UnOp,
 };
-use wizcore::term::{Closer, FileOp, FileTypes};
+use wizcore::term::{CapabilityTypes, Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
 use wizexec::authority::RootGrant;
 use wizir::builtin::{Builtin, CapOp};
@@ -200,13 +200,15 @@ pub(crate) fn elaborate(
     let desc = elaborator.data_enum(world.desc);
     let parse_error = elaborator.data_enum(world.parse_error);
     let fs_error = elaborator.data_enum(world.fs_error);
-    let files = FileTypes {
-        file: elaborator.data_struct(wizir::prelude::FILE)?,
+    let capabilities = CapabilityTypes {
         revoker: elaborator.data_struct(wizir::prelude::REVOKER)?,
-        metadata: elaborator.data_struct(wizir::prelude::METADATA)?,
-        kind: elaborator.data_enum(wizir::prelude::FS_KIND),
         denial: elaborator.data_struct(wizir::prelude::DENIAL)?,
         enforcer: elaborator.data_enum(wizir::prelude::ENFORCER),
+    };
+    let files = FileTypes {
+        file: elaborator.data_struct(wizir::prelude::FILE)?,
+        metadata: elaborator.data_struct(wizir::prelude::METADATA)?,
+        kind: elaborator.data_enum(wizir::prelude::FS_KIND),
     };
     let process = process::Types {
         child: elaborator.data_struct(wizir::prelude::CHILD)?,
@@ -296,6 +298,7 @@ pub(crate) fn elaborate(
             desc,
             parse_error,
             fs_error,
+            capabilities,
             files,
             process,
             net,
@@ -627,8 +630,8 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
         Builtin::Cap(CapOp::EnvNames) => Prim::EnvNames,
         Builtin::Cap(CapOp::Receive) => Prim::Receive,
-        Builtin::Cap(CapOp::Revocable) => Prim::Files(FileOp::Revocable),
-        Builtin::Cap(CapOp::Revoke) => Prim::Files(FileOp::Revoke),
+        Builtin::Cap(CapOp::Revocable) => Prim::Revocable,
+        Builtin::Cap(CapOp::Revoke) => Prim::Revoke,
         Builtin::Cap(CapOp::SecretWrap) => Prim::SecretWrap,
         Builtin::Cap(CapOp::SecretWrapBytes) => Prim::SecretWrapBytes,
         Builtin::Cap(CapOp::SecretEqual) => Prim::SecretEqual,
