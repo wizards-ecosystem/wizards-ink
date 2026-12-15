@@ -706,6 +706,7 @@ pub struct Heap<T: 'static> {
     _confined: PhantomData<Rc<()>>,
 }
 
+#[derive(Debug)]
 #[must_use]
 pub struct Nodes<T> {
     charge: Option<MemoryCharge>,
@@ -731,6 +732,7 @@ impl<T: 'static> Nodes<T> {
     }
 }
 
+#[derive(Debug)]
 #[must_use]
 pub struct NodeReservation<T> {
     charge: Option<MemoryCharge>,
