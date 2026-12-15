@@ -1,8 +1,10 @@
 # Wizzy and the Wizard's OS userland
 
-The Wizard's OS is a first-class proving ground for Wizzy's userland model. The kernel
-remains outside Wizzy's scope. The [roadmap](../ROADMAP.md#program-map) owns the work and
-[STATUS.md](../STATUS.md) owns what the implementation can do.
+Wizzy builds, runs and tests without a Bedrock checkout. Wizzy owns the
+[`TargetDriver` contract](../crates/wizrt) and a [standalone implementation](../crates/wizrt-target-witness).
+The OS project supplies its own adapter. A claim that a generated WebAssembly
+module runs on that adapter needs a specific OS revision and a matching run
+under [G-138](../ROADMAP.md). That revision belongs in the compatibility evidence.
 
 Durable OS userland development begins after the
 [Foundation and Bootstrap Baseline](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline),
@@ -70,7 +72,7 @@ userland work still starts only after the baseline above.
 
 | Boundary | Accepted home | Acceptance focus |
 | --- | --- | --- |
-| Host tooling and target runtime | M2 G-082 in [ROADMAP.md](../ROADMAP.md) | Two drivers, two budgets ([ADR-0199](decisions/0199-two-drivers-two-budgets-one-deferred-output.md)): `scripts/os_handoff_gate.py` enforces the host-tooling and shipped-runtime dependency budgets, and `wizrt::TargetDriver` names handles, ring I/O, monotonic time, console, spawn, and the bootstrap channel; the `no_std` plus `alloc` runtime path stays. The core Wasm module and its run on an OS driver wait for a bound Bedrock revision and G-109 |
+| Host tooling and target runtime | M2 G-082 in [ROADMAP.md](../ROADMAP.md) | `scripts/os_handoff_gate.py` checks the dependency budgets for the host tools and shipped runtime. `wizrt::TargetDriver` covers handles, ring I/O, monotonic time, console, spawn and the bootstrap channel on the `no_std` plus `alloc` path. [ADR-0199](decisions/0199-two-drivers-two-budgets-one-deferred-output.md) assigns the core Wasm output and OS run to G-138. |
 | Systems data | M1 G-048 to G-050, [ADR-0134](decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | Sized and unsigned integers, `Byte`, value-semantic `Bytes`, explicit numeric conversions and overflow modes |
 | Authority | M2 G-070 to G-072, [authority design](design/authority.md) | Capabilities attenuate at operations; the target driver must not invent ambient environment or filesystem-root APIs |
 | Foreign boundaries | M2 G-077 to G-079, [ADR-0128](decisions/0128-there-are-two-foreign-boundaries.md) | Isolated Wasm components and generated, contract-checked native C-ABI bindings are separate boundaries |
