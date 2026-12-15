@@ -54,7 +54,7 @@ impl Scalar {
     fn width(self) -> usize {
         match self {
             Self::Bool => 1,
-            Self::Fixed(kind) => kind.bits() / 8,
+            Self::Fixed(kind) => kind.bits() as usize / 8,
             Self::Raw(FloatKind::F32) => 4,
             Self::Int | Self::Float | Self::Raw(FloatKind::F64) => 8,
         }
