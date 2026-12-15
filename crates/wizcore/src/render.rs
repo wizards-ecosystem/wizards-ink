@@ -64,7 +64,7 @@ pub(crate) fn causes(failure: &Failure) -> impl Iterator<Item = &Failure> {
 fn suppressed_cause(program: &Program, cause: &Failure, text: &mut String) {
     match cause.kind {
         Kind::Limit { .. } | Kind::ComponentFuel(_) | Kind::ComponentTrap => {
-            line(text, &format!("suppressed {}", headline(cause)))
+            line(text, &format!("suppressed {}", headline(cause)));
         }
         Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
             line(text, &format!("suppressed panic: {}", cause.message));
