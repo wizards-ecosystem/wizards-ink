@@ -3,6 +3,7 @@ import std.process
 import loader.TreeFile
 import tool_json
 import tool_paths
+import tool_wire
 import toolchain
 
 pub struct InstallFile {
@@ -36,7 +37,7 @@ pub fn install(
     tree: toolchain.Tree,
     files: List<InstallFile>,
 ) -> Result<(), String>
-    uses env, process
+    uses process
 {
     if files.len() == 0 {
         return Ok(())
@@ -57,7 +58,7 @@ pub fn cache(
     digest: String,
     files: List<TreeFile>,
 ) -> Result<(), String>
-    uses env, process
+    uses process
 {
     let lengths = files.map(
         fn(file) {
@@ -88,9 +89,24 @@ pub fn transact(
     tree: toolchain.Tree,
     request: json.Value,
 ) -> Result<(), String>
-    uses env, process
+    uses process
 {
     send(caps, tree, [], json.write(request).encode_utf8())
+}
+
+pub fn registry(
+    caps: Caps,
+    tree: toolchain.Tree,
+    request: json.Value,
+) -> Result<json.Value, String>
+    uses process
+{
+    let bytes = try exchange(caps, tree, ["registry"], json.write(request).encode_utf8())
+    let answer = try tool_wire.parsed(bytes)
+    if let Some(why) = tool_json.text(answer, "error") {
+        return Err(why)
+    }
+    Ok(answer)
 }
 
 fn send(
@@ -99,11 +115,25 @@ fn send(
     args: List<String>,
     bytes: Bytes,
 ) -> Result<(), String>
-    uses env, process
+    uses process
+{
+    let reply = try exchange(caps, tree, args, bytes)
+    if reply.len() != 0 {
+        return Err("unexpected output from the file transaction host")
+    }
+    Ok(())
+}
+
+fn exchange(
+    caps: Caps,
+    tree: toolchain.Tree,
+    args: List<String>,
+    bytes: Bytes,
+) -> Result<Bytes, String>
+    uses process
 {
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
-    let named = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
-    let host = if absolute_host(named) { named } else { tool_paths.absolute(named) }
+    let host = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
     var argv = [host]
     argv.extend(args)
     let command = process.Command(
@@ -112,7 +142,7 @@ fn send(
         cwd: ".",
         env: [],
         stdin: process.Stdio.Piped,
-        stdout: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
         stderr: process.Stdio.Inherit,
     )
     var child = match process.spawn(process.runner(caps), command) {
@@ -123,16 +153,37 @@ fn send(
         Some(pipe) => write_all(pipe, bytes)
         None => Err("the file transaction host has no input pipe")
     }
+    let reply = match process.take_stdout(&child) {
+        Some(pipe) => read_reply(pipe)
+        None => Err("the file transaction host has no reply pipe")
+    }
     let finished = process.wait(child)
     try written
     match finished {
-        Ok(process.Status.Exited(0)) => Ok(())
+        Ok(process.Status.Exited(0)) => reply
         Ok(process.Status.Exited(code)) =>
             Err("file transaction host exited with status {code}")
         Ok(process.Status.Signaled(signal)) =>
             Err("file transaction host was terminated by signal {signal}")
         Err(error) => Err("cannot wait for the file transaction host: {error}")
     }
+}
+
+fn read_reply(stream: process.Pipe) -> Result<Bytes, String> uses process {
+    var pipe = stream
+    var reply = Bytes()
+    while reply.len() <= 16777216 {
+        let chunk = match process.read(&pipe, 65536) {
+            Ok(bytes) => bytes
+            Err(error) =>
+                return Err("cannot read from the file transaction host: {error}")
+        }
+        if chunk.len() == 0 {
+            return Ok(reply)
+        }
+        reply.extend(chunk)
+    }
+    Err("the file transaction host exceeded the answer limit")
 }
 
 fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses process {
@@ -151,18 +202,4 @@ fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses proc
     }
     stream.close()
     Ok(())
-}
-
-fn absolute_host(path: String) -> Bool {
-    let bytes = path.encode_utf8()
-    for byte in bytes {
-        if byte == 0 {
-            return false
-        }
-    }
-    if path.starts_with("/") {
-        return !path.starts_with("//")
-    }
-    bytes.len() >= 3 && tool_paths.alpha(bytes[0]) && bytes[1] == 58
-        && (bytes[2] == 47 || bytes[2] == 92)
 }

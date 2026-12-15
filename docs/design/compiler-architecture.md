@@ -1382,6 +1382,14 @@ The package store checks names, sizes and digest before publication. An
 existing directory must contain the same files, even if another writer
 created it during publication.
 
+For `publish`, the Wizzy driver parses the package and passes its tree digest
+to the host. The host checks the digest again and takes the manifest and
+the files it signs from one snapshot. It holds the registry lock while
+updating the owner list and version index. `yank` uses the same lock.
+`key` draws its seed from the operating system and creates the named file
+exclusively. Only file paths and public identifiers cross the command
+boundary for signing keys.
+
 Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
 for source edits and skill installation.
 It holds file identities across publication, checks the original contents and

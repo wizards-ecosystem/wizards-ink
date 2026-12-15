@@ -1,0 +1,227 @@
+import std.fs
+import std.io
+import std.json
+import loader
+import manifest
+import tool_args
+import tool_args.Choice
+import tool_args.Parsed
+import tool_args.Spec
+import tool_cli
+import tool_files
+import tool_json
+import toolchain
+
+pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let accepted = match command {
+        "key" => key_spec
+        "publish" => publish_spec
+        _ => yank_spec
+    }
+    let parsed = tool_args.parse(accepted, words) ?? return
+    if command != "key" && parsed.values["--registry"].is_none() {
+        let usage = if command == "publish" {
+            "--registry <REGISTRY>"
+        } else {
+            "--registry <REGISTRY> <NAME> <VERSION>"
+        }
+        tool_args.refuse(
+            accepted,
+            "the following required arguments were not provided:\n  --registry <REGISTRY>\n",
+            usage,
+        )
+    }
+    if parsed.values["--registry-key"].is_some() && parsed.values["--key"].is_none() {
+        tool_args.refuse(
+            accepted,
+            "the following required arguments were not provided:\n  --key <KEY>\n",
+            "--registry <REGISTRY> --key <KEY> --registry-key <REGISTRY_KEY>",
+        )
+    }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            tool_cli.fail(false, "invalid-toolchain", why)
+            exit(1)
+        }
+    }
+    let answer = match command {
+        "key" => key(caps, tree, parsed.positionals[0])
+        "publish" => publish(caps, tree, parsed)
+        _ => yank(caps, tree, parsed)
+    }
+    match answer {
+        Ok(message) => {
+            io.write("{message}\n")
+            io.flush()
+        }
+        Err(why) => {
+            tool_cli.fail(false, "registry", why)
+            exit(1)
+        }
+    }
+}
+
+fn key(caps: Caps, tree: toolchain.Tree, file: String) -> Result<String, String>
+    uses process
+{
+    let reply = try tool_files.registry(
+        caps,
+        tree,
+        tool_json.object(
+            [
+                tool_json.member("action", json.Value.Text("key")),
+                tool_json.member("file", json.Value.Text(file)),
+            ],
+        ),
+    )
+    let key =
+        tool_json.text(reply, "public")
+            ?? return Err("the signing key has no public identifier")
+    Ok("wrote {file} (public key {key})")
+}
+
+fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
+    uses fs.read, process
+{
+    let folder = match fs.read_only(caps, ".") {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(".", manifest.reason(error)).message)
+    }
+    let files = match loader.package_tree(folder, ".", ".") {
+        Ok(files) => files
+        Err(error) => return Err(error.message)
+    }
+    let path = "./wzi.toml"
+    let entry =
+        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
+            ?? return Err(loader.cannot_read(path, "not found").message)
+    let text = match entry.content.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(loader.cannot_read(path, manifest.not_utf8).message)
+    }
+    let file = match manifest.read(path, text, false, tree.running) {
+        Ok(file) => file
+        Err(error) => return Err(error.message)
+    }
+    let digest = loader.tree_digest(files)
+    var fields = [
+        tool_json.member("action", json.Value.Text("publish")),
+        tool_json.member(
+            "registry",
+            json.Value.Text(parsed.values["--registry"].unwrap()),
+        ),
+        tool_json.member("tree", json.Value.Text(digest)),
+    ]
+    if let Some(key) = parsed.values["--key"] {
+        fields.push(tool_json.member("key", json.Value.Text(key)))
+    }
+    if let Some(operator) = parsed.values["--registry-key"] {
+        fields.push(tool_json.member("registry_key", json.Value.Text(operator)))
+    }
+    let reply = try tool_files.registry(caps, tree, tool_json.object(fields))
+    let action = if try flag(reply, "already") {
+        "already published"
+    } else {
+        "published"
+    }
+    var report = "{action} {file.name} {manifest.shown(file.version)} ({digest})"
+    if let Some(key) = tool_json.text(reply, "publisher") {
+        report = "{report} signed by {key}"
+    }
+    if let Some(key) = tool_json.text(reply, "operator") {
+        report = "{report} (registry key {key})"
+    }
+    Ok(report)
+}
+
+fn yank(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
+    uses process
+{
+    let name = parsed.positionals[0]
+    let version = parsed.positionals[1]
+    if manifest.parse_version(version).is_none() {
+        return Err("`{version}` is not a version: write `major.minor.patch`")
+    }
+    let undo = parsed.flags.contains("--undo")
+    let reply = try tool_files.registry(
+        caps,
+        tree,
+        tool_json.object(
+            [
+                tool_json.member("action", json.Value.Text("yank")),
+                tool_json.member(
+                    "registry",
+                    json.Value.Text(parsed.values["--registry"].unwrap()),
+                ),
+                tool_json.member("name", json.Value.Text(name)),
+                tool_json.member("version", json.Value.Text(version)),
+                tool_json.member("undo", json.Value.Bool(undo)),
+            ],
+        ),
+    )
+    let verb = if undo { "unyanked" } else { "yanked" }
+    if try flag(reply, "changed") {
+        Ok("{verb} {name} {version}")
+    } else {
+        Ok("{name} {version} was already {verb}")
+    }
+}
+
+fn flag(reply: json.Value, name: String) -> Result<Bool, String> {
+    match tool_json.get(reply, name) {
+        Some(json.Value.Bool(value)) => Ok(value)
+        _ => Err("missing `{name}` in the registry reply")
+    }
+}
+
+let key_spec =
+    Spec(
+        command: "key",
+        help: "Write a new Ed25519 signing key to a file that does not exist yet and print its public key\n\nUsage: wzi key <FILE>\n\nArguments:\n  <FILE>  Where the seed is written; an existing file is never replaced\n\nOptions:\n  -h, --help  Print help\n",
+        brief: None,
+        flags: [],
+        options: [],
+        required: ["<FILE>"],
+        optional: Some(0),
+        usage: "<FILE>",
+        conflicts: [],
+    )
+
+let registry = Choice(name: "--registry", shown: "--registry <REGISTRY>", values: [])
+
+let publish_spec =
+    Spec(
+        command: "publish",
+        help: "Publish this package to a directory registry\n\nUsage: wzi publish [OPTIONS] --registry <REGISTRY>\n\nOptions:\n      --registry <REGISTRY>          The registry directory; an absent or empty one becomes an empty registry\n      --key <KEY>                    A file holding `ed25519-seed:` and the base64 of the publisher's 32-byte seed; signs the release\n      --registry-key <REGISTRY_KEY>  The registry's seed file, needed only to list a new owner of this package\n  -h, --help                         Print help\n",
+        brief: None,
+        flags: [],
+        options: [
+            registry,
+            Choice(name: "--key", shown: "--key <KEY>", values: []),
+            Choice(
+                name: "--registry-key",
+                shown: "--registry-key <REGISTRY_KEY>",
+                values: [],
+            ),
+        ],
+        required: [],
+        optional: Some(0),
+        usage: "[OPTIONS] --registry <REGISTRY>",
+        conflicts: [],
+    )
+
+let yank_spec =
+    Spec(
+        command: "yank",
+        help: "Stop new resolutions from choosing a published version; a locked one still builds\n\nUsage: wzi yank [OPTIONS] --registry <REGISTRY> <NAME> <VERSION>\n\nArguments:\n  <NAME>     \n  <VERSION>  \n\nOptions:\n      --registry <REGISTRY>  \n      --undo                 Allow the version again\n  -h, --help                 Print help\n",
+        brief: None,
+        flags: ["--undo"],
+        options: [registry],
+        required: ["<NAME>", "<VERSION>"],
+        optional: Some(0),
+        usage: "[OPTIONS] --registry <REGISTRY> <NAME> <VERSION>",
+        conflicts: [],
+    )

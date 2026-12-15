@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use wizexec::io::io_reason;
 use wizexec::runtime::files::opened_identity;
 
+pub mod registry;
 pub mod scaffold;
 
 #[derive(Debug)]
@@ -775,7 +776,13 @@ fn stage(
 ) -> std::io::Result<ClaimedFile> {
     use std::io::Write;
 
-    let (staged, mut file) = claim_sibling(path, "stage")?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let (staged, mut file) = claim_sibling(path, &options)?;
     let written = file
         .write_all(bytes)
         .and_then(|()| match permissions {
@@ -808,15 +815,13 @@ fn stage(
     }
 }
 
-fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+fn claim_sibling(
+    path: &Path,
+    options: &std::fs::OpenOptions,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
     for _ in 0..64 {
-        let candidate = sibling_name(path, purpose)?;
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let candidate = sibling_name(path, "stage")?;
+        match options.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),

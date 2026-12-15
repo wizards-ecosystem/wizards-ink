@@ -844,8 +844,17 @@ pub fn publish(
     registry: &Path,
     keys: Option<&Keys<'_>>,
 ) -> Result<Published, CompilerError> {
-    let opened = Registry::open_or_create(request, registry)?;
-    let published = registry::publish(request, package, &opened, keys)?;
+    publish_snapshot(request, package, registry, keys, None)
+}
+
+pub fn publish_snapshot(
+    request: &CompilerRequest,
+    package: &Path,
+    registry: &Path,
+    keys: Option<&Keys<'_>>,
+    expected_tree: Option<&str>,
+) -> Result<Published, CompilerError> {
+    let published = registry::publish(request, package, registry, keys, expected_tree)?;
     Ok(Published {
         name: published.file.name,
         version: published.file.version,

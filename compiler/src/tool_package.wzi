@@ -638,7 +638,7 @@ fn place(
     digest: String,
     files: List<loader.TreeFile>,
 ) -> Result<(), LoadError>
-    uses env, process
+    uses process
 {
     match tool_files.cache(caps, tree, root, digest, files) {
         Ok(()) => Ok(())
@@ -685,7 +685,7 @@ pub fn checked(
 /// Puts every registry package the project's lock pins in `.wzi/cache`, from the registries its
 /// package file names; nothing is fetched that the lock does not pin.
 fn prepare(caps: Caps, tree: toolchain.Tree, named: String) -> Result<(), LoadError>
-    uses env, fs.read, process
+    uses fs.read, process
 {
     let root = if named == "" { "." } else { named }
     let folder = match fs.read_only(caps, root) {

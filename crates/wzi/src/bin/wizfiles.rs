@@ -35,6 +35,7 @@ fn commit() -> Result<(), String> {
     #[serde(deny_unknown_fields)]
     struct Replacement {
         path: PathBuf,
+        destination: Option<PathBuf>,
         original: String,
         source: String,
     }
@@ -57,6 +58,12 @@ fn commit() -> Result<(), String> {
     match (args.next(), args.next()) {
         (None, None) => {}
         (Some(name), None) if name == "cache" => return cache(),
+        (Some(name), None) if name == "registry" => {
+            return wzi::transaction::registry::transact(
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+            );
+        }
         _ => return Err("expected one file transaction on stdin".to_string()),
     }
     let request: Request = serde_json::from_reader(std::io::stdin().lock())
@@ -83,7 +90,7 @@ fn commit() -> Result<(), String> {
                 .into_iter()
                 .map(|change| CommitChange {
                     old_path: change.path.clone(),
-                    new_path: change.path,
+                    new_path: change.destination.unwrap_or(change.path),
                     original: change.original.into_bytes(),
                     source: change.source.into_bytes(),
                 })

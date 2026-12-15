@@ -851,23 +851,48 @@ fn refuse_confusable(
     Ok(())
 }
 
+fn snapshot(
+    request: &CompilerRequest,
+    package_dir: &Path,
+    label: &str,
+    expected_tree: Option<&str>,
+) -> Result<(PackageFile, Files, String), CompilerError> {
+    let project = Project::ambient(package_dir)?;
+    let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
+    let tree = tree_digest(&files);
+    if expected_tree.is_some_and(|expected| tree != expected) {
+        return Err(refuse(
+            "artifact-mismatch",
+            label,
+            None,
+            format_args!("the package changed after it was read"),
+        ));
+    }
+    let (_, bytes) = files
+        .iter()
+        .find(|(path, _)| path == PACKAGE_FILE)
+        .ok_or_else(|| unreadable(Path::new(label), &std::io::Error::from(ErrorKind::NotFound)))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        unreadable(
+            Path::new(label),
+            &wizexec::io::raised(ErrorKind::InvalidData, "not UTF-8"),
+        )
+    })?;
+    let file = parse_package_file(request, label, text, false)?;
+    Ok((file, files, tree))
+}
+
 /// Every refusal comes before the first write; the artifact is placed, then any owner list, and the index names the version last.
 pub(super) fn publish(
     request: &CompilerRequest,
     package_dir: &Path,
-    registry: &Registry,
+    destination: &Path,
     keys: Option<&Keys<'_>>,
+    expected_tree: Option<&str>,
 ) -> Result<Published, CompilerError> {
-    let project = Project::ambient(package_dir)?;
     let label = package_dir.join(PACKAGE_FILE).display().to_string();
-    let text = project
-        .dir
-        .read(PACKAGE_FILE)
-        .and_then(wizexec::io::utf8)
-        .map_err(|error| unreadable(Path::new(&label), &error))?;
-    let file = parse_package_file(request, &label, &text, false)?;
-    let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
-    let tree = tree_digest(&files);
+    let (file, files, tree) = snapshot(request, package_dir, &label, expected_tree)?;
+    let registry = &Registry::open_or_create(request, destination)?;
     let manifest = manifest_digest(&files);
     let name = &file.name;
     let mut held = registry.lock(request)?;

@@ -1,14 +1,13 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write as _};
+use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::package::{
-    self, Acknowledgment, Description, Keys, Locks, Outcome, Project, Report, Signer, Version,
-};
+use wizc::package::{self, Acknowledgment, Description, Locks, Outcome, Project, Report, Version};
 
 use super::console::{self, WriteFailure, eout, eoutln, out, outln};
+use super::transaction::registry;
 use super::{Failure, Format, fail, fail_request};
 
 #[derive(clap::Subcommand)]
@@ -420,41 +419,8 @@ fn trust(json: bool, offline: bool) -> ExitCode {
     )
 }
 
-fn signer(file: &Path) -> Result<Signer, Failure> {
-    let invalid = |why: &str| Failure::Message {
-        code: "invalid-key",
-        message: format!("invalid-key: {}: {why}", file.display()),
-    };
-    let text = std::fs::read(file)
-        .and_then(wizexec::io::utf8)
-        .map_err(|error| invalid(&wizexec::io::io_reason(&error).to_string()))?;
-    Signer::parse(&text)
-        .ok_or_else(|| invalid("a key file holds `ed25519-seed:` and the base64 of a 32-byte seed"))
-}
-
-fn new_key(file: &Path) -> Result<String, Failure> {
-    let failed = |why: String| Failure::Message {
-        code: "cannot-write-key",
-        message: format!("cannot-write-key: {}: {why}", file.display()),
-    };
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed)
-        .map_err(|_| failed("the system's random source failed".to_string()))?;
-    let text = package::seed_text(&seed);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(file)
-        .and_then(|mut out| out.write_all(text.as_bytes()))
-        .map_err(|error| failed(wizexec::io::io_reason(&error).to_string()))?;
-    let signer = Signer::parse(&text).expect("a generated seed parses");
-    Ok(signer.public())
-}
-
 fn key(file: &Path) -> ExitCode {
-    match new_key(file) {
+    match registry::new_key(file) {
         Ok(public) => console::exit(
             outln!("wrote {} (public key {public})", file.display()),
             ExitCode::SUCCESS,
@@ -465,20 +431,7 @@ fn key(file: &Path) -> ExitCode {
 
 fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {
     with_request(
-        |request| {
-            let publisher = key.map(signer).transpose()?;
-            let operator = registry_key.map(signer).transpose()?;
-            let Some(publisher) = &publisher else {
-                let published = package::publish(request, Path::new("."), registry, None)?;
-                return Ok((published, None));
-            };
-            let keys = Keys {
-                publisher,
-                registry: operator.as_ref(),
-            };
-            let published = package::publish(request, Path::new("."), registry, Some(&keys))?;
-            Ok((published, operator.map(|operator| operator.public())))
-        },
+        |request| registry::publish(request, registry, key, registry_key, None),
         |(published, registry_key)| {
             let mut signed = published
                 .publisher
