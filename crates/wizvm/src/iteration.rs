@@ -1,3 +1,4 @@
+use wizexec::execution::{GuestMemory, MemoryLimit, TaskKey};
 use wizexec::interp::value::{
     Value, iter_advance, iter_element, iter_len, live_iteration_position, take_iter_element,
 };
@@ -56,12 +57,15 @@ impl Vm<'_> {
         }
 
         let slot = base + source as usize;
+        let task = self.current_key();
         let value = match &mut self.regs[slot] {
-            Slot::Direct(value) => take_at(value, at),
-            Slot::Cell(cell) => take_at(&mut cell.borrow_mut(), at),
-            _ => None,
+            Slot::Direct(value) => take_at(value, at, &self.memory, task),
+            Slot::Cell(cell) => take_at(&mut cell.borrow_mut(), at, &self.memory, task),
+            _ => Ok(None),
         };
-        value.ok_or_else(|| self.iteration_position_failure(site))
+        value
+            .map_err(|limit| self.allocation_failure(limit, site))?
+            .ok_or_else(|| self.iteration_position_failure(site))
     }
 
     fn iteration_index(&self, base: usize, cursor: Reg, site: Site) -> Trap<usize> {
@@ -86,6 +90,20 @@ fn collection_len(value: &Value) -> Option<usize> {
     .then(|| iter_len(value))
 }
 
-fn take_at(value: &mut Value, at: usize) -> Option<Value> {
-    live_iteration_position(value, at).then(|| take_iter_element(value, at))
+fn take_at(
+    value: &mut Value,
+    at: usize,
+    memory: &GuestMemory,
+    task: TaskKey,
+) -> Result<Option<Value>, MemoryLimit> {
+    if !live_iteration_position(value, at) {
+        return Ok(None);
+    }
+    let reserve = |bytes| memory.reserve(task, bytes).map(Some);
+    match value {
+        Value::Deque(_) => value.prepare_queue(0, reserve)?,
+        Value::List(items) if items.flat().is_none() => items.prepare_write(0, None, reserve)?,
+        _ => {}
+    }
+    Ok(Some(take_iter_element(value, at)))
 }

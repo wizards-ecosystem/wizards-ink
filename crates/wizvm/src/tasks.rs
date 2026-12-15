@@ -197,7 +197,9 @@ impl Scope {
 
 impl Vm<'_> {
     pub(super) fn start_task(&mut self, thunk: Value, site: Site) -> Trap<Value> {
-        let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
+        let handle = Heap::<RefCell<TaskResult>>::reserve(&self.memory, self.current_key(), 0)
+            .map_err(|refusal| self.allocation_failure(refusal, site))?
+            .fill(RefCell::new(TaskResult::Cancelled));
         let Value::Closure(closure) = thunk else {
             unreachable!("`spawn` always lowers to a closure")
         };

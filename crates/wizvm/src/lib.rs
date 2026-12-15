@@ -41,7 +41,7 @@ use wizexec::execution::{
 use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
-    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, TaskKey, Value, WzList, WzMap, WzSet,
+    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, Scalar, TaskKey, Value, WzList, WzMap, WzSet,
     checked_float, compare_values, drain_deferred, float_binary, format_value, render_display,
     values_equal,
 };
@@ -152,7 +152,8 @@ struct Frame {
     #[cfg(feature = "type-oracle")]
     written: Option<usize>,
     heap: FrameContext,
-    _memory: Option<MemoryCharge>,
+    memory: Option<MemoryCharge>,
+    cells: heap::Nodes<RefCell<Value>>,
     ownership: CallOwnership,
     body: BodyId,
     observed_anchor: Option<crate::coverage::CodeAnchor>,
@@ -957,8 +958,29 @@ impl Vm<'_> {
             }
 
             Op::List(dst, start, count) => {
+                let kind = |offset: Reg| {
+                    let at = base + (start + offset) as usize;
+                    match self.resolved_slot(at) {
+                        Slot::Int(_) => Some(Scalar::Int),
+                        Slot::Float(_) => Some(Scalar::Float),
+                        Slot::Bool(_) => Some(Scalar::Bool),
+                        Slot::Direct(value) => Scalar::of(value),
+                        Slot::Cell(cell) => Scalar::of(&cell.borrow()),
+                        other => Scalar::of(&self.slot_value(other)),
+                    }
+                };
+                let flat = if count == 0 {
+                    None
+                } else {
+                    kind(0).filter(|&first| (1..count).all(|offset| kind(offset) == Some(first)))
+                };
+                let memory = self.memory.clone();
+                let task = self.current_key();
                 let items = (0..count).map(|offset| self.take_reg(base, start + offset));
-                let list = WzList::from_values(items);
+                let list = WzList::try_from_values(items, flat, |bytes| {
+                    memory.reserve(task, bytes).map(Some)
+                })
+                .map_err(|limit| self.allocation_failure(limit, Site { module, span }))?;
                 self.set_reg(base, dst, Value::List(list));
             }
             Op::Tuple(dst, start, count) => {
@@ -980,10 +1002,14 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::Tuple(dictionary));
             }
             Op::Set(dst) => {
-                self.set_reg(base, dst, Value::Set(Heap::new(WzSet::default())));
+                let node = Heap::reserve(&self.memory, self.current_key(), 0)
+                    .map_err(|limit| self.allocation_failure(limit, Site { module, span }))?;
+                self.set_reg(base, dst, Value::Set(node.fill(WzSet::default())));
             }
             Op::Deque(dst) => {
-                self.set_reg(base, dst, Value::Deque(Heap::new(VecDeque::new())));
+                let node = Heap::reserve(&self.memory, self.current_key(), 0)
+                    .map_err(|limit| self.allocation_failure(limit, Site { module, span }))?;
+                self.set_reg(base, dst, Value::Deque(node.fill(VecDeque::new())));
             }
             Op::MapLit(dst, start, pairs, cleanup_displaced) => {
                 return self
@@ -1001,7 +1027,8 @@ impl Vm<'_> {
                     .map(Step::Leave);
             }
             Op::Closure(dst, body, captures) => {
-                let value = self.materialize_closure(index, body, captures);
+                let value =
+                    self.materialize_closure(index, body, captures, Site { module, span })?;
                 self.set_reg(base, dst, value);
             }
 
@@ -1605,6 +1632,13 @@ impl Drop for Vm<'_> {
 }
 
 impl Host for Vm<'_> {
+    fn reserve(&self, module: ModuleId, span: Span, bytes: usize) -> Trap<Option<MemoryCharge>> {
+        self.memory
+            .reserve(self.current_key(), bytes)
+            .map(Some)
+            .map_err(|limit| self.allocation_failure(limit, Site { module, span }))
+    }
+
     fn world(&self) -> &wizir::run_world::RunWorld {
         &self.program.world
     }

@@ -21,9 +21,7 @@ pub use collections::{
 };
 pub use host::Handle;
 pub(super) use host::{HostValue, Lease, NetHost};
-#[cfg(not(target_family = "wasm"))]
-pub use list::Scalar;
-pub use list::WzList;
+pub use list::{Scalar, WzList};
 pub use places::{INVALID_VARIANT, PlaceError, PlaceStep};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use render::{FormatInput, format_input};

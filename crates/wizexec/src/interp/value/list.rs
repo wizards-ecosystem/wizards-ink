@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::mem::size_of;
 use std::ops::Range;
 
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::{Heap, HeapPayload, Value, buffer_fits};
+use crate::execution::MemoryCharge;
 
 /// The kinds of element a list stores flat, each at its own width ([ADR-0216]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,14 +51,17 @@ impl Scalar {
         }
     }
 
-    fn words(self, capacity: usize) -> Words {
-        let width = match self {
+    fn width(self) -> usize {
+        match self {
             Self::Bool => 1,
             Self::Fixed(kind) => kind.bits() / 8,
             Self::Raw(FloatKind::F32) => 4,
             Self::Int | Self::Float | Self::Raw(FloatKind::F64) => 8,
-        };
-        match width {
+        }
+    }
+
+    fn words(self, capacity: usize) -> Words {
+        match self.width() {
             1 => Words::W1(Vec::with_capacity(capacity)),
             2 => Words::W2(Vec::with_capacity(capacity)),
             4 => Words::W4(Vec::with_capacity(capacity)),
@@ -198,6 +203,56 @@ enum Elements {
 }
 
 impl Elements {
+    fn empty(flat: Option<Scalar>, capacity: usize) -> Self {
+        match flat {
+            Some(kind) => Self::Flat(kind, kind.words(capacity)),
+            None => Self::Values(Vec::with_capacity(capacity)),
+        }
+    }
+
+    fn flat(&self) -> Option<Scalar> {
+        match self {
+            Self::Flat(kind, _) => Some(*kind),
+            Self::Values(_) => None,
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        match self {
+            Self::Values(values) => values.capacity(),
+            Self::Flat(_, words) => words.capacity(),
+        }
+    }
+
+    fn storage_bytes(&self) -> usize {
+        Self::storage_bytes_for(self.flat(), self.capacity())
+    }
+
+    fn storage_bytes_for(flat: Option<Scalar>, capacity: usize) -> usize {
+        capacity.saturating_mul(flat.map_or(size_of::<Value>(), Scalar::width))
+    }
+
+    fn append(&mut self, mut source: Self) {
+        match (self, &mut source) {
+            (Self::Values(to), Self::Values(from)) => to.append(from),
+            (Self::Flat(to_kind, to), Self::Flat(from_kind, from)) if to_kind == from_kind => {
+                match (to, from) {
+                    (Words::W1(to), Words::W1(from)) => to.append(from),
+                    (Words::W2(to), Words::W2(from)) => to.append(from),
+                    (Words::W4(to), Words::W4(from)) => to.append(from),
+                    (Words::W8(to), Words::W8(from)) => to.append(from),
+                    (Words::W16(to), Words::W16(from)) => to.append(from),
+                    _ => unreachable!("one scalar kind has one width"),
+                }
+            }
+            (to, from) => {
+                for at in 0..from.len() {
+                    to.push_prepared(from.get(at).into_owned());
+                }
+            }
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Values(values) => values.len(),
@@ -216,16 +271,17 @@ impl Elements {
     fn fit(&mut self, value: &Value) -> Option<&mut Words> {
         let wanted = Scalar::of(value);
         match self {
-            Self::Values(values) if values.is_empty() => {
+            Self::Values(values) if values.is_empty() && values.capacity() == 0 => {
                 if let Some(kind) = wanted {
                     *self = Self::Flat(kind, kind.words(0));
                 }
             }
             Self::Flat(kind, words) if Some(*kind) != wanted => {
                 if words.len() == 0 {
+                    let capacity = words.capacity();
                     *self = match wanted {
-                        Some(kind) => Self::Flat(kind, kind.words(0)),
-                        None => Self::Values(Vec::new()),
+                        Some(kind) => Self::Flat(kind, kind.words(capacity)),
+                        None => Self::Values(Vec::with_capacity(capacity)),
                     };
                 } else {
                     self.generalize();
@@ -268,6 +324,16 @@ impl Elements {
             unreachable!("a list that does not fit a value is general")
         };
         values.push(value);
+    }
+
+    fn push_prepared(&mut self, value: Value) {
+        match self {
+            Self::Values(values) => values.push(value),
+            Self::Flat(kind, words) => {
+                assert_eq!(Scalar::of(&value), Some(*kind));
+                words.push(Scalar::bits(&value));
+            }
+        }
     }
 
     fn remove(&mut self, at: usize) -> Value {
@@ -318,14 +384,22 @@ impl Elements {
             }
             (_, replacement) => replacement,
         };
-        if self.len() == 0 && replacement.len() != 0 && matches!(replacement, Self::Flat(..)) {
+        if self.len() == 0
+            && (self.capacity() == 0 || matches!(self, Self::Flat(..)))
+            && replacement.len() != 0
+            && matches!(replacement, Self::Flat(..))
+        {
             *self = replacement;
             return;
         }
         let replacement = replacement.into_values();
         if self.len() == 0 {
             for value in replacement {
-                self.push(value);
+                if self.capacity() == 0 {
+                    self.push(value);
+                } else {
+                    self.push_prepared(value);
+                }
             }
             return;
         }
@@ -408,6 +482,25 @@ pub struct WzList {
 }
 
 impl WzList {
+    pub fn try_from_values<E>(
+        values: impl ExactSizeIterator<Item = Value>,
+        flat: Option<Scalar>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        let len = values.len();
+        let reservation =
+            Heap::<Elements>::reserve_with(Elements::storage_bytes_for(flat, len), reserve)?;
+        let mut elements = Elements::empty(flat, len);
+        for value in values {
+            elements.push_prepared(value);
+        }
+        Ok(Self {
+            storage: reservation.fill(elements),
+            start: 0,
+            len,
+        })
+    }
+
     pub fn new(values: Vec<Value>) -> Self {
         if let Some(kind) = values.first().and_then(Scalar::of)
             && values[1..]
@@ -422,18 +515,6 @@ impl WzList {
         } else {
             Self::from_elements(Elements::Values(values))
         }
-    }
-
-    pub fn from_values(values: impl Iterator<Item = Value>) -> Self {
-        let mut values = values.peekable();
-        let Some(kind) = values.peek().and_then(Scalar::of) else {
-            return Self::from_elements(Elements::Values(values.collect()));
-        };
-        let mut elements = Elements::Flat(kind, kind.words(values.size_hint().0));
-        for value in values {
-            elements.push(value);
-        }
-        Self::from_elements(elements)
     }
 
     fn from_elements(elements: Elements) -> Self {
@@ -509,6 +590,83 @@ impl WzList {
 
     pub fn is_unique(&self) -> bool {
         self.storage.is_unique()
+    }
+
+    pub fn prepare_write<E>(
+        &mut self,
+        additional: usize,
+        incoming: Option<Scalar>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let incoming = if additional == 0 {
+            incoming.or(self.flat())
+        } else {
+            incoming
+        };
+        self.prepare_write_for(additional, incoming, reserve)
+    }
+
+    pub fn prepare_set<E>(
+        &mut self,
+        value: &Value,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        self.prepare_write_for(0, Scalar::of(value), reserve)
+    }
+
+    fn prepare_write_for<E>(
+        &mut self,
+        additional: usize,
+        incoming: Option<Scalar>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let flat = match (self.flat(), incoming) {
+            (_, Some(kind)) if self.len == 0 => Some(kind),
+            (Some(kind), Some(other)) if kind == other => Some(kind),
+            _ => None,
+        };
+        let unique = self.storage.is_unique();
+        let same_form = flat == self.flat();
+        let required = self.len.saturating_add(additional);
+        let current_capacity = self.storage.capacity();
+        if unique && same_form && current_capacity >= required {
+            let storage_bytes = self.storage.storage_bytes();
+            self.storage
+                .prepare_storage(storage_bytes, reserve, |_| unreachable!())?;
+            self.own_exactly();
+            return Ok(());
+        }
+
+        let capacity = if unique && same_form {
+            required.max(current_capacity.saturating_mul(2))
+        } else {
+            required
+        };
+        let storage_bytes = Elements::storage_bytes_for(flat, capacity);
+        let start = self.start;
+        let len = self.len;
+        if unique {
+            self.storage
+                .prepare_storage(storage_bytes, reserve, |_| unreachable!())?;
+            let replacement = Elements::empty(flat, capacity);
+            let mut old = std::mem::replace(self.storage.make_mut(), replacement);
+            if start != 0 || len != old.len() {
+                old.truncate_front(start, len);
+            }
+            self.storage.make_mut().append(old);
+            self.storage.storage_committed(storage_bytes);
+        } else {
+            self.storage
+                .prepare_storage(storage_bytes, reserve, |source| {
+                    let mut replacement = Elements::empty(flat, capacity);
+                    for at in start..start + len {
+                        replacement.push_prepared(source.get(at).into_owned());
+                    }
+                    replacement
+                })?;
+        }
+        self.start = 0;
+        Ok(())
     }
 
     /// A mutable element of a general list; `None` for a list of scalars, which is written whole.
@@ -696,7 +854,11 @@ impl WzList {
         {
             return false;
         }
-        *self.storage.make_mut() = Elements::Flat(Scalar::Int, Words::W8(Vec::new()));
+        let capacity = self.storage.storage_bytes() / size_of::<i64>();
+        *self.storage.make_mut() =
+            Elements::Flat(Scalar::Int, Words::W8(Vec::with_capacity(capacity)));
+        let storage_bytes = self.storage.storage_bytes();
+        self.storage.storage_committed(storage_bytes);
         true
     }
 }
@@ -776,5 +938,38 @@ mod tests {
         stop_counters();
         assert_eq!(after.allocations, after.logical_frees);
         assert_eq!(after.releases, after.retains + after.logical_frees);
+    }
+
+    #[test]
+    fn a_denied_window_growth_keeps_both_lists_and_releases_its_later_charge() {
+        use crate::execution::{GuestMemory, TaskKey};
+
+        let memory = GuestMemory::new(4096);
+        let reserve = |bytes| memory.reserve(TaskKey::ROOT, bytes).map(Some);
+        let source = WzList::try_from_values(
+            [Value::Int(1), Value::Int(2), Value::Int(3)].into_iter(),
+            Some(Scalar::Int),
+            reserve,
+        )
+        .unwrap();
+        let initial_bytes = memory.live();
+        let blocker = memory
+            .reserve(TaskKey::ROOT, (memory.limit() - initial_bytes) as usize)
+            .unwrap();
+        let mut window = source.slice(1, 2);
+        let flat = window.flat();
+        assert!(window.prepare_write(1, flat, reserve).is_err());
+        assert!(matches!(window.get(0).as_deref(), Some(Value::Int(2))));
+        assert_eq!(source.len(), 3);
+        assert_eq!(memory.live(), memory.limit());
+
+        drop(blocker);
+        window.prepare_write(1, flat, reserve).unwrap();
+        window.push(Value::Int(4));
+        assert!(matches!(source.get(2).as_deref(), Some(Value::Int(3))));
+        assert!(matches!(window.get(1).as_deref(), Some(Value::Int(4))));
+        assert!(memory.live() > initial_bytes);
+        drop((source, window));
+        assert_eq!(memory.live(), 0);
     }
 }

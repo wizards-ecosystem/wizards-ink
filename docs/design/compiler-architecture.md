@@ -252,8 +252,13 @@ limit. Its allocations and the helpers it calls still need room.
 The VM reserves space for struct and variant constructors, tuples and
 dictionaries before taking their fields. Aliases share one charge until
 the final release. The REPL keeps the account with its saved locals.
-Heap nodes, collection buffers, copy-on-write and command-line limits
-remain open under
+Closures reserve their captures and boxed cells before moving any value.
+Frames reserve a cell for each shared local. An implicit close can enter
+with its own cells even at the limit. Task handles, list literals and
+queues reserve their nodes and buffers. Before a list or queue builtin
+writes, it reserves growth or a private copy of the visible contents.
+Nested writes, map and set storage, strings, other builtin results and
+command-line limits remain open under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 
 A task runs on a reserved stack. Its size includes the declared call depth

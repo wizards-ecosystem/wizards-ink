@@ -346,21 +346,39 @@ impl Vm<'_> {
         frame: usize,
         body: BodyId,
         captures: u32,
-    ) -> Value {
+        allocation_site: Site,
+    ) -> Trap<Value> {
         let info = self.program.body(body);
         let (module, site, instance) = info.site.expect("a closure body knows its site");
         let program = self.program;
         let sources = &program.captures[captures as usize];
-        let base = self.frames[frame].base;
-        let captured = sources
+        let memory = self.memory.clone();
+        let task = self.current_key();
+        let closure = Heap::<ClosureValue>::reserve(
+            &memory,
+            task,
+            sources.len().saturating_mul(std::mem::size_of::<Capture>()),
+        )
+        .map_err(|refusal| self.allocation_failure(refusal, allocation_site))?;
+        let boxed = sources
             .iter()
-            .map(|source| match source {
+            .filter(|source| matches!(source, CaptureSrc::Boxed(_)))
+            .count();
+        let mut cell_reservations = Heap::<RefCell<Value>>::reserve_nodes(&memory, task, boxed)
+            .map_err(|refusal| self.allocation_failure(refusal, allocation_site))?;
+        let base = self.frames[frame].base;
+        let mut captured = Vec::with_capacity(sources.len());
+        for source in sources {
+            captured.push(match source {
                 CaptureSrc::Shared(Root::Local(slot)) => match &self.regs[base + *slot as usize] {
                     Slot::Cell(cell) => Capture::Cell(cell.clone()),
                     _ => unreachable!("shared capture slots live in cells"),
                 },
                 CaptureSrc::Boxed(Root::Local(slot)) => {
-                    Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
+                    let cell = cell_reservations
+                        .take()
+                        .expect("a boxed capture reserves a cell");
+                    Capture::Cell(cell.fill(RefCell::new(self.read_reg(base, *slot))))
                 }
                 CaptureSrc::Snapshot(Operand {
                     place:
@@ -384,9 +402,14 @@ impl Vm<'_> {
                         Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
                     }
                 }
-                CaptureSrc::Boxed(Root::Capture(index)) => Capture::Cell(Heap::new(RefCell::new(
-                    self.frames[frame].captures[*index as usize].read(),
-                ))),
+                CaptureSrc::Boxed(Root::Capture(index)) => {
+                    let cell = cell_reservations
+                        .take()
+                        .expect("a boxed capture reserves a cell");
+                    Capture::Cell(cell.fill(RefCell::new(
+                        self.frames[frame].captures[*index as usize].read(),
+                    )))
+                }
                 CaptureSrc::Snapshot(Operand {
                     place:
                         Place {
@@ -404,14 +427,14 @@ impl Vm<'_> {
                     mode: OperandMode::Move,
                 }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
                 CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
-            })
-            .collect();
-        Value::Closure(Heap::new(ClosureValue {
+            });
+        }
+        Ok(Value::Closure(closure.fill(ClosureValue {
             module,
             site,
             instance,
             captures: captured,
-        }))
+        })))
     }
 
     fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {

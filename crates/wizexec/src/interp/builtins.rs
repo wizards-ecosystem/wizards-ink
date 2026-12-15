@@ -14,9 +14,10 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
+use crate::execution::MemoryCharge;
 use crate::interp::Panic;
 use crate::interp::value::{
-    Fault, Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
+    Fault, Heap, MapKey, Scalar, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
     checked_float, compare_values, float_binary, render_debug, repeat_text, slice_string,
     values_equal,
 };
@@ -61,6 +62,14 @@ impl Output<'_> {
 
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
+    fn reserve(
+        &self,
+        _module: ModuleId,
+        _span: Span,
+        _bytes: usize,
+    ) -> Result<Option<MemoryCharge>, Box<Panic>> {
+        Ok(None)
+    }
     fn world(&self) -> &RunWorld;
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
@@ -274,6 +283,18 @@ impl BuiltinArgs {
         items
     }
 
+    fn prepare_list<E>(
+        &mut self,
+        additional: usize,
+        incoming: Option<Scalar>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let Value::List(items) = &mut self.values[0] else {
+            unreachable!("a checked List argument")
+        };
+        items.prepare_write(additional, incoming, reserve)
+    }
+
     #[inline(always)]
     fn pop_list(&mut self) -> WzList {
         let Value::List(items) = self.pop().expect("an argument") else {
@@ -412,11 +433,22 @@ impl dyn Host + '_ {
         use Builtin as B;
 
         let plain = |value: Value| Ok((value, None));
+        let reserve = |bytes| self.reserve(module, span, bytes);
         match kind {
-            B::ListNew => plain(Value::List(WzList::new(Vec::new()))),
-            B::MapNew => plain(Value::Map(Heap::new(WzMap::default()))),
-            B::SetNew => plain(Value::Set(Heap::new(WzSet::default()))),
-            B::DequeNew => plain(Value::Deque(Heap::new(VecDeque::new()))),
+            B::ListNew => plain(Value::List(WzList::try_from_values(
+                std::iter::empty(),
+                None,
+                reserve,
+            )?)),
+            B::MapNew => plain(Value::Map(
+                Heap::reserve_with(0, reserve)?.fill(WzMap::default()),
+            )),
+            B::SetNew => plain(Value::Set(
+                Heap::reserve_with(0, reserve)?.fill(WzSet::default()),
+            )),
+            B::DequeNew => plain(Value::Deque(
+                Heap::reserve_with(0, reserve)?.fill(VecDeque::new()),
+            )),
             B::Print => self.output(Output::Line(args.text(0)), module, span),
             B::Panic => {
                 let text = args.text(0);
@@ -516,12 +548,14 @@ impl dyn Host + '_ {
             }
 
             B::ListPush => {
+                args.prepare_list(1, Scalar::of(&args[1]), reserve)?;
                 let element = args.pop().expect("an argument");
                 let mut items = args.pop_list();
                 items.push(element);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListPop => {
+                args.prepare_list(0, None, reserve)?;
                 let mut items = args.pop_list();
                 let popped = items.pop();
                 Ok((self.option_value(popped), Some(Value::List(items))))
@@ -536,12 +570,14 @@ impl dyn Host + '_ {
                 plain(Value::Bool(found))
             }
             B::ListSort => {
+                args.prepare_list(0, None, reserve)?;
                 let mut items = args.take_first_list();
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListConcat => {
+                args.prepare_list(args.list(1).len(), args.list(1).flat(), reserve)?;
                 let right = args.pop_list();
                 let left = args.pop_list();
                 plain(Value::List(left.concat(right)))
@@ -555,6 +591,7 @@ impl dyn Host + '_ {
             }
             B::ListInsertionPoint => plain(self.list_insertion_point(args)),
             B::ListSorted => {
+                args.prepare_list(0, None, reserve)?;
                 let mut items = args.take_first_list();
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
@@ -635,6 +672,7 @@ impl dyn Host + '_ {
             B::SetUnion | B::SetIntersect | B::SetDifference => plain(set_algebra(kind, args)),
 
             B::DequePushFront | B::DequePushBack => {
+                args[0].prepare_queue(1, reserve)?;
                 let element = args.pop().expect("an argument");
                 let mut deque = args.pop_deque();
                 if kind == B::DequePushFront {
@@ -645,6 +683,7 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::Deque(deque))))
             }
             B::DequePopFront | B::DequePopBack => {
+                args[0].prepare_queue(0, reserve)?;
                 let mut deque = args.pop_deque();
                 let popped = if kind == B::DequePopFront {
                     deque.make_mut().pop_front()
@@ -667,9 +706,17 @@ impl dyn Host + '_ {
                 plain(Value::Int(deque.len() as i64))
             }
 
-            B::HeapNew => plain(Value::Heap(Heap::new(Vec::new()))),
-            B::HeapPush => Ok(self.heap_push(args)),
-            B::HeapPop => Ok(self.heap_pop(args)),
+            B::HeapNew => plain(Value::Heap(
+                Heap::reserve_with(0, reserve)?.fill(Vec::new()),
+            )),
+            B::HeapPush => {
+                args[0].prepare_queue(1, reserve)?;
+                Ok(self.heap_push(args))
+            }
+            B::HeapPop => {
+                args[0].prepare_queue(0, reserve)?;
+                Ok(self.heap_pop(args))
+            }
             B::HeapPeek => {
                 let items = args.heap(0);
                 plain(self.option_value(items.first().cloned()))
@@ -1124,6 +1171,7 @@ impl dyn Host + '_ {
                 format!("swap({first}, {second}) is out of bounds (length {len})"),
             ));
         };
+        args.prepare_list(0, None, |bytes| self.reserve(module, span, bytes))?;
         let mut items = args.take_first_list();
         items.swap(left, right);
         Ok((Value::unit(), Some(Value::List(items))))

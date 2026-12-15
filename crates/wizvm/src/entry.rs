@@ -14,6 +14,7 @@ use wizir::code::Program;
 use wizir::ids::{FnId, ModuleId};
 use wizir::span::Span;
 
+use super::frames::FramePermit;
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
 
@@ -150,7 +151,11 @@ impl<'program> Vm<'program> {
             .task_mut(self.current)
             .depth
             .enter(CallAdmission::Guest);
-        let (ownership, memory) = match self.admit_frame(body, 0, depth, FailureSite::HostEntry) {
+        let FramePermit {
+            ownership,
+            memory,
+            mut cells,
+        } = match self.admit_frame(body, 0, depth, FailureSite::HostEntry) {
             Ok(permit) => permit,
             Err(failure) => {
                 Rc::make_mut(&mut self.stack).pop();
@@ -163,14 +168,15 @@ impl<'program> Vm<'program> {
             let slot = slot as usize;
             if slot < state.slots.len() {
                 let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
-                self.regs[slot] = session_cell(held);
+                self.regs[slot] = session_cell(held, &mut cells);
             }
         }
         self.frames.push(Frame {
             #[cfg(feature = "type-oracle")]
             written: None,
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
-            _memory: Some(memory),
+            memory: Some(memory),
+            cells,
             ownership,
             body,
             observed_anchor: None,
@@ -345,17 +351,23 @@ impl<'program> Vm<'program> {
     }
 }
 
-fn session_cell(held: Slot) -> Slot {
-    match held {
-        Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
-        Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
-        Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
-        Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
-        Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
-        Slot::Uninit => Slot::Uninit,
+fn session_cell(held: Slot, cells: &mut heap::Nodes<RefCell<Value>>) -> Slot {
+    let value = match held {
+        Slot::Int(value) => Value::Int(value),
+        Slot::Float(value) => Value::Float(value),
+        Slot::Bool(value) => Value::Bool(value),
+        Slot::Unit => Value::Unit,
+        Slot::Direct(value) => value,
+        Slot::Uninit => return Slot::Uninit,
         Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
         Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
             unreachable!("session state stores values, not runtime borrows")
         }
-    }
+    };
+    Slot::Cell(
+        cells
+            .take()
+            .expect("a resumed local has a reserved cell")
+            .fill(RefCell::new(value)),
+    )
 }

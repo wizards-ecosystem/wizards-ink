@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::execution::MemoryCharge;
 use crate::interp::heap::Elements;
 use wizir::ids::StructId;
 
@@ -382,6 +383,51 @@ pub fn range_slice_bounds(
     len: usize,
 ) -> Result<(usize, usize), String> {
     slice_request(range, range_id).bounds(len)
+}
+
+impl Value {
+    pub fn prepare_queue<E>(
+        &mut self,
+        additional: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        macro_rules! prepare {
+            ($items:expr) => {{
+                let items = $items;
+                let len = items.len();
+                let required = len.saturating_add(additional);
+                let current = if items.is_unique() {
+                    items.capacity()
+                } else {
+                    len
+                };
+                let capacity = if current < required {
+                    current.saturating_mul(2).max(4).max(required)
+                } else {
+                    current
+                };
+                items.prepare_storage(
+                    capacity.saturating_mul(size_of::<Value>()),
+                    reserve,
+                    |before| {
+                        let mut copy = Vec::with_capacity(capacity);
+                        copy.extend(before.iter().cloned());
+                        copy.into()
+                    },
+                )?;
+                if items.capacity() < capacity {
+                    items.make_mut().reserve_exact(capacity - len);
+                }
+                items.storage_committed(items.capacity().saturating_mul(size_of::<Value>()));
+            }};
+        }
+        match self {
+            Self::Heap(items) => prepare!(items),
+            Self::Deque(items) => prepare!(items),
+            _ => unreachable!("a queue operation has a Heap or Deque receiver"),
+        }
+        Ok(())
+    }
 }
 
 pub fn iter_len(value: &Value) -> usize {

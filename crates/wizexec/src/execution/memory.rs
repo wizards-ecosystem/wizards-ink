@@ -39,6 +39,34 @@ pub struct MemoryCharge {
     bytes: usize,
 }
 
+impl MemoryCharge {
+    pub(crate) fn split(&mut self, bytes: usize) -> Option<Self> {
+        self.bytes = self.bytes.checked_sub(bytes)?;
+        Some(Self {
+            memory: self.memory.clone(),
+            bytes,
+        })
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub(crate) fn truncate(&mut self, bytes: usize) {
+        let released = self
+            .bytes
+            .checked_sub(bytes)
+            .expect("storage was reserved before allocation");
+        self.bytes = bytes;
+        self.memory.release(released);
+    }
+
+    pub(crate) fn extend(&mut self, mut extra: Self) {
+        assert!(Rc::ptr_eq(&self.memory.0, &extra.memory.0));
+        self.bytes += std::mem::take(&mut extra.bytes);
+    }
+}
+
 impl Drop for MemoryCharge {
     fn drop(&mut self) {
         self.memory.release(self.bytes);
@@ -109,13 +137,13 @@ thread_local! {
 pub(crate) struct BlockOwner([u8; 3]);
 
 impl BlockOwner {
-    pub(crate) fn attach(mut charge: MemoryCharge) -> Self {
+    pub(crate) fn attach(charge: MemoryCharge) -> Self {
         BLOCKS.with_borrow_mut(|slots| {
             let mut vacant = None;
             for (index, slot) in slots.iter_mut().enumerate() {
                 if let Some(total) = slot {
                     if Rc::ptr_eq(&total.memory.0, &charge.memory.0) {
-                        total.bytes += std::mem::take(&mut charge.bytes);
+                        total.extend(charge);
                         return Self::at(index);
                     }
                 } else {

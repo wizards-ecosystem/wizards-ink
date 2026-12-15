@@ -20,7 +20,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use wizir::run_world::RunWorld;
 
-use crate::execution::{BlockOwner, GuestMemory, MemoryLimit, TaskKey};
+use crate::execution::{BlockOwner, GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 use crate::runtime::observations::Crossing;
 
 use super::value::Value;
@@ -48,7 +48,7 @@ static LITERALS: LazyLock<Mutex<HashMap<&'static str, Rooted>>> = LazyLock::new(
 #[repr(C)]
 struct Header {
     word: Cell<usize>,
-    tag: TypeId,
+    charge: Option<MemoryCharge>,
 }
 
 #[repr(C)]
@@ -706,8 +706,130 @@ pub struct Heap<T: 'static> {
     _confined: PhantomData<Rc<()>>,
 }
 
+#[must_use]
+pub struct Nodes<T> {
+    charge: Option<MemoryCharge>,
+    payload: PhantomData<T>,
+}
+
+impl<T> Default for Nodes<T> {
+    fn default() -> Self {
+        Self {
+            charge: None,
+            payload: PhantomData,
+        }
+    }
+}
+
+impl<T: 'static> Nodes<T> {
+    pub fn take(&mut self) -> Option<NodeReservation<T>> {
+        let charge = self.charge.as_mut()?.split(size_of::<Node<T>>())?;
+        Some(NodeReservation {
+            charge: Some(charge),
+            payload: PhantomData,
+        })
+    }
+}
+
+#[must_use]
+pub struct NodeReservation<T> {
+    charge: Option<MemoryCharge>,
+    payload: PhantomData<T>,
+}
+
+impl<T: super::value::HeapPayload + 'static> NodeReservation<T> {
+    pub fn fill(self, value: T) -> Heap<T> {
+        Heap::allocate(
+            value,
+            super::value::drain_payload::<T>,
+            super::value::reset_payload::<T>,
+            self.charge,
+        )
+    }
+}
+
 impl<T: 'static> Heap<T> {
+    pub fn reserve_nodes(
+        memory: &GuestMemory,
+        task: TaskKey,
+        count: usize,
+    ) -> Result<Nodes<T>, MemoryLimit> {
+        if count == 0 {
+            return Ok(Nodes::default());
+        }
+        let bytes = count.saturating_mul(size_of::<Node<T>>());
+        Ok(Nodes {
+            charge: Some(memory.reserve(task, bytes)?),
+            payload: PhantomData,
+        })
+    }
+
+    pub fn reserve(
+        memory: &GuestMemory,
+        task: TaskKey,
+        storage_bytes: usize,
+    ) -> Result<NodeReservation<T>, MemoryLimit> {
+        Self::reserve_with(storage_bytes, |bytes| memory.reserve(task, bytes).map(Some))
+    }
+
+    pub(crate) fn reserve_with<E>(
+        storage_bytes: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<NodeReservation<T>, E> {
+        let bytes = size_of::<Node<T>>().saturating_add(storage_bytes);
+        Ok(NodeReservation {
+            charge: reserve(bytes)?,
+            payload: PhantomData,
+        })
+    }
+
+    pub(crate) fn prepare_storage<E>(
+        &mut self,
+        storage_bytes: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+        copy: impl FnOnce(&T) -> T,
+    ) -> Result<(), E>
+    where
+        T: super::value::HeapPayload + Elements,
+    {
+        if !self.is_unique() {
+            let reservation = Self::reserve_with(storage_bytes, reserve)?;
+            let replacement = reservation.fill(copy(self));
+            record_cow_clone(replacement.elements());
+            *self = replacement;
+            return Ok(());
+        }
+        // SAFETY: The only owner may extend the charge before growing its backing storage.
+        let charge = unsafe { &mut (*self.ptr.as_ptr()).header.charge };
+        let bytes = size_of::<Node<T>>().saturating_add(storage_bytes);
+        if let Some(current) = charge {
+            if let Some(extra) = bytes.checked_sub(current.bytes()).filter(|&n| n > 0) {
+                current.extend(reserve(extra)?.expect("a guest buffer grows in its execution"));
+            }
+        } else {
+            *charge = reserve(bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn storage_committed(&mut self, storage_bytes: usize) {
+        assert!(self.is_unique(), "only a unique node can change capacity");
+        // SAFETY: The only owner has finished replacing the payload's buffer.
+        if let Some(charge) = unsafe { &mut (*self.ptr.as_ptr()).header.charge } {
+            charge.truncate(size_of::<Node<T>>().saturating_add(storage_bytes));
+        }
+    }
+
     pub fn new_with(value: T, drain: fn(&mut T, &mut Vec<Value>), reset: fn(&mut T, T)) -> Self {
+        Self::allocate(value, drain, reset, None)
+    }
+
+    fn allocate(
+        value: T,
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+        charge: Option<MemoryCharge>,
+    ) -> Self {
         let tag = TypeId::of::<T>();
         let layout = Layout::new::<Node<T>>();
         let reused = acquire(ReuseKey::Node(tag), layout);
@@ -724,16 +846,21 @@ impl<T: 'static> Heap<T> {
         unsafe {
             if reused.is_some_and(|block| block.initialized) {
                 let node = &mut *ptr.as_ptr();
-                assert_eq!(node.header.tag, tag);
+                debug_assert!(node.header.charge.is_none());
                 node.header.word.set(1);
                 node.drain = drain;
                 node.reset = reset;
-                reset(&mut node.value, value);
+                if charge.is_some() {
+                    *node.value = value;
+                } else {
+                    reset(&mut node.value, value);
+                }
+                node.header.charge = charge;
             } else {
                 ptr.as_ptr().write(Node {
                     header: Header {
                         word: Cell::new(1),
-                        tag,
+                        charge,
                     },
                     drain,
                     reset,
@@ -814,7 +941,7 @@ impl<T: 'static> Heap<T> {
         record_release();
         // SAFETY: the same exclusive ownership permits taking the value exactly once.
         let value = unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) };
-        retire_taken(ptr);
+        retire_node(ptr, false);
         Ok(value)
     }
 
@@ -828,7 +955,7 @@ impl<T: 'static> Heap<T> {
         // SAFETY: final ownership and thread confinement permit mutable payload access.
         let value = unsafe { &mut *(&raw mut (*this.ptr.as_ptr()).value).cast::<T>() };
         drain(value, work);
-        retire(this.ptr);
+        retire_node(this.ptr, true);
     }
 
     fn word(&self) -> usize {
@@ -976,7 +1103,7 @@ impl<T: 'static> Drop for Heap<T> {
         let value = unsafe { &mut *(&raw mut (*self.ptr.as_ptr()).value).cast::<T>() };
         let mut work = Vec::new();
         drain(value, &mut work);
-        retire(self.ptr);
+        retire_node(self.ptr, true);
         super::value::drain_values(work);
     }
 }
@@ -1822,25 +1949,14 @@ fn record_release() {
     let _ = engine(|engine| engine.counters.releases += 1);
 }
 
-fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
+fn retire_node<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool) {
+    // SAFETY: The last owner holds the initialized header even if the payload was taken.
+    unsafe { (*ptr.as_ptr()).header.charge = None };
     let block = FreeBlock {
         ptr: ptr.cast(),
         layout: Layout::new::<Node<T>>(),
         drop_value: drop_value::<T>,
-        initialized: false,
-    };
-    if !offer_to_frame(ReuseKey::Node(TypeId::of::<T>()), block) {
-        // SAFETY: the value was taken and the last handle owns this exact allocation.
-        unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
-    }
-}
-
-fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
-    let block = FreeBlock {
-        ptr: ptr.cast(),
-        layout: Layout::new::<Node<T>>(),
-        drop_value: drop_value::<T>,
-        initialized: true,
+        initialized,
     };
     if !offer_to_frame(ReuseKey::Node(TypeId::of::<T>()), block) {
         // SAFETY: the last handle transferred exclusive ownership of this block;
@@ -1902,7 +2018,7 @@ fn literal_candidate(text: &str) -> UnpublishedNode<String> {
     candidate.fill(Node {
         header: Header {
             word: Cell::new(IMMORTAL),
-            tag: TypeId::of::<String>(),
+            charge: None,
         },
         drain: super::value::drain_payload::<String>,
         reset: super::value::reset_payload::<String>,

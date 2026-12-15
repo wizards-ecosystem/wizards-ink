@@ -6,13 +6,19 @@ use wizexec::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite,
     MemoryCharge, MemoryLimit, ResourceLimit,
 };
-use wizexec::interp::heap::FrameContext;
+use wizexec::interp::heap::{FrameContext, Nodes};
 use wizexec::interp::value::{Capture, Heap, TaskKey, Value};
 use wizexec::interp::{Panic, heap};
 use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::ConstId;
 
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
+
+pub(super) struct FramePermit {
+    pub ownership: CallOwnership,
+    pub memory: MemoryCharge,
+    pub cells: Nodes<RefCell<Value>>,
+}
 
 impl Vm<'_> {
     pub(super) fn enter_const(
@@ -106,11 +112,15 @@ impl Vm<'_> {
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
-        permit: Trap<(CallOwnership, MemoryCharge)>,
+        permit: Trap<FramePermit>,
     ) -> Trap<()> {
-        let (ownership, memory, result) = match permit {
-            Ok((ownership, memory)) => (ownership, Some(memory), Ok(())),
-            Err(failure) => (CallOwnership::Refused, None, Err(failure)),
+        let (ownership, memory, cells, result) = match permit {
+            Ok(FramePermit {
+                ownership,
+                memory,
+                cells,
+            }) => (ownership, Some(memory), cells, Ok(())),
+            Err(failure) => (CallOwnership::Refused, None, Nodes::default(), Err(failure)),
         };
         let Ret {
             dst,
@@ -127,6 +137,7 @@ impl Vm<'_> {
         } else {
             args.len()
         };
+        let admitted = memory.is_some();
         self.regs.resize_with(base + registers, || Slot::Uninit);
         if cache_const.is_some() {
             self.const_frames += 1;
@@ -135,7 +146,8 @@ impl Vm<'_> {
             #[cfg(feature = "type-oracle")]
             written: None,
             heap: FrameContext::new(info.reuse_capacity as usize),
-            _memory: memory,
+            memory,
+            cells,
             ownership,
             body,
             observed_anchor: None,
@@ -163,7 +175,7 @@ impl Vm<'_> {
         });
         for (index, slot) in args.drain(..).enumerate() {
             let index = index as u32;
-            if info.cells.binary_search(&index).is_ok() {
+            if admitted && info.cells.binary_search(&index).is_ok() {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
             } else if info.typing.scalar[index as usize]
@@ -195,24 +207,44 @@ impl Vm<'_> {
         captures: usize,
         depth: Result<CallOwnership, DepthRefusal>,
         site: FailureSite,
-    ) -> Trap<(CallOwnership, MemoryCharge)> {
+    ) -> Trap<FramePermit> {
         let task = self.current_key();
         let ownership = depth.map_err(|refusal| self.depth_failure(refusal, task, body, site))?;
         let registers = self.program.body(body).registers as usize;
-        let bytes = if matches!(ownership, CallOwnership::Cleanup) {
+        let bytes = if matches!(&ownership, CallOwnership::Cleanup) {
             0
         } else {
             size_of::<Frame>()
                 .saturating_add(registers.saturating_mul(size_of::<Slot>()))
                 .saturating_add(captures.saturating_mul(size_of::<Capture>()))
         };
-        match self.memory.reserve(task, bytes) {
-            Ok(memory) => Ok((ownership, memory)),
+        let memory = match self.memory.reserve(task, bytes) {
+            Ok(memory) => memory,
             Err(refusal) => {
                 ownership.retire(&mut self.task_mut(self.current).depth);
-                Err(self.limit_failure(refusal.at(site, self.callee_identity(body))))
+                return Err(self.limit_failure(refusal.at(site, self.callee_identity(body))));
             }
-        }
+        };
+        let cells = if matches!(&ownership, CallOwnership::Cleanup) {
+            Nodes::default()
+        } else {
+            match Heap::<RefCell<Value>>::reserve_nodes(
+                &self.memory,
+                task,
+                self.program.body(body).cells.len(),
+            ) {
+                Ok(cells) => cells,
+                Err(refusal) => {
+                    ownership.retire(&mut self.task_mut(self.current).depth);
+                    return Err(self.limit_failure(refusal.at(site, self.callee_identity(body))));
+                }
+            }
+        };
+        Ok(FramePermit {
+            ownership,
+            memory,
+            cells,
+        })
     }
 
     fn callee_identity(&self, body: BodyId) -> CallableIdentity {
@@ -261,7 +293,22 @@ impl Vm<'_> {
             let entry = &mut self.regs[base + reg as usize];
             match entry {
                 Slot::Cell(cell) => *cell.borrow_mut() = value,
-                _ => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
+                _ => {
+                    let frame = self
+                        .frames
+                        .last_mut()
+                        .expect("a cell belongs to an active frame");
+                    let cell = if matches!(&frame.ownership, CallOwnership::Cleanup) {
+                        Heap::new(RefCell::new(value))
+                    } else {
+                        frame
+                            .cells
+                            .take()
+                            .expect("a declared cell has one reserved node")
+                            .fill(RefCell::new(value))
+                    };
+                    *entry = Slot::Cell(cell);
+                }
             }
             return;
         }
@@ -737,6 +784,8 @@ impl Vm<'_> {
         }
         self.regs.truncate(frame.base);
         frame.heap.finish();
+        frame.cells = Nodes::default();
+        frame.memory = None;
         if let Some(caller) = self.frames.last() {
             caller.heap.activate();
         } else {
