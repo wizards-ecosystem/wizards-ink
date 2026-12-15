@@ -6,7 +6,7 @@ use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind
 use super::failure::{Cause, Failure, Unwind};
 use super::object::{Objects, Release};
 use super::services::Services;
-use crate::execution::{ConfigurationError, ExecutionProfile, FUEL};
+use crate::execution::{ConfigurationError, ExecutionProfile, FUEL, MemoryCharge, TaskKey};
 use crate::runtime::RuntimeDriver;
 
 struct PendingClose {
@@ -17,7 +17,7 @@ struct PendingClose {
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) identity: Option<(crate::execution::TaskKey, bool)>,
+    pub(super) identity: Option<(TaskKey, bool)>,
     pending: Vec<PendingClose>,
     retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
@@ -200,6 +200,25 @@ pub(super) unsafe fn access<R>(
     unsafe {
         active(context, |task| {
             operation(&mut task.memory.borrow_mut(), task.services, task.driver)
+        })
+    }
+}
+
+pub(super) unsafe fn reserve_storage(context: *mut Context, bytes: usize) -> Option<MemoryCharge> {
+    // SAFETY: The reservation belongs to the current execution and may outlive this task.
+    unsafe {
+        active(context, |task| {
+            let key = task.state.identity.map_or(TaskKey::ROOT, |(key, _)| key);
+            let charge = task.memory.borrow().memory().reserve(key, bytes);
+            match charge {
+                Ok(charge) => Some(charge),
+                Err(limit) => {
+                    task.state
+                        .unwind
+                        .raise(Cause::Memory(Refused::Limit(Box::new(limit))), None);
+                    None
+                }
+            }
         })
     }
 }
@@ -743,10 +762,7 @@ pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteI
         let limit = (*context).depth_limit;
         let attempted = (*context).depth + 1;
         active(context, |task| {
-            let key = task
-                .state
-                .identity
-                .map_or(crate::execution::TaskKey::ROOT, |(key, _)| key);
+            let key = task.state.identity.map_or(TaskKey::ROOT, |(key, _)| key);
             task.state.unwind.raise(
                 Cause::Depth {
                     limit,

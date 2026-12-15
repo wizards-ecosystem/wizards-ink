@@ -52,6 +52,22 @@ impl Cause {
         }
     }
 
+    fn storage_bytes(&self) -> usize {
+        match self {
+            Self::Panic(message) | Self::Entry(message) => message.capacity(),
+            Self::ResourceLimit(limit) => size_of::<ResourceLimit>() + limit.callee.name.capacity(),
+            Self::ComponentTrap(fault) => size_of::<ComponentFault>() + fault.storage_bytes(),
+            Self::FrameMemory(_) | Self::Memory(Refused::Limit(_)) => size_of::<MemoryLimit>(),
+            Self::Interrupted
+            | Self::Deadlock
+            | Self::Termination(_)
+            | Self::Flush
+            | Self::Trap(_)
+            | Self::Depth { .. }
+            | Self::Memory(Refused::Exhausted) => 0,
+        }
+    }
+
     pub(super) fn is_resource_limit(&self) -> bool {
         self.fault_kind() == Some(FaultKind::ResourceLimit)
     }
@@ -68,6 +84,26 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub(super) fn storage_bytes(&self) -> usize {
+        let mut bytes = 0;
+        let mut pending = vec![self];
+        while let Some(failure) = pending.pop() {
+            bytes += failure.cause.storage_bytes()
+                + failure.trace.capacity() * size_of::<SiteId>()
+                + failure.suppressed.capacity() * size_of::<Self>()
+                + size_of_val(&*failure.parents)
+                + size_of_val(&*failure.supervisors);
+            if let Some(origin) = &failure.origin {
+                bytes += size_of::<HostOrigin>()
+                    + origin.message.capacity()
+                    + origin.stack.capacity() * size_of::<StackEntry>()
+                    + origin.location.as_ref().map_or(0, String::capacity);
+            }
+            pending.extend(&failure.suppressed);
+        }
+        bytes
+    }
+
     pub fn source_site(&self) -> Option<SiteId> {
         let at_entry = matches!(self.cause, Cause::Depth { .. } | Cause::FrameMemory(_));
         self.trace.get(usize::from(at_entry)).copied()

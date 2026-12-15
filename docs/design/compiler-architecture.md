@@ -269,7 +269,10 @@ arrive. A receive reserves its option payload before taking a queued value.
 A supervisor reserves its result when it starts the child. A map key's
 shared storage retains one charge for its nodes and indexes. Reading
 a composite key reserves the resulting values before transferring a
-map entry. Fault reports and other builtin results still need complete
+map entry. A saved fault owns the storage of its cause, stack and
+suppressed failures. The VM transfers each failure into one node and
+charges the rendered report and location. The native runtime renders
+those fields on demand. Other builtin results still need complete
 accounting under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 

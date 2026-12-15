@@ -222,6 +222,12 @@ pub struct ComponentFault {
     pub message: String,
 }
 
+impl ComponentFault {
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.component.capacity() + self.code.capacity() + self.message.capacity()
+    }
+}
+
 impl fmt::Display for ComponentFault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

@@ -1051,27 +1051,23 @@ impl dyn Host + '_ {
                 args.fault(0).panic.message.as_str(),
                 reserve,
             )?),
-            B::FaultSummary => plain(Value::try_text(args.fault(0).summary.as_str(), reserve)?),
+            B::FaultSummary => plain(Value::try_text(
+                args.fault(0).report.lines().next().unwrap_or_default(),
+                reserve,
+            )?),
             B::FaultReport => plain(Value::try_text(args.fault(0).report.as_str(), reserve)?),
             B::FaultSite => plain(Value::try_text(args.fault(0).site.as_str(), reserve)?),
             B::FaultRestarts => plain(Value::Int(i64::from(args.fault(0).restarts))),
             B::FaultSuppressed => plain(Value::List(WzList::try_from_values(
-                args.fault(0).suppressed.iter().cloned(),
+                args.fault(0)
+                    .suppressed()
+                    .into_iter()
+                    .cloned()
+                    .map(Value::Fault),
                 None,
                 reserve,
             )?)),
-            B::FaultPropagate => {
-                let fault = args.fault(0);
-                let mut raised = fault.panic.clone();
-                raised.stack.push(crate::interp::StackEntry {
-                    name: "supervise".into(),
-                    module: fault.supervisor.0,
-                    span: fault.supervisor.1,
-                });
-                raised.unwind_module = module;
-                raised.unwind_span = span;
-                Err(Box::new(raised))
-            }
+            B::FaultPropagate => Err(args.fault(0).propagate(module, span)),
             B::Cap(op) => self.capability_builtin(op, args, module, span),
         }
     }

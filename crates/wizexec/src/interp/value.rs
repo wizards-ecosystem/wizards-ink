@@ -814,16 +814,61 @@ impl HeapPayload for TaskResult {
 pub struct Fault {
     pub panic: crate::interp::Panic,
     pub supervisor: (ModuleId, wizir::span::Span),
-    pub summary: String,
     pub report: String,
     pub site: String,
     pub restarts: u32,
-    pub suppressed: Vec<Value>,
+    pub(crate) suppressed: Vec<Heap<Fault>>,
+}
+
+impl Fault {
+    pub(super) fn suppressed(&self) -> Vec<&Heap<Fault>> {
+        let mut found = Vec::new();
+        let mut pending: Vec<_> = self.suppressed.iter().rev().collect();
+        while let Some(child) = pending.pop() {
+            if child.panic.cause.is_cancellation() {
+                pending.extend(child.suppressed.iter().rev());
+            } else if child.panic.cause.termination().is_none() {
+                found.push(child);
+            }
+        }
+        found
+    }
+
+    pub(super) fn propagate(
+        &self,
+        module: ModuleId,
+        span: wizir::span::Span,
+    ) -> Box<crate::interp::Panic> {
+        let mut raised = Box::new(self.panic.clone());
+        let mut pending = vec![(self, raised.as_mut())];
+        while let Some((fault, panic)) = pending.pop() {
+            panic.suppressed = fault
+                .suppressed
+                .iter()
+                .map(|child| child.panic.clone())
+                .collect();
+            pending.extend(
+                fault
+                    .suppressed
+                    .iter()
+                    .map(|child| &**child)
+                    .zip(&mut panic.suppressed),
+            );
+        }
+        raised.stack.push(crate::interp::StackEntry {
+            name: "supervise".into(),
+            module: self.supervisor.0,
+            span: self.supervisor.1,
+        });
+        raised.unwind_module = module;
+        raised.unwind_span = span;
+        raised
+    }
 }
 
 impl HeapPayload for Fault {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
-        work.append(&mut self.suppressed);
+        work.extend(self.suppressed.drain(..).map(Value::Fault));
     }
 }
 

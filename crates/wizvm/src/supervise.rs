@@ -149,20 +149,23 @@ impl Vm<'_> {
             self.retry();
             return self.park(Some(WaitReason::Scope(scope)), site);
         }
+        self.leave_scope(scope);
+        let fault = fault_value(
+            *panic,
+            domain.restarts,
+            (site.module, site.span),
+            &self.program.locations,
+            &|text| self.capability_state.redact(text),
+            &self.memory,
+            self.current_key(),
+        )
+        .map_err(|limit| self.allocation_failure(limit, site))?;
         self.observe_supervision(
             Supervision::Returned,
             domain.restarts,
             domain.restarts,
             site,
         );
-        let fault = fault_value(
-            &panic,
-            domain.restarts,
-            (site.module, site.span),
-            &self.program.locations,
-            &|text| self.capability_state.redact(text),
-        );
-        self.leave_scope(scope);
         self.set_reg(
             base,
             dst,

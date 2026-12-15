@@ -8,7 +8,7 @@ use wizir::ids::ModuleId;
 use wizir::run_world::Locations;
 use wizir::span::Span;
 
-use crate::execution::TaskKey;
+use crate::execution::{FailureCause, GuestMemory, MemoryLimit, TaskKey};
 use crate::interp::Panic;
 use crate::interp::report::{failure_location, render_with};
 use crate::interp::value::{Fault, Heap, TaskResult, Value};
@@ -304,46 +304,59 @@ impl ScopeResults {
 
 /// A fault's report uses the same source locations and redaction as a propagated failure.
 pub fn fault_value(
-    panic: &Panic,
+    panic: Panic,
     restarts: u32,
     supervisor: (ModuleId, Span),
     locations: &Locations,
     redact: &dyn Fn(String) -> String,
-) -> Value {
-    let report = redact(render_with(panic, locations));
-    let summary = report.lines().next().unwrap_or_default().to_string();
-    let suppressed = contained(panic)
-        .into_iter()
-        .map(|failure| fault_value(failure, restarts, supervisor, locations, redact))
-        .collect();
-    Value::Fault(Heap::new(Fault {
-        panic: panic.clone(),
-        supervisor,
-        summary,
-        report,
-        site: redact(failure_location(panic, locations)),
-        restarts,
-        suppressed,
-    }))
+    memory: &GuestMemory,
+    task: TaskKey,
+) -> Result<Value, MemoryLimit> {
+    let snapshot = |mut panic: Panic| {
+        let report = redact(render_with(&panic, locations));
+        let site = redact(failure_location(&panic, locations));
+        let children = std::mem::take(&mut panic.suppressed);
+        let storage = report.capacity()
+            + site.capacity()
+            + panic.message.capacity()
+            + panic.stack.capacity() * size_of::<crate::interp::StackEntry>()
+            + children.len() * size_of::<Heap<Fault>>()
+            + match &panic.cause {
+                FailureCause::ResourceLimit(limit) => limit.callee.name.capacity(),
+                FailureCause::ComponentTrap(trap) => trap.storage_bytes(),
+                _ => 0,
+            };
+        let node = Heap::<Fault>::reserve(memory, task, storage)?;
+        let fault = Fault {
+            panic,
+            supervisor,
+            report,
+            site,
+            restarts,
+            suppressed: Vec::with_capacity(children.len()),
+        };
+        Ok::<_, MemoryLimit>((node, fault, children.into_iter()))
+    };
+
+    let mut pending = vec![snapshot(panic)?];
+    loop {
+        let (_, _, children) = pending.last_mut().expect("a pending fault");
+        if let Some(child) = children.next() {
+            pending.push(snapshot(child)?);
+            continue;
+        }
+        let (node, fault, _) = pending.pop().expect("a completed fault");
+        let complete = node.fill(fault);
+        let Some((_, parent, _)) = pending.last_mut() else {
+            return Ok(Value::Fault(complete));
+        };
+        parent.suppressed.push(complete);
+    }
 }
 
 /// Whether a supervisor turns the failure into a `Fault` and not an exit.
 pub fn is_contained(panic: &Panic) -> bool {
     panic.cause.fault_kind().is_some()
-}
-
-/// The failures a fault reports as suppressed: cleanup failures, looking through the cancellations
-/// that only carried them.
-fn contained(panic: &Panic) -> Vec<&Panic> {
-    let mut found = Vec::new();
-    for failure in &panic.suppressed {
-        if failure.cause.is_cancellation() {
-            found.extend(contained(failure));
-        } else if failure.cause.termination().is_none() {
-            found.push(failure);
-        }
-    }
-    found
 }
 
 /// The verifier cannot see a register's type, so a policy that is not a `Restart` traps.

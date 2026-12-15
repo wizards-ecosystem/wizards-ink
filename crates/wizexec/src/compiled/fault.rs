@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ptr::{self, NonNull};
 
 use super::abi::{
@@ -8,13 +9,14 @@ use super::failure::{Cause, Failure};
 use super::results::{self, Field};
 use super::scheduler::{self, Reply, Request, Spawn};
 use super::{adapt, sites, start, tasks, text};
-use crate::execution::FaultKind;
+use crate::execution::{FaultKind, MemoryCharge};
 
 #[repr(C)]
 #[derive(Debug)]
 pub struct Fault {
     header: Header,
     failure: Failure,
+    storage: MemoryCharge,
     supervisor: SiteId,
     restarts: u32,
 }
@@ -31,16 +33,28 @@ pub enum TextOp {
 unsafe fn create(
     context: *mut Context,
     layout: LayoutId,
-    failure: Failure,
+    failure: Cow<'_, Failure>,
     supervisor: SiteId,
     restarts: u32,
 ) -> *mut Header {
     // SAFETY: The allocator initializes the header. Only the completed Fault is published.
     unsafe {
+        let Some(mut storage) = start::reserve_storage(context, failure.storage_bytes()) else {
+            return ptr::null_mut();
+        };
         let block = start::wizzy_alloc(context, layout, size_of::<Fault>() as u64);
         if !block.is_null() {
             let dst = block.cast::<Fault>();
+            let failure = match failure {
+                Cow::Owned(failure) => failure,
+                Cow::Borrowed(original) => {
+                    let copy = original.clone();
+                    storage.truncate(copy.storage_bytes());
+                    copy
+                }
+            };
             ptr::addr_of_mut!((*dst).failure).write(failure);
+            ptr::addr_of_mut!((*dst).storage).write(storage);
             ptr::addr_of_mut!((*dst).supervisor).write(supervisor);
             ptr::addr_of_mut!((*dst).restarts).write(restarts);
         }
@@ -139,7 +153,7 @@ pub unsafe extern "C" fn wizzy_fault_suppressed(
             let child = create(
                 context,
                 element,
-                failure.clone(),
+                Cow::Borrowed(failure),
                 fault.supervisor,
                 fault.restarts,
             );
@@ -295,7 +309,7 @@ pub unsafe extern "C" fn wizzy_supervise(
                     let fault =
                         start::inspect(context, None, |table| Ok(table.slots(output, 1)[0].layout))
                             .expect("Err field");
-                    let value = create(context, fault, failure, site, restarts);
+                    let value = create(context, fault, Cow::Owned(failure), site, restarts);
                     results::construct(context, output, 1, Field::Owned(value))
                 }
                 Err(error) => {
