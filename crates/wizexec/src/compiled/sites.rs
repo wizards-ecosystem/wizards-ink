@@ -35,42 +35,68 @@ impl Name {
 
 pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     let mut rendered = String::new();
-    let limit = matches!(failure.cause, Cause::Depth { .. } | Cause::Memory(_));
-    if !limit {
-        rendered.push_str("panic: ");
-    }
-    rendered.push_str(&message(&failure.cause));
-    rendered.push('\n');
-    writeln!(rendered, "  --> {}", location(failure, sites, names))
-        .expect("a String accepts every write");
+    if !matches!(failure.cause, Cause::Termination(_) | Cause::Flush) {
+        let limit = matches!(failure.cause, Cause::Depth { .. } | Cause::Memory(_));
+        if !limit {
+            rendered.push_str("panic: ");
+        }
+        rendered.push_str(&message(&failure.cause));
+        rendered.push('\n');
+        writeln!(rendered, "  --> {}", location(failure, sites, names))
+            .expect("a String accepts every write");
 
-    let frames = failure.trace.len() + failure.supervisors.len();
-    if frames <= TRACE_ENDS * 2 + 1 {
-        for index in 0..frames {
-            frame(&mut rendered, failure, index, sites, names);
-        }
-    } else {
-        for index in 0..TRACE_ENDS {
-            frame(&mut rendered, failure, index, sites, names);
-        }
-        writeln!(
-            rendered,
-            "  ... {} more frames ...",
-            frames - TRACE_ENDS * 2
-        )
-        .expect("a String accepts every write");
-        for index in frames - TRACE_ENDS..frames {
-            frame(&mut rendered, failure, index, sites, names);
+        let frames = failure.trace.len() + failure.supervisors.len();
+        if frames <= TRACE_ENDS * 2 + 1 {
+            for index in 0..frames {
+                frame(&mut rendered, failure, index, sites, names);
+            }
+        } else {
+            for index in 0..TRACE_ENDS {
+                frame(&mut rendered, failure, index, sites, names);
+            }
+            writeln!(
+                rendered,
+                "  ... {} more frames ...",
+                frames - TRACE_ENDS * 2
+            )
+            .expect("a String accepts every write");
+            for index in frames - TRACE_ENDS..frames {
+                frame(&mut rendered, failure, index, sites, names);
+            }
         }
     }
 
-    let mut pending: Vec<_> = failure.suppressed.iter().rev().collect();
-    while let Some(suppressed) = pending.pop() {
-        pending.extend(suppressed.suppressed.iter().rev());
+    let flush = matches!(failure.cause, Cause::Flush);
+    let termination_view = matches!(failure.cause, Cause::Termination(_) | Cause::Flush);
+    let mut pending: Vec<_> = failure
+        .suppressed
+        .iter()
+        .rev()
+        .map(|failure| (failure, true))
+        .collect();
+    while let Some((suppressed, direct)) = pending.pop() {
+        pending.extend(
+            suppressed
+                .suppressed
+                .iter()
+                .rev()
+                .map(|failure| (failure, false)),
+        );
         if matches!(suppressed.cause, Cause::Interrupted) {
             continue;
         }
-        if matches!(suppressed.cause, Cause::Depth { .. } | Cause::Memory(_)) {
+        if flush && direct && matches!(suppressed.cause, Cause::Termination(0)) {
+            continue;
+        }
+        if let Cause::Termination(code) = suppressed.cause {
+            if termination_view {
+                writeln!(rendered, "suppressed exit({code})")
+                    .expect("a String accepts every write");
+            } else {
+                writeln!(rendered, "suppressed panic: exit({code})")
+                    .expect("a String accepts every write");
+            }
+        } else if matches!(suppressed.cause, Cause::Depth { .. } | Cause::Memory(_)) {
             writeln!(rendered, "suppressed {}", message(&suppressed.cause))
                 .expect("a String accepts every write");
         } else {
@@ -83,7 +109,7 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
             && suppressed.suppressed.is_empty()
         {
             let before = pending.len();
-            while pending.last().is_some_and(|next| {
+            while pending.last().is_some_and(|(next, _)| {
                 next.cause == suppressed.cause
                     && next.suppressed.is_empty()
                     && next.trace.first() == suppressed.trace.first()
@@ -100,6 +126,9 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
             }
         }
     }
+    if flush {
+        rendered.push_str("panic: write to standard output failed\n");
+    }
     rendered
 }
 
@@ -107,6 +136,8 @@ pub(super) fn message(cause: &Cause) -> String {
     match cause {
         Cause::Deadlock => "every task is blocked: the program cannot make progress".to_owned(),
         Cause::Interrupted => "task cancelled".to_owned(),
+        Cause::Termination(code) => format!("exit({code})"),
+        Cause::Flush => "write to standard output failed".to_owned(),
         Cause::Panic(message) => message.clone(),
         Cause::Trap(kind) => kind.message().to_owned(),
         Cause::Depth { limit, attempted } => format!(

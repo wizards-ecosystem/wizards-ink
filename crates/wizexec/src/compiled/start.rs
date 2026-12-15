@@ -59,7 +59,16 @@ pub unsafe fn run(
     let stats = memory.borrow().stats();
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
-    let _ = driver.finish();
+    if driver.finish().is_err()
+        && status
+            .as_ref()
+            .err()
+            .is_none_or(|failure| failure.exit_code() == 0)
+    {
+        let mut failure = Failure::new(Cause::Flush);
+        failure.suppressed.extend(status.err());
+        return Ok(Err(failure));
+    }
     Ok(status)
 }
 
@@ -118,25 +127,18 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     }
 }
 
-pub(super) unsafe fn output(
+pub(super) unsafe fn with_driver<R>(
     context: *mut Context,
-    site: SiteId,
     source: crate::runtime::observations::SourceSite,
-    output: crate::interp::builtins::Output<'_>,
-) -> Status {
-    // SAFETY: No guest code can reenter the current task during a driver write.
+    op: impl FnOnce(&mut dyn RuntimeDriver) -> R,
+) -> R {
+    // SAFETY: The synchronous operation completes before suspension or guest reentry.
     unsafe {
         active(context, |task| {
             task.driver.observation_site(Some(source));
-            let result = output.send(task.driver);
+            let result = op(task.driver);
             task.driver.observation_site(None);
-            match result {
-                Ok(()) => abi::RETURNED,
-                Err(message) => task
-                    .state
-                    .unwind
-                    .raise(Cause::Panic(message.to_owned()), Some(site)),
-            }
+            result
         })
     }
 }

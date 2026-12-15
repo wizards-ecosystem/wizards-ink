@@ -51,7 +51,12 @@ unsafe fn create(
 pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
     match fault.failure.cause {
         Cause::Depth { .. } | Cause::Memory(_) => 1,
-        Cause::Panic(_) | Cause::Trap(_) | Cause::Deadlock | Cause::Interrupted => 0,
+        Cause::Panic(_)
+        | Cause::Trap(_)
+        | Cause::Deadlock
+        | Cause::Interrupted
+        | Cause::Termination(_)
+        | Cause::Flush => 0,
     }
 }
 
@@ -108,7 +113,7 @@ fn suppressed(failure: &Failure) -> Vec<&Failure> {
     while let Some(failure) = pending.pop() {
         if matches!(failure.cause, Cause::Interrupted) {
             pending.extend(failure.suppressed.iter().rev());
-        } else {
+        } else if !matches!(failure.cause, Cause::Termination(_)) {
             found.push(failure);
         }
     }

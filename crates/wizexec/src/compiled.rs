@@ -1,6 +1,7 @@
 pub mod abi;
 mod adapt;
 mod alloc;
+mod ambient;
 pub mod bridge;
 pub mod bytes;
 pub mod channel;

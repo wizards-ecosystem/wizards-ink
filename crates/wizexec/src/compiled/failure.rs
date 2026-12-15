@@ -5,6 +5,8 @@ use super::alloc::Refused;
 pub enum Cause {
     Interrupted,
     Deadlock,
+    Termination(u8),
+    Flush,
     Panic(String),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },
@@ -21,6 +23,23 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub fn exit_code(&self) -> u8 {
+        let Cause::Termination(code) = &self.cause else {
+            return 1;
+        };
+        if *code != 0 {
+            return *code;
+        }
+        let mut pending: Vec<_> = self.suppressed.iter().collect();
+        while let Some(failure) = pending.pop() {
+            if !matches!(failure.cause, Cause::Termination(_) | Cause::Interrupted) {
+                return 1;
+            }
+            pending.extend(&failure.suppressed);
+        }
+        0
+    }
+
     pub(super) fn new(cause: Cause) -> Self {
         Self {
             cause,

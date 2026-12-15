@@ -29,7 +29,7 @@ pub unsafe extern "C" fn wizzy_byte_error(
     }
 }
 
-unsafe fn buffer(context: *mut Context, layout: LayoutId, bytes: &[u8]) -> *mut Buffer {
+pub(super) unsafe fn buffer(context: *mut Context, layout: LayoutId, bytes: &[u8]) -> *mut Buffer {
     let Some(total) = size_of::<Buffer>()
         .checked_add(bytes.len())
         .filter(|&size| isize::try_from(size).is_ok())

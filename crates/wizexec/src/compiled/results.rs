@@ -1,6 +1,6 @@
 use std::ptr;
 
-use super::abi::{Context, Header, LayoutId};
+use super::abi::{Buffer, Context, Header, LayoutId, Sequence};
 use super::layouts::Repr;
 use super::start::{inspect, wizzy_alloc, wizzy_free};
 
@@ -10,6 +10,7 @@ pub(super) enum Field {
     Float(f64),
     Single(f32),
     Owned(*mut Header),
+    Sequence(*mut Buffer),
 }
 
 /// # Safety
@@ -25,7 +26,12 @@ pub(super) unsafe fn construct(
     tag: u32,
     field: Field,
 ) -> *mut Header {
-    if matches!(&field, Field::Owned(child) if child.is_null()) {
+    let owner = match &field {
+        Field::Owned(ptr) => Some(*ptr),
+        Field::Sequence(buffer) => Some(buffer.cast::<Header>()),
+        _ => None,
+    };
+    if owner.is_some_and(|child| child.is_null()) {
         return ptr::null_mut();
     }
     // SAFETY: The caller supplies the concrete constructor and its sole field, if any.
@@ -38,6 +44,7 @@ pub(super) unsafe fn construct(
                 (Field::Float(_), [slot]) if slot.repr == Repr::Float => slot.offset,
                 (Field::Single(_), [slot]) if slot.repr == Repr::F32 => slot.offset,
                 (Field::Owned(_), [slot]) if slot.repr == Repr::Pointer => slot.offset,
+                (Field::Sequence(_), [slot]) if slot.repr == Repr::Sequence => slot.offset,
                 _ => unreachable!("constructor and field representation disagree"),
             };
             Ok((table.variant(layout, tag).1.bytes, offset))
@@ -47,7 +54,7 @@ pub(super) unsafe fn construct(
     // SAFETY: The layout's fixed size includes its header and field.
     let block = unsafe { wizzy_alloc(context, layout, u64::from(bytes)) };
     if block.is_null() {
-        if let Field::Owned(child) = field {
+        if let Some(child) = owner {
             // SAFETY: Construction consumed this child's count even on refusal.
             unsafe {
                 let count = &(*child).count;
@@ -69,6 +76,11 @@ pub(super) unsafe fn construct(
             Field::Float(value) => slot.cast::<f64>().write_unaligned(value),
             Field::Single(value) => slot.cast::<f32>().write_unaligned(value),
             Field::Owned(child) => slot.cast::<*mut Header>().write_unaligned(child),
+            Field::Sequence(buffer) => slot.cast::<Sequence>().write_unaligned(Sequence {
+                buffer,
+                start: 0,
+                len: (*buffer).len,
+            }),
         }
     }
     block

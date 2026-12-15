@@ -142,8 +142,27 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let index = self.single(start + 1)?;
                 self.lookup(dst, sequence, layout, index, None)?;
             }
-            (B::Print | B::IoEprint | B::IoWrite | B::IoWriteBytes | B::IoFlush, []) => {
-                self.host_output(dst, kind, start)?;
+            (B::Exit, []) => return self.host_call(dst, kind, start),
+            (
+                B::Print
+                | B::IoEprint
+                | B::IoWrite
+                | B::IoWriteBytes
+                | B::IoFlush
+                | B::IoReadLine
+                | B::IoReadBytes
+                | B::IoReadUntil
+                | B::EnvArgs
+                | B::EnvExecutable
+                | B::EnvVar
+                | B::TimeNowMs
+                | B::TimeMonotonicMs
+                | B::TimeSleepMs
+                | B::RandomInt
+                | B::RandomFloat,
+                [],
+            ) => {
+                self.host_call(dst, kind, start)?;
             }
             (_, []) => self.text_builtin(dst, kind, start, count)?,
             _ => return Err(format!("unsupported native mutation {kind:?}")),

@@ -34,7 +34,7 @@ type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
 
 pub const STDOUT_FAILED: &str = "write to standard output failed";
 const STDERR_FAILED: &str = "write to standard error failed";
-const STDIN_FAILED: &str = "read from standard input failed";
+pub(crate) const STDIN_FAILED: &str = "read from standard input failed";
 
 pub(crate) enum Output<'input> {
     Line(&'input str),
@@ -1209,23 +1209,14 @@ impl dyn Host + '_ {
     }
 
     fn random_between(&mut self, low: i64, high: i64, module: ModuleId, span: Span) -> RawOutcome {
-        if low > high {
-            return Err(self.panic_at(
-                module,
-                span,
-                format!("random.int({low}, {high}) has its low bound above its high bound"),
-            ));
-        }
-        let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
-        let draw = u128::from(self.driver().entropy()) % range_width;
-        Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
+        let value = draw_integer(self.driver(), low, high)
+            .map_err(|error| self.panic_at(module, span, error))?;
+        Ok((Value::Int(value), None))
     }
 
     fn random_unit(&mut self) -> Value {
-        // 53 bits of mantissa, the widest draw that stays exact in f64.
-        let bits = self.driver().entropy() >> 11;
         Value::Float(
-            checked_float(bits as f64 / (1u64 << 53) as f64)
+            checked_float(draw_fraction(self.driver()))
                 .expect("random.float constructs a value in [0, 1)"),
         )
     }
@@ -1247,6 +1238,26 @@ impl dyn Host + '_ {
         reason.cause = crate::execution::FailureCause::Termination(code);
         Err(reason)
     }
+}
+
+pub(crate) fn draw_integer(
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    low: i64,
+    high: i64,
+) -> Result<i64, String> {
+    if low > high {
+        return Err(format!(
+            "random.int({low}, {high}) has its low bound above its high bound"
+        ));
+    }
+    let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
+    let draw = u128::from(driver.entropy()) % range_width;
+    Ok((i128::from(low) + draw as i128) as i64)
+}
+
+pub(crate) fn draw_fraction(driver: &mut dyn crate::runtime::RuntimeDriver) -> f64 {
+    let bits = driver.entropy() >> 11;
+    bits as f64 / (1u64 << 53) as f64
 }
 
 fn joined_list(args: &BuiltinArgs) -> Value {

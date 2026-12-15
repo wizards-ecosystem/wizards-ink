@@ -61,8 +61,10 @@ pub unsafe extern "C" fn wizbin_compiled_main(
         Ok(Ok(())) => 0,
         Ok(Err(failure)) => {
             let message = sites::render(&failure, table.sites, table.names);
-            let _ = stderr.lock().write_all(message.as_bytes());
-            1
+            if !message.is_empty() {
+                let _ = stderr.lock().write_all(message.as_bytes());
+            }
+            c_int::from(failure.exit_code())
         }
     }
 }

@@ -1,4 +1,8 @@
 mod channels;
+mod termination;
+mod waits;
+use crate::runtime::host::{Completion, OpId};
+use termination::Termination;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -33,6 +37,8 @@ pub(super) struct Spawn {
 pub(super) enum Request {
     Start,
     Poll,
+    Wait(OpId),
+    Exit(u8, SiteId),
     Yield,
     Spawn(Spawn),
     Supervise(Spawn),
@@ -44,6 +50,7 @@ pub(super) enum Request {
 
 pub(super) enum Reply {
     Ready,
+    Completed(Completion),
     Received(Option<super::channel::Packet>),
     Spawned(Handle),
     Domain(Handle, Option<Failure>),
@@ -158,6 +165,7 @@ struct Runnable {
     state: start::State,
     request: Request,
     committed: Option<Reply>,
+    completion: Option<Completion>,
     scopes: Vec<Scope>,
     cancelling: bool,
     stalled: bool,
@@ -172,6 +180,7 @@ impl Runnable {
             state: start::State::default(),
             request: Request::Start,
             committed: None,
+            completion: None,
             scopes: Vec::new(),
             cancelling: false,
             stalled: false,
@@ -187,6 +196,8 @@ impl Runnable {
 struct Scheduler<'run, 'data> {
     tasks: TaskSlots<Runnable>,
     ready: Ready,
+    host_ops: BTreeMap<OpId, TaskKey>,
+    exit: Option<Termination>,
     profile: ExecutionProfile,
     frame: usize,
     constants: *mut abi::Constant,
@@ -216,6 +227,8 @@ pub(super) unsafe fn run(
     let outcome = Scheduler {
         tasks: TaskSlots::new(root),
         ready: Ready::default(),
+        host_ops: BTreeMap::new(),
+        exit: None,
         profile,
         frame,
         constants,
@@ -247,16 +260,14 @@ impl Scheduler<'_, '_> {
             if let Some(status) = self.turn(&mut task) {
                 let outcome = task.state.unwind.finish(status);
                 let Some(parent) = task.parent else {
-                    return outcome;
+                    debug_assert!(self.host_ops.is_empty());
+                    return Termination::root_outcome(self.exit.take(), outcome);
                 };
                 self.retire(&parent, task.key, outcome);
             } else {
                 self.tasks[slot] = Some(task);
             }
-            slot = self
-                .ready
-                .next(self.driver)
-                .unwrap_or_else(|| self.stalled());
+            slot = self.next_ready();
         }
     }
 
@@ -364,7 +375,9 @@ impl Scheduler<'_, '_> {
         };
         scope.children.insert(parent.child, key);
         scope.handles.push(handle);
-        self.tasks[key.slot as usize] = Some(Runnable::new(key, Some(parent), child));
+        let mut child = Runnable::new(key, Some(parent), child);
+        child.cancelling = self.exit.is_some();
+        self.tasks[key.slot as usize] = Some(child);
         self.ready.enqueue(key.slot as usize);
         Ok(handle)
     }
@@ -372,6 +385,13 @@ impl Scheduler<'_, '_> {
     fn cancel(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
+            if self
+                .exit
+                .as_ref()
+                .is_some_and(|exit| exit.initiated_by(key))
+            {
+                continue;
+            }
             let Some(task) = self.tasks.get_task_mut(key) else {
                 continue;
             };
@@ -382,7 +402,9 @@ impl Scheduler<'_, '_> {
                 task.unlink();
             }
             pending.extend(task.children());
-            self.ready.enqueue(key.slot as usize);
+            if !(task.state.unwind.active() && matches!(task.request, Request::Wait(_))) {
+                self.ready.enqueue(key.slot as usize);
+            }
         }
     }
 
@@ -419,6 +441,14 @@ impl Scheduler<'_, '_> {
         }
         if let Some(error) = interrupted {
             task.unlink();
+            if let Request::Wait(op) = request {
+                if let Some(completion) = task.completion.take() {
+                    completion.discard(self.driver);
+                } else {
+                    self.host_ops.remove(&op);
+                    self.driver.abandon(op);
+                }
+            }
             for child in task.children() {
                 self.cancel(child);
             }
@@ -453,6 +483,25 @@ impl Scheduler<'_, '_> {
         let reply = match request {
             Request::Start | Request::Yield => unreachable!(),
             Request::Poll => Reply::Ready,
+            Request::Wait(op) => {
+                if let Some(completion) = task.completion.take() {
+                    debug_assert_eq!(completion.op, op);
+                    Reply::Completed(completion)
+                } else {
+                    self.host_ops.insert(op, task.key);
+                    return Progress::Park;
+                }
+            }
+            Request::Exit(code, site) => {
+                let mut failure = Failure::new(Cause::Termination(code));
+                if site != SiteId::CALLER {
+                    failure.trace.push(site);
+                }
+                if self.exit.is_none() {
+                    self.terminate(Termination::new(failure.clone(), Some(task.key)));
+                }
+                Reply::Failed(failure)
+            }
             Request::Channel(op) => return self.channel(task.key, op),
             Request::Scope(ScopeAction::Enter) => {
                 if task.scopes.try_reserve(1).is_err() {
@@ -548,7 +597,9 @@ impl Scheduler<'_, '_> {
             };
         }
         if let Err(error) = outcome {
-            if matches!(error.cause, Cause::Interrupted) {
+            if let Some(exit) = &mut self.exit {
+                exit.retire(key, error);
+            } else if matches!(error.cause, Cause::Interrupted) {
                 for cleanup in error.suppressed {
                     scope.record(cleanup);
                 }
