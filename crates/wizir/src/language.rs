@@ -151,22 +151,25 @@ pub enum Nominal<'row> {
 impl Type {
     /// The declared name, and an enum's variant names: the leading word of each variant at the body's top level.
     pub fn nominal(&self) -> Nominal<'_> {
+        self.nominal_with_opacity().0
+    }
+
+    pub(crate) fn nominal_with_opacity(&self) -> (Nominal<'_>, bool) {
         let refuse =
             |what: &str| -> ! { defect(self.line, format_args!("`{}`: {what}", self.declaration)) };
         let Some((head, body)) = self.declaration.split_once('{') else {
             refuse("a type declaration has a body")
         };
         let mut words = head.split_whitespace();
-        let mut kind = words.next();
-        if kind == Some("opaque") {
-            kind = words.next();
-        }
+        let first = words.next();
+        let opaque = first == Some("opaque");
+        let kind = if opaque { words.next() } else { first };
         let name = words
             .next()
             .map(|word| word.split_once('<').map_or(word, |(name, _)| name))
             .filter(|name| is_word(name))
             .unwrap_or_else(|| refuse("a type has a name"));
-        match kind {
+        let nominal = match kind {
             Some("struct" | "resource") => Nominal::Struct(name),
             Some("enum") => {
                 let Some(body) = body.trim_end().strip_suffix('}') else {
@@ -206,7 +209,8 @@ impl Type {
                 Nominal::Enum(name, variants)
             }
             _ => refuse("a type is a struct, a resource or an enum"),
-        }
+        };
+        (nominal, opaque)
     }
 }
 

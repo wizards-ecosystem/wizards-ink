@@ -13,10 +13,10 @@ use crate::code::{
     Decomposition, Frame, Mode, Number, Op, Operand, OwnershipClass, ParamMode, Place, Program,
     Proj, Reg, ResultRule, Root, Shape, Tables, Type, TypeId, Types, Typing,
 };
-use crate::ids::EnumId;
+use crate::ids::{EnumId, StructId};
 use crate::numeric::IntKind;
 use crate::prelude::FAULT;
-use crate::run_world::RunWorld;
+use crate::run_world::{RunStruct, RunWorld};
 
 use catalogue::Signature;
 
@@ -441,6 +441,13 @@ impl Record {
     }
 }
 
+fn accessible_struct(world: &RunWorld, id: StructId) -> Option<&RunStruct> {
+    world
+        .structs
+        .get(id.0 as usize)
+        .filter(|_| !catalogue::opaque(id))
+}
+
 /// The type of one step of a place from a value of `ty`, `None` where the step does not apply; as a
 /// value rather than a place, a map key reads as an option of the value.
 pub fn project(
@@ -454,9 +461,7 @@ pub fn project(
     match (shape, proj) {
         (Shape::Never, _) | (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => Some(ty),
         (Shape::Struct(id, args), Proj::Field(field)) => {
-            let template = *world
-                .structs
-                .get(id.0 as usize)?
+            let template = *accessible_struct(world, id)?
                 .field_types
                 .get(field as usize)?;
             types.instantiate(template, &Binding::of(&args))
@@ -714,10 +719,8 @@ impl Walker<'_, '_> {
                 owned(self.result(template, Binding::default(), annotation, taken)?)
             }
             ResultRule::Constructor(id) => {
-                let info = world
-                    .structs
-                    .get(id.0 as usize)
-                    .ok_or("a constructor names an existing struct")?;
+                let info = accessible_struct(world, id)
+                    .ok_or("a constructor names an accessible struct")?;
                 let instance = context.intern(Shape::Struct(id, context.params(info.generics)));
                 let template = context.intern(Shape::Callable(info.field_types.clone(), instance));
                 owned(self.result(template, Binding::default(), annotation, taken)?)
@@ -811,11 +814,11 @@ impl Walker<'_, '_> {
                 let Shape::Struct(id, args) = self.shape(held) else {
                     return Err("a decomposition takes apart its struct");
                 };
-                let info = world
-                    .structs
-                    .get(id.0 as usize)
+                let info = accessible_struct(world, id)
                     .filter(|_| id == nominal)
-                    .ok_or("a decomposition takes apart its struct")?;
+                    .ok_or(
+                        "a decomposition takes apart an accessible struct of its declared type",
+                    )?;
                 let binding = Binding::of(&args);
                 let mut types = context.types.borrow_mut();
                 let fields = info
@@ -1269,11 +1272,8 @@ impl Walker<'_, '_> {
                 (signature.params, signature.result)
             }
             Callee::Struct(id) => {
-                let info = context
-                    .world
-                    .structs
-                    .get(id.0 as usize)
-                    .ok_or("a constructor names an existing struct")?;
+                let info = accessible_struct(context.world, id)
+                    .ok_or("a constructor names an accessible struct")?;
                 let instance = context.intern(Shape::Struct(id, context.params(info.generics)));
                 (info.field_types.clone(), instance)
             }

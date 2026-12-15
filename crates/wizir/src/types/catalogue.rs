@@ -360,13 +360,21 @@ enum NominalId {
 }
 
 /// Each catalogue type by its module and name: its id and how many type parameters it takes.
-type Nominals = HashMap<(Option<&'static str>, &'static str), (NominalId, usize)>;
+struct Nominals {
+    by_name: HashMap<(Option<&'static str>, &'static str), (NominalId, usize)>,
+    opaque_structs: Vec<bool>,
+}
+
+pub(super) fn opaque(id: StructId) -> bool {
+    nominals().opaque_structs.get(id.0 as usize) == Some(&true)
+}
 
 fn nominals() -> &'static Nominals {
     static NOMINALS: OnceLock<Nominals> = OnceLock::new();
     NOMINALS.get_or_init(|| {
-        let (mut structs, mut enums) = (0, 0);
-        language::types()
+        let mut opaque_structs = Vec::new();
+        let mut enums = 0;
+        let by_name = language::types()
             .iter()
             .map(|row| {
                 let generics = row
@@ -374,10 +382,12 @@ fn nominals() -> &'static Nominals {
                     .split_once('{')
                     .and_then(|(head, _)| head.split_once('<'))
                     .map_or(0, |(_, generics)| generics.split(',').count());
-                let (name, id) = match row.nominal() {
+                let (nominal, opaque) = row.nominal_with_opacity();
+                let (name, id) = match nominal {
                     Nominal::Struct(name) => {
-                        structs += 1;
-                        (name, NominalId::Struct(StructId(structs - 1)))
+                        let id = StructId(opaque_structs.len() as u32);
+                        opaque_structs.push(opaque);
+                        (name, NominalId::Struct(id))
                     }
                     Nominal::Enum(name, _) => {
                         enums += 1;
@@ -386,12 +396,16 @@ fn nominals() -> &'static Nominals {
                 };
                 ((row.module, name), (id, generics))
             })
-            .collect()
+            .collect();
+        Nominals {
+            by_name,
+            opaque_structs,
+        }
     })
 }
 
 fn lookup(head: &str, module: Option<&str>) -> Option<(NominalId, usize)> {
-    let nominals = nominals();
+    let nominals = &nominals().by_name;
     match head.split_once('.') {
         Some((module, name)) => nominals.get(&(Some(module), name)),
         None => nominals
