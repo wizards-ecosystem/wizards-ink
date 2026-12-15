@@ -6,6 +6,7 @@ import effect_rows
 import entail
 import entail.Entailment
 import generated
+import foreign
 import foreign_trees
 import inhabited
 import outline
@@ -194,6 +195,10 @@ pub fn declare(
         let module = module_of(d, index)
         let found = surface.check(&d.world, module, rows[module], packages, json, solved)
         d.diagnostics[index].extend(found)
+    }
+    for index in 0..d.units.len() {
+        d.at = index
+        binding_names(&d)
     }
     if json >= 0 {
         derive_codecs(&d, json, solved)
@@ -796,6 +801,116 @@ fn foreign_uses(d: inout Declarer, s: Syntax, node: NodeId, module: Int) {
             _ => {}
         }
     }
+}
+
+/// The `twin` and `error` words of each binding whose contract holds name what its wrappers
+/// reach, whether or not a function of the binding reaches it yet.
+fn binding_names(d: inout Declarer) {
+    let found = unit(d)
+    let items = found.outline.items
+    let module = module_of(d, d.at)
+    for index in 0..items.nodes.len() {
+        let node = items.nodes[index]
+        if items.kinds[index] != BindingDecl || !found.outline.wrappable.contains(node) {
+            continue
+        }
+        let def = foreign.read(found.syntax, node)
+        if let Some(twin) = header_word(def, "twin") {
+            if twin.text != "none"
+                && !d.world.modules[module].imports.contains_key(twin.text)
+                && !d.world.modules[module].failed.contains(twin.text) {
+                complain(
+                    &d,
+                    "foreign-clause-name",
+                    twin.start,
+                    twin.end,
+                    "`{twin.text}` names no module this module imports, and the `twin` clause names the module that answers for the library under simulation, or is `none`",
+                )
+            }
+        }
+        if let Some(error) = header_word(def, "error") {
+            let called = generated.from_code(def, found.outline.imports)
+            if let Some(message) = error_refusal(d.world, module, error.text, called) {
+                complain(&d, "foreign-clause-name", error.start, error.end, message)
+            }
+        }
+    }
+}
+
+/// The word of a header clause written as one word; any other shape is the contract's to refuse.
+fn header_word(def: foreign.Foreign, key: String) -> foreign.Word? {
+    let clause = foreign.find_clause(def.clauses, key) ?? return None
+    if clause.words.len() == 1 && !clause.words[0].string && clause.words[0].text != "" {
+        Some(clause.words[0])
+    } else {
+        None
+    }
+}
+
+/// Why `name` is no enum the wrappers can make from a native error code with the function at
+/// `called`, if it is not.
+fn error_refusal(
+    found: World,
+    module: Int,
+    name: String,
+    called: List<String>,
+) -> String? {
+    if found.modules[module].failed.contains(name) {
+        return None
+    }
+    let def =
+        found.modules[module].types[name]
+            ?? return Some(
+                "`{name}` names no enum this module declares or imports, and the `error` clause names the enum a native error code becomes",
+            )
+    let info = found.defs[def]
+    if info.kind != EnumDef {
+        let kind = if info.kind == ResourceDef { "resource" } else { "struct" }
+        return Some(
+            "`{name}` is a {kind}, not an enum, and the `error` clause names the enum a native error code becomes",
+        )
+    }
+    if info.generics.names.len() > 0 {
+        return Some(
+            "`{name}` takes type parameters, and the `error` clause names one enum a native error code becomes",
+        )
+    }
+    if makes(found, module, called, def) {
+        return None
+    }
+    let path = called.join(".")
+    Some(
+        "`{name}` needs `{path}(code: Int64) -> {name}` to make one from a native error code, and this module reaches no such function",
+    )
+}
+
+/// Whether the function the wrappers call at `called` from `module` takes an `Int64` and returns
+/// the enum `error`.
+fn makes(found: World, module: Int, called: List<String>, error: Int) -> Bool {
+    let (owner, name) = match called.len() {
+        1 => (module, called[0])
+        2 => (found.modules[module].imports[called[0]] ?? return false, called[1])
+        _ => return false
+    }
+    if owner != found.defs[error].module {
+        return false
+    }
+    for function in found.fns {
+        if function.module != owner || function.name != name || !function.public
+            || function.generics.names.len() > 0 {
+            continue
+        }
+        let params = function.signature.params
+        if params.len() != 1 || params[0].passing != ByValue
+            || found.types.kind(params[0].ty) != Scalar("Int") {
+            continue
+        }
+        match found.types.kind(function.signature.result) {
+            Nominal(def, args) if def == error && args.count == 0 => return true
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The first type a node holds directly.

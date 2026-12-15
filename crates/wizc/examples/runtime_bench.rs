@@ -10,6 +10,7 @@ mod native {
     use wizc::project::{self, ModuleData};
     use wizc::vm;
     use wizexec::authority::Launch;
+    use wizexec::authority::record::LaunchRecord;
     use wizexec::execution::ExecutionProfile;
     use wizexec::foreign::native::libraries::host_triple;
     use wizexec::foreign::sources::{LockedLibrary, Sources};
@@ -107,13 +108,17 @@ mod native {
         counters: wizexec::interp::heap::RuntimeCounters,
     }
 
-    /// One run's counters; on the native tier, the instructions counted are those the VM ran for
-    /// what native code handed back.
+    /// One run's counters, on the VM or as the executable's code loaded in process.
     fn count_report(options: &Options, native: bool) -> Result<Counted, String> {
         let (modules, checked, _) = checked_workload(options)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
+        let program = if native {
+            vm::compile_mono(&checked, &units)
+        } else {
+            vm::compile(&checked, &units)
+        }
+        .map_err(|error| error.to_string())?;
         if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
-            let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
             for (id, body) in program.bodies().iter().enumerate() {
                 eprintln!("body {id} {}", body.name);
                 for (pc, op) in body.code.iter().enumerate() {
@@ -121,27 +126,40 @@ mod native {
                 }
             }
         }
-        let sources = sources(&options.libraries)?;
-        let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
         let image_bytes = wizir::image::encode(&program)
             .map_err(|error| error.to_string())?
             .len();
-        let lowered = if native {
-            Some(wizgen::compile(&program)?)
-        } else {
-            None
+        let mut launch = Launch::unflagged_for(&program);
+        if let Some(sources) = sources(&options.libraries)? {
+            launch = launch.with_components(sources);
+        }
+        let record = LaunchRecord {
+            launch,
+            profile: ExecutionProfile::default(),
         };
-        let tier = lowered.as_ref().map(|native| vm::NativeTier {
-            program: &program,
-            native,
-        });
+        let loaded = native
+            .then(|| wizgen::load(&program, &record))
+            .transpose()?;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let arguments = std::iter::once(options.positional[0].clone())
+            .chain(options.arguments.iter().cloned())
+            .collect();
+        let mut driver = ProductionDriver::new(arguments, 7, &mut stdout, &mut stderr);
         wizc::memory::reset_runtime_counters();
-        let output = run_vm(&checked, &units, sources.as_ref(), tier, options);
+        let outcome = match &loaded {
+            Some(loaded) => wizbin::run_loaded::<wizbin::Core>(loaded, &mut driver),
+            None => vm::run_compiled_main(&program, &record.launch, &mut driver, record.profile),
+        };
         let counters = wizc::memory::runtime_counters();
         wizc::memory::stop_runtime_counters();
+        drop(driver);
+        if let Some(failure) = outcome.failure {
+            return Err(failure);
+        }
         Ok(Counted {
             workload: options.positional[0].clone(),
-            output: output?,
+            output: String::from_utf8(stdout).map_err(|error| error.to_string())?,
             image_bytes,
             counters,
         })
@@ -151,7 +169,6 @@ mod native {
         checked: &wizc::check::Checked,
         units: &[ModuleUnit<'_>],
         sources: Option<&Sources>,
-        tier: Option<vm::NativeTier<'_>>,
         options: &Options,
     ) -> Result<String, String> {
         let mut launch = Launch::unflagged(checked, units).map_err(|error| error.to_string())?;
@@ -164,13 +181,12 @@ mod native {
             .chain(options.arguments.iter().cloned())
             .collect();
         let mut driver = ProductionDriver::new(arguments, 7, &mut stdout, &mut stderr);
-        let outcome = vm::run_main_on(
+        let outcome = vm::run_main_with_profile(
             checked,
             units,
             &launch,
             &mut driver,
             ExecutionProfile::default(),
-            tier,
         );
         drop(driver);
         if let Some(failure) = outcome.failure {
@@ -247,7 +263,7 @@ mod native {
         let compile_ns = nanos(started);
 
         let sources = sources(&options.libraries)?;
-        let run = || run_vm(&checked, &units, sources.as_ref(), None, options);
+        let run = || run_vm(&checked, &units, sources.as_ref(), options);
         let mut report = measure("wizzy-vm", &options.positional[0], options, run)?;
         report.setup = Some(Setup {
             parse: parse_ns,

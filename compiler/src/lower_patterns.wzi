@@ -40,23 +40,41 @@ pub enum Taking {
 }
 
 /// What every part of one `take_apart` shares: the whole pattern, how its bindings take their
-/// parts, and where its wildcards' discarded parts go.
+/// parts, and where the parts it abandons go.
 struct Apart {
     pattern: NodeId
     taking: Taking
     discards: Discards
 }
 
-/// Alternatives share disposal positions. An unused register holds an empty value of its class.
+/// One position per linear part a wildcard matches or a `..` leaves, in the value's structural
+/// order ([R-CONTROL]). Alternatives share positions. An unused register holds an empty value of
+/// its class.
 struct Discards {
     positions: List<DiscardPosition>
     starts: Map<Int, Int>
     widths: Map<Int, Int>
+    lefts: Map<Int, List<Left>>
 }
 
 struct DiscardPosition {
     linear: Register?
     with_close: Register?
+}
+
+/// A field a struct or variant pattern's `..` leaves, and its position.
+struct Left {
+    field: Int
+    position: Int
+    ty: TypeId
+    class: Ownership
+}
+
+/// A part of a pattern in its value's structural order: a written sub-pattern, or a linear field
+/// its `..` leaves.
+enum Part {
+    Written(NodeId)
+    Leaves(Int, TypeId, Ownership)
 }
 
 /// Lowers a `match` or a `let` statement.
@@ -108,8 +126,9 @@ fn let_statement(l: inout Lowering, node: NodeId) -> Value? {
             let mark = l.b.mark()
             let found = lower.expr(&l, value, Anywhere) ?? return None
             let from = lower.read(l, found)
-            let bound = take_apart(&l, pattern, from, Kept) ?? return None
-            abandon(&l, from, value)
+            let at = lower.span(l, node)
+            let rest = from.index >= l.b.slots
+            let bound = take_apart(&l, pattern, from, Kept, at, rest) ?? return None
             l.b.free_to(mark)
             bound
         }
@@ -141,7 +160,7 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     let ty = lower.type_of(l, value) ?? return lower.broken(&l, "an untyped scrutinee")
     if from.index < l.b.slots || !lower_cleanup.needs_release(&l, ty) {
         let mark = tests(&l, pattern, from, fail)
-        let _ = bind(&l, pattern, from)
+        let _ = bind(&l, pattern, from, lower.span(l, pattern), false)
         l.b.free_to(mark)
         return
     }
@@ -149,11 +168,10 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     let failed = l.b.label()
     let passed = l.b.label()
     let mark = tests(&l, pattern, from, failed)
-    if !bind(&l, pattern, from) {
+    if !bind(&l, pattern, from, lower.span(l, pattern), true) {
         return
     }
     l.b.free_to(mark)
-    abandon(&l, from, value)
     let _ = l.b.jump(passed, at)
     l.b.bind(failed)
     abandon(&l, from, value)
@@ -161,8 +179,8 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     l.b.bind(passed)
 }
 
-/// Releases what a pattern's bindings left of the value a temporary `from`
-/// holds; a binding's slot keeps its residue to its scope's end.
+/// Releases the value a temporary `from` holds when no pattern took it; a binding's slot keeps
+/// its value to its scope's end.
 fn abandon(l: inout Lowering, from: Register, value: NodeId) {
     if from.index < l.b.slots {
         return
@@ -172,9 +190,16 @@ fn abandon(l: inout Lowering, from: Register, value: NodeId) {
 }
 
 /// Takes a value already in `from` apart into the slots an irrefutable or already tested pattern
-/// binds, each settled and owned in the innermost scope; false once the lowering stopped.
-pub fn bind(l: inout Lowering, pattern: NodeId, from: Register) -> Bool {
-    let slots = match take_apart(&l, pattern, from, Kept) {
+/// binds, each settled and owned in the innermost scope, releasing at `at` what it abandons and,
+/// when `rest`, first what is left of `from`; false once the lowering stopped.
+pub fn bind(
+    l: inout Lowering,
+    pattern: NodeId,
+    from: Register,
+    at: wirm.Span,
+    rest: Bool,
+) -> Bool {
+    let slots = match take_apart(&l, pattern, from, Kept, at, rest) {
         Some(slots) => slots
         None => return false
     }
@@ -281,19 +306,26 @@ fn match_arm(
             }
             pending.extend(view.children(l.s, part))
         }
-        let _ = take_apart(&l, pattern, from, Lent) ?? return None
+        let _ =
+            take_apart(&l, pattern, from, Lent, lower.span(l, pattern), false)
+                ?? return None
         let holds = lower.expr(&l, condition, Anywhere) ?? return None
         l.guard_cells.truncate(guard_cells)
         let _ = l.b.branch("JumpIfFalse", lower.read(l, holds), next, lower.span(l, arm))
         l.b.free_to(guard_mark)
     }
-    if !bind(&l, pattern, from) {
+    let owner = match_owner(&l, node, from)
+    let linear = match owner {
+        Some(ty) => lower.class(&l, ty) != Ownership.Counted
+        None => false
+    }
+    if !bind(&l, pattern, from, lower.span(l, pattern), linear) {
         return None
     }
-    if let Some(ty) = match_owner(&l, node, from) {
-        // The bindings own their copies now. A linear residue stays with the arm.
-        if lower.class(&l, ty) == Ownership.Counted {
-            lower_cleanup.let_go(&l, from)
+    if owner.is_some() {
+        // The bindings own their copies now, and the pattern released a linear residue.
+        lower_cleanup.let_go(&l, from)
+        if !linear {
             lower_cleanup.release(&l, [from.index], lower.span(l, node))
         }
     }
@@ -579,15 +611,20 @@ fn refuse(l: inout Lowering, what: String) -> Bool {
 
 /// Takes a matched value apart into the slots its pattern binds, each by one load along its path
 /// from `from`, and gives each named slot with its load. A resource is decomposed first. Wildcards
-/// leave copyable parts in place and release linear parts together once the pattern has bound.
+/// leave copyable parts in place. The linear parts they match and a `..` leaves are released
+/// together in reverse structural order once the pattern has bound. When
+/// `rest`, what is left of `from` goes first, as the whole value would have closed.
 pub fn take_apart(
     l: inout Lowering,
     pattern: NodeId,
     from: Register,
     taking: Taking,
+    at: wirm.Span,
+    rest: Bool,
 ) -> List<(Int, Int)>? {
     let mark = l.b.mark()
-    let apart = Apart(pattern, taking, discards: discard_layout(&l, pattern, taking))
+    let discards = discard_layout(&l, pattern, taking) ?? return None
+    let apart = Apart(pattern, taking, discards)
     var bound = List<(Int, Int)>()
     if !take(&l, apart, pattern, from, [], &bound) {
         return None
@@ -601,7 +638,14 @@ pub fn take_apart(
             dropping.push(reg.index)
         }
     }
-    lower_cleanup.release(&l, dropping, lower.span(l, pattern))
+    if rest {
+        let ty = lower.type_of(l, pattern) ?? return lower.stop(&l, "an untyped pattern")
+        lower_cleanup.discard(&l, from, ty, pattern)
+    }
+    if dropping.len() > 0 && l.b.reachable() {
+        l.pattern_cleanups.add(l.b.ops.len())
+        lower_cleanup.release(&l, dropping.reversed(), at)
+    }
     l.b.free_to(mark)
     Some(bound)
 }
@@ -624,7 +668,6 @@ fn take(
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
             var root = from
             var base = path
-            var behind = List<(Int, TypeId)>()
             let parts = match l.typed.matched[row] {
                 Some(BindsSlot(slot)) if wildcard(l, node) => {
                     if let Some(pos) = apart.discards.starts[node.index] {
@@ -652,25 +695,14 @@ fn take(
                     }
                     []
                 }
-                Some(MatchesVariant(def, variant, parts)) => {
-                    if apart.taking == Kept {
-                        let payload = l.world.defs[def].variants[variant].payload
-                        let args = arguments(&l, node) ?? return false
-                        behind = left_behind(&l, payload, args, parts)
-                    }
-                    parts
-                }
+                Some(MatchesVariant(_, _, parts)) => parts
                 Some(MatchesStruct(def, parts)) => {
-                    if apart.taking == Kept {
+                    if apart.taking == Kept && l.world.defs[def].kind == ResourceDef {
                         let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
                         let args = arguments(&l, node) ?? return false
-                        behind = left_behind(&l, fields, args, parts)
-                        if l.world.defs[def].kind == ResourceDef {
-                            root =
-                                decompose(&l, node, from, path, fields, args)
-                                    ?? return false
-                            base = []
-                        }
+                        root =
+                            decompose(&l, node, from, path, fields, args) ?? return false
+                        base = []
                     }
                     parts
                 }
@@ -678,12 +710,14 @@ fn take(
                     numbered(view.children(l.s, node))
                 None => return refuse(&l, "a pattern the check left unresolved")
             }
+            for left in apart.discards.lefts[node.index] ?? [] {
+                leave(&l, apart, left, root, base, node)
+            }
             for (field, inner) in parts {
                 if !take(&l, apart, inner, root, extended(base, field), &bound) {
                     return false
                 }
             }
-            release_behind(&l, node, root, base, behind)
             if root != from {
                 let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
                 lower_cleanup.discard(&l, root, ty, node)
@@ -838,8 +872,34 @@ fn bind_wildcard(
     pos: DiscardPosition,
 ) {
     let ty = l.typed.slots[slot]
-    let class = lower.class(&l, ty)
+    discard_into(&l, pos, ty, lower.class(&l, ty), from, path, lower.span(l, node))
+}
+
+/// Moves the linear field `left` of the value at `path` of `from` into its position.
+fn leave(
+    l: inout Lowering,
+    apart: Apart,
+    left: Left,
+    from: Register,
+    path: List<Proj>,
+    node: NodeId,
+) {
+    let pos = apart.discards.positions[left.position]
     let at = lower.span(l, node)
+    discard_into(&l, pos, left.ty, left.class, from, extended(path, left.field), at)
+}
+
+/// Moves the abandoned part at `path` of `from` into the register of its class at its position,
+/// emptying the other.
+fn discard_into(
+    l: inout Lowering,
+    pos: DiscardPosition,
+    ty: TypeId,
+    class: Ownership,
+    from: Register,
+    path: List<Proj>,
+    at: wirm.Span,
+) {
     let dst = if class == Ownership.Resource {
         empty_discard(&l, pos.linear, Ownership.Linear, at)
         pos.with_close.unwrap()
@@ -859,15 +919,37 @@ fn empty_discard(l: inout Lowering, reg: Register?, class: Ownership, at: wirm.S
     }
 }
 
-fn pattern_parts(l: Lowering, node: NodeId) -> List<NodeId> {
-    let row = typed.row(l.typed, node) ?? return []
-    match l.typed.matched[row] {
-        Some(MatchesVariant(_, _, parts)) | Some(MatchesStruct(_, parts)) =>
-            parts.map(fn((_, node)) { node })
+/// A pattern's parts in its value's structural order: a struct's or variant's in declaration
+/// order, each linear field its `..` leaves among them; none once the lowering stopped.
+fn ordered_parts(l: inout Lowering, node: NodeId) -> List<Part>? {
+    let row = typed.row(l.typed, node) ?? return Some([])
+    let (declared, parts) = match l.typed.matched[row] {
+        Some(MatchesVariant(def, variant, parts)) =>
+            (l.world.defs[def].variants[variant].payload, parts)
+        Some(MatchesStruct(def, parts)) =>
+            (l.world.defs[def].fields.map(fn(field) { field.ty }), parts)
         _ if view.kind(l.s, node) == TuplePat || view.kind(l.s, node) == OrPat =>
-            view.children(l.s, node)
-        _ => []
+            return Some(view.children(l.s, node).map(fn(child) { Part.Written(child) }))
+        _ => return Some([])
     }
+    let args = arguments(&l, node) ?? return None
+    var written = Map<Int, NodeId>()
+    for (field, inner) in parts {
+        written[field] = inner
+    }
+    var found = List<Part>()
+    for at in 0..declared.len() {
+        if let Some(inner) = written[at] {
+            found.push(Part.Written(inner))
+            continue
+        }
+        let ty = types.instantiate(&l.world.types, declared[at], args)
+        let class = lower.class(&l, ty)
+        if let Ownership.Linear | Ownership.Resource = class {
+            found.push(Leaves(at, ty, class))
+        }
+    }
+    Some(found)
 }
 
 fn pattern_class(l: inout Lowering, node: NodeId) -> Ownership {
@@ -875,15 +957,21 @@ fn pattern_class(l: inout Lowering, node: NodeId) -> Ownership {
     lower.class(&l, ty)
 }
 
-/// Sum the children of a product, but reserve only the widest alternative in each choice.
-fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards {
-    var layout = Discards(positions: [], starts: Map<Int, Int>(), widths: Map<Int, Int>())
+/// Sum the parts of a product, but reserve only the widest alternative in each choice.
+fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards? {
+    var layout = Discards(
+        positions: [],
+        starts: Map<Int, Int>(),
+        widths: Map<Int, Int>(),
+        lefts: Map<Int, List<Left>>(),
+    )
     if taking == Lent {
-        return layout
+        return Some(layout)
     }
     if let Plain | Counted = pattern_class(&l, root) {
-        return layout
+        return Some(layout)
     }
+    var ordered = Map<Int, List<Part>>()
     let first = root.index - l.s.tree.size[root.index] + 1
     for at in first..=root.index {
         let node = NodeId(index: at)
@@ -893,14 +981,21 @@ fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards {
                 width = 1
             }
         } else {
+            let parts = ordered_parts(&l, node) ?? return None
             let choice = view.kind(l.s, node) == OrPat
-            for child in pattern_parts(l, node) {
-                let held = layout.widths[child.index] ?? 0
+            for part in parts {
+                let held = match part {
+                    Part.Written(child) => layout.widths[child.index] ?? 0
+                    Leaves(_, _, _) => 1
+                }
                 if !choice {
                     width += held
                 } else if held > width {
                     width = held
                 }
+            }
+            if parts.len() > 0 {
+                ordered[at] = parts
             }
         }
         if width > 0 {
@@ -917,24 +1012,41 @@ fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards {
         }
         layout.starts[node.index] = start
         if wildcard(l, node) {
-            if pattern_class(&l, node) == Ownership.Resource {
-                if layout.positions[start].with_close.is_none() {
-                    layout.positions[start].with_close = Some(l.b.temp())
-                }
-            } else if layout.positions[start].linear.is_none() {
-                layout.positions[start].linear = Some(l.b.temp())
-            }
+            reserve(&l, &layout.positions[start], pattern_class(&l, node))
         }
         let choice = view.kind(l.s, node) == OrPat
         var next = start
-        for child in pattern_parts(l, node) {
-            pending.push((child, next))
-            if !choice {
-                next += layout.widths[child.index] ?? 0
+        var lefts = List<Left>()
+        for part in ordered[node.index] ?? [] {
+            match part {
+                Part.Written(child) => {
+                    pending.push((child, next))
+                    if !choice {
+                        next += layout.widths[child.index] ?? 0
+                    }
+                }
+                Leaves(field, ty, class) => {
+                    reserve(&l, &layout.positions[next], class)
+                    lefts.push(Left(field, position: next, ty, class))
+                    next += 1
+                }
             }
         }
+        if lefts.len() > 0 {
+            layout.lefts[node.index] = lefts
+        }
     }
-    layout
+    Some(layout)
+}
+
+fn reserve(l: inout Lowering, pos: inout DiscardPosition, class: Ownership) {
+    if class == Ownership.Resource {
+        if pos.with_close.is_none() {
+            pos.with_close = Some(l.b.temp())
+        }
+    } else if pos.linear.is_none() {
+        pos.linear = Some(l.b.temp())
+    }
 }
 
 /// The type arguments of the value a nominal pattern matches.
@@ -944,55 +1056,6 @@ fn arguments(l: inout Lowering, node: NodeId) -> List<TypeId>? {
         Nominal(_, run) => Some(types.items(l.world.types, run))
         _ => lower.stop(&l, "a nominal pattern over another type")
     }
-}
-
-/// The resources a pattern's `..` leaves behind: each field or payload of `declared` the pattern
-/// does not name whose value holds one, with its type.
-fn left_behind(
-    l: inout Lowering,
-    declared: List<TypeId>,
-    args: List<TypeId>,
-    parts: List<(Int, NodeId)>,
-) -> List<(Int, TypeId)> {
-    var found = List<(Int, TypeId)>()
-    for at in 0..declared.len() {
-        if parts.any(fn((field, _)) { field == at }) {
-            continue
-        }
-        let part = types.instantiate(&l.world.types, declared[at], args)
-        if lower.class(&l, part) == Ownership.Resource {
-            found.push((at, part))
-        }
-    }
-    found
-}
-
-/// Moves each resource a pattern's `..` leaves behind out of the value at `path` of `from` and
-/// releases them together, newest first, once the pattern's own parts are taken, so their `close`
-/// runs where the pattern does, as stage 0 disposes of what a pattern leaves.
-fn release_behind(
-    l: inout Lowering,
-    node: NodeId,
-    from: Register,
-    path: List<Proj>,
-    behind: List<(Int, TypeId)>,
-) {
-    if behind.len() == 0 {
-        return
-    }
-    let at = lower.span(l, node)
-    var taken = List<Int>()
-    for (field, ty) in behind {
-        let reg = l.b.temp()
-        let place = wirm.Place(
-            root: Local(from),
-            path: wirm.path(&l.program, extended(path, field)),
-        )
-        let pc = l.b.load(reg, wirm.Operand(place, mode: Moved), at)
-        lower.writes(&l, pc, ty)
-        taken.push(reg.index)
-    }
-    lower_cleanup.release(&l, taken, at)
 }
 
 /// Takes a resource matched whole apart so its fields can be moved out ([ADR-0209]): in place at
@@ -1039,7 +1102,8 @@ fn decompose(
     Some(into)
 }
 
-/// Whether a pattern binds a name anywhere inside it.
+/// Whether a pattern binds a name, takes a resource apart or abandons a linear part anywhere
+/// inside it.
 fn binds(l: inout Lowering, pattern: NodeId) -> Bool {
     var pending = [pattern]
     while let Some(node) = pending.pop() {
@@ -1058,6 +1122,13 @@ fn binds(l: inout Lowering, pattern: NodeId) -> Bool {
                 }
                 Some(MatchesStruct(def, _)) if l.world.defs[def].kind == ResourceDef =>
                     return true
+                Some(MatchesStruct(_, _)) | Some(MatchesVariant(_, _, _)) => {
+                    for part in ordered_parts(&l, node) ?? [] {
+                        if let Leaves(_, _, _) = part {
+                            return true
+                        }
+                    }
+                }
                 _ => {}
             }
         }

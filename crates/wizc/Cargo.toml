@@ -48,6 +48,10 @@ cap-std.workspace = true
 wizcomp.workspace = true
 wizgen.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+wizbin.workspace = true
+wizbin-component = { path = "../wizbin-component" }
+
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
 libc.workspace = true
 rustix.workspace = true

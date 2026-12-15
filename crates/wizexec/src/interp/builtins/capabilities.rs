@@ -18,6 +18,9 @@ use super::{BuiltinArgs, Host, RawOutcome};
 
 const READ: i64 = 1;
 const WRITE: i64 = 2;
+/// The places of `Changed` and `Unsynced` in `fs.Error`.
+const FS_CHANGED: u32 = 5;
+const FS_UNSYNCED: u32 = 6;
 
 type ChildIdentity = (i64, i64, String);
 
@@ -646,6 +649,16 @@ impl dyn Host + '_ {
                 granted: format!("nothing on this host: {what}"),
                 enforcer: Enforcer::Unsupported,
             }),
+            FsFailure::Changed(message) => self.err_value(Value::new_enum(
+                self.world().fs_error,
+                FS_CHANGED,
+                [Value::str(message)],
+            )),
+            FsFailure::Unsynced(message) => self.err_value(Value::new_enum(
+                self.world().fs_error,
+                FS_UNSYNCED,
+                [Value::str(message)],
+            )),
         }
     }
 
@@ -873,6 +886,7 @@ impl dyn Host + '_ {
                 dir,
                 path: path.clone().into(),
                 bytes: args.bytes(2).as_slice().to_vec(),
+                expected: observed(&args[3]),
             },
             C::RenameReplace => FsRequest::Rename {
                 dir,
@@ -1035,8 +1049,33 @@ fn metadata(found: Metadata) -> Value {
             Value::Int(found.size as i64),
             Value::Int(found.modified_ms),
             Value::str(found.identity),
+            Value::Bool(found.read_only),
         ],
     )
+}
+
+/// The `fs.Metadata?` a guest passed, as the host compares it.
+fn observed(value: &Value) -> Option<Metadata> {
+    let Value::Enum(payload) = value else {
+        unreachable!("a checked fs.Metadata? argument")
+    };
+    if payload.variant() != 0 {
+        return None;
+    }
+    let found = &payload[0];
+    let Some((_, kind)) = field(found, 0).variant_of() else {
+        unreachable!("a checked fs.Kind field")
+    };
+    let Value::Bool(read_only) = field(found, 4) else {
+        unreachable!("a checked Bool field")
+    };
+    Some(Metadata {
+        kind: files::Kind::of_variant(kind),
+        size: int(field(found, 1)) as u64,
+        modified_ms: int(field(found, 2)),
+        identity: text(field(found, 3)).to_string(),
+        read_only: *read_only,
+    })
 }
 
 fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {

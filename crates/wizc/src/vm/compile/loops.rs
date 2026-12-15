@@ -197,7 +197,8 @@ impl Compiler<'_> {
                 at,
             );
         }
-        self.bind(pat, item, at);
+        let span = self.ast(module).expr(body).span;
+        self.bind(pat, item, At { span, ..at });
         self.enter_loop();
         let scratch = self.temp();
         self.after_expr(body, scratch, move |this| {

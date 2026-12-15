@@ -198,6 +198,12 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False)
             shutil.copy2(source, standard)
         shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
         (wizzy / "toolchain.toml").write_text(toolchain_file(stage_root / "bin" / f"wzi{EXE}"), encoding="utf-8")
+        checked = subprocess.run(
+            [str(stage_root / "bin" / f"wzi{EXE}"), "check", "--std", "--deny-warnings"],
+            capture_output=True, text=True,
+        )
+        if checked.returncode:
+            sys.exit(f"the staged standard library does not check clean:\n{checked.stdout}{checked.stderr}")
         digests = {}
         for name in RUNTIME_ARCHIVES.values():
             archive = files / name

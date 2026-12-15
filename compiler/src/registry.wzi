@@ -391,7 +391,8 @@ pub fn manifest_of(registry: Registry, tree: String) -> Result<List<TreeFile>, L
     }
     match fs.read_bytes(folder, "wzi.toml") {
         Ok(content) => Ok([loader.tree_file("wzi.toml", content)])
-        Err(_) => Ok([])
+        Err(fs.Error.NotFound(_)) => Ok([])
+        Err(error) => Err(loader.cannot_read("{path}/wzi.toml", manifest.reason(error)))
     }
 }
 

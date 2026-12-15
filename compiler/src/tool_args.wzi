@@ -3,7 +3,9 @@ import diagnostics
 
 /// A subcommand's command line as stage 0's parser reads it: flags and options, each at most
 /// once, then the required positionals and up to `optional` more, any number when None. `brief`
-/// is the `-h` text where it differs from the `--help` text.
+/// is the `-h` text where it differs from the `--help` text. Each pair in `conflicts` names two
+/// arguments that cannot be given together: a flag or option by its name, the positionals by
+/// their shown name, such as `[FILE]`.
 pub struct Spec {
     command: String
     help: String
@@ -13,6 +15,7 @@ pub struct Spec {
     required: List<String>
     optional: Int?
     usage: String
+    conflicts: List<(String, String)>
 }
 
 /// An option that takes a value, such as `--format <FORMAT>`; any value when `values` is empty.
@@ -34,6 +37,7 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
     var flags = Set<String>()
     var values = Map<String, String>()
     var positionals = List<String>()
+    var given = List<String>()
     var literal = false
     var at = 0
     while at < words.len() {
@@ -48,6 +52,9 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                         accepted.usage,
                     )
                 }
+            }
+            if positionals.len() == 0 {
+                given.push("")
             }
             positionals.push(word)
             continue
@@ -95,6 +102,7 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                 invalid(choice, "invalid value '{shown}' for '{choice.shown}'")
             }
             values[name] = value
+            given.push(name)
         } else if accepted.flags.contains(name) {
             if let Some(value) = attached {
                 refuse(
@@ -107,6 +115,7 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                 repeated(accepted, name)
             }
             flags.add(name)
+            given.push(name)
         } else {
             let shown = diagnostics.visible(word)
             refuse(
@@ -114,6 +123,34 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                 "unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n",
                 accepted.usage,
             )
+        }
+    }
+    for name in given {
+        for (one, two) in accepted.conflicts {
+            for (former, latter) in [(one, two), (two, one)] {
+                if names([name], former) && names(given, latter) {
+                    var usage = given
+                        .filter(fn(other) { other != "" && other != latter })
+                        .map(
+                            fn(other) {
+                                accepted
+                                    .options
+                                    .filter(fn(choice) { choice.name == other })
+                                    .get(0)
+                                    .map(fn(choice) { choice.shown })
+                                    ?? other
+                            },
+                        )
+                    if !former.starts_with("-") {
+                        usage.push(former.replace("[", "<").replace("]", ">"))
+                    }
+                    refuse(
+                        accepted,
+                        "the argument '{former}' cannot be used with '{latter}'\n",
+                        usage.join(" "),
+                    )
+                }
+            }
         }
     }
     if positionals.len() < accepted.required.len() {
@@ -126,6 +163,12 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
         )
     }
     Some(Parsed(flags, values, positionals))
+}
+
+/// Whether `given` holds the argument `name` names: a flag or option by its name, the
+/// positionals by any other.
+fn names(given: List<String>, name: String) -> Bool {
+    given.contains(if name.starts_with("-") { name } else { "" })
 }
 
 fn repeated(accepted: Spec, shown: String) uses io, proc {

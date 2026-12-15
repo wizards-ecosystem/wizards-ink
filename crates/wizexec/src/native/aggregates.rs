@@ -123,8 +123,7 @@ impl NativeObject {
             | Self::Guest(_)
             | Self::Block(_)
             | Self::Cell(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => {}
+            | Self::ScalarClosure(_) => {}
         }
     }
 }

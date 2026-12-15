@@ -526,16 +526,35 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
         .files
         .get_mut(&format!("{STANDARD}/json.wzi"))
         .expect("the Wizzy source of std.json");
-    json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
+    json.extend_from_slice(
+        b"\npub fn bad_probe() { let _ = 1.never_existing_method() }\ntest \"local\" { assert true }\n",
+    );
     let (code, stdout, stderr) = run(&standard_error, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    // The toolchain checks standard-library bodies when it is built; a project check reports none.
-    assert!(!stderr.contains("std/json.wzi"), "{stderr}");
+    assert!(!stdout.contains("std/json.wzi"), "{stdout}");
     assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
+    let (code, stdout, stderr) = run(&standard_error, &["check", "--std"]);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("error[unknown-method]"), "{stdout}");
+    assert!(stdout.contains("std/json.wzi"), "{stdout}");
+    assert!(!stdout.contains("std: ok"), "{stdout}");
+
+    standard_error.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import std.json\nfn main() { json.bad_probe() }\n".to_vec(),
+    );
+    for command in [&args[..], &["check", "project"]] {
+        let (code, stdout, stderr) = run(&standard_error, command);
+        assert_eq!(code, 1, "{stdout} {stderr}");
+        assert!(
+            format!("{stdout}{stderr}").contains("unknown-method"),
+            "{stdout} {stderr}"
+        );
+    }
 
     let mut missing = args;
     missing[2] = "missing";
@@ -808,11 +827,11 @@ fn a_foreign_callback_must_finish_without_parking() {
     let source = r#"
 import std.time
 
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 
@@ -1055,6 +1074,11 @@ fn main() uses io {
     for (source, code, occurrences) in [
         (source.to_string(), "unused-result", 2),
         (
+            read_case("two_conversions_do_not_both_apply.wzi"),
+            "ambiguous-conversion",
+            1,
+        ),
+        (
             read_case("a_live_resource_is_not_overwritten.wzi"),
             "resource-overwritten",
             2,
@@ -1080,7 +1104,6 @@ fn main() uses io {
             1,
         ),
     ] {
-        // As the bootstrap's stdin comparison does: a canonical file name, shown as `<stdin>`.
         let module = analyzed_at("main", "stdin.wzi", source.clone(), Level::CURRENT);
         let modules = project::with_prelude(vec![module]).unwrap();
         let checked = project::check_modules(&modules, 0).unwrap();
@@ -1508,6 +1531,39 @@ fn every_input_declares_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Signatures);
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn generated_bindings_agree(seeds: &[u64], cases: usize, mutations: usize) {
+    let files = standard_files();
+    let sources = super::binding::sources(seeds, cases, mutations);
+    assert!(!sources.is_empty());
+    let mut failures = Vec::new();
+    for (label, source) in &sources {
+        let module = project::analyze_source("main", "main.wzi", source.clone())
+            .expect("stage 0 analyzes the input");
+        let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
+        for stage in [Stage::Signatures, Stage::Bodies] {
+            let expected = stage.stage_0(&modules, "", 0);
+            let actual = frontend_run(&["internal", stage.source_mode()], &files, source);
+            let label = format!("{label}, {}", stage.source_mode());
+            compare_dumps(&label, &expected, actual, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_bindings_declare_and_type_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(&[1, 2], 1, 3);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "every seed, run by the nightly soak"]
+fn every_generated_binding_declares_and_types_alike_in_wizzy_and_stage_0() {
+    generated_bindings_agree(super::generated::SEEDS, 4, 12);
+}
+
 #[test]
 fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(64, Stage::Bodies);
@@ -1676,6 +1732,17 @@ const INDEX_IMAGE: &str = "crates/wizc/tests/programs/core/a_list_read_raises_at
 const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 
+fn image_probe(case: &Case) -> bool {
+    matches!(
+        case.label.as_str(),
+        INDEX_IMAGE
+            | COMPOUND_IMAGE
+            | "crates/wizc/tests/programs/projects/wrapper_names"
+            | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
+            | "crates/wizc/tests/programs/core/a_nested_let_pattern_closes_what_its_parts_leave.wzi"
+    )
+}
+
 enum ImageFailure {
     Refused(String),
     Failed(String),
@@ -1750,9 +1817,6 @@ fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
         .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
 }
 
-/// A case's image from the Wizzy compiler verifies against its checked source and, when the program has a `main`, run
-/// under the launch computed from that source, runs as the VM runs the source: the same output and exit code, and
-/// the counter laws optimisation does not change.
 fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
@@ -1810,15 +1874,12 @@ fn compare_image_on(
   Wizzy image:  {ours:?}"
         ));
     }
-    match wizgen::compile(program) {
-        Ok(native) => {
-            let run = observe(built, case, Engine::CompiledNative(program, &native));
-            if run != image {
-                failures.push(format!(
-                    "the Wizzy image diverged on the native tier\n  VM: {image:?}\n  native: {run:?}"
-                ));
-            }
-        }
+    match observe_loaded(built, case, program, true) {
+        Ok(native) => failures.extend(loaded_divergence(
+            "the Wizzy image's native code",
+            &image,
+            &native,
+        )),
         Err(error) => failures.push(format!(
             "native lowering of the Wizzy image failed: {error}"
         )),
@@ -1826,18 +1887,17 @@ fn compare_image_on(
     (image, failures)
 }
 
-/// Every `sample`th run program and project among those `WIZZY_CASES` selects runs alike from the Wizzy compiler's
-/// image.
 fn images_run_alike(sample: usize) {
-    let cases = cases();
-    let eligible = |case: &Case| selected(&case.label) && runs(case);
-    let count = cases.iter().filter(|case| eligible(case)).count();
-    require_selection(count);
-    let failures = on_workers_where(&cases, sample, eligible, runs_alike_from_its_image);
-    eprintln!(
-        "images: {} of {count} programs and projects compared",
-        count.div_ceil(sample)
-    );
+    let chosen: Vec<_> = cases()
+        .into_iter()
+        .filter(|case| selected(&case.label) && runs(case))
+        .enumerate()
+        .filter(|(at, case)| at % sample == 0 || image_probe(case))
+        .map(|(_, case)| case)
+        .collect();
+    require_selection(chosen.len());
+    let failures = on_workers_where(&chosen, 1, |_| true, runs_alike_from_its_image);
+    eprintln!("images: {} programs and projects compared", chosen.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

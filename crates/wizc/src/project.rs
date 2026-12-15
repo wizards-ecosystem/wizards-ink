@@ -34,8 +34,8 @@ pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with
 pub(super) use loading::{
     ModuleImports, ModuleOrigin, ProgramModule, append_prelude_with_analyzer,
     append_prelude_with_analyzer_capacity, count_in_program_order, load_program_with_analyzer,
-    load_project_recoverable_with_analyzer, load_project_with_analyzer, local_imports,
-    same_standard_imports, standard_imports,
+    load_project_recoverable_with_analyzer, load_project_with_analyzer,
+    load_standard_with_analyzer, local_imports, same_standard_imports, standard_imports,
 };
 pub(crate) use loading::{
     admit_module_data_collection_owner, admit_module_data_owner,
@@ -266,24 +266,6 @@ impl ModuleData {
     /// Whether this module came from the embedded standard sources.
     pub fn is_standard(&self) -> bool {
         self.standard.is_some()
-    }
-
-    /// Whether `span` lies inside a function's or a test's body in an embedded standard module. The
-    /// toolchain checks those once when it is built, so a project check reports none of them.
-    pub(crate) fn in_standard_body(&self, span: wizir::span::Span) -> bool {
-        if !self.is_standard() {
-            return false;
-        }
-        let module = self.ast();
-        module.items.iter().any(|item| {
-            let body = match item {
-                ast::Item::Fn(function) => function.body,
-                ast::Item::Test(test) => test.body,
-                _ => return false,
-            };
-            let held = module.expr(body).span;
-            held.start <= span.start && span.end <= held.end
-        })
     }
 
     /// Whether the root package owns this module; the resolved package graph labels the root package's scope empty.

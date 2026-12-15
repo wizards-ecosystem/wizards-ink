@@ -33,7 +33,8 @@ pub trait Extension: Sized {
     ) -> Outcome;
 }
 
-pub(super) struct Core;
+#[derive(Debug)]
+pub struct Core;
 
 impl Extension for Core {
     const COMPONENTS: bool = false;
@@ -177,9 +178,8 @@ impl<E: Extension> Machine<'_, E> {
                 ));
             }
         };
-        let Some(mut state) = start(self.native, body, args) else {
-            return Err(self.raise(module, span, "the import has no compiled entry".into()));
-        };
+        let mut state =
+            start(self.native, body, args).map_err(|error| self.raise(module, span, error))?;
         state.set_captures(captures);
         let info = self.program.body(body);
         state.box_parameters(&info.cells, info.param_count());
@@ -236,11 +236,16 @@ impl<E: Extension> Machine<'_, E> {
                     scopes -= 1;
                     execution.exit_scope(scopes, Vec::new(), self);
                 }
-                Ok(NativeExecutionStep::Suspended(..)) => {
+                Ok(NativeExecutionStep::Suspended(chunk, _)) => {
                     let (body, pc) = execution.state().current();
                     let info = self.program.body(body);
-                    let failure = self.raise(info.module, info.spans[pc as usize],
-                        "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn".into());
+                    let message = match chunk {
+                        NativeChunk::VmFallback => "compiled code tried to enter the bytecode VM",
+                        _ => {
+                            "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn"
+                        }
+                    };
+                    let failure = self.raise(info.module, info.spans[pc as usize], message.into());
                     execution.fail(self, failure);
                 }
                 Ok(NativeExecutionStep::RetireScope { scope, .. }) => {

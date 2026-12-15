@@ -12,11 +12,11 @@ fn a_named_twin_refuses_a_callback_that_parks() {
 import helper
 import std.time
 
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 
@@ -55,11 +55,11 @@ pub fn each(visit: fn(Int) -> Int uses time) -> Int uses time {
 #[test]
 fn a_native_twin_qualifier_requires_its_import() {
     let source = r#"
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 
@@ -84,7 +84,7 @@ fn main() {
     let missing = format!("{source}\nfn add(fake: Int) -> Int {{ fake }}\n");
     let diagnostics = qualified_project_diagnostics(&missing, "");
     let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
-    assert_eq!(codes, ["unknown-name"]);
+    assert_eq!(codes, ["foreign-clause-name", "unknown-name"]);
 
     let imported = format!("import helper as fake\n{source}");
     let helper = "pub fn add(n: Int) -> Int { n + 1 }\n";
@@ -102,11 +102,11 @@ fn both_nullable_native_handle_spellings_run_from_verified_images() {
     use wizexec::runtime::ProductionDriver;
 
     let source = r#"
-enum CbError {
+pub enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 
@@ -332,11 +332,9 @@ fn the_compiler_reproduces_its_image_and_executable() {
     );
     let pinned = cases
         .iter()
-        .filter(|case| case.project.is_none() && runs(case))
+        .filter(|case| runs(case) && (case.project.is_none() || image_probe(case)))
         .enumerate()
-        .filter(|(at, case)| {
-            at % 32 == 0 || matches!(case.label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE)
-        })
+        .filter(|(at, case)| at % 32 == 0 || image_probe(case))
         .map(|(_, case)| case);
     let tally = Mutex::new(OracleTally::new());
     for case in pinned.chain([&hole]) {
@@ -835,7 +833,7 @@ impl Generations<'_> {
             let (out, error) = self.compare_output(input, &["internal", "fmt"], 1);
             assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
         }
-        let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
+        let module = analyzed_at("main", "stdin.wzi", case.source.clone(), case.level);
         let mut expected = if case.mode == Mode::Run {
             let modules = project::with_prelude(vec![module]).expect("load standard sources");
             let checked = project::check_modules(&modules, 0).expect("check source");

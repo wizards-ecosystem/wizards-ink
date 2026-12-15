@@ -323,7 +323,6 @@ pub fn place(
     uses fs
 {
     let cache = ".wzi/cache"
-    let partial = "{cache}/.partial-{tree}"
     let failed =
         fn(error: fs.Error) {
             manifest.refusal(
@@ -336,28 +335,69 @@ pub fn place(
     if let Err(error) = fs.mkdir_all(project, cache) {
         return Err(failed(error))
     }
-    let _ = fs.remove_dir_all(project, partial)
+    let target = cache_path(tree)
+    match fs.lstat(project, target) {
+        Ok(found) if found.kind == fs.Kind.Dir =>
+            return verify_cached(project, target, tree)
+        Ok(_) => {
+            let why = "the cache entry is not a directory"
+            return Err(manifest.refusal("artifact-mismatch", target, None, why))
+        }
+        Err(fs.Error.NotFound(_)) => {}
+        Err(error) => return Err(failed(error))
+    }
+    var partial = ""
+    for slot in 0..1024 {
+        let candidate = "{cache}/.partial-{tree}-{slot}"
+        match fs.mkdir(project, candidate) {
+            Ok(()) => {
+                partial = candidate
+                break
+            }
+            Err(error) => {
+                if fs.stat(project, candidate).is_err() {
+                    return Err(failed(error))
+                }
+            }
+        }
+    }
+    if partial == "" {
+        let why = "no staging directory is available for {tree}"
+        return Err(manifest.refusal("cannot-write", cache, None, why))
+    }
     let written = write_tree(project, partial, files)
     let placed = match written {
-        Ok(()) => fs.rename_replace(project, partial, cache_path(tree))
+        Ok(()) => fs.rename_replace(project, partial, target)
         Err(error) => Err(error)
     }
     match placed {
         Ok(()) => Ok(())
+        Err(fs.Error.Unsynced(why)) => Err(failed(fs.Error.Unsynced(why)))
         Err(error) => {
             let _ = fs.remove_dir_all(project, partial)
             match fs.stat(project, cache_path(tree)) {
-                Ok(found) if found.kind == fs.Kind.Dir && written.is_ok() => Ok(())
+                Ok(found) if found.kind == fs.Kind.Dir && written.is_ok() =>
+                    verify_cached(project, target, tree)
                 _ => Err(failed(error))
             }
         }
     }
 }
 
+fn verify_cached(project: fs.Dir, path: String, tree: String) -> Result<(), LoadError>
+    uses fs.read
+{
+    let files = try loader.package_tree(project, path, path)
+    if loader.tree_digest(files) != tree {
+        let why = "the cached files do not hash to {tree}"
+        return Err(manifest.refusal("artifact-mismatch", path, None, why))
+    }
+    Ok(())
+}
+
 fn write_tree(project: fs.Dir, at: String, files: List<TreeFile>) -> Result<(), fs.Error>
     uses fs.write
 {
-    try fs.mkdir(project, at)
     for file in files {
         let (parent, _) = tool_paths.split(file.path)
         if parent != "" {

@@ -18,10 +18,10 @@ use wizc::{project, vm};
 
 #[cfg(not(target_family = "wasm"))]
 #[path = "elaborate.rs"]
-mod elaborate;
+pub(crate) mod elaborate;
 #[cfg(not(target_family = "wasm"))]
 #[path = "world.rs"]
-mod world;
+pub(crate) mod world;
 
 pub(super) const PRELUDE: &str =
     include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
@@ -286,19 +286,6 @@ impl Piece {
     }
 }
 
-/// How much of a native-enabled run ran as compiled code.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Admission {
-    /// `main` entered compiled code at its first instruction and no chunk handed one back to the VM.
-    Complete,
-    /// Compiled code ran some regions and the VM ran the rest.
-    Regional,
-    /// The VM ran the whole program.
-    Vm,
-}
-
-/// `template` with each `{}` filled from `holes` in turn, as `format!` does.
 pub(super) fn fill(template: &str, holes: Vec<Code>) -> Code {
     fill_named(template, holes, &[])
 }
@@ -1408,49 +1395,37 @@ fn walk_and_compile(checked: &wizc::check::Checked, units: &[ModuleUnit<'_>]) ->
 fn native_runs(
     checked: &wizc::check::Checked,
     units: &[ModuleUnit<'_>],
-) -> Result<(NativeRan, Admission), String> {
+) -> Result<NativeRan, String> {
     let program = vm::compile(checked, units).map_err(|error| error.to_string())?;
-    let native = wizgen::compile(&program)?;
-    // The scalar helper is in the image only when `main` reaches it.
-    let twice = program
-        .bodies()
-        .iter()
-        .position(|body| body.name == "twice")
-        .map(|index| wizir::code::BodyId(index as u32));
-    if twice.is_some_and(|twice| !native.supports(twice)) {
-        return Err("generated scalar helper has no complete native lowering".to_string());
-    }
-    let main = program
-        .main_fn()
-        .ok_or_else(|| "generated program has no main".to_string())?;
-    let entered = program
-        .fn_body(main)
-        .is_some_and(|body| native.supports_region(body, 0));
-
-    let bytecode = run_engine(&program, checked, units, None)?;
-    let native_run = run_engine(&program, checked, units, Some(&native))?;
-    let transitions = wizexec::native::transitions();
-    let admission = if entered && transitions.vm_fallbacks == 0 {
-        Admission::Complete
-    } else if transitions.region_starts > 0 {
-        Admission::Regional
-    } else {
-        Admission::Vm
+    let launch = wizexec::authority::Launch::unflagged_for(&program);
+    let bytecode = observed(|driver| {
+        let outcome = vm::run_compiled_main(
+            &program,
+            &launch,
+            driver,
+            wizexec::execution::ExecutionProfile::default(),
+        );
+        Ok(outcome.failure.or(outcome.entry_error))
+    })?;
+    let mono = vm::compile_mono(checked, units).map_err(|error| error.to_string())?;
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: wizexec::authority::Launch::unflagged_for(&mono),
+        profile: wizexec::execution::ExecutionProfile::default(),
     };
-    Ok(((bytecode, native_run), admission))
+    let loaded = wizgen::load(&mono, &record)?;
+    let native = observed(|driver| {
+        let outcome = wizbin::run_loaded::<wizbin::Core>(&loaded, driver);
+        Ok(outcome.failure.or(outcome.entry_error))
+    })?;
+    Ok((bytecode, native))
 }
 
-/// `main` on the VM, or with `native` code, under the production driver: its stdout, stderr and panic.
+/// What `run` printed under the production driver, and its failure: a host panic is an answer the shrinker can
+/// compare.
 #[cfg(not(target_family = "wasm"))]
-fn run_engine(
-    program: &wizir::code::Program,
-    checked: &wizc::check::Checked,
-    units: &[ModuleUnit<'_>],
-    native: Option<&wizexec::native::CompiledProgram>,
+fn observed(
+    run: impl FnOnce(&mut dyn wizexec::runtime::RuntimeDriver) -> Result<Option<String>, String>,
 ) -> Result<NativeObserved, String> {
-    let main = program
-        .main_fn()
-        .ok_or_else(|| "generated program has no main".to_string())?;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let panic = {
@@ -1460,37 +1435,12 @@ fn run_engine(
             &mut stdout,
             &mut stderr,
         );
-        let result = if let Some(native) = native {
-            let mut machine = vm::native_machine(
-                program,
-                checked,
-                &mut driver,
-                native,
-                wizexec::execution::ExecutionProfile::default(),
-            )
-            .map_err(|error| error.to_string())?;
-            wizexec::native::reset_transitions();
-            // A host panic under native execution is an answer the shrinker can compare.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.call_named_fn(main)))
-        } else {
-            let mut machine = vm::machine(
-                program,
-                checked,
-                &mut driver,
-                wizexec::execution::ExecutionProfile::default(),
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(machine.call_named_fn(main))
-        };
-        match result {
-            Ok(Ok(_)) => String::new(),
-            Ok(Err(panic)) => interp::render_panic(&panic, units),
-            Err(payload) => {
-                format!(
-                    "host panic: {}",
-                    panic_message(&*payload).unwrap_or_default()
-                )
-            }
+        match catch_unwind(AssertUnwindSafe(|| run(&mut driver))) {
+            Ok(failure) => failure?.unwrap_or_default(),
+            Err(payload) => format!(
+                "host panic: {}",
+                panic_message(&*payload).unwrap_or_default()
+            ),
         }
     };
     Ok((
@@ -1519,39 +1469,57 @@ type Party = fn(&Front<'_>) -> Result<Option<Seen>, String>;
 /// The parties a generated program must agree on; another one is one more line.
 #[cfg(not(target_family = "wasm"))]
 pub(super) const PARTIES: &[(&str, Party)] = &[
-    ("the VM", |front| Ok(Some(seen_on(front, None)))),
-    ("native code", |front| {
-        let native = wizgen::compile(front.program)?;
-        Ok(Some(seen_on(front, Some(&native))))
-    }),
+    ("the VM", |front| Ok(Some(seen_on(front)))),
+    ("native code", |front| seen_loaded(front, true).map(Some)),
     ("unoptimized native code", |front| {
-        let native = wizgen::compile_unoptimized(front.program)?;
-        Ok(Some(seen_on(front, Some(&native))))
+        seen_loaded(front, false).map(Some)
     }),
     ("the reference oracle", |front| Ok(oracle_seen(front))),
 ];
 
+/// `main` as its executable's code, loaded in process, under the simulated host the VM party runs on.
 #[cfg(not(target_family = "wasm"))]
-fn seen_on(front: &Front<'_>, native: Option<&wizexec::native::CompiledProgram>) -> Seen {
+fn seen_loaded(front: &Front<'_>, optimized: bool) -> Result<Seen, String> {
+    let mono = vm::compile_mono(front.checked, front.units).map_err(|error| error.to_string())?;
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: wizexec::authority::Launch::unflagged_for(&mono),
+        profile: wizexec::execution::ExecutionProfile::default(),
+    };
+    let loaded = if optimized {
+        wizgen::load(&mono, &record)
+    } else {
+        wizgen::load_unoptimized(&mono, &record)
+    }?;
+    Ok(seen(|driver| {
+        wizbin::run_loaded::<wizbin::Core>(&loaded, driver)
+    }))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn seen_on(front: &Front<'_>) -> Seen {
     let launch = wizexec::authority::Launch::unflagged_for(front.program);
+    seen(|driver| {
+        vm::run_main_with_profile(
+            front.checked,
+            front.units,
+            &launch,
+            driver,
+            wizexec::execution::ExecutionProfile::default(),
+        )
+    })
+}
+
+/// A run under a FIFO simulated host, as the corpus observes one.
+#[cfg(not(target_family = "wasm"))]
+fn seen(
+    run: impl FnOnce(&mut dyn wizexec::runtime::RuntimeDriver) -> wizexec::interp::RunOutcome,
+) -> Seen {
     let profile = wizexec::execution::ExecutionProfile::default();
     let mut driver =
         wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     driver.strategy = wizexec::runtime::ScheduleStrategy::Fifo;
     driver.args = vec!["main.wzi".to_string()];
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        vm::run_main_on(
-            front.checked,
-            front.units,
-            &launch,
-            &mut driver,
-            profile,
-            native.map(|native| vm::NativeTier {
-                program: front.program,
-                native,
-            }),
-        )
-    }));
+    let outcome = catch_unwind(AssertUnwindSafe(|| run(&mut driver)));
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
         if let Some(message) = outcome.failure.or(outcome.entry_error) {
@@ -1668,29 +1636,29 @@ pub(super) fn outcome(source: &str) -> Result<Ran, String> {
     .expect("the compiler thread finishes")
 }
 
-/// One program's run on the VM and on the VM with native code.
+/// One program's run on the VM and as its executable's code loaded in process.
 #[cfg(not(target_family = "wasm"))]
 pub(super) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-        native_runs(&checked, &units).map(|(ran, _)| ran)
+        native_runs(&checked, &units)
     })
     .join()
     .expect("the compiler thread finishes")
 }
 
-/// One program, checked once, run on the tree walker, the VM and the VM with native code.
+/// One program, checked once, run on the tree walker, the VM and as its executable's code.
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String> {
+pub(super) fn every_outcome(source: &str) -> Result<(Ran, NativeRan), String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
         let ran = walk_and_compile(&checked, &units);
-        let (native, admission) = native_runs(&checked, &units)?;
-        Ok((ran, native, admission))
+        let native = native_runs(&checked, &units)?;
+        Ok((ran, native))
     })
     .join()
     .expect("the compiler thread finishes")

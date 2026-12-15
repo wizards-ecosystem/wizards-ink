@@ -2,7 +2,7 @@
 //!
 //! A program's first line may be a mode header: `// run` (the default), `// check` (must check clean, is not run)
 //! or `// check-fail`. A `run` program passes every `test` block it declares on the VM and, when it has a `main`,
-//! runs it on the VM, from its monomorphized image on the VM, and on the native tier, which must agree; that run's stdout, stderr and exit code are compared
+//! runs it on the VM, from its monomorphized image on the VM, and as its executable's code loaded in process, which must agree; that run's stdout, stderr and exit code are compared
 //! with `<name>.stdout`, `.stderr` and `.exit` beside it (an absent file means empty output and exit 0).
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
@@ -15,7 +15,7 @@
 //! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
 //! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
 //! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
-//! the `processes`, `network` and `links` of a `wzi test --simulation` world. Standard output is compared as bytes.
+//! the `processes`, `network`, `links` and `readOnly` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
@@ -61,22 +61,27 @@ use wizc::interp;
 use wizc::level::Level;
 use wizc::project::{self, ModuleData};
 use wizc::syntax;
+use wizc::vm;
 use wizc::vm::fault_matrix::SimulationWorld;
-use wizc::vm::{self, NativeTier};
 use wizcore::{IMPLEMENTED, Rule};
 use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
+use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
-use wizexec::native::CompiledProgram;
 use wizexec::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizir::code::Program;
 use wizir::expr::{Align, BinOp, FmtKind};
 use wizir::image;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/binding.rs"]
+mod binding;
 #[path = "corpus/emi.rs"]
 mod emi;
 #[path = "corpus/frontend.rs"]
 mod frontend;
+#[path = "support/generated.rs"]
+mod generated;
 #[path = "corpus/images.rs"]
 mod images;
 #[path = "corpus/mutants.rs"]
@@ -89,6 +94,8 @@ mod rules;
 mod schedules;
 #[path = "corpus/settings.rs"]
 mod settings;
+#[path = "shrink/mod.rs"]
+mod shrink;
 
 use oracle::{
     Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,
@@ -247,12 +254,13 @@ fn simulated(json: &str) -> SimulationWorld {
         processes: Vec::new(),
         network: wizexec::runtime::ScriptedNetwork::default(),
         links: BTreeMap::new(),
+        read_only: BTreeSet::new(),
         ..world.clone()
     };
     assert_eq!(
         rest,
         SimulationWorld::default(),
-        "`// world:` holds `processes`, `network` and `links` only"
+        "`// world:` holds `processes`, `network`, `links` and `readOnly` only"
     );
     world
 }
@@ -819,8 +827,8 @@ enum Engine<'program> {
     Vm,
     /// The VM on a program compiled already, which a sweep may have altered.
     Compiled(&'program Program),
-    CompiledNative(&'program Program, &'program CompiledProgram),
-    Native(&'program Program, &'program CompiledProgram),
+    /// The program's executable code, loaded in process.
+    Native(&'program wizgen::Loaded<'program>),
 }
 
 /// A simulated host with the case's arguments, files, input, processes and network.
@@ -841,6 +849,12 @@ fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.scripts.clone_from(&case.world.processes);
     driver.network.clone_from(&case.world.network);
     driver.links.clone_from(&case.world.links);
+    driver.read_only = case
+        .world
+        .read_only
+        .iter()
+        .map(|path| SimulationDriver::rooted(path))
+        .collect();
     driver
 }
 
@@ -875,21 +889,14 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     let profile = ExecutionProfile::default();
     wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
-        Engine::Vm => vm::run_main_on(&built.checked, &units, launch, driver, profile, None),
+        Engine::Vm => vm::run_main_with_profile(&built.checked, &units, launch, driver, profile),
         Engine::Compiled(program) => {
             vm::run_compiled_main(program, &derived(built, program), driver, profile)
         }
-        Engine::CompiledNative(program, native) => {
-            vm::run_compiled_main_native(program, native, &derived(built, program), driver, profile)
+        Engine::Native(loaded) if built.program.components.is_empty() => {
+            wizbin::run_loaded::<wizbin::Core>(loaded, driver)
         }
-        Engine::Native(program, native) => vm::run_main_on(
-            &built.checked,
-            &units,
-            launch,
-            driver,
-            profile,
-            Some(NativeTier { program, native }),
-        ),
+        Engine::Native(loaded) => wizbin::run_loaded::<wizbin_component::Runtime>(loaded, driver),
     }));
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
@@ -922,6 +929,34 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
 }
 
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
+
+/// `program`, a mono image of the case, run as its executable's code loaded in process on the case's host.
+fn observe_loaded(
+    built: &Built,
+    case: &Case,
+    program: &Program,
+    optimized: bool,
+) -> Result<Observed, String> {
+    let record = LaunchRecord {
+        launch: derived(built, program),
+        profile: ExecutionProfile::default(),
+    };
+    let loaded = if optimized {
+        wizgen::load(program, &record)
+    } else {
+        wizgen::load_unoptimized(program, &record)
+    }?;
+    NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
+    Ok(observe(built, case, Engine::Native(&loaded)))
+}
+
+/// How a loaded run's output or exit differs from the VM's, or the run did not free what it allocated. Native code
+/// keeps its own counts, so the VM's are not its measure.
+fn loaded_divergence(engine: &str, vm: &Observed, native: &Observed) -> Option<String> {
+    ((&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit)
+        || native.counted.allocations != native.counted.logical_frees)
+        .then(|| format!("{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"))
+}
 
 fn tests_declared(modules: &[ModuleData]) -> usize {
     modules
@@ -1043,9 +1078,11 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
     }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    match vm::compile_mono(&built.checked, &units) {
+    let mono = vm::compile_mono(&built.checked, &units);
+    drop(units);
+    match &mono {
         Ok(mono) => {
-            let observed = observe(built, case, Engine::Compiled(&mono));
+            let observed = observe(built, case, Engine::Compiled(mono));
             failures.extend(looked_inside("mono image", resources));
             // The erased run builds dictionaries that instances do without, so the mono run never
             // allocates more; it shows what the VM run shows and its counters balance.
@@ -1066,19 +1103,14 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         }
         Err(error) => failures.push(format!("mono image does not compile: {error}")),
     }
-    drop(units);
-    match wizgen::compile(&built.program) {
-        Ok(native) => {
-            NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-            let native = observe(built, case, Engine::Native(&built.program, &native));
-            failures.extend(looked_inside("native tier", resources));
-            if native != vm {
-                failures.push(format!(
-                    "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
-                ));
+    if let Ok(mono) = &mono {
+        match observe_loaded(built, case, mono, true) {
+            Ok(native) => {
+                failures.extend(looked_inside("native code", resources));
+                failures.extend(loaded_divergence("native code", &vm, &native));
             }
+            Err(error) => failures.push(format!("the executable's lowering failed: {error}")),
         }
-        Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
     failures
 }
@@ -1731,6 +1763,7 @@ fn every_executable_behaves_as_the_vm() {
         .collect();
     let mut ran = 0;
     let mut refused = Vec::new();
+    let mut unlocked = Vec::new();
     let mut failures = Vec::new();
     // A concurrent fork can inherit another worker's writable executable until exec.
     // Keep the link, copy and launch sequence in one process lane.
@@ -1738,6 +1771,7 @@ fn every_executable_behaves_as_the_vm() {
         match catch_unwind(AssertUnwindSafe(|| executable_against_vm(case, &toolchain))) {
             Ok(Ok(())) => ran += 1,
             Ok(Err(ExecutableError::NoMain)) => {}
+            Ok(Err(ExecutableError::Unlocked)) => unlocked.push(case.label.as_str()),
             Ok(Err(ExecutableError::Refused(why))) => {
                 refused.push(format!("{}: {why}", case.label));
             }
@@ -1750,14 +1784,18 @@ fn every_executable_behaves_as_the_vm() {
             )),
         }
     }
-    require_selection(ran + refused.len() + failures.len());
+    require_selection(ran + refused.len() + unlocked.len() + failures.len());
     refused.sort();
     println!(
-        "{ran} built twice and run as executables; {} refused by the object backend",
+        "{ran} built twice and run as executables; {} refused by the object backend; {} open a library no lock holds",
         refused.len(),
+        unlocked.len(),
     );
     for refusal in &refused {
         println!("  refused {refusal}");
+    }
+    for case in &unlocked {
+        println!("  unlocked {case}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
@@ -1772,6 +1810,8 @@ fn every_executable_behaves_as_the_vm() {
 enum ExecutableError {
     Refused(String),
     NoMain,
+    /// The launch opens a native library the case does not lock, which no executable can link.
+    Unlocked,
     Failed(String),
 }
 
@@ -1795,25 +1835,30 @@ fn executable_against_vm(
         let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
             ExecutableError::Failed(format!("mono image does not compile: {error}"))
         })?;
-        let narrowed;
-        let launch = if let StandaloneWorld::Network { listener, .. } = &world {
-            let port = listener.local_addr()?.port();
-            let allowance = Allowance::parse(
-                &[
-                    "io".into(),
-                    "time".into(),
-                    format!("net.connect:127.0.0.1:{port}"),
-                ],
-                false,
-            )
-            .map_err(|error| ExecutableError::Failed(error.to_string()))?;
-            narrowed = Launch::derive(&mono, &allowance)
-                .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?;
-            &narrowed
+        let launch = if let StandaloneWorld::Network { listeners, .. } = &world {
+            let mut grants = vec!["io".into(), "time".into()];
+            for listener in listeners {
+                grants.push(format!(
+                    "net.connect:127.0.0.1:{}",
+                    listener.local_addr()?.port()
+                ));
+            }
+            let allowance = Allowance::parse(&grants, false)
+                .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+            Launch::derive(&mono, &allowance)
+                .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?
         } else {
-            &built.launch
+            derived(&built, &mono)
         };
-        let bytes = link_program(toolchain, launch, &mono)?;
+        if launch.components().is_none()
+            && mono
+                .bindings
+                .iter()
+                .any(|site| launch.opens(site.module.0, site.item))
+        {
+            return Err(ExecutableError::Unlocked);
+        }
+        let bytes = link_program(toolchain, &launch, &mono)?;
         Ok((built, bytes))
     };
     let (_, first) = build()?;
@@ -1920,13 +1965,14 @@ enum StandaloneWorld<'case> {
     Plain,
     Process(String, Vec<u8>),
     Network {
-        listener: std::net::TcpListener,
+        listeners: Vec<std::net::TcpListener>,
         action: NetworkAction<'case>,
     },
 }
 
 enum NetworkAction<'case> {
     Reply(&'case [u8]),
+    Replies(Vec<&'case [u8]>),
     AwaitEof,
 }
 
@@ -1937,6 +1983,10 @@ const PARKED_READ_CASE: &str = concat!(
 const CANCELLED_READ_CASE: &str = concat!(
     "crates/wizc/tests/programs/capabilities/",
     "a_cancelled_projected_read_closes_its_socket.wzi",
+);
+const HTTP_HEADERS_CASE: &str = concat!(
+    "crates/wizc/tests/programs/http/",
+    "a_head_two_parsers_could_read_differently_is_refused.wzi",
 );
 const REVOCATION_MARKER: &[u8] = b"revoked\n";
 const CANCELLATION_MARKER: &[u8] = b"connection closed\nsupervised: cancel the reader\n";
@@ -2017,7 +2067,43 @@ fn standalone_world<'case>(
         }
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        return Ok(StandaloneWorld::Network { listener, action });
+        return Ok(StandaloneWorld::Network {
+            listeners: vec![listener],
+            action,
+        });
+    }
+    if case.label == HTTP_HEADERS_CASE
+        && world.processes.is_empty()
+        && world.network.names.is_empty()
+        && world.network.clients.is_empty()
+        && case.allow.is_empty()
+        && world.network.servers.len() == 6
+        && world
+            .network
+            .servers
+            .iter()
+            .enumerate()
+            .all(|(index, server)| {
+                server.address == "10.0.0.5"
+                    && server.port == 80 + index as u16
+                    && server.response.len() == 1
+                    && !server.refuse
+                    && server.delay_ms == 0
+            })
+        && case.stdin == b"10.0.0.5\n80\n81\n82\n83\n84\n85\n"
+    {
+        let mut listeners = Vec::new();
+        let mut responses = Vec::new();
+        for server in &world.network.servers {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+            listener.set_nonblocking(true)?;
+            listeners.push(listener);
+            responses.push(server.response[0].as_bytes());
+        }
+        return Ok(StandaloneWorld::Network {
+            listeners,
+            action: NetworkAction::Replies(responses),
+        });
     }
     Err(unsupported())
 }
@@ -2056,9 +2142,12 @@ fn run_alone(
     let inputs = directory.join("inputs");
     seed_working_directory(&inputs, case);
     let input = match &world {
-        StandaloneWorld::Network { listener, .. } => {
-            let port = listener.local_addr()?.port();
-            format!("127.0.0.1\n{port}\n").into_bytes()
+        StandaloneWorld::Network { listeners, .. } => {
+            let mut input = b"127.0.0.1\n".to_vec();
+            for listener in listeners {
+                input.extend_from_slice(format!("{}\n", listener.local_addr()?.port()).as_bytes());
+            }
+            input
         }
         StandaloneWorld::Process(name, bytes) => {
             write_executable(&inputs.join(name), bytes);
@@ -2118,13 +2207,13 @@ fn run_scripted(
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let network = match world {
-        StandaloneWorld::Network { listener, action } => Some((listener, action)),
+        StandaloneWorld::Network { listeners, action } => Some((listeners, action)),
         _ => None,
     };
     let marker = match &network {
         Some((_, NetworkAction::Reply(_))) => REVOCATION_MARKER,
         Some((_, NetworkAction::AwaitEof)) => CANCELLATION_MARKER,
-        None => &[],
+        Some((_, NetworkAction::Replies(_))) | None => &[],
     };
     let (seen, wait) = std::sync::mpsc::sync_channel(1);
     std::thread::scope(|threads| {
@@ -2142,7 +2231,7 @@ fn run_scripted(
             Ok::<_, std::io::Error>(bytes)
         });
         let status = (|| {
-            if let Some((listener, action)) = &network {
+            if let Some((listeners, action)) = &network {
                 if matches!(action, NetworkAction::AwaitEof) {
                     child
                         .stdin
@@ -2155,18 +2244,34 @@ fn run_scripted(
                         "the executable did not announce the network reply",
                     ));
                 }
-                let (mut stream, peer) = listener.accept()?;
-                if peer.ip() != std::net::Ipv4Addr::LOCALHOST {
-                    return Err(std::io::Error::other(
-                        "unexpected connection to the fixture",
-                    ));
-                }
                 match action {
                     NetworkAction::Reply(response) => {
+                        let mut stream = accept_loopback(&listeners[0], deadline)?;
                         stream.set_write_timeout(Some(limit))?;
                         stream.write_all(response)?;
                     }
+                    NetworkAction::Replies(responses) => {
+                        for (listener, response) in listeners.iter().zip(responses) {
+                            let mut stream = accept_loopback(listener, deadline)?;
+                            stream.set_read_timeout(Some(limit))?;
+                            stream.set_write_timeout(Some(limit))?;
+                            let mut request = Vec::new();
+                            while !request.ends_with(b"\r\n\r\n") {
+                                if request.len() == 8192 {
+                                    return Err(std::io::Error::other(
+                                        "the HTTP request is too long",
+                                    ));
+                                }
+                                let mut byte = [0];
+                                stream.read_exact(&mut byte)?;
+                                request.push(byte[0]);
+                            }
+                            stream.write_all(response)?;
+                            stream.shutdown(std::net::Shutdown::Write)?;
+                        }
+                    }
                     NetworkAction::AwaitEof => {
+                        let mut stream = accept_loopback(&listeners[0], deadline)?;
                         stream.set_read_timeout(Some(limit))?;
                         if stream.read(&mut [0])? != 0 || child.try_wait()?.is_some() {
                             return Err(std::io::Error::other(
@@ -2207,6 +2312,29 @@ fn run_scripted(
     })
 }
 
+fn accept_loopback(
+    listener: &std::net::TcpListener,
+    deadline: std::time::Instant,
+) -> std::io::Result<std::net::TcpStream> {
+    loop {
+        match listener.accept() {
+            Ok((stream, peer)) if peer.ip() == std::net::Ipv4Addr::LOCALHOST => return Ok(stream),
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "unexpected connection to the fixture",
+                ));
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[cfg(unix)]
 fn exit_status(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
@@ -2230,13 +2358,12 @@ fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported 
     driver.args = std::iter::once(program)
         .chain(user_arguments(case).iter().cloned())
         .collect();
-    let outcome = vm::run_main_on(
+    let outcome = vm::run_main_with_profile(
         &built.checked,
         &units,
         &built.launch,
         &mut driver,
         ExecutionProfile::default(),
-        None,
     );
     let mut stderr = driver.stderr.clone();
     if let Some(error) = outcome.entry_error {

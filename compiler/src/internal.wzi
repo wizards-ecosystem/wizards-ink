@@ -605,17 +605,17 @@ fn source_issues(
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
     let d = driver.declared_units(modules, program, found)
-    for index in 1..modules.len() {
-        for issue in driver.declaration_diagnostics(d, index) {
-            if !issue.warning {
-                let path = modules[index].path
-                return Ok(Err("{path}: error[{issue.code}]: {issue.message}"))
-            }
-        }
-    }
     Ok(
         match driver.analyze_partial(d, 1, found, 0, Reached(1)) {
             Ok(analysis) => {
+                for index in 1..modules.len() {
+                    for issue in analysis.issues[index] {
+                        if !issue.warning {
+                            let path = modules[index].path
+                            return Ok(Err("{path}: error[{issue.code}]: {issue.message}"))
+                        }
+                    }
+                }
                 // A parse refusal may leave a call without typing facts. Report the
                 // diagnostics recovered from it without admitting an unchecked file.
                 if let Some(what) = analysis.pending {

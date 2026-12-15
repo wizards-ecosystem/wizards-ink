@@ -273,14 +273,7 @@ fn executable(
 /// The toolchain this `wzi` was installed with: the directory above the one holding it, which is
 /// how rustc finds its sysroot.
 fn toolchain(target: Target) -> Result<Toolchain, String> {
-    let wzi = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(|error| format!("cannot locate this wzi: {}", wizexec::io::io_reason(&error)))?;
-    let root = wzi
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| format!("{} is not inside a toolchain", wzi.display()))?;
-    Toolchain::at(root, target).map_err(|error| {
+    Toolchain::at(&super::toolchain_root()?, target).map_err(|error| {
         format!(
             "{error}: an executable is linked with the rust-lld and runtime archive installed beside `wzi`, which a checkout stages with `python3 scripts/toolchain.py`"
         )

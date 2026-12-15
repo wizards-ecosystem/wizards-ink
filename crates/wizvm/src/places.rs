@@ -48,8 +48,6 @@ impl Vm<'_> {
         if prefix.is_empty() && projs.is_empty() {
             return Ok(Vec::new());
         }
-        #[cfg(not(target_family = "wasm"))]
-        self.materialize_projection_owner(slot);
         match self.resolved_slot(slot) {
             Slot::Direct(value) => self.resolve_projection(value, prefix, projs, base, site),
             Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
@@ -71,12 +69,10 @@ impl Vm<'_> {
         if projs.is_empty() {
             return self.read_checked(base, src, site);
         }
-        #[cfg(not(target_family = "wasm"))]
-        self.materialize_projection_owner(base + src as usize);
         match self.resolved_slot(base + src as usize) {
             Slot::Direct(value) => self.project_ref(value, projs, base, site, as_place),
             Slot::Cell(cell) => self.project_ref(&cell.borrow(), projs, base, site, as_place),
-            Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
+            Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit | Slot::Uninit => {
                 Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
             }
             Slot::BorrowedPlace { owner, path } => {
@@ -86,11 +82,6 @@ impl Vm<'_> {
                 self.project_ref(&value, projs, base, site, as_place)
             }
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
-            #[cfg(not(target_family = "wasm"))]
-            Slot::Native(_) => unreachable!("projection owners are materialized"),
-            Slot::Uninit => {
-                Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
-            }
         }
     }
 
@@ -313,19 +304,6 @@ impl Vm<'_> {
                 .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))?;
         }
         Ok(resolved)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn materialize_projection_owner(&mut self, mut slot: usize) {
-        while let Slot::Borrowed(owner) | Slot::BorrowedPlace { owner, .. } = &self.regs[slot] {
-            slot = *owner;
-        }
-        if matches!(self.regs[slot], Slot::Native(_)) {
-            let Slot::Native(value) = std::mem::replace(&mut self.regs[slot], Slot::Uninit) else {
-                unreachable!("the slot just matched as native")
-            };
-            self.regs[slot] = Slot::Direct(value.into_value());
-        }
     }
 
     fn swap_tuple_path(mut target: &mut Value, path: &[Proj], value: Value) -> Option<Value> {

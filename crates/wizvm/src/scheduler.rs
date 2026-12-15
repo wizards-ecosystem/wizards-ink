@@ -334,10 +334,6 @@ impl Vm<'_> {
         true
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one loop over what can run, and the verdict when nothing can"
-    )]
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
         loop {
             self.take_signal(site);
@@ -368,8 +364,6 @@ impl Vm<'_> {
             let resumed = match &task_state {
                 TaskState::Ready(saved) => saved.frames.last().map(|frame| (frame.body, frame.pc)),
                 TaskState::ReadyStart(pending) => Some((pending.body, 0)),
-                #[cfg(not(target_family = "wasm"))]
-                TaskState::ReadyNative(pending) => Some((pending.body, 0)),
                 _ => None,
             }
             .map(|(body_id, pc)| {
@@ -390,9 +384,7 @@ impl Vm<'_> {
                     site: resumed,
                     kind: wizexec::runtime::observations::Kind::Resumed,
                 });
-            if !self.run_ready(id, task_state) {
-                continue;
-            }
+            self.run_ready(id, task_state);
             let shielded = cancelling && self.cleanup_shielded();
             // A task woken into cancellation or a deadlock inside a handoff takes
             // it at that operation, which hands back what the operation still owns.
@@ -577,8 +569,7 @@ impl Vm<'_> {
         self.cleanup_shielded() || !self.dirty.is_empty()
     }
 
-    /// The current program point: the top frame's, or, when that frame holds
-    /// a resident native continuation, its innermost frame's.
+    /// The current program point: the top frame's.
     pub(super) fn current_site(&self, fallback: Site) -> Site {
         self.frames
             .last()
@@ -586,20 +577,10 @@ impl Vm<'_> {
     }
 
     fn frame_site(&self, frame: &Frame) -> Site {
-        #[cfg(not(target_family = "wasm"))]
-        let (body, pc) = match &frame.native {
-            Some(state) if frame.native_resident => {
-                let (body, pc) = state.current();
-                (body, pc as usize)
-            }
-            _ => (frame.body, frame.pc),
-        };
-        #[cfg(target_family = "wasm")]
-        let (body, pc) = (frame.body, frame.pc);
-        let body = self.program.body(body);
+        let body = self.program.body(frame.body);
         Site {
             module: body.module,
-            span: body.spans.get(pc).copied().unwrap_or(body.span),
+            span: body.spans.get(frame.pc).copied().unwrap_or(body.span),
         }
     }
 
@@ -667,38 +648,23 @@ impl Vm<'_> {
         }
     }
 
-    /// `false` when a native task's first chunk finished it without a frame, so the scheduler
-    /// chooses again.
-    fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
+    fn run_ready(&mut self, id: usize, task_state: TaskState) {
         match task_state {
             TaskState::Ready(saved) => self.install(saved),
             TaskState::ReadyStart(pending) => {
-                self.task(id)
-                    .heap
-                    .as_ref()
-                    .expect("a VM task has a heap context")
-                    .activate();
+                self.task(id).heap.activate();
                 self.stack = pending.stack;
                 self.fuel = FUEL;
                 self.enter_task(pending.body, pending.captures, pending.site);
             }
-            #[cfg(not(target_family = "wasm"))]
-            TaskState::ReadyNative(pending) => {
-                return self.start_native_task(id, pending);
-            }
             _ => unreachable!("the ready queue contains only ready tasks"),
         }
-        true
     }
 
     fn parked_in_handoff(&self) -> bool {
         let Some(frame) = self.frames.last() else {
             return false;
         };
-        #[cfg(not(target_family = "wasm"))]
-        if frame.native_resident {
-            return false;
-        }
         if frame.cleanup.is_some() {
             return false;
         }
@@ -715,9 +681,7 @@ impl Vm<'_> {
     }
 
     fn install(&mut self, saved: Saved) {
-        if let Some(heap) = &self.task(self.current).heap {
-            heap.activate();
-        }
+        self.task(self.current).heap.activate();
         self.frames = saved.frames;
         self.regs = saved.regs;
         self.stack = saved.stack;

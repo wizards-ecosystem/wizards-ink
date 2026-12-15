@@ -9,17 +9,14 @@ use crate::compiler_control::materialize::{
     PrepaidTextBuffer, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
     push_admitting_shell, reserve_vec, retire_collection, retire_owned_text, retire_text, text_eq,
 };
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest, CompilerUsage};
+use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};
 use crate::project::ModuleData;
 use crate::syntax::token::{Token, TokenKind};
 use wizir::span::Span;
 
 use super::load::CandidateModule;
-use super::{
-    FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
-    projection,
-};
+use super::{FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, projection};
 
 const OUTSIDE_FRAGMENT: &str = "the position is not inside a function or test body";
 const INCOMPLETE_HEADER: &str = "the item header before the position does not parse";
@@ -110,7 +107,6 @@ pub struct PrefixTypability {
     /// For `unknown`: the limit the query met.
     pub reason: Option<&'static str>,
     pub scope: PrefixScope,
-    pub profile: TransitionProfile,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,11 +254,6 @@ impl Session {
         let scope = self.prefix_scope(request, index, offset, revision)?;
         let meter = request.control();
         admit_aggregate_owner(meter)?;
-        let profile = TransitionProfile {
-            accounting_version: ACCOUNTING_VERSION,
-            limits: meter.limits(),
-        };
-        admit_aggregate_owner(meter)?;
         meter.poll()?;
         Ok(Some(PrefixTypability {
             verdict,
@@ -270,7 +261,6 @@ impl Session {
             argument,
             reason,
             scope,
-            profile,
         }))
     }
 

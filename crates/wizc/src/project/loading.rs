@@ -799,6 +799,26 @@ pub(crate) fn append_prelude_with_analyzer_capacity(
     LoadedModules::new(modules, capacity, analyze, None).append_prelude(request)
 }
 
+/// The standard package itself: every standard module written in Wizzy, by name, then the prelude.
+pub(crate) fn load_standard_with_analyzer(
+    request: &CompilerRequest,
+    analyze: &mut ModuleAnalyzer<'_>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    let (mut modules, mut capacity) = new_module_collection(request)?;
+    let mut loaded = LoadedModules::new(&mut modules, &mut capacity, analyze, None);
+    let mut sources = crate::standard::MODULES;
+    request.control().sort(
+        crate::standard::MODULE_COUNT as u64,
+        (crate::standard::MODULE_COUNT * 16) as u64,
+    )?;
+    sources.sort_by_key(|source| source.name);
+    for source in sources {
+        loaded.append_standard(request, source)?;
+    }
+    loaded.append_prelude(request)?;
+    Ok(modules)
+}
+
 /// One module of a program as its limits see it: its name and whether it is standard.
 pub(crate) struct ProgramModule<Name> {
     pub(crate) name: Name,

@@ -8,7 +8,7 @@ use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::Panic;
 use crate::interp::heap::{FrameContext, deactivate_frame};
 use crate::interp::value::{
-    BLOCK_ENUM, Block, Capture, Heap, MapKey, PlaceError, PlaceStep, Scalar, Value as GuestValue,
+    BLOCK_ENUM, Block, Capture, Heap, MapKey, PlaceError, PlaceStep, Value as GuestValue,
     ValueProjection,
 };
 use crate::native::SlotTag;
@@ -17,12 +17,12 @@ use wizir::ids::EnumId;
 
 use super::cleanup::NativeDelivery;
 use super::hosted::BuiltinBuffers;
-use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeSlot, NativeStartedTask};
-use super::tasks::{NativeTaskArena, ScalarClosurePlan};
+use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeSlot};
+use super::tasks::ScalarClosurePlan;
 use super::{
     NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_KIND_MASK, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PLACE_BORROWED, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_KIND_MASK, SLOT_OBJECT, SLOT_PLACE_BORROWED, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
     SLOT_UNINIT, ScalarType, block_loan_origin,
 };
@@ -34,10 +34,6 @@ pub const VIEW_LEN: i32 = std::mem::offset_of!(NativeView, len) as i32;
 pub const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
 
 pub const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
-
-pub const STATE_RETAINS: i32 = std::mem::offset_of!(NativeState, retains) as i32;
-
-pub const STATE_RELEASES: i32 = std::mem::offset_of!(NativeState, releases) as i32;
 
 pub const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_allowance) as i32;
 
@@ -139,12 +135,7 @@ pub struct NativeState {
     pub(super) closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     pub(super) call_frames: Vec<NativeCallFrame>,
     pub(super) ownership: Option<CallOwnership>,
-    pub(super) summary: Option<(i64, i64)>,
     pub(super) register_pool: Vec<Vec<i64>>,
-    pub(super) task_arena: Option<Rc<RefCell<NativeTaskArena>>>,
-    /// Count operations compiled code made inline since the state last reported them.
-    pub(super) retains: u64,
-    pub(super) releases: u64,
     pub(super) registers: Vec<i64>,
     pub(super) objects: Vec<Option<NativeObject>>,
     /// Stable addresses for list pointers held by generated code.
@@ -169,7 +160,6 @@ pub struct NativeState {
     pub(super) staging_failed: bool,
     /// The profile each task this entry starts receives.
     pub(super) task_profile: ExecutionProfile,
-    pub(super) started: Vec<NativeStartedTask>,
     /// The running machine entry's `&mut dyn NativeHost`, which lives on that entry's stack and
     /// is installed only for it.
     pub(super) host: Option<NonNull<()>>,
@@ -197,11 +187,7 @@ impl NativeState {
             closure_plans,
             call_frames: Vec::new(),
             ownership: None,
-            summary: None,
             register_pool: Vec::new(),
-            task_arena: None,
-            retains: 0,
-            releases: 0,
             registers: vec![
                 0_i64;
                 (registers as usize)
@@ -224,7 +210,6 @@ impl NativeState {
             inline_calls: 0,
             staging_failed: false,
             task_profile: ExecutionProfile::default(),
-            started: Vec::new(),
             host: None,
             raised: None,
             delivery: None,
@@ -250,37 +235,6 @@ impl NativeState {
         }
     }
 
-    /// Hands the count operations compiled code made inline to the runtime counters.
-    pub(super) fn flush_counts(&mut self) {
-        if self.retains != 0 || self.releases != 0 {
-            crate::interp::heap::record_inline_counts(self.retains, self.releases);
-            self.retains = 0;
-            self.releases = 0;
-        }
-    }
-
-    pub(super) fn task_arena(&mut self) -> Rc<RefCell<NativeTaskArena>> {
-        Rc::clone(
-            self.task_arena
-                .get_or_insert_with(|| Rc::new(RefCell::new(NativeTaskArena::default()))),
-        )
-    }
-
-    pub(super) fn restart(&mut self) {
-        debug_assert!(self.owns_nothing() && self.started.is_empty());
-        self.body = self.root_body;
-        self.captures.clear();
-        self.registers.fill(0);
-        self.objects.clear();
-        self.views.clear();
-        self.free_objects.clear();
-        self.ownership = None;
-        self.summary = None;
-        self.pc = 0;
-        self.return_unwind = None;
-        self.delivery = None;
-    }
-
     /// Whether a finished state holds nothing its frame must take back.
     pub fn owns_nothing(&self) -> bool {
         self.call_frames.is_empty()
@@ -294,19 +248,8 @@ impl NativeState {
         (self.body, self.pc)
     }
 
-    pub fn root_pc(&self) -> u32 {
-        self.call_frames
-            .first()
-            .map_or(self.pc, |frame| frame.call_pc)
-    }
-
     pub fn set_captures(&mut self, captures: Vec<Capture>) {
         self.captures = captures;
-    }
-
-    pub fn set_pc(&mut self, pc: usize) {
-        debug_assert!(self.call_frames.is_empty());
-        self.pc = pc as u32;
     }
 
     pub fn write(&mut self, reg: Reg, value: NativeValue) {
@@ -314,12 +257,6 @@ impl NativeState {
         let at = reg as usize * 2;
         self.registers[at] = value.bits();
         self.registers[at + 1] = value.kind().tag();
-    }
-
-    pub(super) fn scalar_slot(&self, reg: Reg) -> Option<[i64; 2]> {
-        let at = reg as usize * 2;
-        ScalarType::from_tag(self.registers[at + 1])?;
-        Some([self.registers[at], self.registers[at + 1]])
     }
 
     pub(super) fn write_slot(&mut self, reg: Reg, slot: [i64; 2]) {
@@ -333,31 +270,12 @@ impl NativeState {
         ScalarType::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
     }
 
-    pub fn can_own(value: &GuestValue) -> bool {
-        match value {
-            GuestValue::List(values) => values.is_empty() || values.flat() == Some(Scalar::Int),
-            GuestValue::Map(map) => map.integers().is_some(),
-            GuestValue::Struct(_) | GuestValue::Enum(_) => true,
-            GuestValue::Fixed(number) => number.kind().bits() > 64,
-            _ => false,
-        }
-    }
-
     pub fn owned(&self, reg: Reg) -> bool {
         is_owned_tag(self.registers[reg as usize * 2 + 1])
     }
 
     pub fn borrowed(&self, reg: Reg) -> bool {
         is_borrowed_tag(self.registers[reg as usize * 2 + 1])
-    }
-
-    pub fn mark_opaque(&mut self, reg: Reg) {
-        self.discard_object(reg);
-        self.registers[reg as usize * 2 + 1] = SLOT_OPAQUE;
-    }
-
-    pub fn write_owned_aggregate(&mut self, reg: Reg, value: GuestValue) {
-        self.write_object(reg, NativeObject::from_value(value));
     }
 
     pub fn write_borrowed(&mut self, reg: Reg, owner: Reg) -> bool {
@@ -1037,10 +955,6 @@ impl Drop for NativeState {
         }
         if let Some((_, registers)) = &mut self.staged_active {
             release_blocks(registers);
-        }
-        if let Some((value, SLOT_BLOCK_OBJECT)) = self.summary.take() {
-            // SAFETY: an owned block result holds the count of a live block.
-            drop(unsafe { Block::from_raw(value) });
         }
     }
 }

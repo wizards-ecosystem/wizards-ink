@@ -3,7 +3,6 @@ use cranelift::prelude::FunctionBuilder;
 use crate::aggregates::Shape;
 use crate::calls::{NativeCall, emit_call, emit_value_call};
 use crate::eligibility::inline_count_ones;
-use crate::fusion::FusedStruct;
 use crate::registers::{is_builtin, list_push_writeback, native_regs};
 use wizexec::native::{builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
@@ -13,18 +12,9 @@ use wizir::ids::{EnumId, StructId};
 use super::arithmetic::emit_count_ones;
 use super::blocks::emit_block_construct;
 use super::collections::emit_int_list_push;
-use super::places::emit_scalar_shuffle;
 use super::{
     EmitContext, Targets, emit_raising_helper_call, emit_state_helper_call, lost_scalar_eligibility,
 };
-
-#[derive(Clone, Copy)]
-struct StructCall {
-    dst: Reg,
-    start: Reg,
-    count: u32,
-    id: StructId,
-}
 
 pub(super) fn emit_call_op(
     builder: &mut FunctionBuilder<'_>,
@@ -86,23 +76,6 @@ pub(super) fn emit_call_op(
             return Ok(());
         }
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {
-            if !context.direct
-                && let Some(fused) = context.fused_structs[pc]
-            {
-                emit_fused_struct(
-                    builder,
-                    context,
-                    pc,
-                    fused,
-                    StructCall {
-                        dst,
-                        start,
-                        count,
-                        id,
-                    },
-                );
-                return targets.continue_at(builder, pc, fused.next);
-            }
             emit_struct_construct(builder, context, pc, dst, (start, count), id);
         }
         Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
@@ -135,18 +108,6 @@ pub(super) fn emit_call_op(
                 && inline_count_ones(context.kinds, dst, start) =>
         {
             emit_count_ones(builder, context, pc, dst, start);
-        }
-        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if is_builtin(program, id, Builtin::TaskJoin) =>
-        {
-            emit_state_helper_call(
-                builder,
-                context,
-                pc,
-                &[dst, start],
-                helpers.task_join,
-                &[i64::from(dst), i64::from(start)],
-            );
         }
         Op::Call(dst, Callee::Builtin(id), start, count, writebacks)
             if writebacks == 0 || builtin_writeback(program, op).is_some() =>
@@ -187,46 +148,6 @@ pub(super) fn emit_variant_construct(
         (start, count),
         Shape::Enum(id, variant),
     );
-}
-
-fn emit_fused_struct(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    fused: FusedStruct,
-    StructCall {
-        dst,
-        start,
-        count,
-        id,
-    }: StructCall,
-) {
-    debug_assert_eq!(fused.construct, dst);
-    debug_assert_eq!(fused.start, start);
-    debug_assert_eq!(fused.count, count);
-    debug_assert_eq!(fused.id, id);
-    let affected: Vec<_> = [fused.project, fused.construct, fused.local]
-        .into_iter()
-        .chain(start..start + count)
-        .collect();
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &affected,
-        context.helpers.construct_project,
-        &[
-            i64::from(fused.project),
-            i64::from(fused.construct),
-            i64::from(fused.local),
-            i64::from(start),
-            i64::from(count),
-            i64::from(fused.field),
-        ],
-    );
-    if let Some(shuffle) = fused.shuffle {
-        emit_scalar_shuffle(builder, context, shuffle);
-    }
 }
 
 fn emit_struct_construct(

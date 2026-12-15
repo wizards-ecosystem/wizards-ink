@@ -598,7 +598,7 @@ impl<'budget> Walk<'budget> {
     fn finish_let(&mut self, target: wizir::ids::PatId, value: ExprId, site: Site) -> Result<()> {
         self.bind_pattern(target)?;
         self.consume_result(value)?;
-        self.discard_pattern(target, site)?;
+        self.discard_pattern(target, Site::Pat(target))?;
         self.record_unwind(site)
     }
 

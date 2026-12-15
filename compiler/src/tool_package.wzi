@@ -750,6 +750,7 @@ let add_spec =
         required: ["<NAME>"],
         optional: Some(0),
         usage: "[OPTIONS] <NAME>",
+        conflicts: [],
     )
 
 let update_spec =
@@ -762,4 +763,5 @@ let update_spec =
         required: [],
         optional: Some(1),
         usage: "[OPTIONS] [NAME]",
+        conflicts: [],
     )

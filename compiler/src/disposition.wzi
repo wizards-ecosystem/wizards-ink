@@ -49,11 +49,12 @@ struct Pass {
     binding_pc: Map<Int, Int>
     stamp_base: Int
     live_after: Map<Int, Set<Int>>
+    pattern_cleanups: Set<Int>
 }
 
 /// Writes every plan of the finished body `b` from its instructions and the bindings its scopes
 /// release.
-pub fn annotate(program: inout wirm.Program, b: inout Body) {
+pub fn annotate(program: inout wirm.Program, b: inout Body, pattern_cleanups: Set<Int>) {
     var held = List<Bool>()
     for _ in 0..b.registers {
         held.push(false)
@@ -79,6 +80,7 @@ pub fn annotate(program: inout wirm.Program, b: inout Body) {
         binding_pc,
         stamp_base: b.params.len() + 1,
         live_after: ownership_flow.temporary_liveness(program, b),
+        pattern_cleanups,
     )
     let starts = block_starts(b)
     let entries = forward(
@@ -197,7 +199,14 @@ fn annotate_one(
 ) {
     let call = derived(b, pc, "call")
     if let Some(operands) = derived(b, pc, "cleanup") {
-        narrow_cleanup(&program, &b, pc, word_of(b, pc, operands[0]), state)
+        narrow_cleanup(
+            &program,
+            &b,
+            pc,
+            word_of(b, pc, operands[0]),
+            state,
+            pass.pattern_cleanups.contains(pc),
+        )
     }
     var before = state
     let resume = transfer(program, b, pass, pc, &state)
@@ -245,6 +254,7 @@ fn narrow_cleanup(
     pc: Int,
     at: Int,
     state: State,
+    structural: Bool,
 ) {
     let candidates = program
         .plans
@@ -256,9 +266,17 @@ fn narrow_cleanup(
         kept = Some(b.words[b.starts[pc + 1]])
     }
     var entries = List<PlanEntry>()
-    for owner in state.owners {
-        if candidates.contains(owner.reg) && kept != Some(owner.reg) {
-            entries.push(entry_of(owner))
+    if structural {
+        for reg in candidates {
+            if let Some(owner) = owner_of(state, reg) {
+                entries.push(entry_of(owner))
+            }
+        }
+    } else {
+        for owner in state.owners {
+            if candidates.contains(owner.reg) && kept != Some(owner.reg) {
+                entries.push(entry_of(owner))
+            }
         }
     }
     var retiring: Register? = None

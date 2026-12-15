@@ -171,6 +171,7 @@ let public_items =
         required: [],
         optional: Some(1),
         usage: "[OPTIONS] [FILE]",
+        conflicts: [],
     )
 
 let moved_clauses =
@@ -183,6 +184,7 @@ let moved_clauses =
         required: ["<BASE>", "<FILE>"],
         optional: Some(0),
         usage: "[OPTIONS] <BASE> <FILE>",
+        conflicts: [],
     )
 
 let change_bound =
@@ -195,4 +197,5 @@ let change_bound =
         required: ["<BASE>", "<FILE>"],
         optional: Some(0),
         usage: "[OPTIONS] <BASE> <FILE>",
+        conflicts: [],
     )

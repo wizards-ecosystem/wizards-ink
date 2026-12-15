@@ -355,6 +355,7 @@ let accepted =
         required: [],
         optional: None,
         usage: "[OPTIONS] [PATHS]...",
+        conflicts: [],
     )
 
 let help =

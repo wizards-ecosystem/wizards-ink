@@ -47,10 +47,10 @@ pub fn at(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
     let found = snapshot.analysis.program.world
     let module = found.hosts + cursor.index
     var symbols = bindings(snapshot, cursor)
-    symbols.extend(module_values(snapshot, module, false))
+    symbols.extend(module_values(snapshot, module, false, false))
     symbols.extend(variants(snapshot, module))
     symbols.extend(
-        module_values(snapshot, found.prelude, true).filter(
+        module_values(snapshot, found.prelude, true, false).filter(
             fn(item) { item.kind != "constant" },
         ),
     )
@@ -103,7 +103,12 @@ pub fn module_types(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbo
     symbols
 }
 
-pub fn module_values(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbol> {
+pub fn module_values(
+    snapshot: Snapshot,
+    module: Int,
+    public: Bool,
+    located: Bool,
+) -> List<Symbol> {
     let found = snapshot.analysis.program.world
     var symbols = List<Symbol>()
     for id in 0..found.consts.len() {
@@ -128,7 +133,7 @@ pub fn module_values(snapshot: Snapshot, module: Int, public: Bool) -> List<Symb
         if definition.module == module && definition.conformance.is_none()
             && visible(definition.name)
             && (!public || definition.public) {
-            symbols.push(function(snapshot, id, false))
+            symbols.push(function(snapshot, id, located))
         }
     }
     for id in 0..found.builtins.len() {

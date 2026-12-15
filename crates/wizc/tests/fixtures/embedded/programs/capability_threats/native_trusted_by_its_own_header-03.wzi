@@ -1,8 +1,8 @@
-enum TouchError {
+pub enum TouchError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> TouchError {
+pub fn from_code(code: Int64) -> TouchError {
     Other(code)
 }
 

@@ -420,13 +420,11 @@ impl Scheduler<'_> {
                     match chunk {
                         NativeChunk::Spawn { dst, src } => self.spawn(task, dst, src)?,
                         NativeChunk::Schedule(request) => self.schedule(task, request)?,
-                        NativeChunk::VmFallback | NativeChunk::GuardFailed => {
-                            Progress::Fail(task.failure(
-                                self.host,
-                                FailureCause::Panic,
-                                "compiled code tried to enter the bytecode VM",
-                            ))
-                        }
+                        NativeChunk::VmFallback => Progress::Fail(task.failure(
+                            self.host,
+                            FailureCause::Panic,
+                            "compiled code tried to enter the bytecode VM",
+                        )),
                         _ => {
                             return Err(
                                 "native execution exposed an internal continuation event".into()
