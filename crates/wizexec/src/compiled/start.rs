@@ -622,6 +622,30 @@ pub unsafe extern "C" fn wizzy_panic(
 }
 
 /// # Safety
+/// The caller retains a verified None or Err variant throughout rendering.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_unwrap_failed(
+    context: *mut Context,
+    object: *const Header,
+    site: SiteId,
+) -> Status {
+    // SAFETY: Rendering takes the address of the held pointer, as for any enum slot.
+    unsafe {
+        let shown = inspect(context, Some(site), |table| {
+            super::display::render(
+                table,
+                super::layouts::Repr::Pointer,
+                ptr::from_ref(&object).cast(),
+            )
+        });
+        match shown {
+            Some(value) => panic_at(context, site, format!("unwrap on {value}")),
+            None => abi::UNWINDING,
+        }
+    }
+}
+
+/// # Safety
 /// The context is active and the trap belongs to this body's site.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: SiteId) -> Status {

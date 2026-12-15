@@ -311,8 +311,17 @@ pub(super) unsafe fn invoke(
         if let Some(stack) = segment {
             caller.session_mut().stack.release(stack);
         }
-        if caller.interrupted {
-            super::scheduler::switch(context, super::scheduler::Request::Yield);
+        if caller.interrupted
+            && let super::scheduler::Reply::Failed(error) =
+                super::scheduler::switch(context, super::scheduler::Request::Yield)
+        {
+            match &mut caller.failure {
+                None => caller.failure = Some(error),
+                Some(failure) if !matches!(error.cause, Cause::Interrupted) => {
+                    failure.suppressed.push(error)
+                }
+                Some(_) => {}
+            }
         }
         result?
     };

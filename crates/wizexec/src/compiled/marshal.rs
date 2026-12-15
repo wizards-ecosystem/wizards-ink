@@ -38,7 +38,12 @@ pub(super) unsafe fn read(
                     .add(window.start as usize * stride);
                 let len = window.len as usize;
                 if kind == Kind::Bytes {
-                    Value::Bytes(WzBytes::new(std::slice::from_raw_parts(base, len).to_vec()))
+                    let mut bytes = Vec::new();
+                    bytes
+                        .try_reserve_exact(len)
+                        .map_err(|_| Refused::Exhausted)?;
+                    bytes.extend_from_slice(std::slice::from_raw_parts(base, len));
+                    Value::Bytes(WzBytes::new(bytes))
                 } else {
                     let element = table.slots(layout, 0)[0].layout;
                     let mut values = Vec::new();
@@ -69,7 +74,10 @@ pub(super) unsafe fn read(
                     Kind::Variant | Kind::Desc | Kind::Block | Kind::Denial => {
                         let tag = (*block).tag;
                         let slots = table.slots(layout, tag);
-                        let mut children = Vec::with_capacity(slots.len());
+                        let mut children = Vec::new();
+                        children
+                            .try_reserve_exact(slots.len())
+                            .map_err(|_| Refused::Exhausted)?;
                         for slot in slots {
                             children.push(read(
                                 table,

@@ -104,7 +104,10 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
             }
         } else if matches!(
             suppressed.cause,
-            Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_)
+            Cause::Depth { .. }
+                | Cause::Memory(_)
+                | Cause::ResourceLimit(_)
+                | Cause::ComponentTrap(_)
         ) {
             writeln!(rendered, "suppressed {}", message(&suppressed.cause))
                 .expect("a String accepts every write");

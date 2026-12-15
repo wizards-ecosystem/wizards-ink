@@ -24,7 +24,7 @@ use wizexec::compiled::{
         wizzy_depth_exceeded, wizzy_float_rem, wizzy_free, wizzy_index_error, wizzy_panic,
         wizzy_remember, wizzy_replay, wizzy_reserve, wizzy_retire, wizzy_retire_index,
         wizzy_separate, wizzy_slice_len, wizzy_splice, wizzy_stack_exhausted, wizzy_suppress,
-        wizzy_trace, wizzy_trap,
+        wizzy_trace, wizzy_trap, wizzy_unwrap_failed,
     },
     stores::{
         wizzy_retire_key, wizzy_store_advance, wizzy_store_at, wizzy_store_erase, wizzy_store_new,
@@ -70,6 +70,7 @@ macro_rules! runtime {
 }
 
 runtime! {
+    unwrap_failed: wizzy_unwrap_failed(I64, I64, I32) -> I32;
     trap: wizzy_trap(I64, I32, I32) -> I32;
     stack_exhausted: wizzy_stack_exhausted(I64, I32) -> I32;
     depth: wizzy_depth_exceeded(I64, I32) -> I32;

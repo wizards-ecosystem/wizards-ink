@@ -24,6 +24,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let kind = declaration.row.kind;
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
+            (B::OptIsSome | B::ResIsOk, []) => self.variant(dst, start, 0)?,
+            (B::OptIsNone | B::ResIsErr, []) => self.variant(dst, start, 1)?,
+            (B::OptUnwrap | B::ResUnwrap | B::ResUnwrapOr, []) => {
+                self.unwrap_variant(dst, start, kind == B::ResUnwrapOr)?;
+            }
             (B::FaultPropagate, []) => return self.fault(dst, kind, start),
             (
                 B::FaultKind

@@ -93,6 +93,7 @@ pub unsafe extern "C" fn wizzy_fault_text(
             })
         })
         .expect("source metadata is immutable");
+        let value = start::access(context, |_, services, _| services.caps.redact(value));
         text::owned_text(context, layout, &value)
     }
 }

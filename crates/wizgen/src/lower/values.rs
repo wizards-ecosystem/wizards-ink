@@ -301,6 +301,74 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.write(dst, &[result])
     }
 
+    pub(super) fn unwrap_variant(
+        &mut self,
+        dst: Reg,
+        source: Reg,
+        fallback: bool,
+    ) -> Result<(), String> {
+        let input = self.read_layout(source)?;
+        let output = self.result_layout()?;
+        let object = self.single(source)?;
+        let first = self
+            .compiler
+            .layouts
+            .layout(input)
+            .variants
+            .first()
+            .ok_or("unwrap requires an enum")?;
+        let [field] = first.fields.as_slice() else {
+            return Err("unwrap requires one payload".to_owned());
+        };
+        let offset = field.offset;
+        let ty = field.ty;
+        if self.compiler.layout(ty)? != output {
+            return Err("the unwrap payload does not match the result".to_owned());
+        }
+
+        let tag = self
+            .b
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), object, abi::HEADER_TAG);
+        let success = self.b.create_block();
+        let other = self.b.create_block();
+        self.b.ins().brif(tag, other, &[], success, &[]);
+        self.b.switch_to_block(other);
+        let join = if fallback {
+            let done = self.b.create_block();
+            let values = self.read(source + 1)?;
+            for &value in &values {
+                self.b
+                    .append_block_param(done, self.b.func.dfg.value_type(value));
+            }
+            let args: Vec<_> = values.into_iter().map(Into::into).collect();
+            self.b.ins().jump(done, &args);
+            Some(done)
+        } else {
+            self.b.set_cold_block(other);
+            let site = self.site();
+            self.b
+                .ins()
+                .call(self.runtime.unwrap_failed, &[self.ctx, object, site]);
+            self.propagate();
+            None
+        };
+
+        self.b.switch_to_block(success);
+        let address = self.b.ins().iadd_imm_s(object, i64::from(offset));
+        let mut values = self.load_element(address, output);
+        if let Some(done) = join {
+            let args: Vec<_> = values.into_iter().map(Into::into).collect();
+            self.b.ins().jump(done, &args);
+            self.b.switch_to_block(done);
+            values = self.b.block_params(done).to_vec();
+        }
+        if self.counted_layout(output) {
+            self.retain(values[0]);
+        }
+        self.write(dst, &values)
+    }
+
     pub(super) fn compare_text(&mut self, op: Op, dst: Reg, a: Reg, b: Reg) -> Result<(), String> {
         let (left, right) = (self.single(a)?, self.single(b)?);
         let call = self.b.ins().call(self.runtime.compare, &[left, right]);
