@@ -636,7 +636,7 @@ pub fn cannot_read(path: String, reason: String) -> LoadError {
 }
 
 /// A source or source directory that did not read, as stage 0's project loader words it.
-fn unreadable_source(path: String, reason: String) -> LoadError {
+pub fn unreadable_source(path: String, reason: String) -> LoadError {
     LoadError(code: "cannot-read", path, message: "cannot read {path}: {reason}")
 }
 

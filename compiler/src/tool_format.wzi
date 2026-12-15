@@ -12,14 +12,15 @@ import tool_args
 import tool_args.Spec
 import tool_cli
 import tool_files
+import tool_files.FileName
 import tool_json
 import tool_limits
 import tool_paths
 import toolchain
 
-/// A source `wzi fmt` reformats: the path it is shown by, its text and its canonical text.
 struct Change {
     path: String
+    target: String
     original: String
     source: String
 }
@@ -33,13 +34,6 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let paths = parsed.positionals
     let check = parsed.flags.contains("--check")
     let machine = parsed.flags.contains("--json")
-    let found = match discover(caps, paths) {
-        Ok(found) => found
-        Err(failure) => {
-            tool_cli.fail(machine, failure.code, failure.message)
-            exit(1)
-        }
-    }
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {
@@ -47,22 +41,46 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
+    let windows = tree.running.target == "windows"
+    let names = match discover(caps, paths, windows) {
+        Ok(found) => found
+        Err(failure) => {
+            tool_cli.fail(machine, failure.code, failure.message)
+            exit(1)
+        }
+    }
+    var found = match tool_files.resolve(caps, tree, names) {
+        Ok(found) => found
+        Err(why) => {
+            tool_cli.fail(machine, "cannot-read", why)
+            exit(1)
+        }
+    }
+    found.sort_by_key(
+        fn(file) {
+            (if file.name.listed_in.is_none() { 0 } else { 1 }, file.key, file.name.path)
+        },
+    )
+    var seen = Set<String>()
+    var checked = 0
     var levels = Map<String, String?>()
     var changes = List<Change>()
     var problems = List<json.Value>()
     var out = List<String>()
     var errors = List<String>()
     var failed = false
-    for path in found {
-        let (parent, name) = tool_paths.split(path)
-        let read = match fs.read_only(caps, parent) {
-            Ok(folder) => loader.read_source(folder, name, path)
-            Err(error) =>
-                Err(manifest.refusal("cannot-read", path, None, manifest.reason(error)))
-        }
-        let text = match read {
-            Ok(text) => text
+    for file in found {
+        let path = file.name.path
+        let read = read_file(caps, file, windows, &seen)
+        let (target, text) = match read {
+            Ok(Some(source)) => source
+            Ok(None) => continue
             Err(error) => {
+                if error.code == "not-regular-file" {
+                    tool_cli.fail(machine, error.code, error.message)
+                    exit(1)
+                }
+                checked += 1
                 failed = true
                 if !machine {
                     errors.push("error: {error.message}\n")
@@ -79,10 +97,14 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
                 continue
             }
         }
-        if let Err(_) = query_accounting.admit(&budget, path, text) {
+        checked += 1
+        if let Err(_) = query_accounting.admit(&budget, target, text) {
             tool_limits.check(machine, budget)
         }
-        let root = query_inputs.package_root(path)
+        let root = native_path(
+            query_inputs.package_root(slashed(target, windows)),
+            windows,
+        )
         let level = match levels[root] {
             Some(known) => known
             None => match level_at(caps, root, tree.running) {
@@ -98,10 +120,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
         }
         match driver.canonical(text, format_check.read_at(text, level)) {
             Ok((formatted, _)) if formatted != text => {
-                if let Err(_) = query_accounting.admit(&budget, path, formatted) {
+                if let Err(_) = query_accounting.admit(&budget, target, formatted) {
                     tool_limits.check(machine, budget)
                 }
-                changes.push(Change(path, original: text, source: formatted))
+                changes.push(Change(path, target, original: text, source: formatted))
             }
             Ok(_) => {}
             Err(issues) => {
@@ -122,7 +144,6 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             }
         }
     }
-    let checked = found.len()
     if machine {
         let report = tool_json.object(
             [
@@ -180,6 +201,74 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     }
 }
 
+fn slashed(path: String, windows: Bool) -> String {
+    if windows { path.split("\\").join("/") } else { path }
+}
+
+fn native_path(path: String, windows: Bool) -> String {
+    if !windows {
+        return path
+    }
+    let parent = path.split("/").join("\\")
+    if parent.ends_with(":") { "{parent}\\" } else { parent }
+}
+
+fn read_file(
+    caps: Caps,
+    file: tool_files.Resolved,
+    windows: Bool,
+    seen: inout Set<String>,
+) -> Result<(String, String)?, manifest.LoadError>
+    uses fs.read
+{
+    let path = file.name.path
+    let target = match file.target {
+        Ok(target) => target
+        Err(why) => return Err(loader.unreadable_source(path, why))
+    }
+    let (parent, name) = tool_paths.split(slashed(target.path, windows))
+    let failed =
+        fn(error: fs.Error) { loader.unreadable_source(path, manifest.reason(error)) }
+    let folder = match fs.read_only(caps, native_path(parent, windows)) {
+        Ok(folder) => folder
+        Err(error) => return Err(failed(error))
+    }
+    if let Some(expected) = file.name.listed_in {
+        if try directory_identity(folder, path) != expected {
+            return Err(loader.unreadable_source(path, "changed since it was observed"))
+        }
+    }
+    var opened = match fs.open_entry(folder, name) {
+        Ok(opened) => opened
+        Err(error) => return Err(failed(error))
+    }
+    match fs.stat(opened) {
+        Ok(entry) if entry.kind == fs.Kind.File => {}
+        Ok(_) if file.name.listed_in.is_none() => {
+            let why = "{path} is not a regular source file"
+            return Err(manifest.LoadError(code: "not-regular-file", path, message: why))
+        }
+        Ok(_) => return Err(loader.unreadable_source(path, "I/O error"))
+        Err(error) => return Err(failed(error))
+    }
+    if seen.contains(target.key) {
+        return Ok(None)
+    }
+    seen.add(target.key)
+    var bytes = Bytes()
+    loop {
+        match fs.read(&opened, 65536) {
+            Ok(chunk) if chunk.len() == 0 => break
+            Ok(chunk) => bytes.extend(chunk)
+            Err(error) => return Err(failed(error))
+        }
+    }
+    match bytes.decode_utf8() {
+        Ok(text) => Ok(Some((target.path, text)))
+        Err(_) => Err(loader.unreadable_source(path, manifest.not_utf8))
+    }
+}
+
 /// The language level of the package rooted at `root`: its package file's, or the current one
 /// where it has none, as stage 0's `level_at` reads it.
 fn level_at(
@@ -214,7 +303,7 @@ fn level_at(
 fn replacement(change: Change) -> json.Value {
     tool_json.object(
         [
-            tool_json.member("path", json.Value.Text(change.path)),
+            tool_json.member("path", json.Value.Text(change.target)),
             tool_json.member("original", json.Value.Text(change.original)),
             tool_json.member("source", json.Value.Text(change.source)),
         ],
@@ -235,77 +324,125 @@ fn plural(count: Int) -> String {
     if count == 1 { "" } else { "s" }
 }
 
-/// The `.wzi` files the paths name, each once, by the path that names it: a directory's files
-/// at any depth without following a link, `src/` and `tests/` when no path is named.
-fn discover(caps: Caps, paths: List<String>) -> Result<List<String>, manifest.LoadError>
+fn directory_identity(folder: fs.Dir, path: String) -> Result<String, manifest.LoadError>
     uses fs.read
 {
-    var found = List<String>()
-    var pending = List<String>()
+    match fs.stat(folder, ".") {
+        Ok(actual) => Ok(actual.identity)
+        Err(error) => Err(loader.unreadable_source(path, manifest.reason(error)))
+    }
+}
+
+fn discovered_directory(
+    parent: fs.Dir,
+    name: String,
+    path: String,
+    expected: String,
+) -> Result<fs.Dir, manifest.LoadError>
+    uses fs.read
+{
+    let child = match fs.read_only(parent, name) {
+        Ok(child) => child
+        Err(error) => return Err(loader.unreadable_source(path, manifest.reason(error)))
+    }
+    if try directory_identity(child, path) != expected {
+        return Err(loader.unreadable_source(path, "changed since it was observed"))
+    }
+    Ok(child)
+}
+
+fn discover(
+    caps: Caps,
+    paths: List<String>,
+    windows: Bool,
+) -> Result<List<FileName>, manifest.LoadError>
+    uses fs.read
+{
+    var found = List<FileName>()
+    var pending = List<(String, fs.Dir)>()
     if paths.len() == 0 {
         let here = match fs.read_only(caps, ".") {
             Ok(here) => here
             Err(error) =>
-                return Err(
-                    manifest.refusal("cannot-read", ".", None, manifest.reason(error)),
-                )
+                return Err(loader.unreadable_source(".", manifest.reason(error)))
         }
         for root in ["src", "tests"] {
-            if let Ok(entry) = fs.lstat(here, root) {
-                if entry.kind == fs.Kind.Dir {
-                    pending.push(root)
+            match fs.lstat(here, root) {
+                Ok(entry) if entry.kind == fs.Kind.Dir => {
+                    let child = try discovered_directory(here, root, root, entry.identity)
+                    pending.push((root, child))
                 }
+                Ok(_) | Err(fs.Error.NotFound(_)) => {}
+                Err(error) =>
+                    return Err(loader.unreadable_source(root, manifest.reason(error)))
             }
         }
     }
     for path in paths {
-        let (parent, name) = tool_paths.split(path)
-        let entry = match fs.read_only(caps, parent) {
-            Ok(folder) => fs.stat(folder, name)
-            Err(error) => Err(error)
-        }
-        match entry {
-            Ok(entry) if entry.kind == fs.Kind.Dir => pending.push(path)
-            Ok(_) if tool_paths.source_name(name).is_some() => found.push(path)
-            Ok(_) => {}
-            Err(error) =>
-                return Err(
-                    manifest.refusal("cannot-read", path, None, manifest.reason(error)),
-                )
-        }
-    }
-    while let Some(directory) = pending.pop() {
-        let folder = match fs.read_only(caps, directory) {
+        let (parent, name) = tool_paths.split(slashed(path, windows))
+        let folder = match fs.read_only(caps, native_path(parent, windows)) {
             Ok(folder) => folder
             Err(error) =>
-                return Err(
-                    manifest.refusal(
-                        "cannot-read",
-                        directory,
-                        None,
-                        manifest.reason(error),
-                    ),
-                )
+                return Err(loader.unreadable_source(path, manifest.reason(error)))
         }
+        let entry = match fs.lstat(folder, if name == "" { "." } else { name }) {
+            Ok(entry) => entry
+            Err(error) =>
+                return Err(loader.unreadable_source(path, manifest.reason(error)))
+        }
+        if entry.kind == fs.Kind.Dir {
+            let child = if name == "" {
+                folder
+            } else {
+                try discovered_directory(folder, name, path, entry.identity)
+            }
+            pending.push((path, child))
+        } else if tool_paths.source_name(name).is_some() {
+            found.push(FileName(path, listed_in: None))
+        } else if entry.kind == fs.Kind.Link {
+            match fs.read_only(caps, path) {
+                Ok(child) => pending.push((path, child))
+                Err(error) => {
+                    if let Err(_) = fs.stat(folder, name) {
+                        return Err(loader.unreadable_source(path, manifest.reason(error)))
+                    }
+                }
+            }
+        }
+    }
+    while let Some((directory, folder)) = pending.pop() {
+        let identity = try directory_identity(folder, directory)
         let names = match fs.list_dir(folder, ".") {
             Ok(names) => names
             Err(error) =>
-                return Err(
-                    manifest.refusal(
-                        "cannot-read",
-                        directory,
-                        None,
-                        manifest.reason(error),
-                    ),
-                )
+                return Err(loader.unreadable_source(directory, manifest.reason(error)))
         }
         for name in names {
-            let path = tool_paths.join(directory, name)
+            let path = if windows && !directory.ends_with("/") {
+                if directory.ends_with("\\") {
+                    "{directory}{name}"
+                } else {
+                    "{directory}\\{name}"
+                }
+            } else {
+                tool_paths.under(directory, name)
+            }
             match fs.lstat(folder, name) {
-                Ok(entry) if entry.kind == fs.Kind.Dir => pending.push(path)
+                Ok(entry) if entry.kind == fs.Kind.Dir => {
+                    let child = try discovered_directory(
+                        folder,
+                        name,
+                        path,
+                        entry.identity,
+                    )
+                    pending.push((path, child))
+                }
                 Ok(entry) if entry.kind == fs.Kind.File
-                    && tool_paths.source_name(name).is_some() => found.push(path)
-                _ => {}
+                    && tool_paths.source_name(name).is_some() =>
+                    found.push(FileName(path, listed_in: Some(identity)))
+                Ok(_) => {}
+                Err(error) =>
+                    return Err(loader.unreadable_source(path, manifest.reason(error)))
             }
         }
     }
@@ -318,13 +455,7 @@ fn discover(caps: Caps, paths: List<String>) -> Result<List<String>, manifest.Lo
         }
         return Err(manifest.LoadError(code: "no-sources", path: context, message))
     }
-    var unique = List<String>()
-    for path in found.sorted() {
-        if unique.last() != Some(path) {
-            unique.push(path)
-        }
-    }
-    Ok(unique)
+    Ok(found)
 }
 
 /// How far ahead a hunk looks for a line both texts share before it takes the rest as one hunk.

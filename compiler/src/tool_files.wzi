@@ -127,6 +127,66 @@ pub fn cache(
     send(caps, tree, ["cache"], bytes)
 }
 
+pub struct FileName {
+    path: String
+    listed_in: String?
+}
+
+struct Lookup {
+    path: String
+    follow: Bool
+}
+
+pub struct Target {
+    key: String
+    path: String
+}
+
+struct Resolution {
+    key: String
+    file: Target?
+    error: String?
+}
+
+pub struct Resolved {
+    name: FileName
+    key: String
+    target: Result<Target, String>
+}
+
+pub fn resolve(
+    caps: Caps,
+    tree: toolchain.Tree,
+    names: List<FileName>,
+) -> Result<List<Resolved>, String>
+    uses process
+{
+    let queries = names.map(
+        fn(name) { Lookup(path: name.path, follow: name.listed_in.is_none()) },
+    )
+    let bytes = try exchange(caps, tree, ["resolve"], json.write(queries).encode_utf8())
+    let text = match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("the file names are not UTF-8")
+    }
+    let decoded: Result<List<Resolution>, json.Error> = json.parse(text)
+    let entries = match decoded {
+        Ok(entries) if entries.len() == names.len() => entries
+        _ => return Err("invalid file resolution reply")
+    }
+    var found = List<Resolved>()
+    for index in 0..entries.len() {
+        let entry = entries[index]
+        let target: Result<Target, String> = match (entry.file, entry.error) {
+            (Some(file), None) => Ok(file)
+            (None, Some(why)) => Err(why)
+            _ => return Err("invalid file resolution reply")
+        }
+        found.push(Resolved(name: names[index], key: entry.key, target))
+    }
+    Ok(found)
+}
+
 pub fn canonical(
     caps: Caps,
     tree: toolchain.Tree,

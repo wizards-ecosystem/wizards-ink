@@ -91,6 +91,7 @@ fn run() -> Result<(), String> {
                 .map_err(|error| format!("cannot report the input mode: {error}"));
         }
         (Some(name), None) if name == "cache" => return cache(),
+        (Some(name), None) if name == "resolve" => return resolve(),
         (Some(name), None) if name == "install" => return install(),
         (Some(name), None) if name == "registry" => {
             return wzi::transaction::registry::transact(
@@ -147,6 +148,59 @@ fn run() -> Result<(), String> {
         _ => return Err("expected exactly one transaction operation".to_string()),
     };
     report(result)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn resolve() -> Result<(), String> {
+    use std::path::Path;
+    use wizexec::io::{fs_reason, identity::file_key};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Name {
+        path: String,
+        follow: bool,
+    }
+
+    fn target(name: &Name) -> std::io::Result<String> {
+        let path = Path::new(&name.path);
+        let resolved = if name.follow {
+            std::fs::canonicalize(path)?
+        } else {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let leaf = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+            let resolved = std::fs::canonicalize(parent)?.join(leaf);
+            if !std::fs::symlink_metadata(&resolved)?.is_file() {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            resolved
+        };
+        resolved
+            .into_os_string()
+            .into_string()
+            .map_err(|_| std::io::ErrorKind::InvalidData.into())
+    }
+
+    let names: Vec<Name> = serde_json::from_reader(std::io::stdin().lock())
+        .map_err(|error| format!("invalid file names: {error}"))?;
+    let results: Vec<_> = names
+        .into_iter()
+        .map(|name| {
+            let key = file_key(&name.path);
+            match target(&name) {
+                Ok(path) => {
+                    serde_json::json!({"key": key, "file": {"key": file_key(&path), "path": path}})
+                }
+                Err(error) => {
+                    serde_json::json!({"key": key, "error": fs_reason(&error).to_string()})
+                }
+            }
+        })
+        .collect();
+    serde_json::to_writer(std::io::stdout().lock(), &results).map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_family = "wasm"))]

@@ -1635,6 +1635,13 @@ updating the owner list and version index. `yank` uses the same lock.
 exclusively. Only file paths and public identifiers cross the command
 boundary for signing keys.
 
+For `fmt`, the Wizzy driver collects file names and asks `wizfiles` to
+resolve them in one batch. A directory walk skips links. An explicitly
+named file can be a link. The driver formats each resolved path once,
+using the target's package level and committing the edit at that path.
+Reports prefer the explicit spelling. Two hard links have distinct paths.
+Unsaved editor documents keep their lexical identities.
+
 Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
 for source edits and skill installation. `fix` checks the candidate workspace
 before committing edits and module renames. `fix --to` moves only the root
