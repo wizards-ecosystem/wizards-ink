@@ -486,7 +486,7 @@ pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) ->
         // before older siblings with the same permits occupied as at the point of release.
         unsafe {
             active(context, |task| {
-                work.extend(task.state.pending.drain(..).rev())
+                work.extend(task.state.pending.drain(..).rev());
             });
             let Some(PendingClose {
                 close,

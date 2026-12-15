@@ -88,19 +88,19 @@ fn stack(
         // SAFETY: The scheduler retains all counts, code and constants through retirement.
         unsafe {
             let status = match entry {
-                Entry::Root(body) => body(&mut context),
+                Entry::Root(body) => body(&raw mut context),
                 Entry::Child {
                     closure,
                     entry,
                     handle,
                 } => {
                     let dst = ptr::addr_of_mut!((*handle.as_ptr()).result).cast();
-                    let status = entry(&mut context, closure.as_ptr(), dst);
-                    let released = start::wizzy_cleanup(&mut context, closure.as_ptr().cast());
-                    start::merge(&mut context, status, released)
+                    let status = entry(&raw mut context, closure.as_ptr(), dst);
+                    let released = start::wizzy_cleanup(&raw mut context, closure.as_ptr().cast());
+                    start::merge(&raw mut context, status, released)
                 }
             };
-            start::finish_closes(&mut context, status)
+            start::finish_closes(&raw mut context, status)
         }
     })
 }

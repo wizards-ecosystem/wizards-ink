@@ -59,6 +59,7 @@ pub(super) enum TaskState {
 }
 
 #[repr(C)]
+#[derive(Debug)]
 pub struct Task {
     pub(super) header: Header,
     pub(super) slot: u32,
