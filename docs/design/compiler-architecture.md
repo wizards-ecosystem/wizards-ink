@@ -284,9 +284,14 @@ their parent. On refusal the caller retires the unpublished result
 through the same cleanup path as a failed writeback. Native code copies
 host results into its pool and charges storage retained by opaque handles
 to the same account. Narrowed directory handles share one charged lease.
-Driver queues and the driver's own working storage
-stay outside the guest allocation limit
+Driver queues and the driver's own working storage stay outside the
+guest allocation limit
 ([ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)).
+
+The runtime reports `peak_guest_bytes` separately from live object counts.
+Both engines sample the remaining allowance just before each refund,
+including native frame returns. Between refunds the allowance can only
+fall, so the smallest sample and the current balance give the peak. A refused allocation never raises the peak.
 
 A task runs on a reserved stack. Its size includes the declared call depth
 times the largest compiled frame, a frame for a refused call, and runtime

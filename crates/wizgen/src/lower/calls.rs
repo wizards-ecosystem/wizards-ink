@@ -106,8 +106,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let counter = self
             .b
             .ins()
-            .load(types::I64, flags, self.ctx, abi::CONTEXT_REMAINING);
-        let remaining = self.b.ins().load(types::I64, flags, counter, 0);
+            .load(types::I64, flags, self.ctx, abi::CONTEXT_MEMORY);
+        let remaining = self
+            .b
+            .ins()
+            .load(types::I64, flags, counter, abi::MEMORY_REMAINING);
         (counter, remaining)
     }
 
@@ -141,9 +144,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(entered);
         self.b.def_var(charge, bytes);
         let remaining = self.b.ins().isub(remaining, bytes);
-        self.b
-            .ins()
-            .store(MemFlagsData::trusted(), remaining, counter, 0);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            remaining,
+            counter,
+            abi::MEMORY_REMAINING,
+        );
         self.b.ins().store(
             MemFlagsData::trusted(),
             sp,
@@ -159,8 +165,18 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let flags = MemFlagsData::trusted();
         let bytes = self.b.use_var(charge);
         let (counter, remaining) = self.stack_budget();
+        let minimum = self
+            .b
+            .ins()
+            .load(types::I64, flags, counter, abi::MEMORY_MINIMUM);
+        let minimum = self.b.ins().umin(minimum, remaining);
+        self.b
+            .ins()
+            .store(flags, minimum, counter, abi::MEMORY_MINIMUM);
         let remaining = self.b.ins().iadd(remaining, bytes);
-        self.b.ins().store(flags, remaining, counter, 0);
+        self.b
+            .ins()
+            .store(flags, remaining, counter, abi::MEMORY_REMAINING);
         self.b
             .ins()
             .store(flags, caller, self.ctx, abi::CONTEXT_STACK_CURSOR);

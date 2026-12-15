@@ -23,10 +23,12 @@ impl MemoryLimit {
     }
 }
 
+#[repr(C)]
 #[derive(Debug)]
 struct Account {
-    limit: u64,
     remaining: Cell<u64>,
+    minimum: Cell<u64>,
+    limit: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -76,8 +78,9 @@ impl Drop for MemoryCharge {
 impl GuestMemory {
     pub fn new(limit: u64) -> Self {
         Self(Rc::new(Account {
-            limit,
             remaining: Cell::new(limit),
+            minimum: Cell::new(limit),
+            limit,
         }))
     }
 
@@ -110,7 +113,9 @@ impl GuestMemory {
 
     pub(crate) fn release(&self, bytes: usize) {
         assert!(bytes as u64 <= self.live(), "released memory was live");
-        self.0.remaining.set(self.0.remaining.get() + bytes as u64);
+        let remaining = self.0.remaining.get();
+        self.0.minimum.set(self.0.minimum.get().min(remaining));
+        self.0.remaining.set(remaining + bytes as u64);
     }
 
     pub fn limit(&self) -> u64 {
@@ -121,8 +126,18 @@ impl GuestMemory {
         self.0.limit - self.0.remaining.get()
     }
 
-    pub(crate) fn remaining_ptr(&self) -> *mut u64 {
-        self.0.remaining.as_ptr()
+    pub fn peak_bytes(&self) -> u64 {
+        self.0.limit - self.0.minimum.get().min(self.0.remaining.get())
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl GuestMemory {
+    pub(crate) const REMAINING: i32 = std::mem::offset_of!(Account, remaining) as i32;
+    pub(crate) const MINIMUM: i32 = std::mem::offset_of!(Account, minimum) as i32;
+
+    pub(crate) fn account_ptr(&self) -> *const () {
+        Rc::as_ptr(&self.0).cast()
     }
 }
 

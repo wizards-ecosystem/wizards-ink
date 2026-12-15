@@ -103,6 +103,7 @@ pub unsafe fn run(
     for handle in services.caps.take_directories() {
         driver.release_directory(handle);
     }
+    crate::interp::heap::record_guest_peak(memory.borrow().memory());
     let stats = memory.borrow().stats();
     debug_assert_eq!(memory.borrow().memory().live(), 0);
     debug_assert_eq!(stats.live, 0);
@@ -141,7 +142,7 @@ pub fn enter(
                 fuel: FUEL,
                 floor,
                 stack_cursor: ptr::from_ref(&floor).addr(),
-                remaining: memory.borrow().memory().remaining_ptr(),
+                memory: memory.borrow().memory().account_ptr(),
                 task,
                 ..Context::new()
             };

@@ -1646,6 +1646,7 @@ impl fmt::Debug for Vm<'_> {
 
 impl Drop for Vm<'_> {
     fn drop(&mut self) {
+        heap::record_guest_peak(&self.memory);
         if let Some(dispatched) = &self.dispatched {
             heap::record_instructions(dispatched);
         }

@@ -86,6 +86,7 @@ pub struct RuntimeCounters {
     pub immortal_hits: u64,
     pub live: u64,
     pub peak_live: u64,
+    pub peak_guest_bytes: u64,
     pub pooled: u64,
     pub peak_pooled: u64,
     pub deferred: u64,
@@ -1922,6 +1923,12 @@ pub fn record_immortal_hit() {
     count(|counters| counters.immortal_hits += 1);
 }
 
+pub fn record_guest_peak(memory: &GuestMemory) {
+    count(|counters| {
+        counters.peak_guest_bytes = counters.peak_guest_bytes.max(memory.peak_bytes())
+    });
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn record_native_pool(stats: crate::compiled::Stats) {
     count(|counters| {
@@ -2221,6 +2228,7 @@ mod tests {
         assert_eq!(memory.live(), child_bytes);
         drop(child);
         assert_eq!(memory.live(), 0);
+        assert_eq!(memory.peak_bytes(), memory.limit());
     }
 
     #[test]

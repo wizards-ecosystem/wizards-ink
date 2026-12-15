@@ -113,7 +113,7 @@ fn stack(
                 depth_limit: profile.max_call_depth(),
                 floor,
                 stack_cursor,
-                remaining: memory.remaining_ptr(),
+                memory: memory.account_ptr(),
                 fuel: FUEL,
                 interrupt: u32::from(resume.interrupt),
                 task: resume.task,
