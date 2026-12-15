@@ -2,12 +2,15 @@ import std.env
 import std.io
 import diagnostics
 import internal
+import tool_audit
 import tool_check
 import tool_cli
+import tool_fix
 import tool_format
 import tool_interface
 import tool_launch
 import tool_levels
+import tool_merge
 import tool_package
 import tool_registry
 import tool_skill
@@ -58,6 +61,9 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random {
         "add" => tool_package.add(caps, named, words)
         "update" => tool_package.update(caps, named, words)
         "key" | "publish" | "yank" => tool_registry.run(caps, named, command, words)
+        "audit" => tool_audit.run(caps, named, words)
+        "fix" => tool_fix.run(caps, named, words)
+        "merge" => tool_merge.run(caps, named, words)
         "fmt" => tool_format.run(caps, named, words)
         "skill" => tool_skill.run(caps, named, words)
         "levels" => tool_levels.run(caps, named, words)

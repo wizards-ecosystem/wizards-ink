@@ -322,7 +322,7 @@ fn added(
     from: String?,
     offline: Bool,
 ) -> Result<Outcome, LoadError>
-    uses env, fs.read, io, process
+    uses fs.read, io, process
 {
     let (text, file) = try root_text(project)
     if let Some(why) = manifest.name_problem(key, project.tree.running.levels) {
@@ -412,7 +412,7 @@ fn raised(
     wanted: Version?,
     offline: Bool,
 ) -> Result<Outcome, LoadError>
-    uses env, fs.read, io, process
+    uses fs.read, io, process
 {
     let (_, file) = try root_text(project)
     let dependency =
@@ -526,7 +526,7 @@ fn lock_project(
     edited: String?,
     offline: Bool,
 ) -> Result<Outcome, LoadError>
-    uses env, fs.read, process
+    uses fs.read, process
 {
     let previous = try held_lock(project)
     let before = previous.map(fn((found, _)) { found })
@@ -583,7 +583,7 @@ fn publish(
     candidate: lock.Lock,
     changes: List<tool_files.InstallFile>,
 ) -> Result<Bool, LoadError>
-    uses env, process
+    uses process
 {
     let emitted = lock.write(candidate)
     let relock = previous.map(fn((_, text)) { text }) != Some(emitted)

@@ -145,7 +145,10 @@ def prepare(steps, directory, reference, environment):
     """Build a session's starting tree: each step runs stage 0's wzi, or removes a path."""
     for step in steps:
         if "remove" in step:
-            shutil.rmtree(directory / step["remove"])
+            target = directory / step["remove"]
+            if directory.resolve() not in target.resolve().parents or target.is_symlink():
+                raise ValueError(f"invalid removal in session setup: {target}")
+            shutil.rmtree(target)
             continue
         result = subprocess.run([reference, *step["args"]], cwd=step["cwd"], env=environment, capture_output=True, timeout=TIMEOUT)
         if result.returncode != 0:

@@ -1,5 +1,23 @@
 [
 {
+  "name": "fix rewrites the missing effect in the original file",
+  "args": ["fix", "{dir}/main.wzi", "--json"],
+  "files": {"main.wzi": "fn main() { print(\"hello\") }\n"},
+  "tree": true
+},
+{
+  "name": "merge combines independent private effects",
+  "args": ["merge", "{dir}/base", "{dir}/ours", "{dir}/theirs"],
+  "files": {"base": "fn greet() {}\n", "ours": "fn greet() uses io {}\n", "theirs": "fn greet() uses env {}\n"},
+  "tree": true
+},
+{
+  "name": "audit the local program offline",
+  "args": ["audit", "--offline", "--json"],
+  "cwd": "{dir}",
+  "files": {"wzi.toml": "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n", "src/main.wzi": "fn main() {}\n"}
+},
+{
   "name": "run preserves guest input and literal arguments",
   "args": ["run", "{dir}/main.wzi", "--allow", "io", "--allow", "env", "--", "--literal"],
   "files": {"main.wzi": "import std.env\nimport std.io\n\nfn main() uses env, io {\n    let line = io.read_line().unwrap().unwrap()\n    print(\"{env.args()[1]} {line}\")\n}\n"},
