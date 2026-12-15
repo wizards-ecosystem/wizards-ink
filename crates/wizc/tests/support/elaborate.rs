@@ -450,27 +450,24 @@ fn raw(kind: FloatKind) -> RawWidth {
     }
 }
 
-fn exact(value: numeric::Exact) -> Done<i128> {
-    let magnitude = i128::try_from(value.magnitude()).or_else(|_| outside("Uint128 literal"))?;
-    Ok(if value.is_negative() {
-        -magnitude
+fn integer_bits(value: numeric::Exact) -> i128 {
+    let magnitude = value.magnitude();
+    if value.is_negative() {
+        magnitude.wrapping_neg() as i128
     } else {
-        magnitude
-    })
+        magnitude as i128
+    }
 }
 
 fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
-    if let Some(Ty::Fixed(IntKind::U128)) = ty
-        && !value.is_negative()
-    {
-        return Ok(Value::Fixed(Width::U128, value.magnitude() as i128));
+    match ty {
+        Some(Ty::Fixed(kind)) => Ok(Value::of_integer(width(*kind), integer_bits(value))),
+        Some(Ty::Raw(_)) => outside("a raw float"),
+        _ => match value.as_i64() {
+            Some(number) => Ok(Value::Int(number)),
+            None => outside("an Int literal past Int"),
+        },
     }
-    let value = exact(value)?;
-    Ok(match ty {
-        Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind), value),
-        Some(Ty::Raw(_)) => return outside("a raw float"),
-        _ => Value::Int(i64::try_from(value).or_else(|_| outside("an Int literal past Int"))?),
-    })
 }
 
 fn binop(op: wizir::expr::BinOp) -> Option<BinOp> {
@@ -2591,7 +2588,7 @@ impl<'checked> Elaborator<'checked> {
             PatKind::LitBool(value) => Pat::Literal(Value::Bool(*value)),
             PatKind::LitStr(text) => Pat::Literal(Value::str(text)),
             PatKind::Range { lo, hi, inclusive } => {
-                Pat::IntRange(exact(*lo)?, exact(*hi)?, *inclusive)
+                Pat::IntRange(integer_bits(*lo), integer_bits(*hi), *inclusive)
             }
             PatKind::Or(alternatives) => {
                 let mut elaborated = Vec::with_capacity(alternatives.len());

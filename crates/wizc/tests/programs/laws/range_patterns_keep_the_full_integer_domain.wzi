@@ -1,0 +1,20 @@
+// run
+
+fn inside(value: Uint128) -> Bool {
+    match value {
+        1..340282366920938463463374607431768211455 => true
+        _ => false
+    }
+}
+
+fn main() {
+    let minimum: Int128 = -170141183460469231731687303715884105728
+    let negative = match minimum {
+        -170141183460469231731687303715884105728..=-1 => true
+        _ => false
+    }
+    assert negative
+    assert inside(1)
+    assert inside(170141183460469231731687303715884105728)
+    assert !inside(340282366920938463463374607431768211455)
+}

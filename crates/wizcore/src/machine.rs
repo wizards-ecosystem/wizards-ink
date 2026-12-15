@@ -12,7 +12,8 @@ use crate::term::{
     Stmt, T, Term, UnOp,
 };
 use crate::value::{
-    Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
+    Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, integer_order,
+    owns_leaf, tags,
 };
 
 mod components;
@@ -2898,13 +2899,9 @@ fn matches(pat: &Pat, value: &Value, matched: &mut Matched) -> bool {
             }
             _ => false,
         },
-        Pat::IntRange(low, high, inclusive) => value.integer().is_some_and(|(_, value)| {
-            *low <= value
-                && if *inclusive {
-                    value <= *high
-                } else {
-                    value < *high
-                }
+        Pat::IntRange(low, high, inclusive) => value.integer().is_some_and(|(width, value)| {
+            integer_order(width, *low, value).is_le()
+                && (integer_order(width, value, *high).is_lt() || (*inclusive && value == *high))
         }),
         Pat::Or(alternatives) => alternatives.iter().any(|alternative| {
             let mut trial = Matched::default();

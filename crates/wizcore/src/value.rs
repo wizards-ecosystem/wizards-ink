@@ -367,12 +367,19 @@ pub fn equal(left: &Value, right: &Value) -> bool {
     }
 }
 
+pub(crate) fn integer_order(width: Option<Width>, left: i128, right: i128) -> Ordering {
+    if width == Some(Width::U128) {
+        (left as u128).cmp(&(right as u128))
+    } else {
+        left.cmp(&right)
+    }
+}
+
 /// Structural order: constructors in declaration order, sequences lexicographically, and `Desc` reversed.
 pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Fixed(Width::U128, a), Value::Fixed(_, b)) => (*a as u128).cmp(&(*b as u128)),
-        (Value::Fixed(_, a), Value::Fixed(_, b)) => a.cmp(b),
+        (Value::Fixed(width, a), Value::Fixed(_, b)) => integer_order(Some(*width), *a, *b),
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
