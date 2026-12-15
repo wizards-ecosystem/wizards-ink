@@ -360,7 +360,9 @@ The [slice lowering](../../crates/wizgen/src/lower/slice.rs) checks the element
 type for possible channel reachability before sharing storage.
 
 The [native allocator](../../crates/wizexec/src/compiled/alloc.rs) charges live
-guest objects to the execution's memory budget. It reuses blocks in size classes
+guest objects to the execution's memory budget. Compiled
+[calls](../../crates/wizgen/src/lower/calls.rs) charge and release guest frames
+against the same budget. The allocator reuses blocks in size classes
 through 32 KiB from 64 KiB pages. Larger objects use the system allocator.
 Returning a block to its class credits the guest even when the page remains
 available for reuse. Peak live guest bytes and process memory measure different things.

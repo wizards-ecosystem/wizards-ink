@@ -55,6 +55,13 @@ non-object values, and unsupported limits are rejected before source loading or
 server startup. Other commands retain the default profile and do not accept this
 option. No project manifest or environment variable sets compiler limits.
 
+Stage 0 enforces all nine fields. The [Wizzy driver](../../compiler/src/tool_limits.wzi)
+enforces the seven input and answer size limits. It accepts the default values
+of `work` and `storage` for profile compatibility, but does not yet meter either
+quantity. A custom value for either field stops the command with
+`compiler-unsupported-limits`. The guest execution limit `--max-memory` bounds
+live bytes during a run. It cannot bound a compiler request's cumulative allocation.
+
 | Field | Supported ceiling | Accounted quantity | Kind |
 | --- | ---: | --- | --- |
 | `source_bytes` | 134217728 | Bytes in one admitted source | Program |
@@ -99,7 +106,7 @@ large for the compiler's own integers, such as a table index past `u32`, also st
 `compiler-budget-exceeded` and names no field, because no declared limit was passed; a charge that
 overflows `u64` while adding to a metered field names that field. One charge that passes several limits names an answer limit first.
 
-A thread charges `work` and `storage` from an allowance it draws from the request's meter: at most
+In stage 0 a thread charges `work` and `storage` from an allowance it draws from the request's meter: at most
 1,024 work units and 65,536 storage bytes, and never more than the limits leave. A refusal therefore
 falls on the same charge and names the same field as it would if every unit went to the meter, and
 the usage a request reports, stops at or publishes with is exact. A cancellation, or any stop raised on
