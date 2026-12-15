@@ -210,14 +210,7 @@ fn cache() -> Result<(), String> {
         remaining = remaining
             .checked_sub(entry.length)
             .ok_or("package exceeds the source byte limit")?;
-        let mut bytes = Vec::new();
-        (&mut input)
-            .take(entry.length)
-            .read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 != entry.length {
-            return Err(format!("incomplete package file: {}", entry.path));
-        }
+        let bytes = read_payload(&mut input, entry.length)?;
         files.push((entry.path, bytes));
     }
     if !input
@@ -303,13 +296,15 @@ fn install() -> Result<(), String> {
 
 #[cfg(not(target_family = "wasm"))]
 fn read_payload(input: &mut impl std::io::Read, length: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+
     let mut bytes = Vec::new();
     input
         .take(length)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.len() as u64 != length {
-        return Err("incomplete file transaction payload".to_string());
+        return Err("incomplete file payload".to_string());
     }
     Ok(bytes)
 }
