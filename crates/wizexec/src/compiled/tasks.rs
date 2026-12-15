@@ -37,10 +37,14 @@ pub(super) unsafe fn checkpoint(context: *mut Context, site: SiteId, yield_turn:
 /// # Safety
 /// The task owns this scope boundary and retires it once on every exit.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_scope(context: *mut Context, action: ScopeAction) -> Status {
+pub unsafe extern "C" fn wizzy_scope(
+    context: *mut Context,
+    action: ScopeAction,
+    site: SiteId,
+) -> Status {
     // SAFETY: Only a quiescent scope transfers its handles to the owner for cleanup.
     unsafe {
-        match scheduler::switch(context, Request::Scope(action)) {
+        match scheduler::switch(context, Request::Scope(action, site)) {
             Reply::Ready => abi::RETURNED,
             Reply::Failed(error) => start::deliver(context, error),
             Reply::Retired(handles, error) => {
@@ -48,6 +52,29 @@ pub unsafe extern "C" fn wizzy_scope(context: *mut Context, action: ScopeAction)
                 retire(context, handles, status)
             }
             _ => unreachable!("a scope returns only retired handles"),
+        }
+    }
+}
+
+pub(super) unsafe fn finish(context: *mut Context, mut status: Status) -> Status {
+    // SAFETY: The final frame is still active. Retiring completed results can
+    // unblock a detached child or produce another cleanup obligation.
+    unsafe {
+        loop {
+            match scheduler::switch(context, Request::Finish) {
+                Reply::Ready => return status,
+                Reply::Retired(handles, failure) => {
+                    if let Some(failure) = failure {
+                        let next = start::deliver(context, failure);
+                        status = start::merge(context, status, next);
+                    }
+                    status = retire(context, handles, status);
+                    let next = start::wizzy_collect(context);
+                    status = start::merge(context, status, next);
+                    status = start::finish_closes(context, status);
+                }
+                _ => unreachable!("a final frame takes only detached results"),
+            }
         }
     }
 }

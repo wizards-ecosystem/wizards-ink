@@ -53,6 +53,42 @@ impl Failure {
         }
     }
 
+    pub(super) fn suppress(&mut self, mut failure: Failure) {
+        if failure.contains_deadlock() && self.contains_deadlock() {
+            if matches!(failure.cause, Cause::Deadlock) {
+                self.suppressed.append(&mut failure.suppressed);
+                return;
+            }
+            let mut pending = vec![&mut failure.suppressed];
+            while let Some(children) = pending.pop() {
+                if let Some(index) = children
+                    .iter()
+                    .position(|child| matches!(child.cause, Cause::Deadlock))
+                {
+                    let duplicate = children.remove(index);
+                    children.splice(index..index, duplicate.suppressed);
+                    break;
+                }
+                pending.extend(children.iter_mut().map(|child| &mut child.suppressed));
+            }
+        }
+        self.suppressed.push(failure);
+    }
+
+    fn contains_deadlock(&self) -> bool {
+        if self.suppressed.is_empty() {
+            return matches!(self.cause, Cause::Deadlock);
+        }
+        let mut pending = vec![self];
+        while let Some(next) = pending.pop() {
+            if matches!(next.cause, Cause::Deadlock) {
+                return true;
+            }
+            pending.extend(&next.suppressed);
+        }
+        false
+    }
+
     pub(super) fn inherit<'stack>(&mut self, ancestors: impl Iterator<Item = &'stack [SiteId]>) {
         if !self.supervisors.is_empty() || !self.parents.is_empty() {
             return;
@@ -141,8 +177,7 @@ impl Unwind {
         self.0
             .last_mut()
             .expect("a primary failure")
-            .suppressed
-            .push(secondary);
+            .suppress(secondary);
     }
 
     pub(super) fn finish(mut self, status: Status) -> Result<(), Failure> {

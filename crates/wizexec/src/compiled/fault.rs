@@ -204,10 +204,19 @@ unsafe fn attempt(
     // SAFETY: Admission transfers the closure to the child. Every other path retires it here.
     unsafe {
         match scheduler::switch(context, Request::Supervise(spawn)) {
-            Reply::Domain(handle, None) => Ok(success(context, handle, output)),
-            Reply::Domain(handle, Some(error)) => {
-                tasks::retire(context, [handle], abi::RETURNED);
-                Err(error)
+            Reply::Domain(handles, Some(error)) => {
+                let status = start::deliver(context, error);
+                tasks::retire(context, handles, status);
+                Err(start::take_failure(context))
+            }
+            Reply::Domain(handles, None) => {
+                let mut handles = handles.into_iter();
+                let handle = handles.next().expect("a domain owns its task");
+                if tasks::retire(context, handles, abi::RETURNED) != abi::RETURNED {
+                    tasks::retire(context, [handle], abi::UNWINDING);
+                    return Err(start::take_failure(context));
+                }
+                Ok(success(context, handle, output))
             }
             Reply::Failed(error) => {
                 let status = start::deliver(context, error);

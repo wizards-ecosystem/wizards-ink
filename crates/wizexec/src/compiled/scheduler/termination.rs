@@ -32,10 +32,10 @@ impl Termination {
                 }
                 if matches!(failure.cause, Cause::Interrupted) {
                     for cleanup in failure.suppressed {
-                        suppress(&mut self.primary, cleanup);
+                        self.primary.suppress(cleanup);
                     }
                 } else {
-                    suppress(&mut self.primary, failure);
+                    self.primary.suppress(failure);
                 }
             }
             self.initiator = None;
@@ -57,7 +57,7 @@ impl Termination {
             exit.retire(TaskKey::ROOT, failure);
         }
         for failure in exit.suppressed {
-            suppress(&mut exit.primary, failure);
+            exit.primary.suppress(failure);
         }
         Err(exit.primary)
     }
@@ -73,41 +73,20 @@ fn same_termination(left: &Failure, right: &Failure) -> bool {
 }
 
 fn take_termination(primary: &Failure, causes: &mut Vec<Failure>) -> Option<Failure> {
-    for index in 0..causes.len() {
-        if same_termination(primary, &causes[index]) {
-            return Some(causes.remove(index));
+    let mut pending = vec![causes];
+    while let Some(siblings) = pending.pop() {
+        if let Some(index) = siblings
+            .iter()
+            .position(|failure| same_termination(primary, failure))
+        {
+            return Some(siblings.remove(index));
         }
-        if let Some(request) = take_termination(primary, &mut causes[index].suppressed) {
-            return Some(request);
-        }
+        pending.extend(
+            siblings
+                .iter_mut()
+                .rev()
+                .map(|failure| &mut failure.suppressed),
+        );
     }
     None
-}
-
-fn suppress(primary: &mut Failure, mut failure: Failure) {
-    if carries_deadlock(primary) {
-        drop_nested_deadlock(&mut failure);
-        if matches!(failure.cause, Cause::Deadlock) {
-            primary.suppressed.append(&mut failure.suppressed);
-            return;
-        }
-    }
-    primary.suppressed.push(failure);
-}
-
-fn carries_deadlock(failure: &Failure) -> bool {
-    matches!(failure.cause, Cause::Deadlock) || failure.suppressed.iter().any(carries_deadlock)
-}
-
-fn drop_nested_deadlock(failure: &mut Failure) {
-    let mut retained = Vec::new();
-    for mut nested in std::mem::take(&mut failure.suppressed) {
-        drop_nested_deadlock(&mut nested);
-        if matches!(nested.cause, Cause::Deadlock) {
-            retained.append(&mut nested.suppressed);
-        } else {
-            retained.push(nested);
-        }
-    }
-    failure.suppressed = retained;
 }

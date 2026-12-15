@@ -164,7 +164,7 @@ impl Caller {
 
     pub fn cancellation_due(&self) -> bool {
         let state = &self.active().state;
-        state.identity.is_some_and(|(_, cancelling)| cancelling) && !state.unwind.active()
+        state.identity.is_some_and(|(_, cancelling)| cancelling) && !state.shielded()
     }
 
     pub fn raise(&self, message: String) -> Box<Panic> {
@@ -318,7 +318,7 @@ pub(super) unsafe fn invoke(
             match &mut caller.failure {
                 None => caller.failure = Some(error),
                 Some(failure) if !matches!(error.cause, Cause::Interrupted) => {
-                    failure.suppressed.push(error);
+                    failure.suppress(error);
                 }
                 Some(_) => {}
             }

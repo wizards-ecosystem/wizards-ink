@@ -105,7 +105,7 @@ runtime! {
     fault_propagate: wizzy_fault_propagate(I64,I64)->I32;
     spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
     collect: wizzy_collect(I64) -> I32;
-    scope: wizzy_scope(I64, I32) -> I32;
+    scope: wizzy_scope(I64, I32, I32) -> I32;
     join: wizzy_join(I64, I64) -> I32;
     cancel: wizzy_cancel(I64, I64) -> I32;
     adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;

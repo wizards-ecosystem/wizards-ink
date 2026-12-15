@@ -21,6 +21,14 @@ pub(super) struct State {
     pending: Vec<PendingClose>,
     retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
+    closes: u32,
+    pub(super) discarding: bool,
+}
+
+impl State {
+    pub(super) fn shielded(&self) -> bool {
+        self.unwind.active() || self.closes != 0
+    }
 }
 
 pub(super) struct Task<'run, 'data> {
@@ -508,6 +516,11 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
         // survives a call to guest code, which may allocate or clean up recursively.
         let next = unsafe {
             active(context, |task| {
+                let release = if task.state.discarding {
+                    Release::Consumed
+                } else {
+                    release
+                };
                 task.memory
                     .borrow_mut()
                     .drain(first.take(), &mut pending, release)
@@ -534,7 +547,7 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
                 })
             } else {
                 (*context).admission = abi::Admission::Cleanup;
-                let status = close(context, value.as_ptr());
+                let status = run_close(context, close, value);
                 if status == abi::UNWINDING
                     && super::fiber::recovered(ptr::from_ref(&result).addr(), (*context).floor)
                 {
@@ -563,8 +576,9 @@ pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) ->
         // SAFETY: Queued closers each hold one intact owner. Resume nested obligations
         // before older siblings with the same permits occupied as at the point of release.
         unsafe {
-            active(context, |task| {
+            let discarding = active(context, |task| {
                 work.extend(task.state.pending.drain(..).rev());
+                task.state.discarding
             });
             let Some(PendingClose {
                 close,
@@ -574,12 +588,27 @@ pub(super) unsafe fn finish_closes(context: *mut Context, mut status: Status) ->
             else {
                 return status;
             };
+            if discarding {
+                cleanup(context, value.as_ptr(), Release::Consumed);
+                continue;
+            }
             let saved = std::mem::replace(&mut (*context).depth, depth);
             (*context).admission = abi::Admission::Cleanup;
-            let result = close(context, value.as_ptr());
+            let result = run_close(context, close, value);
             (*context).depth = saved;
             status = merge(context, status, result);
         }
+    }
+}
+
+unsafe fn run_close(context: *mut Context, close: abi::Close, value: NonNull<Header>) -> Status {
+    // SAFETY: The closer consumes this layout’s owner. Reacquire the active task
+    // after the call because the closer may have suspended and resumed.
+    unsafe {
+        active(context, |task| task.state.closes += 1);
+        let status = close(context, value.as_ptr());
+        active(context, |task| task.state.closes -= 1);
+        status
     }
 }
 
@@ -723,7 +752,7 @@ pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -
             return super::tasks::checkpoint(context, site, yield_turn);
         }
         active(context, |task| {
-            if (*context).interrupt == 0 || task.state.unwind.active() {
+            if (*context).interrupt == 0 || task.state.shielded() {
                 abi::RETURNED
             } else {
                 (*context).interrupt = 0;

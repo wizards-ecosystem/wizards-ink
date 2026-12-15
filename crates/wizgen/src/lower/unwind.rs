@@ -156,9 +156,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         failed.map(|_| self.b.block_params(done)[0])
     }
 
-    fn scope_call(&mut self, action: abi::ScopeAction) -> Value {
+    fn scope_call(&mut self, action: abi::ScopeAction, pc: usize) -> Value {
+        let site = self
+            .b
+            .ins()
+            .iconst(types::I32, i64::from(self.guest().sites + pc as u32));
         let action = self.b.ins().iconst(types::I32, action as i64);
-        let call = self.b.ins().call(self.runtime.scope, &[self.ctx, action]);
+        let call = self
+            .b
+            .ins()
+            .call(self.runtime.scope, &[self.ctx, action, site]);
         self.b.inst_results(call)[0]
     }
 
@@ -172,7 +179,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             ),
             abi::ScopeAction::Unwind => unreachable!(),
         };
-        let status = self.scope_call(action);
+        let status = self.scope_call(action, self.pc);
         let next = self.b.create_block();
         let refused = self.b.create_block();
         self.b.ins().brif(status, refused, &[], next, &[]);
@@ -197,7 +204,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             if before.is_some_and(|reg| !owners.iter().any(|owner| owner.slot == reg)) {
                 break;
             }
-            let status = self.scope_call(abi::ScopeAction::Unwind);
+            let status = self.scope_call(abi::ScopeAction::Unwind, entry);
             failed = self.merge_status(failed, status);
             *scope = self.typing.scope(entry);
         }
