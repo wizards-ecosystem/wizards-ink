@@ -318,7 +318,7 @@ pub(super) unsafe fn invoke(
             match &mut caller.failure {
                 None => caller.failure = Some(error),
                 Some(failure) if !matches!(error.cause, Cause::Interrupted) => {
-                    failure.suppressed.push(error)
+                    failure.suppressed.push(error);
                 }
                 Some(_) => {}
             }
