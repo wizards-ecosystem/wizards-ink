@@ -15,7 +15,7 @@ pub mod term;
 pub mod value;
 
 pub use machine::{
-    Budget, Driver, HostError, HostErrorKind, Input, Monitor, Run, SLICE, Schedule, Stop, Stuck,
-    run,
+    Budget, Driver, HostError, HostErrorKind, HostSignal, Input, Monitor, Run, SLICE, Schedule,
+    Stop, Stuck, run,
 };
 pub use rule::{IMPLEMENTED, Rule};

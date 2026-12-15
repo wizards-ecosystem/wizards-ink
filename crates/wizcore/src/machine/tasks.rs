@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use super::{
-    Act, CleanMode, Control, Failure, Frame, HostError, Kind, Machine, Pending, Regs, Return,
-    SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of,
+    Act, CleanMode, Control, Failure, Frame, HostError, HostSignal, Kind, Machine, Pending, Regs,
+    Return, SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of,
     registers_tags,
 };
 use crate::render;
@@ -327,14 +327,23 @@ impl Machine<'_> {
 
     /// `[R-SCHEDULE]` with no task current: `D.choose` names one of the ready tasks, or `[R-DEADLOCK]`.
     pub(super) fn schedule(&mut self) -> Stepped {
+        self.host_signal();
         let block = self.ready.is_empty() && !self.host_waits.is_empty();
         if !self.ready.is_empty() || block {
-            for (operation, result) in self.driver.complete(block) {
+            let completions = self.driver.complete(block);
+            let completed = !completions.is_empty();
+            for (operation, result) in completions {
                 self.fire(Rule::PDriver);
                 if let Some(task) = self.host_waits.remove(&operation) {
                     self.task_mut(task).resume = Some(Resume::Slept(result));
                     self.wake(task);
                 }
+            }
+            if block && !completed && !self.host_signal() {
+                return Err(self.no_rule(
+                    Rule::PDriver,
+                    "a blocked host wait returned without a completion or signal",
+                ));
             }
         }
         if self.ready.is_empty() {
@@ -389,6 +398,39 @@ impl Machine<'_> {
             self.unwind_held(held, Signal::Fail(failure));
         }
         Ok(())
+    }
+
+    fn host_signal(&mut self) -> bool {
+        let Some(signal) = self.driver.signal() else {
+            return false;
+        };
+        self.fire(Rule::PDriver);
+        if signal == HostSignal::Interrupt && self.primary.is_none() {
+            let root = self.task(0);
+            let stack = root
+                .regs
+                .as_ref()
+                .map_or_else(Vec::new, |regs| regs.stack.clone());
+            let site = stack
+                .last()
+                .map_or(self.code(self.program.entry).site, |(_, site)| *site);
+            self.fire(Rule::GSignal);
+            self.driver.exit(130);
+            self.fire(Rule::PDriver);
+            self.begin_termination(
+                Failure {
+                    kind: Kind::Terminate(130),
+                    message: "interrupted".to_string(),
+                    site,
+                    stack,
+                    suppressed: Vec::new(),
+                },
+                None,
+            );
+        } else {
+            self.cancel(0);
+        }
+        true
     }
 
     /// The fuel ran out: the task goes to the back of `ready` with a full slice.
@@ -485,12 +527,20 @@ impl Machine<'_> {
             }
             task.cancelled = true;
             let state = task.state;
+            let shielded_host = matches!(state, State::Blocked(Wait::Host(_)))
+                && task.regs.as_ref().is_some_and(|regs| {
+                    regs.frames
+                        .iter()
+                        .any(|frame| matches!(frame, Frame::Clean(_)))
+                });
             let open = task.open.clone();
             self.fire(Rule::RCancel);
-            if let State::Blocked(wait) = state {
+            if let State::Blocked(wait) = state
+                && !shielded_host
+            {
                 self.unlink(id, wait);
             }
-            if let State::Blocked(_) | State::Waiting(_) = state {
+            if matches!(state, State::Blocked(_) | State::Waiting(_)) && !shielded_host {
                 self.wake(id);
             }
             for scope in open.iter().rev() {
@@ -550,23 +600,25 @@ impl Machine<'_> {
         self.scope_mut(failed).failure.take()
     }
 
+    fn begin_termination(&mut self, failure: Failure, initiator: Option<u32>) {
+        self.fire(Rule::RTerminate);
+        self.primary = Some(Box::new(failure));
+        self.initiator = initiator;
+        for id in 0..self.tasks.len() as u32 {
+            if self.tasks[id as usize].is_some() {
+                self.task_mut(id).global = true;
+                self.cancel(id);
+            }
+        }
+    }
+
     /// A failure begins its unwind: `[R-TERMINATE]` for the first termination, then `[R-UNWIND]` cancels the
     /// children of the scopes opened inside the current cleanup extent.
     pub(super) fn raised(&mut self, failure: &Failure) {
         if let Kind::Terminate(_) = failure.kind
             && self.primary.is_none()
         {
-            self.fire(Rule::RTerminate);
-            self.primary = Some(Box::new(failure.clone()));
-            let me = self.me();
-            self.initiator = Some(me);
-            self.task_mut(me).global = true;
-            for id in 0..self.tasks.len() as u32 {
-                if id != me && self.tasks[id as usize].is_some() {
-                    self.task_mut(id).global = true;
-                    self.cancel(id);
-                }
-            }
+            self.begin_termination(failure.clone(), Some(self.me()));
         }
         let from = self.floor().unwrap_or(0);
         let open = self.task(self.me()).open.clone();

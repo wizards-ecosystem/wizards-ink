@@ -60,6 +60,7 @@ pub trait Driver: crate::files::Files {
     fn submit_sleep(&mut self, milliseconds: u64) -> u64;
     fn complete(&mut self, block: bool) -> Vec<(u64, Result<(), HostError>)>;
     fn abandon(&mut self, operation: u64);
+    fn signal(&mut self) -> Option<HostSignal>;
     /// The wall clock in milliseconds since the Unix epoch.
     fn now(&mut self) -> i64;
     fn entropy(&mut self) -> u64;
@@ -82,6 +83,12 @@ pub enum HostErrorKind {
     PermissionDenied,
     Unsupported,
     Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostSignal {
+    Interrupt,
+    Terminate,
 }
 
 /// `[R-SCHEDULE]`'s `D.choose`: production FIFO, a recorded sequence of chosen task ids replayed, or a prefix

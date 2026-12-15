@@ -5,7 +5,7 @@ use wizexec::runtime::files::{
     FsFailure, FsReply, FsRequest, Kind as HostKind, Metadata as HostMetadata,
     OpenMode as HostOpenMode, Removal as HostRemoval,
 };
-use wizexec::runtime::host::{HostOp, OpId, Reply};
+use wizexec::runtime::host::{HostOp, HostSignal, OpId, Reply};
 use wizexec::runtime::{RuntimeDriver, SimulationDriver};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
@@ -266,6 +266,13 @@ impl wizcore::Driver for World {
 
     fn abandon(&mut self, operation: u64) {
         self.0.abandon(OpId(operation));
+    }
+
+    fn signal(&mut self) -> Option<wizcore::HostSignal> {
+        self.0.signal().map(|signal| match signal {
+            HostSignal::Interrupt => wizcore::HostSignal::Interrupt,
+            HostSignal::Terminate => wizcore::HostSignal::Terminate,
+        })
     }
 
     fn now(&mut self) -> i64 {
