@@ -167,8 +167,8 @@ unsafe fn free_child(context: *mut Context, child: *mut Header) {
 }
 
 /// # Safety
-/// The active task lends a live Bytes window. `result`, `text` and `error` are the
-/// concrete Result<String, Utf8Error>, String and Utf8Error layouts.
+/// The active task lends a live Bytes window. `result`, `text_layout` and `error` are the
+/// concrete `Result<String, Utf8Error>`, `String` and `Utf8Error` layouts.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_decode_utf8(
     context: *mut Context,
