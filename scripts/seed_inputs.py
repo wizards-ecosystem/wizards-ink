@@ -56,7 +56,7 @@ def collect(out, revision):
         source = inputs / "source.tar"
         identity = source_archive(source, revision)
         checkout = work / "checkout"
-        extract(source, checkout)
+        extract(source, checkout, identity["sha256"])
         pin = tomllib.loads((checkout / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
         if pin != RUST_RELEASE:
             raise ValueError(f"no archive pins for Rust {pin}")
