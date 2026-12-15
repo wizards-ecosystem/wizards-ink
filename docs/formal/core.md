@@ -290,18 +290,21 @@ r ::= value(v) | return(v) | break | continue
 ```
 
 `resource-limit`, `component-trap` and `terminate` are distinct from panic and cancellation. A suppressed
-reason retains its own kind and site. For guest depth, `budget = "guest-call-depth"`,
-`limit` is `u32`, and `attempted` is `u64`. `task` and `callee` are logical identities;
-`site` is a source site or an explicitly unavailable host-entry site. Stack and spawn
-provenance are diagnostic data, not depth. [Spec/07](../spec/07-errors.md#guest-call-depth-budget)
-defines the exact host discriminant and rendering; no guest catch or value channel is added.
+reason retains its own kind and site. The `guest-call-depth` budget counts calls,
+`guest-memory` counts live guest bytes and `component-fuel` counts fuel. The carrier
+represents `limit` and `attempted` as `u64`. The task and callee have logical
+identities. The site names a source location or an explicitly unavailable host
+entry. Stack and spawn provenance have no effect on depth.
+[Spec/07](../spec/07-errors.md#execution-budget-failures) defines the host
+discriminant and rendering.
 
 `[G-MACHINE]` A machine configuration is:
 
 ```text
-M = <P, L, D, T, C, N, ready, current, event, primary, result>
+M = <P, L, memory, D, T, C, N, A, ready, current, event, primary, result>
 
 L       immutable declared maximum guest calls per task
+memory  (maximum guest bytes, live guest bytes) shared by every task
 D       runtime-driver state
 T       task id -> task state
 C       channel id -> channel state
@@ -328,6 +331,19 @@ permits in that task. Each successful semantic call owner holds one non-clonable
 separate from evaluation-context frames and diagnostic entries. Refused argument owners
 and implicit cleanup calls hold no counted permit. `[R-CALL]` defines admission and
 retirement. Suspension and backend transfer preserve those owners and counts.
+
+For a fixed storage representation, `memory = (limit, live)` starts at
+`(max_memory, 0)`. A reservation of `n` bytes succeeds when `n <= limit - live`
+and increases `live` by `n`. Otherwise the reservation leaves `live` unchanged
+and raises `resource-limit("guest-memory", limit, live + n, task, site, callee, stack, [])`.
+The attempted total saturates at the maximum `u64`. Release subtracts the
+original charge exactly once. Copying a reference or suspending the owning task
+keeps the charge live. See [Spec/07](../spec/07-errors.md#guest-memory-budget)
+for the charged storage and implicit cleanup exemption.
+
+The representation fixes the sizes and lifetimes of allocations for this
+relation. The executable Core interpreter checks values and control flow. It
+does not model the byte layouts of the VM or native code.
 
 Machine identifiers are chosen by the least unused natural number. This removes address
 identity and makes allocation choices exact.
@@ -881,9 +897,8 @@ trace event. Every write (`fs-write-file`, `fs-write`, `fs-replace` and the ambi
 byte writes) records only the octet count for its payload. The event for `secret-bytes`
 records the count and the mark `<redacted>`. Replay requires byte-equal events and the recorded chosen task. The first
 difference is the replay divergence. Finishing before or after the recording is also a
-divergence. The immutable declared limit `L` is part of simulation/replay input identity;
-a replay configured with a different limit is refused before execution, never retried or
-silently reconfigured.
+divergence. The declared limits `L` and `max_memory` both belong to the recording.
+Replay refuses a different value of either before execution.
 
 The shipped runtime's target driver is not a mode of that relation: it has no simulation,
 no trace and no replay, and Core gives it no reply type. Core claims only its request
@@ -1407,13 +1422,16 @@ cleaned before the failure propagates. Normal return, refused entry, panic, canc
 resource-limit and termination never transfer a read argument's cleanup to the callee.
 
 Admission occurs after step 2, when the call owns its transferred arguments. At task
-count `d`, a guest function/closure call succeeds iff `d < L`: increment the count and
-attach one permit to its semantic owner. Otherwise produce
+count `d`, a guest function or closure call passes depth admission iff `d < L`. On success
+increment the count and attach one permit to its semantic owner. Otherwise produce
 `resource-limit("guest-call-depth", L, u64(d) + 1, task, site, callee, stack, [])`, execute
 no body and follow step 6. A refused argument-cleanup owner has no permit and does not
 decrement the count. It may omit unused callee locals but must retain transferred values
 and their ordered cleanup plan. A successful permit retires exactly once with its frame,
 after cleanup and the normal return/writeback transition, or after abnormal cleanup.
+If frame storage is refused after depth admission, the body never starts.
+Release the depth permit and unwind the transferred arguments in the same order
+as for a depth refusal.
 
 A pre-transfer checkpoint delivers already-pending cancellation or scope failure first.
 Once ownership transfers, admission and entry fuel accounting are atomic before any new
@@ -1926,13 +1944,13 @@ others have no proof, and none has a proof artifact.
   a task the domain did not start, and `fault` holds none.
 - **T13 Simulation adequacy.** The production and simulation drivers are two modes of the
   one driver relation of `[P-DRIVER]` over the same machine. (1) A run of a checked program
-  from an entry under a limit `L` is determined by its inputs: the driver's replies, `choose`
-  included, and what native libraries and component guests return. Two runs given the same
-  inputs make the same transitions and the same observation, whichever mode gave them.
+  from an entry with fixed `L`, `max_memory` and storage representation is determined by
+  the driver's replies, including `choose`, and what native libraries and component guests
+  return. Both modes produce the same transitions and observation for the same inputs.
   (2) The simulation driver gives only replies of the declared types, which are the replies
   production permits, so a simulated run is a run of this relation, and a proposition that
   holds for every sequence of such replies holds of production and simulated runs alike.
-  (3) A replay of a simulated run's recording under the same `L` makes the same transitions,
+  (3) A replay under the same limits and storage representation makes the same transitions,
   or reports the first divergence. The target driver is not a mode of the relation, and T13
   says nothing of it.
 

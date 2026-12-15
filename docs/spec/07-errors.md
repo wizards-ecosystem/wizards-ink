@@ -1,7 +1,6 @@
 # Wizzy v0.1 Spec, 7. Errors, Panics, and `assert`
 
-This chapter defines how a Wizzy program fails: `Result` and `try`, panics and `assert`, and
-the call-depth budget.
+This chapter covers `Result` and `try`, panics and `assert`, and execution budgets.
 
 Decision: [ADR-0004 (try prefix)](../decisions/0004-try-prefix-errors.md).
 
@@ -26,7 +25,7 @@ The running Wizzy program is the *guest*, and the toolchain or embedding that ru
    annotation system would end up on nearly every function and prove nothing (see
    [brief-audit.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md), defect 11).
 
-Host execution can also stop through cancellation, termination or the resource limit
+Host execution can also stop through cancellation, termination or the resource limits
 below, row FD-08 of the [fault-domain table](../design/interactions.md). Those outcomes
 use structured unwind; they add no guest catch or `Result` construct. A `supervise`
 expression can receive a panic or a resource limit as a `Fault`
@@ -197,6 +196,39 @@ instruction or yield. A refused call starts resource-limit unwind; an admitted c
 entry exhausts fuel yields at its body continuation with its permit retained. Later
 signals follow ordinary cleanup shielding and first-primary suppression rules.
 
+The host field is `max_call_depth: u32`. On `wzi run`, `wzi test` and `wzi repl`,
+`--max-call-depth N` takes a nonnegative decimal `u32`. The limit applies to guest execution.
+Detached `wizrt` keeps its image format and its other execution budgets. Its depth
+payload uses body and PC attribution where source is absent.
+
+A program can run out of memory before reaching its depth limit. Each native task
+has its own stack and preserves its call owners and continuation across suspension
+([ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md)).
+
+## Guest memory budget
+
+All tasks in an execution share one immutable limit on live guest bytes
+([ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)).
+The host field `max_memory: u64` and the decimal option `--max-memory N` on
+`wzi run`, `wzi test` and `wzi repl` accept 0 through 2,147,483,648 bytes.
+The default is 2 GiB. The host rejects larger values before execution. Each
+selected test starts a new account. Saved REPL values keep their charges
+between entries.
+
+The engine charges guest objects at their layout size, buffers at capacity and
+task stacks and register frames while live. Shared storage costs its bytes once.
+Suspension retains the charges. Releasing storage returns its bytes to the same
+account. An implicit `close` can enter at the limit. Allocations in its body
+and calls to ordinary helpers still need room.
+
+If a reservation would exceed the limit, the engine refuses it and leaves
+the live count unchanged. The `guest-memory` failure reports the attempted
+live total in bytes. The VM and native engine use different representations,
+so a given program can require different byte counts. The limit covers guest
+storage only. Host allocation failure remains FD-07.
+
+## Execution budget failures
+
 Exhaustion is a typed **host execution outcome** in the existing abnormal signal carrier,
 row FD-08 of the [fault-domain table](../design/interactions.md). It is distinct from
 panic, cancellation, termination and `Result.Err`; it adds no catchable guest failure
@@ -205,7 +237,7 @@ receives it as a `Fault`, and the failing call never gets a value. The payload i
 
 ```text
 ResourceLimit {
-    budget: "guest-call-depth" | "component-fuel",
+    budget: "guest-call-depth" | "guest-memory" | "component-fuel",
     limit: u64,
     attempted: u64,
     task: logical task identity,
@@ -230,24 +262,12 @@ owner, where a [`supervise`](#supervised-domains) around the child receives it a
 `FaultKind.ResourceLimit`. Different legal schedules can encounter different first
 failures.
 
-Record the limit in simulation/replay identity and explicitly refuse a changed-limit
-replay. A host may explicitly start a fresh execution with another limit, reusing compiled
+Simulation and replay take their limits through the host API. Simulation records
+both the depth and memory limits. Replay refuses a change to either before
+execution. A host may start a fresh execution with other limits, reusing compiled
 source but never failed frames, partial tasks or consumed resources. There is no automatic
 retry. A contextual resource limit is not cached as a constant panic or value. Checked
 depth arithmetic cannot wrap; host allocation failure remains its own outcome, row FD-07.
-
-The host field is `max_call_depth: u32`, which the explicit run, test and native
-entrypoints carry. The CLI option is `--max-call-depth N`, parsed as a nonnegative decimal
-`u32`, on the guest execution commands: `wzi run`, `wzi test` and `wzi repl`. Simulation and
-replay have no CLI command and take the limit through the host API. It does not apply to
-check, format or compile. Detached `wizrt` keeps its image format and other execution
-budgets; its depth payload follows this contract, with body and PC attribution where source
-is absent.
-
-The 65,536 configuration does not promise that every body fits at that depth: allocation,
-register and output limits keep their own meanings. No larger host stack is a correctness
-mechanism; native calls preserve ownership and exact continuation through the guest-call
-trampoline specified in ADR-0137.
 
 ## Supervised domains
 
@@ -394,7 +414,7 @@ suppressed panic: close of bad fails
   --> main.wzi:12:9
 ```
 
-- The first line is `panic: ` and the message, or, for the call-depth budget, the
+- The first line is `panic: ` and the message, or, for an execution budget, the
   `resource limit reached: ...` line above.
 - `  --> ` gives the site that failed as `path:line:column`, the column counted in characters
   from 1, and the path as the program's own, relative to its project.
