@@ -128,10 +128,10 @@ pub(super) fn admit<'program>(
     })
 }
 
-pub(super) struct SourceAudit<'run> {
-    path: &'run Path,
-    manifest: wizc::authority::Manifest,
-    entry: wizir::ids::ModuleId,
+pub(super) struct SourceAudit<'run, M> {
+    pub(super) path: &'run Path,
+    pub(super) manifest: M,
+    pub(super) entry: wizir::ids::ModuleId,
 }
 
 impl Admitted<'_> {
@@ -142,7 +142,7 @@ impl Admitted<'_> {
         seed: u64,
         profile: wizexec::execution::ExecutionProfile,
         observation_directory: Option<&Path>,
-        audit: Option<SourceAudit<'_>>,
+        audit: Option<SourceAudit<'_, impl serde::Serialize>>,
     ) -> ExitCode {
         let Self {
             program,

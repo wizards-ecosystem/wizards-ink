@@ -170,13 +170,23 @@ impl TestOptions {
     pub(super) fn image(
         &self,
         program: &wizir::code::Program,
+        units: &[impl wizexec::interp::LoadedModule],
         sources: impl FnOnce() -> Result<wizc::package::Launched, wizc::compiler_control::CompilerError>,
+        report: Option<(&std::path::Path, serde_json::Value)>,
     ) -> Result<ExitCode, Failure> {
         let profile = self.execution.profile()?;
         let seed = self.seed.unwrap_or_else(wizexec::runtime::fresh_seed);
         let tests = selected_tests(program, self.filter.as_deref())?;
-        let admitted = self.admit(tests, sources()?.sources)?;
-        self.execute(&admitted, seed, profile, None).map(exit_code)
+        let launched = sources()?;
+        let admitted = self.admit(tests, launched.sources)?;
+        let mut log = report.as_ref().map(|_| {
+            AuditLog::new(admitted.allowance().mode(), units).acknowledging(launched.acknowledged)
+        });
+        let result = self.execute(&admitted, seed, profile, log.as_mut());
+        if let (Some((path, manifest)), Some(log)) = (report, log) {
+            audit::write(path, &log.report(manifest))?;
+        }
+        result.map(exit_code)
     }
 
     fn admit<'program>(

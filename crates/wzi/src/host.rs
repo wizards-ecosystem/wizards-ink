@@ -26,6 +26,8 @@ enum Command {
         launch: LaunchArgs,
         #[arg(long)]
         seed: Option<u64>,
+        #[command(flatten)]
+        report: Report,
         #[arg(long)]
         observations: Option<PathBuf>,
         #[arg(long)]
@@ -38,6 +40,8 @@ enum Command {
         image: Image,
         #[command(flatten)]
         options: TestOptions,
+        #[command(flatten)]
+        report: Report,
     },
     Build {
         #[command(flatten)]
@@ -52,6 +56,21 @@ struct Image {
     image: PathBuf,
     #[arg(long)]
     project: Option<PathBuf>,
+    #[arg(long)]
+    sha256: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct Report {
+    #[arg(long, requires = "manifest_bytes")]
+    audit: Option<PathBuf>,
+    #[arg(long, requires_all = ["audit", "sha256"])]
+    manifest_bytes: Option<usize>,
+}
+
+struct Decoded {
+    program: Program,
+    manifest: Option<serde_json::Value>,
 }
 
 #[derive(clap::Args)]
@@ -67,11 +86,18 @@ struct LaunchArgs {
 }
 
 impl Image {
-    fn read(&self) -> Result<Program, Failure> {
+    fn read(&self, manifest_bytes: usize) -> Result<Decoded, Failure> {
+        let invalid = |message: &str| Failure::Message {
+            code: "invalid-image",
+            message: message.to_string(),
+        };
+        if manifest_bytes > MAX_IMAGE_BYTES {
+            return Err(invalid("the source manifest exceeds the image limit"));
+        }
         let mut bytes = Vec::new();
         let mut read = |reader: &mut dyn Read| {
             reader
-                .take(MAX_IMAGE_BYTES as u64 + 1)
+                .take((MAX_IMAGE_BYTES + manifest_bytes) as u64 + 1)
                 .read_to_end(&mut bytes)
         };
         if self.image == Path::new("-") {
@@ -87,10 +113,25 @@ impl Image {
                 wizexec::io::io_reason(&error)
             ),
         })?;
-        decode(&bytes).map_err(|error| Failure::Message {
-            code: "invalid-image",
-            message: error.to_string(),
-        })
+        if self
+            .sha256
+            .as_ref()
+            .is_some_and(|expected| wizexec::sha256::sha256_hex(&bytes) != *expected)
+        {
+            return Err(invalid("the staged program changed before launch"));
+        }
+        let (report, image) = bytes
+            .split_at_checked(manifest_bytes)
+            .ok_or_else(|| invalid("the source manifest is incomplete"))?;
+        let program = decode(image).map_err(|error| invalid(&error.to_string()))?;
+        let manifest = if report.is_empty() {
+            None
+        } else {
+            let fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(report)
+                .map_err(|_| invalid("the source manifest must be a JSON object"))?;
+            Some(serde_json::Value::Object(fields))
+        };
+        Ok(Decoded { program, manifest })
     }
 
     fn sources(&self, program: &Program) -> Result<Launched, CompilerError> {
@@ -133,22 +174,53 @@ impl LaunchArgs {
 
 pub fn host() -> ExitCode {
     let command = Host::parse().command;
-    let (input, format) = match &command {
-        Command::Run { launch, .. } | Command::Build { launch, .. } => {
-            (&launch.image, Format::Human)
-        }
-        Command::Test { image, options } => (image, options.format()),
+    let (input, format, report) = match &command {
+        Command::Run { launch, report, .. } => (&launch.image, Format::Human, Some(report)),
+        Command::Test {
+            image,
+            options,
+            report,
+        } => (image, options.format(), Some(report)),
+        Command::Build { launch, .. } => (&launch.image, Format::Human, None),
     };
-    let program = match input.read() {
-        Ok(program) => program,
+    let length = report.and_then(|report| report.manifest_bytes);
+    if length == Some(0) {
+        return fail(
+            format,
+            Failure::Message {
+                code: "invalid-image",
+                message: "the source manifest cannot be empty".to_string(),
+            },
+        );
+    }
+    let Decoded { program, manifest } = match input.read(length.unwrap_or(0)) {
+        Ok(decoded) => decoded,
         Err(error) => return fail(format, error),
     };
+    let sources = program
+        .world
+        .modules
+        .iter()
+        .skip(wizir::language::std_modules())
+        .zip(program.locations.parts())
+        .map(|(name, (path, source))| Module { name, path, source })
+        .collect::<Vec<_>>();
     match command {
-        Command::Test { image, options } => options
-            .image(&program, || image.sources(&program))
+        Command::Test {
+            image,
+            options,
+            report,
+        } => options
+            .image(
+                &program,
+                &sources,
+                || image.sources(&program),
+                report.audit.as_deref().zip(manifest),
+            )
             .unwrap_or_else(|error| fail(format, error)),
         Command::Run {
             launch,
+            report,
             seed,
             observations,
             entry,
@@ -164,21 +236,25 @@ pub fn host() -> ExitCode {
             };
             let name = entry.unwrap_or_else(|| launch.image.image.display().to_string());
             let args = std::iter::once(name).chain(args).collect();
-            let sources = program
-                .world
-                .modules
-                .iter()
-                .skip(wizir::language::std_modules())
-                .zip(program.locations.parts())
-                .map(|(name, (path, source))| Module { name, path, source })
-                .collect::<Vec<_>>();
+            let audit = report
+                .audit
+                .as_deref()
+                .zip(manifest)
+                .map(|(path, manifest)| {
+                    let main = program.main_fn().expect("an admitted program has an entry");
+                    run::SourceAudit {
+                        path,
+                        manifest,
+                        entry: program.world.fns[main.0 as usize].module,
+                    }
+                });
             admitted.execute(
                 &sources,
                 args,
                 seed.unwrap_or_else(wizexec::runtime::fresh_seed),
                 profile,
                 observations.as_deref(),
-                None,
+                audit,
             )
         }
         Command::Build { launch, output } => match executable(&program, &launch) {

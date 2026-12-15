@@ -1,12 +1,14 @@
 use std::path::Path;
 
-use wizc::authority::{AuditReport, Manifest};
-use wizexec::authority::audit::AuditLog;
+use wizexec::authority::audit::{AuditLog, AuditReport};
 
 use super::console::{WriteFailure, eoutln};
 use super::{Failure, edit};
 
-pub(super) fn write(path: &Path, report: &AuditReport) -> Result<(), Failure> {
+pub(super) fn write(
+    path: &Path,
+    report: &AuditReport<impl serde::Serialize>,
+) -> Result<(), Failure> {
     for name in &report.summary.unacknowledged {
         eoutln!(
             "warning[opaque-native]: binding `{name}` ran with full host authority and is not acknowledged under [audit] in wzi.toml"
@@ -21,7 +23,7 @@ pub(super) fn write(path: &Path, report: &AuditReport) -> Result<(), Failure> {
 pub(super) fn publish(
     path: Option<&Path>,
     log: Option<AuditLog>,
-    manifest: Option<Manifest>,
+    manifest: Option<impl serde::Serialize>,
 ) -> Result<bool, WriteFailure> {
     let (Some(path), Some(log), Some(manifest)) = (path, log, manifest) else {
         return Ok(false);
