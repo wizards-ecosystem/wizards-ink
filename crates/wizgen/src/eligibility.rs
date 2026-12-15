@@ -373,7 +373,7 @@ pub(super) fn op_is_native(
         Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             local(dst) && local(src)
         }
-        Op::Load(..) => load_is_native(op, body, kinds, program, admission),
+        Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
         | Op::CallDefault(dst, _)
         | Op::ConstRef(dst, _)
@@ -882,17 +882,11 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
     }
 }
 
-fn load_is_native(
-    op: Op,
-    body: &Body,
-    kinds: &[Option<ScalarType>],
-    program: &Program,
-    admission: Admission,
-) -> bool {
+fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &Program) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
-        Op::Load(dst, local_operand!(src, path, OperandMode::Borrow)) if admission.linear => {
+        Op::Load(dst, local_operand!(src, path, OperandMode::Borrow)) => {
             local(dst)
                 && local(src)
                 && dst != src
