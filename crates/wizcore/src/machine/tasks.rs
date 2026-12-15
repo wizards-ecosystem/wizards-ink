@@ -162,17 +162,12 @@ pub(super) enum Op {
 impl Op {
     pub(super) fn tags(&self, found: &mut Vec<Tag>) {
         match self {
-            Self::Sleep { held, .. } => {
-                for value in held {
-                    tags(value, found);
-                }
-            }
             Self::Send { value, held, .. } => {
                 for value in value.iter().chain(held) {
                     tags(value, found);
                 }
             }
-            Self::Receive { held, .. } | Self::Join { held, .. } => {
+            Self::Sleep { held, .. } | Self::Receive { held, .. } | Self::Join { held, .. } => {
                 for value in held {
                     tags(value, found);
                 }

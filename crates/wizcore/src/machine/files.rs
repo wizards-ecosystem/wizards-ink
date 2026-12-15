@@ -217,16 +217,7 @@ fn metadata(types: FileTypes, found: &Metadata) -> Value {
     )
 }
 
-fn observed(value: &Value) -> Option<Option<Metadata>> {
-    let Value::Datum(option) = value else {
-        return None;
-    };
-    if option.ctor == 1 {
-        return Some(None);
-    }
-    let [Value::Datum(found)] = option.fields.as_slice() else {
-        return None;
-    };
+fn observed(found: &Datum) -> Option<Metadata> {
     let [
         Value::Datum(kind),
         Value::Int(size),
@@ -237,7 +228,7 @@ fn observed(value: &Value) -> Option<Option<Metadata>> {
     else {
         return None;
     };
-    Some(Some(Metadata {
+    Some(Metadata {
         kind: match kind.ctor {
             0 => Kind::File,
             1 => Kind::Dir,
@@ -249,7 +240,7 @@ fn observed(value: &Value) -> Option<Option<Metadata>> {
         modified_ms: *modified_ms,
         identity: identity.to_string(),
         read_only: *read_only,
-    }))
+    })
 }
 
 fn request(op: Op, dir: u64, path: &str, rest: &[Value]) -> Option<Request> {
@@ -302,11 +293,15 @@ fn request(op: Op, dir: u64, path: &str, rest: &[Value]) -> Option<Request> {
             from: path,
             to: to.to_string(),
         },
-        (Op::Replace, [Value::Bytes(bytes), expected]) => Request::Replace {
+        (Op::Replace, [Value::Bytes(bytes), Value::Datum(expected)]) => Request::Replace {
             dir,
             path,
             bytes: bytes.to_vec(),
-            expected: observed(expected)?,
+            expected: match (expected.ctor, expected.fields.as_slice()) {
+                (0, [Value::Datum(found)]) => Some(observed(found)?),
+                (1, []) => None,
+                _ => return None,
+            },
         },
         (Op::OpenRead, []) => open(OpenMode::Read),
         (Op::OpenEntry, []) => open(OpenMode::Entry),
