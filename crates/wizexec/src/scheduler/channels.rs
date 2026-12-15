@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use crate::execution::TaskKey;
+use crate::execution::{GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
+use crate::interp::heap::PayloadSlot;
 use crate::interp::value::{ChanSender, ChanState, Heap, Value, channel_opened};
 
 #[derive(Clone, Copy, Debug)]
@@ -12,18 +13,71 @@ pub enum Operation {
     Close,
 }
 
-pub fn open(next: &mut u64, capacity: usize) -> Value {
+pub fn open(
+    next: &mut u64,
+    capacity: usize,
+    memory: &GuestMemory,
+    task: TaskKey,
+) -> Result<Value, MemoryLimit> {
+    let node = Heap::reserve(memory, task, 0)?;
     let id = *next;
     *next = id.checked_add(1).expect("channel identities are exhausted");
     channel_opened();
-    Value::Chan(Heap::new(RefCell::new(ChanState {
+    Ok(Value::Chan(node.fill(RefCell::new(ChanState {
         id,
         capacity,
         queue: VecDeque::new(),
+        storage: None,
         closed: false,
         senders: VecDeque::new(),
         receivers: VecDeque::new(),
-    })))
+    }))))
+}
+
+fn reserve_slot<T>(
+    queue: &mut VecDeque<T>,
+    storage: &mut Option<MemoryCharge>,
+    memory: &GuestMemory,
+    task: TaskKey,
+) -> Result<(), MemoryLimit> {
+    if queue.len() < queue.capacity() {
+        return Ok(());
+    }
+    let additional = queue.len().max(1);
+    let charge = memory.reserve(task, additional.saturating_mul(size_of::<T>()))?;
+    queue.reserve_exact(additional);
+    if let Some(storage) = storage {
+        storage.extend(charge);
+    } else {
+        *storage = Some(charge);
+    }
+    Ok(())
+}
+
+impl ChanState {
+    pub fn reserve_message(
+        &mut self,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<(), MemoryLimit> {
+        reserve_slot(&mut self.queue, &mut self.storage, memory, task)
+    }
+
+    pub fn reserve_sender(
+        &mut self,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<(), MemoryLimit> {
+        reserve_slot(&mut self.senders, &mut self.storage, memory, task)
+    }
+
+    pub fn reserve_receiver(
+        &mut self,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<(), MemoryLimit> {
+        reserve_slot(&mut self.receivers, &mut self.storage, memory, task)
+    }
 }
 
 #[derive(Debug)]
@@ -51,26 +105,42 @@ pub fn send_to(state: &mut ChanState, mut waiting: impl FnMut(TaskKey) -> bool) 
 }
 
 #[derive(Debug)]
-pub struct Receive {
-    pub queued: Option<Value>,
-    pub sender: Option<ChanSender>,
-    pub closed: bool,
+pub enum Receive {
+    Ready {
+        payload: PayloadSlot,
+        queued: Option<Value>,
+        sender: Option<ChanSender>,
+    },
+    Closed,
+    Wait,
 }
 
-pub fn receive_from(state: &mut ChanState, mut waiting: impl FnMut(TaskKey) -> bool) -> Receive {
-    let queued = state.queue.pop_front();
-    let mut sender = None;
-    while let Some(pending) = state.senders.pop_front() {
-        if waiting(pending.task) {
-            sender = Some(pending);
-            break;
-        }
+pub fn receive_from(
+    state: &mut ChanState,
+    memory: &GuestMemory,
+    task: TaskKey,
+    mut waiting: impl FnMut(TaskKey) -> bool,
+) -> Result<Receive, MemoryLimit> {
+    while state
+        .senders
+        .front()
+        .is_some_and(|sender| !waiting(sender.task))
+    {
+        state.senders.pop_front();
     }
-    Receive {
-        queued,
-        sender,
-        closed: state.closed,
+    if state.queue.is_empty() && state.senders.is_empty() {
+        return Ok(if state.closed {
+            Receive::Closed
+        } else {
+            Receive::Wait
+        });
     }
+    let payload = PayloadSlot::reserve(|bytes| memory.reserve(task, bytes).map(Some))?;
+    Ok(Receive::Ready {
+        payload,
+        queued: state.queue.pop_front(),
+        sender: state.senders.pop_front(),
+    })
 }
 
 #[derive(Debug)]

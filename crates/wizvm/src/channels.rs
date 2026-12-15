@@ -2,9 +2,10 @@ use std::cell::RefCell;
 
 use wizexec::execution::{CallOwnership, FailureCause};
 use wizexec::interp::Panic;
+use wizexec::interp::heap::PayloadSlot;
 use wizexec::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
 use wizexec::runtime::observations::CrossingSite;
-use wizexec::scheduler::channels::{self, SendTo};
+use wizexec::scheduler::channels::{self, Receive, SendTo};
 use wizir::builtin::Builtin;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -139,10 +140,15 @@ impl Vm<'_> {
                 format!("channel capacity {capacity} is negative"),
             ));
         }
-        Ok(Some(channels::open(
+        let task = self.current_key();
+        channels::open(
             &mut self.next_channel,
             *capacity as usize,
-        )))
+            &self.memory,
+            task,
+        )
+        .map(Some)
+        .map_err(|limit| self.allocation_failure(limit, site))
     }
 
     fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
@@ -181,6 +187,9 @@ impl Vm<'_> {
                 return Ok(Some(Value::unit()));
             }
             SendTo::Buffer => {
+                chan.borrow_mut()
+                    .reserve_message(&self.memory, self.current_key())
+                    .map_err(|limit| self.allocation_failure(limit, site))?;
                 self.observe_crossing(CrossingSite::Send, &value, SENDING);
                 chan.borrow_mut().queue.push_back(value);
                 return Ok(Some(Value::unit()));
@@ -189,6 +198,9 @@ impl Vm<'_> {
         }
 
         let current = self.current_key();
+        chan.borrow_mut()
+            .reserve_sender(&self.memory, current)
+            .map_err(|limit| self.allocation_failure(limit, site))?;
         chan.borrow_mut().senders.push_back(ChanSender {
             task: current,
             value,
@@ -210,48 +222,67 @@ impl Vm<'_> {
     fn chan_receive(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
         let chan = chan_of(handle);
         let id = chan.borrow().id;
+        let current = self.current_key();
+        let option = self.program.world.option;
         if let Some(reply) = self.take_resume(WaitToken::ChannelReceive(id)) {
             let TaskResume::ChannelReceived(reply_id, value) = reply else {
                 unreachable!("a channel-receive wake has a receive reply")
             };
             debug_assert_eq!(reply_id, id);
-            return Ok(Some(
-                value.map_or_else(|| self.none(), |value| self.some(value)),
-            ));
+            let Some(value) = value else {
+                return Ok(Some(self.none()));
+            };
+            let slot = PayloadSlot::reserve(|bytes| self.memory.reserve(current, bytes).map(Some));
+            return match slot {
+                Ok(payload) => Ok(Some(payload.variant(option, 0, value))),
+                Err(limit) => {
+                    self.task_mut(self.current).resume =
+                        Some(TaskResume::ChannelReceived(id, Some(value)));
+                    Err(self.allocation_failure(limit, site))
+                }
+            };
         }
 
-        let channels::Receive {
-            queued,
-            sender,
-            closed,
-        } = channels::receive_from(&mut chan.borrow_mut(), |sender| {
-            self.is_waiting(sender, WaitToken::ChannelSend(id))
-        });
-        let mut value = queued;
-        if let Some(sender) = sender {
-            // The parked sender's register and its entry hold it.
-            self.observe_crossing(CrossingSite::Send, &sender.value, 2);
-            if value.is_some() {
-                chan.borrow_mut().queue.push_back(sender.value);
-            } else {
-                value = Some(sender.value);
+        let receive =
+            channels::receive_from(&mut chan.borrow_mut(), &self.memory, current, |sender| {
+                self.is_waiting(sender, WaitToken::ChannelSend(id))
+            })
+            .map_err(|limit| self.allocation_failure(limit, site))?;
+        match receive {
+            Receive::Closed => return Ok(Some(self.none())),
+            Receive::Ready {
+                payload,
+                queued,
+                sender,
+            } => {
+                let mut value = queued;
+                if let Some(sender) = sender {
+                    self.observe_crossing(CrossingSite::Send, &sender.value, 2);
+                    if value.is_some() {
+                        chan.borrow_mut().queue.push_back(sender.value);
+                    } else {
+                        value = Some(sender.value);
+                    }
+                    assert!(
+                        self.wake_with(
+                            sender.task,
+                            WaitToken::ChannelSend(id),
+                            Some(TaskResume::ChannelSent(id))
+                        ),
+                        "a queued sender is parked on this channel"
+                    );
+                }
+                return Ok(Some(payload.variant(
+                    option,
+                    0,
+                    value.expect("a ready channel has a value"),
+                )));
             }
-            assert!(
-                self.wake_with(
-                    sender.task,
-                    WaitToken::ChannelSend(id),
-                    Some(TaskResume::ChannelSent(id))
-                ),
-                "a queued sender is parked on this channel"
-            );
+            Receive::Wait => {}
         }
-        if let Some(value) = value {
-            return Ok(Some(self.some(value)));
-        }
-        if closed {
-            return Ok(Some(self.none()));
-        }
-        let current = self.current_key();
+        chan.borrow_mut()
+            .reserve_receiver(&self.memory, current)
+            .map_err(|limit| self.allocation_failure(limit, site))?;
         chan.borrow_mut().receivers.push_back(current);
         self.retry();
         let reason = WaitReason::ChannelReceive {
@@ -292,10 +323,6 @@ impl Vm<'_> {
 
     fn none(&self) -> Value {
         Value::new_enum(self.program.world.option, 1, [])
-    }
-
-    fn some(&self, value: Value) -> Value {
-        Value::new_enum(self.program.world.option, 0, [value])
     }
 }
 

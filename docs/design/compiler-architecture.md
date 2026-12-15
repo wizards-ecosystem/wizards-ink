@@ -264,8 +264,10 @@ point into the insertion order. Growth reserves both arrays before a
 write takes its input. Joining, repeating and replacing text reserve
 the output before copying. Host text and byte buffers transfer their
 capacity to the guest account. `wzi run`, `wzi test` and `wzi repl` accept
-`--max-memory` in bytes. Key material, channel storage and other builtin
-results still need complete accounting under
+`--max-memory` in bytes. Channels reserve capacity as messages and waiters
+arrive. A receive reserves its option payload before taking a queued value.
+A supervisor reserves its result when it starts the child. Key material,
+fault reports and other builtin results still need complete accounting under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 
 A task runs on a reserved stack. Its size includes the declared call depth

@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 
 use crate::execution::MemoryCharge;
 use crate::interp::Panic;
+use crate::interp::heap::{BlockSlot, PayloadSlot};
 use crate::interp::value::{
     Fault, Heap, MapKey, Scalar, Value, WzBytes, WzList, WzMap, WzSet, WzString, checked_float,
     compare_values, float_binary, render_debug, repeat_text, slice_string, values_equal,
@@ -433,6 +434,7 @@ impl dyn Host + '_ {
 
         let plain = |value: Value| Ok((value, None));
         let reserve = |bytes| self.reserve(module, span, bytes);
+        let option = |value| self.try_option_value(value, reserve);
         match kind {
             B::ListNew => plain(Value::List(WzList::try_from_values(
                 std::iter::empty(),
@@ -539,11 +541,13 @@ impl dyn Host + '_ {
                     B::CheckedDivFloat => BinOp::Div,
                     _ => BinOp::Rem,
                 };
-                plain(self.option_value(float_binary(op, left, right).ok().map(Value::Float)))
+                plain(option(
+                    float_binary(op, left, right).ok().map(Value::Float),
+                )?)
             }
             B::CheckedSqrt => {
                 let float = args.float(0);
-                plain(self.option_value(checked_float(float.sqrt()).ok().map(Value::Float)))
+                plain(option(checked_float(float.sqrt()).ok().map(Value::Float))?)
             }
 
             B::ListPush => {
@@ -554,10 +558,21 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListPop => {
-                args.prepare_list(0, None, reserve)?;
-                let mut items = args.pop_list();
-                let popped = items.pop();
-                Ok((self.option_value(popped), Some(Value::List(items))))
+                let value = if args.list(0).is_empty() {
+                    self.none_value()
+                } else {
+                    let payload = PayloadSlot::reserve(reserve)?;
+                    args.prepare_list(0, None, reserve)?;
+                    let Value::List(items) = &mut args[0] else {
+                        unreachable!()
+                    };
+                    payload.variant(
+                        self.world().option,
+                        0,
+                        items.pop().expect("a nonempty list"),
+                    )
+                };
+                Ok((value, Some(Value::List(args.pop_list()))))
             }
             B::ListLen => {
                 let items = args.list(0);
@@ -586,7 +601,7 @@ impl dyn Host + '_ {
                 let found = items
                     .iter()
                     .position(|value| values_equal(&value, &args[1]));
-                plain(self.option_value(found.map(|index| Value::Int(index as i64))))
+                plain(option(found.map(|index| Value::Int(index as i64)))?)
             }
             B::ListInsertionPoint => plain(self.list_insertion_point(args)),
             B::ListSorted => {
@@ -596,7 +611,7 @@ impl dyn Host + '_ {
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 plain(Value::List(items))
             }
-            B::ListMin | B::ListMax => plain(self.list_extreme(kind, args)),
+            B::ListMin | B::ListMax => plain(option(self.list_extreme(kind, args))?),
             B::ListSwap => self.list_swap(args, module, span),
             B::ListGet => {
                 let index = args.int(1);
@@ -605,7 +620,7 @@ impl dyn Host + '_ {
                     .ok()
                     .and_then(|index| items.get(index))
                     .map(Cow::into_owned);
-                plain(self.option_value(answer))
+                plain(option(answer)?)
             }
             B::ListJoin => plain(joined_list(args, reserve)?),
 
@@ -624,36 +639,47 @@ impl dyn Host + '_ {
                     unreachable!("a checked Map argument")
                 };
                 let removed = if map.contains(&key) {
+                    let payload = PayloadSlot::reserve(reserve)?;
                     map.prepare_write(0, reserve)?;
-                    map.make_mut().remove(&key)
+                    payload.variant(
+                        self.world().option,
+                        0,
+                        map.make_mut().remove(&key).expect("a present key"),
+                    )
                 } else {
-                    None
+                    self.none_value()
                 };
                 let Value::Map(map) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                Ok((self.option_value(removed), Some(Value::Map(map))))
+                Ok((removed, Some(Value::Map(map))))
             }
-            B::MapKeys => {
+            B::MapKeys | B::MapValues => {
                 let map = args.map(0);
-                plain(Value::List(WzList::new(
-                    map.iter().map(|(key, _)| key.to_value()).collect(),
-                )))
-            }
-            B::MapValues => {
-                let map = args.map(0);
-                plain(Value::List(WzList::new(
-                    map.iter().map(|(_, value)| value.clone()).collect(),
-                )))
+                let values = map.iter().map(|(key, value)| {
+                    if kind == B::MapKeys {
+                        key.to_value()
+                    } else {
+                        value.clone()
+                    }
+                });
+                let mut values = values.peekable();
+                let flat = values.peek().and_then(Scalar::of);
+                plain(Value::List(WzList::try_collect(
+                    map.len(),
+                    values.map(Ok),
+                    flat,
+                    reserve,
+                )?))
             }
 
             B::MapFirst => {
                 let map = args.map(0);
-                let found = map
-                    .iter()
-                    .next()
-                    .map(|(key, value)| Value::new_tuple([key.to_value(), value.clone()]));
-                plain(self.option_value(found))
+                let Some((key, value)) = map.iter().next() else {
+                    return plain(self.none_value());
+                };
+                let pair = BlockSlot::<2>::reserve(reserve)?.pair(key.to_value(), value.clone());
+                plain(option(Some(pair))?)
             }
             B::SetAdd | B::SetRemove => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
@@ -702,6 +728,10 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::Deque(deque))))
             }
             B::DequePopFront | B::DequePopBack => {
+                if args.deque(0).is_empty() {
+                    return Ok((self.none_value(), Some(Value::Deque(args.pop_deque()))));
+                }
+                let payload = PayloadSlot::reserve(reserve)?;
                 args[0].prepare_queue(0, reserve)?;
                 let mut deque = args.pop_deque();
                 let popped = if kind == B::DequePopFront {
@@ -709,7 +739,10 @@ impl dyn Host + '_ {
                 } else {
                     deque.make_mut().pop_back()
                 };
-                Ok((self.option_value(popped), Some(Value::Deque(deque))))
+                Ok((
+                    payload.variant(self.world().option, 0, popped.expect("a nonempty deque")),
+                    Some(Value::Deque(deque)),
+                ))
             }
             B::DequeFront | B::DequeBack => {
                 let deque = args.deque(0);
@@ -718,7 +751,7 @@ impl dyn Host + '_ {
                 } else {
                     deque.back()
                 };
-                plain(self.option_value(found.cloned()))
+                plain(option(found.cloned())?)
             }
             B::DequeLen => {
                 let deque = args.deque(0);
@@ -733,12 +766,16 @@ impl dyn Host + '_ {
                 Ok(self.heap_push(args))
             }
             B::HeapPop => {
+                if args.heap(0).is_empty() {
+                    return Ok((self.none_value(), Some(Value::Heap(args.pop_heap()))));
+                }
+                let payload = PayloadSlot::reserve(reserve)?;
                 args[0].prepare_queue(0, reserve)?;
-                Ok(self.heap_pop(args))
+                Ok(self.heap_pop(args, payload))
             }
             B::HeapPeek => {
                 let items = args.heap(0);
-                plain(self.option_value(items.first().cloned()))
+                plain(option(items.first().cloned())?)
             }
             B::HeapLen => {
                 let items = args.heap(0);
@@ -771,7 +808,7 @@ impl dyn Host + '_ {
             B::IntCharacter => {
                 let number = args.int(0);
                 let found = u32::try_from(number).ok().and_then(char::from_u32);
-                plain(self.option_value(found.map(Value::character)))
+                plain(option(found.map(Value::character))?)
             }
             B::StrRepeat => self.str_repeat(args, module, span),
             B::StrIsAsciiDigit
@@ -1007,7 +1044,11 @@ impl dyn Host + '_ {
             B::FaultReport => plain(Value::try_text(args.fault(0).report.as_str(), reserve)?),
             B::FaultSite => plain(Value::try_text(args.fault(0).site.as_str(), reserve)?),
             B::FaultRestarts => plain(Value::Int(i64::from(args.fault(0).restarts))),
-            B::FaultSuppressed => plain(Value::List(WzList::new(args.fault(0).suppressed.clone()))),
+            B::FaultSuppressed => plain(Value::List(WzList::try_from_values(
+                args.fault(0).suppressed.iter().cloned(),
+                None,
+                reserve,
+            )?)),
             B::FaultPropagate => {
                 let fault = args.fault(0);
                 let mut raised = fault.panic.clone();
@@ -1113,7 +1154,9 @@ impl dyn Host + '_ {
         });
         match (answer, checked) {
             (Some(value), false) => Ok(value),
-            (Some(value), true) => Ok(self.some_value(value)),
+            (Some(value), true) => {
+                self.try_option_value(Some(value), |n| self.reserve(module, span, n))
+            }
             (None, true) => Ok(self.none_value()),
             (None, false) => {
                 let shown = number::shown(source);
@@ -1145,9 +1188,10 @@ impl dyn Host + '_ {
             ),
         };
         match op.apply(family, left, right, count) {
-            Ok(Some(value)) if family == Family::Checked => {
-                Ok(self.some_value(Value::integer(value)))
-            }
+            Ok(Some(value)) if family == Family::Checked => self
+                .try_option_value(Some(Value::integer(value)), |n| {
+                    self.reserve(module, span, n)
+                }),
             Ok(Some(value)) => Ok(Value::integer(value)),
             Ok(None) => Ok(self.none_value()),
             Err(IntFault::DivideByZero) => Err(self.panic_at(module, span, "division by zero")),
@@ -1156,6 +1200,17 @@ impl dyn Host + '_ {
     }
 
     #[inline(always)]
+    fn try_option_value<E>(
+        &self,
+        value: Option<Value>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Value, E> {
+        Ok(match value {
+            Some(value) => PayloadSlot::reserve(reserve)?.variant(self.world().option, 0, value),
+            None => self.none_value(),
+        })
+    }
+
     fn option_value(&self, value: Option<Value>) -> Value {
         match value {
             Some(value) => self.some_value(value),
@@ -1179,7 +1234,7 @@ impl dyn Host + '_ {
         Value::Int(low as i64)
     }
 
-    fn list_extreme(&self, kind: Builtin, args: &BuiltinArgs) -> Value {
+    fn list_extreme(&self, kind: Builtin, args: &BuiltinArgs) -> Option<Value> {
         let items = args.list(0);
         let desc = self.world().desc;
         let wanted = if kind == Builtin::ListMin {
@@ -1194,7 +1249,7 @@ impl dyn Host + '_ {
                 Some(best) if compare_values(desc, &item, &best) != wanted => Some(best),
                 _ => Some(item),
             });
-        self.option_value(found.map(Cow::into_owned))
+        found.map(Cow::into_owned)
     }
 
     fn list_swap(&self, args: &mut BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1232,20 +1287,15 @@ impl dyn Host + '_ {
         (Value::unit(), Some(Value::Heap(items)))
     }
 
-    fn heap_pop(&self, args: &mut BuiltinArgs) -> (Value, Option<Value>) {
+    fn heap_pop(&self, args: &mut BuiltinArgs, payload: PayloadSlot) -> (Value, Option<Value>) {
         let mut items = args.pop_heap();
-        let desc = self.world().desc;
         let heap = items.make_mut();
-        let smallest = if heap.is_empty() {
-            None
-        } else {
-            let last = heap.len() - 1;
-            heap.swap(0, last);
-            let taken = heap.pop();
-            sift_down(heap, desc);
-            taken
-        };
-        (self.option_value(smallest), Some(Value::Heap(items)))
+        let smallest = heap.swap_remove(0);
+        sift_down(heap, self.world().desc);
+        (
+            payload.variant(self.world().option, 0, smallest),
+            Some(Value::Heap(items)),
+        )
     }
 
     fn str_code_point(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {

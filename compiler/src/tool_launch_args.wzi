@@ -74,18 +74,22 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         if let Some(value) = parsed.values[name] {
             let number =
                 tool_args.unsigned(value, if name == "--max-call-depth" { 32 } else { 64 })
-            if number.is_none() {
+            if name == "--max-memory" {
+                if let Some(bytes) = number {
+                    if bytes <= Uint64(2147483648) {
+                        continue
+                    }
+                }
+                let shown = diagnostics.visible(value)
+                tool_args.invalid(
+                    choice(name, "--max-memory <MAX_MEMORY>", []),
+                    "invalid value '{shown}' for '--max-memory <MAX_MEMORY>': max-memory must be a nonnegative decimal u64 from 0 through 2147483648",
+                )
+            } else if number.is_none() {
                 let shown = diagnostics.visible(value)
                 tool_args.invalid(
                     choice(name, "{name} <VALUE>", []),
                     "invalid value '{shown}' for '{name}': expected a nonnegative decimal integer",
-                )
-            }
-            if name == "--max-memory" && (number ?? Uint64(0)) > Uint64(2147483648) {
-                let shown = diagnostics.visible(value)
-                tool_args.invalid(
-                    choice(name, "{name} <VALUE>", []),
-                    "invalid value '{shown}' for '{name}': expected 0 through 2147483648",
                 )
             }
         }

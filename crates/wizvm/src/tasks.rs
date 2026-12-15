@@ -152,6 +152,7 @@ pub(super) struct PreparedTask {
 
 /// The fault domain a `supervise` drew around its one child.
 pub(super) struct Domain {
+    pub(super) result: wizexec::interp::heap::PayloadSlot,
     /// The frame and resume point of the `supervise` instruction that drew it.
     pub(super) frame: usize,
     pub(super) pc: usize,

@@ -69,6 +69,10 @@ impl Vm<'_> {
         let (Some(limit), Value::Closure(thunk)) = (limit, self.read_reg(base, closure)) else {
             return Err(invalid(self));
         };
+        let result = wizexec::interp::heap::PayloadSlot::reserve(|bytes| {
+            self.memory.reserve(self.current_key(), bytes).map(Some)
+        })
+        .map_err(|limit| self.allocation_failure(limit, site))?;
         self.open_scope();
         let scope = *self
             .task(self.current)
@@ -84,6 +88,7 @@ impl Vm<'_> {
         self.resume_plan(frame);
         let pc = self.frames[frame].pc;
         self.scope_mut(scope).domain = Some(Domain {
+            result,
             frame,
             pc,
             site,
@@ -112,7 +117,11 @@ impl Vm<'_> {
             None => match finished(&domain.handle) {
                 Some(value) => {
                     self.leave_scope(scope);
-                    self.set_reg(base, dst, self.result_value(0, value));
+                    self.set_reg(
+                        base,
+                        dst,
+                        domain.result.variant(self.program.world.result, 0, value),
+                    );
                     return Ok(());
                 }
                 None => return Err(self.cancellation(site)),
@@ -154,7 +163,11 @@ impl Vm<'_> {
             &|text| self.capability_state.redact(text),
         );
         self.leave_scope(scope);
-        self.set_reg(base, dst, self.result_value(1, fault));
+        self.set_reg(
+            base,
+            dst,
+            domain.result.variant(self.program.world.result, 1, fault),
+        );
         Ok(())
     }
 
@@ -188,10 +201,6 @@ impl Vm<'_> {
             },
             Some(site),
         );
-    }
-
-    fn result_value(&self, variant: u32, payload: Value) -> Value {
-        Value::new_enum(self.program.world.result, variant, [payload])
     }
 }
 

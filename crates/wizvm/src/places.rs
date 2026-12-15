@@ -178,7 +178,11 @@ impl Vm<'_> {
                 } else {
                     let option = self.program.world.option;
                     let optional = match found {
-                        Some(value) => Value::new_enum(option, 0, [value.clone()]),
+                        Some(value) => wizexec::interp::heap::PayloadSlot::reserve(|bytes| {
+                            self.memory.reserve(self.current_key(), bytes).map(Some)
+                        })
+                        .map_err(|limit| self.allocation_failure(limit, site))?
+                        .variant(option, 0, value.clone()),
                         None => Value::new_enum(option, 1, []),
                     };
                     Ok(Cow::Owned(optional))

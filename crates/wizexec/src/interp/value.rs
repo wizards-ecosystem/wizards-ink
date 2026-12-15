@@ -839,6 +839,7 @@ pub struct ChanState {
     pub id: u64,
     pub capacity: usize,
     pub queue: VecDeque<Value>,
+    pub(crate) storage: Option<MemoryCharge>,
     pub closed: bool,
     pub senders: VecDeque<ChanSender>,
     pub receivers: VecDeque<TaskKey>,
@@ -847,26 +848,11 @@ pub struct ChanState {
 impl HeapPayload for ChanState {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         channel_retired();
+        self.storage = None;
         super::heap::retire_owned(self.queue.drain(..), work);
         // A parked sender's entry is a copy: the sender still owns its value.
         work.extend(self.senders.drain(..).map(|sender| sender.value));
         self.receivers.clear();
-    }
-
-    fn reset(&mut self, mut value: Self) {
-        if !buffer_fits(self.queue.capacity(), value.queue.len())
-            || !buffer_fits(self.senders.capacity(), value.senders.len())
-            || !buffer_fits(self.receivers.capacity(), value.receivers.len())
-        {
-            *self = value;
-            return;
-        }
-        self.id = value.id;
-        self.capacity = value.capacity;
-        self.closed = value.closed;
-        self.queue.append(&mut value.queue);
-        self.senders.append(&mut value.senders);
-        self.receivers.append(&mut value.receivers);
     }
 }
 

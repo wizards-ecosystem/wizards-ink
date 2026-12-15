@@ -44,7 +44,7 @@ impl dyn Host + '_ {
                 let found = usize::try_from(offset)
                     .ok()
                     .and_then(|offset| bytes.as_slice().get(offset).copied());
-                plain(self.option_value(found.map(Value::byte)))
+                plain(self.try_option_value(found.map(Value::byte), reserve)?)
             }
             B::BytesPush => {
                 let pushed = args[1].as_byte();

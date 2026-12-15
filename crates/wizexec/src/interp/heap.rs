@@ -1187,6 +1187,52 @@ pub struct Block {
     _confined: PhantomData<Rc<()>>,
 }
 
+#[derive(Debug)]
+#[must_use]
+pub struct BlockSlot<const N: u32> {
+    charge: Option<MemoryCharge>,
+}
+
+pub type PayloadSlot = BlockSlot<1>;
+
+impl<const N: u32> BlockSlot<N> {
+    pub fn reserve<E>(
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        Ok(Self {
+            charge: reserve(block_layout(N).size())?,
+        })
+    }
+
+    fn owner(self) -> BlockOwner {
+        self.charge.map(BlockOwner::attach).unwrap_or_default()
+    }
+}
+
+impl BlockSlot<1> {
+    pub fn variant(self, id: wizir::ids::EnumId, variant: u32, value: Value) -> Value {
+        Value::Enum(Block::build(
+            BLOCK_ENUM,
+            id.0,
+            variant,
+            std::iter::once(value),
+            self.owner(),
+        ))
+    }
+}
+
+impl BlockSlot<2> {
+    pub fn pair(self, first: Value, second: Value) -> Value {
+        Value::Tuple(Block::build(
+            BLOCK_TUPLE,
+            0,
+            0,
+            [first, second].into_iter(),
+            self.owner(),
+        ))
+    }
+}
+
 impl Block {
     pub fn dictionary(
         memory: &GuestMemory,
