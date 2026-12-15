@@ -88,10 +88,17 @@ impl Image {
                 wizexec::io::io_reason(&error)
             ),
         })?;
-        decode(&bytes).map_err(|error| Failure::Message {
+        let program = decode(&bytes).map_err(|error| Failure::Message {
             code: "invalid-image",
             message: error.to_string(),
-        })
+        })?;
+        if program.bodies.iter().any(|body| body.persistent != 0) {
+            return Err(Failure::Message {
+                code: "invalid-image",
+                message: "a session image requires its saved locals".to_string(),
+            });
+        }
+        Ok(program)
     }
 
     fn sources(&self, program: &Program) -> Result<Launched, CompilerError> {

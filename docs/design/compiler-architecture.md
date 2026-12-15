@@ -1333,7 +1333,9 @@ Full toolchain staging enables `wzi/image-host` and installs the private host
 at `lib/wizzy/bin/wizhost`. It reads a WIR-M image from a file or
 from standard input (`-`). It verifies the image before selecting an entry or
 opening the project's locked artifacts. Standard input remains available to
-the guest when the image comes from a file.
+the guest when the image comes from a file. Only a session's `main` may
+declare persistent locals. The standalone host has no saved locals and
+rejects such an image. Shadow registers must be separate from entry values.
 
 ```sh
 wizhost run app.wzm --project . --allow io --entry app.wzi -- argument

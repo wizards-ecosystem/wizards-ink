@@ -188,6 +188,26 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
+            |body| {
+                body.params.push(wizir::code::ParamDecl {
+                    mode: wizir::code::ParamMode::ByValue,
+                    ownership: OwnershipClass::None,
+                });
+                body.entry.push(Type::Owned(body.result));
+                body.shadow_end = 1;
+            },
+            "shadow registers are disjoint from entry values",
+            None,
+        ),
+        (
+            |body| {
+                body.persistent = 1;
+                body.entry.push(Type::Owned(body.result));
+            },
+            "only a session main can have persistent locals",
+            None,
+        ),
+        (
             |body| body.spans.clear(),
             "instruction metadata aligns with code",
             None,
