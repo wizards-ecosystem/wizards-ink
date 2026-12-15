@@ -693,6 +693,7 @@ pub(super) fn host_op(op: &HostOp) -> Result<HostOp, AggregateReason> {
             port: *port,
         },
         HostOp::Sleep { .. }
+        | HostOp::Stdin { .. }
         | HostOp::Read { .. }
         | HostOp::Wait { .. }
         | HostOp::Accept { .. }

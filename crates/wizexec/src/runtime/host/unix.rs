@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -203,12 +203,7 @@ impl Os {
         let pending = match request {
             HostOp::Stdin { count, until, line } => {
                 if self.stdin.is_none() {
-                    // SAFETY: dup checks the raw descriptor; from_raw_fd takes only a successful result.
-                    let fd = unsafe { libc::dup(0) };
-                    if fd < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    self.stdin = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+                    self.stdin = Some(io::stdin().as_fd().try_clone_to_owned()?);
                 }
                 Pending::Stdin {
                     op,
@@ -414,12 +409,16 @@ impl Os {
         if limit == 0 {
             return Some(Ok(Reply::Stdin(Some(Vec::new()))));
         }
+        let mut read_once = false;
         loop {
             while let Some(byte) = self.stdin_backlog.pop_front() {
                 bytes.push(byte);
                 if bytes.len() == limit || delimiter == Some(byte) {
                     return Some(Ok(Reply::Stdin(Some(std::mem::take(bytes)))));
                 }
+            }
+            if read_once {
+                return None;
             }
             let input = self
                 .stdin
@@ -432,6 +431,7 @@ impl Os {
             };
             match poll(&mut watched, Some(&zero)) {
                 Ok(0) => return None,
+                Err(Errno::INTR) => return None,
                 Err(error) => return Some(Err(error.into())),
                 Ok(_) => {}
             }
@@ -442,7 +442,10 @@ impl Os {
                     let found = (!bytes.is_empty()).then(|| std::mem::take(bytes));
                     return Some(Ok(Reply::Stdin(found)));
                 }
-                Ok(read) => self.stdin_backlog.extend(&chunk[..read]),
+                Ok(read) => {
+                    self.stdin_backlog.extend(&chunk[..read]);
+                    read_once = true;
+                }
                 Err(Errno::AGAIN | Errno::INTR) => return None,
                 Err(error) => return Some(Err(error.into())),
             }
