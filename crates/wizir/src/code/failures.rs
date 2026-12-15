@@ -1,4 +1,4 @@
-use crate::builtin::Builtin;
+use crate::builtin::{Builtin, CapOp};
 use crate::ids::ModuleId;
 use crate::span::Span;
 
@@ -150,10 +150,41 @@ impl Program {
 }
 
 pub fn can_raise_host_error(program: &Program, op: Op) -> bool {
-    matches!(op, Op::Call(_, Callee::Value(_), ..))
-        || matches!(op, Op::Call(_, callee, ..) if matches!(program.resolve_callee(callee), Callee::Builtin(id)
-        if matches!(program.world.builtins[id.0 as usize].row.kind,
-        Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsReadBytes | Builtin::FsWriteBytes | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
+    let Op::Call(_, callee, ..) = op else {
+        return false;
+    };
+    if matches!(callee, Callee::Value(_)) {
+        return true;
+    }
+    let Callee::Builtin(id) = program.resolve_callee(callee) else {
+        return false;
+    };
+    matches!(
+        program.world.builtins[id.0 as usize].row.kind,
+        Builtin::FsReadText
+            | Builtin::FsWriteText
+            | Builtin::FsReadBytes
+            | Builtin::FsWriteBytes
+            | Builtin::FsListDir
+            | Builtin::Print
+            | Builtin::IoEprint
+            | Builtin::IoReadLine
+            | Builtin::IoReadBytes
+            | Builtin::IoReadUntil
+            | Builtin::IoWrite
+            | Builtin::IoWriteBytes
+            | Builtin::IoFlush
+            | Builtin::Cap(
+                CapOp::IoPrint
+                    | CapOp::IoEprint
+                    | CapOp::IoReadLine
+                    | CapOp::IoReadBytes
+                    | CapOp::IoReadUntil
+                    | CapOp::IoWrite
+                    | CapOp::IoWriteBytes
+                    | CapOp::IoFlush
+            )
+    )
 }
 
 pub fn can_reach_resource_limit(program: &Program, op: Op) -> bool {
