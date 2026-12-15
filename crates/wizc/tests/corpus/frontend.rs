@@ -1874,15 +1874,12 @@ fn compare_image_on(
   Wizzy image:  {ours:?}"
         ));
     }
-    match wizgen::compile(program) {
-        Ok(native) => {
-            let run = observe(built, case, Engine::CompiledNative(program, &native));
-            if run != image {
-                failures.push(format!(
-                    "the Wizzy image diverged on the native tier\n  VM: {image:?}\n  native: {run:?}"
-                ));
-            }
-        }
+    match observe_loaded(built, case, program, true) {
+        Ok(native) => failures.extend(loaded_divergence(
+            "the Wizzy image's native code",
+            &image,
+            &native,
+        )),
         Err(error) => failures.push(format!(
             "native lowering of the Wizzy image failed: {error}"
         )),

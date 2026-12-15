@@ -7,8 +7,8 @@ use crate::eligibility::{
 };
 use crate::registers::native_regs;
 use crate::{
-    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED,
-    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
 };
@@ -89,15 +89,8 @@ pub(super) fn emit_place_op(
                 pc,
             );
         }
-        Op::CheckPlace(Root::Local(_), path)
-            if context.standalone || list_index(program, path).is_none() =>
-        {
+        Op::CheckPlace(Root::Local(_), _) => {
             emit_indexed_place(builder, context, op, pc);
-        }
-        Op::CheckPlace(Root::Local(root), path) => {
-            let index = list_index(program, path)
-                .ok_or_else(|| format!("instruction {pc} lost list-place eligibility"))?;
-            emit_int_list_check(builder, context, pc, root, index);
         }
         Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
             emit_read_path(builder, context, pc, dst, src, path)?;
@@ -139,19 +132,13 @@ pub(super) fn emit_place_op(
             }
         }
         Op::WritePath(..) | Op::TupleWrite(..) => emit_place_write(builder, context, op, pc),
-        Op::Load(dst, local_operand!(_, path, OperandMode::Copy))
-            if indexed_path(program, path).is_some()
-                && (context.standalone
-                    || list_index(program, path).is_none()
-                    || context.kinds[dst as usize] != Some(ScalarType::Int)) =>
+        Op::Load(_, local_operand!(_, path, OperandMode::Copy))
+            if indexed_path(program, path).is_some() =>
         {
             emit_indexed_place(builder, context, op, pc);
         }
-        Op::Load(dst, local_operand!(_, path, OperandMode::Move))
-            if projected_move(program, path)
-                && (context.standalone
-                    || list_index(program, path).is_none()
-                    || context.kinds[dst as usize] != Some(ScalarType::Int)) =>
+        Op::Load(_, local_operand!(_, path, OperandMode::Move))
+            if projected_move(program, path) =>
         {
             emit_indexed_place(builder, context, op, pc);
         }
@@ -172,18 +159,6 @@ pub(super) fn emit_place_op(
         _ => return Err(lost_scalar_eligibility(pc)),
     }
     targets.next(builder, pc)
-}
-
-pub(super) fn emit_scalar_shuffle(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-) {
-    let op = context.body.code[pc];
-    let Some((dst, src, take)) = register_copy(op) else {
-        unreachable!("fused struct projections absorb only register copies, not {op:?}")
-    };
-    copy_reg(builder, context, pc, dst, src, take);
 }
 
 fn register_copy(op: Op) -> Option<(Reg, Reg, bool)> {
@@ -246,14 +221,6 @@ fn copy_reg(
     .fold(unsupported, |unsupported, borrowed| {
         builder.ins().bor(unsupported, borrowed)
     });
-    let unsupported = if context.standalone {
-        unsupported
-    } else {
-        let borrowed = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
-        builder.ins().bor(unsupported, borrowed)
-    };
     fallback_if(builder, regs, unsupported, exit, pc);
     let value = regs.value(builder, src);
     let tag = regs.raw_tag(builder, src);
@@ -271,24 +238,8 @@ fn emit_borrow_load(
     dst: Reg,
     src: Reg,
 ) {
-    let EmitContext { regs, kinds, .. } = context;
-    if kinds[src as usize].is_some() {
+    if context.kinds[src as usize].is_some() {
         copy_reg(builder, context, pc, dst, src, false);
-    } else if context.guarded_borrows[pc] {
-        let view = regs.value(builder, src);
-        let tag = regs.tag(builder, src);
-        let shared = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
-        let shared_borrowed = builder
-            .ins()
-            .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
-        let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
-        let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
-        if dst != src && context.owners[pc][dst as usize] {
-            emit_release_held(builder, context, pc, dst);
-        }
-        regs.set(builder, dst, view, borrowed);
     } else {
         emit_borrow_reg(builder, context, pc, dst, src);
     }
@@ -476,7 +427,7 @@ fn emit_cloning_copy(
         .ins()
         .brif(block_source, copied_block, &[], copied_scalar, &[]);
     builder.switch_to_block(copied_block);
-    emit_block_retain(builder, context, value);
+    emit_block_retain(builder, value);
     if releases_dst {
         emit_release_held(builder, context, pc, dst);
     }

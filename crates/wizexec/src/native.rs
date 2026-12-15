@@ -14,16 +14,14 @@ pub mod tasks;
 #[cfg(test)]
 mod tests;
 
-pub use objects::{NativeObject, NativePendingHandle, NativeSlot};
+pub use objects::{NativeObject, NativeSlot};
 pub use state::NativeState;
-pub use tasks::{NativeScalarTask, NativeTaskStatus};
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
@@ -35,27 +33,10 @@ use crate::interp::{ConstantCache, Panic};
 
 use tasks::ScalarClosurePlan;
 
-const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
-    call_exits: 0,
-    spawn_exits: 0,
-    vm_fallbacks: 0,
-    region_starts: 0,
-    closure_starts: 0,
-    exports: 0,
-    yields: 0,
-};
-
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static TRANSITIONS: Cell<NativeTransitions> = const { Cell::new(NO_TRANSITIONS) };
-}
-
-pub const EXIT_VALUE: i32 = std::mem::offset_of!(NativeExit, value) as i32;
 pub const EXIT_PC: i32 = std::mem::offset_of!(NativeExit, pc) as i32;
 pub const EXIT_TRAP: i32 = std::mem::offset_of!(NativeExit, trap) as i32;
 pub const EXIT_FUEL: i32 = std::mem::offset_of!(NativeExit, fuel) as i32;
 pub const EXIT_STATUS: i32 = std::mem::offset_of!(NativeExit, status) as i32;
-pub const EXIT_TAG: i32 = std::mem::offset_of!(NativeExit, tag) as i32;
 pub const EXIT_TRAP_BODY: i32 = std::mem::offset_of!(NativeExit, trap_body) as i32;
 
 pub const EXIT_TARGET: i32 = std::mem::offset_of!(NativeExit, target) as i32;
@@ -174,8 +155,6 @@ pub const STATUS_CALL: u32 = 4;
 pub const STATUS_SPAWN: u32 = 5;
 /// A direct call's frame continues in its body's resumable entry at the exit pc.
 pub const STATUS_HANDOFF: u32 = 6;
-/// A loop region's list guard failed at the exit pc.
-pub const STATUS_GUARD_FAILED: u32 = 7;
 pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
 pub const STATUS_CLEANUP: u32 = 11;
@@ -236,25 +215,6 @@ pub trait NativeHost: Host {
     fn schedules_native_tasks(&self) -> bool {
         false
     }
-}
-
-/// Counted per OS thread since the last reset.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct NativeTransitions {
-    /// Guest calls compiled code handed to the call trampoline.
-    pub call_exits: u64,
-    /// Spawns compiled code handed to the VM.
-    pub spawn_exits: u64,
-    /// Chunks that ended in a VM fallback.
-    pub vm_fallbacks: u64,
-    /// Native states started at a VM frame's region entry.
-    pub region_starts: u64,
-    /// Native states started for a child task's first chunk, before it has a VM frame.
-    pub closure_starts: u64,
-    /// Native continuations exported to VM frames.
-    pub exports: u64,
-    /// Chunks that ended by yielding to the scheduler.
-    pub yields: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -378,12 +338,10 @@ impl NativeValue {
 #[repr(C)]
 #[derive(Default, Debug)]
 pub struct NativeExit {
-    value: i64,
     pc: u32,
     trap: u32,
     fuel: u32,
     status: u32,
-    tag: u32,
     trap_body: u32,
     target: u32,
     dst: u32,
@@ -401,8 +359,6 @@ pub enum NativeChunk {
     ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,
-    /// The VM runs the failed guard's loop region for the rest of the activation.
-    GuardFailed,
     Cleanup {
         dst: Reg,
         plan: u32,
@@ -472,24 +428,11 @@ impl NativeSchedule {
     }
 }
 
-/// What the lowering decided about one body, beside its code.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct BodyFacts {
-    pub result: Option<ScalarType>,
-    pub complete: bool,
-    pub closure_complete: bool,
-    pub captures: Vec<ScalarType>,
-    pub capture_preloads: Vec<(Reg, usize)>,
-    pub entries: Vec<bool>,
-    pub guard_regions: Vec<Option<u32>>,
-}
-
 #[derive(Debug)]
 struct CompiledBody {
     entry: NativeFn,
     registers: u32,
     reuse_capacity: usize,
-    facts: BodyFacts,
     writebacks: HashMap<u32, Vec<LocalWriteback>>,
 }
 
@@ -652,8 +595,6 @@ fn local_writeback(
 
 #[derive(Debug)]
 pub struct CompiledParts {
-    pub bodies: Vec<Option<BodyFacts>>,
-    pub hot_loop_complete: Vec<bool>,
     pub direct_bodies: Vec<bool>,
     pub closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     pub machine_stride: usize,
@@ -662,245 +603,87 @@ pub struct CompiledParts {
 }
 
 pub struct CompiledProgram {
-    bodies: Vec<Option<CompiledBody>>,
-    hot_loop_complete: Vec<bool>,
-    direct_bodies: Vec<bool>,
+    bodies: Vec<CompiledBody>,
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     /// `machine_stride` slots per nesting level, allocated at the first entry.
     machine_windows: RefCell<Vec<i64>>,
     machine_stride: usize,
     stack_reserve: usize,
-    /// A finished closure task's state, kept for the body's next task.
-    closure_states: RefCell<Vec<Option<NativeState>>>,
-    program_identity: Arc<()>,
     /// Owns the executable memory every entry points into; declared last, so dropped last.
     _code: Box<dyn Any>,
 }
 
 impl CompiledProgram {
-    /// The program's compiled bodies, refused unless `entries` gives each body with facts an
-    /// entry and no other body one.
+    /// The program's compiled bodies, one entry for each body of `program`.
     ///
     /// # Safety
     ///
     /// Every entry is finalized code with the exact `NativeFn` ABI, compiled from `program` with
-    /// these facts, which stays executable until `code` is dropped and is freed by that drop.
+    /// these parts, which stays executable until `code` is dropped and is freed by that drop.
     pub unsafe fn new(
         program: &Program,
         parts: CompiledParts,
-        entries: Vec<Option<NativeFn>>,
+        entries: Vec<NativeFn>,
         code: Box<dyn Any>,
     ) -> Result<Self, String> {
         let CompiledParts {
-            bodies,
-            hot_loop_complete,
             direct_bodies,
             closure_plans,
             machine_stride,
             stack_reserve,
         } = parts;
-        if bodies.len() != program.bodies.len() || entries.len() != program.bodies.len() {
+        if direct_bodies.len() != program.bodies.len() || entries.len() != program.bodies.len() {
             return Err(format!(
                 "{} bodies have {} facts and {} entries",
                 program.bodies.len(),
-                bodies.len(),
+                direct_bodies.len(),
                 entries.len()
             ));
         }
-        let bodies = bodies
+        let bodies = entries
             .into_iter()
-            .zip(entries)
             .zip(&program.bodies)
-            .enumerate()
-            .map(|(index, ((facts, entry), body))| match (facts, entry) {
-                (Some(facts), Some(entry)) => Ok(Some(CompiledBody {
-                    entry,
-                    registers: body.registers,
-                    reuse_capacity: reusable_frame_capacity(program, body, &direct_bodies),
-                    facts,
-                    writebacks: body
-                        .code
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .filter_map(|(pc, op)| {
-                            let Op::Call(_, _, _, _, 1..) = op else {
-                                return None;
-                            };
-                            local_call_writebacks(program, body, op)
-                                .map(|locals| (pc as u32, locals))
-                        })
-                        .collect(),
-                })),
-                (None, None) => Ok(None),
-                _ => Err(format!(
-                    "body {index} has facts without an entry or an entry without facts"
-                )),
+            .map(|(entry, body)| CompiledBody {
+                entry,
+                registers: body.registers,
+                reuse_capacity: reusable_frame_capacity(program, body, &direct_bodies),
+                writebacks: body
+                    .code
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter_map(|(pc, op)| {
+                        let Op::Call(_, _, _, _, 1..) = op else {
+                            return None;
+                        };
+                        local_call_writebacks(program, body, op).map(|locals| (pc as u32, locals))
+                    })
+                    .collect(),
             })
-            .collect::<Result<_, String>>()?;
+            .collect();
         Ok(Self {
             bodies,
-            hot_loop_complete,
-            direct_bodies,
             closure_plans,
             machine_windows: RefCell::new(Vec::new()),
             machine_stride,
             stack_reserve,
-            closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
-            program_identity: Arc::clone(&program.identity),
             _code: code,
         })
     }
 
-    /// The entries and facts this program was built from: what an executable's entry table carries.
-    pub fn table(&self) -> (Vec<Option<NativeFn>>, CompiledParts) {
-        let entries = self
-            .bodies
-            .iter()
-            .map(|body| body.as_ref().map(|body| body.entry))
-            .collect();
-        let parts = CompiledParts {
-            bodies: self
-                .bodies
-                .iter()
-                .map(|body| body.as_ref().map(|body| body.facts.clone()))
-                .collect(),
-            hot_loop_complete: self.hot_loop_complete.clone(),
-            direct_bodies: self.direct_bodies.clone(),
-            closure_plans: Rc::clone(&self.closure_plans),
-            machine_stride: self.machine_stride,
-            stack_reserve: self.stack_reserve,
-        };
-        (entries, parts)
-    }
-
-    pub fn belongs_to(&self, program: &Program) -> bool {
-        Arc::ptr_eq(&self.program_identity, &program.identity)
-    }
-
-    pub fn supports(&self, body: BodyId) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|body| body.facts.complete)
-    }
-
-    /// Whether every loop of `body` compiled without a generic VM operation.
-    pub fn hot_loop_complete(&self, body: BodyId) -> bool {
-        self.hot_loop_complete
-            .get(body.0 as usize)
-            .copied()
-            .unwrap_or(false)
-    }
-
-    /// Whether `body` has a complete direct native entry.
-    pub fn is_direct(&self, body: BodyId) -> bool {
-        self.direct_bodies
-            .get(body.0 as usize)
-            .copied()
-            .unwrap_or(false)
-    }
-
-    pub fn supports_closure(&self, body: BodyId, captures: &[NativeValue]) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|compiled| {
-                (compiled.facts.closure_complete || compiled.facts.complete)
-                    && compiled.facts.captures.len() == captures.len()
-                    && compiled
-                        .facts
-                        .captures
-                        .iter()
-                        .copied()
-                        .zip(captures.iter().copied().map(NativeValue::kind))
-                        .all(|(expected, actual)| expected == actual)
-            })
-    }
-
-    pub fn start_closure(
-        &self,
-        body: BodyId,
-        captures: &[NativeValue],
-    ) -> Result<NativeState, String> {
-        if !self.supports_closure(body, captures) {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        count_transition(|count| count.closure_starts += 1);
-        let kept = self
-            .closure_states
-            .borrow_mut()
-            .get_mut(body.0 as usize)
-            .and_then(Option::take);
-        let mut state = match kept {
-            Some(mut state) => {
-                state.restart();
-                state
-            }
-            None => self.start_closure_state(body)?,
-        };
-        let preloads = &self.compiled(body)?.facts.capture_preloads;
-        for &(dst, capture) in preloads {
-            state.write(dst, captures[capture]);
-        }
-        state.pc = preloads.len() as u32;
-        Ok(state)
-    }
-
-    /// The retention of a finished state, only when nothing it holds can outlive the task.
-    pub fn keep_closure_state(&self, state: NativeState) {
-        let tasks_idle = state
-            .task_arena
-            .as_ref()
-            .is_none_or(|arena| Rc::strong_count(arena) == 1);
-        if state.owns_nothing() && state.started.is_empty() && tasks_idle {
-            let body = state.root_body.0 as usize;
-            if let Some(kept) = self.closure_states.borrow_mut().get_mut(body) {
-                *kept = Some(state);
-            }
-        }
-    }
-
-    pub fn supports_region(&self, body: BodyId, pc: usize) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .and_then(|body| body.facts.entries.get(pc))
-            .copied()
-            .unwrap_or(false)
-    }
-
-    pub fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .and_then(|body| body.facts.guard_regions.get(pc).copied())
-            .flatten()
-    }
-
     pub fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
-        count_transition(|count| count.region_starts += 1);
-        Ok(self.fresh_state(body, compiled.registers))
+        Ok(NativeState::new(
+            body,
+            compiled.registers,
+            Rc::clone(&self.closure_plans),
+        ))
     }
 
     fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
         self.bodies
             .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| format!("body {} has no native lowering", body.0))
-    }
-
-    fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.facts.closure_complete && !compiled.facts.complete {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        Ok(self.fresh_state(body, compiled.registers))
-    }
-
-    fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
-        NativeState::new(body, registers, Rc::clone(&self.closure_plans))
+            .ok_or_else(|| format!("body {} is not in the program", body.0))
     }
 }
 
@@ -983,22 +766,6 @@ impl SlotTag for ScalarType {
             Self::Unit => NativeValue::Unit,
         }
     }
-}
-
-/// The transitions counted on the calling OS thread since the last reset.
-pub fn transitions() -> NativeTransitions {
-    TRANSITIONS.get()
-}
-
-/// A fresh transition count on the calling OS thread.
-pub fn reset_transitions() {
-    TRANSITIONS.set(NO_TRANSITIONS);
-}
-
-fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
-    let mut transitions = TRANSITIONS.get();
-    update(&mut transitions);
-    TRANSITIONS.set(transitions);
 }
 
 /// The lowest stack pointer for a direct call; `usize::MAX` with no known low bound, which forbids them.

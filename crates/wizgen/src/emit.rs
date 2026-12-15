@@ -6,8 +6,7 @@ mod control;
 mod places;
 
 pub(super) use arithmetic::{native_number, native_numeric};
-pub(super) use blocks::{direct_scalar_kind_at, emit_block_release, emit_direct_predicate};
-pub(super) use collections::emit_int_list_guard;
+pub(super) use blocks::direct_scalar_kind_at;
 
 use std::collections::HashMap;
 
@@ -23,8 +22,6 @@ use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
 use super::compile::NativeHelperRefs;
 use super::eligibility::DirectParameterKind;
-use super::fusion::FusedStruct;
-use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{ExitKind, NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
@@ -37,7 +34,7 @@ use collections::{emit_cleanup, emit_release_register};
 use constructs::{emit_call_op, emit_variant_construct};
 use control::{
     emit_back_edge, emit_condition_branch, emit_direct_return, emit_finish_return, emit_increment,
-    emit_int_limit_branch, emit_spawn,
+    emit_int_limit_branch,
 };
 use places::emit_place_op;
 
@@ -48,8 +45,6 @@ pub(super) struct EmitContext<'regs> {
     pub(super) exit: Value,
     pub(super) helpers: NativeHelperRefs,
     pub(super) body: &'regs Body,
-    pub(super) guarded_lists: &'regs [Option<Reg>],
-    pub(super) guarded_borrows: &'regs [bool],
     pub(super) aliasable: &'regs [bool],
     pub(super) sign: &'regs SignFacts,
     pub(super) guards: &'regs RangeGuards,
@@ -57,17 +52,13 @@ pub(super) struct EmitContext<'regs> {
     pub(super) field_paths: &'regs HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
     pub(super) direct_parameter_kinds: &'regs [Vec<DirectParameterKind>],
     pub(super) block_results: &'regs [bool],
-    pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
     pub(super) owners: &'regs [Vec<bool>],
     pub(super) kinds: &'regs [Option<ScalarType>],
-    pub(super) fused_structs: &'regs [Option<FusedStruct>],
     pub(super) fused_list_reads: &'regs [bool],
     pub(super) direct_functions: &'regs [Option<FuncRef>],
     /// In a direct call entry, the calls it may still admit inline.
     pub(super) allowance: Option<Value>,
     pub(super) machine_stride: usize,
-    pub(super) direct: bool,
-    pub(super) standalone: bool,
     pub(super) loans: bool,
     pub(super) channel_retirements: bool,
     /// Where queued channel closes run before the instruction.
@@ -79,17 +70,15 @@ pub(super) struct EmitContext<'regs> {
 pub(super) struct Targets<'blocks> {
     pub(super) blocks: &'blocks [Block],
     pub(super) preheaders: &'blocks [Option<Block>],
-    pub(super) guarded: &'blocks [Option<Block>],
-    pub(super) regions: &'blocks [usize],
 }
 
 impl Targets<'_> {
     fn get(&self, from: usize, to: usize) -> Option<Block> {
         let block = *self.blocks.get(to)?;
-        Some(match self.guarded[to] {
-            Some(entry) if self.regions[from] != self.regions[to] => entry,
-            _ if to > from => self.preheaders[to].unwrap_or(block),
-            _ => block,
+        Some(if to > from {
+            self.preheaders[to].unwrap_or(block)
+        } else {
+            block
         })
     }
 
@@ -129,14 +118,7 @@ pub(super) fn emit_op(
     if context.retire_checks[pc] {
         let check = builder.ins().call(context.helpers.retirements_pending, &[]);
         let pending = builder.inst_results(check)[0];
-        // The hosted tier exports the active continuation to the VM at this
-        // same pc. Standalone execution drains the queue in its own scheduler.
-        let status = if context.standalone {
-            STATUS_RETIRE
-        } else {
-            STATUS_VM_FALLBACK
-        };
-        exit_if(builder, regs, pending, context.exit, pc, status);
+        exit_if(builder, regs, pending, context.exit, pc, STATUS_RETIRE);
     }
     if context.channel_retirements
         && let Op::Store(wizir::code::local_place!(reg), _) = op
@@ -144,26 +126,24 @@ pub(super) fn emit_op(
     {
         emit_release_register(builder, context, pc, shadow);
     }
-    if context.standalone {
-        let handoff = if let Op::Spawn(dst, src) = op {
-            Some((STATUS_SPAWN, 0, dst, src, 0))
-        } else {
-            schedule_op(op, context.program)
-                .map(|(op, dst, src, count)| (STATUS_SCHEDULE, op as u32, dst, src, count))
-        };
-        if let Some((status, target, dst, src, count)) = handoff {
-            for (offset, value) in [
-                (EXIT_DST, dst),
-                (EXIT_START, src),
-                (EXIT_TARGET, target),
-                (EXIT_COUNT, count),
-            ] {
-                let value = builder.ins().iconst(types::I32, i64::from(value));
-                store_exit(builder, context.exit, offset, value);
-            }
-            emit_vm_exit(builder, regs, context.exit, pc, status);
-            return Ok(());
+    let handoff = if let Op::Spawn(dst, src) = op {
+        Some((STATUS_SPAWN, 0, dst, src, 0))
+    } else {
+        schedule_op(op, context.program)
+            .map(|(op, dst, src, count)| (STATUS_SCHEDULE, op as u32, dst, src, count))
+    };
+    if let Some((status, target, dst, src, count)) = handoff {
+        for (offset, value) in [
+            (EXIT_DST, dst),
+            (EXIT_START, src),
+            (EXIT_TARGET, target),
+            (EXIT_COUNT, count),
+        ] {
+            let value = builder.ins().iconst(types::I32, i64::from(value));
+            store_exit(builder, context.exit, offset, value);
         }
+        emit_vm_exit(builder, regs, context.exit, pc, status);
+        return Ok(());
     }
     match op {
         Op::Assign(..)
@@ -176,7 +156,7 @@ pub(super) fn emit_op(
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
         Op::Cleanup(_, plan)
             if cleanup_needs_runtime(context.body, context.program, plan)
-                || (context.standalone && context.channel_retirements) =>
+                || context.channel_retirements =>
         {
             emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
             Ok(())
@@ -230,15 +210,6 @@ pub(super) fn emit_op(
             targets.next(builder, pc)
         }
     }
-}
-
-pub(super) fn emit_vm_fallback(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    pc: usize,
-) {
-    emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
 }
 
 pub(super) fn fallback_if(
@@ -426,7 +397,6 @@ fn emit_value_op(
                 &[pc as i64],
             );
         }
-        Op::Spawn(dst, src) => emit_spawn(builder, context, pc, dst, src),
         Op::IterLen(dst, src) => emit_state_helper_call(
             builder,
             context,
@@ -567,7 +537,7 @@ pub(super) fn emit_raising_helper_call(
     let call = builder.ins().call(helper, &args);
     let status = builder.inst_results(call)[0];
     regs.reload(builder, affected.iter().copied());
-    if context.standalone && helper == context.helpers.builtin {
+    if helper == context.helpers.builtin {
         let delivery = builder
             .ins()
             .icmp_imm_s(IntCC::Equal, status, i64::from(HELPER_DELIVERY));
@@ -583,7 +553,7 @@ pub(super) fn emit_raising_helper_call(
     fallback_if(builder, regs, failed, exit, pc);
 }
 
-/// A panic never continues: its helper raises it, and the VM runs it wherever the helper cannot.
+/// A panic never continues: its helper raises it, and never answers success.
 fn emit_panic(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize, src: Reg) {
     let operands = [i64::from(src), pc as i64];
     emit_raising_helper_call(
@@ -594,7 +564,7 @@ fn emit_panic(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: u
         context.helpers.panic,
         &operands,
     );
-    emit_vm_fallback(builder, context.regs, context.exit, pc);
+    exit_trapped(builder, context, pc, NativeTrapKind::Unreachable as u32);
 }
 
 fn store_reg(

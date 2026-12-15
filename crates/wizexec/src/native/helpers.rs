@@ -4,8 +4,8 @@
 )]
 
 use crate::interp::value::{
-    Block, Heap, MapKey, NativeIntList, TaskResult, Value as GuestValue, WzList, WzMap,
-    iter_advance, iter_element, iter_len,
+    Block, Heap, MapKey, NativeIntList, Value as GuestValue, WzList, WzMap, iter_advance,
+    iter_element, iter_len,
 };
 use crate::native::SlotTag;
 use wizir::ids::EnumId;
@@ -13,7 +13,7 @@ use wizir::ids::EnumId;
 use super::aggregates::NativeIntMap;
 use super::objects::{NativeObject, NativeOwned};
 use super::state::{NativeState, is_block_tag};
-use super::tasks::{NativeScalarClosure, NativeTaskStatus};
+use super::tasks::NativeScalarClosure;
 use super::{
     HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
     SLOT_KIND_MASK, SLOT_OPAQUE, SLOT_UNINIT, ScalarType, block_loan_origin,
@@ -152,47 +152,6 @@ pub unsafe extern "C" fn wizzy_native_block_release(raw: i64) {
     // SAFETY: compiled code calls this only with the pointer of a live block whose
     // count it held as the last one.
     drop(unsafe { Block::from_raw(raw) });
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_construct_project_struct(
-    state: *mut NativeState,
-    project: u32,
-    construct: u32,
-    local: u32,
-    start: u32,
-    count: u32,
-    field: u32,
-) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(end) = start.checked_add(count) else {
-        return HELPER_FALLBACK;
-    };
-    if [project, construct, local]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-        || end as usize > state.register_count()
-        || field >= count
-        || (start..end).any(|reg| state.scalar_slot(reg).is_none())
-    {
-        return HELPER_FALLBACK;
-    }
-
-    let projected = state
-        .scalar_slot(start + field)
-        .expect("validated native struct fields are scalar");
-    for reg in start..end {
-        state.clear_scalar(reg);
-    }
-    state.clear_register(construct);
-    state.clear_register(local);
-    crate::interp::heap::record_elided_construction();
-    state.write_slot(project, projected);
-    HELPER_SUCCESS
 }
 
 #[unsafe(no_mangle)]
@@ -792,7 +751,7 @@ pub unsafe extern "C" fn wizzy_native_closure(
     }
     state.write_object(
         dst,
-        NativeObject::ScalarClosure(NativeScalarClosure::new(plan, &values)),
+        NativeObject::ScalarClosure(NativeScalarClosure::new(&plan, &values)),
     );
     HELPER_SUCCESS
 }
@@ -943,50 +902,6 @@ pub unsafe extern "C" fn wizzy_native_iter_element(
     HELPER_SUCCESS
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_task_join(
-    state: *mut NativeState,
-    dst: u32,
-    src: u32,
-) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(handle) = elided_source_handle(state, dst, src) else {
-        return HELPER_FALLBACK;
-    };
-    // The result moves out to its one joiner, as the scheduler's join moves it.
-    let result = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::Task(task))) => {
-            let mut task = task.borrow_mut();
-            let result = match &*task {
-                TaskResult::Done(value) => NativeValue::of_guest(value),
-                _ => None,
-            };
-            if result.is_some() {
-                *task = TaskResult::Taken;
-            }
-            result
-        }
-        Some(NativeObject::ScalarTask(task)) => match task.status() {
-            NativeTaskStatus::Done(value) => {
-                task.set_taken();
-                Some(value)
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    let Some(result) = result else {
-        return HELPER_FALLBACK;
-    };
-    state.clear_register(src);
-    state.write(dst, result);
-    HELPER_SUCCESS
-}
-
 fn push_list_element(
     state: &mut NativeState,
     dst: u32,
@@ -1048,15 +963,4 @@ fn native_index(state: &NativeState, dst: u32, src: u32, index: u32) -> Option<u
         return None;
     };
     usize::try_from(index).ok()
-}
-
-#[inline]
-fn elided_source_handle(state: &NativeState, dst: u32, src: u32) -> Option<usize> {
-    if [dst, src]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return None;
-    }
-    state.object_handle(src)
 }

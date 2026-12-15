@@ -5,84 +5,19 @@ use wizir::code::{BodyId, Reg, ScalarType};
 use wizir::ids::{ClosureId, ItemId, ModuleId};
 
 use super::tasks::{ScalarCapture, ScalarClosurePlan};
-use super::{BodyFacts, CompiledParts, SlotTag};
+use super::{CompiledParts, SlotTag};
 
 const NO_SCALAR: u8 = 0;
-const PRESENT: u8 = 1;
-const HOT_LOOP_COMPLETE: u8 = 2;
-const DIRECT: u8 = 4;
-const COMPLETE: u8 = 8;
-const CLOSURE_COMPLETE: u8 = 16;
+const DIRECT: u8 = 1;
 
 /// The lowering's facts as an executable carries them in its entry table, little-endian.
 pub fn encode(parts: &CompiledParts) -> Result<Vec<u8>, String> {
-    let count = parts.bodies.len();
-    if parts.hot_loop_complete.len() != count || parts.direct_bodies.len() != count {
-        return Err(format!(
-            "{count} bodies have per-body facts of another length"
-        ));
-    }
     let mut out = Writer(Vec::new());
     out.u64(parts.machine_stride as u64);
     out.u64(parts.stack_reserve as u64);
-    out.len(count)?;
-    for ((body, &hot_loop), &direct) in parts
-        .bodies
-        .iter()
-        .zip(&parts.hot_loop_complete)
-        .zip(&parts.direct_bodies)
-    {
-        let mut flags = 0;
-        for (set, flag) in [(hot_loop, HOT_LOOP_COMPLETE), (direct, DIRECT)] {
-            if set {
-                flags |= flag;
-            }
-        }
-        let Some(body) = body else {
-            out.u8(flags);
-            continue;
-        };
-        for (set, flag) in [
-            (true, PRESENT),
-            (body.complete, COMPLETE),
-            (body.closure_complete, CLOSURE_COMPLETE),
-        ] {
-            if set {
-                flags |= flag;
-            }
-        }
-        out.u8(flags);
-        out.scalar(body.result);
-        out.len(body.captures.len())?;
-        for &capture in &body.captures {
-            out.scalar(Some(capture));
-        }
-        out.len(body.capture_preloads.len())?;
-        for &(reg, capture) in &body.capture_preloads {
-            out.u32(reg);
-            out.len(capture)?;
-        }
-        if body.guard_regions.len() != body.entries.len() {
-            return Err("a body's guard regions and entries cover different code".to_string());
-        }
-        out.len(body.entries.len())?;
-        for chunk in body.entries.chunks(8) {
-            out.u8(chunk
-                .iter()
-                .enumerate()
-                .fold(0, |bits, (at, &entry)| bits | (u8::from(entry) << at)));
-        }
-        let guarded: Vec<_> = body
-            .guard_regions
-            .iter()
-            .enumerate()
-            .filter_map(|(pc, region)| region.map(|region| (pc, region)))
-            .collect();
-        out.len(guarded.len())?;
-        for (pc, region) in guarded {
-            out.len(pc)?;
-            out.u32(region);
-        }
+    out.len(parts.direct_bodies.len())?;
+    for &direct in &parts.direct_bodies {
+        out.u8(if direct { DIRECT } else { 0 });
     }
     let mut plans: Vec<_> = parts.closure_plans.iter().collect();
     plans.sort_unstable_by_key(|(key, _)| **key);
@@ -116,65 +51,13 @@ pub fn decode(bytes: &[u8]) -> Result<CompiledParts, String> {
     let mut input = Reader(bytes);
     let machine_stride = input.usize()?;
     let stack_reserve = input.usize()?;
-    let count = input.count(1)?;
-    let mut bodies = Vec::with_capacity(count);
-    let mut hot_loop_complete = Vec::with_capacity(count);
-    let mut direct_bodies = Vec::with_capacity(count);
-    for _ in 0..count {
-        let flags = input.u8()?;
-        if flags & !(PRESENT | HOT_LOOP_COMPLETE | DIRECT | COMPLETE | CLOSURE_COMPLETE) != 0 {
-            return Err(format!("unknown body flags {flags:#x}"));
-        }
-        hot_loop_complete.push(flags & HOT_LOOP_COMPLETE != 0);
-        direct_bodies.push(flags & DIRECT != 0);
-        if flags & PRESENT == 0 {
-            if flags & (COMPLETE | CLOSURE_COMPLETE) != 0 {
-                return Err("a body without native code is marked complete".to_string());
-            }
-            bodies.push(None);
-            continue;
-        }
-        let result = input.scalar()?;
-        let captures = (0..input.count(1)?)
-            .map(|_| {
-                input
-                    .scalar()?
-                    .ok_or_else(|| "a capture has no scalar type".to_string())
-            })
-            .collect::<Result<_, _>>()?;
-        let capture_preloads = (0..input.count(8)?)
-            .map(|_| Ok((input.u32()?, input.u32()? as usize)))
-            .collect::<Result<_, String>>()?;
-        let code = input.u32()? as usize;
-        let mut entries = Vec::with_capacity(code.min(input.0.len().saturating_mul(8)));
-        for chunk in 0..code.div_ceil(8) {
-            let bits = input.u8()?;
-            let used = (code - chunk * 8).min(8);
-            if used < 8 && bits >> used != 0 {
-                return Err("entry bits past the code".to_string());
-            }
-            entries.extend((0..used).map(|at| (bits >> at) & 1 != 0));
-        }
-        let mut guard_regions = vec![None; code];
-        let mut last = None;
-        for _ in 0..input.count(8)? {
-            let pc = input.u32()? as usize;
-            if pc >= code || last.is_some_and(|last| last >= pc) {
-                return Err("guard regions are not ascending instructions of the body".to_string());
-            }
-            last = Some(pc);
-            guard_regions[pc] = Some(input.u32()?);
-        }
-        bodies.push(Some(BodyFacts {
-            result,
-            complete: flags & COMPLETE != 0,
-            closure_complete: flags & CLOSURE_COMPLETE != 0,
-            captures,
-            capture_preloads,
-            entries,
-            guard_regions,
-        }));
-    }
+    let direct_bodies = (0..input.count(1)?)
+        .map(|_| match input.u8()? {
+            0 => Ok(false),
+            DIRECT => Ok(true),
+            flags => Err(format!("unknown body flags {flags:#x}")),
+        })
+        .collect::<Result<_, String>>()?;
     let plan_count = input.count(30)?;
     let mut closure_plans = HashMap::with_capacity(plan_count);
     let mut last = None;
@@ -221,8 +104,6 @@ pub fn decode(bytes: &[u8]) -> Result<CompiledParts, String> {
         return Err(format!("{} bytes follow the facts", input.0.len()));
     }
     Ok(CompiledParts {
-        bodies,
-        hot_loop_complete,
         direct_bodies,
         closure_plans: Rc::new(closure_plans),
         machine_stride,

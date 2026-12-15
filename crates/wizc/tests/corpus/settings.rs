@@ -17,50 +17,42 @@ fn settings_agree(case: &Case) -> Vec<String> {
         Ok(program) => program,
         Err(error) => return vec![format!("does not compile without propagation: {error}")],
     };
+    let mut mono = match vm::compile_mono(&built.checked, &units) {
+        Ok(program) => program,
+        Err(error) => return vec![format!("mono image does not compile: {error}")],
+    };
     drop(units);
     unpooled.without_frame_reuse();
     let vm = observe(&built, case, Engine::Vm);
-    let mut runs = vec![
+    let mut failures: Vec<_> = [
         (
             "the VM without frame reuse",
-            Ok(observe(&built, case, Engine::Compiled(&unpooled))),
+            observe(&built, case, Engine::Compiled(&unpooled)),
         ),
         (
             "the VM without scalar propagation",
-            Ok(observe(&built, case, Engine::Compiled(&unpropagated))),
+            observe(&built, case, Engine::Compiled(&unpropagated)),
         ),
-    ];
-    for (setting, program, native) in [
-        (
-            "unoptimized native code",
-            &built.program,
-            wizgen::compile_unoptimized(&built.program),
-        ),
-        (
-            "native code without frame reuse",
-            &unpooled,
-            wizgen::compile(&unpooled),
-        ),
-        (
-            "native code without scalar propagation",
-            &unpropagated,
-            wizgen::compile(&unpropagated),
-        ),
+    ]
+    .into_iter()
+    .filter(|(_, observed)| *observed != vm)
+    .map(|(setting, observed)| {
+        format!("{setting} diverged\n  vm: {vm:?}\n  {setting}: {observed:?}")
+    })
+    .collect();
+    let unoptimized = observe_loaded(&built, case, &mono, false);
+    mono.without_frame_reuse();
+    let unpooled = observe_loaded(&built, case, &mono, true);
+    for (setting, run) in [
+        ("unoptimized native code", unoptimized),
+        ("native code without frame reuse", unpooled),
     ] {
-        runs.push((
-            setting,
-            native.map(|native| observe(&built, case, Engine::Native(program, &native))),
-        ));
+        match run {
+            Ok(native) => failures.extend(loaded_divergence(setting, &vm, &native)),
+            Err(error) => failures.push(format!("{setting}: native lowering failed: {error}")),
+        }
     }
-    runs.into_iter()
-        .filter_map(|(setting, run)| match run {
-            Ok(observed) if observed == vm => None,
-            Ok(observed) => Some(format!(
-                "{setting} diverged\n  vm: {vm:?}\n  {setting}: {observed:?}"
-            )),
-            Err(error) => Some(format!("{setting}: native lowering failed: {error}")),
-        })
-        .collect()
+    failures
 }
 
 #[test]

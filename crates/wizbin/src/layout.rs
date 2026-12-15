@@ -1,8 +1,8 @@
 //! The three data symbols a program's object carries, each 8-byte aligned, counts and lengths `u64`
 //! little-endian, on 64-bit targets only:
 //!
-//! - [`ENTRIES`]: the body count `N`, `N` code addresses (zero for a body with no native code), the facts
-//!   length and the facts `wizexec::native::facts::encode` writes.
+//! - [`ENTRIES`]: the body count `N`, `N` code addresses, the facts length and the facts
+//!   `wizexec::native::facts::encode` writes.
 //! - [`IMAGE`]: the length, then the program's WIR-M image.
 //! - [`LAUNCH`]: the length, then the launch record `LaunchRecord::encode` writes.
 //!
@@ -18,7 +18,7 @@ pub const LAUNCH: &str = "wizzy_launch";
 /// What a program's object carries, read from its three data symbols.
 #[derive(Debug)]
 pub struct Embedded<'object> {
-    pub(crate) entries: Vec<Option<NativeFn>>,
+    pub(crate) entries: Vec<NativeFn>,
     pub(crate) facts: &'object [u8],
     pub(crate) image: &'object [u8],
     pub(crate) launch: &'object [u8],
@@ -29,7 +29,7 @@ impl Embedded<'_> {
     ///
     /// Each pointer is the address of the data symbol of that name, laid out as this module says and alive and
     /// unchanged while the result lives; every non-zero code address is code with the `NativeFn` ABI compiled from
-    /// the image's body of that index with those facts, executable while the result lives.
+    /// the image's body of that index with those facts, executable while the result lives. A zero address is refused.
     pub unsafe fn read(
         entries: *const u64,
         image: *const u64,
@@ -41,7 +41,11 @@ impl Embedded<'_> {
         // SAFETY: `bodies` aligned code addresses follow the count, as the caller guarantees.
         let addresses = unsafe { entries.add(1) }.cast::<Option<NativeFn>>();
         // SAFETY: the same; a zero address is `None`, any other is code with the `NativeFn` ABI.
-        let entries = unsafe { std::slice::from_raw_parts(addresses, bodies) }.to_vec();
+        let entries = unsafe { std::slice::from_raw_parts(addresses, bodies) }
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()
+            .ok_or("a body has no code address")?;
         Ok(Self {
             entries,
             // SAFETY: the length-prefixed facts follow the code addresses, as the caller guarantees.

@@ -39,26 +39,23 @@ fn main() -> Result<(), String> {
         return Err(format!("benchmark does not check: {diagnostics:?}"));
     }
     let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
-    let program = wizc::vm::compile(&session.checked, &units).map_err(|error| error.to_string())?;
-    let native = wizgen::compile(&program)?;
+    let program =
+        wizc::vm::compile_mono(&session.checked, &units).map_err(|error| error.to_string())?;
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
-        dump_bodies(&program, &native);
+        dump_bodies(&program);
     }
-    let main = program
-        .main_fn()
-        .ok_or_else(|| "benchmark has no main".to_string())?;
-    let main_body = program
-        .fn_body(main)
-        .ok_or_else(|| "benchmark main has no compiled body".to_string())?;
-    wizgen::require_native_hot_paths(&native, &program, main_body)
-        .map_err(|error| format!("benchmark hot path is not fully native: {error}"))?;
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: wizexec::authority::Launch::unflagged_for(&program),
+        profile: wizexec::execution::ExecutionProfile::default(),
+    };
+    let native = wizgen::load(&program, &record)?;
 
-    run(&program, &native, &session, main)?;
+    run(&native)?;
     wizc::memory::stop_runtime_counters();
     let started = Instant::now();
     let mut iterations = 0;
     let output = loop {
-        let output = run(&program, &native, &session, main)?;
+        let output = run(&native)?;
         iterations += 1;
         if started.elapsed() >= Duration::from_millis(250) {
             break output;
@@ -66,7 +63,7 @@ fn main() -> Result<(), String> {
     };
     let elapsed_ns = started.elapsed().as_nanos() / u128::from(iterations);
     wizc::memory::reset_runtime_counters();
-    let evidence = run(&program, &native, &session, main)?;
+    let evidence = run(&native)?;
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
     if evidence != output {
@@ -92,13 +89,9 @@ fn main() -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn dump_bodies(program: &wizir::code::Program, native: &wizexec::native::CompiledProgram) {
+fn dump_bodies(program: &wizir::code::Program) {
     for (body_id, body) in program.bodies().iter().enumerate() {
-        eprintln!(
-            "body {body_id} {} native={}",
-            body.name,
-            native.supports(wizir::code::BodyId(body_id as u32))
-        );
+        eprintln!("body {body_id} {}", body.name);
         eprintln!("register representations: {:?}", body.typing.reps);
         for (pc, op) in body.code.iter().enumerate() {
             eprintln!("{pc:04} {op:?}");
@@ -107,28 +100,14 @@ fn dump_bodies(program: &wizir::code::Program, native: &wizexec::native::Compile
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn run(
-    program: &wizir::code::Program,
-    native: &wizexec::native::CompiledProgram,
-    session: &Session,
-    main: wizir::ids::FnId,
-) -> Result<String, String> {
+fn run(native: &wizgen::Loaded<'_>) -> Result<String, String> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
-    let result = {
-        let mut vm = wizc::vm::native_machine(
-            program,
-            &session.checked,
-            &mut driver,
-            native,
-            wizexec::execution::ExecutionProfile::default(),
-        )
-        .map_err(|error| error.to_string())?;
-        vm.call_named_fn(main)
-    };
-    if result.is_err() {
-        return Err("benchmark program trapped".to_string());
+    let outcome = native.run::<wizbin::Core>(&mut driver);
+    drop(driver);
+    if let Some(failure) = outcome.failure.or(outcome.entry_error) {
+        return Err(format!("benchmark program failed: {failure}"));
     }
     String::from_utf8(stdout).map_err(|error| error.to_string())
 }

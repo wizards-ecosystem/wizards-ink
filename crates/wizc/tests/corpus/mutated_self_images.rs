@@ -61,15 +61,10 @@ fn check(case: &Case, built: &Built, bytes: &[u8]) {
     match image::decode(&wrong_type) {
         Err(image::ImageError::Unverified(_)) => {}
         Err(error) => panic!("the encoded mutation failed before verification: {error}"),
+        // VM only: native code reads the field at the type the image erases; the typed image's verifier refuses this.
         Ok(_) => {
             let wrong = image::decode(&wrong_type).expect("the accepted mutant verifies");
             let interpreted = observe(built, case, Engine::Compiled(&wrong));
-            let native = wizgen::compile(&wrong).expect("native lowers");
-            let compiled = observe(built, case, Engine::CompiledNative(&wrong, &native));
-            assert_eq!(
-                interpreted, compiled,
-                "the engines disagree on the erased-field mutant"
-            );
             assert_eq!(
                 interpreted.stdout,
                 b"made o\nclosing o\nclosed inner true\n"
@@ -88,10 +83,11 @@ fn check(case: &Case, built: &Built, bytes: &[u8]) {
     let changed = image::encode(&changed).expect("the value mutation encodes");
     let program = image::decode(&changed).expect("a value-only mutation verifies");
     let interpreted = observe(built, case, Engine::Compiled(&program));
-    let native = wizgen::compile(&program).expect("the mutated image lowers to native code");
-    let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
+    let compiled = observe_loaded(built, case, &program, true)
+        .expect("the mutated image lowers to native code");
     assert_eq!(
-        interpreted, compiled,
+        loaded_divergence("native code", &interpreted, &compiled),
+        None,
         "the engines disagree on the accepted mutant"
     );
     assert_eq!(interpreted.stdout, b"made o\nclosing o\nclosed inner 2\n");
@@ -127,9 +123,11 @@ fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
         let program = image::decode(&encoded)
             .expect("a terminal instruction with no successors is structurally valid");
         let interpreted = observe(built, case, Engine::Compiled(&program));
-        let native = wizgen::compile(&program).expect("the terminal lowers");
-        let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
-        assert_eq!(interpreted, compiled);
+        let compiled = observe_loaded(built, case, &program, true).expect("the terminal lowers");
+        assert_eq!(
+            loaded_divergence("native code", &interpreted, &compiled),
+            None
+        );
         assert_eq!(interpreted.stdout, b"Hello, Wizzy!\n");
         assert_eq!(interpreted.exit, 1);
         assert!(
