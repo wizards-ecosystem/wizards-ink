@@ -616,16 +616,7 @@ mod tests {
             .map(str::to_string)
             .collect();
         program.locations = Locations::from_parts(vec![("main.wzi".into(), String::new())]);
-        let (structs, enums) = wizir::types::catalogue_world(&mut program.types);
-        program.enum_variant_arities = enums
-            .iter()
-            .map(|info| {
-                info.payloads
-                    .iter()
-                    .map(|payload| payload.len() as u32)
-                    .collect()
-            })
-            .collect();
+        let (structs, enums) = wizir::types::catalogue::world(&mut program.types);
         program.world.structs = structs;
         program.world.enums = enums;
         program.bindings.push(BindingSite {

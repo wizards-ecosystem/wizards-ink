@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 
 use wizexec::interp::value::{
-    Capture, MapKey, PlaceStep, SliceRequest, Value, ValueProjection, range_slice_bounds,
+    Capture, INVALID_VARIANT, MapKey, PlaceStep, SliceRequest, Value, ValueProjection,
+    range_slice_bounds,
 };
 use wizir::code::{Place, Proj, Reg, Root};
 
@@ -157,6 +158,10 @@ impl Vm<'_> {
             (Proj::Field(index), value) => value.field(index).map(Cow::Borrowed).ok_or_else(|| {
                 self.raise_boxed(module, span, "invalid WIR field projection".into())
             }),
+            (Proj::Payload(variant, index), value) => value
+                .payload(variant, index)
+                .map(Cow::Borrowed)
+                .ok_or_else(|| self.raise_boxed(module, span, INVALID_VARIANT.into())),
             (Proj::Index(reg), value) => value
                 .index_at(self.read_checked_int(base, reg, site)?)
                 .ok_or_else(|| self.raise_boxed(module, span, "invalid WIR index base".into()))?
@@ -242,6 +247,7 @@ impl Vm<'_> {
     fn place_step(&self, projection: Proj, base: usize, site: Site) -> Trap<PlaceStep> {
         match projection {
             Proj::Field(field) => Ok(PlaceStep::Field(field)),
+            Proj::Payload(variant, field) => Ok(PlaceStep::Payload(variant, field)),
             Proj::Index(reg) => self.read_checked_int(base, reg, site).map(PlaceStep::Index),
             Proj::Key(reg) => self.projection_key(base, reg, site).map(PlaceStep::Key),
             Proj::Slice(reg) => self

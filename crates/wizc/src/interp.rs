@@ -306,7 +306,7 @@ pub(crate) fn compiled_world(
     fns: Vec<RunFn>,
     types: &mut wizir::code::Types,
 ) -> RunWorld {
-    let mut declared = |ty: &crate::check::types::Ty| crate::vm::intern_type(types, ty, true);
+    let mut declared = |ty: &crate::check::types::Ty| crate::vm::intern_type(types, ty);
     let mut run = RunWorld {
         modules: world
             .modules

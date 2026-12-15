@@ -237,7 +237,14 @@ impl<'program> Writer<'program> {
             return number;
         }
         let types = self.types;
-        let shape = types.shape(id).map(|part| TypeId(self.type_number(part)));
+        let shape = types.shape(id);
+        let parts: Vec<TypeId> = shape
+            .components()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|part| TypeId(self.type_number(part)))
+            .collect();
+        let shape = shape.rebuilt(&parts);
         let number = self.table.len() as u32;
         self.table.push(shape);
         self.numbered.insert(id, number);
@@ -268,6 +275,10 @@ impl<'program> Writer<'program> {
                 self.u32(result.0);
             }
             Shape::Param(index) => self.u32(*index),
+            Shape::Dict(interface, args) => {
+                self.u32(*interface);
+                self.seq(args, |writer, arg| writer.u32(arg.0));
+            }
             shape => {
                 for part in shape.components() {
                     self.u32(part.0);
@@ -292,10 +303,23 @@ impl<'program> Writer<'program> {
         self.part = "bound calls";
         self.seq(&program.bound_calls, |writer, call| {
             writer.seq(&call.params, |writer, param| writer.param(*param));
+            writer.u32(call.interface);
+            writer.seq(&call.types, |writer, ty| writer.type_id(*ty));
+            writer.type_id(call.result);
             writer.seq(&call.arms, |writer, arm| writer.u32(*arm));
         });
-        self.part = "conformance slots";
-        self.seq(&program.conformance_slots, |writer, slot| writer.u32(*slot));
+        self.part = "conformances";
+        self.seq(&program.conformances, |writer, conformance| {
+            writer.option(conformance.interface.as_ref(), |writer, interface| {
+                writer.u32(*interface);
+            });
+            writer.u32(conformance.generics);
+            writer.seq(&conformance.args, |writer, ty| writer.type_id(*ty));
+            writer.seq(&conformance.witnesses, |writer, (interface, args)| {
+                writer.u32(*interface);
+                writer.seq(args, |writer, ty| writer.type_id(*ty));
+            });
+        });
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -452,19 +476,10 @@ impl<'program> Writer<'program> {
                 "the program's types do not begin with this toolchain's built-in types",
             ));
         }
-        if program.enum_variant_arities.len() != world.enums.len()
-            || program
-                .enum_variant_arities
-                .iter()
-                .zip(&world.enums)
-                .any(|(arities, info)| {
-                    arities.len() != info.variants.len()
-                        || info.payloads.len() != info.variants.len()
-                        || arities
-                            .iter()
-                            .zip(&info.payloads)
-                            .any(|(&arity, payload)| arity as usize != payload.len())
-                })
+        if world
+            .enums
+            .iter()
+            .any(|info| info.payloads.len() != info.variants.len())
             || world
                 .structs
                 .iter()
@@ -582,6 +597,8 @@ impl<'program> Writer<'program> {
             writer.closure_id(*site);
             writer.u32(*instance);
         });
+        self.part = "body generics";
+        self.u32(body.generics);
         self.part = "body params";
         self.seq(&body.params, |writer, param| writer.param(*param));
         self.part = "body captures";
@@ -610,17 +627,21 @@ impl<'program> Writer<'program> {
         self.part = "body reuse capacity";
         self.u32(body.reuse_capacity);
         self.part = "body cells";
-        self.seq(&body.cells, |writer, cell| writer.u32(*cell));
+        let cells: Vec<_> = body.cells.iter().zip(&body.cell_types).collect();
+        self.seq(&cells, |writer, (cell, ty)| {
+            writer.u32(**cell);
+            writer.type_id(**ty);
+        });
         self.part = "body code";
         self.seq(&body.code, |writer, op| writer.op(*op));
         self.part = "body spans";
         self.seq(&body.spans, |writer, span| writer.span(*span));
-        self.part = "body narrowings";
-        let narrowings: Vec<_> = (0_u32..)
-            .zip(&body.narrowings)
+        self.part = "body annotations";
+        let annotations: Vec<_> = (0_u32..)
+            .zip(&body.annotations)
             .filter_map(|(pc, ty)| Some((pc, (*ty)?)))
             .collect();
-        self.seq(&narrowings, |writer, &(pc, ty)| {
+        self.seq(&annotations, |writer, &(pc, ty)| {
             writer.u32(pc);
             writer.type_id(ty);
         });
@@ -847,6 +868,12 @@ impl<'program> Writer<'program> {
             Proj::Index(reg) => (1, reg),
             Proj::Key(reg) => (2, reg),
             Proj::Slice(reg) => (3, reg),
+            Proj::Payload(variant, field) => {
+                self.u8(4);
+                self.u32(variant);
+                self.u32(field);
+                return;
+            }
         };
         self.u8(tag);
         self.u32(value);

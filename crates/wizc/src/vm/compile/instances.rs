@@ -77,7 +77,7 @@ impl Compiler<'_> {
     /// The entry of a type of the body being lowered, read at its instance's arguments.
     pub(super) fn type_of(&mut self, ty: &Ty) -> TypeId {
         let closed = self.close(ty).into_owned();
-        intern_type(&mut self.program.types, &closed, false)
+        intern_type(&mut self.program.types, &closed)
     }
 
     /// The entry of a scalar slot's type.

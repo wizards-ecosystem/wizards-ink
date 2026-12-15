@@ -1,10 +1,12 @@
 use wizir::verify::{InvalidBytecode, verify};
 
 use wizir::code::{
-    Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, OwnershipClass, PlanKind, Program, Reg,
-    Root, Type, TypeId, Types, Typing,
+    Body, BodyId, Callee, CleanupDrop, CleanupPlan, Frame, Op, Operand, OwnershipClass, Place,
+    PlanKind, Program, Proj, Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand,
+    local_place,
 };
-use wizir::ids::ModuleId;
+use wizir::ids::{Close, ModuleId};
+use wizir::image::{Field, ImageError, Site};
 use wizir::span::Span;
 
 const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
@@ -16,7 +18,7 @@ const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
 
 fn program(code: Vec<Op>) -> Program {
     let mut types = Types::default();
-    let any = types.any();
+    let unit = types.intern(Shape::Unit);
     Program {
         types,
         bodies: vec![Body {
@@ -25,6 +27,7 @@ fn program(code: Vec<Op>) -> Program {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
+            generics: 0,
             params: vec![
                 wizir::code::ParamDecl {
                     mode: wizir::code::ParamMode::ByValue,
@@ -36,8 +39,8 @@ fn program(code: Vec<Op>) -> Program {
             registers: 1,
             persistent: 0,
             entry: Vec::new(),
-            result: any,
-            narrowings: vec![None; code.len()],
+            result: unit,
+            annotations: vec![None; code.len()],
             frames: Vec::new(),
             typing: Typing::default(),
             result_ownership: vec![OwnershipClass::None; code.len()],
@@ -52,6 +55,7 @@ fn program(code: Vec<Op>) -> Program {
             holds_copies: false,
             holds_channels: false,
             cells: Vec::new(),
+            cell_types: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,
         }],
@@ -190,7 +194,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
-            |body| body.narrowings.clear(),
+            |body| body.annotations.clear(),
             "instruction metadata aligns with code",
             None,
         ),
@@ -328,6 +332,569 @@ fn inout_representation_must_match_on_entry_and_return() {
         refused(&inout),
         "a return restores each inout parameter's type"
     );
+}
+
+fn body_named<'program>(program: &'program mut Program, name: &str) -> &'program mut Body {
+    program
+        .bodies
+        .iter_mut()
+        .find(|body| body.name == name)
+        .unwrap_or_else(|| panic!("no body {name}"))
+}
+
+/// The integer literal `value` becomes a Float: a value of another type in the same register.
+fn float_for(body: &mut Body, value: i64) {
+    let op = body
+        .code
+        .iter_mut()
+        .find(|op| matches!(op, Op::Int(_, written) if *written == value))
+        .unwrap_or_else(|| panic!("no literal {value}"));
+    let Op::Int(reg, _) = *op else { unreachable!() };
+    *op = Op::Float(reg, 0.5);
+}
+
+/// Each path step `from` becomes what `into` makes of it.
+fn rewrite_paths(program: &mut Program, into: fn(Proj) -> Option<Proj>) {
+    let mut changed = false;
+    for step in program.paths.iter_mut().flatten() {
+        if let Some(new) = into(*step) {
+            *step = new;
+            changed = true;
+        }
+    }
+    assert!(changed, "a path step to rewrite");
+}
+
+/// The first frame of a body control reaches by falling into it.
+fn fallen_frame(body: &mut Body) -> &mut Frame {
+    let code = body.code.clone();
+    body.frames
+        .iter_mut()
+        .find(|frame| {
+            frame.pc > 0
+                && wizir::types::falls_through(code[frame.pc as usize - 1])
+                && frame
+                    .registers
+                    .as_ref()
+                    .is_some_and(|types| !types.is_empty())
+        })
+        .expect("a frame control falls into")
+}
+
+/// The first frame of a body control reaches only by a branch.
+fn branched_frame(body: &mut Body) -> &mut Frame {
+    let code = body.code.clone();
+    body.frames
+        .iter_mut()
+        .find(|frame| {
+            frame.pc > 0
+                && !wizir::types::falls_through(code[frame.pc as usize - 1])
+                && frame.registers.is_some()
+        })
+        .expect("a frame only a branch reaches")
+}
+
+/// The image's type table entries: each one's tag offset.
+fn type_entries(bytes: &[u8], fields: &[Field]) -> Vec<usize> {
+    let count_at = fields
+        .iter()
+        .find(|field| field.site == Site::Count("types"))
+        .expect("the type table")
+        .offset;
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = count_at + 4;
+    (0..word(count_at))
+        .map(|_| {
+            let entry = at;
+            at += 1 + match bytes[entry] {
+                3 | 4 => 1,
+                9 | 11 | 12 | 13 | 19 | 20 | 21 => 4,
+                10 => 8,
+                14 => 4 + 4 * word(entry + 1),
+                15 | 16 | 22 => 8 + 4 * word(entry + 5),
+                17 | 18 => 8 + 4 * word(entry + 1),
+                _ => 0,
+            };
+            entry
+        })
+        .collect()
+}
+
+enum Change {
+    Program(fn(&mut Program)),
+    Bytes(fn(&mut Vec<u8>, &[Field])),
+}
+
+/// What the mutated image comes to: refused by the reader or the verifier, or run.
+enum Outcome {
+    Refused(&'static str),
+    Malformed(&'static str),
+    UnknownVersion(u32),
+    Traps(&'static str),
+    Prints(&'static str),
+}
+
+const GENERIC_CALLS: &str = "fn apply<T>(f: fn(T) -> Int, x: T) -> Int {\n f(x)\n}\n\
+     fn main() uses io {\n let k = 2\n print(\"{apply(fn(n: Int) -> Int { n + k }, 3)}\")\n}\n";
+const MAP: &str = "fn main() uses io {\n var m = [1: 10]\n m[2] = 20\n print(\"{m.len()}\")\n}\n";
+const BRANCHES: &str = "fn main() uses io {\n var n = 0\n while n < 3 {\n n = n + 1\n }\n\
+     if n > 2 {\n print(\"big\")\n } else {\n print(\"small\")\n }\n}\n";
+const LOOP: &str = "fn main() uses io {\n for x in [1, 2] {\n print(\"{x}\")\n }\n}\n";
+const VARIANTS: &str = "enum E {\n A(Int)\n B(Int)\n}\n\
+     fn main() uses io {\n let e = E.A(1)\n match e {\n E.A(v) => print(\"{v}\")\n E.B(v) => print(\"b {v}\")\n }\n}\n";
+const BOXED: &str = "struct Holder<T> {\n v: T\n}\n\
+     fn show(b: Holder<Int>) uses io {\n print(\"{b.v}\")\n}\n\
+     fn main() uses io {\n show(Holder(v: 1))\n}\n";
+
+/// Each way an image could make a register hold a value of another type than its typing says, and
+/// each malformed image a reader or engine once let through, is refused, or traps where only a run
+/// knows ([ADR-0236] item 2).
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row per refusal")]
+fn every_route_to_a_mistyped_register_is_refused() {
+    use Change::{Bytes, Program as Changes};
+    use Outcome::{Malformed, Prints, Refused, Traps, UnknownVersion};
+    const ARGUMENT: &str = "a call's argument has its parameter's type";
+    const WRITTEN: &str = "a written value has its place's type";
+    const PROJECTION: &str = "a projection matches its input type and fields";
+    let rows: &[(&str, &str, Change, Outcome)] = &[
+        (
+            "A: a function value's parameter fixes its type variable",
+            GENERIC_CALLS,
+            Changes(|program| float_for(body_named(program, "main"), 3)),
+            Refused(ARGUMENT),
+        ),
+        (
+            "B: a channel's element is its own",
+            "fn feed<T: Transfer>(c: Channel<T>, v: T) {\n c.send(v)\n}\n\
+             fn main() uses io {\n let c: Channel<Int> = channel(1)\n feed(c, 2)\n print(\"{c.receive()}\")\n}\n",
+            Changes(|program| float_for(body_named(program, "main"), 2)),
+            Refused(ARGUMENT),
+        ),
+        (
+            "C: an inout place takes back its own type",
+            "fn reset<T>(x: inout T, y: T) {\n x = y\n}\n\
+             fn main() uses io {\n var n = 1\n reset(&n, 5)\n print(\"{n}\")\n}\n",
+            Changes(|program| float_for(body_named(program, "main"), 5)),
+            Refused(ARGUMENT),
+        ),
+        (
+            "D: a path write is typed",
+            "fn main() uses io {\n var xs = [1, 2]\n xs[0] = 5\n print(\"{xs[0]}\")\n}\n",
+            Changes(|program| float_for(body_named(program, "main"), 5)),
+            Refused(WRITTEN),
+        ),
+        (
+            "D: a capture store is typed",
+            "fn call_now(f: fn()) {\n f()\n}\n\
+             fn main() uses io {\n var n = 1\n call_now(fn() { n = 2 })\n print(\"{n}\")\n}\n",
+            Changes(|program| float_for(body_named(program, "fn(..)"), 2)),
+            Refused(WRITTEN),
+        ),
+        (
+            "D: a map key is typed",
+            MAP,
+            Changes(|program| float_for(body_named(program, "main"), 2)),
+            Refused("a map key has the map's key type"),
+        ),
+        (
+            "E: an annotation only instantiates",
+            "fn id<T>(x: T) -> T {\n x\n}\n\
+             fn main() uses io {\n let s = id(5)\n print(\"{s}\")\n}\n",
+            Changes(|program| {
+                let float = program.types.intern(Shape::Float);
+                let main = body_named(program, "main");
+                let call = main
+                    .code
+                    .iter()
+                    .position(|op| matches!(op, Op::Call(_, Callee::Fn(_), ..)))
+                    .expect("the call of id");
+                main.annotations[call] = Some(float);
+            }),
+            Refused("an annotation instantiates only a result its operands leave unbound"),
+        ),
+        (
+            "F: a dictionary is its conformance's",
+            crate::vm::seeds::BOUND,
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let dictionaries: Vec<usize> = (0..main.code.len())
+                    .filter(|&pc| matches!(main.code[pc], Op::Dictionary(..)))
+                    .collect();
+                let [square, rect] = dictionaries[..] else {
+                    panic!("two dictionaries")
+                };
+                let (Op::Dictionary(dst, _, start, count), Op::Dictionary(_, other, ..)) =
+                    (main.code[square], main.code[rect])
+                else {
+                    unreachable!()
+                };
+                main.code[square] = Op::Dictionary(dst, other, start, count);
+            }),
+            Refused(ARGUMENT),
+        ),
+        (
+            "a type parameter outside the body that declares it",
+            BOXED,
+            Changes(|program| {
+                let param = program.types.intern(Shape::Param(0));
+                body_named(program, "main").result = param;
+            }),
+            Refused("a body's types name only its own type parameters"),
+        ),
+        (
+            "a type at another count of arguments than its declaration's",
+            BOXED,
+            Changes(|program| {
+                let holder = program
+                    .world
+                    .structs
+                    .iter_mut()
+                    .find(|info| info.name == "Holder")
+                    .expect("the declaration");
+                holder.generics = 2;
+            }),
+            Malformed("a type names an existing declaration at its type parameters"),
+        ),
+        (
+            "type parameters past the format's limit",
+            BOXED,
+            Changes(|program| {
+                let holder = program
+                    .world
+                    .structs
+                    .iter_mut()
+                    .find(|info| info.name == "Holder")
+                    .expect("the declaration");
+                holder.generics = u32::MAX;
+            }),
+            Malformed("type parameters are within the format's limit"),
+        ),
+        (
+            "a built-in declaration with other field types",
+            BOXED,
+            Changes(|program| {
+                let boolean = program.types.intern(Shape::Bool);
+                let built = program
+                    .world
+                    .structs
+                    .iter_mut()
+                    .find(|info| !info.field_types.is_empty())
+                    .expect("a built-in struct with fields");
+                built.field_types[0] = boolean;
+            }),
+            Malformed(
+                "a declaration's field types name only its type parameters, and the built-in ones are this toolchain's",
+            ),
+        ),
+        (
+            "a type nested past the format's limit",
+            BOXED,
+            Changes(|program| {
+                let mut deep = program.types.intern(Shape::Int);
+                for _ in 0..200 {
+                    deep = program.types.intern(Shape::List(deep));
+                }
+                body_named(program, "main").annotations[0] = Some(deep);
+            }),
+            Malformed("a type nests within the format's limit"),
+        ),
+        (
+            "a type twice in the table",
+            BOXED,
+            Bytes(|bytes, fields| {
+                let leaves: Vec<usize> = type_entries(bytes, fields)
+                    .into_iter()
+                    .filter(|&at| matches!(bytes[at], 1 | 2 | 5 | 6 | 7 | 8))
+                    .collect();
+                bytes[leaves[1]] = bytes[leaves[0]];
+            }),
+            Malformed("each type is in the table once"),
+        ),
+        (
+            "a type naming a later one",
+            BOXED,
+            Bytes(|bytes, fields| {
+                let entries = type_entries(bytes, fields);
+                let (index, &at) = entries
+                    .iter()
+                    .enumerate()
+                    .find(|&(_, &at)| bytes[at] == 9)
+                    .expect("a list type");
+                bytes[at + 1..at + 5].copy_from_slice(&(index as u32).to_le_bytes());
+            }),
+            Malformed("a type's components precede it in the table"),
+        ),
+        (
+            "a Void register type",
+            GENERIC_CALLS,
+            Bytes(|bytes, fields| {
+                let entry = fields
+                    .iter()
+                    .find(|field| field.site == Site::Data("body entry") && field.width == 1)
+                    .expect("an entry type");
+                bytes[entry.offset] = 0;
+            }),
+            Malformed("a register's type is owned or lent"),
+        ),
+        (
+            "an older format version",
+            BOXED,
+            Bytes(|bytes, _| bytes[8..12].copy_from_slice(&11_u32.to_le_bytes())),
+            UnknownVersion(11),
+        ),
+        (
+            "falling into an unreachable frame",
+            BRANCHES,
+            Changes(|program| fallen_frame(body_named(program, "main")).registers = None),
+            Refused("the types that fall into a frame are within it"),
+        ),
+        (
+            "branching into an unreachable frame",
+            BRANCHES,
+            Changes(|program| branched_frame(body_named(program, "main")).registers = None),
+            Refused("a branch reaches a frame its types are within"),
+        ),
+        (
+            "a join at another type",
+            BRANCHES,
+            Changes(|program| {
+                let boolean = program.types.intern(Shape::Bool);
+                let int = program.types.intern(Shape::Int);
+                let frame = fallen_frame(body_named(program, "main"));
+                let registers = frame.registers.as_mut().expect("a typed frame");
+                let (_, ty) = &mut registers[0];
+                *ty = Type::Owned(if ty.id() == Some(boolean) {
+                    int
+                } else {
+                    boolean
+                });
+            }),
+            Refused("the types that fall into a frame are within it"),
+        ),
+        (
+            "a missing frame",
+            BRANCHES,
+            Changes(|program| {
+                body_named(program, "main").frames.pop();
+            }),
+            Refused("frames name every branch target and instruction after an end"),
+        ),
+        (
+            "an Index selector on a map",
+            MAP,
+            Changes(|program| {
+                rewrite_paths(program, |step| match step {
+                    Proj::Key(reg) => Some(Proj::Index(reg)),
+                    _ => None,
+                });
+            }),
+            Refused(PROJECTION),
+        ),
+        (
+            "a payload field its variant lacks",
+            VARIANTS,
+            Changes(|program| {
+                rewrite_paths(program, |step| match step {
+                    Proj::Payload(variant, _) => Some(Proj::Payload(variant, 5)),
+                    _ => None,
+                });
+            }),
+            Refused(PROJECTION),
+        ),
+        (
+            "a loop element from a value no collection",
+            LOOP,
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let at = main
+                    .code
+                    .iter()
+                    .position(|op| matches!(op, Op::IterElem(..)))
+                    .expect("a loop element");
+                let Op::IterElem(dst, source, index) = main.code[at] else {
+                    unreachable!()
+                };
+                main.code[at] = Op::IterElem(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(index),
+                            path: 0,
+                        },
+                        ..source
+                    },
+                    index,
+                );
+            }),
+            Refused("an iteration element reads a collection"),
+        ),
+        (
+            "print given an Int",
+            "fn main() uses io {\n print(\"hi\")\n}\n",
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let op = main
+                    .code
+                    .iter_mut()
+                    .find(|op| matches!(op, Op::Str(..)))
+                    .expect("the printed text");
+                let Op::Str(reg, _) = *op else { unreachable!() };
+                *op = Op::Int(reg, 1);
+            }),
+            Refused(ARGUMENT),
+        ),
+        (
+            "a push written back into another root",
+            "fn main() uses io {\n var xs = [1]\n var flag = true\n xs.push(2)\n print(\"{xs.len()} {flag}\")\n}\n",
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let written = main
+                    .code
+                    .iter()
+                    .find_map(|op| match *op {
+                        Op::Bool(reg, true) => Some(reg),
+                        _ => None,
+                    })
+                    .expect("the flag");
+                let flag = main
+                    .code
+                    .iter()
+                    .find_map(|op| match *op {
+                        Op::Store(local_place!(slot), local_operand!(source, _))
+                            if source == written =>
+                        {
+                            Some(slot)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(written);
+                let table = main
+                    .code
+                    .iter()
+                    .find_map(|op| match *op {
+                        Op::Call(.., writebacks) if writebacks != 0 => Some(writebacks),
+                        _ => None,
+                    })
+                    .expect("the push's writeback");
+                program.writebacks[table as usize][0].source.place.root = Root::Local(flag);
+            }),
+            Refused(ARGUMENT),
+        ),
+        (
+            "a builtin close swapped for another builtin",
+            "fn main() uses io {\n print(\"hi\")\n}\n",
+            Changes(|program| {
+                let print = program
+                    .bodies
+                    .iter()
+                    .flat_map(|body| &body.code)
+                    .find_map(|op| match *op {
+                        Op::Call(_, Callee::Builtin(id), ..) => Some(id),
+                        _ => None,
+                    })
+                    .expect("the print");
+                let info = program
+                    .world
+                    .structs
+                    .iter_mut()
+                    .find(|info| matches!(info.close, Some(Close::Builtin(_))))
+                    .expect("a built-in resource");
+                info.close = Some(Close::Builtin(print));
+            }),
+            Refused("a builtin close takes its resource by value and returns Unit"),
+        ),
+        (
+            "a loop element at an invalid position, which the VM traps at its site",
+            LOOP,
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let index = main
+                    .code
+                    .iter()
+                    .find_map(|op| match *op {
+                        Op::IterElem(_, _, index) => Some(index),
+                        _ => None,
+                    })
+                    .expect("a loop element");
+                let start = main
+                    .code
+                    .iter()
+                    .position(|op| matches!(op, Op::Int(reg, 0) if *reg == index))
+                    .expect("the loop's start");
+                main.code[start] = Op::Int(index, -1);
+            }),
+            Traps("invalid WIR iterator position"),
+        ),
+        (
+            "a payload of another variant, which the VM traps",
+            VARIANTS,
+            Changes(|program| {
+                rewrite_paths(program, |step| match step {
+                    Proj::Payload(0, field) => Some(Proj::Payload(1, field)),
+                    _ => None,
+                });
+            }),
+            Traps("invalid WIR variant"),
+        ),
+        (
+            "an image runs to its output",
+            "fn main() uses io {\n print(\"hello\")\n}\n",
+            Changes(|_| {}),
+            Prints("hello\n"),
+        ),
+    ];
+    for (name, source, change, outcome) in rows {
+        let mut program = crate::vm::seeds::compile_source(source);
+        assert_eq!(verify_program(&program), Ok(()), "{name} before");
+        let bytes = match change {
+            Changes(mutate) => {
+                mutate(&mut program);
+                wizir::image::encode(&program).unwrap_or_else(|error| panic!("{name}: {error}"))
+            }
+            Bytes(corrupt) => {
+                let (mut bytes, fields) = wizir::image::encode_fields(&program).unwrap();
+                corrupt(&mut bytes, &fields);
+                bytes
+            }
+        };
+        let decoded = wizir::image::decode(&bytes);
+        match (outcome, decoded) {
+            (Refused(invariant), Err(ImageError::Unverified(error))) => {
+                assert_eq!(error.invariant, *invariant, "{name}");
+            }
+            (Malformed(expected), Err(ImageError::Malformed { reason, .. })) => {
+                assert_eq!(reason, *expected, "{name}");
+            }
+            (UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
+                assert_eq!(version, *expected, "{name}");
+            }
+            (Traps(_) | Prints(_), Ok(decoded)) => {
+                let launch = wizexec::authority::Launch::unflagged_for(&decoded);
+                let mut driver = wizexec::runtime::SimulationDriver::with_profile(
+                    crate::interp::eval::TEST_SEED,
+                    wizexec::execution::ExecutionProfile::default(),
+                );
+                let run = crate::vm::run_compiled_main(
+                    &decoded,
+                    &launch,
+                    &mut driver,
+                    wizexec::execution::ExecutionProfile::default(),
+                );
+                match outcome {
+                    Traps(message) => assert!(
+                        run.failure
+                            .as_deref()
+                            .is_some_and(|failure| failure.contains(message)),
+                        "{name}: {:?}",
+                        run.failure
+                    ),
+                    _ => assert_eq!(driver.stdout_text(), "hello\n", "{name}"),
+                }
+            }
+            (_, other) => panic!("{name}: {:?}", other.map(drop)),
+        }
+    }
 }
 
 #[test]

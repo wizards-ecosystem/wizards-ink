@@ -192,7 +192,8 @@ def main():
         "tools": {"cargo_afl": version("cargo", "afl", "--version"), "rustc": version("rustc", "--version")},
         "targets": {},
     }
-    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz"]
+    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz",
+             "--features", "type-oracle"]
     for target in chosen:
         build += ["--bin", target]
     reason = run(build, OUT / "build.log", BUILD_SECONDS)

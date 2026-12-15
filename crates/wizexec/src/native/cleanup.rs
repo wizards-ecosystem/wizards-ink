@@ -929,6 +929,7 @@ fn retire_vacancy(
         .map(|projection| {
             Some(match *projection {
                 Proj::Field(field) => PlaceStep::Field(field),
+                Proj::Payload(variant, field) => PlaceStep::Payload(variant, field),
                 Proj::Index(reg) => {
                     let Value::Int(index) = slot_value(frames, index, reg)? else {
                         return None;

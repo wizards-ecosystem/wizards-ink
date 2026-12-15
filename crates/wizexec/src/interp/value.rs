@@ -23,7 +23,7 @@ pub use collections::{
 #[cfg(not(target_family = "wasm"))]
 pub use list::Scalar;
 pub use list::WzList;
-pub use places::{PlaceError, PlaceStep};
+pub use places::{INVALID_VARIANT, PlaceError, PlaceStep};
 pub use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
 pub use secret::ZeroedBytes;
@@ -592,6 +592,28 @@ impl Value {
         match self {
             Self::Struct(block) | Self::Enum(block) | Self::Tuple(block) => {
                 block.get(field as usize)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether it is an enum value of that variant.
+    pub fn is_variant(&self, variant: u32) -> bool {
+        matches!(self, Self::Enum(block) if block.variant() == variant)
+    }
+
+    /// A payload field of an enum value of that variant.
+    pub fn payload(&self, variant: u32, field: u32) -> Option<&Self> {
+        match self {
+            Self::Enum(block) if block.variant() == variant => block.get(field as usize),
+            _ => None,
+        }
+    }
+
+    pub fn payload_mut(&mut self, variant: u32, field: u32) -> Option<&mut Self> {
+        match self {
+            Self::Enum(block) if block.variant() == variant => {
+                block.make_mut().get_mut(field as usize)
             }
             _ => None,
         }

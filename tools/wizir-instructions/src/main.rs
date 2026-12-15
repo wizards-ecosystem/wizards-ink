@@ -16,7 +16,7 @@ use toml::{EntryLine, Line, Syntax, read_line};
 const PATH: &str = "crates/wizir/src/instructions.toml";
 
 /// Each operand kind's word and the Rust type that holds it.
-const KINDS: [(&str, &str); 28] = [
+const KINDS: [(&str, &str); 29] = [
     ("reg", "Reg"),
     ("reg?", "Option<Reg>"),
     ("int", "i64"),
@@ -33,6 +33,7 @@ const KINDS: [(&str, &str); 28] = [
     ("writebacks", "u32"),
     ("plan", "u32"),
     ("decomposition", "u32"),
+    ("conformance", "u32"),
     ("fn", "FnId"),
     ("builtin", "BuiltinId"),
     ("struct", "StructId"),
@@ -69,14 +70,13 @@ const NEEDS: [(&str, &str); 4] = [
 ];
 
 /// Each result that names no operand, and its rule.
-const FIXED: [(&str, &str); 10] = [
+const FIXED: [(&str, &str); 9] = [
     ("none", "Nothing"),
     ("int", "Fixed(Base::Int)"),
     ("float", "Fixed(Base::Float)"),
     ("bool", "Fixed(Base::Bool)"),
     ("unit", "Fixed(Base::Unit)"),
     ("str", "Fixed(Base::Str)"),
-    ("any", "Fixed(Base::Any)"),
     ("set", "Fixed(Base::Set)"),
     ("deque", "Fixed(Base::Deque)"),
     ("option", "Fixed(Base::Option)"),
@@ -426,6 +426,9 @@ fn rule(number: u32, row: &str, written: &str, operands: &[Operand]) -> Rule {
         ("tuple", ["reg", "count"], [start, count]) => format!("Tuple({start}, {count})"),
         ("map", ["reg", "count"], [start, pairs]) => format!("Map({start}, {pairs})"),
         ("closure", ["body"], [body]) => format!("Closure({body})"),
+        ("dictionary", ["conformance", "reg", "count"], [conformance, start, count]) => {
+            format!("Dictionary({conformance}, {start}, {count})")
+        }
         ("element", ["reg", "path"], [tuple, path]) => format!("Element({tuple}, {path})"),
         ("item", ["operand"], [source]) => format!("Item({source})"),
         ("some", ["operand"], [source]) => format!("Some({source})"),

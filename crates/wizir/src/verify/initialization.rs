@@ -223,7 +223,7 @@ impl State {
     ) -> Result<(), InvalidBytecode> {
         for &proj in &program.paths[path as usize] {
             match proj {
-                Proj::Field(_) => {}
+                Proj::Field(_) | Proj::Payload(..) => {}
                 Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => self.read(reg, site)?,
             }
         }

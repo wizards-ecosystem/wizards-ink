@@ -2,7 +2,7 @@ use crate::ast::{self, ExprKind};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
-use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Shape};
+use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Proj, Reg, Shape};
 use wizir::ids::FnId;
 use wizir::ids::{ExprId, PatId, Site};
 
@@ -261,7 +261,7 @@ impl Compiler<'_> {
             .enumerate()
         {
             self.note_ownership(dst, OwnershipClass::None);
-            let pc = self.emit_field(dst, range, OperandMode::Copy, field as u32, at);
+            let pc = self.emit_field(dst, range, OperandMode::Copy, Proj::Field(field as u32), at);
             let ty = self.program.types.intern(rep);
             self.narrow(pc, ty);
         }
@@ -363,7 +363,7 @@ impl Compiler<'_> {
             let module = this.module();
             this.note_ownership(window, OwnershipClass::Counted);
             this.declare_value(index, module, &Ty::Int);
-            let pc = this.emit_field(window, collection, OperandMode::Copy, 0, at);
+            let pc = this.emit_field(window, collection, OperandMode::Copy, Proj::Field(0), at);
             let range = this
                 .program
                 .types

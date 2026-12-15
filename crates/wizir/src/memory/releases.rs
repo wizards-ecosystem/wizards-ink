@@ -267,17 +267,17 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
         .map(|metadata| std::mem::take(&mut metadata.instructions));
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
-    let old_narrowings = std::mem::take(&mut body.narrowings);
+    let old_annotations = std::mem::take(&mut body.annotations);
     let old_result_ownership = std::mem::take(&mut body.result_ownership);
     let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
-    debug_assert_eq!(old_code.len(), old_narrowings.len());
+    debug_assert_eq!(old_code.len(), old_annotations.len());
     debug_assert_eq!(old_code.len(), old_result_ownership.len());
     debug_assert_eq!(old_code.len(), old_unwind.len());
     let continuation = |pc: usize| old_failures.as_ref().map(|original| &original[pc][..]);
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
-    body.narrowings.reserve(end as usize);
+    body.annotations.reserve(end as usize);
     body.result_ownership.reserve(end as usize);
     body.unwind.reserve(end as usize);
     for (pc, (op, span)) in old_code
@@ -291,7 +291,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
             metadata.instructions.push(original[pc].clone());
         }
         body.spans.push(span);
-        body.narrowings.push(old_narrowings[pc]);
+        body.annotations.push(old_annotations[pc]);
         body.result_ownership.push(old_result_ownership[pc]);
         body.unwind.push(old_unwind[pc]);
         for &reg in &plan.after[pc] {
@@ -325,7 +325,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
         push_inserted(body, jump, span, unwind, continuation(target as usize));
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
-    debug_assert_eq!(body.code.len(), body.narrowings.len());
+    debug_assert_eq!(body.code.len(), body.annotations.len());
     debug_assert_eq!(body.code.len(), body.result_ownership.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
@@ -336,7 +336,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
             &invariants::BeforeInsertion {
                 code: &old_code,
                 spans: &old_spans,
-                narrowings: &old_narrowings,
+                annotations: &old_annotations,
                 ownership: &old_result_ownership,
                 unwind: &old_unwind,
                 probes: old_failures.as_deref()
@@ -429,7 +429,7 @@ fn push_inserted(
         metadata.instructions.push(probes);
     }
     body.spans.push(span);
-    body.narrowings.push(None);
+    body.annotations.push(None);
     body.result_ownership.push(OwnershipClass::None);
     body.unwind.push(unwind);
 }

@@ -372,9 +372,12 @@ fn instruction_name(instruction: Op) -> &'static str {
         Op::Numeric(..) | Op::NumericUnary(..) => "fixed-width, raw float, or bit operator",
         Op::JumpIfIntGe(..) | Op::IncrementInt(..) => "range-loop operation",
         Op::Cleanup(..) => "resource cleanup",
-        Op::List(..) | Op::Tuple(..) | Op::Set(..) | Op::Deque(..) | Op::MapLit(..) => {
-            "aggregate construction"
-        }
+        Op::List(..)
+        | Op::Tuple(..)
+        | Op::Dictionary(..)
+        | Op::Set(..)
+        | Op::Deque(..)
+        | Op::MapLit(..) => "aggregate construction",
         Op::Closure(..) => "closure construction",
         Op::ReadPath(..) | Op::WritePath(..) | Op::TupleWrite(..) | Op::CheckPlace(..) => {
             "aggregate projection"

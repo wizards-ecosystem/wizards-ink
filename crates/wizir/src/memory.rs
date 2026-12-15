@@ -22,7 +22,7 @@ use crate::code::{
     Access, Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg,
     Root, Tables, shadow_in,
 };
-use crate::types::{self, Context};
+use crate::types::Context;
 use crate::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, plan_flows, root_local, solve_liveness};
@@ -568,7 +568,6 @@ fn optimize_body(
 
 /// Scalar copy propagation over every body, after ownership insertion.
 pub fn propagate(program: &mut Program) {
-    let signatures = types::signatures(&program.bodies);
     let Program {
         types,
         bodies,
@@ -583,10 +582,11 @@ pub fn propagate(program: &mut Program) {
         fns,
         consts,
         world,
+        conformances,
         ..
     } = program;
-    let context = Context {
-        tables: Tables {
+    let context = Context::of_parts(
+        Tables {
             paths,
             captures,
             cleanups,
@@ -599,9 +599,10 @@ pub fn propagate(program: &mut Program) {
         world,
         fns,
         consts,
-        signatures,
-        types: std::cell::RefCell::new(types.clone()),
-    };
+        conformances,
+        bodies,
+        types,
+    );
     for body in bodies.iter_mut() {
         propagate_scalars(body, &context);
     }

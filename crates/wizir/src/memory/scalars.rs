@@ -647,7 +647,7 @@ fn retain(body: &mut Body, keep: &[bool]) {
         })
         .collect();
     retain_column(&mut body.spans, keep);
-    retain_column(&mut body.narrowings, keep);
+    retain_column(&mut body.annotations, keep);
     retain_column(&mut body.result_ownership, keep);
     retain_column(&mut body.unwind, keep);
     if let Some(metadata) = &mut body.failure_metadata {

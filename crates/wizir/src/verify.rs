@@ -116,7 +116,7 @@ impl BodyVerifier<'_> {
         )?;
         self.site.require(
             body.code.len() == body.spans.len()
-                && body.code.len() == body.narrowings.len()
+                && body.code.len() == body.annotations.len()
                 && body.code.len() == body.result_ownership.len(),
             "instruction metadata aligns with code",
         )?;
@@ -548,7 +548,7 @@ impl BodyVerifier<'_> {
         )?;
         for &proj in path {
             match proj {
-                Proj::Field(_) => {}
+                Proj::Field(_) | Proj::Payload(..) => {}
                 Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => self.reg(reg)?,
             }
         }
@@ -675,7 +675,8 @@ impl BodyVerifier<'_> {
             }
             Op::List(dst, start, count)
             | Op::Tuple(dst, start, count)
-            | Op::Concat(dst, start, count) => {
+            | Op::Concat(dst, start, count)
+            | Op::Dictionary(dst, _, start, count) => {
                 self.reg(dst)?;
                 self.window(start, count)?;
             }
@@ -945,16 +946,14 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
 pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     site.require(
-        u32::try_from(program.enum_variant_arities.len()).is_ok()
+        u32::try_from(program.world.enums.len()).is_ok()
             && program
-                .enum_variant_arities
+                .world
+                .enums
                 .iter()
-                .all(|variants| u32::try_from(variants.len()).is_ok()),
+                .all(|info| u32::try_from(info.payloads.len()).is_ok()),
         "enum and variant indices fit the bytecode representation",
     )?;
-    if program.enum_variant_arities.is_empty() && program.checked_identity.is_none() {
-        return Ok(());
-    }
     for (body, code) in program.bodies.iter().enumerate() {
         for (pc, op) in code.code.iter().enumerate() {
             let (id, variant, count) = match *op {
@@ -967,19 +966,19 @@ pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), Inval
                 _ => continue,
             };
             let site = CodeLocation::in_body(body).at(pc);
-            let variants = site.get(
-                &program.enum_variant_arities,
+            let info = site.get(
+                &program.world.enums,
                 id.0,
                 "an enum reference names a declared enum",
             )?;
-            let &arity = site.get(
-                variants,
+            let payload = site.get(
+                &info.payloads,
                 variant,
                 "an enum reference names a declared variant",
             )?;
             if let Some(count) = count {
                 site.require(
-                    count == arity,
+                    count as usize == payload.len(),
                     "a variant call supplies its declared payload arity",
                 )?;
             }
@@ -1148,6 +1147,10 @@ fn dictionary_declarations(program: &Program) -> Result<(), InvalidBytecode> {
 fn bound_declarations(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     for declaration in &program.bound_calls {
+        site.require(
+            declaration.types.len() == declaration.params.len(),
+            "a bound call's requirement types each erased parameter",
+        )?;
         for &arm in &declaration.arms {
             let arm = site.get(
                 &program.dictionary_calls,

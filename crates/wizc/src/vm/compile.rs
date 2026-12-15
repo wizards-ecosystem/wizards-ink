@@ -24,9 +24,9 @@ use crate::interp::ModuleUnit;
 use crate::mono::Unit;
 use wizexec::interp::ExecutionError;
 use wizir::code::{
-    BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, FailureMetadata,
-    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Root,
-    ScalarType, Shape, Type, TypeId, Types,
+    BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, ConformanceDecl,
+    FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program,
+    Proj, Reg, Root, ScalarType, Shape, Type, TypeId, Types,
 };
 use wizir::ids::Close;
 use wizir::ids::{BuiltinId, ConstId, FnId, ModuleId};
@@ -79,7 +79,7 @@ struct FrameBuilder {
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     /// The boxed type a declared register's next write narrows to.
     boxed_hints: Vec<Option<TypeId>>,
-    narrowings: Vec<Option<TypeId>>,
+    annotations: Vec<Option<TypeId>>,
     result_ownership: Vec<OwnershipClass>,
     /// The class each register's writes declare; a temporary has none until its producer notes one.
     ownership: Vec<Option<OwnershipClass>>,
@@ -331,7 +331,7 @@ impl<'checked> Compiler<'checked> {
     fn borrow_payload(&mut self, receiver: ExprId, value: Reg, at: At) -> Reg {
         let payload = self.temp();
         self.copy_ownership(payload, value);
-        let pc = self.emit_field(payload, value, OperandMode::Borrow, 0, at);
+        let pc = self.emit_field(payload, value, OperandMode::Borrow, Proj::Payload(0, 0), at);
         self.note_field(pc, self.optional_receiver_ty(receiver));
         payload
     }
@@ -404,10 +404,12 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn expr_type(&mut self, module: ModuleId, expr: ExprId) -> TypeId {
-        match self.tables(module).expr_tys.get(&expr) {
-            Some(ty) => self.type_of(ty),
-            None => self.program.types.any(),
-        }
+        let ty = self
+            .tables(module)
+            .expr_tys
+            .get(&expr)
+            .expect("the checker types every body");
+        self.type_of(ty)
     }
 
     fn pat_ty(&self, pat: PatId) -> Option<&'checked Ty> {
@@ -615,21 +617,19 @@ fn compile_validated(
             .iter()
             .take(slots.slots as usize)
             .skip(params)
-            .map(|ty| Type::Owned(intern_type(&mut program.types, ty, false)))
+            .map(|ty| Type::Owned(intern_type(&mut program.types, ty)))
             .collect();
         let body = &mut program.bodies[index];
         body.persistent = slots.slots;
         body.entry.extend(persistent);
     }
-    validate_enum_variant_arities(checked, &program)?;
     wizir::types::settle(&mut program);
-    wizir::verify::verify(&program)?;
+    wizir::verify::verify(&program).inspect_err(|error| debug_dump(&program, *error))?;
     wizir::memory::optimize(&mut program);
     if build != Build::Unpropagated {
         wizir::memory::propagate(&mut program);
     }
     wizir::types::settle(&mut program);
-    validate_enum_variant_arities(checked, &program)?;
     let image =
         wizir::image::encode(&program).map_err(|error| ExecutionError::Image(error.to_string()))?;
     let mut program = wizir::image::decode(&image).map_err(|error| match error {
@@ -640,14 +640,11 @@ fn compile_validated(
     Ok(program)
 }
 
-/// The image's entry for `ty`: a type parameter is the declaration's `Param` in a declaration's field
-/// types, and Any, as every unknown is, in code ([ADR-0236] item 2).
-pub(crate) fn intern_type(types: &mut Types, ty: &Ty, declared: bool) -> TypeId {
+/// The image's entry for `ty`: a type parameter is the `Param` of the scope it is read in, and an
+/// inference variable nothing constrained is Unit ([ADR-0236] item 2).
+pub(crate) fn intern_type(types: &mut Types, ty: &Ty) -> TypeId {
     let all = |parts: &[Ty], types: &mut Types| -> Vec<TypeId> {
-        parts
-            .iter()
-            .map(|part| intern_type(types, part, declared))
-            .collect()
+        parts.iter().map(|part| intern_type(types, part)).collect()
     };
     let shape = match ty {
         Ty::Int => Shape::Int,
@@ -659,24 +656,22 @@ pub(crate) fn intern_type(types: &mut Types, ty: &Ty, declared: bool) -> TypeId 
         Ty::Bytes => Shape::Bytes,
         Ty::Tuple(parts) if parts.is_empty() => Shape::Unit,
         Ty::Tuple(parts) => Shape::Tuple(all(parts, types)),
-        Ty::List(element) => Shape::List(intern_type(types, element, declared)),
-        Ty::Map(key, value) => Shape::Map(
-            intern_type(types, key, declared),
-            intern_type(types, value, declared),
-        ),
-        Ty::Set(element) => Shape::Set(intern_type(types, element, declared)),
-        Ty::Deque(element) => Shape::Deque(intern_type(types, element, declared)),
-        Ty::Heap(element) => Shape::Heap(intern_type(types, element, declared)),
+        Ty::List(element) => Shape::List(intern_type(types, element)),
+        Ty::Map(key, value) => Shape::Map(intern_type(types, key), intern_type(types, value)),
+        Ty::Set(element) => Shape::Set(intern_type(types, element)),
+        Ty::Deque(element) => Shape::Deque(intern_type(types, element)),
+        Ty::Heap(element) => Shape::Heap(intern_type(types, element)),
         Ty::Fn(params, result, _) => {
             let params = all(params, types);
-            Shape::Callable(params, intern_type(types, result, declared))
+            Shape::Callable(params, intern_type(types, result))
         }
-        Ty::Task(result) => Shape::Task(intern_type(types, result, declared)),
-        Ty::Chan(element) => Shape::Chan(intern_type(types, element, declared)),
+        Ty::Task(result) => Shape::Task(intern_type(types, result)),
+        Ty::Chan(element) => Shape::Chan(intern_type(types, element)),
         Ty::Struct(id, args) => Shape::Struct(*id, all(args, types)),
         Ty::Enum(id, args) => Shape::Enum(*id, all(args, types)),
-        Ty::Param(index) if declared => Shape::Param(*index),
-        Ty::Never | Ty::Error | Ty::Param(_) | Ty::Var(_) => Shape::Any,
+        Ty::Param(index) => Shape::Param(*index),
+        Ty::Var(_) => Shape::Unit,
+        Ty::Never | Ty::Error => Shape::Never,
     };
     types.intern(shape)
 }
@@ -732,45 +727,49 @@ fn lower(
     Ok(compiler.program)
 }
 
-fn validate_enum_variant_arities(
-    checked: &Checked,
-    program: &Program,
-) -> Result<(), ExecutionError> {
-    let valid = program.enum_variant_arities.len() == checked.world.enums.len()
-        && program
-            .enum_variant_arities
-            .iter()
-            .zip(&checked.world.enums)
-            .all(|(arities, info)| {
-                arities.len() == info.variants.len()
-                    && arities
-                        .iter()
-                        .zip(&info.variants)
-                        .all(|(&arity, (_, payload))| arity as usize == payload.len())
-            });
-    if valid {
-        Ok(())
-    } else {
-        Err(ExecutionError::InvalidBytecode {
-            body: None,
-            pc: None,
-            invariant: "enum variant arities match every checked declaration",
-        })
-    }
-}
-
-fn conformance_slots(checked: &Checked) -> Vec<u32> {
-    let mut next = HashMap::new();
+/// Each conformance as dictionaries see it, over its own type parameters.
+fn conformances(checked: &Checked, types: &mut Types) -> Vec<ConformanceDecl> {
     checked
         .world
         .conformances
         .iter()
         .map(|conformance| {
-            let slot = next.entry(conformance.interface).or_insert(0);
-            *slot += 1;
-            *slot - 1
+            let conforming = conformance.conforming_type();
+            let args = conformance
+                .args
+                .iter()
+                .chain(&conforming)
+                .map(|ty| intern_type(types, ty))
+                .collect();
+            ConformanceDecl {
+                interface: conformance
+                    .interface
+                    .filter(|_| conforming.is_some())
+                    .map(|interface| interface.0),
+                generics: conformance.generics,
+                args,
+                witnesses: conformance
+                    .witnesses
+                    .iter()
+                    .map(|witness| witness_type(types, witness))
+                    .collect(),
+            }
         })
         .collect()
+}
+
+/// A bound's dictionary type: its interface at its arguments, then the type it bounds.
+fn witness_type(
+    types: &mut Types,
+    witness: &crate::check::world::BoundWitness,
+) -> (u32, Vec<TypeId>) {
+    let mut args: Vec<TypeId> = witness
+        .args
+        .iter()
+        .map(|ty| intern_type(types, ty))
+        .collect();
+    args.push(types.intern(Shape::Param(witness.param)));
+    (witness.interface.0, args)
 }
 
 fn new_compiler<'checked>(
@@ -779,13 +778,14 @@ fn new_compiler<'checked>(
 ) -> Result<Compiler<'checked>, ExecutionError> {
     let mut types = Types::default();
     let world = crate::interp::compiled_world(&checked.world, Vec::new(), Vec::new(), &mut types);
+    let conformances = conformances(checked, &mut types);
+    let conformance_slots = wizir::code::conformance_slots(&conformances);
     Ok(Compiler {
         checked,
         units,
         program: Program {
             types,
             paths: vec![Vec::new()],
-            enum_variant_arities: enum_variant_arities(checked)?,
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             world,
             entry_effects: crate::authority::granted(checked),
@@ -794,7 +794,8 @@ fn new_compiler<'checked>(
             #[cfg(not(target_family = "wasm"))]
             bindings: binding_sites(units),
             locations: source_locations(checked, units),
-            conformance_slots: conformance_slots(checked),
+            conformances,
+            conformance_slots,
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
@@ -864,26 +865,6 @@ pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<wizir::code::Bindin
     sites
 }
 
-fn enum_variant_arities(checked: &Checked) -> Result<Vec<Vec<u32>>, ExecutionError> {
-    checked
-        .world
-        .enums
-        .iter()
-        .map(|info| {
-            info.variants
-                .iter()
-                .map(|(_, payload)| {
-                    u32::try_from(payload.len()).map_err(|_| ExecutionError::InvalidBytecode {
-                        body: None,
-                        pc: None,
-                        invariant: "enum payload arities fit the bytecode representation",
-                    })
-                })
-                .collect()
-        })
-        .collect::<Result<_, _>>()
-}
-
 fn param_mode(inout: bool, read: bool) -> ParamMode {
     if inout {
         ParamMode::Inout
@@ -892,4 +873,21 @@ fn param_mode(inout: bool, read: bool) -> ParamMode {
     } else {
         ParamMode::ByValue
     }
+}
+
+fn debug_dump(program: &Program, error: wizir::verify::InvalidBytecode) {
+    let Some(index) = error.body else { return };
+    let body = &program.bodies[index as usize];
+    let ty = |id: TypeId| format!("{:?}", program.types.get(id));
+    eprintln!("REFUSED {error:?} in `{}` generics {} entry {:?} result {}", body.name, body.generics,
+        body.entry.iter().map(|t| t.id().map(ty)).collect::<Vec<_>>(), ty(body.result));
+    for (pc, op) in body.code.iter().enumerate() {
+        let frame = body.frames.iter().find(|frame| frame.pc as usize == pc);
+        if let Some(frame) = frame {
+            eprintln!("  FRAME {:?}", frame.registers.as_ref().map(|r| r.iter().map(|(reg, t)| (reg, t.id().map(ty))).collect::<Vec<_>>()));
+        }
+        eprintln!("  {pc}: {op:?} ann={:?} res={:?}", body.annotations[pc].map(ty),
+            body.typing.results.get(pc).copied().flatten().and_then(|t| t.id()).map(ty));
+    }
+    for (index, path) in program.paths.iter().enumerate() { eprintln!("  path {index}: {path:?}"); }
 }
