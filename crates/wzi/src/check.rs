@@ -45,10 +45,11 @@ pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }
 
-pub(super) enum Target<'a> {
+#[derive(Clone, Copy)]
+pub(super) enum Target<'input> {
     Standard,
     Project {
-        file: Option<&'a Path>,
+        file: Option<&'input Path>,
         offline: bool,
     },
 }
