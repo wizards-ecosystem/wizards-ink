@@ -73,18 +73,13 @@ fn frontend_inputs() -> Vec<(String, String)> {
     inputs.into_iter().collect()
 }
 
-/// The Wizzy frontend, compiled once for every input: `compiler/`, or the copy `WIZZY_COMPILER` names, so a
-/// built test binary compares a changed compiler without a rebuild.
-fn frontend() -> &'static Program {
-    static FRONTEND: OnceLock<Program> = OnceLock::new();
-    FRONTEND.get_or_init(|| {
-        let root = std::env::var_os("WIZZY_COMPILER")
-            .map_or_else(|| repo().join("compiler"), PathBuf::from);
-        let (modules, entry) = project::load_project(&root).expect("the compiler project loads");
-        let checked = project::check_modules(&modules, entry).expect("the compiler checks");
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        vm::compile(&checked, &units).expect("the compiler compiles")
-    })
+fn frontend_program() -> Program {
+    let root =
+        std::env::var_os("WIZZY_COMPILER").map_or_else(|| repo().join("compiler"), PathBuf::from);
+    let (modules, entry) = project::load_project(&root).expect("the compiler project loads");
+    let checked = project::check_modules(&modules, entry).expect("the compiler checks");
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    vm::compile_mono(&checked, &units).expect("the compiler compiles")
 }
 
 /// What the Wizzy frontend writes for `source`, or why it did not finish.
@@ -162,14 +157,44 @@ fn frontend_driver(args: &[&str], host: &Host, stdin: &[u8]) -> SimulationDriver
     driver
 }
 
+/// The code and its counted literals stay on one thread. Each invocation brings its own host.
 fn run_frontend(driver: &mut SimulationDriver) -> wizexec::interp::RunOutcome {
-    let program = frontend();
-    vm::run_compiled_main(
-        program,
-        &Launch::unflagged_for(program),
-        driver,
-        ExecutionProfile::default(),
-    )
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    use wizexec::interp::RunOutcome;
+
+    struct Run {
+        host: SimulationDriver,
+        reply: SyncSender<(SimulationDriver, RunOutcome)>,
+    }
+
+    static FRONTEND: OnceLock<SyncSender<Run>> = OnceLock::new();
+    let compiler = FRONTEND.get_or_init(|| {
+        let (send, jobs) = sync_channel::<Run>(0);
+        std::thread::Builder::new()
+            .name("wizzy-frontend".to_owned())
+            .spawn(move || {
+                let program = frontend_program();
+                let record = LaunchRecord {
+                    launch: Launch::unflagged_for(&program),
+                    profile: ExecutionProfile::default(),
+                };
+                let executable = wizgen::load(&program, &record).expect("the compiler lowers");
+                for Run { mut host, reply } in jobs {
+                    let outcome = executable.run(&mut host);
+                    let _ = reply.send((host, outcome));
+                }
+            })
+            .expect("start the native frontend");
+        send
+    });
+    let (reply, receive) = sync_channel(0);
+    let host = std::mem::replace(driver, SimulationDriver::new(interp::eval::TEST_SEED));
+    compiler
+        .send(Run { host, reply })
+        .expect("the compiler is available");
+    let (host, outcome) = receive.recv().expect("the compiler returns the host");
+    *driver = host;
+    outcome
 }
 
 #[test]

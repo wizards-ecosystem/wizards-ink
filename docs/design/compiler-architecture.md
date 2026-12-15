@@ -178,6 +178,11 @@ It keeps the program for structured source diagnostics. The benchmark and
 comparison drivers can run the code repeatedly, each time with fresh task,
 allocation, constant and host state.
 
+The frontend comparisons compile the Wizzy compiler once and load its native
+code on a single thread. Each input supplies a fresh simulated host, including
+its files, standard streams and scripted failures. The bootstrap compares the
+standalone generations with an independent VM run.
+
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines
 ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
