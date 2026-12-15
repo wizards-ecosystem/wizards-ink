@@ -47,6 +47,7 @@ def rehearse(wzi, resolutions, out):
         require(result.returncode == status, f"{label} exited {result.returncode}, expected {status}")
         return result
 
+    compiler = fingerprint(wzi)
     version = run("toolchain", wzi, "--version").stdout.decode().strip()
     levels = json.loads(run("levels", wzi, "levels", "--json").stdout)
     require(
@@ -62,8 +63,12 @@ def rehearse(wzi, resolutions, out):
         run(label, wzi, "check", "--offline", "--deny-warnings")
 
     def probe(label):
-        result = run(label, wzi, "run", "--offline", "--seed", "0", input=PROBE)
-        require(result.stdout and not result.stderr, f"{label} did not produce a clean compiler dump")
+        result = run(label, wzi, "run", "--offline", "--seed", "0", "--", "internal", "syntax", input=PROBE)
+        lines = result.stdout.splitlines()
+        require(
+            not result.stderr and lines and lines[0].startswith(b"token ") and lines[-1].startswith(b'format "'),
+            f"{label} did not produce a complete syntax and formatting dump",
+        )
         return result.stdout
 
     require(level() == "2026", "the compiler package must start at level 2026")
@@ -100,13 +105,15 @@ def rehearse(wzi, resolutions, out):
     require(after != resolved, "the migration did not change the source tree")
     check("check-after")
     require(probe("probe-after") == reference, "the migrated compiler's output changed")
+    require(compiler == fingerprint(wzi), "the toolchain changed during the rehearsal")
 
     report = {
         "kind": "wizzy-migration-rehearsal-v1",
-        "toolchain": {"version": version, "levels": levels, **fingerprint(wzi)},
+        "toolchain": {"version": version, "levels": levels, **compiler},
         "resolutions": fingerprint(patch),
         "trees": {"before": before, "refused": rolled_back, "resolved": resolved, "after": after},
         "migrated_modules": applied["fixed"],
+        "probe_source": fingerprint(out / "probe.wzi"),
         "probe": fingerprint(out / "probe-before.stdout"),
     }
     (out / "manifest.json").write_text(

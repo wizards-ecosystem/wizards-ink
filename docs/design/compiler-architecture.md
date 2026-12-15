@@ -1370,6 +1370,22 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
+To rehearse a language transition on a disposable compiler copy, build stage 0
+with `rehearsal-level`. Review each use of `byte_count()` at the original level
+and supply the resolutions as a Git patch with paths relative to `compiler/`.
+
+```sh
+cargo build --release --locked -p wzi --bin wzi --features rehearsal-level
+python3 scripts/rehearse_migration.py --wzi target/release/wzi \
+    --resolutions ../resolutions.diff --out ../migration
+```
+
+The [rehearsal](../../scripts/rehearse_migration.py) verifies that refusal
+and preview leave the copy unchanged, applies the preview, then checks the
+migrated compiler. It compares the syntax and formatting of the same Unicode
+program before and after migration. The output directory retains the reports,
+source and toolchain fingerprints, and the migrated package.
+
 Staging defaults to stage 0 for bootstrap and comparison runs. To stage the
 Wizzy frontend, run `python3 scripts/toolchain.py toolchain --frontend wizzy`.
 The seed builds A from the compiler sources. A builds B from the same sources
