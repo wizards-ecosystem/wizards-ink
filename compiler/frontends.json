@@ -635,6 +635,49 @@
   ]
 },
 {
+  "name": "rename source changed",
+  "args": ["serve"],
+  "files": {
+    "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n"
+  },
+  "tree": true,
+  "steps": [
+    {"send": {"method": "open", "params": {"root": "{dir}"}, "id": "project"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 0, "column": 8, "new_name": "fetch"}, "id": "checked"}},
+    {"write": "src/extra.wzi", "text": "pub fn spare() -> Int { 0 }\n"},
+    {
+      "send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 0, "column": 8, "new_name": "fetch"}, "id": "added"},
+      "expect": {"ok": false, "error": "rename-source-changed: cannot verify `{dir}/src/extra.wzi` (a source was added after the project was checked); reopen the project before retrying"}
+    },
+    {"remove": "src/extra.wzi"},
+    {"write": "src/terms.wzi", "text": "/// Saved after the check.\npub fn answer(ready: Int) -> Int { ready }\n"},
+    {
+      "send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 0, "column": 8, "new_name": "fetch"}, "id": "saved"},
+      "expect": {"ok": false, "error": "rename-source-changed: cannot verify `{dir}/src/terms.wzi` (the saved bytes differ from the checked revision); reopen the project before retrying"}
+    },
+    {"send": {"method": "shutdown", "id": "shutdown"}}
+  ]
+},
+{
+  "name": "rename source alias",
+  "args": ["serve"],
+  "files": {
+    "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n"
+  },
+  "tree": true,
+  "steps": [
+    {"hardlink": "src/copy.wzi", "to": "src/terms.wzi"},
+    {"send": {"method": "open", "params": {"root": "{dir}"}, "id": "project"}},
+    {
+      "send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 0, "column": 8, "new_name": "fetch"}, "id": "hard link"},
+      "expect": {"ok": false, "error": "rename-source-alias: `{dir}/src/copy.wzi` and `{dir}/src/terms.wzi` name the same file"}
+    },
+    {"send": {"method": "shutdown", "id": "shutdown"}}
+  ]
+},
+{
   "name": "query session",
   "args": ["serve"],
   "files": {

@@ -1266,8 +1266,13 @@ Before starting a compiler it compares the checkout's entire `compiler/` directo
 including the frontend sessions, with the retained copy. In a Git checkout the
 revision, source archive digest and clean or dirty status must also match.
 It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
-and C with the staged `wzi` as a reference. It compares the three executables with
-B on the VM across the corpus, including checks, refusals and fix-it cases. For the
+and C with the staged `wzi` as a reference. Only the Wizzy compiler checks
+a rename preview against changed files and hard links. The frontend sessions
+give the exact expected replies for these requests in `expect`. Stage 0 supplies
+the other replies and the resulting file tree.
+
+The runner compares the three executables with B on the VM across the
+corpus, including checks, refusals and fix-it cases. For the
 compiler itself it compares formatting with stage 0, denies warnings and requires
 every build to reproduce the retained image byte for byte.
 

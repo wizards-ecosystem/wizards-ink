@@ -1,4 +1,4 @@
-"""Replay the sessions in frontends.json against a Wizzy compiler and stage 0's wzi: they must answer alike."""
+"""Compare frontend sessions with stage 0 and check explicit replies for Wizzy-only requests."""
 
 import argparse
 import difflib
@@ -73,28 +73,32 @@ def messages(stream, framed, into):
         into.put(json.loads(body))
 
 
-def session(argv, cwd, env, framed, steps, directory):
+def session(argv, cwd, env, framed, steps, directory, *, reference_run=False):
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     arrived = queue.Queue()
     threading.Thread(target=messages, args=(process.stdout, framed, arrived), daemon=True).start()
-    received = []
+    transcript = []
     awaited = None
 
     def settle():
         while awaited is not None and not any(
-            reply.get("id") == awaited and "method" not in reply for reply in received if reply
+            reply.get("id") == awaited and "method" not in reply for reply in transcript if reply
         ):
             reply = arrived.get(timeout=TIMEOUT)
             if reply is None:
                 return
-            received.append(reply)
+            transcript.append(reply)
 
     try:
         for step in steps:
+            if reference_run and "expect" in step:
+                settle()
+                transcript.append({**step["expect"], "id": step["send"]["id"]})
+                continue
             if "send" in step or "raw" in step:
                 if "{workspace}" in json.dumps(step):
                     settle()
-                    handles = HANDLE.findall(json.dumps(received))
+                    handles = HANDLE.findall(json.dumps(transcript))
                     step = fill(step, {"workspace": handles[-1] if handles else ""})
                 if "raw" in step:
                     data = encoded(step["raw"])
@@ -119,9 +123,9 @@ def session(argv, cwd, env, framed, steps, directory):
     except BrokenPipeError:
         pass
     while (reply := arrived.get(timeout=TIMEOUT)) is not None:
-        received.append(reply)
+        transcript.append(reply)
     status = process.wait(timeout=TIMEOUT)
-    return {"status": status, "messages": received}
+    return {"status": status, "messages": transcript}
 
 
 def command(argv, cwd, env, stdin):
@@ -155,13 +159,14 @@ def prepare(steps, directory, reference, environment):
             raise SystemExit(f"a setup step {step['args']} failed: {result.stderr.decode(errors='replace')}")
 
 
-def replay(case, directory, executable, names, environment, framed, reference):
+def replay(case, directory, executable, names, environment, framed, reference, *, reference_run=False):
     lay_out(directory, fill(case.get("files", {}), names))
     prepare(fill(case.get("before", []), names), directory, reference, environment)
     env = {**environment, **fill(case.get("env", {}), names)}
     cwd = fill(case.get("cwd", str(COMPILER)), names)
     if "steps" in case:
-        answer = session(executable, cwd, env, framed, fill(case["steps"], names), directory)
+        answer = session(executable, cwd, env, framed, fill(case["steps"], names), directory,
+                         reference_run=reference_run)
     else:
         answer = command(executable, cwd, env, case.get("stdin", b""))
     if case.get("tree"):
@@ -202,13 +207,14 @@ def main():
             args = case.get("args")
             mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
             framed = (args or [""])[0] == "lsp"
-            expected = replay(case, directory, [reference, *fill(case.get("reference") or args, names)], names, dict(os.environ), framed, reference)
+            oracle = [reference, *fill(case.get("reference") or args, names)]
+            expected = replay(case, directory, oracle, names, dict(os.environ), framed, reference, reference_run=True)
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
             if actual != expected:
                 failures.append(case["name"])
-                print(f"--- {case['name']}: the compiler answers differently from stage 0")
+                print(f"--- {case['name']}: the compiler response differs")
                 print("".join(difflib.unified_diff(
-                    expected.splitlines(True), actual.splitlines(True), "stage 0", "compiler", n=2,
+                    expected.splitlines(True), actual.splitlines(True), "expected", "compiler", n=2,
                 )))
     if failures:
         raise SystemExit(f"{len(failures)} of {len(cases)} sessions differ: {', '.join(failures)}")
