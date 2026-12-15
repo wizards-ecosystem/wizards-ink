@@ -58,6 +58,7 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     use wizexec::compiled::start::{
         enter, wizzy_alloc, wizzy_cleanup, wizzy_free, wizzy_separate, wizzy_suppress, wizzy_trap,
     };
+    use wizexec::execution::ExecutionProfile;
     use wizgen::lower::{layouts::Layouts, metadata::Metadata};
     use wizir::code::{Shape, Types};
     use wizir::ids::{Close, FnId, StructId};
@@ -94,13 +95,15 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
     let bytes = |id| u64::from(layouts.layout(id).object_size);
     let limit = bytes(pair) + 2 * bytes(ticket) + bytes(text) + 2 * bytes(record);
     let memory = RefCell::new(Objects::new(data.table(), limit));
-    let failure = enter(&memory, Default::default(), 0, |ctx| {
+    let failure = enter(&memory, ExecutionProfile::default(), 0, |ctx| {
         // SAFETY: Each allocation is within the budget up to the deliberately refused
         // copy. Every initialized child transfers one count to the containing object.
         unsafe {
             let tickets = wizzy_alloc(ctx, pair, bytes(pair));
+            assert!(!tickets.is_null());
             for (i, field) in layouts.layout(pair).fields.iter().enumerate() {
                 let child = wizzy_alloc(ctx, ticket, bytes(ticket));
+                assert!(!child.is_null());
                 child.add(1).cast::<i64>().write(i as i64);
                 tickets
                     .byte_add(field.offset as usize)
@@ -108,8 +111,10 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
                     .write(child);
             }
             let string = wizzy_alloc(ctx, text, bytes(text)).cast::<Text>();
+            assert!(!string.is_null());
             (*string).len = 0;
             let value = wizzy_alloc(ctx, record, bytes(record));
+            assert!(!value.is_null());
             value.add(1).cast::<*mut Text>().write(string);
             (*value).count.set(3);
             let copy = wizzy_separate(ctx, value);
