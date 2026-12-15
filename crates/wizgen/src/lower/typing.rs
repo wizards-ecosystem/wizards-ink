@@ -1,11 +1,12 @@
 //! Sparse instruction typing for native lowering.
 
-use wizir::code::{Body, Op, Reg, Shape, Type};
+use wizir::code::{Access, Body, Op, Reg, Shape, Type};
 use wizir::types::{self, Event};
 
 #[derive(Default)]
 struct Instruction {
     before: Vec<(Reg, Type)>,
+    vacant: Option<Reg>,
     result: Option<Type>,
     continues: bool,
     scope: Option<usize>,
@@ -36,16 +37,38 @@ impl Typing {
     pub(super) fn new(context: &types::Context<'_>, body: &Body) -> Result<Self, String> {
         let mut instructions: Vec<Option<Instruction>> =
             (0..body.code.len()).map(|_| None).collect();
+        let mut joins = vec![false; body.code.len()];
+        for frame in &body.frames {
+            joins[frame.pc as usize] = true;
+        }
+        let mut block = 0;
+        let mut cleared = vec![Some(0); body.registers as usize];
+        cleared[..body.params.len()].fill(None);
         let walked = types::walk(
             context,
             body,
             &body.frames,
             |event| match event {
                 Event::Before(pc, state) => {
+                    if joins[pc] {
+                        block = pc + 1;
+                    }
                     let effects = body.code[pc].effects(context.tables);
                     let mut instruction = Instruction::default();
                     for &(reg, access) in &effects.accesses {
                         let ty = state.get(reg as usize).copied().unwrap_or(Type::Void);
+                        let slot = &mut cleared[reg as usize];
+                        match access {
+                            Access::Write => {
+                                if slot.is_some_and(|point| (block..=pc).contains(&point)) {
+                                    instruction.vacant = Some(reg);
+                                }
+                                *slot = None;
+                            }
+                            Access::Take(_) | Access::Drop => *slot = Some(pc + 1),
+                            Access::Clobber | Access::Update(_) => *slot = None,
+                            Access::Read(_) | Access::Inspect => {}
+                        }
                         if access.reads()
                             && ty != Type::Void
                             && !instruction.before.iter().any(|&(seen, _)| seen == reg)
@@ -183,6 +206,13 @@ impl Typing {
             .before
             .iter()
             .find_map(|&(seen, ty)| (seen == reg).then_some(ty))
+    }
+
+    /// A register omitted at a join can still have an owner on an incoming edge.
+    pub(super) fn vacant(&self, pc: usize, reg: Reg) -> bool {
+        self.instructions[pc]
+            .as_ref()
+            .is_some_and(|step| step.vacant == Some(reg))
     }
 
     /// The type an instruction writes after its operands have been checked.

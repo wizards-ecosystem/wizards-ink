@@ -163,7 +163,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn write(&mut self, reg: Reg, values: &[Value]) -> Result<(), String> {
         let ty = self.typing.result(self.pc).ok_or("invalid native write")?;
-        self.release(reg);
+        if self.cells.contains_key(&reg) || !self.typing.vacant(self.pc, reg) {
+            self.release(reg);
+        }
         self.set(reg, values);
         if self.counted(ty)? {
             self.own(reg, values[0]);
