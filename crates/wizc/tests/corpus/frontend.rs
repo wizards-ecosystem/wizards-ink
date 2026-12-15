@@ -1060,6 +1060,11 @@ fn main() uses io {
     for (source, code, occurrences) in [
         (source.to_string(), "unused-result", 2),
         (
+            read_case("two_conversions_do_not_both_apply.wzi"),
+            "ambiguous-conversion",
+            1,
+        ),
+        (
             read_case("a_live_resource_is_not_overwritten.wzi"),
             "resource-overwritten",
             2,
@@ -1085,7 +1090,6 @@ fn main() uses io {
             1,
         ),
     ] {
-        // As the bootstrap's stdin comparison does: a canonical file name, shown as `<stdin>`.
         let module = analyzed_at("main", "stdin.wzi", source.clone(), Level::CURRENT);
         let modules = project::with_prelude(vec![module]).unwrap();
         let checked = project::check_modules(&modules, 0).unwrap();

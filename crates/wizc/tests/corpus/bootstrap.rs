@@ -835,7 +835,7 @@ impl Generations<'_> {
             let (out, error) = self.compare_output(input, &["internal", "fmt"], 1);
             assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
         }
-        let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
+        let module = analyzed_at("main", "stdin.wzi", case.source.clone(), case.level);
         let mut expected = if case.mode == Mode::Run {
             let modules = project::with_prelude(vec![module]).expect("load standard sources");
             let checked = project::check_modules(&modules, 0).expect("check source");
