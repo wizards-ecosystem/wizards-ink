@@ -35,9 +35,8 @@ pub(super) fn emit_place_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let program = context.program;
-    if context.loans
-        && let Op::Load(_, local_operand!(src, path, OperandMode::Borrow)) = op
-        && (path != 0 || context.kinds[src as usize].is_none())
+    if let Op::Load(_, local_operand!(src, path, OperandMode::Borrow)) = op
+        && (path != 0 || context.loans && context.kinds[src as usize].is_none())
     {
         let affected = projection_registers(context, pc, op);
         context.regs.spill_published(builder, pc);
