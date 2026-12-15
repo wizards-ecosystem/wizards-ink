@@ -13,10 +13,10 @@ impl Runnable {
         unsafe {
             match self.request {
                 Request::Channel(Operation::Send(mut channel, _)) => {
-                    channel.as_mut().senders.retain(|key| *key != self.key)
+                    channel.as_mut().senders.retain(|key| *key != self.key);
                 }
                 Request::Channel(Operation::Receive(mut channel)) => {
-                    channel.as_mut().receivers.retain(|key| *key != self.key)
+                    channel.as_mut().receivers.retain(|key| *key != self.key);
                 }
                 _ => {}
             }
