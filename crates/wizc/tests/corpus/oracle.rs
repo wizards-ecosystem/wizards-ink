@@ -392,6 +392,66 @@ pub(super) fn oracle_replays(
 }
 
 #[test]
+fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
+    use wizexec::foreign::sources::{LockedComponent, Sources};
+
+    let path = repo().join(
+        "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
+    );
+    let case = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+    let mut built = build(&case, analyze(&case)).unwrap();
+    let root = std::env::temp_dir().join(format!("wizzy-core-component-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    for body in ["local.get 0 i32.const 3 i32.add", "unreachable"] {
+        let bytes = wat::parse_str(format!(
+            r#"
+            (component
+                (core module $m (func (export "total") (param i32) (result i32) {body}))
+                (core instance $i (instantiate $m))
+                (func (export "total") (param "n" s32) (result s32)
+                    (canon lift (core func $i "total"))))
+            "#
+        ))
+        .unwrap();
+        let artifact = "tally.wasm";
+        std::fs::write(root.join(artifact), &bytes).unwrap();
+        built.launch = built.launch.with_components(Sources {
+            root: root.clone(),
+            components: vec![LockedComponent {
+                package: String::new(),
+                major: 0,
+                artifact: artifact.into(),
+                sha256: wizexec::sha256::sha256(&bytes),
+                path: artifact.into(),
+            }],
+            libraries: vec![],
+        });
+        let mut driver = host(&case, scheduled_by(ScheduleStrategy::Fifo));
+        let vm = run_on(&built, Engine::Vm, &mut driver);
+        if body == "unreachable" {
+            assert!(vm.stderr.contains("component trap"), "{vm:?}");
+        } else {
+            assert_eq!(vm.stdout, b"instantiating\n5\n", "{vm:?}");
+            assert_eq!(vm.exit, 0, "{vm:?}");
+        }
+        match judge(
+            &built,
+            &case,
+            &vm,
+            driver.host_occurrences(),
+            wizcore::Schedule::Fifo,
+            None,
+            true,
+        ) {
+            Judgement::Agree(rules) => assert!(rules.contains(&Rule::PComponent)),
+            Judgement::NotJudged(why) | Judgement::Fails(why) => panic!("{why}"),
+        }
+    }
+    std::fs::remove_file(root.join("tally.wasm")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
 #[ignore = "every run program against the oracle, its owners counted as it goes; run by the nightly soak"]
 fn every_covered_program_agrees_with_the_oracle() {
     let started = std::time::Instant::now();

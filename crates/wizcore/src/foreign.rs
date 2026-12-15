@@ -85,7 +85,7 @@ pub enum ComponentOp {
     Close,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ComponentCall<'call> {
     pub module: u32,
     pub item: u32,
@@ -94,7 +94,7 @@ pub struct ComponentCall<'call> {
     pub result: u32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Action<'call> {
     Instantiate,
     Call {
