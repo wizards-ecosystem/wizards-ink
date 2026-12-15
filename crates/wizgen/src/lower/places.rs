@@ -2,6 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
+use wizexec::compiled::stores::Probe;
 use wizir::code::{Mode, Operand, Place, Proj, Reg, Root};
 
 use super::body::Emit;
@@ -44,6 +45,14 @@ pub(super) enum Location {
     Memory(Value),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    Copy,
+    Inspect,
+    Take,
+    Replace,
+}
+
 fn local(root: Root) -> Result<Reg, String> {
     match root {
         Root::Local(reg) => Ok(reg),
@@ -80,7 +89,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .b
                     .ins()
                     .icmp_imm_s(IntCC::NotEqual, actual, i64::from(tag));
-                self.invalid_if(wrong);
+                self.trap_if(wrong, abi::TrapKind::InvalidVariant);
                 Ok(field)
             }
             _ => Err(format!("unsupported projection {projection:?}")),
@@ -96,33 +105,38 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn project(&mut self, place: Place, exclusive: bool) -> Result<Target, String> {
         let path = &self.compiler.program.paths[place.path as usize];
-        self.walk(place, path.len(), exclusive, false)
+        self.walk(
+            place,
+            path,
+            if exclusive { Walk::Take } else { Walk::Inspect },
+        )
     }
 
-    fn walk(
-        &mut self,
-        place: Place,
-        length: usize,
-        exclusive: bool,
-        insert: bool,
-    ) -> Result<Target, String> {
-        let path = &self.compiler.program.paths[place.path as usize][..length];
+    fn walk(&mut self, place: Place, path: &[Proj], mode: Walk) -> Result<Target, String> {
+        let exclusive = matches!(mode, Walk::Take | Walk::Replace);
         let mut target = self.root_target(place.root)?;
-        for (step, &projection) in path.iter().enumerate() {
+        let mut steps = path.iter();
+        while let Some(&projection) = steps.next() {
             if exclusive && matches!(projection, Proj::Index(_)) {
                 let source = target.backing();
                 let values = self.load_target(source)?;
                 self.reserve(source, &values, 0)?;
             }
             if let Proj::Key(key) = projection {
-                let last = step + 1 == length;
-                target = self.map_target(
-                    target,
-                    key,
-                    exclusive,
-                    insert && last,
-                    (exclusive && last).then_some(place),
-                )?;
+                let last = steps.as_slice().is_empty();
+                let probe = match mode {
+                    Walk::Copy => {
+                        if steps.next() != Some(&Proj::Payload(0, 0)) {
+                            return Err("expected the payload of a map lookup".to_owned());
+                        }
+                        Probe::Read
+                    }
+                    Walk::Inspect => Probe::Require,
+                    Walk::Replace if last => Probe::Put,
+                    Walk::Take | Walk::Replace => Probe::Mutate,
+                };
+                target =
+                    self.map_target(target, key, probe, (exclusive && last).then_some(place))?;
                 continue;
             }
             let values = self.load_target(target)?;
@@ -155,7 +169,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let index = self.single(index)?;
                         let layout = self.compiler.layout(element)?;
                         let address = self.element_address(&values, layout, index)?;
-                        if exclusive && step + 1 == path.len() {
+                        if exclusive && steps.as_slice().is_empty() {
                             let index = self.b.ins().iadd(values[1], index);
                             self.remember_index(place, target.location, values[0], index);
                         }
@@ -244,16 +258,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn read_path(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let path = &self.compiler.program.paths[operand.place.path as usize];
-        if operand.mode == Mode::Copy
-            && let Some(index) = path.iter().position(|p| matches!(p, Proj::Key(_)))
-        {
-            let [Proj::Key(key)] = path[index..] else {
-                return Err("unsupported projection through a map lookup result".to_owned());
-            };
-            let target = self.walk(operand.place, index, false, false)?;
-            return self.map_lookup(dst, target, key, false);
+        if operand.mode != Mode::Copy {
+            return self.assign(dst, operand);
         }
-        self.assign(dst, operand)
+        if let [prefix @ .., Proj::Key(key)] = path.as_slice() {
+            let target = self.walk(operand.place, prefix, Walk::Copy)?;
+            return self.map_lookup(dst, target, *key, false);
+        }
+        let target = self.walk(operand.place, path, Walk::Copy)?;
+        self.read_into(dst, target, Mode::Copy)
     }
 
     fn acquire(
@@ -279,12 +292,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let result = self.result_layout()?;
         let counted = self.counted_layout(result);
-        let borrowed = self.borrowed_root(operand.place.root);
-        let moving = counted && operand.mode == Mode::Move && !borrowed;
-        let target = self.project(operand.place, moving)?;
+        let mode = match operand.mode {
+            Mode::Move if self.borrowed_root(operand.place.root) => Mode::Copy,
+            mode => mode,
+        };
+        let target = self.project(operand.place, counted && mode == Mode::Move)?;
+        self.read_into(dst, target, mode)
+    }
+
+    fn read_into(&mut self, dst: Reg, target: Target, mode: Mode) -> Result<(), String> {
         let mut values = self.load_target(target)?;
-        if counted && operand.mode != Mode::Borrow {
-            self.acquire(target, &mut values, moving)?;
+        let result = self.result_layout()?;
+        if self.counted_layout(result) && mode != Mode::Borrow {
+            self.acquire(target, &mut values, mode == Mode::Move)?;
         }
         self.write(dst, &values)
     }
@@ -302,8 +322,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             && (source.place.root != target.root || !source.has_empty_path());
         let input = self.project(source.place, moving && !source.has_empty_path())?;
         let mut values = self.load_target(input)?;
-        let length = self.compiler.program.paths[target.path as usize].len();
-        let target = self.walk(target, length, true, true)?;
+        let path = &self.compiler.program.paths[target.path as usize];
+        let target = self.walk(target, path, Walk::Replace)?;
         if let Some(window) = target.window {
             let failed = self.failure_block();
             self.splice(target.backing(), window, &values, failed)?;

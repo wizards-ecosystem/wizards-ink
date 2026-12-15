@@ -50,14 +50,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn invalid_if(&mut self, invalid: Value) {
+        self.trap_if(invalid, abi::TrapKind::Unreachable);
+    }
+
+    pub(super) fn trap_if(&mut self, invalid: Value, kind: abi::TrapKind) {
         let trap = self.b.create_block();
         let next = self.b.create_block();
         self.b.ins().brif(invalid, trap, &[], next, &[]);
         self.b.switch_to_block(trap);
-        let kind = self
-            .b
-            .ins()
-            .iconst(types::I32, abi::TrapKind::Unreachable as i64);
+        let kind = self.b.ins().iconst(types::I32, kind as i64);
         self.raise(kind);
         self.b.switch_to_block(next);
     }

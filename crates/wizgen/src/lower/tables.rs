@@ -121,21 +121,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         &mut self,
         target: Target,
         key: Reg,
-        exclusive: bool,
-        insert: bool,
+        mode: Probe,
         selected: Option<Place>,
     ) -> Result<Target, String> {
         let initial = self.load_target(target)?[0];
-        let (store, index) = self.probe(
-            exclusive.then_some(target),
-            initial,
-            key,
-            if exclusive {
-                if insert { Probe::Put } else { Probe::Mutate }
-            } else {
-                Probe::Require
-            },
-        )?;
+        let exclusive = matches!(mode, Probe::Put | Probe::Mutate);
+        let (store, index) = self.probe(exclusive.then_some(target), initial, key, mode)?;
+        if mode == Probe::Read {
+            let missing = self.b.ins().icmp_imm_s(IntCC::Equal, index, MISSING);
+            self.trap_if(missing, abi::TrapKind::InvalidVariant);
+        }
         let row = self.store_row(store, index);
         if let Some(place) = selected {
             self.remember_index(place, target.location, store, index);
