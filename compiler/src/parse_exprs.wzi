@@ -263,7 +263,7 @@ fn link(p: inout Parser, c: inout Chain) -> Bool {
             }
             p.advance()
             p.skip_newlines()
-            if p.current == Var || p.current == Spawn {
+            if p.current == Spawn || (p.current == Var && p.spelled(0, "var")) {
                 p.advance()
             } else {
                 p.expect(Ident)

@@ -18,21 +18,17 @@ pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
     }
     let current = tree.running.levels[0]
     if machine {
-        let previous = match tree.previous {
-            Some(level) => json.Value.Text(level)
-            None => json.Value.Null
-        }
         let report = tool_json.object(
             [
                 tool_json.member("current", json.Value.Text(current)),
-                tool_json.member("previous", previous),
-                tool_json.member("supported", tool_json.strings(tree.supported)),
+                tool_json.member("previous", json.Value.Null),
+                tool_json.member("supported", tool_json.strings(tree.running.levels)),
             ],
         )
         io.write("{json.write(report)}\n")
     } else {
         io.write("{current} (current)\n")
-        for level in tree.supported {
+        for level in tree.running.levels {
             if level != current {
                 io.write("{level}\n")
             }

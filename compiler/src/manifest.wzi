@@ -139,16 +139,7 @@ pub fn valid_target(name: String) -> Bool {
     name == "unknown" || targets_supported.contains(name)
 }
 
-/// The toolchain `named` reading the comma-separated `levels` for `target`, when the release is
-/// `major.minor.patch`, with an optional `-` suffix, and a level is named.
-pub fn toolchain(named: String, levels: String, target: String) -> Toolchain? {
-    let release = parse_version(named.split("-")[0]) ?? return None
-    let read = levels.split(",")
-    if read.contains("") {
-        return None
-    }
-    Some(Toolchain(named, release, levels: read, target))
-}
+pub let first_level = "2026"
 
 /// The evidence classes in rank order, as `max_evidence` and a native fact name them.
 pub let evidence_classes =
@@ -562,7 +553,7 @@ fn identity(
         "`{written}` is not a version: write `major.minor.patch`, with no prerelease"
     let version = parse_version(written) ?? return Err(invalid(fields, version_at, why))
     let running = toolchain.named
-    var level = toolchain.levels[0]
+    var level = first_level
     if let Some((found, at)) = try string(fields, "level") {
         if !toolchain.levels.contains(found) {
             let listed = toolchain.levels.map(fn(known) { "`{known}`" }).join(", ")

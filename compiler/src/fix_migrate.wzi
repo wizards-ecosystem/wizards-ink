@@ -45,8 +45,8 @@ pub fn prepare(
 ) -> Result<Intent, Refusal>
     uses fs.read
 {
-    if !tree.supported.contains(to) {
-        let listed = tree.supported.map(fn(level) { "`{level}`" }).join(", ")
+    if !tree.running.levels.contains(to) {
+        let listed = tree.running.levels.map(fn(level) { "`{level}`" }).join(", ")
         return Err(
             refused(
                 "unsupported-level",
@@ -89,9 +89,9 @@ pub fn prepare(
     }
     let from = package.level
     let level =
-        tree.supported.index_of(from)
+        tree.running.levels.index_of(from)
             ?? return Err(refused("unsupported-level", "unknown package level `{from}`"))
-    let next = tree.supported.get(level + 1)
+    let next = tree.running.levels.get(level + 1)
     if next != Some(to) {
         let shown = match next {
             Some(level) => "`{level}`"
@@ -250,7 +250,7 @@ fn moved_source(
 ) -> Result<String, Refusal> {
     let source = module.outlined.text
     var edits = List<Edit>()
-    if from == "2026" && to == "rehearsal" {
+    if from == manifest.first_level && to == "rehearsal" {
         let lexed = lexer.lex_at(source, Some(from))
         let tokens = lexed.tokens
         let bytes = source.encode_utf8()

@@ -355,13 +355,12 @@ pub fn load_project_with_sources(
     uses fs.read
 {
     let graph = try package_graph(root, toolchain, names, sources)
-    project_modules(root, standard, toolchain, names, sources, graph)
+    project_modules(root, standard, names, sources, graph)
 }
 
 fn project_modules(
     root: Root,
     standard: fs.Dir,
-    toolchain: Toolchain,
     names: world.Names,
     sources: Map<String, String>,
     graph: Graph?,
@@ -384,7 +383,7 @@ fn project_modules(
     if modules.len() == 0 {
         return Err(Unloaded.Refused(no_sources(root.shown)))
     }
-    finish_program(modules, graph, standard, toolchain, names)
+    finish_program(modules, graph, standard, names)
 }
 
 /// A project with no module, which is also what a root that does not exist holds.
@@ -405,7 +404,7 @@ pub fn load_entry(
 {
     let graph = try package_graph(root, toolchain, names, sources)
     let level = graph.map(fn(found) { found.package.level })
-    let modules = if level == Some("rehearsal") {
+    let modules = if level != None && level != Some(toolchain.levels[0]) {
         modules.map(
             fn(module) {
                 Module(
@@ -417,14 +416,13 @@ pub fn load_entry(
     } else {
         modules
     }
-    finish_program(modules, graph, standard, toolchain, names)
+    finish_program(modules, graph, standard, names)
 }
 
 fn finish_program(
     ordinary: List<Module>,
     graph: Graph?,
     standard: fs.Dir,
-    toolchain: Toolchain,
     names: world.Names,
 ) -> Result<Loaded, Unloaded>
     uses fs.read
@@ -438,11 +436,6 @@ fn finish_program(
             modules.extend(member.modules)
         }
         packages = Some(scopes)
-        for level in found.levels {
-            if level != toolchain.levels[0] && level != "rehearsal" {
-                return Err(Unloaded.NotYet("language level {level}"))
-            }
-        }
     }
     let known = try readable(written(standard))
     var program = Program(
@@ -599,13 +592,11 @@ fn stem(name: String) -> String {
 }
 
 /// The packages a root's lock pins, checked as stage 0 checks a lock against the package file and
-/// the trees it names: the root's own scope, each package with its modules, and every package's
-/// language level.
+/// the trees it names, with each module read at its package's level.
 struct Graph {
     package: Package
     imports: Map<String, String>
     members: List<Member>
-    levels: List<String>
 }
 
 /// A dependency the lock pins, read from the tree its digest covers: its package file, its
@@ -723,14 +714,7 @@ pub fn assessment(
         return Ok(Assessment(held, active: active.package, direct, loaded: None))
     }
     let graph = describe(package, resolved, None, None)
-    let loaded = try project_modules(
-        root,
-        standard,
-        toolchain,
-        names,
-        sources,
-        Some(graph),
-    )
+    let loaded = try project_modules(root, standard, names, sources, Some(graph))
     Ok(
         Assessment(
             held,
@@ -790,8 +774,6 @@ fn describe(
     target: String?,
 ) -> Graph {
     let (members, imports) = activate(package, resolved, target)
-    var levels = [package.level]
-    levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
         fn(member) {
             PackageMember(
@@ -810,7 +792,7 @@ fn describe(
         lock_digest: locked_text.map(fn(text) { hex(crypto.sha256(text.encode_utf8())) }),
         members: locked_members,
     )
-    Graph(package: described, imports, members, levels)
+    Graph(package: described, imports, members)
 }
 
 /// The complete verified lock. Every edge points into the canonical member list,

@@ -11,8 +11,6 @@ pub struct Tree {
     standard: String
     skill: String
     running: manifest.Toolchain
-    supported: List<String>
-    previous: String?
 }
 
 let codes =
@@ -48,8 +46,8 @@ pub fn locate(caps: Caps, named: String?) -> Result<Tree, String> uses env, fs.r
         }
         Err(error) => return Err("cannot read the toolchain at `{root}`: {error}")
     }
-    let stated = match read(path, text) {
-        Ok(stated) => stated
+    let running = match read(path, text) {
+        Ok(found) => found
         Err(error) => return Err(error.message)
     }
     Ok(
@@ -57,22 +55,12 @@ pub fn locate(caps: Caps, named: String?) -> Result<Tree, String> uses env, fs.r
             root,
             standard: tool_paths.join(library, "std"),
             skill: tool_paths.join(library, "skill"),
-            running: stated.running,
-            supported: stated.supported,
-            previous: stated.previous,
+            running,
         ),
     )
 }
 
-/// What `toolchain.toml` states: the running toolchain with its current level first, and the
-/// supported levels in the toolchain's order with the level before the current one.
-struct Stated {
-    running: manifest.Toolchain
-    supported: List<String>
-    previous: String?
-}
-
-fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
+fn read(path: String, text: String) -> Result<manifest.Toolchain, manifest.LoadError> {
     let doc = match toml.read(text) {
         Ok(doc) => doc
         Err(failure) =>
@@ -96,29 +84,30 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
     let (release, release_at) = try manifest.required(fields, "release")
     let (target, target_at) = try manifest.required(fields, "target")
     let (current, current_at) = try manifest.required(fields, "current")
-    let previous = match toml.entry_of(doc.root, "previous") {
-        Some(_) => {
-            let (level, _) = try manifest.required(fields, "previous")
-            Some(level)
-        }
-        None => None
+    if let Some(entry) = toml.entry_of(doc.root, "previous") {
+        let why = "level `{manifest.first_level}` has no previous level"
+        return Err(manifest.invalid(fields, entry.at, why))
     }
     let listed =
         try manifest.strings(fields, "levels")
             ?? return Err(manifest.missing(fields, "levels"))
     let supported = listed.map(fn((level, _)) { level })
-    if !supported.contains(current) || supported.any(fn(level) { level.contains(",") }) {
-        let why = "`levels` names every level the toolchain reads, `current` among them"
+    if current != manifest.first_level {
+        let why =
+            "the compiler reads source without a package at level `{manifest.first_level}`"
         return Err(manifest.invalid(fields, current_at, why))
     }
-    var levels = [current]
-    levels.extend(supported.filter(fn(level) { level != current }))
+    if supported != [current] && supported != [current, "rehearsal"] {
+        let why =
+            "`levels` lists `{current}` followed only by the optional rehearsal level"
+        return Err(manifest.invalid(fields, current_at, why))
+    }
     if !manifest.valid_target(target) {
         let why = "`target` is windows, linux, macos or unknown"
         return Err(manifest.invalid(fields, target_at, why))
     }
-    let running =
-        manifest.toolchain(release, levels.join(","), target)
+    let version =
+        manifest.parse_version(release.split("-")[0])
             ?? return Err(
                 manifest.invalid(
                     fields,
@@ -126,5 +115,5 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
                     "`release` is not a `major.minor.patch` version",
                 ),
             )
-    Ok(Stated(running, supported, previous))
+    Ok(manifest.Toolchain(named: release, release: version, levels: supported, target))
 }

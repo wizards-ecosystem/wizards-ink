@@ -372,7 +372,7 @@ impl<M: Budget> Parser<'_, '_, M> {
     }
 
     fn member_name(&mut self) -> Result<(), CompilerError> {
-        if self.at(T::Var)? || self.at(T::Spawn)? {
+        if self.at(T::Spawn)? || (self.at(T::Var)? && self.spelled(self.current_text()?, "var")?) {
             self.advance()?;
         } else {
             self.expect(T::Ident)?;
