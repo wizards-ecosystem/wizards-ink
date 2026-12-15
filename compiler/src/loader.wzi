@@ -1476,18 +1476,6 @@ fn check_trust(
     try check_declared_steps(package, held)
     let trusted = held.map(fn(found) { found.trust }) ?? []
     let libraries = held.map(fn(found) { found.libraries }) ?? []
-    var names = Set<String>()
-    for step in package.steps {
-        let index = try plugin_of(package, members, imports, step)
-        if let Some(plugin) = members[index].file.plugin {
-            for name in plugin.tools {
-                names.add(name)
-            }
-        }
-    }
-    if names.len() > 0 && root.tools.len() == 0 {
-        return Err(Unloaded.Tools(names.to_list().sorted()))
-    }
     for step in package.steps {
         let index = try plugin_of(package, members, imports, step)
         let member = members[index]
@@ -1504,6 +1492,18 @@ fn check_trust(
         }
         if row.inputs != tree_digest(inputs) {
             return Err(missing_trust(step.name, "these inputs"))
+        }
+        if plugin.tools.len() > 0 && root.tools.len() == 0 {
+            var names = Set<String>()
+            for declared in package.steps {
+                let at = try plugin_of(package, members, imports, declared)
+                if let Some(found) = members[at].file.plugin {
+                    for name in found.tools {
+                        names.add(name)
+                    }
+                }
+            }
+            return Err(Unloaded.Tools(names.to_list().sorted()))
         }
         var pins = List<String>()
         for name in plugin.tools {

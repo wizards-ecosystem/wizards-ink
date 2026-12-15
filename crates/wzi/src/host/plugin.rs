@@ -248,5 +248,6 @@ fn prepare(image: &Path, sha256: &str) -> Result<Vec<(String, Vec<u8>)>, Refusal
         native_compiler: false,
         determinism: Determinism::ToolDependent,
     };
-    package::run_image_plugin(&request, &program, &step, &declaration, &files).map_err(Refusal::from)
+    package::run_image_plugin(&request, &program, &step, &declaration, &files)
+        .map_err(Refusal::from)
 }

@@ -299,6 +299,20 @@
   "candidate": ["internal", "project-check", "{dir}/bad", "--format", "sarif"]
 },
 {
+  "name": "audit trusts reproducible binary output",
+  "args": ["audit", "--trust", "--offline", "--json"],
+  "cwd": "{dir}/app",
+  "tree": true,
+  "before": [{"cwd": "{dir}/app", "args": ["update", "--offline"]}],
+  "files": {
+    "app/wzi.toml": "\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nbuilder = { path = \"../builder\" }\n\n[build.prepare]\nplugin = \"builder\"\ninputs = [\"native/*.txt\", \"native/input.txt\"]\noutputs = [\"native/fixture.so\"]\nlibraries = { fixture = \"native/fixture.so\" }\n",
+    "app/src/main.wzi": "fn main() {}\n",
+    "app/native/input.txt": [0, 116, 101, 115, 116, 255, 10],
+    "builder/wzi.toml": "\n[package]\nname = \"builder\"\nversion = \"0.1.0\"\n\n[plugin]\nentry = \"main\"\nreads = \"inputs\"\nwrites = \"outputs\"\ntools = []\nnative_compiler = true\ndeterminism = \"reproducible\"\n",
+    "builder/src/main.wzi": "\nimport std.fs\n\npub fn main(caps: Caps) -> Result<(), fs.Error> uses fs {\n    let root = try fs.read_write(caps, \".\")\n    let input = try root.read_bytes(\"native/input.txt\")\n    root.write_bytes(\"native/fixture.so\", input)\n}\n"
+  }
+},
+{
   "name": "new project",
   "compiled": true,
   "tree": true,
