@@ -437,8 +437,8 @@ impl Types {
         pairs: impl Iterator<Item = (TypeId, TypeId)> + Clone,
         binding: &mut Binding,
     ) -> bool {
-        for bottom in [false, true] {
-            for (template, actual) in pairs.clone() {
+        for (bottom, pass) in [(false, pairs.clone()), (true, pairs)] {
+            for (template, actual) in pass {
                 if self.is_never(actual) == bottom && !self.bind(template, actual, binding) {
                     return false;
                 }

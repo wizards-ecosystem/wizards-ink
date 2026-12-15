@@ -819,15 +819,11 @@ impl State {
 pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     for (left, right) in left.iter().zip(right) {
         match (left, right) {
-            (Proj::Field(left), Proj::Field(right)) if left != right => return false,
-            (Proj::Field(_), Proj::Field(_)) => {}
-            (
-                Proj::Payload(left_variant, left_field),
-                Proj::Payload(right_variant, right_field),
-            ) if left_variant != right_variant || left_field != right_field => {
-                return false;
+            (Proj::Field(_), Proj::Field(_)) | (Proj::Payload(..), Proj::Payload(..)) => {
+                if left != right {
+                    return false;
+                }
             }
-            (Proj::Payload(..), Proj::Payload(..)) => {}
             _ => return true,
         }
     }
