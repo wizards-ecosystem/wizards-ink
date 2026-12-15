@@ -2,7 +2,9 @@
 
     python3 scripts/toolchain.py <root>
     python3 scripts/toolchain.py <root> --frontend wizzy
+    python3 scripts/toolchain.py <root> --bootstrap-compiler <compiler-A>
 
+The bootstrap mode stages the substrate and omits bin/wzi for the caller to rebuild.
 <root>/bin/wzi finds wizhost and rust-lld in lib/wizzy/bin/ and the Linux LLVM library in
 lib/wizzy/lib/. The target directory under lib/wizzy/ holds the core and component archives,
 C library and start files. The same installation includes std/, skill/ and toolchain.toml
@@ -80,9 +82,9 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     return {**env, dashed: compiler}
 
 
-def toolchain_file(wzi: Path) -> str:
+def toolchain_file(executable: Path) -> str:
     def ask(*args: str) -> str:
-        return subprocess.run([str(wzi), *args], check=True, capture_output=True, text=True).stdout
+        return subprocess.run([str(executable), *args], check=True, capture_output=True, text=True).stdout
 
     release = ask("--version").split()[1]
     levels = json.loads(ask("levels", "--json"))
@@ -94,7 +96,7 @@ def toolchain_file(wzi: Path) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def stage_library(library: Path, wzi: Path) -> None:
+def stage_library(library: Path, executable: Path) -> None:
     standard = library / "std"
     standard.mkdir(parents=True)
     sources = ROOT / "crates" / "wizc" / "src"
@@ -107,12 +109,15 @@ def stage_library(library: Path, wzi: Path) -> None:
         tables / "instructions.toml",
     ):
         shutil.copy2(path, standard)
-    (library / "toolchain.toml").write_text(toolchain_file(wzi), encoding="utf-8")
+    (library / "toolchain.toml").write_text(toolchain_file(executable), encoding="utf-8")
 
 
-def check_standard(compiler: Path) -> None:
+def check_standard(compiler: Path, toolchain: Path | None = None) -> None:
+    command = [str(compiler)]
+    if toolchain is not None:
+        command.extend(("--toolchain", str(toolchain)))
     checked = subprocess.run(
-        [str(compiler), "check", "--std", "--deny-warnings"],
+        [*command, "check", "--std", "--deny-warnings"],
         capture_output=True, text=True,
     )
     if checked.returncode:
@@ -135,6 +140,7 @@ def build_frontend(seed: Path) -> None:
 def stage(
     root: Path, binary_target: str | None, *, archives_only: bool = False,
     wizzy_frontend: bool = False, rehearsal_level: bool = False,
+    bootstrap_compiler: Path | None = None,
 ) -> None:
     if root.exists() or root.is_symlink():
         sys.exit(f"{root} already exists")
@@ -156,7 +162,13 @@ def stage(
         if missing:
             sys.exit(f"stage Windows with the pinned {target} Rust host toolchain and rust-mingw component "
                      f"(missing {', '.join(missing)})")
+    staged_binaries = ["wizrun", "wizfiles"]
     binaries = ["-p", "wzi", "-p", "wizrun", "--features", "wzi/image-host"]
+    if bootstrap_compiler is not None:
+        for binary in ("wizhost", *staged_binaries):
+            binaries.extend(("--bin", binary))
+    else:
+        staged_binaries.append("wzi")
     if rehearsal_level:
         binaries.extend(("--features", "wzi/rehearsal-level"))
     metadata = json.loads(subprocess.check_output(
@@ -218,8 +230,8 @@ def stage(
         files = wizzy / target
         for directory in (stage_root / "bin", wizzy / "bin", wizzy / "lib", files):
             directory.mkdir(parents=True)
-        for binary in (f"wzi{EXE}", f"wizrun{EXE}", f"wizfiles{EXE}"):
-            shutil.copy2(binary_directory / "release" / binary, stage_root / "bin")
+        for binary in staged_binaries:
+            shutil.copy2(binary_directory / "release" / f"{binary}{EXE}", stage_root / "bin")
         shutil.copy2(binary_directory / "release" / IMAGE_HOST.name, stage_root / IMAGE_HOST)
         rustlib = sysroot / "lib" / "rustlib"
         shutil.copy2(rustlib / host / "bin" / f"rust-lld{EXE}", wizzy / "bin")
@@ -232,9 +244,13 @@ def stage(
         for item in target_files.values():
             shutil.copy2(item, files)
         shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
-        seed = stage_root / "bin" / f"wzi{EXE}"
-        stage_library(wizzy, seed)
-        check_standard(seed)
+        if bootstrap_compiler is not None:
+            stage_library(wizzy, stage_root / IMAGE_HOST)
+            check_standard(bootstrap_compiler, stage_root)
+        else:
+            seed = stage_root / "bin" / f"wzi{EXE}"
+            stage_library(wizzy, seed)
+            check_standard(seed)
         digests = {}
         for name in RUNTIME_ARCHIVES.values():
             archive = files / name
@@ -257,14 +273,21 @@ def main() -> None:
     mode.add_argument("--archives-only", action="store_true", help="build only the runtime archives for comparison")
     mode.add_argument("--frontend", choices=("stage0", "wizzy"), default="stage0",
                       help="install the seed or the compiler rebuilt by the Wizzy frontend")
+    mode.add_argument("--bootstrap-compiler", type=Path,
+                      help="stage a new substrate for an existing compiler without building stage 0")
     parser.add_argument("--rehearsal-level", action="store_true",
                         help="enable the test-only language level for a disposable migration rehearsal")
     args = parser.parse_args()
     if args.archives_only and args.rehearsal_level:
         parser.error("--rehearsal-level needs a compiler and cannot be used with --archives-only")
+    if args.bootstrap_compiler is not None and args.rehearsal_level:
+        parser.error("--rehearsal-level cannot be used with --bootstrap-compiler")
+    if args.bootstrap_compiler is not None and not args.bootstrap_compiler.is_file():
+        parser.error(f"--bootstrap-compiler is not a file: {args.bootstrap_compiler}")
     stage(
         args.root.absolute(), args.target, archives_only=args.archives_only,
         wizzy_frontend=args.frontend == "wizzy", rehearsal_level=args.rehearsal_level,
+        bootstrap_compiler=args.bootstrap_compiler.absolute() if args.bootstrap_compiler else None,
     )
 
 

@@ -19,7 +19,7 @@ mod plugin;
 mod repl;
 
 #[derive(Parser)]
-#[command(name = "wizhost")]
+#[command(name = "wizhost", version = crate::VERSION)]
 struct Host {
     #[command(subcommand)]
     command: Command,
@@ -27,6 +27,10 @@ struct Host {
 
 #[derive(Subcommand)]
 enum Command {
+    Levels {
+        #[arg(long)]
+        json: bool,
+    },
     Repl(repl::Args),
     Plugin {
         #[arg(value_name = "IMAGE")]
@@ -191,14 +195,11 @@ impl LaunchArgs {
 
 pub fn host() -> ExitCode {
     let command = Host::parse().command;
-    match &command {
+    let (input, format, report) = match &command {
+        Command::Levels { json } => return crate::levels(*json),
         Command::Repl(args) => return repl::run(args),
         Command::Plugin { image, sha256 } => return plugin::run(image, sha256),
         Command::Tools { names } => return plugin::tools(names),
-        _ => {}
-    }
-    let (input, format, report) = match &command {
-        Command::Repl(_) | Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
         Command::Run(run) => (&run.launch.image, Format::Human, Some(&run.report)),
         Command::Test {
             image,
@@ -232,7 +233,10 @@ pub fn host() -> ExitCode {
         .map(|(name, (path, source))| Module { name, path, source })
         .collect::<Vec<_>>();
     match command {
-        Command::Repl(_) | Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
+        Command::Levels { .. }
+        | Command::Repl(_)
+        | Command::Plugin { .. }
+        | Command::Tools { .. } => unreachable!(),
         Command::Test {
             image,
             options,
