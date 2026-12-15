@@ -1,7 +1,7 @@
 use crate::machine::Driver;
 use crate::prim::{Outcome, done, panic};
 use crate::term::Program;
-use crate::value::{Raw, Value, Width};
+use crate::value::{Raw, Tag, Value, Width};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Trust {
@@ -127,6 +127,7 @@ pub(crate) fn component(
     module: u32,
     op: ComponentOp,
     arguments: &[Value],
+    transferred: &mut Vec<Tag>,
 ) -> Outcome {
     let operands = match arguments {
         [Value::Tuple(operands)] => operands.as_slice(),
@@ -178,7 +179,20 @@ pub(crate) fn component(
         option: program.option,
         result: program.result,
     };
-    match driver.component(request) {
+    let result = driver.component(request);
+    if let Action::Call { arguments, .. } = action
+        && !matches!(
+            result,
+            Err(ComponentError::Rejected(_) | ComponentError::Invalid(_))
+        )
+    {
+        // A borrow crosses as an integer. Only a whole owned argument carries a tag.
+        transferred.extend(arguments.iter().filter_map(|value| match value {
+            Value::Datum(wrapper) => wrapper.tag,
+            _ => None,
+        }));
+    }
+    match result {
         Ok(value) => done(value),
         Err(ComponentError::Rejected(message)) => Outcome::Failed {
             fail: crate::prim::Fail::Panic(message),

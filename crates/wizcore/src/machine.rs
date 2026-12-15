@@ -2284,6 +2284,21 @@ impl<'program> Machine<'program> {
                 crate::prim::done(Value::unit())
             }
             Prim::Files(op) => self.file_operation(op, &values)?,
+            Prim::Component(module, op) => {
+                let mut transferred = Vec::new();
+                let outcome = crate::foreign::component(
+                    self.program,
+                    self.driver,
+                    module,
+                    op,
+                    &values,
+                    &mut transferred,
+                );
+                for tag in transferred {
+                    self.retire(tag)?;
+                }
+                outcome
+            }
             _ => {
                 let mut host = crate::prim::Host::new(
                     self.program,

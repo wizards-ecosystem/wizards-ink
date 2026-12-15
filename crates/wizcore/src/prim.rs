@@ -353,9 +353,6 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
     let mut args = args.into_iter();
     let mut next = || args.next().unwrap_or(Value::Hole);
     match prim {
-        Prim::Component(module, op) => {
-            crate::foreign::component(program, host.driver, module, op, args.as_slice())
-        }
         Prim::NativeTwin(module) => {
             crate::foreign::native_twin(program, host.driver(), module, args.as_slice())
         }
@@ -1298,7 +1295,12 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
             matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
         )),
-        Prim::Revocable | Prim::Revoke | Prim::Files(_) | Prim::Net(_) | Prim::Process(_) => {
+        Prim::Revocable
+        | Prim::Revoke
+        | Prim::Files(_)
+        | Prim::Net(_)
+        | Prim::Process(_)
+        | Prim::Component(..) => {
             unreachable!("resource calls run on the machine")
         }
         Prim::Sleep
