@@ -240,15 +240,9 @@ def toolchain(directory: Path, wzi: Path) -> Path:
     """The toolchain tree the Wizzy compiler reads: the standard modules, the prelude, the language tables, the
     instruction rows and the `toolchain.toml` of stage 0's `wzi`."""
     sys.path.insert(0, str(ROOT / "scripts"))
-    from toolchain import toolchain_file
+    from toolchain import stage_library
 
-    library = directory / "lib" / "wizzy"
-    (library / "std").mkdir(parents=True)
-    source = ROOT / "crates/wizc/src"
-    tables = [ROOT / "crates/wizir/src/language.toml", ROOT / "crates/wizir/src/instructions.toml"]
-    for path in [*sorted((source / "standard").glob("*.wzi")), source / "prelude.wzi", *tables]:
-        shutil.copy(path, library / "std" / path.name)
-    (library / "toolchain.toml").write_text(toolchain_file(wzi), encoding="utf-8")
+    stage_library(directory / "lib" / "wizzy", wzi)
     return directory
 
 

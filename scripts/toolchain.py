@@ -94,6 +94,22 @@ def toolchain_file(wzi: Path) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
+def stage_library(library: Path, wzi: Path) -> None:
+    standard = library / "std"
+    standard.mkdir(parents=True)
+    sources = ROOT / "crates" / "wizc" / "src"
+    tables = ROOT / "crates" / "wizir" / "src"
+    for path in (
+        sources / "prelude.wzi",
+        *sorted((sources / "standard").glob("*.wzi")),
+        sources / "standard" / "explanations.md",
+        tables / "language.toml",
+        tables / "instructions.toml",
+    ):
+        shutil.copy2(path, standard)
+    (library / "toolchain.toml").write_text(toolchain_file(wzi), encoding="utf-8")
+
+
 def check_standard(compiler: Path) -> None:
     checked = subprocess.run(
         [str(compiler), "check", "--std", "--deny-warnings"],
@@ -210,19 +226,9 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False,
             shutil.copy2(library, wizzy / "bin")
         for item in target_files.values():
             shutil.copy2(item, files)
-        standard = wizzy / "std"
-        standard.mkdir()
-        sources = ROOT / "crates" / "wizc" / "src"
-        for source in (
-            *(path for path in (sources / "standard").iterdir() if path.is_file()),
-            sources / "prelude.wzi",
-            ROOT / "crates" / "wizir" / "src" / "language.toml",
-            ROOT / "crates" / "wizir" / "src" / "instructions.toml",
-        ):
-            shutil.copy2(source, standard)
         shutil.copytree(ROOT / "crates" / "wzi" / "skill", wizzy / "skill")
         seed = stage_root / "bin" / f"wzi{EXE}"
-        (wizzy / "toolchain.toml").write_text(toolchain_file(seed), encoding="utf-8")
+        stage_library(wizzy, seed)
         check_standard(seed)
         digests = {}
         for name in RUNTIME_ARCHIVES.values():

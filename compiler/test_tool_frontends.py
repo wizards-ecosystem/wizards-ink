@@ -17,7 +17,7 @@ from pathlib import Path
 COMPILER = Path(__file__).resolve().parent
 REPOSITORY = COMPILER.parent
 sys.path.insert(0, str(REPOSITORY / "scripts"))
-from toolchain import toolchain_file  # noqa: E402
+from toolchain import stage_library  # noqa: E402
 HANDLE = re.compile(r"ws_[0-9a-f]{32}")
 TIMEOUT = 150
 
@@ -185,12 +185,9 @@ def main():
         scratch = Path(scratch)
         toolchain = scratch / "toolchain"
         library = toolchain / "lib" / "wizzy"
-        shutil.copytree(REPOSITORY / "crates/wizc/src/standard", library / "std")
-        shutil.copytree(REPOSITORY / "crates/wzi/skill", library / "skill")
-        for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml", "wizir/src/instructions.toml"):
-            shutil.copy(REPOSITORY / "crates" / relative, library / "std")
         executable = Path(shutil.which(reference) or reference)
-        (library / "toolchain.toml").write_text(toolchain_file(executable))
+        stage_library(library, executable)
+        shutil.copytree(REPOSITORY / "crates/wzi/skill", library / "skill")
         (toolchain / "bin").mkdir()
         shutil.copy(executable.with_name("wizfiles" + executable.suffix), toolchain / "bin")
         host = "wizhost" + executable.suffix
