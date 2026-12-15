@@ -266,16 +266,17 @@ fn check_source(caps: Caps, standard: String, text: String, options: CheckOption
 {
     match source_issues(caps, standard, text) {
         Ok(Ok(found)) => {
+            let issues = diagnostics.ordered(found)
             if options.format == CheckFormat.Json {
                 let source = diagnostics.source("<stdin>", text.encode_utf8())
                 var entries = List<json.Value>()
-                for issue in diagnostics.ordered(found) {
+                for issue in issues {
                     entries.push(diagnostics.structured(source, issue))
                 }
                 io.write("{json.write(json.Value.Array(entries))}\n")
                 io.flush()
             } else {
-                write_diagnostics(text.encode_utf8(), found)
+                write_diagnostics(text.encode_utf8(), issues)
             }
             if found.any(fn(issue) { !issue.warning || options.deny }) {
                 exit(1)
@@ -288,7 +289,7 @@ fn check_source(caps: Caps, standard: String, text: String, options: CheckOption
 
 fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
     let source = diagnostics.source("<stdin>", bytes)
-    for issue in diagnostics.ordered(found) {
+    for issue in found {
         io.eprint("{diagnostics.render(source, issue)}\n\n")
     }
 }
