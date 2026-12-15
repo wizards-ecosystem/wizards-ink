@@ -17,7 +17,7 @@ fn settings_agree(case: &Case) -> Vec<String> {
         Ok(program) => program,
         Err(error) => return vec![format!("does not compile without propagation: {error}")],
     };
-    let mut mono = match vm::compile_mono(&built.checked, &units) {
+    let mono = match vm::compile_mono(&built.checked, &units) {
         Ok(program) => program,
         Err(error) => return vec![format!("mono image does not compile: {error}")],
     };
@@ -48,19 +48,46 @@ fn settings_agree(case: &Case) -> Vec<String> {
         format!("{setting} diverged\n  vm: {vm:?}\n  {setting}: {observed:?}")
     })
     .collect();
-    let unoptimized = observe_loaded(&built, case, &mono, false);
-    let unpropagated = observe_loaded(&built, case, &mono_unpropagated, true);
-    mono.without_frame_reuse();
-    let unpooled = observe_loaded(&built, case, &mono, true);
-    for (setting, run) in [
-        ("unoptimized native code", unoptimized),
-        ("native code without scalar propagation", unpropagated),
-        ("native code without frame reuse", unpooled),
-    ] {
-        match run {
-            Ok(native) => failures.extend(loaded_divergence(setting, &vm, &native)),
-            Err(error) => failures.push(format!("{setting}: native lowering failed: {error}")),
-        }
+    failures.extend(native_setting(
+        "native code without scalar propagation",
+        &vm,
+        observe_loaded(&built, case, &mono_unpropagated, true),
+    ));
+    failures.extend(native_settings(&mut built.with_program(mono), case, &vm));
+    failures
+}
+
+fn native_setting(
+    setting: &str,
+    vm: &Observed,
+    result: Result<Observed, String>,
+) -> Option<String> {
+    match result {
+        Ok(native) => loaded_divergence(setting, vm, &native),
+        Err(error) => Some(format!("{setting}: native lowering failed: {error}")),
+    }
+}
+
+fn native_settings(built: &mut Built, case: &Case, vm: &Observed) -> Vec<String> {
+    let unoptimized = observe_loaded(built, case, &built.program, false);
+    built.program.without_frame_reuse();
+    let unpooled = observe_loaded(built, case, &built.program, true);
+    [
+        native_setting("unoptimized native code", vm, unoptimized),
+        native_setting("native code without frame reuse", vm, unpooled),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn image_settings(mut built: Built, case: &Case, vm: &Observed) -> Vec<String> {
+    let mut failures = native_settings(&mut built, case, vm);
+    let unpooled = observe(&built, case, Engine::Compiled(&built.program));
+    if &unpooled != vm {
+        failures.push(format!(
+            "the VM without frame reuse diverged\n  vm: {vm:?}\n  without reuse: {unpooled:?}"
+        ));
     }
     failures
 }

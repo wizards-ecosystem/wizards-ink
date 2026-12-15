@@ -157,6 +157,16 @@ struct Built {
     allowance: Allowance,
 }
 
+impl Built {
+    fn with_program(self, program: Program) -> Self {
+        Self {
+            launch: derived(&self, &program),
+            program,
+            ..self
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Debug)]
 struct Observed {
     stdout: Vec<u8>,

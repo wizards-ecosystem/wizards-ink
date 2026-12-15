@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import hashlib
 import importlib.util
 import json
 import os
@@ -251,12 +250,16 @@ NIGHTLY = "+nightly-2026-09-01"
 # stack for use-after-return would move off the thread's stack, so that check is off.
 # `wizzy_asan` poisons the heap's pooled blocks, the manual poisoning AddressSanitizer
 # documents for a pooling allocator (Serebryany et al., USENIX ATC 2012).
-ASAN: Command = (
-    "env", "RUSTFLAGS=-Zsanitizer=address --cfg wizzy_asan",
+ASAN_ENV = (
+    "RUSTFLAGS=-Zsanitizer=address --cfg wizzy_asan",
     "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
-    "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
-    "-p", "wizc", "--test", "corpus", "--test", "differential", "--locked",
 )
+
+ASAN_CORPUS: Command = (
+    "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+    "-p", "wizc", "--locked", "--test", "corpus",
+)
+ASAN: Command = ("env", *ASAN_ENV, *ASAN_CORPUS, "--test", "differential")
 
 # Exercise the counted objects and their cleanup directly, without entering generated code.
 MIRI_TEST: Command = (
@@ -415,10 +418,12 @@ def soak_commands(directory: Path) -> tuple[Command, ...]:
 
 def bootstrap_commands(directory: Path) -> tuple[Command, ...]:
     out = str(directory / "bootstrap")
-    return (PY, "scripts/verify.py", "bootstrap", "--out", out), (PY, "scripts/verify.py", "generations", out)
+    return (
+        (PY, "scripts/verify.py", "bootstrap", "--out", out),
+        (PY, "scripts/verify.py", "generations", out, "--asan"),
+    )
 
 
-# A job given as a function runs its commands in a temporary directory it is handed.
 NIGHT: dict[str, tuple[Command, ...] | Callable[[Path], tuple[Command, ...]]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"),),
     "soak": soak_commands,
@@ -620,9 +625,12 @@ def bootstrap(args: argparse.Namespace) -> int:
 
 def generations(args: argparse.Namespace) -> int:
     out = args.retained.resolve()
+    runner = (
+        (*ASAN_ENV, *ASAN_CORPUS, "--profile", "fuzz") if args.asan
+        else (*TEST, "--workspace", "--test", "corpus")
+    )
     compare = (
-        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}",
-        *TEST, "--workspace", "--test", "corpus",
+        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}", *runner,
         "--", "--ignored", "--exact", GENERATIONS, "--nocapture",
     )
     host = out / "toolchain" / "bin" / f"wzi{bootstrap_artifacts.EXE}"
@@ -725,9 +733,9 @@ def retain(job: str, out: Path, revision: str) -> None:
 
 def write_manifest(out: Path, manifest: dict) -> None:
     manifest["files"] = {
-        path.relative_to(out).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        path.relative_to(out).as_posix(): bootstrap_artifacts.fingerprint(path)["sha256"]
         for path in sorted(out.rglob("*"))
-        if path.is_file() and path.name != "manifest.json"
+        if path.is_file() and path != out / "manifest.json"
     }
     with open(out / "manifest.json", "w", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
@@ -817,7 +825,7 @@ def night(args: argparse.Namespace) -> int:
     if args.dry:
         for name, commands in jobs.items():
             if callable(commands):
-                commands = commands(Path("<temporary>"))
+                commands = commands(Path("<evidence>" if name == "bootstrap" else "<temporary>"))
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
@@ -857,8 +865,11 @@ def night(args: argparse.Namespace) -> int:
     try:
         for job, commands in jobs.items():
             if callable(commands):
-                directory = resources.enter_context(TemporaryDirectory(prefix=f"wizzy-{job}-"))
-                commands = commands(Path(directory))
+                if job == "bootstrap":
+                    commands = commands(out.resolve())
+                else:
+                    directory = resources.enter_context(TemporaryDirectory(prefix=f"wizzy-{job}-"))
+                    commands = commands(Path(directory))
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
             for path in retained(job):
@@ -912,6 +923,7 @@ def main(argv: list[str] | None = None) -> int:
     one.set_defaults(run=bootstrap)
     one = moments.add_parser("generations", parents=[dry], help="compare retained A, B, C and B on the VM")
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
+    one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
     one.set_defaults(run=generations)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")

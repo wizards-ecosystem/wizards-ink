@@ -1281,8 +1281,18 @@ fails, the image command must give the same load error and write no image. The r
 verifies each run case's image against its source, then compares programs that have a
 `main` with stage 0, the native tier and the recorded answer. The Core interpreter
 judges the covered fragment against the same FIFO run, including host observations.
-The worker pool reports failures across the corpus. Alternate schedules have separate
-checks.
+The runner uses native B's output after comparing it byte for byte with A, C and
+the VM. Each runnable image supplies its own launch under the case's grants.
+The same image runs with native optimization off and with frame reuse off in
+each engine. The scheduling sweep replays 256 PCT schedules for each concurrent
+program and applies the same Core coverage threshold as the stage 0 sweep.
+The stage 0 sweep also switches off scalar propagation during compilation.
+
+On Linux, `generations --asan` builds the comparison harness and runtime with
+AddressSanitizer. The night job uses this mode and keeps the compilers, images,
+toolchain and bootstrap manifest under `bootstrap/` beside the run logs.
+The outer manifest includes the digest of the bootstrap manifest. The separate
+stage 0 sanitizer job still covers the corpus and generated programs.
 
 `verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
 Use `WIZZY_CASES` with Cargo directly to debug a subset.

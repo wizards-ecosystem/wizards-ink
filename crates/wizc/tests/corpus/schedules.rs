@@ -92,131 +92,149 @@ fn laws_broken(run: &Run, recorded_deadlock: bool) -> Vec<String> {
     broken
 }
 
-/// A concurrent program, one whose FIFO run chooses two tasks, under that schedule and `seeds` PCT schedules
-/// (Burckhardt et al., ASPLOS 2010) on the simulated host: every run keeps `laws_broken`'s laws and replays exactly from its
-/// recording. The language promises no output under another schedule, so the judge of a schedule's output is the
-/// oracle given the same decisions, once per distinct decision sequence.
-fn schedules_hold(
-    case: &Case,
+pub(super) struct Sweep {
     seeds: u64,
-    watch: bool,
-    explored: &AtomicUsize,
-    replays: &Mutex<Replays>,
-) -> Vec<String> {
-    let built = match built_of(case, case.project.as_deref()) {
-        Ok(built) => built,
-        Err(error) => return vec![error],
-    };
-    if built.checked.main_entry().is_none() {
-        return Vec::new();
-    }
-    let fifo = scheduled(&built, case, scheduled_by(ScheduleStrategy::Fifo));
-    let decisions = fifo.driver.decisions();
-    if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
-        return Vec::new();
-    }
-    let mut failures: Vec<String> = laws_broken(&fifo, fifo.deadlocked)
-        .into_iter()
-        .map(|law| format!("FIFO: {law}"))
-        .collect();
-    explored.fetch_add(1, Ordering::Relaxed);
-    let steps = decisions.len().saturating_sub(1) as u64;
-    let mut replayed_on_oracle = BTreeSet::new();
-    let mut not_judged = None;
-    for seed in 0..seeds {
-        let strategy = ScheduleStrategy::Pct {
-            seed,
-            depth: PCT_DEPTH,
-            steps,
-        };
-        let run = scheduled(&built, case, scheduled_by(strategy));
-        let decisions = run.driver.decisions();
-        let schedule = format!(
-            "PCT seed {seed}, {} decisions, first {:?}",
-            decisions.len(),
-            &decisions[..decisions.len().min(64)]
-        );
-        failures.extend(
-            laws_broken(&run, fifo.deadlocked)
-                .into_iter()
-                .map(|law| format!("{schedule}: {law}")),
-        );
-        if replayed_on_oracle.insert(decisions.to_vec()) {
-            match oracle_replays(
-                case,
-                &built,
-                &run.observed,
-                run.driver.host_occurrences(),
-                decisions,
-                watch,
-            ) {
-                Judgement::Agree(_) => {}
-                Judgement::NotJudged(why) => not_judged = Some(why),
-                Judgement::Fails(failure) => failures.push(format!("{schedule}: {failure}")),
-            }
-        }
-        let replayed = scheduled(
-            &built,
-            case,
-            SimulationDriver::replay(run.driver.recording()),
-        );
-        if let Some(divergence) = replayed.driver.divergence() {
-            failures.push(format!("{schedule}: its replay diverged: {divergence}"));
-        } else if replayed.observed != run.observed {
-            failures.push(format!(
-                "{schedule}: its replay gave {:?}, not {:?}",
-                replayed.observed, run.observed
-            ));
-        }
-    }
-    let mut replays = replays.lock().unwrap();
-    if let Some(why) = not_judged {
-        replays.not_judged.insert(case.label.clone(), why);
-    } else {
-        replays
-            .judged
-            .insert(case.label.clone(), replayed_on_oracle.len());
-    }
-    failures
+    full: bool,
+    explored: AtomicUsize,
+    replays: Mutex<Replays>,
 }
 
-/// `watch` counts the oracle's owners as it goes; `floor` holds the full sweep to `REPLAYED`.
-fn schedules_explored(sample: usize, seeds: u64, watch: bool, floor: bool) {
-    let explored = AtomicUsize::new(0);
-    let replays = Mutex::new(Replays::default());
-    let mut failures = on_workers(&cases(), sample, |case| {
-        schedules_hold(case, seeds, watch, &explored, &replays)
-    });
-    let replays = replays.into_inner().unwrap();
-    eprintln!(
-        "schedules: {} concurrent programs under {seeds} PCT schedules each; the oracle judged {} on {} distinct schedules, {} not judged",
-        explored.load(Ordering::Relaxed),
-        replays.judged.len(),
-        replays.judged.values().sum::<usize>(),
-        replays.not_judged.len()
-    );
-    for (label, schedules) in &replays.judged {
-        eprintln!("  judged: {label}: {schedules} schedules");
+impl Sweep {
+    fn new(seeds: u64, full: bool) -> Self {
+        Self {
+            seeds,
+            full,
+            explored: AtomicUsize::new(0),
+            replays: Mutex::new(Replays::default()),
+        }
     }
-    for (label, why) in &replays.not_judged {
-        eprintln!("  not judged: {label}: {why}");
+
+    pub(super) fn full() -> Self {
+        Self::new(256, true)
     }
-    if floor && replays.judged.len() < REPLAYED {
-        failures.push(format!(
+
+    /// A concurrent program, one whose FIFO run chooses two tasks, under that schedule and `seeds` PCT schedules
+    /// (Burckhardt et al., ASPLOS 2010) on the simulated host: every run keeps `laws_broken`'s laws and replays exactly from its
+    /// recording. The language promises no output under another schedule, so the judge of a schedule's output is the
+    /// oracle given the same decisions, once per distinct decision sequence.
+    pub(super) fn check(&self, case: &Case, built: &Built) -> Vec<String> {
+        let fifo = scheduled(built, case, scheduled_by(ScheduleStrategy::Fifo));
+        let decisions = fifo.driver.decisions();
+        if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
+            return Vec::new();
+        }
+        let mut failures: Vec<String> = laws_broken(&fifo, fifo.deadlocked)
+            .into_iter()
+            .map(|law| format!("FIFO: {law}"))
+            .collect();
+        self.explored.fetch_add(1, Ordering::Relaxed);
+        let steps = decisions.len().saturating_sub(1) as u64;
+        let mut replayed_on_oracle = BTreeSet::new();
+        let mut not_judged = None;
+        for seed in 0..self.seeds {
+            let strategy = ScheduleStrategy::Pct {
+                seed,
+                depth: PCT_DEPTH,
+                steps,
+            };
+            let run = scheduled(built, case, scheduled_by(strategy));
+            let decisions = run.driver.decisions();
+            let schedule = format!(
+                "PCT seed {seed}, {} decisions, first {:?}",
+                decisions.len(),
+                &decisions[..decisions.len().min(64)]
+            );
+            failures.extend(
+                laws_broken(&run, fifo.deadlocked)
+                    .into_iter()
+                    .map(|law| format!("{schedule}: {law}")),
+            );
+            if replayed_on_oracle.insert(decisions.to_vec()) {
+                match oracle_replays(
+                    case,
+                    built,
+                    &run.observed,
+                    run.driver.host_occurrences(),
+                    decisions,
+                    self.full,
+                ) {
+                    Judgement::Agree(_) => {}
+                    Judgement::NotJudged(why) => not_judged = Some(why),
+                    Judgement::Fails(failure) => failures.push(format!("{schedule}: {failure}")),
+                }
+            }
+            let replayed = scheduled(
+                built,
+                case,
+                SimulationDriver::replay(run.driver.recording()),
+            );
+            if let Some(divergence) = replayed.driver.divergence() {
+                failures.push(format!("{schedule}: its replay diverged: {divergence}"));
+            } else if replayed.observed != run.observed {
+                failures.push(format!(
+                    "{schedule}: its replay gave {:?}, not {:?}",
+                    replayed.observed, run.observed
+                ));
+            }
+        }
+        let mut replays = self.replays.lock().unwrap();
+        if let Some(why) = not_judged {
+            replays.not_judged.insert(case.label.clone(), why);
+        } else {
+            replays
+                .judged
+                .insert(case.label.clone(), replayed_on_oracle.len());
+        }
+        failures
+    }
+
+    pub(super) fn finish(self, failures: &mut Vec<String>) {
+        let seeds = self.seeds;
+        let replays = self.replays.into_inner().unwrap();
+        eprintln!(
+            "schedules: {} concurrent programs under {seeds} PCT schedules each; the oracle judged {} on {} distinct schedules, {} not judged",
+            self.explored.load(Ordering::Relaxed),
+            replays.judged.len(),
+            replays.judged.values().sum::<usize>(),
+            replays.not_judged.len()
+        );
+        for (label, schedules) in &replays.judged {
+            eprintln!("  judged: {label}: {schedules} schedules");
+        }
+        for (label, why) in &replays.not_judged {
+            eprintln!("  not judged: {label}: {why}");
+        }
+        if self.full && replays.judged.len() < REPLAYED {
+            failures.push(format!(
             "the oracle judged the schedules of {} concurrent programs, fewer than the {REPLAYED} it judged before",
             replays.judged.len()
         ));
+        }
     }
+}
+
+fn schedules_explored(sample: usize, sweep: Sweep) {
+    let mut failures = on_workers(&cases(), sample, |case| {
+        let built = match built_of(case, case.project.as_deref()) {
+            Ok(built) => built,
+            Err(error) => return vec![error],
+        };
+        if built.checked.main_entry().is_none() {
+            return Vec::new();
+        }
+        sweep.check(case, &built)
+    });
+    sweep.finish(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn a_sample_of_concurrent_programs_holds_under_pct_schedules() {
-    schedules_explored(2, 4, false, false);
+    schedules_explored(2, Sweep::new(4, false));
 }
 
 #[test]
 #[ignore = "every concurrent program, run by the nightly soak"]
 fn every_concurrent_program_holds_under_pct_schedules() {
-    schedules_explored(1, 256, true, true);
+    schedules_explored(1, Sweep::full());
 }

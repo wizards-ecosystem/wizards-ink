@@ -403,6 +403,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
         program: &b.program,
         record: &b.record,
         host: &host,
+        sweep: None,
     };
     let probe = |input: &Path, args: &[&str], code| {
         compilers.compare(&fs::read(input).unwrap(), args, code)
@@ -732,6 +733,7 @@ struct Generations<'run> {
     program: &'run Program,
     record: &'run LaunchRecord,
     host: &'run Host,
+    sweep: Option<&'run crate::schedules::Sweep>,
 }
 
 impl Generations<'_> {
@@ -758,7 +760,7 @@ impl Generations<'_> {
             panic!("{args:?}: {failure}");
         }
         assert_eq!(result.code, code, "{args:?}: {}", driver.stderr);
-        for compiler in self.executables {
+        let native = |compiler: &Path| {
             let mut child = Command::new(compiler)
                 .current_dir(self.directory)
                 .env_clear()
@@ -793,8 +795,12 @@ impl Generations<'_> {
                 driver.stderr.as_bytes(),
                 &output.stderr,
             );
-        }
-        (driver.stdout, driver.stderr)
+            output.stdout
+        };
+        let [a, b, c] = self.executables;
+        native(a);
+        native(c);
+        (native(b), driver.stderr)
     }
 }
 
@@ -868,12 +874,14 @@ fn retained_generations_compare_corpus() {
         launch,
         profile: ExecutionProfile::default(),
     };
+    let sweep = crate::schedules::Sweep::full();
     let generations = Generations {
         executables: compilers.each_ref().map(PathBuf::as_path),
         program: &b,
         host: &standard,
         record: &record,
         directory: &first,
+        sweep: Some(&sweep),
     };
     let chosen: Vec<_> = cases()
         .into_iter()
@@ -898,6 +906,7 @@ fn retained_generations_compare_corpus() {
     if std::env::var_os("WIZZY_CASES").is_none() {
         assert!(chosen.iter().any(|case| case.label == "compiler"));
         failures.extend(tally.into_inner().unwrap().summary(true));
+        sweep.finish(&mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     let projects = chosen.iter().filter(|case| case.project.is_some()).count();
@@ -961,7 +970,7 @@ impl Generations<'_> {
             .expect("stage 0 builds the compiler");
         let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
         assert!(expected.is_empty(), "stage 0 diagnostics: {expected:?}");
-        compare_built(case, &built, &image, tally)
+        self.compare_built(case, built, &image, tally)
     }
 
     fn diagnostics(&self, source: &[u8], args: &[&str], expected: &[wizc::api::FileDiagnostic]) {
@@ -1006,7 +1015,7 @@ impl Generations<'_> {
         }
         let bytes = self.compare(input, &["internal", "image", &case.file], 0);
         let built = built_of(case, None).expect("stage 0 builds the run case");
-        compare_built(case, &built, &bytes, tally)
+        self.compare_built(case, built, &bytes, tally)
     }
 
     fn project(&self, case: &Case, disk: &Path, tally: &Mutex<OracleTally>) -> Vec<String> {
@@ -1047,40 +1056,46 @@ impl Generations<'_> {
         let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
         project.diagnostics(b"", &check, &expected);
         let bytes = project.compare(b"", &args, 0);
-        compare_built(case, &built, &bytes, tally)
+        self.compare_built(case, built, &bytes, tally)
     }
-}
 
-fn compare_built(
-    case: &Case,
-    built: &Built,
-    bytes: &[u8],
-    tally: &Mutex<OracleTally>,
-) -> Vec<String> {
-    let program = image::decode(bytes).expect("the image verifies");
-    if built.checked.main_entry().is_none() {
-        let judgement = crate::oracle::Judgement::NotJudged("it has no main".to_string());
-        return tally
-            .lock()
-            .unwrap()
-            .record(case, judgement)
-            .into_iter()
-            .collect();
+    fn compare_built(
+        &self,
+        case: &Case,
+        built: Built,
+        bytes: &[u8],
+        tally: &Mutex<OracleTally>,
+    ) -> Vec<String> {
+        let program = image::decode(bytes).expect("the image verifies");
+        if built.checked.main_entry().is_none() {
+            let judgement = crate::oracle::Judgement::NotJudged("it has no main".to_string());
+            return tally
+                .lock()
+                .unwrap()
+                .record(case, judgement)
+                .into_iter()
+                .collect();
+        }
+        let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+        let (run, mut failures) = compare_image_on(case, &built, &program, &mut driver);
+        failures.extend(super::compare(case, &run, false));
+        let judgement = crate::oracle::judge(
+            &built,
+            case,
+            &run,
+            driver.host_occurrences(),
+            wizcore::Schedule::Fifo,
+            Some(driver.decisions()),
+            true,
+        );
+        if let Some(failure) = tally.lock().unwrap().record(case, judgement) {
+            failures.push(failure);
+        }
+        if let Some(sweep) = self.sweep {
+            let native = built.with_program(program);
+            failures.extend(sweep.check(case, &native));
+            failures.extend(crate::settings::image_settings(native, case, &run));
+        }
+        failures
     }
-    let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-    let (run, mut failures) = compare_image_on(case, built, &program, &mut driver);
-    failures.extend(super::compare(case, &run, false));
-    let judgement = crate::oracle::judge(
-        built,
-        case,
-        &run,
-        driver.host_occurrences(),
-        wizcore::Schedule::Fifo,
-        Some(driver.decisions()),
-        true,
-    );
-    if let Some(failure) = tally.lock().unwrap().record(case, judgement) {
-        failures.push(failure);
-    }
-    failures
 }
