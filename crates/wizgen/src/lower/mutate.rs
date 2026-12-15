@@ -7,7 +7,7 @@ use wizir::code::{Reg, Type};
 
 use super::body::Emit;
 use super::layouts::Form;
-use super::places::Target;
+use super::places::{Location, Target};
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn builtin(
@@ -23,6 +23,33 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         match (kind, writes.as_slice()) {
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,
             (B::ListLen | B::BytesLen, []) => self.iter_len(dst, start)?,
+            (
+                B::ListContains | B::ListIndexOf | B::ListMin | B::ListMax | B::ListInsertionPoint,
+                [],
+            ) => self.search(dst, kind, start)?,
+            (B::ListSort | B::ListSwap, [receiver]) if receiver.param == 0 => {
+                let target = self.project(receiver.source.place, true)?;
+                self.reorder(kind, start, target)?;
+                self.write(dst, &[])?;
+            }
+            (B::ListSorted, []) => {
+                let layout = self.read_layout(start)?;
+                if matches!(self.typing.before(self.pc, start), Some(Type::Lent(_))) {
+                    let values = self.read(start)?;
+                    self.retain(values[0]);
+                    self.own(start, values[0]);
+                }
+                let values = self.reorder(
+                    kind,
+                    start,
+                    Target {
+                        location: Location::Register(start),
+                        layout,
+                    },
+                )?;
+                self.take(start);
+                self.write(dst, &values)?;
+            }
             (B::ListGet | B::BytesGet, []) => {
                 let sequence = self.sequence(start)?;
                 let layout = self.read_layout(start)?;
@@ -32,12 +59,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             (B::ListPush | B::BytesPush | B::ListPop, [receiver]) if receiver.param == 0 => {
                 let target = self.project(receiver.source.place, true)?;
                 let values = self.load_target(target)?;
-                let pop = kind == B::ListPop;
-                let sequence = self.reserve(target, &values, u32::from(!pop))?;
-                if pop {
+                if kind == B::ListPop {
+                    let sequence: [Value; 3] =
+                        values.try_into().map_err(|_| "pop requires a sequence")?;
                     let index = self.b.ins().iadd_imm_s(sequence[2], -1);
                     self.lookup(dst, sequence, target.layout, index, Some(target))?;
                 } else {
+                    let sequence = self.reserve(target, &values, 1)?;
                     self.push(target, sequence, start + 1)?;
                     self.write(dst, &[])?;
                 }
@@ -166,7 +194,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.resize(target, sequence, len)
     }
 
-    fn lookup(
+    pub(super) fn lookup(
         &mut self,
         dst: Reg,
         sequence: [Value; 3],
@@ -175,39 +203,61 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         pop: Option<Target>,
     ) -> Result<(), String> {
         let element = self.element_layout(layout)?;
-        let option = self.result_layout()?;
-        let some = &self.compiler.layouts.layout(option).variants[0];
-        let (size, offset) = (some.size, some.fields[0].offset);
-        let found = self.b.create_block();
-        let missing = self.b.create_block();
-        let done = self.b.create_block();
-        self.b.append_block_param(done, types::I64);
         let inside = self
             .b
             .ins()
             .icmp(IntCC::UnsignedLessThan, index, sequence[2]);
+        self.option_if(dst, inside, |emit, option| {
+            let sequence = if let Some(target) = pop {
+                emit.reserve(target, &sequence, 0)?
+            } else {
+                sequence
+            };
+            let (some, payload) = emit.some_storage(option)?;
+            let address = emit.unchecked_element(&sequence, element, index)?;
+            let values = emit.load_element(address, element);
+            if let Some(target) = pop {
+                emit.resize(target, sequence, index)?;
+            } else if emit.counted_layout(element) {
+                emit.retain(values[0]);
+            }
+            emit.store_element(payload, element, &values)?;
+            Ok(some)
+        })
+    }
+
+    pub(super) fn option_if(
+        &mut self,
+        dst: Reg,
+        inside: Value,
+        fill: impl FnOnce(&mut Self, LayoutId) -> Result<Value, String>,
+    ) -> Result<(), String> {
+        let option = self.result_layout()?;
+        let found = self.b.create_block();
+        let missing = self.b.create_block();
+        let done = self.b.create_block();
+        self.b.append_block_param(done, types::I64);
         self.b.ins().brif(inside, found, &[], missing, &[]);
         self.b.switch_to_block(missing);
         let none = self.static_value(option, super::Static::Variant(1))?;
         self.b.ins().jump(done, &[none.into()]);
         self.b.switch_to_block(found);
+        let some = fill(self, option)?;
+        self.b.ins().jump(done, &[some.into()]);
+        self.b.switch_to_block(done);
+        let result = self.b.block_params(done)[0];
+        self.write(dst, &[result])
+    }
+
+    pub(super) fn some_storage(&mut self, option: LayoutId) -> Result<(Value, Value), String> {
+        let some = &self.compiler.layouts.layout(option).variants[0];
+        let (size, offset) = (some.size, some.fields[0].offset);
         let id = self.b.ins().iconst(types::I32, i64::from(option.0));
         let size = self.b.ins().iconst(types::I64, i64::from(size));
         let call = self.b.ins().call(self.runtime.alloc, &[self.ctx, id, size]);
         let some = self.b.inst_results(call)[0];
         self.allocated(some);
-        let address = self.unchecked_element(&sequence, element, index)?;
-        let values = self.load_element(address, element);
-        if let Some(target) = pop {
-            self.resize(target, sequence, index)?;
-        } else if self.counted_layout(element) {
-            self.retain(values[0]);
-        }
         let payload = self.b.ins().iadd_imm_s(some, i64::from(offset));
-        self.store_element(payload, element, &values)?;
-        self.b.ins().jump(done, &[some.into()]);
-        self.b.switch_to_block(done);
-        let result = self.b.block_params(done)[0];
-        self.write(dst, &[result])
+        Ok((some, payload))
     }
 }

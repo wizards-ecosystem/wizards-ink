@@ -37,6 +37,10 @@ impl<'data> Objects<'data> {
         }
     }
 
+    pub(super) fn table(&self) -> Table<'data> {
+        self.table
+    }
+
     pub fn stats(&self) -> Stats {
         self.pool.stats()
     }
@@ -128,7 +132,7 @@ impl<'data> Objects<'data> {
         let (kind, size, offsets) = self.table.payload(header.layout, header.tag);
         match kind {
             Kind::Scalar => unreachable!("a scalar has no header"),
-            Kind::Block => Extent {
+            Kind::Block | Kind::Desc => Extent {
                 bytes: size,
                 base: 0,
                 count: 1,

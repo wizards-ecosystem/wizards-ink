@@ -94,6 +94,26 @@ unsafe fn active<R>(context: *mut Context, visit: impl FnOnce(&mut Task<'_, '_>)
     unsafe { visit(&mut *(*context).task.cast::<Task<'_, '_>>()) }
 }
 
+pub(super) unsafe fn inspect<R>(
+    context: *mut Context,
+    site: SiteId,
+    operation: impl FnOnce(super::layouts::Table<'_>) -> Result<R, Refused>,
+) -> Option<R> {
+    // SAFETY: Runtime operations inspect immutable layout data while the current task is stopped.
+    unsafe {
+        active(context, |task| {
+            let table = task.memory.borrow().table();
+            match operation(table) {
+                Ok(result) => Some(result),
+                Err(error) => {
+                    task.unwind.raise(Cause::Memory(error), Some(site));
+                    None
+                }
+            }
+        })
+    }
+}
+
 pub(super) unsafe fn panic_at(context: *mut Context, site: SiteId, message: String) -> Status {
     // SAFETY: A runtime entry is called on the running task.
     unsafe {

@@ -3,7 +3,7 @@ use std::mem::{align_of, offset_of, size_of};
 use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::object::ObjectModule;
 use cranelift::prelude::types;
-use wizexec::compiled::layouts::{Layout, Payload, StaticTable, Table};
+use wizexec::compiled::layouts::{Layout, Payload, Slot, StaticTable, Table};
 
 pub(super) fn define(
     module: &mut ObjectModule,
@@ -65,6 +65,16 @@ pub(super) fn define(
             base + offset_of!(Payload, pointers),
             row.pointers,
         );
+        write_u32(
+            &mut payloads,
+            base + offset_of!(Payload, slot_start),
+            row.slot_start,
+        );
+        write_u32(
+            &mut payloads,
+            base + offset_of!(Payload, slot_count),
+            row.slot_count,
+        );
     }
     let payloads_id = define_array(
         module,
@@ -79,6 +89,15 @@ pub(super) fn define(
         write_u32(&mut offsets, index * size_of::<u32>(), offset);
     }
     let offsets_id = define_array(module, DataDescription::new(), offsets, align_of::<u32>())?;
+
+    let slot_bytes = byte_count(table.slots.len(), size_of::<Slot>())?;
+    let mut slots = vec![0; slot_bytes.max(size_of::<Slot>())];
+    for (index, slot) in table.slots.iter().enumerate() {
+        let base = index * size_of::<Slot>();
+        write_u32(&mut slots, base + offset_of!(Slot, offset), slot.offset);
+        write_u32(&mut slots, base + offset_of!(Slot, repr), slot.repr as u32);
+    }
+    let slots_id = define_array(module, DataDescription::new(), slots, align_of::<Slot>())?;
 
     let mut root = vec![0; size_of::<StaticTable>()];
     write_u64(
@@ -96,11 +115,17 @@ pub(super) fn define(
         offset_of!(StaticTable, offset_count),
         table.offsets.len() as u64,
     );
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, slot_count),
+        table.slots.len() as u64,
+    );
     let mut description = DataDescription::new();
     for (offset, data) in [
         (offset_of!(StaticTable, layouts), layouts_id),
         (offset_of!(StaticTable, payloads), payloads_id),
         (offset_of!(StaticTable, offsets), offsets_id),
+        (offset_of!(StaticTable, slots), slots_id),
     ] {
         let reference = module.declare_data_in_data(data, &mut description);
         description.write_data_addr(offset as u32, reference, 0);

@@ -2,9 +2,10 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{BodyId, Mode, ParamMode, Reg, Root, Shape, Type};
+use wizir::code::{BodyId, Mode, ParamMode, Reg, Shape, Type};
 
 use super::body::Emit;
+use super::places::Location;
 use super::signatures::parts;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
@@ -76,37 +77,56 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let id = self.compiler.declare(target)?;
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
         self.checkpoint(true);
-        let mut args = vec![self.ctx];
         let mut writebacks = Vec::new();
-        let mut lent = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
-            let source = start + i as u32;
-            let (reg, copy) = if param.mode == ParamMode::Inout {
+            if param.mode == ParamMode::Inout {
                 let write = program.writebacks[writes as usize]
                     .iter()
-                    .find(|w| w.param == i as u32)
+                    .find(|write| write.param == i as u32)
                     .ok_or("missing inout writeback")?;
-                let place = write.source.place;
-                let Root::Local(reg) = place.root else {
-                    return Err("native inout capture".to_owned());
-                };
-                if place.path != 0 {
-                    return Err("native inout path".to_owned());
+                let target = self.project(write.source.place, true)?;
+                writebacks.push((target, write.source.mode == Mode::Copy));
+            }
+        }
+        let mut destinations = writebacks.iter().copied();
+        let mut args = vec![self.ctx];
+        let mut lent = Vec::new();
+        for (i, param) in callee.params.iter().enumerate() {
+            if param.mode == ParamMode::Inout {
+                let (target, copy) = destinations.next().ok_or("missing inout destination")?;
+                let values = self.load_target(target)?;
+                if self.counted_layout(target.layout) {
+                    if copy {
+                        self.retain(values[0]);
+                    } else {
+                        match target.location {
+                            Location::Register(reg) => {
+                                self.take(reg);
+                            }
+                            Location::Memory(address) => {
+                                let empty = self.b.ins().iconst(types::I64, 0);
+                                self.b
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), empty, address, 0);
+                            }
+                            Location::Window(_) => {
+                                return Err(
+                                    "native slice replacement needs a backing sequence".to_owned()
+                                );
+                            }
+                        }
+                    }
                 }
-                writebacks.push((reg, self.read_layout(reg)?));
-                (reg, write.source.mode == Mode::Copy)
-            } else {
-                (source, false)
-            };
+                args.extend(values);
+                continue;
+            }
+            let reg = start + i as u32;
             let values = self.read(reg)?;
             if matches!(callee.entry[i], Type::Lent(_)) {
                 lent.push(reg);
-            } else if copy || matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_))) {
+            } else if matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_))) {
                 let id = self.read_layout(reg)?;
-                if !matches!(
-                    self.compiler.layouts.layout(id).form,
-                    super::layouts::Form::Scalar(_)
-                ) {
+                if self.counted_layout(id) {
                     self.retain(values[0]);
                 }
             } else {
@@ -132,16 +152,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let layout = self.result_layout()?;
         let width = parts(self.compiler.layouts.layout(layout)).len();
         let mut next = 1 + width;
-        for (reg, id) in writebacks {
-            let width = parts(self.compiler.layouts.layout(id)).len();
-            self.release(reg);
-            self.set(reg, &returned[next..next + width]);
-            if !matches!(
-                self.compiler.layouts.layout(id).form,
-                super::layouts::Form::Scalar(_)
-            ) {
-                self.own(reg, returned[next]);
+        for (target, copy) in writebacks {
+            let width = parts(self.compiler.layouts.layout(target.layout)).len();
+            if copy && self.counted_layout(target.layout) {
+                let previous = self.load_target(target)?;
+                self.release_pointer(previous[0]);
             }
+            self.store_target(target, &returned[next..next + width])?;
             next += width;
         }
         self.write(dst, &returned[1..][..width])

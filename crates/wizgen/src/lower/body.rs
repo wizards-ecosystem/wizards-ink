@@ -334,7 +334,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return self.compare_text(op, dst, a, b.ok_or("missing text operand")?);
         }
         let Form::Scalar(scalar) = form else {
-            return Err(format!("unsupported native operands {form:?}"));
+            return self.compare_aggregate(op, dst, a, b.ok_or("missing comparison operand")?);
         };
         if let Scalar::Fixed(kind) = scalar
             && kind.bits() == 128

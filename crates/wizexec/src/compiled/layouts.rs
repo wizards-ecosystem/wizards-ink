@@ -6,8 +6,38 @@ use super::abi::{Close, LayoutId};
 pub enum Kind {
     Scalar,
     Block,
+    Desc,
     Text,
     Buffer,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repr {
+    Unit,
+    Bool,
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+    Float,
+    F32,
+    F64,
+    Pointer,
+    Sequence,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub offset: u32,
+    pub repr: Repr,
 }
 
 #[repr(C)]
@@ -25,6 +55,8 @@ pub struct Payload {
     pub bytes: u32,
     pub first: u32,
     pub pointers: u32,
+    pub slot_start: u32,
+    pub slot_count: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,16 +64,27 @@ pub struct Table<'data> {
     pub layouts: &'data [Layout],
     pub payloads: &'data [Payload],
     pub offsets: &'data [u32],
+    pub slots: &'data [Slot],
 }
 
 impl<'data> Table<'data> {
-    pub(super) fn payload(self, id: LayoutId, tag: u32) -> (Kind, usize, &'data [u32]) {
+    fn variant(self, id: LayoutId, tag: u32) -> (Kind, Payload) {
         let row = self.layouts[id.0 as usize];
         assert!(tag < row.variants);
-        let payload = self.payloads[row.first as usize + tag as usize];
+        (row.kind, self.payloads[row.first as usize + tag as usize])
+    }
+
+    pub(super) fn slots(self, id: LayoutId, tag: u32) -> &'data [Slot] {
+        let (_, payload) = self.variant(id, tag);
+        let first = payload.slot_start as usize;
+        &self.slots[first..first + payload.slot_count as usize]
+    }
+
+    pub(super) fn payload(self, id: LayoutId, tag: u32) -> (Kind, usize, &'data [u32]) {
+        let (kind, payload) = self.variant(id, tag);
         let first = payload.first as usize;
         let offsets = &self.offsets[first..first + payload.pointers as usize];
-        (row.kind, payload.bytes as usize, offsets)
+        (kind, payload.bytes as usize, offsets)
     }
 }
 
@@ -54,11 +97,13 @@ pub struct StaticTable {
     pub payload_count: usize,
     pub offsets: *const u32,
     pub offset_count: usize,
+    pub slots: *const Slot,
+    pub slot_count: usize,
 }
 
 impl StaticTable {
     /// # Safety
-    /// All three arrays and every referenced closer are immutable and live for
+    /// All arrays and every referenced closer are immutable and live for
     /// the borrow. Each pointer is non-null and aligned, even for an empty array.
     pub unsafe fn table(&self) -> Table<'_> {
         // SAFETY: Each pointer and length are supplied together by the object writer.
@@ -67,6 +112,7 @@ impl StaticTable {
                 layouts: std::slice::from_raw_parts(self.layouts, self.layout_count),
                 payloads: std::slice::from_raw_parts(self.payloads, self.payload_count),
                 offsets: std::slice::from_raw_parts(self.offsets, self.offset_count),
+                slots: std::slice::from_raw_parts(self.slots, self.slot_count),
             }
         }
     }

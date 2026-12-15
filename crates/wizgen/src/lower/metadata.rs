@@ -1,9 +1,11 @@
 use wizexec::compiled::abi::Close;
-use wizexec::compiled::layouts::{Kind, Layout, Payload, Table};
+use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
+use wizir::code::Shape;
 use wizir::ids::Close as Target;
+use wizir::numeric::{FloatKind, IntKind};
 use wizir::run_world::RunWorld;
 
-use super::layouts::{Form, Layouts};
+use super::layouts::{Field, Form, Layouts};
 
 #[derive(Debug, Default)]
 pub struct Metadata {
@@ -11,6 +13,7 @@ pub struct Metadata {
     pub(super) closers: Vec<(u32, Target)>,
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
+    slots: Vec<Slot>,
 }
 
 impl Metadata {
@@ -33,12 +36,19 @@ impl Metadata {
             let kind = match entry.form {
                 Form::Scalar(_) => Kind::Scalar,
                 Form::Text => {
-                    data.payload(entry.object_size, &[])?;
+                    data.payload(entry.object_size, &[], &[])?;
                     Kind::Text
                 }
                 Form::Sequence { element } => {
                     let (stride, _, counted) = layouts.value(element)?;
-                    data.payload(stride, if counted { &[0] } else { &[] })?;
+                    let shape = layouts.types().get(element).ok_or_else(|| {
+                        format!("native metadata names unknown type {}", element.0)
+                    })?;
+                    let slot = Slot {
+                        offset: 0,
+                        repr: representation(shape)?,
+                    };
+                    data.payload(stride, if counted { &[0] } else { &[] }, &[slot])?;
                     Kind::Buffer
                 }
                 Form::Tuple | Form::Struct { .. } => {
@@ -47,14 +57,20 @@ impl Metadata {
                     {
                         data.closers.push((index(data.layouts.len())?, close));
                     }
-                    data.payload(entry.object_size, &entry.counted)?;
+                    let slots = fields(layouts, &entry.fields)?;
+                    data.payload(entry.object_size, &entry.counted, &slots)?;
                     Kind::Block
                 }
-                Form::Enum { .. } => {
+                Form::Enum { declaration } => {
                     for variant in &entry.variants {
-                        data.payload(variant.size, &variant.counted)?;
+                        let slots = fields(layouts, &variant.fields)?;
+                        data.payload(variant.size, &variant.counted, &slots)?;
                     }
-                    Kind::Block
+                    if declaration == world.desc {
+                        Kind::Desc
+                    } else {
+                        Kind::Block
+                    }
                 }
             };
             data.layouts.push(Layout {
@@ -67,13 +83,17 @@ impl Metadata {
         Ok(data)
     }
 
-    fn payload(&mut self, bytes: u32, offsets: &[u32]) -> Result<(), String> {
+    fn payload(&mut self, bytes: u32, offsets: &[u32], slots: &[Slot]) -> Result<(), String> {
         let first = index(self.offsets.len())?;
         self.offsets.extend_from_slice(offsets);
+        let slot_start = index(self.slots.len())?;
+        self.slots.extend_from_slice(slots);
         self.payloads.push(Payload {
             bytes,
             first,
             pointers: index(self.offsets.len())? - first,
+            slot_start,
+            slot_count: index(self.slots.len())? - slot_start,
         });
         Ok(())
     }
@@ -83,8 +103,64 @@ impl Metadata {
             layouts: &self.layouts,
             payloads: &self.payloads,
             offsets: &self.offsets,
+            slots: &self.slots,
         }
     }
+}
+
+fn fields(layouts: &Layouts, fields: &[Field]) -> Result<Vec<Slot>, String> {
+    fields
+        .iter()
+        .map(|field| {
+            let shape = layouts
+                .types()
+                .get(field.ty)
+                .ok_or_else(|| format!("native metadata names unknown type {}", field.ty.0))?;
+            Ok(Slot {
+                offset: field.offset,
+                repr: representation(shape)?,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn representation(shape: &Shape) -> Result<Repr, String> {
+    Ok(match shape {
+        Shape::Int => Repr::I64,
+        Shape::Float => Repr::Float,
+        Shape::Fixed(kind) => match kind {
+            IntKind::I8 => Repr::I8,
+            IntKind::I16 => Repr::I16,
+            IntKind::I32 => Repr::I32,
+            IntKind::I64 => Repr::I64,
+            IntKind::I128 => Repr::I128,
+            IntKind::U8 => Repr::U8,
+            IntKind::U16 => Repr::U16,
+            IntKind::U32 => Repr::U32,
+            IntKind::U64 => Repr::U64,
+            IntKind::U128 => Repr::U128,
+        },
+        Shape::Raw(FloatKind::F32) => Repr::F32,
+        Shape::Raw(FloatKind::F64) => Repr::F64,
+        Shape::Bool => Repr::Bool,
+        Shape::Unit => Repr::Unit,
+        Shape::Bytes | Shape::List(_) => Repr::Sequence,
+        Shape::Str
+        | Shape::Tuple(_)
+        | Shape::Struct(..)
+        | Shape::Enum(..)
+        | Shape::Map(..)
+        | Shape::Set(_)
+        | Shape::Deque(_)
+        | Shape::Heap(_)
+        | Shape::Closure(..)
+        | Shape::Callable(..)
+        | Shape::Task(_)
+        | Shape::Chan(_)
+        | Shape::Param(_)
+        | Shape::Dict(..) => Repr::Pointer,
+        Shape::Never => return Err("native metadata cannot represent Never".to_owned()),
+    })
 }
 
 fn index(value: usize) -> Result<u32, String> {

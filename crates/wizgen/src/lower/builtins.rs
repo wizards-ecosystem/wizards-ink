@@ -7,6 +7,7 @@ use cranelift::prelude::{
 };
 use wizexec::compiled::{
     numeric::wizzy_numeric,
+    ordered::{wizzy_compare, wizzy_search, wizzy_sort, wizzy_swap},
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
         wizzy_free, wizzy_index_error, wizzy_panic, wizzy_remember, wizzy_replay, wizzy_reserve,
@@ -72,6 +73,10 @@ runtime! {
     text_match: wizzy_text_match(I64, I64, I32) -> I8;
     text_slice: wizzy_text_slice(I64, I32, I64, I64, I64, I8, I8, I32) -> I64;
     text_repeat: wizzy_text_repeat(I64, I32, I64, I64, I32) -> I64;
+    order: wizzy_compare(I64,I32,I64,I64,I32) -> I32;
+    search: wizzy_search(I64,I64,I32,I64,I32) -> I64;
+    sort: wizzy_sort(I64,I64,I32) -> I32;
+    swap: wizzy_swap(I64,I64,I64,I64,I32) -> I32;
     compare: wizzy_text_compare(I64, I64) -> I32;
     render: wizzy_render(I64, I32, I64, I32, I32, I32, I32) -> I64;
     panic: wizzy_panic(I64, I64, I32) -> I32;
