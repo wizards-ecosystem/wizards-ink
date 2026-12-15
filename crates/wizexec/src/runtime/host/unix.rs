@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -30,6 +30,8 @@ pub(super) struct Os {
     pipes: BTreeMap<Handle, OwnedFd>,
     children: BTreeMap<Handle, Process>,
     pending: Vec<Pending>,
+    stdin: Option<OwnedFd>,
+    stdin_backlog: VecDeque<u8>,
     net: Net,
 }
 
@@ -40,6 +42,13 @@ struct Process {
 }
 
 enum Pending {
+    Stdin {
+        op: OpId,
+        count: u64,
+        until: Option<u8>,
+        line: bool,
+        bytes: Vec<u8>,
+    },
     Read {
         op: OpId,
         pipe: Handle,
@@ -59,12 +68,16 @@ enum Pending {
 impl Pending {
     fn op(&self) -> OpId {
         match self {
-            Self::Read { op, .. } | Self::Write { op, .. } | Self::Wait { op, .. } => *op,
+            Self::Stdin { op, .. }
+            | Self::Read { op, .. }
+            | Self::Write { op, .. }
+            | Self::Wait { op, .. } => *op,
         }
     }
 
     fn handle(&self) -> Handle {
         match self {
+            Self::Stdin { .. } => 0,
             Self::Read { pipe, .. } | Self::Write { pipe, .. } => *pipe,
             Self::Wait { child, .. } => *child,
         }
@@ -188,6 +201,23 @@ impl Os {
 
     pub(super) fn start(&mut self, op: OpId, request: &HostOp) -> io::Result<Option<Reply>> {
         let pending = match request {
+            HostOp::Stdin { count, until, line } => {
+                if self.stdin.is_none() {
+                    // SAFETY: dup checks the raw descriptor; from_raw_fd takes only a successful result.
+                    let fd = unsafe { libc::dup(0) };
+                    if fd < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    self.stdin = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+                }
+                Pending::Stdin {
+                    op,
+                    count: *count,
+                    until: *until,
+                    line: *line,
+                    bytes: Vec::new(),
+                }
+            }
             HostOp::Read { pipe, max } => {
                 self.pipes.get(pipe).ok_or_else(|| gone(*pipe))?;
                 Pending::Read {
@@ -220,8 +250,24 @@ impl Os {
     }
 
     pub(super) fn abandon(&mut self, op: OpId) {
-        self.pending.retain(|pending| pending.op() != op);
+        let mut kept = Vec::new();
+        for pending in std::mem::take(&mut self.pending) {
+            if pending.op() == op {
+                if let Pending::Stdin { bytes, .. } = pending {
+                    self.restore_stdin(bytes);
+                }
+            } else {
+                kept.push(pending);
+            }
+        }
+        self.pending = kept;
         self.net.abandon(op);
+    }
+
+    pub(super) fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        for byte in bytes.into_iter().rev() {
+            self.stdin_backlog.push_front(byte);
+        }
     }
 
     pub(super) fn pending(&self) -> usize {
@@ -264,6 +310,11 @@ impl Os {
         let mut watched: Vec<PollFd<'_>> = Vec::new();
         for pending in &self.pending {
             match pending {
+                Pending::Stdin { .. } => {
+                    if let Some(stdin) = &self.stdin {
+                        watched.push(PollFd::new(stdin, PollFlags::IN));
+                    }
+                }
                 Pending::Read { pipe, .. } => {
                     watched.push(PollFd::new(&self.pipes[pipe], PollFlags::IN));
                 }
@@ -295,8 +346,23 @@ impl Os {
 
     fn attempt(&mut self, done: &mut Vec<Completion>) {
         let pending = std::mem::take(&mut self.pending);
+        let mut stdin_active = false;
         for mut item in pending {
             let outcome = match &mut item {
+                Pending::Stdin {
+                    count,
+                    until,
+                    line,
+                    bytes,
+                    ..
+                } => {
+                    if stdin_active {
+                        None
+                    } else {
+                        stdin_active = true;
+                        self.attempt_stdin(*count, *until, *line, bytes)
+                    }
+                }
                 Pending::Read { pipe, buffer, .. } => match self.pipes.get(pipe) {
                     None => Some(Err(gone(*pipe))),
                     Some(fd) => match rustix::io::read(fd, &mut *buffer) {
@@ -328,6 +394,57 @@ impl Os {
                     result,
                 }),
                 None => self.pending.push(item),
+            }
+        }
+    }
+
+    fn attempt_stdin(
+        &mut self,
+        count: u64,
+        until: Option<u8>,
+        line: bool,
+        bytes: &mut Vec<u8>,
+    ) -> Option<io::Result<Reply>> {
+        let limit = if line {
+            usize::MAX
+        } else {
+            usize::try_from(count).unwrap_or(usize::MAX)
+        };
+        let delimiter = if line { Some(b'\n') } else { until };
+        if limit == 0 {
+            return Some(Ok(Reply::Stdin(Some(Vec::new()))));
+        }
+        loop {
+            while let Some(byte) = self.stdin_backlog.pop_front() {
+                bytes.push(byte);
+                if bytes.len() == limit || delimiter == Some(byte) {
+                    return Some(Ok(Reply::Stdin(Some(std::mem::take(bytes)))));
+                }
+            }
+            let input = self
+                .stdin
+                .as_ref()
+                .expect("an open stdin for a pending read");
+            let mut watched = [PollFd::new(input, PollFlags::IN)];
+            let zero = Timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            match poll(&mut watched, Some(&zero)) {
+                Ok(0) => return None,
+                Err(error) => return Some(Err(error.into())),
+                Ok(_) => {}
+            }
+            let mut chunk = [0u8; 4096];
+            let wanted = (limit - bytes.len()).min(chunk.len());
+            match rustix::io::read(input, &mut chunk[..wanted]) {
+                Ok(0) => {
+                    let found = (!bytes.is_empty()).then(|| std::mem::take(bytes));
+                    return Some(Ok(Reply::Stdin(found)));
+                }
+                Ok(read) => self.stdin_backlog.extend(&chunk[..read]),
+                Err(Errno::AGAIN | Errno::INTR) => return None,
+                Err(error) => return Some(Err(error.into())),
             }
         }
     }
@@ -370,6 +487,7 @@ impl Os {
 
     pub(super) fn finish(&mut self) {
         self.pending.clear();
+        self.stdin = None;
         self.net.finish();
         self.pipes.clear();
         let children = std::mem::take(&mut self.children);

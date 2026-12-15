@@ -577,6 +577,10 @@ impl RuntimeDriver for AuditDriver<'_> {
                 self.exercised("time", "time.sleep", None);
                 None
             }
+            HostOp::Stdin { .. } => {
+                self.exercised("io", &op.operation(), None);
+                None
+            }
             HostOp::Read { .. } | HostOp::Write { .. } | HostOp::Wait { .. } => {
                 self.exercised("process", &op.operation(), None);
                 None
@@ -638,6 +642,9 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn abandon(&mut self, op: OpId) {
         self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
+    }
+    fn restore_stdin(&mut self, bytes: Vec<u8>) {
+        self.inner.restore_stdin(bytes);
     }
     fn signal(&mut self) -> Option<crate::runtime::host::HostSignal> {
         self.inner.signal()

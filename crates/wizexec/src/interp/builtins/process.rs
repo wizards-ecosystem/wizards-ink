@@ -19,7 +19,14 @@ const DENIED: u32 = 4;
 /// A builtin that parks its task on a host operation instead of returning at once.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WaitKind {
-    Sleep { at: usize },
+    Sleep {
+        at: usize,
+    },
+    Stdin {
+        count_at: Option<usize>,
+        until_at: Option<usize>,
+        console: bool,
+    },
     Read,
     Write,
     Wait,
@@ -30,6 +37,36 @@ pub fn wait_kind(kind: Builtin) -> Option<WaitKind> {
     match kind {
         Builtin::TimeSleepMs => Some(WaitKind::Sleep { at: 0 }),
         Builtin::Cap(CapOp::TimeSleep) => Some(WaitKind::Sleep { at: 1 }),
+        Builtin::IoReadLine => Some(WaitKind::Stdin {
+            count_at: None,
+            until_at: None,
+            console: false,
+        }),
+        Builtin::IoReadBytes => Some(WaitKind::Stdin {
+            count_at: Some(0),
+            until_at: None,
+            console: false,
+        }),
+        Builtin::IoReadUntil => Some(WaitKind::Stdin {
+            count_at: Some(1),
+            until_at: Some(0),
+            console: false,
+        }),
+        Builtin::Cap(CapOp::IoReadLine) => Some(WaitKind::Stdin {
+            count_at: None,
+            until_at: None,
+            console: true,
+        }),
+        Builtin::Cap(CapOp::IoReadBytes) => Some(WaitKind::Stdin {
+            count_at: Some(1),
+            until_at: None,
+            console: true,
+        }),
+        Builtin::Cap(CapOp::IoReadUntil) => Some(WaitKind::Stdin {
+            count_at: Some(2),
+            until_at: Some(1),
+            console: true,
+        }),
         Builtin::Cap(CapOp::ProcRead) => Some(WaitKind::Read),
         Builtin::Cap(CapOp::ProcWrite) => Some(WaitKind::Write),
         Builtin::Cap(CapOp::ProcWait) => Some(WaitKind::Wait),
@@ -360,6 +397,42 @@ impl dyn Host + '_ {
                 };
                 Prepared::Submit(self.sleep_op(ms, module, span)?)
             }
+            WaitKind::Stdin {
+                count_at,
+                until_at,
+                console,
+            } => {
+                if console {
+                    self.driver().through("io.Console");
+                }
+                let count = match count_at {
+                    Some(at) => {
+                        let Value::Int(count) = args[at] else {
+                            unreachable!("a checked Int count")
+                        };
+                        if count < 0 {
+                            let name = if until_at.is_some() {
+                                "read_until"
+                            } else {
+                                "read_bytes"
+                            };
+                            return Err(self.panic_at(
+                                module,
+                                span,
+                                format!("{name} count {count} is negative"),
+                            ));
+                        }
+                        count as u64
+                    }
+                    None => 0,
+                };
+                let until = until_at.map(|at| args[at].as_byte());
+                Prepared::Submit(HostOp::Stdin {
+                    count,
+                    until,
+                    line: count_at.is_none(),
+                })
+            }
             WaitKind::Read => {
                 let Value::Int(max) = args[1] else {
                     unreachable!("a checked Int length")
@@ -436,6 +509,21 @@ impl dyn Host + '_ {
             (WaitKind::Sleep { .. }, Ok(_)) => (Value::unit(), None),
             (WaitKind::Sleep { .. }, Err(error)) => {
                 return Err(self.panic_at(module, span, format!("sleep failed: {error}")));
+            }
+            (WaitKind::Stdin { count_at: None, .. }, Ok(Reply::Stdin(bytes))) => {
+                return self.line_read(Ok(bytes), module, span);
+            }
+            (
+                WaitKind::Stdin {
+                    count_at: Some(_), ..
+                },
+                Ok(Reply::Stdin(bytes)),
+            ) => {
+                let value = bytes.map(|bytes| Value::Bytes(WzBytes::new(bytes)));
+                (self.option_value(value), None)
+            }
+            (WaitKind::Stdin { .. }, Err(error)) => {
+                return self.line_read(Err(error), module, span);
             }
             (WaitKind::Read, Ok(Reply::Bytes(bytes))) => (
                 self.ok_value(Value::Bytes(WzBytes::new(bytes))),
