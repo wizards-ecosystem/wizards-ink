@@ -157,10 +157,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     fn scope_call(&mut self, action: abi::ScopeAction, pc: usize) -> Value {
-        let site = self
-            .b
-            .ins()
-            .iconst(types::I32, i64::from(self.guest().sites + pc as u32));
+        let location = self.guest().sites + pc as u32;
+        let site = self.b.ins().iconst(types::I32, i64::from(location));
         let action = self.b.ins().iconst(types::I32, action as i64);
         let call = self
             .b
