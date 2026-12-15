@@ -251,6 +251,8 @@ pub(super) enum Emit {
     Exe,
     /// The portable bytecode image that `wizrun` runs
     Image,
+    /// A core WebAssembly module for the scalar target
+    Wasm,
 }
 
 pub(super) fn build(
@@ -262,10 +264,15 @@ pub(super) fn build(
     max_call_depth: Option<u32>,
     offline: bool,
 ) -> ExitCode {
-    if emit == Emit::Image && (!allow.is_empty() || deny_all || max_call_depth.is_some()) {
+    if emit != Emit::Exe && (!allow.is_empty() || deny_all || max_call_depth.is_some()) {
+        let artifact = if emit == Emit::Image {
+            "portable image"
+        } else {
+            "WebAssembly module"
+        };
         return console::exit(
             eoutln!(
-                "error: `--allow`, `--deny-all` and `--max-call-depth` set an executable's launch, and the portable image has none"
+                "error: `--allow`, `--deny-all` and `--max-call-depth` set an executable's launch, and the {artifact} has none"
             ),
             ExitCode::FAILURE,
         );
@@ -274,17 +281,42 @@ pub(super) fn build(
         Ok((session, _)) => session,
         Err(code) => return code,
     };
-    let bytes = match emit {
-        Emit::Image => match wizc::artifact::build(&session.checked, &units(&session.modules)) {
-            Ok(bytes) => bytes,
-            Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
-        },
+    match emit {
+        Emit::Image | Emit::Wasm => portable(
+            output,
+            wizc::artifact::lower(&session.checked, &units(&session.modules)),
+            emit == Emit::Wasm,
+        ),
         Emit::Exe => match executable(file, session, allow, deny_all, max_call_depth) {
-            Ok(bytes) => bytes,
-            Err(code) => return code,
+            Ok(bytes) => publish(output, &bytes, emit),
+            Err(code) => code,
         },
+    }
+}
+
+pub(super) fn portable(
+    output: &Path,
+    image: Result<wizrt::Image, wizc::artifact::BuildError>,
+    wasm: bool,
+) -> ExitCode {
+    let image = match image {
+        Ok(image) => image,
+        Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
     };
-    publish(output, &bytes, emit)
+    if wasm {
+        match wizwasm::emit(&image, wizwasm::WIZZY) {
+            Ok(bytes) => publish(output, &bytes, Emit::Wasm),
+            Err(error) => console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
+        }
+    } else {
+        match wizrt::encode(&image) {
+            Ok(bytes) => publish(output, &bytes, Emit::Image),
+            Err(error) => console::exit(
+                eoutln!("error: cannot encode portable bytecode: {error}"),
+                ExitCode::FAILURE,
+            ),
+        }
+    }
 }
 
 pub(super) fn publish(output: &Path, bytes: &[u8], emit: Emit) -> ExitCode {

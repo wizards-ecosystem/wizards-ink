@@ -44,6 +44,8 @@ enum Command {
     Portable {
         #[command(flatten)]
         image: Image,
+        #[arg(long)]
+        wasm: bool,
         #[arg(short, long)]
         output: PathBuf,
     },
@@ -229,16 +231,9 @@ pub fn host() -> ExitCode {
             Ok(bytes) => run::publish(&output, &bytes, Emit::Exe),
             Err(code) => code,
         },
-        Command::Portable { output, .. } => match wizc::artifact::build_image(&program) {
-            Ok(bytes) => run::publish(&output, &bytes, Emit::Image),
-            Err(error) => fail(
-                format,
-                Failure::Message {
-                    code: "build-image",
-                    message: error.to_string(),
-                },
-            ),
-        },
+        Command::Portable { output, wasm, .. } => {
+            run::portable(&output, wizc::artifact::lower_image(&program), wasm)
+        }
     }
 }
 

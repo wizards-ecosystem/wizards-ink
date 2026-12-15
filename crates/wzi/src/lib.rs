@@ -296,7 +296,7 @@ enum Command {
         #[arg(long, help = OFFLINE)]
         offline: bool,
     },
-    /// Build a clean program into a native executable, or into the portable bytecode image
+    /// Build a native executable, portable bytecode image or core WebAssembly module
     Build {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,

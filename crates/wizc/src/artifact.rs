@@ -247,6 +247,10 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, BuildError> {
+    wizrt::encode(&lower(checked, units)?).map_err(BuildError::Encoding)
+}
+
+pub fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Image, BuildError> {
     let entry_fn = checked.main_entry().ok_or(BuildError::MissingMain)?;
     if entry_fn.abi == MainAbi::RootCaps {
         return Err(BuildError::UnsupportedEntryCapability);
@@ -254,12 +258,12 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     let program = crate::vm::compile(checked, units).map_err(BuildError::Preparation)?;
     let (entry, reachable) = portable_entry(&program)?;
     refuse_domains(checked, units, &program, &reachable)?;
-    encode_program(&program, entry, &reachable)
+    lower_program(&program, entry, &reachable)
 }
 
-pub fn build_image(program: &Program) -> Result<Vec<u8>, BuildError> {
+pub fn lower_image(program: &Program) -> Result<Image, BuildError> {
     let (entry, reachable) = portable_entry(program)?;
-    encode_program(program, entry, &reachable)
+    lower_program(program, entry, &reachable)
 }
 
 fn portable_entry(program: &Program) -> Result<(BodyId, Vec<usize>), BuildError> {
@@ -516,11 +520,11 @@ fn refuse_domains(
     Ok(())
 }
 
-fn encode_program(
+fn lower_program(
     program: &Program,
     entry: BodyId,
     reachable: &[usize],
-) -> Result<Vec<u8>, BuildError> {
+) -> Result<Image, BuildError> {
     let functions = functions_by_body(program)?;
     let body_map = dense_body_map(program.bodies.len(), reachable)?;
     let (strings, string_map) = canonical_strings(program, reachable)?;
@@ -554,8 +558,7 @@ fn encode_program(
         );
     }
     let entry = mapped_body(&body_map, entry)?;
-    let image = Image::new(entry, strings, bodies).map_err(BuildError::InvalidPortableImage)?;
-    wizrt::encode(&image).map_err(BuildError::Encoding)
+    Image::new(entry, strings, bodies).map_err(BuildError::InvalidPortableImage)
 }
 
 fn owned(source: &str) -> Result<String, BuildError> {

@@ -13,7 +13,7 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub fn new(image: &Image) -> Result<Self, EmitError> {
+    pub(super) fn new(image: &Image) -> Result<Self, EmitError> {
         // Slot zero is the panic slice. The remaining descriptors are in the image's
         // canonical UTF-8 order, so comparisons use the same indices as string loads.
         let descriptors = (image.strings().len() + 1) * SLOT as usize;

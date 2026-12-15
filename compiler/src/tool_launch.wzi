@@ -20,7 +20,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     uses env, fs, io, proc, process, random
 {
     let options = tool_launch_args.parse(command, words) ?? return
-    if options.emit == "image"
+    if options.emit != "exe"
         && options
             .host
             .any(
@@ -29,10 +29,15 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
                         || flag.starts_with("--max-call-depth=")
                 },
             ) {
+        let artifact = if options.emit == "image" {
+            "portable image"
+        } else {
+            "WebAssembly module"
+        }
         tool_cli.fail(
             false,
             "image-launch",
-            "`--allow`, `--deny-all` and `--max-call-depth` set an executable's launch, and the portable image has none",
+            "`--allow`, `--deny-all` and `--max-call-depth` set an executable's launch, and the {artifact} has none",
         )
         exit(1)
     }
@@ -45,7 +50,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     )
     let entry = options.file ?? "."
     if command != "test" && source.checked.analysis.program.world.main.is_none() {
-        if options.emit == "image" {
+        if options.emit != "exe" {
             tool_cli.fail(false, "missing-main", "program has no `fn main()`")
             exit(1)
         }
@@ -79,7 +84,7 @@ fn execute(
         options.host.contains("--coverage") || options.host.contains("--fault-matrix")
     let program = try tool_program.lower(caps, source, every)
     let checked = source.checked
-    if options.emit == "image" {
+    if options.emit != "exe" {
         if let Some(why) = portable_domains.refusal(program, checked) {
             return Err(why)
         }
@@ -88,6 +93,9 @@ fn execute(
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let host = tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
     var flags = options.host
+    if options.emit == "wasm" {
+        flags.push("--wasm")
+    }
     flags.push("--project={source.root}")
     var bytes = if options.audit.is_some() {
         let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
@@ -132,7 +140,7 @@ fn execute(
         Ok(()) => {
             let path = tool_paths.join(directory, name)
             let digest = loader.hex(crypto.sha256(bytes))
-            let action = if options.emit == "image" { "portable" } else { command }
+            let action = if options.emit != "exe" { "portable" } else { command }
             var argv = [host, action, path, "--sha256={digest}"]
             argv.extend(flags)
             invoke(caps, host, argv)

@@ -18,12 +18,12 @@ use blocks::Blocks;
 use layout::Layout;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Symbols<'a> {
-    pub driver: &'a str,
-    pub stdout: &'a str,
-    pub stderr: &'a str,
-    pub memory: &'a str,
-    pub entry: &'a str,
+pub struct Symbols<'names> {
+    pub driver: &'names str,
+    pub stdout: &'names str,
+    pub stderr: &'names str,
+    pub memory: &'names str,
+    pub entry: &'names str,
 }
 
 pub const WIZZY: Symbols<'static> = Symbols {

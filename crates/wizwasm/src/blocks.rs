@@ -13,7 +13,7 @@ pub(super) struct Blocks {
 }
 
 impl Blocks {
-    pub fn new(image: &Image) -> Self {
+    pub(super) fn new(image: &Image) -> Self {
         let mut order = Vec::new();
         let mut starts = Vec::with_capacity(image.bodies().len());
         for (index, body) in image.bodies().iter().enumerate() {
@@ -60,7 +60,7 @@ impl Blocks {
         Self { order, starts }
     }
 
-    pub fn id(&self, body: usize, pc: usize) -> i32 {
+    pub(super) fn id(&self, body: usize, pc: usize) -> i32 {
         let id = self.starts[body][pc];
         debug_assert_ne!(id, u32::MAX);
         id as i32

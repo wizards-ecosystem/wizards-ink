@@ -163,7 +163,7 @@ pub(super) fn compile(
                     dst,
                     resume: blocks.id(block.body, block.end),
                 };
-                push(&mut f, layout, call);
+                push(&mut f, layout, &call);
                 f.instruction(&W::I32Const(blocks.id(id as usize, 0)));
                 falls_through = false;
             }
@@ -213,19 +213,19 @@ pub(super) fn compile(
             I::DivInt { dst, lhs, rhs } => binary(&mut f, dst, lhs, rhs, Operation::Div),
             I::RemInt { dst, lhs, rhs } => binary(&mut f, dst, lhs, rhs, Operation::Rem),
             I::AddIntImmediate { dst, src, value } => {
-                immediate(&mut f, dst, src, value, Operation::Add)
+                immediate(&mut f, dst, src, value, Operation::Add);
             }
             I::SubIntImmediate { dst, src, value } => {
-                immediate(&mut f, dst, src, value, Operation::Sub)
+                immediate(&mut f, dst, src, value, Operation::Sub);
             }
             I::MulIntImmediate { dst, src, value } => {
-                immediate(&mut f, dst, src, value, Operation::Mul)
+                immediate(&mut f, dst, src, value, Operation::Mul);
             }
             I::DivIntImmediate { dst, src, value } => {
-                immediate(&mut f, dst, src, value, Operation::Div)
+                immediate(&mut f, dst, src, value, Operation::Div);
             }
             I::RemIntImmediate { dst, src, value } => {
-                immediate(&mut f, dst, src, value, Operation::Rem)
+                immediate(&mut f, dst, src, value, Operation::Rem);
             }
             I::Equal { dst, lhs, rhs } => compare(&mut f, dst, lhs, rhs, W::I64Eq),
             I::NotEqual { dst, lhs, rhs } => compare(&mut f, dst, lhs, rhs, W::I64Ne),
@@ -285,7 +285,7 @@ struct Call {
     resume: i32,
 }
 
-fn push(f: &mut Function, layout: &Layout, call: Call) {
+fn push(f: &mut Function, layout: &Layout, call: &Call) {
     append(
         f,
         [

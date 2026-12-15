@@ -1,5 +1,6 @@
 use wasm_encoder::{BlockType, Function, Instruction};
 
+#[derive(Clone, Copy)]
 pub(super) enum Operation {
     Add,
     Sub,
@@ -67,12 +68,12 @@ pub(super) fn emit(f: &mut Function, op: Operation) {
             return_if(f, crate::Exit::Overflow.encoded());
             f.instruction(&I::End);
         }
-        Operation::Div => division(f, I::I64DivS),
-        Operation::Rem => division(f, I::I64RemS),
+        Operation::Div => division(f, &I::I64DivS),
+        Operation::Rem => division(f, &I::I64RemS),
     }
 }
 
-fn division(f: &mut Function, op: Instruction<'_>) {
+fn division(f: &mut Function, op: &Instruction<'_>) {
     use Instruction as I;
 
     f.instruction(&I::LocalGet(1));
@@ -81,7 +82,7 @@ fn division(f: &mut Function, op: Instruction<'_>) {
     signed_division_overflow(f);
     f.instruction(&I::LocalGet(0));
     f.instruction(&I::LocalGet(1));
-    f.instruction(&op);
+    f.instruction(op);
 }
 
 fn signed_division_overflow(f: &mut Function) {
