@@ -25,18 +25,15 @@ struct Run {
     driver: SimulationDriver,
 }
 
-fn scheduled(built: &Built, case: &Case, driver: SimulationDriver) -> Run {
+fn scheduled(
+    case: &Case,
+    driver: SimulationDriver,
+    run: impl FnOnce(&mut SimulationDriver) -> wizexec::interp::RunOutcome,
+) -> Run {
     let mut driver = host(case, driver);
     wizc::memory::reset_runtime_counters();
     let before = wizc::memory::runtime_counters().live;
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        vm::run_compiled_main(
-            &built.program,
-            &built.launch,
-            &mut driver,
-            ExecutionProfile::default(),
-        )
-    }));
+    let outcome = catch_unwind(AssertUnwindSafe(|| run(&mut driver)));
     let live = wizc::memory::runtime_counters().live as i64 - before as i64;
     wizc::memory::stop_runtime_counters();
     let mut stderr = driver.stderr.clone();
@@ -92,6 +89,22 @@ fn laws_broken(run: &Run, recorded_deadlock: bool) -> Vec<String> {
     broken
 }
 
+fn replay_failures(original: &Run, replay: Run, engine: &str, schedule: &str) -> Vec<String> {
+    let mut failures = laws_broken(&replay, original.deadlocked);
+    if let Some(divergence) = replay.driver.divergence() {
+        failures.push(format!("replay diverged: {divergence}"));
+    } else if replay.observed != original.observed || replay.deadlocked != original.deadlocked {
+        failures.push(format!(
+            "replay gave {:?} (deadlock: {}), expected {:?} (deadlock: {})",
+            replay.observed, replay.deadlocked, original.observed, original.deadlocked
+        ));
+    }
+    failures
+        .into_iter()
+        .map(|message| format!("{schedule}: {engine} {message}"))
+        .collect()
+}
+
 pub(super) struct Sweep {
     seeds: u64,
     full: bool,
@@ -117,8 +130,23 @@ impl Sweep {
     /// (Burckhardt et al., ASPLOS 2010) on the simulated host: every run keeps `laws_broken`'s laws and replays exactly from its
     /// recording. The language promises no output under another schedule, so the judge of a schedule's output is the
     /// oracle given the same decisions, once per distinct decision sequence.
-    pub(super) fn check(&self, case: &Case, built: &Built) -> Vec<String> {
-        let fifo = scheduled(built, case, scheduled_by(ScheduleStrategy::Fifo));
+    pub(super) fn check(
+        &self,
+        case: &Case,
+        built: &Built,
+        native: Option<&wizgen::Loaded<'_>>,
+    ) -> Vec<String> {
+        let vm = |driver| {
+            scheduled(case, driver, |host| {
+                vm::run_compiled_main(
+                    &built.program,
+                    &built.launch,
+                    host,
+                    ExecutionProfile::default(),
+                )
+            })
+        };
+        let fifo = vm(scheduled_by(ScheduleStrategy::Fifo));
         let decisions = fifo.driver.decisions();
         if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
             return Vec::new();
@@ -137,7 +165,7 @@ impl Sweep {
                 depth: PCT_DEPTH,
                 steps,
             };
-            let run = scheduled(built, case, scheduled_by(strategy));
+            let run = vm(scheduled_by(strategy));
             let decisions = run.driver.decisions();
             let schedule = format!(
                 "PCT seed {seed}, {} decisions, first {:?}",
@@ -150,6 +178,14 @@ impl Sweep {
                     .map(|law| format!("{schedule}: {law}")),
             );
             if replayed_on_oracle.insert(decisions.to_vec()) {
+                if let Some(loaded) = native {
+                    let replay = scheduled(
+                        case,
+                        SimulationDriver::replay(run.driver.recording()),
+                        |driver| loaded.run_with::<wizcomp::compiled::Runtime>(driver),
+                    );
+                    failures.extend(replay_failures(&run, replay, "native", &schedule));
+                }
                 match oracle_replays(
                     case,
                     built,
@@ -163,19 +199,8 @@ impl Sweep {
                     Judgement::Fails(failure) => failures.push(format!("{schedule}: {failure}")),
                 }
             }
-            let replayed = scheduled(
-                built,
-                case,
-                SimulationDriver::replay(run.driver.recording()),
-            );
-            if let Some(divergence) = replayed.driver.divergence() {
-                failures.push(format!("{schedule}: its replay diverged: {divergence}"));
-            } else if replayed.observed != run.observed {
-                failures.push(format!(
-                    "{schedule}: its replay gave {:?}, not {:?}",
-                    replayed.observed, run.observed
-                ));
-            }
+            let replay = vm(SimulationDriver::replay(run.driver.recording()));
+            failures.extend(replay_failures(&run, replay, "VM", &schedule));
         }
         let mut replays = self.replays.lock().unwrap();
         if let Some(why) = not_judged {
@@ -222,7 +247,7 @@ fn schedules_explored(sample: usize, sweep: Sweep) {
         if built.checked.main_entry().is_none() {
             return Vec::new();
         }
-        sweep.check(case, &built)
+        sweep.check(case, &built, None)
     });
     sweep.finish(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));

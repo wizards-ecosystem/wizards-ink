@@ -960,6 +960,15 @@ fn observe_loaded(
     program: &Program,
     optimized: bool,
 ) -> Result<Observed, String> {
+    let loaded = load_native(built, program, optimized)?;
+    Ok(observe(built, case, Engine::Native(&loaded)))
+}
+
+fn load_native<'a>(
+    built: &Built,
+    program: &'a Program,
+    optimized: bool,
+) -> Result<wizgen::Loaded<'a>, String> {
     let record = LaunchRecord {
         launch: derived(built, program),
         profile: ExecutionProfile::default(),
@@ -970,7 +979,7 @@ fn observe_loaded(
         wizgen::load_unoptimized(program, &record)
     }?;
     NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-    Ok(observe(built, case, Engine::Native(&loaded)))
+    Ok(loaded)
 }
 
 /// How a loaded run's output or exit differs from the VM's, or the run did not free what it allocated. Native code

@@ -520,7 +520,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
             Ok(program) => program,
             Err(error) => return vec![error.to_string()],
         };
-        let (run, mut failures) = compare_image(case, &built, &program);
+        let (run, mut failures) = compare_image(case, &built.with_program(program));
         failures.extend(super::compare(case, &run, false));
         verified
             .lock()
@@ -1077,7 +1077,8 @@ impl Generations<'_> {
                 .collect();
         }
         let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-        let (run, mut failures) = compare_image_on(case, &built, &program, &mut driver);
+        let built = built.with_program(program);
+        let (run, mut failures) = compare_image_on(case, &built, &mut driver, self.sweep);
         failures.extend(super::compare(case, &run, false));
         let judgement = crate::oracle::judge(
             &built,
@@ -1091,10 +1092,8 @@ impl Generations<'_> {
         if let Some(failure) = tally.lock().unwrap().record(case, judgement) {
             failures.push(failure);
         }
-        if let Some(sweep) = self.sweep {
-            let native = built.with_program(program);
-            failures.extend(sweep.check(case, &native));
-            failures.extend(crate::settings::image_settings(native, case, &run));
+        if self.sweep.is_some() {
+            failures.extend(crate::settings::image_settings(built, case, &run));
         }
         failures
     }

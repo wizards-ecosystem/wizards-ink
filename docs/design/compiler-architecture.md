@@ -1284,8 +1284,11 @@ judges the covered fragment against the same FIFO run, including host observatio
 The runner uses native B's output after comparing it byte for byte with A, C and
 the VM. Each runnable image supplies its own launch under the case's grants.
 The same image runs with native optimization off and with frame reuse off in
-each engine. The scheduling sweep replays 256 PCT schedules for each concurrent
-program and applies the same Core coverage threshold as the stage 0 sweep.
+each engine. For each concurrent program the VM records and replays 256 PCT
+schedules. Each distinct sequence of task choices also runs through the loaded
+native code. It must reproduce the decisions, effects, output and exit status,
+and finish with the same deadlock outcome and no outstanding resources.
+The same Core coverage threshold applies as in the stage 0 sweep.
 The stage 0 sweep also switches off scalar propagation during compilation.
 
 On Linux, `generations --asan` builds the comparison harness and runtime with

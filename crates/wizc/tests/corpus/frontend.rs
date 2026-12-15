@@ -1867,20 +1867,21 @@ fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
     if built.checked.main_entry().is_none() {
         return Vec::new();
     }
-    compare_image(case, &built, &program).1
+    compare_image(case, &built.with_program(program)).1
 }
 
-fn compare_image(case: &Case, built: &Built, program: &Program) -> (Observed, Vec<String>) {
+fn compare_image(case: &Case, built: &Built) -> (Observed, Vec<String>) {
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-    compare_image_on(case, built, program, &mut driver)
+    compare_image_on(case, built, &mut driver, None)
 }
 
 fn compare_image_on(
     case: &Case,
     built: &Built,
-    program: &Program,
     driver: &mut SimulationDriver,
+    sweep: Option<&crate::schedules::Sweep>,
 ) -> (Observed, Vec<String>) {
+    let program = &built.program;
     let image = run_on(built, Engine::Compiled(program), driver);
     let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let mono = match vm::compile_mono(&built.checked, &units) {
@@ -1908,12 +1909,18 @@ fn compare_image_on(
   Wizzy image:  {ours:?}"
         ));
     }
-    match observe_loaded(built, case, program, true) {
-        Ok(native) => failures.extend(loaded_divergence(
-            "the Wizzy image's native code",
-            &image,
-            &native,
-        )),
+    match load_native(built, program, true) {
+        Ok(loaded) => {
+            let native = observe(built, case, Engine::Native(&loaded));
+            failures.extend(loaded_divergence(
+                "the Wizzy image's native code",
+                &image,
+                &native,
+            ));
+            if let Some(sweep) = sweep {
+                failures.extend(sweep.check(case, built, Some(&loaded)));
+            }
+        }
         Err(error) => failures.push(format!(
             "native lowering of the Wizzy image failed: {error}"
         )),
