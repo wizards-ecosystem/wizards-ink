@@ -520,7 +520,7 @@ impl<'input> Walk<'input> {
             };
             walk.result(result)
         })?;
-        self.closure(thunk, None, true)
+        self.infer(thunk, None)
     }
 
     fn supervise(
@@ -559,7 +559,7 @@ impl<'input> Walk<'input> {
         match policy {
             None => {
                 self.next(finish)?;
-                self.closure(thunk, None, true)
+                self.infer(thunk, None)
             }
             Some(policy) => {
                 self.next(move |checker, walk| {
@@ -571,7 +571,7 @@ impl<'input> Walk<'input> {
                         "a `supervise` policy",
                     )?;
                     walk.next(finish)?;
-                    walk.closure(thunk, None, true)
+                    walk.infer(thunk, None)
                 })?;
                 self.infer(policy, None)
             }
