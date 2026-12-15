@@ -1,0 +1,287 @@
+import std.io
+import diagnostics
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+
+pub struct Options {
+    file: String?
+    offline: Bool
+    host: List<String>
+    args: List<String>
+    emit: String
+    machine: Bool
+    audit: String?
+}
+
+pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
+    let accepted = match command {
+        "run" => run_spec()
+        "build" => build_spec()
+        "test" => test_spec()
+        _ => {
+            io.eprint("error: unsupported command '{diagnostics.visible(command)}'\n")
+            exit(2)
+        }
+    }
+    let (source, args) = if command == "run" {
+        var separator = words.len()
+        var at = 0
+        while at < words.len() {
+            if words[at] == "--" {
+                separator = at
+                break
+            }
+            at += 1
+        }
+        if separator == words.len() {
+            (words, [])
+        } else {
+            (words[0..separator], words[separator + 1..words.len()])
+        }
+    } else {
+        (words, [])
+    }
+    let normalized = if command == "build" { output_aliases(source) } else { source }
+    let parsed =
+        tool_args.parse_repeated(accepted, normalized, ["--allow"]) ?? return None
+    if command == "build" && parsed.values["--output"].is_none() {
+        tool_args.refuse(
+            accepted,
+            "the following required arguments were not provided:\n  --output <OUTPUT>\n",
+            "--output <OUTPUT> [FILE]",
+        )
+    }
+    if command == "test" {
+        for name in [
+            "--simulation",
+            "--matrix-steps-per-phase",
+            "--matrix-max-cases",
+            "--matrix-total-steps-per-phase",
+            "--matrix-report-bytes",
+        ] {
+            if parsed.values[name].is_some() && !parsed.flags.contains("--fault-matrix") {
+                tool_args.refuse(
+                    accepted,
+                    "the argument '{name}' requires '--fault-matrix'\n",
+                    accepted.usage,
+                )
+            }
+        }
+    }
+    for name in [
+        "--seed",
+        "--max-call-depth",
+        "--matrix-steps-per-phase",
+        "--matrix-max-cases",
+        "--matrix-total-steps-per-phase",
+        "--matrix-report-bytes",
+    ] {
+        if let Some(value) = parsed.values[name] {
+            if !unsigned(value, if name == "--max-call-depth" { 32 } else { 64 }) {
+                let shown = diagnostics.visible(value)
+                tool_args.invalid(
+                    choice(name, "{name} <VALUE>", []),
+                    "invalid value '{shown}' for '{name}': expected a nonnegative decimal integer",
+                )
+            }
+        }
+    }
+    var host = List<String>()
+    for name in [
+        "--seed",
+        "--observations",
+        "--max-call-depth",
+        "--filter",
+        "--audit",
+        "--simulation",
+        "--matrix-steps-per-phase",
+        "--matrix-max-cases",
+        "--matrix-total-steps-per-phase",
+        "--matrix-report-bytes",
+        "--output",
+    ] {
+        if let Some(value) = parsed.values[name] {
+            host.push(name)
+            host.push(value)
+        }
+    }
+    for grant in parsed.repeated["--allow"] ?? [] {
+        host.push("--allow")
+        host.push(grant)
+    }
+    for name in ["--deny-all", "--nocapture", "--json", "--coverage", "--fault-matrix"] {
+        if parsed.flags.contains(name) {
+            host.push(name)
+        }
+    }
+    Some(
+        Options(
+            file: parsed.positionals.get(0),
+            offline: parsed.flags.contains("--offline"),
+            host: host,
+            args: args,
+            emit: parsed.values["--emit"] ?? "exe",
+            machine: parsed.flags.contains("--json"),
+            audit: parsed.values["--audit"],
+        ),
+    )
+}
+
+fn output_aliases(words: List<String>) -> List<String> {
+    var normalized = List<String>()
+    var literal = false
+    for word in words {
+        if word == "--" {
+            literal = true
+        }
+        if literal
+            || word != "-o" && !word.starts_with("-o=")
+                && !(word.starts_with("-o") && word.len() > 2) {
+            normalized.push(word)
+        } else if word == "-o" {
+            normalized.push("--output")
+        } else if word.starts_with("-o=") {
+            normalized.push("--output={word.slice(3..word.len())}")
+        } else {
+            normalized.push("--output={word.slice(2..word.len())}")
+        }
+    }
+    normalized
+}
+
+fn unsigned(value: String, width: Int) -> Bool {
+    let digits = "0123456789".chars()
+    if value == "" || !value.chars().all(fn(c) { digits.contains(c) }) {
+        return false
+    }
+    var first = 0
+    while first < value.len() && value.slice(first..first + 1) == "0" {
+        first += 1
+    }
+    let significant = value.slice(first..value.len())
+    if significant == "" {
+        return true
+    }
+    if width == 32 {
+        return match significant.parse_int() {
+            Ok(number) => number <= 4294967295
+            Err(_) => false
+        }
+    }
+    if significant.len() < 20 {
+        return true
+    }
+    if significant.len() != 20 {
+        return false
+    }
+    match significant.slice(0..19).parse_int() {
+        Ok(prefix) if prefix < 1844674407370955161 => true
+        Ok(prefix) if prefix == 1844674407370955161 => match significant
+            .slice(19..20)
+            .parse_int() {
+            Ok(last) => last <= 5
+            Err(_) => false
+        }
+        _ => false
+    }
+}
+
+fn choice(name: String, shown: String, values: List<String>) -> Choice {
+    Choice(name: name, shown: shown, values: values)
+}
+
+fn run_spec() -> Spec {
+    Spec(
+        command: "run",
+        help: run_help,
+        brief: None,
+        flags: ["--deny-all", "--offline"],
+        options: [
+            choice("--seed", "--seed <SEED>", []),
+            choice("--observations", "--observations <OBSERVATIONS>", []),
+            choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--allow", "--allow <ALLOW>", []),
+            choice("--audit", "--audit <AUDIT>", []),
+        ],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [FILE] [-- <ARGS>...]",
+        conflicts: [],
+    )
+}
+
+fn build_spec() -> Spec {
+    Spec(
+        command: "build",
+        help: build_help,
+        brief: Some(build_brief),
+        flags: ["--deny-all", "--offline"],
+        options: [
+            choice("--output", "--output <OUTPUT>", []),
+            choice("--emit", "--emit <EMIT>", ["exe", "image"]),
+            choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--allow", "--allow <ALLOW>", []),
+        ],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] --output <OUTPUT> [FILE]",
+        conflicts: [],
+    )
+}
+
+fn test_spec() -> Spec {
+    Spec(
+        command: "test",
+        help: test_help,
+        brief: None,
+        flags: [
+            "--deny-all",
+            "--nocapture",
+            "--json",
+            "--offline",
+            "--coverage",
+            "--fault-matrix",
+        ],
+        options: [
+            choice("--seed", "--seed <SEED>", []),
+            choice("--max-call-depth", "--max-call-depth <MAX_CALL_DEPTH>", []),
+            choice("--allow", "--allow <ALLOW>", []),
+            choice("--filter", "--filter <FILTER>", []),
+            choice("--audit", "--audit <AUDIT>", []),
+            choice("--simulation", "--simulation <SIMULATION>", []),
+            choice(
+                "--matrix-steps-per-phase",
+                "--matrix-steps-per-phase <MATRIX_STEPS_PER_PHASE>",
+                [],
+            ),
+            choice("--matrix-max-cases", "--matrix-max-cases <MATRIX_MAX_CASES>", []),
+            choice(
+                "--matrix-total-steps-per-phase",
+                "--matrix-total-steps-per-phase <MATRIX_TOTAL_STEPS_PER_PHASE>",
+                [],
+            ),
+            choice(
+                "--matrix-report-bytes",
+                "--matrix-report-bytes <MATRIX_REPORT_BYTES>",
+                [],
+            ),
+        ],
+        required: [],
+        optional: Some(1),
+        usage: "[OPTIONS] [FILE]",
+        conflicts: [("--audit", "--fault-matrix")],
+    )
+}
+
+let run_help =
+    "Run a program's `fn main()`\n\nUsage: wzi run [OPTIONS] [FILE] [-- <ARGS>...]\n\nArguments:\n  [FILE]     Entry file, or a whole project when omitted\n  [ARGS]...  Program arguments, after `--` (read via std.env)\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --observations <OBSERVATIONS>\n          Write source-linked runtime observations and a human latency summary\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the program may do: `--allow io --allow fs.read`. A grant is a namespace, so `--allow fs` covers both halves of it\n      --deny-all\n          Grant nothing at all\n      --audit <AUDIT>\n          Write a run report of the authority the program used to this new file\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n"
+
+let build_help =
+    "Build a clean program into a native executable, or into the portable bytecode image\n\nUsage: wzi build [OPTIONS] --output <OUTPUT> [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n  -o, --output <OUTPUT>\n          New output path; an existing destination is never replaced\n\n      --emit <EMIT>\n          What to write\n\n          Possible values:\n          - exe:   A standalone native executable\n          - image: The portable bytecode image that `wizrun` runs\n          \n          [default: exe]\n\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task in the executable\n\n      --allow <ALLOW>\n          Shrink what the executable may do, as for `run`\n\n      --deny-all\n          Grant the executable nothing at all\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+
+let build_brief =
+    "Build a clean program into a native executable, or into the portable bytecode image\n\nUsage: wzi build [OPTIONS] --output <OUTPUT> [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n  -o, --output <OUTPUT>\n          New output path; an existing destination is never replaced\n      --emit <EMIT>\n          What to write [default: exe] [possible values: exe, image]\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task in the executable\n      --allow <ALLOW>\n          Shrink what the executable may do, as for `run`\n      --deny-all\n          Grant the executable nothing at all\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help (see more with '--help')\n"
+
+let test_help =
+    "Run test blocks: of one file, or of the whole project\n\nUsage: wzi test [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --seed <SEED>\n          Seed every `std.random` draw\n      --max-call-depth <MAX_CALL_DEPTH>\n          Maximum simultaneous guest calls per task [default: 65536]\n      --allow <ALLOW>\n          Shrink what the tests may do, exactly as for `run`: a test that needs more than the grant stops the run before any test starts\n      --deny-all\n          Grant nothing at all\n      --filter <FILTER>\n          Run only the tests whose name contains this\n      --nocapture\n          Show what tests printed even when they pass\n      --json\n          Emit the results as JSON\n      --audit <AUDIT>\n          Write a run report of the authority the tests used to this new file, aggregated per test block\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n      --coverage\n          Report VM instructions, branches and compiler-declared failure paths\n      --fault-matrix\n          Run fresh simulated single-fault cases and independently replay them\n      --simulation <SIMULATION>\n          Initial simulation world JSON for the fault matrix\n      --matrix-steps-per-phase <MATRIX_STEPS_PER_PHASE>\n          Instruction quota for each ordinary and shielded-cleanup matrix phase\n      --matrix-max-cases <MATRIX_MAX_CASES>\n          Maximum injected case/replay pairs across all selected matrices\n      --matrix-total-steps-per-phase <MATRIX_TOTAL_STEPS_PER_PHASE>\n          Cumulative instruction quota for each ordinary and shielded-cleanup phase\n      --matrix-report-bytes <MATRIX_REPORT_BYTES>\n          Maximum logical retained matrix payload bytes (not host memory)\n  -h, --help\n          Print help\n"

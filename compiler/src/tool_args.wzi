@@ -2,7 +2,7 @@ import std.io
 import diagnostics
 
 /// A subcommand's command line as stage 0's parser reads it: flags and options, each at most
-/// once, then the required positionals and up to `optional` more, any number when None. `brief`
+/// once by default, then the required positionals and up to `optional` more, any number when None. `brief`
 /// is the `-h` text where it differs from the `--help` text. Each pair in `conflicts` names two
 /// arguments that cannot be given together: a flag or option by its name, the positionals by
 /// their shown name, such as `[FILE]`.
@@ -28,14 +28,26 @@ pub struct Choice {
 pub struct Parsed {
     flags: Set<String>
     values: Map<String, String>
+    repeated: Map<String, List<String>>
     positionals: List<String>
 }
 
 /// The words read against `accepted`, or None once help is printed. A command line it does
 /// not take is refused in stage 0's words, and the process exits with status 2.
 pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
+    parse_repeated(accepted, words, [])
+}
+
+pub fn parse_repeated(
+    accepted: Spec,
+    words: List<String>,
+    repeatable: List<String>,
+) -> Parsed?
+    uses io, proc
+{
     var flags = Set<String>()
     var values = Map<String, String>()
+    var many = Map<String, List<String>>()
     var positionals = List<String>()
     var given = List<String>()
     var literal = false
@@ -79,7 +91,7 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
             .options
             .filter(fn(choice) { choice.name == name })
             .get(0) {
-            if values.contains_key(name) {
+            if values.contains_key(name) && !repeatable.contains(name) {
                 repeated(accepted, choice.shown)
             }
             let value = match attached {
@@ -102,6 +114,11 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                 invalid(choice, "invalid value '{shown}' for '{choice.shown}'")
             }
             values[name] = value
+            if repeatable.contains(name) {
+                var all = many[name] ?? []
+                all.push(value)
+                many[name] = all
+            }
             given.push(name)
         } else if accepted.flags.contains(name) {
             if let Some(value) = attached {
@@ -162,7 +179,7 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
             accepted.required.join(" "),
         )
     }
-    Some(Parsed(flags, values, positionals))
+    Some(Parsed(flags: flags, values: values, repeated: many, positionals: positionals))
 }
 
 /// Whether `given` holds the argument `name` names: a flag or option by its name, the
@@ -179,7 +196,7 @@ fn repeated(accepted: Spec, shown: String) uses io, proc {
     )
 }
 
-fn invalid(choice: Choice, why: String) uses io, proc {
+pub fn invalid(choice: Choice, why: String) uses io, proc {
     let possible = if choice.values.len() == 0 {
         ""
     } else {
@@ -190,7 +207,7 @@ fn invalid(choice: Choice, why: String) uses io, proc {
 }
 
 /// Refused with the usage line clap shows for it: the options' or the arguments' own.
-fn refuse(accepted: Spec, why: String, usage: String) uses io, proc {
+pub fn refuse(accepted: Spec, why: String, usage: String) uses io, proc {
     io.eprint(
         "error: {why}\nUsage: wzi {accepted.command} {usage}\n\nFor more information, try '--help'.\n",
     )
