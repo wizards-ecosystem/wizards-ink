@@ -287,6 +287,7 @@ impl Payload for wizexec::runtime::host::HostOp {
             Self::Write { bytes, .. } | Self::Send { bytes, .. } => bytes.extra(weight),
             Self::Connect { host, .. } | Self::Listen { host, .. } => host.extra(weight),
             Self::Sleep { .. }
+            | Self::Stdin { .. }
             | Self::Read { .. }
             | Self::Wait { .. }
             | Self::Accept { .. }
