@@ -5,7 +5,6 @@ use crate::check::types::materialize::{Controlled, Materializer};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
-use crate::foreign::contract::Spliced;
 use wizir::ids::{EnumId, ModuleId};
 
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
@@ -26,12 +25,12 @@ impl World {
     ) -> Result<(), CompilerError> {
         let meter = Controlled(budget);
         with_diagnostic_batch(&meter, diagnostics, storage, |staged| {
-            for item in module.written_items() {
+            for wrapper in &module.wrappers {
                 meter.work(1)?;
-                let ast::Item::Foreign(def) = item else {
+                let ast::Item::Foreign(def) = &module.items[wrapper.declaration as usize] else {
                     continue;
                 };
-                if def.kind != ForeignKind::Binding || Spliced::read(def, module).is_none() {
+                if def.kind != ForeignKind::Binding {
                     continue;
                 }
                 if let Some(twin) = header_word(def, "twin")
@@ -121,6 +120,12 @@ impl World {
             }
             Some(TypeDef::Enum(id)) => *id,
         };
+        for item in module.written_items() {
+            meter.work(2)?;
+            if let ast::Item::Import(import) = item {
+                meter.work(import.path.len())?;
+            }
+        }
         let path = crate::foreign::binding::from_code(module, def);
         meter.work(path.len())?;
         if self.makes(meter, module_id, &path, id)? {
@@ -147,12 +152,19 @@ impl World {
     ) -> Result<bool, M::Error> {
         let (owner, name) = match path {
             [name] => (module_id, name),
-            [qualifier, name] => match self.module(module_id).imports.get(qualifier) {
-                Some(owner) => (*owner, name),
-                None => return Ok(false),
-            },
+            [qualifier, name] => {
+                meter.work(qualifier.len())?;
+                let Some(owner) = self.module(module_id).imports.get(qualifier) else {
+                    return Ok(false);
+                };
+                (*owner, name)
+            }
             _ => return Ok(false),
         };
+        if owner != self.enum_info(error).module {
+            return Ok(false);
+        }
+        meter.work(name.len())?;
         let candidates = self
             .module(owner)
             .values
@@ -162,7 +174,7 @@ impl World {
         for &id in candidates {
             meter.work(1)?;
             let info = self.fn_info(id);
-            if (owner == module_id || info.public)
+            if info.public
                 && info.generics == 0
                 && matches!(info.params.as_slice(), [param] if !param.inout && !param.read && matches!(param.ty, Ty::Int))
                 && matches!(&info.return_type, Ty::Enum(found, args) if *found == error && args.is_empty())

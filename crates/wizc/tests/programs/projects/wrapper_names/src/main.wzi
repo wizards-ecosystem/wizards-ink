@@ -1,13 +1,13 @@
 import calc
-import faults
-import faults.MeterError
+import faults as errors
+import faults.MeterError as Failure
 
 binding meter from "libmeter" {
     abi c
     trust trusted-native
     affinity any
     twin calc
-    error MeterError
+    error Failure
 
     fn add(calc: Int, from_code: Int) -> Int
         symbol "meter_add"
@@ -15,7 +15,7 @@ binding meter from "libmeter" {
         callbacks none
         reentrancy none
 
-    fn half(faults: Int) -> Result<Int, MeterError>
+    fn half(faults: Int) -> Result<Int, Failure>
         symbol "meter_half"
         returns size-or-error
         callbacks none
