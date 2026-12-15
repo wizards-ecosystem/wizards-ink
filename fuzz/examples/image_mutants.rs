@@ -4,7 +4,7 @@
 //! `cargo run --manifest-path fuzz/Cargo.toml --features type-oracle --example image_mutants -- SECONDS [SOURCE...]`
 
 use std::collections::BTreeMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::catch_unwind;
 use std::time::{Duration, Instant};
 
 fn main() -> std::io::Result<()> {
@@ -22,12 +22,17 @@ fn main() -> std::io::Result<()> {
     }
     let fielded: Vec<(String, Vec<u8>, Vec<wizir::image::Field>)> = bases
         .into_iter()
-        .filter_map(|(name, image)| {
-            let program = wizir::image::decode(&image).ok()?;
-            let (bytes, fields) = wizir::image::encode_fields(&program).ok()?;
-            Some((name, bytes, fields))
+        .map(|(name, image)| {
+            let program = wizir::image::decode(&image).map_err(std::io::Error::other)?;
+            let (bytes, fields) =
+                wizir::image::encode_fields(&program).map_err(std::io::Error::other)?;
+            Ok((name, bytes, fields))
         })
-        .collect();
+        .collect::<std::io::Result<_>>()?;
+    if fielded.is_empty() || fielded.iter().any(|(_, _, fields)| fields.is_empty()) {
+        return Err(std::io::Error::other("expected images with mutable fields"));
+    }
+    let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
@@ -53,29 +58,36 @@ fn main() -> std::io::Result<()> {
         };
         write(&mut mutant, field, value);
         executions += 1;
-        if wizir::image::decode(&mutant).is_ok() {
-            accepted += 1;
-        }
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| {
-            wizards_ink_fuzz::check_image(&mutant);
-        })) {
-            let message = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_string()))
-                .unwrap_or_default();
-            let key = message.lines().next().unwrap_or_default().to_string();
-            let entry = findings
-                .entry(key)
-                .or_insert((0, format!("{name} at byte {} ({:?})", field.offset, field.site)));
-            entry.0 += 1;
+        match catch_unwind(|| wizards_ink_fuzz::check_image(&mutant)) {
+            Ok(valid) => accepted += u64::from(valid),
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_string()))
+                    .unwrap_or_default();
+                let key = message.lines().next().unwrap_or_default().to_string();
+                let entry = findings.entry(key).or_insert((
+                    0,
+                    format!("{name} at byte {} ({:?})", field.offset, field.site),
+                ));
+                entry.0 += 1;
+            }
         }
     }
-    println!("{executions} executions, {accepted} accepted, {} findings", findings.len());
+    std::panic::set_hook(hook);
+    println!(
+        "{executions} executions, {accepted} accepted, {} findings",
+        findings.len()
+    );
     for (message, (count, first)) in &findings {
         println!("{count} x {message}\n    first: {first}");
     }
-    Ok(())
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("image verification failed"))
+    }
 }
 
 fn read(bytes: &[u8], field: wizir::image::Field) -> u64 {

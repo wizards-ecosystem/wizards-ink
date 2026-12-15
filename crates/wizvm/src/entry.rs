@@ -6,10 +6,10 @@ use wizexec::authority::Launch;
 use wizexec::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
 #[cfg(not(target_family = "wasm"))]
 use wizexec::foreign::native::libraries::Refusal;
+use wizexec::interp::ConstantCache;
 use wizexec::interp::StackEntry;
 use wizexec::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use wizexec::interp::value::{Heap, TaskKey, TaskResult, Value};
-use wizexec::interp::{ConstantCache, LoadedModule};
 use wizir::code::Program;
 use wizir::ids::{FnId, ModuleId};
 use wizir::span::Span;
@@ -82,10 +82,7 @@ impl<'program> Vm<'program> {
         Ok(())
     }
 
-    pub fn take_coverage(
-        &mut self,
-        units: &[impl LoadedModule],
-    ) -> Option<crate::coverage::Report> {
+    pub fn take_coverage(&mut self) -> Option<crate::coverage::Report> {
         let collector = self.coverage.as_mut()?;
         for outcome in std::mem::take(&mut self.driver.outcomes) {
             collector.host(outcome);
@@ -94,7 +91,7 @@ impl<'program> Vm<'program> {
         let unfinished_bodies = self.unfinished_bodies();
         self.instrumented = self.separations.is_some() || self.matrix_control.is_some();
         self.coverage.take().map(|collector| {
-            let mut report = collector.report(self.program, units);
+            let mut report = collector.report(self.program);
             report.cleanup_complete &= unfinished_bodies.is_empty();
             report.unfinished_bodies = unfinished_bodies;
             report

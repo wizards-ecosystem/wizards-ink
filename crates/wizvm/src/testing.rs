@@ -1,7 +1,7 @@
 use wizexec::authority::audit::audited;
 use wizexec::authority::{Allowance, AuditLog, Launch, LaunchRefusal, NativeReach};
 use wizexec::execution::ExecutionProfile;
-use wizexec::interp::{ExecutionError, LoadedModule, Panic};
+use wizexec::interp::{ExecutionError, Panic};
 use wizexec::runtime::{ProductionDriver, RuntimeDriver};
 use wizir::code::Program;
 use wizir::run_world::owner_of;
@@ -188,15 +188,7 @@ impl<'program> AdmittedTests<'program> {
         if !program.has_failure_metadata() {
             return Err("compiler failure metadata is unavailable for coverage".to_string());
         }
-        let modules: Vec<_> = program
-            .world
-            .modules
-            .iter()
-            .skip(wizir::language::std_modules())
-            .zip(program.locations.parts())
-            .map(|(name, (path, source))| ImageModule { name, path, source })
-            .collect();
-        let mut coverage = Report::empty(program, &modules);
+        let mut coverage = Report::empty(program);
         let outcome =
             self.tests
                 .run_each(seed, &self.allowance, audit, |driver, index, launch| {
@@ -207,27 +199,9 @@ impl<'program> AdmittedTests<'program> {
                         .call_test_launched(index, launch)
                         .err()
                         .map(|failure| *failure);
-                    coverage.merge(vm.take_coverage(&modules).expect("enabled coverage"));
+                    coverage.merge(vm.take_coverage().expect("enabled coverage"));
                     Ok::<_, String>(failure)
                 })?;
         Ok((outcome, coverage))
-    }
-}
-
-struct ImageModule<'program> {
-    name: &'program str,
-    path: &'program str,
-    source: &'program str,
-}
-
-impl LoadedModule for ImageModule<'_> {
-    fn name(&self) -> &str {
-        self.name
-    }
-    fn path(&self) -> &str {
-        self.path
-    }
-    fn source(&self) -> &str {
-        self.source
     }
 }

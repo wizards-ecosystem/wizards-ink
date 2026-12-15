@@ -106,19 +106,6 @@ pub fn machine<'program>(
     Vm::start(program, driver, profile)
 }
 
-/// The coverage `vm` collected, once its program is shown to be compiled from this check and these units.
-pub fn take_coverage(
-    vm: &mut Vm<'_>,
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Option<wizvm::coverage::Report>, ExecutionError> {
-    if !belongs_to(vm.program(), checked) {
-        return Err(ExecutionError::ProgramMismatch);
-    }
-    crate::interp::validate_execution(checked, units)?;
-    Ok(vm.take_coverage(units))
-}
-
 /// One session entry of the checked `main` from instruction `from`.
 pub(crate) fn resume_main(
     vm: &mut Vm<'_>,

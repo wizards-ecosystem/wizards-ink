@@ -1,5 +1,4 @@
 use wizexec::execution::FailureSite;
-use wizexec::interp::LoadedModule;
 use wizir::span::Span;
 
 use wizir::code::{
@@ -252,8 +251,8 @@ pub struct UnexercisedSites {
 
 impl Report {
     /// The report of a program no run has entered: every site unexercised.
-    pub fn empty(program: &Program, units: &[impl LoadedModule]) -> Self {
-        Collector::new(program).report(program, units)
+    pub fn empty(program: &Program) -> Self {
+        Collector::new(program).report(program)
     }
 
     pub fn unexercised_sites(&self, kind: &str) -> UnexercisedSites {
@@ -504,7 +503,7 @@ impl Collector {
         );
     }
 
-    pub(super) fn report(self, program: &Program, units: &[impl LoadedModule]) -> Report {
+    pub(super) fn report(self, program: &Program) -> Report {
         let mut sites = Vec::new();
         for (body_index, (body, counts)) in program.bodies().iter().zip(self.counts).enumerate() {
             for (pc, counts) in counts.into_iter().enumerate() {
@@ -524,14 +523,18 @@ impl Collector {
         }
         Report {
             program: 0,
-            sources: units
+            sources: program
+                .world
+                .modules
                 .iter()
                 .enumerate()
-                .map(|(index, unit)| SourceIdentity {
-                    module: (index + wizir::language::std_modules()) as u32,
-                    name: unit.name().to_string(),
-                    path: unit.path().to_string(),
-                    source: unit.source().to_string(),
+                .skip(wizir::language::std_modules())
+                .zip(program.locations.parts())
+                .map(|((index, name), (path, source))| SourceIdentity {
+                    module: index as u32,
+                    name: name.clone(),
+                    path: path.to_string(),
+                    source: source.to_string(),
                 })
                 .collect(),
             executed_instructions: executed_instructions(&sites),

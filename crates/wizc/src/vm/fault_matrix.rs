@@ -474,13 +474,6 @@ impl CaseOutcome {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct MatrixProgram<'run> {
-    pub(super) program: &'run wizir::code::Program,
-    pub(super) checked: &'run crate::check::Checked,
-    pub(super) units: &'run [crate::interp::ModuleUnit<'run>],
-}
-
 pub fn run(
     program: &wizir::code::Program,
     checked: &crate::check::Checked,
@@ -488,25 +481,20 @@ pub fn run(
     request: MatrixRequest<'_>,
 ) -> Result<MatrixOutcome, String> {
     let mut ledger = bounds::Ledger::new(request.options)?;
-    let subject = MatrixProgram {
-        program,
-        checked,
-        units,
-    };
-    run_with_ledger(subject, request, &mut ledger, None)
+    crate::interp::validate_execution(checked, units).map_err(|error| error.to_string())?;
+    if !super::belongs_to(program, checked) {
+        return Err(wizexec::interp::ExecutionError::ProgramMismatch.to_string());
+    }
+    run_with_ledger(program, request, &mut ledger, None)
 }
 
 pub(super) fn run_with_ledger(
-    subject: MatrixProgram<'_>,
+    subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     ledger: &mut bounds::Ledger,
     test_name: Option<&str>,
 ) -> Result<MatrixOutcome, String> {
-    crate::interp::validate_execution(subject.checked, subject.units)
-        .map_err(|error| error.to_string())?;
-    if request.test >= subject.checked.world.tests.len()
-        || request.test >= subject.program.tests.len()
-    {
+    if request.test >= subject.tests.len() {
         return Err("matrix test index is outside the compiled program".to_string());
     }
     let options = request.options.validate()?;
@@ -770,7 +758,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
 }
 
 fn run_case(
-    subject: MatrixProgram<'_>,
+    subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     target: Option<&wizexec::runtime::HostOccurrence>,
     ledger: &mut bounds::Ledger,
@@ -868,7 +856,7 @@ fn retain_interrupted(ledger: &mut bounds::Ledger, start: usize, bytes: usize) {
 }
 
 fn run_fault_cases(
-    subject: MatrixProgram<'_>,
+    subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     report: &mut MatrixReport,
     ledger: &mut bounds::Ledger,
@@ -958,7 +946,7 @@ fn inject(
 }
 
 fn execute(
-    subject: MatrixProgram<'_>,
+    subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     driver: &mut SimulationDriver,
     ledger: &mut bounds::Ledger,
@@ -1035,17 +1023,17 @@ fn case_parts(
 }
 
 fn run_in_vm(
-    subject: MatrixProgram<'_>,
+    subject: &wizir::code::Program,
     request: MatrixRequest<'_>,
     driver: &mut SimulationDriver,
     ledger: &mut bounds::Ledger,
 ) -> Result<VmRun, String> {
     let (ordinary, cleanup) = ledger.allowances();
-    let mut vm = super::machine(subject.program, subject.checked, driver, request.profile)
-        .map_err(|error| error.to_string())?;
+    let mut vm =
+        wizvm::Vm::start(subject, driver, request.profile).map_err(|error| error.to_string())?;
     vm.enable_coverage()?;
     vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
-    let launch = Launch::derive_test(subject.program, request.test, request.allowance);
+    let launch = Launch::derive_test(subject, request.test, request.allowance);
     let failure = vm
         .call_test_launched(request.test, &launch)
         .err()
@@ -1056,9 +1044,7 @@ fn run_in_vm(
         .matrix_refusal()
         .map(|refusal| admit_refusal(refusal, ledger))
         .transpose();
-    let coverage = super::take_coverage(&mut vm, subject.checked, subject.units)
-        .map_err(|error| error.to_string())?
-        .expect("enabled coverage");
+    let coverage = vm.take_coverage().expect("enabled coverage");
     Ok(VmRun {
         failure,
         quota,

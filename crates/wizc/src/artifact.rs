@@ -11,8 +11,8 @@ use wizexec::interp::ExecutionError;
 use wizir::builtin::Builtin as CompilerBuiltin;
 use wizir::code::Program;
 use wizir::code::{
-    Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Operand,
-    Place, Rep, Root,
+    Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Place, Rep,
+    Root,
 };
 use wizir::ids::MainAbi;
 
@@ -338,31 +338,17 @@ fn instruction_name(instruction: Op) -> &'static str {
             "function or constructor value"
         }
         Op::ConstRef(..) => "constant reference",
-        Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Capture(_),
-                        path: 0,
-                    },
-                ..
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Capture(_),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                ..
-            },
-        ) => "captured binding",
+        Op::Load(_, src) if src.place.path == 0 && matches!(src.place.root, Root::Capture(_)) => {
+            "captured binding"
+        }
+        Op::Store(dst, src)
+            if dst.path == 0
+                && matches!(dst.root, Root::Capture(_))
+                && src.place.path == 0
+                && matches!(src.place.root, Root::Local(_)) =>
+        {
+            "captured binding"
+        }
         Op::AddFloat(..)
         | Op::SubFloat(..)
         | Op::MulFloat(..)

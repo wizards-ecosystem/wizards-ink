@@ -20,7 +20,9 @@ pub fn target(name: &str) -> Option<fn(&[u8])> {
         "formatter_idempotence" => check_formatting,
         "package_file_parser" => check_package_file,
         "package_resolver" => check_package_resolution,
-        "wirm_image" => check_image,
+        "wirm_image" => |data| {
+            check_image(data);
+        },
         "checker" => check_program,
         "portable_artifact" => check_portable_artifact,
         _ => return None,
@@ -121,10 +123,10 @@ pub fn check_formatting(data: &[u8]) {
 /// Decoding an image never panics or overreaches, an image that decodes and verifies is the one
 /// encoding of its program, and its run never panics: with the VM's type oracle on, never holds a
 /// register at another type than the verifier proved.
-pub fn check_image(data: &[u8]) {
+pub fn check_image(data: &[u8]) -> bool {
     const STEPS: u64 = 200_000;
     let Ok(program) = wizir::image::decode(data) else {
-        return;
+        return false;
     };
     let encoded = wizir::image::encode(&program).expect("a decoded program encodes");
     assert_eq!(
@@ -137,6 +139,7 @@ pub fn check_image(data: &[u8]) {
         let mut driver = wizexec::runtime::SimulationDriver::with_profile(1, profile);
         let _ = wizc::vm::run_compiled_main_within(&program, &launch, &mut driver, profile, STEPS);
     }
+    true
 }
 
 /// Checking a program that parses cleanly never panics and finds the same diagnostics twice, and under a work budget

@@ -4,7 +4,7 @@ use wizexec::authority::{Allowance, AuditLog};
 use wizvm::testing::{AdmittedTests, Tests};
 
 use super::compile;
-use super::fault_matrix::{self, MatrixProgram, SimulationWorld, bounds};
+use super::fault_matrix::{self, SimulationWorld, bounds};
 use wizvm::matrix::MatrixOptions;
 
 #[derive(Debug)]
@@ -92,15 +92,10 @@ pub fn run_tests_observed_launched(
         );
     }
     let (outcome, coverage) = launch.run_with_coverage(seed, profile, audit)?;
-    let subject = MatrixProgram {
-        program,
-        checked,
-        units,
-    };
     let matrix_runs = matrix
         .map(|scenario| {
             run_matrices(
-                subject,
+                program,
                 tests.indices(),
                 (seed, profile, launch.allowance()),
                 scenario,
@@ -119,7 +114,7 @@ pub fn run_tests_observed_launched(
 }
 
 fn run_matrices(
-    subject: MatrixProgram<'_>,
+    program: &wizir::code::Program,
     selected: &[usize],
     (seed, profile, allowance): (u64, wizexec::execution::ExecutionProfile, &Allowance),
     (world, options): (&SimulationWorld, MatrixOptions),
@@ -127,10 +122,10 @@ fn run_matrices(
     let mut runs = MatrixRuns::default();
     let mut ledger = bounds::Ledger::new(options)?;
     for (position, &index) in selected.iter().enumerate() {
-        let name = &subject.checked.world.tests[index].name;
+        let name = &program.body(program.tests[index]).name;
         let start = ledger.usage.report_bytes;
         let mut outcome = fault_matrix::run_with_ledger(
-            subject,
+            program,
             fault_matrix::MatrixRequest {
                 test: index,
                 seed,

@@ -834,7 +834,7 @@ fn lower(
         checked.module_tables.len(),
         "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
     );
-    let mut compiler = new_compiler(checked, units)?;
+    let mut compiler = new_compiler(checked, units);
     if matches!(build, Build::Mono | Build::MonoUnpropagated) {
         compiler.mono = Some(instances::Mono::new(crate::mono::discover(checked, units)?));
     }
@@ -898,12 +898,12 @@ fn witness_type(
 fn new_compiler<'checked>(
     checked: &'checked Checked,
     units: &'checked [ModuleUnit<'checked>],
-) -> Result<Compiler<'checked>, ExecutionError> {
+) -> Compiler<'checked> {
     let mut types = Types::default();
     let world = crate::interp::compiled_world(&checked.world, Vec::new(), Vec::new(), &mut types);
     let conformances = conformances(checked, &mut types);
     let conformance_slots = wizir::code::conformance_slots(&conformances);
-    Ok(Compiler {
+    Compiler {
         checked,
         units,
         program: Program {
@@ -935,7 +935,7 @@ fn new_compiler<'checked>(
         builtins: HashMap::new(),
         mono: None,
         instancing: instances::Instancing::default(),
-    })
+    }
 }
 
 pub(super) fn source_locations(
