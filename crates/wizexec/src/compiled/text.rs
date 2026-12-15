@@ -227,7 +227,7 @@ pub unsafe extern "C" fn wizzy_text_parts(
     let Some(bytes) = count
         .checked_mul(size_of::<*mut Text>())
         .and_then(|size| size.checked_add(size_of::<Buffer>()))
-        .filter(|&size| size <= isize::MAX as usize)
+        .filter(|&size| isize::try_from(size).is_ok())
         .and_then(|size| u64::try_from(size).ok())
     else {
         // SAFETY: The size cannot be represented by a live native buffer.
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn wizzy_text_join(
     }
     let Some(total) = content
         .and_then(|length| length.checked_add(size_of::<Text>()))
-        .filter(|&size| size <= isize::MAX as usize)
+        .filter(|&size| isize::try_from(size).is_ok())
         .and_then(|size| u64::try_from(size).ok())
     else {
         // SAFETY: The requested text is too large for a native object.
