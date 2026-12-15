@@ -199,9 +199,13 @@ impl Vm<'_> {
         let task = self.current_key();
         let ownership = depth.map_err(|refusal| self.depth_failure(refusal, task, body, site))?;
         let registers = self.program.body(body).registers as usize;
-        let bytes = size_of::<Frame>()
-            .saturating_add(registers.saturating_mul(size_of::<Slot>()))
-            .saturating_add(captures.saturating_mul(size_of::<Capture>()));
+        let bytes = if matches!(ownership, CallOwnership::Cleanup) {
+            0
+        } else {
+            size_of::<Frame>()
+                .saturating_add(registers.saturating_mul(size_of::<Slot>()))
+                .saturating_add(captures.saturating_mul(size_of::<Capture>()))
+        };
         match self.memory.reserve(task, bytes) {
             Ok(memory) => Ok((ownership, memory)),
             Err(refusal) => {

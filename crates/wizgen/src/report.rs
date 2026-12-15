@@ -113,7 +113,7 @@ fn cause(program: &Program, executable: &Executable, failure: &Failure) -> (Stri
             u64::from(*attempted),
             *task,
         ),
-        Cause::Memory(Refused::Limit(memory)) => resource_limit(
+        Cause::FrameMemory(memory) | Cause::Memory(Refused::Limit(memory)) => resource_limit(
             program,
             executable,
             failure,
@@ -170,7 +170,7 @@ fn resource_limit(
         limit,
         attempted,
         task,
-        site: if failure.trace.is_empty() {
+        site: if failure.source_site().is_none() {
             FailureSite::HostEntry
         } else {
             FailureSite::Source { module, span }
@@ -183,8 +183,7 @@ fn location(program: &Program, executable: &Executable, failure: &Failure) -> (M
     if let Some(origin) = &failure.origin {
         return (origin.module, origin.span);
     }
-    let at = usize::from(matches!(failure.cause, Cause::Depth { .. }));
-    if let Some(&site) = failure.trace.get(at) {
+    if let Some(site) = failure.source_site() {
         return site_location(program, executable, site);
     }
     if let Some(entry) = program.main {

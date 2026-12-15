@@ -64,8 +64,8 @@ impl Pool {
         self.task = task;
     }
 
-    pub(super) fn refused(&self, bytes: usize) -> Refused {
-        Refused::Limit(Box::new(self.memory.refusal(self.task, bytes)))
+    pub(super) fn frame_refusal(&self, bytes: usize) -> MemoryLimit {
+        self.memory.refusal(self.task, bytes)
     }
 
     pub(super) fn allocate(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {

@@ -49,16 +49,10 @@ unsafe fn create(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
-    match fault.failure.cause {
-        Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_) => 1,
+    match &fault.failure.cause {
+        cause if cause.is_resource_limit() => 1,
         Cause::ComponentTrap(_) => 2,
-        Cause::Panic(_)
-        | Cause::Trap(_)
-        | Cause::Deadlock
-        | Cause::Interrupted
-        | Cause::Termination(_)
-        | Cause::Flush
-        | Cause::Entry(_) => 0,
+        _ => 0,
     }
 }
 
@@ -288,16 +282,10 @@ pub unsafe extern "C" fn wizzy_supervise(
                 count.set(count.get() + 1);
             }
             let outcome = attempt(context, spawn, output);
-            let contained = matches!(
-                &outcome,
-                Err(Failure {
-                    cause: Cause::Panic(_)
-                        | Cause::Trap(_)
-                        | Cause::Depth { .. }
-                        | Cause::Memory(_),
-                    ..
-                })
-            );
+            let contained = outcome.as_ref().is_err_and(|failure| {
+                matches!(failure.cause, Cause::Panic(_) | Cause::Trap(_))
+                    || failure.cause.is_resource_limit()
+            });
             if saved && contained {
                 restarts += 1;
                 continue;

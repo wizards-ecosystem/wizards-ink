@@ -1,6 +1,6 @@
 use super::abi::{SiteId, Status, TrapKind, UNWINDING};
 use super::alloc::Refused;
-use crate::execution::{ComponentFault, ResourceLimit, TaskKey};
+use crate::execution::{ComponentFault, MemoryLimit, ResourceLimit, TaskKey};
 use crate::interp::StackEntry;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -30,7 +30,20 @@ pub enum Cause {
         attempted: u32,
         task: TaskKey,
     },
+    FrameMemory(Box<MemoryLimit>),
     Memory(Refused),
+}
+
+impl Cause {
+    pub(super) fn is_resource_limit(&self) -> bool {
+        matches!(
+            self,
+            Self::Depth { .. }
+                | Self::FrameMemory(_)
+                | Self::Memory(Refused::Limit(_))
+                | Self::ResourceLimit(_)
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +57,11 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub fn source_site(&self) -> Option<SiteId> {
+        let at_entry = matches!(self.cause, Cause::Depth { .. } | Cause::FrameMemory(_));
+        self.trace.get(usize::from(at_entry)).copied()
+    }
+
     pub fn exit_code(&self) -> u8 {
         let Cause::Termination(code) = &self.cause else {
             return 1;

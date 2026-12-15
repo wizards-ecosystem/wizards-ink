@@ -111,9 +111,18 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         (counter, remaining)
     }
 
-    fn admit_stack(&mut self, caller: Value) {
+    fn admit_stack(&mut self, admission: Value) {
+        let Some((caller, charge)) = self.caller_stack else {
+            return;
+        };
         let sp = self.b.ins().get_stack_pointer(types::I64);
         let bytes = self.b.ins().isub(caller, sp);
+        let cleanup =
+            self.b
+                .ins()
+                .icmp_imm_s(IntCC::Equal, admission, abi::Admission::Cleanup as i64);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let bytes = self.b.ins().select(cleanup, zero, bytes);
         let (counter, remaining) = self.stack_budget();
         let exceeded = self
             .b
@@ -130,6 +139,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .call(self.runtime.memory, &[self.ctx, bytes, site]);
         self.entry_failure();
         self.b.switch_to_block(entered);
+        self.b.def_var(charge, bytes);
         let remaining = self.b.ins().isub(remaining, bytes);
         self.b
             .ins()
@@ -143,15 +153,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn release_stack(&mut self) {
-        let Some(caller) = self.caller_stack else {
+        let Some((caller, charge)) = self.caller_stack else {
             return;
         };
         let flags = MemFlagsData::trusted();
-        let current = self
-            .b
-            .ins()
-            .load(types::I64, flags, self.ctx, abi::CONTEXT_STACK_CURSOR);
-        let bytes = self.b.ins().isub(caller, current);
+        let bytes = self.b.use_var(charge);
         let (counter, remaining) = self.stack_budget();
         let remaining = self.b.ins().iadd(remaining, bytes);
         self.b.ins().store(flags, remaining, counter, 0);
@@ -179,9 +185,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure();
         self.b.switch_to_block(entered);
-        if let Some(caller) = self.caller_stack {
-            self.admit_stack(caller);
-        }
+        self.admit_stack(admission);
         self.b
             .ins()
             .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);

@@ -5,7 +5,10 @@ use wizc::authority::CheckedLaunch;
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 use wizexec::authority::Launch;
-use wizexec::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
+use wizexec::execution::{
+    Budget, ConfigurationError, ExecutionOptions, ExecutionProfile, FailureCause, FailureSite,
+    TaskKey,
+};
 use wizexec::runtime::{ScheduleStrategy, SimulationDriver};
 
 fn analyzed(source: &str) -> Vec<ModuleData> {
@@ -118,7 +121,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     assert!(elsewhere.stdout.is_empty() && elsewhere.recording().decisions.is_empty());
 
     let less_memory = ExecutionOptions {
-        max_memory: ExecutionProfile::default().max_memory() - 1,
+        max_memory: 0,
         ..ExecutionOptions::default()
     }
     .validate()
@@ -140,6 +143,25 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
         refused.failure
     );
     assert!(elsewhere.stdout.is_empty() && elsewhere.recording().decisions.is_empty());
+
+    let mut bounded = SimulationDriver::with_profile(1234, less_memory);
+    let stopped = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked, &units).unwrap(),
+        &mut bounded,
+        less_memory,
+    );
+    assert_eq!(stopped.code, 1);
+    let FailureCause::ResourceLimit(limit) = stopped.failure_detail.unwrap().cause else {
+        panic!("the root frame requires guest memory");
+    };
+    assert_eq!(limit.budget, Budget::Memory);
+    assert_eq!(limit.limit, 0);
+    assert!(limit.attempted > 0);
+    assert_eq!(limit.task, TaskKey::ROOT);
+    assert_eq!(limit.site, FailureSite::HostEntry);
+    assert!(bounded.stdout.is_empty());
 
     let mut fifo = SimulationDriver::new(0);
     fifo.strategy = ScheduleStrategy::Fifo;

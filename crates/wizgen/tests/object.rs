@@ -40,6 +40,8 @@ fn mono(name: &str) -> wizir::code::Program {
 
 #[test]
 fn a_program_builds_to_identical_object_bytes_twice() {
+    use wizexec::execution::{ExecutionOptions, TaskKey};
+
     let emit = || {
         let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
         wizgen::object(&program, &launch(&program), wizgen::Target::LinuxMusl)
@@ -50,7 +52,6 @@ fn a_program_builds_to_identical_object_bytes_twice() {
     let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
     let compiled = wizgen::lower::load(&program, &launch(&program).launch, true)
         .expect("typed scalar lowering");
-    use wizexec::execution::{ExecutionOptions, TaskKey};
     let run = |max_call_depth, max_memory| {
         let profile = ExecutionOptions {
             max_call_depth,
@@ -79,9 +80,8 @@ fn a_program_builds_to_identical_object_bytes_twice() {
     assert_eq!(failure.trace.len(), 3);
 
     let failure = run(32, 0).expect_err("the root frame needs guest memory");
-    let wizexec::compiled::failure::Cause::Memory(wizexec::compiled::Refused::Limit(limit)) =
-        failure.cause
-    else {
+    assert_eq!(failure.source_site(), None);
+    let wizexec::compiled::failure::Cause::FrameMemory(limit) = failure.cause else {
         panic!("expected a memory refusal");
     };
     assert_eq!(limit.task, TaskKey::ROOT);

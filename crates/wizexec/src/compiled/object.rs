@@ -74,8 +74,8 @@ impl<'data> Objects<'data> {
         &self.pool.memory
     }
 
-    pub(super) fn refused(&self, bytes: usize) -> Refused {
-        self.pool.refused(bytes)
+    pub(super) fn frame_refusal(&self, bytes: usize) -> crate::execution::MemoryLimit {
+        self.pool.frame_refusal(bytes)
     }
 
     pub fn stats(&self) -> Stats {

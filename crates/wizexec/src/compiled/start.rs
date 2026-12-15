@@ -716,8 +716,10 @@ pub unsafe extern "C" fn wizzy_memory_exceeded(
     // SAFETY: The caller has not yet charged or entered this frame.
     unsafe {
         active(context, |task| {
-            let refused = task.memory.borrow().refused(bytes);
-            task.state.unwind.raise(Cause::Memory(refused), Some(site))
+            let refused = task.memory.borrow().frame_refusal(bytes);
+            task.state
+                .unwind
+                .raise(Cause::FrameMemory(Box::new(refused)), Some(site))
         })
     }
 }

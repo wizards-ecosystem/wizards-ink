@@ -39,11 +39,7 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     }
     let mut rendered = String::new();
     if !matches!(failure.cause, Cause::Termination(_) | Cause::Flush) {
-        let limit = matches!(
-            failure.cause,
-            Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_)
-        );
-        if !limit {
+        if !failure.cause.is_resource_limit() {
             rendered.push_str("panic: ");
         }
         rendered.push_str(
@@ -108,13 +104,9 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
                 writeln!(rendered, "suppressed panic: exit({code})")
                     .expect("a String accepts every write");
             }
-        } else if matches!(
-            suppressed.cause,
-            Cause::Depth { .. }
-                | Cause::Memory(_)
-                | Cause::ResourceLimit(_)
-                | Cause::ComponentTrap(_)
-        ) {
+        } else if suppressed.cause.is_resource_limit()
+            || matches!(suppressed.cause, Cause::ComponentTrap(_))
+        {
             writeln!(rendered, "suppressed {}", message(&suppressed.cause))
                 .expect("a String accepts every write");
         } else {
@@ -165,15 +157,13 @@ pub fn message(cause: &Cause) -> String {
         } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
         ),
-        Cause::Memory(Refused::Limit(refusal)) => {
+        Cause::FrameMemory(refusal) | Cause::Memory(Refused::Limit(refusal)) => {
             let crate::execution::MemoryLimit {
                 limit, attempted, ..
             } = **refusal;
             format!("resource limit reached: guest-memory (limit {limit}, attempted {attempted})")
         }
-        Cause::Memory(Refused::Exhausted) => {
-            "resource limit reached: guest-memory (allocation failed)".to_owned()
-        }
+        Cause::Memory(Refused::Exhausted) => "host allocation failed".to_owned(),
     }
 }
 
@@ -189,11 +179,9 @@ pub(super) fn location<'data>(
     {
         return location;
     }
-    let caller = usize::from(matches!(failure.cause, Cause::Depth { .. }));
     failure
-        .trace
-        .get(caller)
-        .map_or("host entry (source caller unavailable)", |&site| {
+        .source_site()
+        .map_or("host entry (source caller unavailable)", |site| {
             site_at(sites, site).location.text(names)
         })
 }

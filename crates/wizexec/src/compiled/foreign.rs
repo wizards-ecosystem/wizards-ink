@@ -224,9 +224,7 @@ impl Caller {
         let outcome = match &result {
             Ok(_) => ForeignOutcome::Returned,
             Err(failure) => match failure.cause {
-                Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_) => {
-                    ForeignOutcome::ResourceLimit
-                }
+                ref cause if cause.is_resource_limit() => ForeignOutcome::ResourceLimit,
                 Cause::ComponentTrap(_) => ForeignOutcome::Trap,
                 _ => ForeignOutcome::Panic,
             },
