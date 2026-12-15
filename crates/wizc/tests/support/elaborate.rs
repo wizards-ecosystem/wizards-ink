@@ -1580,7 +1580,7 @@ impl<'checked> Elaborator<'checked> {
             scrutinee,
             vec![
                 Arm {
-                    pat: Pat::Ctor(data, 0, vec![Pat::Bind(slot)]),
+                    pat: Pat::Ctor(data, 0, vec![Pat::temporary(slot)]),
                     guard: None,
                     body: some(value),
                     site,
@@ -1612,7 +1612,7 @@ impl<'checked> Elaborator<'checked> {
         };
         let tail = inner(self, body, place)?;
         Ok(term(Term::Block(
-            vec![Stmt::Bind(Pat::Bind(slot), value, site)],
+            vec![Stmt::Bind(Pat::temporary(slot), value, site)],
             tail,
             site,
         )))
@@ -1638,7 +1638,7 @@ impl<'checked> Elaborator<'checked> {
                     path: Vec::new(),
                 }))),
             );
-            binds.push(Stmt::Bind(Pat::Bind(slot), evaluated, site));
+            binds.push(Stmt::Bind(Pat::temporary(slot), evaluated, site));
         }
         place
     }
@@ -2065,7 +2065,7 @@ impl<'checked> Elaborator<'checked> {
                     left,
                     vec![
                         Arm {
-                            pat: Pat::Ctor(option, 0, vec![Pat::Bind(slot)]),
+                            pat: Pat::Ctor(option, 0, vec![Pat::temporary(slot)]),
                             guard: None,
                             body: taken,
                             site: arm_site,
@@ -2102,7 +2102,7 @@ impl<'checked> Elaborator<'checked> {
             let slot = body.fresh();
             let value = self.operand(body, *operand)?;
             let at = self.site(body.module, body.ast.expr(*operand).span);
-            binds.push(Stmt::Bind(Pat::Bind(slot), value, at));
+            binds.push(Stmt::Bind(Pat::temporary(slot), value, at));
             slots.push(slot);
         }
         let read = |slot: u32| {
@@ -2172,7 +2172,7 @@ impl<'checked> Elaborator<'checked> {
                 let value = self.operand(body, *value)?;
                 let slots: Vec<u32> = items.iter().map(|_| body.fresh()).collect();
                 let mut assigned = vec![Stmt::Bind(
-                    Pat::Tuple(slots.iter().map(|slot| Pat::Bind(*slot)).collect()),
+                    Pat::Tuple(slots.iter().map(|slot| Pat::temporary(*slot)).collect()),
                     value,
                     site,
                 )];
@@ -2361,8 +2361,8 @@ impl<'checked> Elaborator<'checked> {
             let test = term(Term::Binary(op, read(left), read(right), site));
             return Ok(term(Term::Block(
                 vec![
-                    Stmt::Bind(Pat::Bind(left), lhs, site),
-                    Stmt::Bind(Pat::Bind(right), rhs, site),
+                    Stmt::Bind(Pat::temporary(left), lhs, site),
+                    Stmt::Bind(Pat::temporary(right), rhs, site),
                 ],
                 term(Term::If(test, unit(), panic(message))),
                 site,
@@ -2384,7 +2384,10 @@ impl<'checked> Elaborator<'checked> {
             PatKind::Missing(_) => return outside("a missing pattern"),
             PatKind::Wildcard(_) => Pat::Wild,
             PatKind::Path { .. } => match body.tables.pattern_resolutions.get(&id) {
-                Some(PatRes::Binding(slot)) => Pat::Bind(*slot),
+                Some(PatRes::Binding(slot)) => Pat::Bind {
+                    slot: *slot,
+                    position: pat.span.start,
+                },
                 Some(PatRes::Variant {
                     enumeration,
                     variant,
@@ -2539,13 +2542,13 @@ impl<'checked> Elaborator<'checked> {
             scrutinee,
             vec![
                 Arm {
-                    pat: Pat::Ctor(data, 0, vec![Pat::Bind(ok)]),
+                    pat: Pat::Ctor(data, 0, vec![Pat::temporary(ok)]),
                     guard: None,
                     body: value,
                     site,
                 },
                 Arm {
-                    pat: Pat::Ctor(data, 1, vec![Pat::Bind(err)]),
+                    pat: Pat::Ctor(data, 1, vec![Pat::temporary(err)]),
                     guard: None,
                     body: term(Term::Return(term(Term::Ctor(data, 1, vec![(0, error)])))),
                     site,
@@ -2858,7 +2861,7 @@ impl<'checked> Elaborator<'checked> {
         };
         let base_slot = body.fresh();
         let mut statements = vec![Stmt::Bind(
-            Pat::Bind(base_slot),
+            Pat::temporary(base_slot),
             self.operand(body, base.value)?,
             site,
         )];
@@ -2875,7 +2878,7 @@ impl<'checked> Elaborator<'checked> {
         for (index, field) in given {
             let slot = body.fresh();
             let value = self.operand(body, args[index as usize].value)?;
-            statements.push(Stmt::Bind(Pat::Bind(slot), value, site));
+            statements.push(Stmt::Bind(Pat::temporary(slot), value, site));
             replaced.push((field, slot));
         }
         let mut fields = Vec::with_capacity(info.fields.len());

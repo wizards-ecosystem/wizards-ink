@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use crate::prim::{Fail, Outcome, binary};
@@ -423,7 +423,7 @@ enum Pending {
 
 #[derive(Default, Debug)]
 struct Matched {
-    binds: Vec<(u32, Value)>,
+    binds: BTreeMap<(u32, u32), Value>,
     drops: Vec<Value>,
     retired: Vec<Tag>,
 }
@@ -1135,7 +1135,7 @@ impl<'program> Machine<'program> {
                     self.commit_arm(&term, arm, matched)?;
                 } else {
                     let base = self.act().base;
-                    for (slot, _) in &matched.binds {
+                    for (_, slot) in matched.binds.keys() {
                         self.store[base + *slot as usize] = Slot::Empty;
                     }
                     self.select(&term, arm + 1, scrutinee)?;
@@ -1399,7 +1399,7 @@ impl<'program> Machine<'program> {
                 scrutinee, matched, ..
             } => {
                 let base = self.act().base;
-                for (slot, _) in &matched.binds {
+                for (_, slot) in matched.binds.keys() {
                     self.store[base + *slot as usize] = Slot::Empty;
                 }
                 self.unwind_held(vec![scrutinee], signal);
@@ -2241,7 +2241,7 @@ impl<'program> Machine<'program> {
             self.fire(Rule::GPattern);
             if let Some(guard) = &arm.guard {
                 let base = self.act().base;
-                for (slot, value) in &matched.binds {
+                for ((_, slot), value) in &matched.binds {
                     self.store[base + *slot as usize] = Slot::Loan(value.clone());
                 }
                 let guard = Rc::clone(guard);
@@ -2268,7 +2268,7 @@ impl<'program> Machine<'program> {
         let arm = &arms[index];
         let base = self.act().base;
         let mut declared = Vec::with_capacity(matched.binds.len());
-        for (slot, value) in matched.binds {
+        for ((_, slot), value) in matched.binds {
             self.store[base + slot as usize] = Slot::Val(value);
             declared.push(slot);
         }
@@ -2295,7 +2295,7 @@ impl<'program> Machine<'program> {
         let Some(Frame::Scope(scope)) = self.frames.last_mut() else {
             return Err(self.no_rule(Rule::RControl, "a binding outside a scope"));
         };
-        for (slot, value) in matched.binds {
+        for ((_, slot), value) in matched.binds {
             self.store[base + slot as usize] = Slot::Val(value);
             scope.declared.push(slot);
         }
@@ -2689,8 +2689,8 @@ fn matches(pat: &Pat, value: &Value, matched: &mut Matched) -> bool {
             }
             true
         }
-        Pat::Bind(slot) => {
-            matched.binds.push((*slot, value.clone()));
+        Pat::Bind { slot, position } => {
+            matched.binds.insert((*position, *slot), value.clone());
             true
         }
         Pat::Literal(literal) => equal(literal, value),

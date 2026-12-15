@@ -611,8 +611,8 @@ fn refuse(l: inout Lowering, what: String) -> Bool {
 
 /// Takes a matched value apart into the slots its pattern binds, each by one load along its path
 /// from `from`, and gives each named slot with its load. A resource is decomposed first. Wildcards
-/// leave copyable parts in place; the linear parts they match and a `..` leaves are moved out in
-/// structural order and released together at `at` once the pattern has bound, newest first; when
+/// leave copyable parts in place. The linear parts they match and a `..` leaves are released
+/// together in reverse structural order once the pattern has bound. When
 /// `rest`, what is left of `from` goes first, as the whole value would have closed.
 pub fn take_apart(
     l: inout Lowering,
@@ -642,7 +642,10 @@ pub fn take_apart(
         let ty = lower.type_of(l, pattern) ?? return lower.stop(&l, "an untyped pattern")
         lower_cleanup.discard(&l, from, ty, pattern)
     }
-    lower_cleanup.release(&l, dropping, at)
+    if dropping.len() > 0 && l.b.reachable() {
+        l.pattern_cleanups.add(l.b.ops.len())
+        lower_cleanup.release(&l, dropping.reversed(), at)
+    }
     l.b.free_to(mark)
     Some(bound)
 }
@@ -665,7 +668,7 @@ fn take(
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
             var root = from
             var base = path
-            var parts = match l.typed.matched[row] {
+            let parts = match l.typed.matched[row] {
                 Some(BindsSlot(slot)) if wildcard(l, node) => {
                     if let Some(pos) = apart.discards.starts[node.index] {
                         bind_wildcard(
@@ -707,20 +710,13 @@ fn take(
                     numbered(view.children(l.s, node))
                 None => return refuse(&l, "a pattern the check left unresolved")
             }
-            parts.sort_by_key(fn((field, _)) { field })
-            let lefts = apart.discards.lefts[node.index] ?? []
-            var next = 0
+            for left in apart.discards.lefts[node.index] ?? [] {
+                leave(&l, apart, left, root, base, node)
+            }
             for (field, inner) in parts {
-                while next < lefts.len() && lefts[next].field < field {
-                    leave(&l, apart, lefts[next], root, base, node)
-                    next += 1
-                }
                 if !take(&l, apart, inner, root, extended(base, field), &bound) {
                     return false
                 }
-            }
-            for at in next..lefts.len() {
-                leave(&l, apart, lefts[at], root, base, node)
             }
             if root != from {
                 let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")

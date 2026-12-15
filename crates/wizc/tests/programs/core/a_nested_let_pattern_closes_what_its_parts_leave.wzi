@@ -1,4 +1,5 @@
 // run
+// rules: R-CONTROL, R-DROP, R-CLEAN
 resource Res {
     name: String
 }

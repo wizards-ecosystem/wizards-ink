@@ -160,12 +160,21 @@ pub enum Loop {
 #[derive(Clone, Debug)]
 pub enum Pat {
     Wild,
-    Bind(u32),
+    Bind { slot: u32, position: u32 },
     Literal(Value),
     Tuple(Vec<Self>),
     Ctor(u32, u32, Vec<Self>),
     IntRange(i128, i128, bool),
     Or(Vec<Self>),
+}
+
+impl Pat {
+    pub fn temporary(slot: u32) -> Self {
+        Self::Bind {
+            slot,
+            position: slot,
+        }
+    }
 }
 
 /// `[G-PLACE]`: a root and a path whose index expressions are evaluated before the place forms.
