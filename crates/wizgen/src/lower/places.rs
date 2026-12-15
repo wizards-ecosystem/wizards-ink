@@ -18,6 +18,7 @@ pub(super) struct Target {
 pub(super) struct Window {
     pub(super) from: Value,
     pub(super) len: Value,
+    detach: bool,
 }
 
 impl Target {
@@ -133,7 +134,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         return Err("sequence projection on a non-sequence".to_owned());
                     };
                     if matches!(projection, Proj::Slice(_)) {
-                        self.check_slice_element(element)?;
+                        let detach = self.slice_needs_copy(element)?;
                         let (from, to, inclusive) = self.range(index)?;
                         let site = self.site();
                         let call = self.b.ins().call(
@@ -149,7 +150,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let from = target
                             .window
                             .map_or(from, |window| self.b.ins().iadd(window.from, from));
-                        target.window = Some(Window { from, len });
+                        target.window = Some(Window { from, len, detach });
                     } else {
                         let index = self.single(index)?;
                         let layout = self.compiler.layout(element)?;
@@ -255,17 +256,35 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.assign(dst, operand)
     }
 
+    fn acquire(
+        &mut self,
+        source: Target,
+        values: &mut [Value],
+        moving: bool,
+    ) -> Result<(), String> {
+        if source.window.is_some_and(|window| window.detach) {
+            let temporary = Target::register(super::body::TEMPORARY, source.layout);
+            self.retain(values[0]);
+            self.store_target(temporary, values)?;
+            values.copy_from_slice(&self.reserve(temporary, values, 0)?);
+            self.take(super::body::TEMPORARY);
+        } else if moving {
+            self.move_out(source, values[0]);
+        } else {
+            self.retain(values[0]);
+        }
+        Ok(())
+    }
+
     pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
         let result = self.result_layout()?;
         let counted = self.counted_layout(result);
         let borrowed = self.borrowed_root(operand.place.root);
         let moving = counted && operand.mode == Mode::Move && !borrowed;
         let target = self.project(operand.place, moving)?;
-        let values = self.load_target(target)?;
-        if moving {
-            self.move_out(target, values[0]);
-        } else if counted && operand.mode != Mode::Borrow {
-            self.retain(values[0]);
+        let mut values = self.load_target(target)?;
+        if counted && operand.mode != Mode::Borrow {
+            self.acquire(target, &mut values, moving)?;
         }
         self.write(dst, &values)
     }
@@ -282,7 +301,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             && !self.borrowed_root(source.place.root)
             && (source.place.root != target.root || !source.has_empty_path());
         let input = self.project(source.place, moving && !source.has_empty_path())?;
-        let values = self.load_target(input)?;
+        let mut values = self.load_target(input)?;
         let length = self.compiler.program.paths[target.path as usize].len();
         let target = self.walk(target, length, true, true)?;
         if let Some(window) = target.window {
@@ -295,11 +314,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             return Ok(());
         }
         if self.counted_layout(target.layout) {
-            if moving {
-                self.move_out(input, values[0]);
-            } else {
-                self.retain(values[0]);
-            }
+            self.acquire(input, &mut values, moving)?;
             let previous = self.load_target(target)?;
             self.release_pointer(previous[0]);
         }

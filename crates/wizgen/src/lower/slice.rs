@@ -11,7 +11,8 @@ use super::layouts::Form;
 use super::places::{Target, Window};
 
 impl<M: Module> Emit<'_, '_, '_, M> {
-    pub(super) fn check_slice_element(&mut self, element: TypeId) -> Result<(), String> {
+    pub(super) fn slice_needs_copy(&mut self, element: TypeId) -> Result<bool, String> {
+        let mut observable = false;
         let mut seen = HashSet::new();
         let mut pending = vec![element];
         while let Some(ty) = pending.pop() {
@@ -29,17 +30,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     return Err("a list with resource elements cannot be sliced".to_owned());
                 }
                 Form::Sequence { element } => pending.push(element),
+                Form::Channel { .. } | Form::Task { .. } | Form::Callable | Form::Erased => {
+                    observable = true
+                }
                 Form::Scalar(_)
                 | Form::Text
                 | Form::Struct { .. }
-                | Form::Callable
                 | Form::Environment
-                | Form::Channel { .. }
-                | Form::Task { .. }
                 | Form::Handle { .. }
                 | Form::Fault
                 | Form::Cell
-                | Form::Erased
                 | Form::Dictionary
                 | Form::Boxed
                 | Form::Store(_)
@@ -54,7 +54,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .flat_map(|variant| variant.fields.iter().map(|field| field.ty)),
             );
         }
-        Ok(())
+        Ok(observable && self.compiler.channels)
     }
 
     pub(super) fn sequence_slot(&mut self, [buffer, start, len]: [Value; 3]) -> Value {
