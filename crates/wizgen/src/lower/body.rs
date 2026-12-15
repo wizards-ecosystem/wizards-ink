@@ -6,7 +6,7 @@ use cranelift::prelude::{
 };
 use std::collections::{BTreeMap, HashMap};
 use wizexec::compiled::abi;
-use wizir::code::{Body, BodyId, Callee, Number, Op, Reg, Root};
+use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Reg, Root};
 use wizir::types::{branch_target, falls_through};
 
 use super::layouts::{Form, Scalar};
@@ -220,6 +220,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 };
                 self.assign(dst, operand)
             }
+            Op::WritePath(place, source) => self.replace(place, source),
+            Op::CheckPlace(root, path) => self.check_place(root, path),
+            Op::Decompose(dst, source, _) => self.decompose(dst, source),
+            Op::Some(dst, source) => self.some(dst, source),
+            Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::Release(reg) => {
                 self.release(reg);
                 Ok(())
@@ -233,10 +238,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             ),
             Op::CallDefault(dst, id) => self.call(dst, id, 0, 0, 0),
             Op::Call(dst, Callee::Struct(_), start, count, _) | Op::Tuple(dst, start, count) => {
-                self.construct(dst, 0, start, count)
+                self.construct(dst, 0, start, count, Mode::Move)
             }
             Op::Call(dst, Callee::Variant(_, tag), start, count, _) => {
-                self.construct(dst, tag, start, count)
+                self.construct(dst, tag, start, count, Mode::Move)
             }
             Op::IsVariant(dst, source, _, tag) => self.variant(dst, source, tag),
             Op::Cleanup(_, plan) => self.clean(plan),

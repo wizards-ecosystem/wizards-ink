@@ -8,7 +8,8 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     start::{
         wizzy_alloc, wizzy_checkpoint, wizzy_cleanup, wizzy_depth_exceeded, wizzy_float_rem,
-        wizzy_free, wizzy_panic, wizzy_retire, wizzy_suppress, wizzy_trace, wizzy_trap,
+        wizzy_free, wizzy_panic, wizzy_retire, wizzy_separate, wizzy_suppress, wizzy_trace,
+        wizzy_trap,
     },
     text::{wizzy_concat, wizzy_text_compare},
 };
@@ -52,6 +53,7 @@ runtime! {
     trace: wizzy_trace(I64, I32);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
+    separate: wizzy_separate(I64, I64) -> I64;
     free: wizzy_free(I64, I64);
     retire: wizzy_retire(I64, I64) -> I32;
     cleanup: wizzy_cleanup(I64, I64) -> I32;

@@ -4,6 +4,7 @@ mod builtins;
 mod calls;
 pub mod layouts;
 pub mod metadata;
+mod places;
 mod signatures;
 mod standalone;
 mod static_data;

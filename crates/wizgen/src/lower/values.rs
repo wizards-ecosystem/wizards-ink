@@ -2,7 +2,7 @@ use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{Block, InstBuilder, IntCC, Type as Machine, Value, Variable, types};
 use wizexec::compiled::abi::{self, LayoutId};
-use wizir::code::{Mode, Op, Operand, Proj, Reg, Root, Type, TypeId};
+use wizir::code::{Mode, Op, Operand, Reg, Root, Type, TypeId};
 
 use super::body::Emit;
 use super::layouts::Form;
@@ -156,6 +156,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let Some(pointer) = self.take(reg) else {
             return;
         };
+        self.release_pointer(pointer);
+    }
+
+    pub(super) fn release_pointer(&mut self, pointer: Value) {
         let live = self.b.create_block();
         let free = self.b.create_block();
         let done = self.b.create_block();
@@ -178,68 +182,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(done);
     }
 
-    pub(super) fn assign(&mut self, dst: Reg, operand: Operand) -> Result<(), String> {
-        let Root::Local(reg) = operand.place.root else {
-            return Err("native capture read".to_owned());
-        };
-        let path = &self.compiler.program.paths[operand.place.path as usize];
-        let mut values = self.read(reg)?;
-        let mut layout = self.read_layout(reg)?;
-        for projection in path {
-            let object = values[0];
-            let row = self.compiler.layouts.layout(layout);
-            let field = match *projection {
-                Proj::Field(index) => row.fields[index as usize],
-                Proj::Payload(tag, index) => {
-                    let field = row.variants[tag as usize].fields[index as usize];
-                    let actual = self.b.ins().load(
-                        types::I32,
-                        MemFlagsData::trusted(),
-                        object,
-                        abi::HEADER_TAG,
-                    );
-                    let wrong = self
-                        .b
-                        .ins()
-                        .icmp_imm_s(IntCC::NotEqual, actual, i64::from(tag));
-                    self.invalid_if(wrong);
-                    field
-                }
-                _ => return Err(format!("native path {projection:?}")),
-            };
-            layout = self.compiler.layout(field.ty)?;
-            let offset = i32::try_from(field.offset).map_err(|_| "field offset exceeds i32")?;
-            values = parts(self.compiler.layouts.layout(layout))
-                .into_iter()
-                .enumerate()
-                .map(|(i, ty)| {
-                    self.b
-                        .ins()
-                        .load(ty, MemFlagsData::trusted(), object, offset + 8 * i as i32)
-                })
-                .collect();
-        }
-        if !matches!(self.compiler.layouts.layout(layout).form, Form::Scalar(_)) {
-            match operand.mode {
-                Mode::Move if path.is_empty() => {
-                    self.take(reg);
-                }
-                Mode::Move => {
-                    return Err("moving a counted field needs an exclusive path".to_owned());
-                }
-                Mode::Copy => self.retain(values[0]),
-                Mode::Borrow => (),
-            }
-        }
-        self.write(dst, &values)
-    }
-
     pub(super) fn construct(
         &mut self,
         dst: Reg,
         tag: u32,
         start: Reg,
         count: u32,
+        mode: Mode,
     ) -> Result<(), String> {
         let layout = self.result_layout()?;
         let row = self.compiler.layouts.layout(layout);
@@ -270,6 +219,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let reg = start + i as u32;
             let offset = i32::try_from(field.offset).map_err(|_| "field offset exceeds i32")?;
             let values = self.read(reg)?;
+            if field.counted && mode == Mode::Copy {
+                self.retain(values[0]);
+            }
             for (index, value) in values.into_iter().enumerate() {
                 self.b.ins().store(
                     MemFlagsData::trusted(),
@@ -278,9 +230,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     offset + 8 * index as i32,
                 );
             }
-            self.take(reg);
+            if mode == Mode::Move {
+                self.take(reg);
+            }
         }
         self.write(dst, &[pointer])
+    }
+
+    pub(super) fn some(&mut self, dst: Reg, source: Operand) -> Result<(), String> {
+        let Root::Local(reg) = source.place.root else {
+            return Err("captured option payload".to_owned());
+        };
+        if !source.has_empty_path() || source.mode == Mode::Borrow {
+            return Err("option payload needs a local value".to_owned());
+        }
+        self.construct(dst, 0, reg, 1, source.mode)
     }
 
     pub(super) fn variant(&mut self, dst: Reg, source: Reg, tag: u32) -> Result<(), String> {
@@ -323,6 +287,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         ));
         let array = self.b.ins().stack_addr(types::I64, slot, 0);
         for i in 0..count {
+            let layout = self.read_layout(start + i)?;
+            if self.compiler.layouts.layout(layout).form != Form::Text {
+                return Err("text interpolation needs a display conversion".to_owned());
+            }
             let text = self.single(start + i)?;
             self.b
                 .ins()
