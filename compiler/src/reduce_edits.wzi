@@ -1,0 +1,75 @@
+import tree.NodeId
+import view
+import view.Syntax
+
+pub struct Edit {
+    start: Int
+    end: Int
+    replacement: String
+}
+
+pub fn cut(start: Int, end: Int) -> Edit {
+    Edit(start, end, replacement: "")
+}
+
+pub fn replace(start: Int, end: Int, replacement: String) -> Edit {
+    Edit(start, end, replacement)
+}
+
+pub fn cuts(syntax: Syntax, elements: List<NodeId>, removed: List<Bool>) -> List<Edit> {
+    if elements.len() == 0 {
+        return []
+    }
+    var last_kept: Int? = None
+    for index in (0..elements.len()).reversed() {
+        if !removed[index] {
+            last_kept = Some(index)
+            break
+        }
+    }
+    let kept = match last_kept {
+        Some(index) => index
+        None =>
+            return [
+                cut(
+                    view.start(syntax, elements[0]),
+                    view.end(syntax, elements[elements.len() - 1]),
+                ),
+            ]
+    }
+    var edits = List<Edit>()
+    for index in 0..elements.len() {
+        if !removed[index] {
+            continue
+        }
+        if index < kept {
+            edits.push(
+                cut(
+                    view.start(syntax, elements[index]),
+                    view.start(syntax, elements[index + 1]),
+                ),
+            )
+        } else {
+            edits.push(
+                cut(view.end(syntax, elements[kept]), view.end(syntax, elements[index])),
+            )
+        }
+    }
+    edits
+}
+
+pub fn apply(text: String, edits: List<Edit>) -> String {
+    var ordered = edits
+    ordered.sort_by_key(fn(edit) { (edit.start, edit.end) })
+    var parts = List<String>()
+    var cursor = 0
+    for edit in ordered {
+        if edit.start > cursor {
+            parts.push(text.byte_slice(cursor..edit.start))
+        }
+        parts.push(edit.replacement)
+        cursor = max(cursor, edit.end)
+    }
+    parts.push(text.byte_slice(cursor..text.byte_count()))
+    parts.join("")
+}

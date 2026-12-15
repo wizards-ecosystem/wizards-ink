@@ -1,0 +1,331 @@
+import lexer
+import parser
+import reduce_edits
+import token.TokenKind
+import tree
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+pub struct Program {
+    text: String
+    syntax: Syntax
+    order: List<NodeId>
+    parents: List<NodeId?>
+    depths: List<Int>
+}
+
+pub fn parse(text: String, level: String?) -> Result<Program, String> {
+    let lexed = lexer.lex_at(text, level)
+    let parsed = parser.parse(text.encode_utf8(), lexed.tokens)
+    if lexed.diagnostics.len() > 0 || parsed.diagnostics.len() > 0 {
+        return Err("the current candidate does not parse again")
+    }
+    let syntax = view.of(text.encode_utf8(), lexed.tokens, parsed.tree)
+    var order = List<NodeId>()
+    var parents: List<NodeId?> = (0..parsed.tree.kinds.len()).map(fn(_) { None })
+    var depths = (0..parsed.tree.kinds.len()).map(fn(_) { 0 })
+    var pending = [tree.root(parsed.tree)]
+    while let Some(node) = pending.pop() {
+        order.push(node)
+        for child in view.children(syntax, node).reversed() {
+            parents[child.index] = Some(node)
+            depths[child.index] = depths[node.index] + 1
+            pending.push(child)
+        }
+    }
+    Ok(Program(text, syntax, order, parents, depths))
+}
+
+pub fn strip_comments(program: Program) -> String? {
+    var edits = List<reduce_edits.Edit>()
+    for at in 0..program.syntax.tokens.kinds.len() {
+        match program.syntax.tokens.kinds[at] {
+            TokenKind.Comment | TokenKind.DocComment =>
+                edits.push(
+                    reduce_edits.cut(
+                        program.syntax.tokens.starts[at],
+                        program.syntax.tokens.starts[at + 1],
+                    ),
+                )
+            _ => {}
+        }
+    }
+    if edits.len() == 0 { None } else { Some(reduce_edits.apply(program.text, edits)) }
+}
+
+pub fn groups(program: Program, depth: Int) -> List<List<NodeId>>? {
+    if program.order.all(fn(node) { program.depths[node.index] < depth }) {
+        return None
+    }
+    var groups = List<List<NodeId>>()
+    for parent in program.order {
+        if program.depths[parent.index] + 1 == depth {
+            let elements = elements(program.syntax, parent)
+            if elements.len() > 0 {
+                groups.push(elements)
+            }
+        }
+    }
+    Some(groups)
+}
+
+pub fn excluding(
+    program: Program,
+    groups: List<List<NodeId>>,
+    removed: List<Bool>,
+) -> String {
+    var edits = List<reduce_edits.Edit>()
+    var at = 0
+    for group in groups {
+        edits.extend(
+            reduce_edits.cuts(program.syntax, group, removed[at..at + group.len()]),
+        )
+        at += group.len()
+    }
+    reduce_edits.apply(program.text, edits)
+}
+
+pub fn replacements(program: Program, node: NodeId) -> List<String> {
+    let syntax = program.syntax
+    let kind = view.kind(syntax, node)
+    let start = view.start(syntax, node)
+    let end = view.end(syntax, node)
+    var candidates = List<String>()
+    if is_expression(kind) && kind != NodeKind.NameExpr && kind != NodeKind.LiteralExpr
+        && kind != NodeKind.HoleExpr {
+        var inner = List<NodeId>()
+        subexpressions(syntax, node, &inner)
+        for sub in inner {
+            candidates.push(replaced(program.text, start, end, view.text(syntax, sub)))
+        }
+        for literal in ["0", "false", "\"\""] {
+            if literal.byte_count() < end - start {
+                candidates.push(replaced(program.text, start, end, literal))
+            }
+        }
+    }
+    if let Some(parent) = program.parents[node.index] {
+        if view.kind(syntax, parent) == NodeKind.Block {
+            for block in blocks_of(syntax, node) {
+                candidates.push(
+                    replaced(program.text, start, end, body(program.text, syntax, block)),
+                )
+            }
+            if let Some(inlined) = inlined(program, node, parent) {
+                candidates.push(inlined)
+            }
+        }
+    }
+    candidates
+}
+
+fn replaced(text: String, start: Int, end: Int, replacement: String) -> String {
+    reduce_edits.apply(text, [reduce_edits.replace(start, end, replacement)])
+}
+
+fn subexpressions(syntax: Syntax, node: NodeId, found: inout List<NodeId>) {
+    for child in view.children(syntax, node) {
+        let kind = view.kind(syntax, child)
+        if is_expression(kind) {
+            found.push(child)
+        } else {
+            match kind {
+                NodeKind.Block => {
+                    if let Some(tail) = view.children(syntax, child).last() {
+                        if view.kind(syntax, tail) == NodeKind.ExprStmt {
+                            subexpressions(syntax, tail, &found)
+                        }
+                    }
+                }
+                NodeKind.ExprStmt |
+                    NodeKind.ArgList |
+                    NodeKind.Arg |
+                    NodeKind.MatchArm |
+                    NodeKind.MapEntry |
+                    NodeKind.StringHole |
+                    NodeKind.LetCondition => subexpressions(syntax, child, &found)
+                _ => {}
+            }
+        }
+    }
+}
+
+fn blocks_of(syntax: Syntax, statement: NodeId) -> List<NodeId> {
+    let holder = match view.kind(syntax, statement) {
+        NodeKind.ForStmt | NodeKind.WhileStmt | NodeKind.LoopStmt => statement
+        NodeKind.ExprStmt => view.children(syntax, statement).get(0) ?? return []
+        _ => return []
+    }
+    view.children_of(syntax, holder, NodeKind.Block)
+}
+
+fn body(text: String, syntax: Syntax, block: NodeId) -> String {
+    let statements = view.children(syntax, block)
+    if let Some(first) = statements.get(0) {
+        if let Some(last) = statements.last() {
+            return text.byte_slice(view.start(syntax, first)..view.end(syntax, last))
+        }
+    }
+    ""
+}
+
+fn inlined(program: Program, statement: NodeId, block: NodeId) -> String? {
+    let syntax = program.syntax
+    if view.kind(syntax, statement) != NodeKind.LetStmt {
+        return None
+    }
+    let first_token =
+        view
+            .tokens_of(syntax, statement)
+            .filter(fn(at) { significant(syntax.tokens.kinds[at]) })
+            .get(0)
+            ?? return None
+    if syntax.tokens.kinds[first_token] != TokenKind.Let {
+        return None
+    }
+    let children = view.children(syntax, statement)
+    let pattern = children.get(0) ?? return None
+    let value = children.last() ?? return None
+    let value_kind = view.kind(syntax, value)
+    if pattern == value || !is_expression(value_kind) {
+        return None
+    }
+    let name = lone_name(syntax, pattern, NodeKind.PathPat) ?? return None
+    let value_text = view.text(syntax, value)
+    let replacement = if needs_parentheses(value_kind) {
+        "({value_text})"
+    } else {
+        value_text
+    }
+    let statements = elements(syntax, block)
+    var index: Int? = None
+    for at in 0..statements.len() {
+        if statements[at] == statement {
+            index = Some(at)
+            break
+        }
+    }
+    let at = index ?? return None
+    var edits = List<reduce_edits.Edit>()
+    var pending = statements[at + 1..statements.len()]
+    while let Some(node) = pending.pop() {
+        if lone_name(syntax, node, NodeKind.NameExpr) == Some(name) {
+            edits.push(
+                reduce_edits.replace(
+                    view.start(syntax, node),
+                    view.end(syntax, node),
+                    replacement,
+                ),
+            )
+        } else {
+            pending.extend(view.children(syntax, node))
+        }
+    }
+    if edits.len() == 0 {
+        return None
+    }
+    let removed = statements.map(fn(node) { node == statement })
+    edits.extend(reduce_edits.cuts(syntax, statements, removed))
+    Some(reduce_edits.apply(program.text, edits))
+}
+
+fn lone_name(syntax: Syntax, node: NodeId, kind: NodeKind) -> String? {
+    if view.kind(syntax, node) != kind || view.children(syntax, node).len() > 0 {
+        return None
+    }
+    let tokens = view
+        .tokens_of(syntax, node)
+        .filter(fn(at) { significant(syntax.tokens.kinds[at]) })
+    if tokens.len() == 1 && syntax.tokens.kinds[tokens[0]] == TokenKind.Ident {
+        Some(view.word_at(syntax, tokens[0]).text)
+    } else {
+        None
+    }
+}
+
+fn significant(kind: TokenKind) -> Bool {
+    match kind {
+        TokenKind.Whitespace |
+            TokenKind.Comment |
+            TokenKind.DocComment |
+            TokenKind.Newline |
+            TokenKind.Eof => false
+        _ => true
+    }
+}
+
+fn elements(syntax: Syntax, parent: NodeId) -> List<NodeId> {
+    let kind = view.kind(syntax, parent)
+    view
+        .children(syntax, parent)
+        .filter(fn(child) { is_element(kind, view.kind(syntax, child)) })
+}
+
+fn is_element(parent: NodeKind, child: NodeKind) -> Bool {
+    match parent {
+        NodeKind.MatchExpr => child == NodeKind.MatchArm
+        NodeKind.StructItem => child == NodeKind.FieldDef
+        NodeKind.EnumItem => child == NodeKind.VariantDef
+        NodeKind.InterfaceItem => child == NodeKind.RequirementItem
+        NodeKind.ConformItem => child == NodeKind.FnItem
+        NodeKind.Module |
+            NodeKind.Block |
+            NodeKind.ParamList |
+            NodeKind.ArgList |
+            NodeKind.GenericParamList |
+            NodeKind.TypeArgList |
+            NodeKind.ListExpr |
+            NodeKind.TupleExpr |
+            NodeKind.MapExpr |
+            NodeKind.UsesClause |
+            NodeKind.PatArgList |
+            NodeKind.TuplePat => true
+        _ => false
+    }
+}
+
+fn is_expression(kind: NodeKind) -> Bool {
+    match kind {
+        NodeKind.NameExpr |
+            NodeKind.LiteralExpr |
+            NodeKind.HoleExpr |
+            NodeKind.StringExpr |
+            NodeKind.ParenExpr |
+            NodeKind.TupleExpr |
+            NodeKind.ListExpr |
+            NodeKind.MapExpr |
+            NodeKind.UnaryExpr |
+            NodeKind.BinaryExpr |
+            NodeKind.RefExpr |
+            NodeKind.CallExpr |
+            NodeKind.FieldExpr |
+            NodeKind.IndexExpr |
+            NodeKind.RangeExpr |
+            NodeKind.IfExpr |
+            NodeKind.MatchExpr |
+            NodeKind.ClosureExpr |
+            NodeKind.TryExpr |
+            NodeKind.SpawnExpr |
+            NodeKind.ScopeExpr |
+            NodeKind.SuperviseExpr => true
+        _ => false
+    }
+}
+
+fn needs_parentheses(kind: NodeKind) -> Bool {
+    match kind {
+        NodeKind.NameExpr |
+            NodeKind.LiteralExpr |
+            NodeKind.StringExpr |
+            NodeKind.ParenExpr |
+            NodeKind.TupleExpr |
+            NodeKind.ListExpr |
+            NodeKind.MapExpr |
+            NodeKind.CallExpr |
+            NodeKind.FieldExpr |
+            NodeKind.IndexExpr => false
+        _ => true
+    }
+}
