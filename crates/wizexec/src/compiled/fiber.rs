@@ -11,7 +11,7 @@ use super::failure::{Cause, Failure};
 const HEADROOM: usize = 64 << 10;
 
 /// Runs the root task on its reserved coroutine stack.
-pub fn run(
+pub(super) fn run(
     profile: ExecutionProfile,
     frame: usize,
     body: impl FnOnce(usize) -> Result<(), Failure>,
