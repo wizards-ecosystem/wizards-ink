@@ -149,16 +149,17 @@ an instruction the lowering does not compile yet; `wzi build --emit image` write
 scalar subset to a core module. The native design is decided in
 [ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md): the
 frontend monomorphizes the program, Cranelift lowers the mono image into an object linked
-against a runtime archive with no checker in its dependencies, the image travels in the
-executable as its metadata beside a launch computed at build from the checked source, and an
-instruction the lowering cannot compile refuses the build instead of falling back.
+against a runtime archive with no checker in its dependencies, and the executable
+embeds the verified image as metadata. The build derives the launch from that image
+([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
+An instruction without a lowering stops the build.
 `wizgen::load(program, launch)` places the same lowering in Cranelift's JIT and runs it in
 process on the executable's own runtime, for tests and for the benchmark and allocation
 runners; there is no second lowering. The tree walker interprets the typed AST as a
 test-only reference, in-process, until the independent Core references cover what it
-checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
+checks. LLVM is outside the plan.
 
-`wizgen::object(program, launch, target)` takes a verified mono program, a source-authorized
+`wizgen::object(program, launch, target)` takes a verified mono program, its
 launch record and the target. It serializes the record against the image it embeds. It produces the same relocatable object for the same inputs at ADR-0230's
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
 Object emission compiles every body, entered at its first instruction, and refuses the program, naming each body and instruction class, when any
@@ -184,31 +185,32 @@ symbols, so its crate also links into test binaries. The data symbols are global
 
 A program with no component declarations links `crates/wizbin`, a static library over
 `wizir` and `wizexec` alone.
-`wizbin_main` decodes the image through the verifier, reads the launch
-and execution profile from `wizzy_launch` (`LaunchRecord::encode`'s bytes) and nothing from the
-image, and runs `main`'s body from its first instruction through the call trampoline on the host
-driver, rendering a trap as the VM does; an operation compiled code hands to the VM ends the run
-with a failure that says so. Compiled code reaches its machine through `wizexec::native::NativeHost`,
-which the VM and `wizbin` each implement: the builtins' host, the program, its string literals
-(interned once at first use from the embedded image, as the VM loads them) and the task's call
-depth. Text (`Str`, `Concat`, `Format`) and every builtin `Host::builtin` runs alone are helper
-calls; a builtin's failure is raised through the trap exit and delivered with the stack the
-runtime rebuilds from the native frames.
+`wizbin_main` verifies the embedded image, reads the launch and execution profile
+from `wizzy_launch` and enters the compiled `main` through the call trampoline.
+The in-process runner uses the same machine. Its implementation of
+`wizexec::native::NativeHost` supplies builtins, program data, interned string
+literals and the task's call depth. If a helper raises a trap, the runtime
+rebuilds the stack from native frames.
 
 Calls that need tagged values use the trampoline's register windows, including calls to
 compiled bodies that have no direct machine entry. A return names the exact result register,
 so the caller receives its owner or borrow before the callee's remaining owners are released.
-The same register carries a standalone entry's `Result` to the executable runtime. The VM uses
-the executed return instruction when it resumes a compiled frame to retire it or write back arguments.
-Packed integer maps keep the same heap node when code hands them to the VM or a host builtin.
+The same register carries a standalone entry's `Result` to the executable runtime.
+Packed integer maps keep the same heap node across a host builtin call.
 A write separates shared storage under the same copy-on-write rule as other maps.
-Projected VM loans and their aliases stay backed by the VM's slots when execution enters compiled code.
+The next native design, [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md),
+requires typed machine layouts and an executable that starts without decoding an image.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines
 ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
-An elaborator in the corpus runner's support code turns the checked program into its terms,
-and the corpus requires the VM's output from every program inside the oracle's coverage.
+An elaborator in the corpus runner turns the checked program into Core terms.
+For programs inside its coverage the runner compares output, exit status and the
+ordered host requests with the VM. It can replay the same scheduling choices.
+Native bindings run their declared Wizzy twins under simulation. A binding without
+a twin fails at the call. For components, the reference uses the locked artifact
+and the shared Wasmtime host, with its own conversion between Core values and
+component values. Callable imports and guest resources remain outside this comparison.
 
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported
@@ -1337,7 +1339,11 @@ to it. A path that reaches that instruction raises a runtime failure at the site
 The [Wizzy compiler](../../compiler) finds its toolchain tree beside its own executable,
 `<exe dir>/../lib/wizzy`: the standard sources in `std/`, the agent skill in `skill/`, and
 `toolchain.toml` stating `release`, `target`, `current`, an optional `previous` and the
-supported `levels`. `scripts/toolchain.py` writes the tree. Before publishing it, the
+supported `levels`. The compiler validates this list before loading packages.
+The current level is `2026` and has no predecessor. Only a rehearsal tree adds
+`rehearsal` after it. A package that omits its level always means `2026`.
+Source outside a package uses the current level.
+`scripts/toolchain.py` writes the tree. Before publishing it, the
 installed stage 0 runs `check --std --deny-warnings`, checks every standard body and
 requires the installed Wizzy sources to match its embedded package byte for byte.
 A leading `--toolchain DIR`
