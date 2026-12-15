@@ -1227,13 +1227,13 @@ See docs/spec/15-foreign-boundaries.md.
 
 A binding's `error` or `twin` clause names nothing its wrappers can reach.
 
-`error E` names an enum without type parameters that the module declares or imports, with `from_code(code: Int64) -> E` beside it: the wrappers call it to make an `E` from a native error code. When `E` is imported, the module imports the enum's module too, and its `from_code` is `pub`. `twin` names a module the binding's module imports, or is `none`. Both are checked whether or not a function of the binding uses them yet.
+`error E` names an enum without type parameters that the module declares or imports, with a public module-level `from_code(code: Int64) -> E` in the enum's defining module: the wrappers call it to make an `E` from a native error code. When `E` is imported, the binding's module imports the enum's module too. `twin` names a module the binding's module imports, or is `none`. Both are checked whether or not a function of the binding uses them yet.
 
-    enum DbError {
+    pub enum DbError {
         Failed(Int64)
     }
 
-    fn from_code(code: Int64) -> DbError {
+    pub fn from_code(code: Int64) -> DbError {
         Failed(code)
     }
 
