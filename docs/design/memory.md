@@ -208,10 +208,10 @@ the linear ones, and with each evaluated temporary that may reach a channel from
 last use, in acquisition order, and the WIR-M verifier rejects a body whose plans
 disagree with one order or leave out a held binding at any exit. Every other binding is compiled
 as before.
-The test is skipped while no channel is live, and a value that reaches a channel is drained whole
-where it is released rather than through the deferred queue. Today's VM implements this; the
-native tier compiles no body with a channel-typed binding, and runs a body with a function-typed
-or generic binding natively only while no channel is live, when no value can reach one.
+The VM skips the test while no channel is live. It drains a value that reaches a
+channel at its release site. Compiled code follows the same cleanup order using the
+verified ownership plans. A list slice that could keep a channel alive outside the
+window must separate its storage.
 
 **The allocator is part of the model.** Migration makes alloc-thread ≠ free-thread
 routine; the multicore engine requires mimalloc-style cross-thread delayed free (mimalloc
@@ -265,9 +265,14 @@ directly and a Perceus+modes hybrid is a core-level evolution, never a rewrite.
 
 ## Value layout
 
-Both engines use one layout for every value, so no value is copied to cross between them
-([ADR-0216](../decisions/0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md)).
-The [implementation checkpoint](#implementation-checkpoint) says where today's engine differs.
+The VM uses tagged values under
+[ADR-0216](../decisions/0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md).
+Native code uses the concrete register and object layouts in
+[ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md).
+The engines agree on observable results, panic locations and cleanup order. Each
+engine accounts for its own allocations and frees. Their counts can differ.
+
+### VM values
 
 **A `Value` is 32 bytes with a fixed layout.** A one-byte kind sits at offset 0 and the payload at
 offset 8: an integer, float or boolean inline, a pointer to a counted node or block, or a three-word
@@ -338,16 +343,27 @@ need a value's concrete type, which the erased VM does not have; they wait for m
 (G-109). No value leaves reference counting for a compiler-assigned region: the E-7 experiment found
 one program in 74 that gained ([ADR-0216](../decisions/0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md)).
 
-**Native code uses the same storage.** A native register holds a pointer to the block itself, and
-a native integer list reads and appends through a pointer to the list's own buffer. Native code
-retains and releases at the WIR-M operations the VM executes, inline, and hands a last release to
-the runtime, which drains the block as the VM does; it allocates through the same frame pools, so
-counting a native run records events without changing what runs. Two laws hold of every run on
-both engines: its allocations equal its logical frees, and the native tier's allocations, frees,
-copy-on-write clones, crossings and releases beyond retains equal the VM's. Retain and release
-pairs are not compared one by one, because an engine that lends a value where the other copies it
-adds or removes a pair no program can observe. `cargo test -p wizc --test
-corpus` checks both for every run program.
+### Native values
+
+The [lowering](../../crates/wizgen/src/lower/layouts.rs) assigns a representation
+to each verified type. A scalar uses its machine width. A struct, tuple or enum
+with fields uses a pointer to a block. Fields sit at offsets from the layout
+table. The [object header](../../crates/wizexec/src/compiled/abi.rs) holds a
+64-bit reference count, a 32-bit layout id and a 32-bit variant tag. A value
+crossing into erased generic code can require a box.
+
+A list or `Bytes` is a buffer pointer, start and length. The buffer holds
+elements at the stride of their native type, including pointers for aggregate
+elements. An `Int` element takes eight bytes and a byte takes one. A write to a
+shared window [separates the visible elements](../../crates/wizexec/src/compiled/sequence.rs).
+The [slice lowering](../../crates/wizgen/src/lower/slice.rs) checks the element
+type for possible channel reachability before sharing storage.
+
+The [native allocator](../../crates/wizexec/src/compiled/alloc.rs) charges live
+guest objects to the execution's memory budget. It reuses blocks in size classes
+through 32 KiB from 64 KiB pages. Larger objects use the system allocator.
+Returning a block to its class credits the guest even when the page remains
+available for reuse. Peak live guest bytes and process memory measure different things.
 
 ## Implementation checkpoint
 
@@ -361,10 +377,12 @@ after that pass. Reviewed source controls and corrected corpus, codec, runtime-c
 and measured-cost results are `tested` in
 [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
-Borrow inference is that pass: liveness
-turns a last use into a transfer, parameters, closure cells, borrowed roots and
-unwind-owned slots are protected, and a projection borrows a stable local base through a
-conservative scan that stops at control flow and redefinition. A failure to infer keeps
+Liveness can turn a last use into a transfer. Closure cells, borrowed roots and
+unwind-owned slots remain protected. A counted `inout` value can move before
+a whole replacement on every path, subject to the
+[writeback rules](compiler-architecture.md#ownership-declarations). A projection borrows a
+stable local base through a conservative scan that stops at control flow and
+redefinition. A failure to infer keeps
 the explicit duplicate and never rejects a program or asks for an annotation, which is the
 rule [resources.md](resources.md) already states. Inferring an owner's lifetime across
 helper calls, the borrows-with-lifetimes result of Brandon and others (OOPSLA 2026,
@@ -384,52 +402,27 @@ drops move to a per-task queue drained in 256-value scheduler batches. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
 
-Native code reads and writes the shared layout of the [value layout](#value-layout) section in
-place: a struct or enum value is a pointer to its block, and a list of `Int`s is read and appended
-to through a pointer to its flat buffer, so neither engine copies a value to hand it to the other.
-Direct JIT append windows are restricted to uniquely owned buffers; release builds validate the
-published length and capacity and the suspended register window before rebuilding a Rust length
-([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
-Compact native task records use last-handle retirement and a reusable slot arena; an
-escaping materialized task owns its result through the ordinary guest heap, and a completed
-join consumes the native handle. Sequential spawn/join therefore retains storage
-proportional to peak live tasks, not total spawns. Direct calls keep their register
-windows in one buffer per compiled program, 256 levels deep, allocated at the program's
-first entry into compiled code; a call chain that leaves
-compiled code copies its windows into state-local vectors that are reused in proportion to
-peak suspended depth, and a suspended call consumes the same argument window as a
-synchronous call when it completes. A standalone frame with counted registers uses the
-same reuse pool as a VM frame if its body makes no direct machine calls. The pool follows
-the suspended frame and releases its remaining blocks when that frame returns or unwinds.
-Bodies that can enter direct machine calls use the allocator for their guest blocks.
-Native map cardinality estimates
-can accelerate growth only within the next geometric capacity step; they never authorize a
-one-shot allocation proportional to an arbitrary key bound. The native integer map still keeps
-its own entry table beside the guest map and copies it back when the VM reads the map.
+Native executables and in-process native runs share one lowering. The
+[scheduler](../../crates/wizexec/src/compiled/scheduler.rs) suspends each task
+on its own [stack](../../crates/wizexec/src/compiled/fiber.rs). A suspended call
+keeps its frame and resumes where it yielded. Runtime services receive values
+through the [host bridge](../../crates/wizexec/src/compiled/bridge.rs).
+The bridge can copy arguments or results. It never runs a guest body on the VM.
 
-`WzList` stores shared storage plus an offset and length: slicing is O(1), observations see
-only the window, shared mutation detaches the visible window, and resizing normalizes it.
-`Bytes` uses the same representation over one contiguous byte buffer (`WzBytes`): a slice
-shares the buffer and bumps one count, a write to a shared buffer first copies only the
-written value's own window, and growing a unique window drops the bytes outside it
-([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
+The VM's `WzList` and `WzBytes` hold a buffer, offset and length. A shared
+write copies the visible window. A narrow slice can keep a large backing
+allocation live after the original value goes away. A list that holds a channel
+can require a separate buffer at the slice itself to preserve observable cleanup.
 
-An unchanged narrow window can retain the original backing allocation after every other
-view is gone. That is the direct space tradeoff of unconditional O(1) slicing in the
-placeholder; it must be measured before the final collection representation chooses any
-compaction threshold. The tooling reports it rather than hiding it: `wzi explain-memory`
-names every slice as a window that keeps its source's storage alive, and the runtime
-counters `byte_slices`, `byte_slice_retained` (the bytes outside each new `Bytes` window
-that its storage held when the slice was made) and `bytes_copied` (the bytes a separating
-write copied) measure it for `Bytes`. These are `implemented` and `tested` on the VM.
-Native code does not yet hold a byte view; a body that touches `Bytes` runs through the
-ordinary VM fallback, and call-bounded native views belong to the foreign-boundary work
-(G-077).
+`wzi explain-memory` identifies slice sites. The VM records `byte_slices`,
+`byte_slice_retained` (bytes outside each new window when the slice was made)
+and `bytes_copied` (bytes copied on separation). These counters are
+`implemented` and `tested` for VM byte windows. The native sequence layout
+is independent of the call-bounded copies made at foreign boundaries.
 
-The worklist is currently a `Vec<Value>`, not the design's dead-object pointer reversal,
-so its worst-case auxiliary space remains O(n). MT promotion, cross-OS-thread delayed
-free, `Shared<T>`, and executable Wasm validation stay at their stated later boundaries;
-the current production scheduler deliberately uses one OS thread.
+The VM release worklist is a `Vec<Value>` with O(n) worst-case auxiliary space.
+The production scheduler runs on one OS thread. Multithreaded promotion,
+cross-thread delayed free and `Shared<T>` remain future work.
 
 Correct counting did not by itself make the engine competitive. The first seven-workload VM
 comparison was 26× to 790× Go even where counters showed zero hot-loop
@@ -444,10 +437,6 @@ identities, and every raw measurement. At `80cf76c` on the laptop reference mach
 are information, and the package boundary waits on the differential, native coverage and matching
 checksums, not on a ratio.
 
-A native closure task that finishes in its first chunk hands its state to the body's next task
-when the state holds nothing that can outlive the task: no call, no object, no block and no
-started task. This representation reuse is outside guest heap accounting and is governed by
-ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
 including the slowest rows, and the rerun requirements.
 
@@ -463,20 +452,20 @@ and makes no cost claim.
 | Operation | Semantic complexity | Current optimization |
 | --- | --- | --- |
 | Assignment `let b = a` | O(1): a value is copied, and later writes to either are invisible to the other | The count is shared; the last use of `a` transfers it with no count operation |
-| Building a struct, enum value or tuple | O(fields) | One block from the frame's pool; a variant with no fields is the process's one immortal block, with no allocation ([value layout](#value-layout)) |
-| Reading or writing a list element | O(1) | A list of one scalar type stores its elements flat at their width; any other list stores 32-byte values. A write to shared storage copies the visible window first |
+| Building a struct, enum value or tuple | O(fields) | The VM can reuse a frame-local block. Native code uses its size classes. A fieldless variant can share a static block ([value layout](#value-layout)) |
+| Reading or writing a list element | O(1) | Scalars are flat. The VM uses 32-byte values for general lists. Native elements use their type's stride. A write to shared storage copies the visible window first |
 | Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; `inout` field, index and key paths move out and back, uniquifying each shared hop, including a path into a linear owner, whose cleanup plans name the moved path, and a path through a captured variable or a closure's cell. A place keeps conservative seating, sharing its value with the call so that a write in the callee copies it, when its root is borrowed for the call, when it is a slice, when a resource holds it, and when its value may reach a channel and its owner is held to its block's end. A function's plain `<T>` is copyable, so its body shares a `List<T>` argument and never scans it for resources on exit; only a `<resource T>` body that takes a container by value walks it at exit, and its signature says so ([ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)). A `read` parameter avoids the walk |
 | A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
 | A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
-| Slicing `xs[a..b]` | O(1): a slice is a new list value | A window over the shared storage; a write detaches the visible window. A list whose elements may be linear cannot be sliced (`linear-slice`), so taking a slice never copies |
+| Slicing `xs[a..b]` | A shared window takes O(1). Separating it copies the visible elements. | A shared write detaches the window. Preserving channel cleanup can require checking reachability and separating the buffer at the slice. A list with potentially linear elements cannot be sliced (`linear-slice`). |
 | `Bytes` | O(1) slicing and indexing; a write is O(1) on storage nothing else shares and O(window) otherwise; endian reads and writes are O(width) | One contiguous buffer with an offset and length; a write to a shared buffer copies only the written window |
-| Strings | Immutable values; building one with `{}` is O(length) | A literal is one immortal node per process; a one-character string is stored inline |
+| Strings | Immutable values; building one with `{}` is O(length) | The VM shares immortal literals and can store a character inline. Native text uses a counted pointer |
 | UTF-8 conversion | `encode_utf8` and `decode_utf8` are O(length) | Each copies the bytes once; decoding validates them first |
 | Hashing a key | O(size of the key) | A structural walk of the key, done again at each lookup |
 | Map and set operations | Expected O(1) lookup, insert and remove; iteration in insertion order | A hash index from key to position over an insertion-ordered entry list |
 | `spawn` | O(1) to create a task; captures are copied, linear ones moved | Captures share storage with the parent copy-on-write; a task record is reused after retirement |
-| Suspension (`join`, `send`, `receive`, fuel) | O(1) to park and resume | A context switch swaps frame and register vectors |
-| Cleanup | Every resource closes exactly once, in reverse order | Large drops go to a per-task deferred queue drained at 256 values per turn |
+| Suspension (`join`, `send`, `receive`, fuel) | O(1) to park and resume | The VM swaps frame and register vectors. Native code switches task stacks |
+| Cleanup | Every resource closes exactly once, in reverse order | The VM defers large drops in batches of 256 values. Native cleanup follows the frame plans |
 | Release of a copyable value | Lexical where it can be observed: a value that may reach a channel is released when its block ends, in the cleanup order of resources; any other value whenever the engine likes | Last use, move and reuse for every binding whose type cannot reach a channel. A function-typed or generic local is never moved or borrowed: its last use is a copy and a release, one count increment, one decrement and one instruction more than a move, and in-place reuse holds after the release; each release of it and each store into it tests one flag of its body, and a block end whose only owners are shadows is one instruction. A by-value parameter whose type may reach a channel is never moved, so a write to a local copied from it copies the written storage once, and its argument is never lent: the caller copies it, one count increment and decrement. An evaluated temporary that may reach a channel is named by the unwind plans until its last use and is never turned into a borrow meanwhile, the same count pair; no instruction is added. While a channel is live, the release asks the cached two-bit answer and walks the value the first time; a value that reaches a channel is kept to its block's end and drained whole outside the per-turn budget; and a release that leaves more than 1024 values to drain walks the rest once, outside that budget, to find the ones that reach a channel, with a fixed number of allocations, none per value |
 | Attenuating a capability | O(1) for the narrower value, plus the names `env.only` keeps; the capability it came from is unchanged, and an operation through it checks its rights and each `revocable` it descends from | `fs.read_only` and `fs.read_write` open a host directory handle beneath the parent's, one host call; `revocable` copies its chain of revoker ids and adds one; `delegate` wraps the value in one block. A directory or network operation tests the rights bits and looks each id of its chain up in the revoked set |
 | A native C-ABI call | O(size of the arguments) beside the C function's own time: scalars and handles cross as words, and a `Bytes` view or `String` is copied for the call ([spec 15](../spec/15-foreign-boundaries.md)) | Each view is copied into a region and an `inout` region comes back as new `Bytes`; a `String` becomes a NUL-terminated copy. The call runs on the one host thread with no scheduler turn, so no other task runs until it returns, and a callback enters the VM through the dirty entry |
@@ -498,12 +487,7 @@ for every committed send, spawned capture and task result, with its site and whe
 scheduling and host events of [tooling.md](tooling.md#runtime-observations). It reports
 a `copyOnWrite` event for every copy of shared storage, with the copying instruction's
 site and the elements the new storage received, and the summary counts them per source
-line, so a copy repeated in a loop shows as a count at that line. A copy is a write that
-found its storage shared, or a read: the VM reading a native-tier integer map that another
-value still shares converts it to the VM's representation, which copies every entry; a list
-or block needs no conversion, because both engines share its layout.
-Inside native code the site is the native chunk's exit instead; the tree walker does not
-report them. The runtime counters behind `wizc::memory::runtime_counters` count
+line. These observations describe a VM run. The runtime counters behind `wizc::memory::runtime_counters` count
 allocations, frees, count operations, copy-on-write clones, reuse, deferred drops,
 `Bytes` slices with the bytes they retain and the bytes separating writes copy, and crossings by move, by copy and by
 promotion; promotion stays zero because only `Shared<T>` and actor state promote
@@ -524,7 +508,7 @@ tasks with no promotion, so no 1M run and no crossover against atomic promotion)
 item 6 (a one-million-node drop, not ten million), with same-frame reuse and mixed list/map
 churn ([benchmark README](../../benchmarks/memory/README.md)). Nim, Swift, items 4, 5 and 7 and
 the rest of items 3 and 6 remain separate work, and item 4 and item 7 cannot run until
-`Shared<T>` and a Wasm build exist.
+`Shared<T>` and the counted runtime in Wasm linear memory exist. The scalar Wasm target does not include that runtime.
 
 1. **Alloc churn** (binary-trees + list/map workloads): how does naive RC + reuse compare
    with Go's bump allocator?
