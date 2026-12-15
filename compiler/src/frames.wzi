@@ -317,11 +317,6 @@ fn result_at(w: inout Walk, template: Int, bound: List<Int>, known: Int) -> Int 
         if known < 0 || !bind(&w, template, known, &binding) {
             panic("a result its operands leave unbound needs an instance annotation")
         }
-        for index in 0..bound.len() {
-            if bound[index] >= 0 && binding[index] != bound[index] {
-                panic("an annotation changes a bound type parameter")
-            }
-        }
         w.annotated = true
     }
     let result = instantiate(&w, template, binding)
