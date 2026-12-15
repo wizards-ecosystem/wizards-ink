@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use wizexec::io::io_reason;
+use wizexec::runtime::files::opened_identity;
 
 pub mod scaffold;
 
@@ -30,20 +31,20 @@ pub struct InstallChange {
 }
 
 #[derive(Clone, Copy)]
-struct Original<'a> {
-    path: &'a Path,
-    bytes: &'a [u8],
+struct Original<'change> {
+    path: &'change Path,
+    bytes: &'change [u8],
 }
 
 #[derive(Clone, Copy)]
-struct Edit<'a> {
-    original: Option<Original<'a>>,
-    new_path: &'a Path,
-    source: &'a [u8],
+struct Edit<'change> {
+    original: Option<Original<'change>>,
+    new_path: &'change Path,
+    source: &'change [u8],
 }
 
-struct StagedChange<'a> {
-    change: Edit<'a>,
+struct StagedChange<'change> {
+    change: Edit<'change>,
     parent: DirectoryClaim,
     source: Option<same_file::Handle>,
     staged: ClaimedFile,
@@ -53,7 +54,7 @@ struct StagedChange<'a> {
 
 struct ClaimedFile {
     path: PathBuf,
-    identity: same_file::Handle,
+    identity: String,
 }
 
 struct DirectoryClaim {
@@ -384,10 +385,10 @@ fn validate_destinations(changes: &[Edit<'_>]) -> Result<(), (PathBuf, std::io::
 }
 
 // Claims the source and writes and syncs the new bytes beside the destination; nothing the user sees has changed yet.
-fn prepare<'a>(
-    change: Edit<'a>,
-    staged: &mut [StagedChange<'a>],
-) -> Result<StagedChange<'a>, Failure> {
+fn prepare<'change>(
+    change: Edit<'change>,
+    staged: &mut [StagedChange<'change>],
+) -> Result<StagedChange<'change>, Failure> {
     let parent = DirectoryClaim::open(change.new_path)
         .map_err(|error| roll_back_commit(staged, change.new_path, &error))?;
     let (source, permissions) = match change.original {
@@ -425,16 +426,20 @@ fn link_backup(staged: &mut [StagedChange<'_>], index: usize) -> Result<(), Fail
         }
         Err(error) => return Err(roll_back_commit(staged, path, &error)),
     };
-    let identity = match same_file::Handle::from_path(&backup) {
+    let claimed = staged[occupant]
+        .source
+        .as_ref()
+        .expect("an existing source was claimed");
+    let identity = match opened_identity(claimed.as_file()) {
         Ok(identity) => identity,
         Err(error) => return Err(roll_back_commit(staged, &backup, &error)),
     };
-    let held = staged[occupant].source.as_ref() == Some(&identity);
+    let held = names(&backup, claimed);
     staged[index].backup = Some(ClaimedFile {
         path: backup,
         identity,
     });
-    if !held {
+    if !held.unwrap_or(false) {
         return Err(stale(staged, path));
     }
     Ok(())
@@ -456,8 +461,7 @@ fn still_claimed(index: usize, item: &StagedChange<'_>) -> std::io::Result<bool>
         return Ok(false);
     }
     match &item.backup {
-        Some(backup) => Ok(names(item.change.new_path, &backup.identity)?
-            && names(&backup.path, &backup.identity)?),
+        Some(backup) => Ok(backup.names(item.change.new_path)? && backup.names(&backup.path)?),
         None => Ok(true),
     }
 }
@@ -573,7 +577,7 @@ fn cleanup(item: &mut StagedChange<'_>, failures: &mut Vec<String>) {
 fn withdraw(item: &StagedChange<'_>) -> std::io::Result<()> {
     item.parent.verify()?;
     let path = item.change.new_path;
-    if !names(path, &item.staged.identity)? {
+    if !item.staged.names(path)? {
         return Err(wizexec::io::raised(
             std::io::ErrorKind::AlreadyExists,
             "the installed file was replaced",
@@ -581,9 +585,7 @@ fn withdraw(item: &StagedChange<'_>) -> std::io::Result<()> {
     }
     require_file(path, item.change.source, "installed file")?;
     match &item.backup {
-        Some(backup) if names(&backup.path, &backup.identity)? => {
-            std::fs::rename(&backup.path, path)
-        }
+        Some(backup) if backup.names(&backup.path)? => std::fs::rename(&backup.path, path),
         Some(_) => Err(wizexec::io::raised(
             std::io::ErrorKind::AlreadyExists,
             "the backup was replaced",
@@ -730,7 +732,10 @@ fn names(path: &Path, held: &same_file::Handle) -> std::io::Result<bool> {
 }
 
 // A moved file's old name goes at the end, unless another edit's destination took it.
-fn retired_path<'a>(staged: &[StagedChange<'_>], item: &StagedChange<'a>) -> Option<&'a Path> {
+fn retired_path<'change>(
+    staged: &[StagedChange<'_>],
+    item: &StagedChange<'change>,
+) -> Option<&'change Path> {
     let path = item.change.original?.path;
     (!staged
         .iter()
@@ -739,12 +744,23 @@ fn retired_path<'a>(staged: &[StagedChange<'_>], item: &StagedChange<'a>) -> Opt
 }
 
 impl ClaimedFile {
+    fn names(&self, path: &Path) -> std::io::Result<bool> {
+        if !std::fs::symlink_metadata(path)?.is_file() {
+            return Ok(false);
+        }
+        Ok(opened_identity(&std::fs::File::open(path)?)? == self.identity)
+    }
+
     fn unchanged(&self, bytes: &[u8]) -> std::io::Result<bool> {
-        Ok(names(&self.path, &self.identity)? && exact_contents(self.identity.as_file(), bytes)?)
+        if !std::fs::symlink_metadata(&self.path)?.is_file() {
+            return Ok(false);
+        }
+        let file = std::fs::File::open(&self.path)?;
+        Ok(opened_identity(&file)? == self.identity && exact_contents(&file, bytes)?)
     }
 
     fn remove(&self, failures: &mut Vec<String>) {
-        if names(&self.path, &self.identity).unwrap_or(false) {
+        if self.names(&self.path).unwrap_or(false) {
             remove_transaction_file(&self.path, failures);
         } else {
             failures.push(format!("retain {}: identity changed", self.path.display()));
@@ -769,8 +785,9 @@ fn stage(
         .and_then(|()| file.sync_all());
     let claim = ClaimedFile {
         path: staged,
-        identity: same_file::Handle::from_file(file)?,
+        identity: opened_identity(&file)?,
     };
+    drop(file);
     match written.and_then(|()| claim.unchanged(bytes)) {
         Ok(true) => Ok(claim),
         outcome => {

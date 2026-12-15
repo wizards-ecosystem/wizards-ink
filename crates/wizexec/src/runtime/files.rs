@@ -8,7 +8,7 @@ mod host;
 mod unsupported;
 
 #[cfg(not(target_family = "wasm"))]
-pub use host::HostFiles;
+pub use host::{HostFiles, opened_identity};
 #[cfg(target_family = "wasm")]
 pub use unsupported::HostFiles;
 

@@ -340,7 +340,7 @@ fn identity(
     _path: &std::path::Path,
     found: &cap_std::fs::Metadata,
     _follow: bool,
-) -> Result<String, FsFailure> {
+) -> io::Result<String> {
     Ok(inode(found))
 }
 
@@ -349,11 +349,12 @@ fn identity(
     clippy::unnecessary_wraps,
     reason = "the signature the Windows half shares"
 )]
-fn file_identity(
-    _file: &std::fs::File,
-    found: &cap_std::fs::Metadata,
-) -> Result<String, FsFailure> {
+fn file_identity(_file: &std::fs::File, found: &cap_std::fs::Metadata) -> io::Result<String> {
     Ok(inode(found))
+}
+
+pub fn opened_identity(file: &std::fs::File) -> io::Result<String> {
+    file_identity(file, &cap_std::fs::Metadata::from_file(file)?)
 }
 
 #[cfg(unix)]
@@ -363,10 +364,7 @@ fn inode(found: &cap_std::fs::Metadata) -> String {
 }
 
 #[cfg(windows)]
-fn file_identity(
-    file: &std::fs::File,
-    _found: &cap_std::fs::Metadata,
-) -> Result<String, FsFailure> {
+fn file_identity(file: &std::fs::File, _found: &cap_std::fs::Metadata) -> io::Result<String> {
     handle_identity(file)
 }
 
@@ -378,7 +376,7 @@ fn identity(
     path: &std::path::Path,
     found: &cap_std::fs::Metadata,
     follow: bool,
-) -> Result<String, FsFailure> {
+) -> io::Result<String> {
     use cap_std::fs::OpenOptionsExt as _;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -398,7 +396,7 @@ fn identity(
 }
 
 #[cfg(windows)]
-fn handle_identity(opened: &impl std::os::windows::io::AsHandle) -> Result<String, FsFailure> {
+fn handle_identity(opened: &impl std::os::windows::io::AsHandle) -> io::Result<String> {
     use std::os::windows::io::AsRawHandle as _;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
@@ -408,7 +406,7 @@ fn handle_identity(opened: &impl std::os::windows::io::AsHandle) -> Result<Strin
     let read =
         unsafe { GetFileInformationByHandle(opened.as_handle().as_raw_handle(), &raw mut info) };
     if read == 0 {
-        return Err(io::Error::last_os_error().into());
+        return Err(io::Error::last_os_error());
     }
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Ok(format!("{}:{index}", info.dwVolumeSerialNumber))
