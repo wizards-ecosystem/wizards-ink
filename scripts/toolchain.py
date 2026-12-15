@@ -176,6 +176,7 @@ def stage(root: Path, binary_target: str | None, *, archives_only: bool = False)
             directory.mkdir(parents=True)
         for binary in (f"wzi{EXE}", f"wizrun{EXE}", f"wizfiles{EXE}"):
             shutil.copy2(binary_directory / "release" / binary, stage_root / "bin")
+        shutil.copy2(binary_directory / "release" / f"wizhost{EXE}", wizzy / "bin")
         rustlib = sysroot / "lib" / "rustlib"
         shutil.copy2(rustlib / host / "bin" / f"rust-lld{EXE}", wizzy / "bin")
         for notice in ("COPYRIGHT.html", "COPYRIGHT-library.html"):
