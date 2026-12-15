@@ -676,7 +676,13 @@ fn read_resource(
         return Err(missing)
     }
     let level = connection.input.toolchain.levels.get(0) ?? ""
-    let published = match tool_skill.skill_text(caps, skill, name, connection.release, level) {
+    let published = match tool_skill.skill_text(
+        caps,
+        skill,
+        name,
+        connection.release,
+        level,
+    ) {
         Ok(text) => text
         Err(why) => return Err((-32603, why))
     }

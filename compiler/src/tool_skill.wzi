@@ -113,13 +113,7 @@ fn show(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, 
         fail("no skill file `{name}`; choose {names.join(", ")}")
     }
     let level = tree.running.levels.get(0) ?? ""
-    let text = match skill_text(
-        caps,
-        tree.skill,
-        name,
-        tree.running.named,
-        level,
-    ) {
+    let text = match skill_text(caps, tree.skill, name, tree.running.named, level) {
         Ok(text) => text
         Err(why) => {
             io.eprint("error: {why}\n")
