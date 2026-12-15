@@ -618,14 +618,31 @@ struct Generation {
     record: LaunchRecord,
 }
 
-enum Parent<'a> {
-    A(&'a Path),
-    B(&'a Generation),
+#[derive(Clone, Copy)]
+enum Parent<'build> {
+    A(&'build Path),
+    B(&'build Generation),
 }
 
 const SELF_BUILD: [&str; 3] = ["internal", "project-image", "compiler"];
 
-fn compare_seeded(program: &Program, dir: &Path, seed: u64, expected: &[u8]) {
+fn compare_seeded(parent: Parent<'_>, dir: &Path, child: &Program, expected: &[u8]) {
+    let a;
+    let (program, seed) = {
+        let (modules, entry) =
+            project::load_project(&dir.join("compiler")).expect("load the compiler");
+        let checked = project::check_modules(&modules, entry).expect("check the compiler");
+        match parent {
+            Parent::A(_) => {
+                let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+                a = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
+                report_lowering("stage 0", &a);
+                report_lowering("Wizzy", child);
+                (&a, 0)
+            }
+            Parent::B(b) => (&b.program, 1),
+        }
+    };
     let record = LaunchRecord {
         launch: Launch::unflagged_for(program),
         profile: ExecutionProfile::default(),
@@ -669,23 +686,7 @@ fn rebuild(parent: Parent<'_>, dir: &Path, toolchain: &Toolchain) -> Generation 
     let bytes = success(executable, output);
     let program =
         image::decode(&bytes).unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
-    let a;
-    let (loaded_parent, seed) = {
-        let (modules, entry) =
-            project::load_project(&dir.join("compiler")).expect("load the compiler");
-        let checked = project::check_modules(&modules, entry).expect("check the compiler");
-        match parent {
-            Parent::A(_) => {
-                let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-                a = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
-                report_lowering("stage 0", &a);
-                report_lowering("Wizzy", &program);
-                (&a, 0)
-            }
-            Parent::B(b) => (&b.program, 1),
-        }
-    };
-    compare_seeded(loaded_parent, dir, seed, &bytes);
+    compare_seeded(parent, dir, &program, &bytes);
     let record = LaunchRecord {
         launch: Launch::unflagged_for(&program),
         profile: ExecutionProfile::default(),
