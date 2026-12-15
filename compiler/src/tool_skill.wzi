@@ -1,11 +1,10 @@
 import std.fs
 import std.io
-import std.json
 import tool_args
 import tool_args.Choice
 import tool_args.Spec
 import tool_files
-import tool_json
+import tool_files.InstallFile
 import tool_paths
 import toolchain
 
@@ -65,12 +64,6 @@ pub fn skill_text(
     } else {
         Ok(text)
     }
-}
-
-struct InstallFile {
-    path: String
-    source: String
-    original: Bytes?
 }
 
 pub fn run(caps: Caps, named: String?, words: List<String>)
@@ -183,17 +176,8 @@ fn install(caps: Caps, named: String?, words: List<String>)
             "nothing was written: {differing.join(", ")} differ from this toolchain's skill; rerun with `--force` to replace them",
         )
     }
-    if files.len() > 0 {
-        let request = tool_json.object(
-            [
-                tool_json.member("version", tool_json.number(1)),
-                tool_json.member("installs", json.Value.Array(files.map(install_value))),
-            ],
-        )
-        match tool_files.transact(caps, tree, request) {
-            Ok(()) => {}
-            Err(why) => fail(why)
-        }
+    if let Err(why) = tool_files.install(caps, tree, files) {
+        fail(why)
     }
     for target in current {
         io.write("{target} is up to date\n")
@@ -280,26 +264,6 @@ fn directory(caps: Caps, name: String) -> Bool uses fs.read {
         Ok(found) => found.kind == fs.Kind.Dir
         Err(_) => false
     }
-}
-
-fn install_value(file: InstallFile) -> json.Value {
-    let original = match file.original {
-        Some(bytes) => {
-            var encoded = List<json.Value>()
-            for byte in bytes {
-                encoded.push(tool_json.number(Int(byte)))
-            }
-            json.Value.Array(encoded)
-        }
-        None => json.Value.Null
-    }
-    tool_json.object(
-        [
-            tool_json.member("path", json.Value.Text(file.path)),
-            tool_json.member("source", json.Value.Text(file.source)),
-            tool_json.member("original", original),
-        ],
-    )
 }
 
 fn locate(caps: Caps, named: String?) -> toolchain.Tree uses env, fs.read, io, proc {

@@ -1,4 +1,3 @@
-//! Commit a new project or one batch of checked UTF-8 replacements from the Wizzy frontend.
 use std::process::ExitCode;
 
 #[cfg(not(target_family = "wasm"))]
@@ -54,8 +53,11 @@ fn commit() -> Result<(), String> {
         source: String,
     }
 
-    if std::env::args_os().len() != 1 {
-        return Err("expected one file transaction on stdin".to_string());
+    let mut args = std::env::args_os().skip(1);
+    match (args.next(), args.next()) {
+        (None, None) => {}
+        (Some(name), None) if name == "cache" => return cache(),
+        _ => return Err("expected one file transaction on stdin".to_string()),
     }
     let request: Request = serde_json::from_reader(std::io::stdin().lock())
         .map_err(|error| format!("invalid file transaction: {error}"))?;
@@ -92,6 +94,70 @@ fn commit() -> Result<(), String> {
         _ => return Err("expected exactly one transaction operation".to_string()),
     };
     result.map_err(|failure| format!("{}: {}", failure.code, failure.message))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn cache() -> Result<(), String> {
+    use std::io::{BufRead, Read};
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Header {
+        root: std::path::PathBuf,
+        tree: String,
+        files: Vec<Entry>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        path: String,
+        length: u64,
+    }
+
+    let profile = CompilerProfile::default();
+    let mut input = std::io::stdin().lock();
+    let mut header = Vec::new();
+    (&mut input)
+        .take(profile.limits().answer_bytes)
+        .read_until(b'\n', &mut header)
+        .map_err(|error| error.to_string())?;
+    if header.last() != Some(&b'\n') {
+        return Err("missing or oversized package header".to_string());
+    }
+    let request: Header = serde_json::from_slice(&header)
+        .map_err(|error| format!("invalid package header: {error}"))?;
+    let mut remaining = profile.limits().source_bytes;
+    let mut files = Vec::with_capacity(request.files.len());
+    for entry in request.files {
+        remaining = remaining
+            .checked_sub(entry.length)
+            .ok_or("package exceeds the source byte limit")?;
+        let mut bytes = Vec::new();
+        (&mut input)
+            .take(entry.length)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 != entry.length {
+            return Err(format!("incomplete package file: {}", entry.path));
+        }
+        files.push((entry.path, bytes));
+    }
+    if !input
+        .fill_buf()
+        .map_err(|error| error.to_string())?
+        .is_empty()
+    {
+        return Err("extra bytes after the package".to_string());
+    }
+    wizc::package::cache_artifact(
+        &CompilerRequest::new(profile),
+        &request.root,
+        &request.tree,
+        &files,
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_family = "wasm"))]

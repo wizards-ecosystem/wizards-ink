@@ -43,7 +43,9 @@ struct Project {
     tree: toolchain.Tree
 }
 
-pub fn add(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+pub fn add(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
     let parsed = tool_args.parse(add_spec, words) ?? return
     let wanted = requested(parsed.values["--version"])
     let project = opened(caps, named)
@@ -52,7 +54,9 @@ pub fn add(caps: Caps, named: String?, words: List<String>) uses env, fs.read, i
     report(added(caps, project, parsed.positionals[0], wanted, from, offline))
 }
 
-pub fn update(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+pub fn update(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
     let parsed = tool_args.parse(update_spec, words) ?? return
     let key = parsed.positionals.get(0)
     if parsed.values["--version"].is_some() && key.is_none() {
@@ -127,7 +131,9 @@ fn refuse(error: LoadError) uses io, proc {
     exit(1)
 }
 
-fn open_project(caps: Caps, named: String?) -> Result<Project, LoadError> uses env, fs.read {
+fn open_project(caps: Caps, named: String?) -> Result<Project, LoadError>
+    uses env, fs.read
+{
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) =>
@@ -476,12 +482,18 @@ fn lock_project(
     var edits = List<tool_files.InstallFile>()
     if let Some(text) = edited {
         edits.push(
-            tool_files.InstallFile(path: "./wzi.toml", original: Some(original.encode_utf8()), source: text),
+            tool_files.InstallFile(
+                path: "./wzi.toml",
+                original: Some(original.encode_utf8()),
+                source: text,
+            ),
         )
     }
     if relock {
         let held = previous.map(fn((_, text)) { text.encode_utf8() })
-        edits.push(tool_files.InstallFile(path: "./wzi.lock", original: held, source: emitted))
+        edits.push(
+            tool_files.InstallFile(path: "./wzi.lock", original: held, source: emitted),
+        )
     }
     if let Err(why) = tool_files.install(caps, project.tree, edits) {
         return Err(manifest.refusal("cannot-write", "wzi.lock", None, why))
@@ -619,14 +631,38 @@ fn assessed(
     Ok(assessed)
 }
 
-fn place(caps: Caps, tree: toolchain.Tree, root: String, digest: String, files: List<loader.TreeFile>) -> Result<(), LoadError> uses env, process {
+fn place(
+    caps: Caps,
+    tree: toolchain.Tree,
+    root: String,
+    digest: String,
+    files: List<loader.TreeFile>,
+) -> Result<(), LoadError>
+    uses env, process
+{
     match tool_files.cache(caps, tree, root, digest, files) {
         Ok(()) => Ok(())
-        Err(why) => Err(manifest.refusal("cannot-write", resolution.cache_path(digest), None, why))
+        Err(why) =>
+            Err(
+                manifest.refusal(
+                    "cannot-write",
+                    resolution.cache_path(digest),
+                    None,
+                    why,
+                ),
+            )
     }
 }
 
-pub fn checked(caps: Caps, tree: toolchain.Tree, file: String?, offline: Bool, every: Bool) -> Result<query_inputs.Snapshot, query_inputs.OpenError> uses env, fs.read, process {
+pub fn checked(
+    caps: Caps,
+    tree: toolchain.Tree,
+    file: String?,
+    offline: Bool,
+    every: Bool,
+) -> Result<query_inputs.Snapshot, query_inputs.OpenError>
+    uses env, fs.read, process
+{
     let target = query_inputs.target_of(caps, file)
     if !offline {
         let root = match target {
@@ -637,13 +673,20 @@ pub fn checked(caps: Caps, tree: toolchain.Tree, file: String?, offline: Bool, e
             return Err(query_inputs.OpenError.Load(error))
         }
     }
-    let input = Input(standard: tree.standard, skill: tree.skill, root: None, toolchain: tree.running)
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
     query_inputs.open_checked(caps, input, target, Map<String, String>(), every)
 }
 
 /// Puts every registry package the project's lock pins in `.wzi/cache`, from the registries its
 /// package file names; nothing is fetched that the lock does not pin.
-fn prepare(caps: Caps, tree: toolchain.Tree, named: String) -> Result<(), LoadError> uses env, fs.read, process {
+fn prepare(caps: Caps, tree: toolchain.Tree, named: String) -> Result<(), LoadError>
+    uses env, fs.read, process
+{
     let root = if named == "" { "." } else { named }
     let folder = match fs.read_only(caps, root) {
         Ok(folder) => folder

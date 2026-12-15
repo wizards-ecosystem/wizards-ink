@@ -1,7 +1,87 @@
 import std.json
 import std.process
+import loader.TreeFile
+import tool_json
 import tool_paths
 import toolchain
+
+pub struct InstallFile {
+    path: String
+    source: String
+    original: Bytes?
+}
+
+fn install_value(file: InstallFile) -> json.Value {
+    let original = match file.original {
+        Some(bytes) => {
+            var encoded = List<json.Value>()
+            for byte in bytes {
+                encoded.push(tool_json.number(Int(byte)))
+            }
+            json.Value.Array(encoded)
+        }
+        None => json.Value.Null
+    }
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(file.path)),
+            tool_json.member("source", json.Value.Text(file.source)),
+            tool_json.member("original", original),
+        ],
+    )
+}
+
+pub fn install(
+    caps: Caps,
+    tree: toolchain.Tree,
+    files: List<InstallFile>,
+) -> Result<(), String>
+    uses env, process
+{
+    if files.len() == 0 {
+        return Ok(())
+    }
+    let request = tool_json.object(
+        [
+            tool_json.member("version", tool_json.number(1)),
+            tool_json.member("installs", json.Value.Array(files.map(install_value))),
+        ],
+    )
+    transact(caps, tree, request)
+}
+
+pub fn cache(
+    caps: Caps,
+    tree: toolchain.Tree,
+    root: String,
+    digest: String,
+    files: List<TreeFile>,
+) -> Result<(), String>
+    uses env, process
+{
+    let lengths = files.map(
+        fn(file) {
+            tool_json.object(
+                [
+                    tool_json.member("path", json.Value.Text(file.path)),
+                    tool_json.member("length", tool_json.number(file.content.len())),
+                ],
+            )
+        },
+    )
+    let header = tool_json.object(
+        [
+            tool_json.member("root", json.Value.Text(root)),
+            tool_json.member("tree", json.Value.Text(digest)),
+            tool_json.member("files", json.Value.Array(lengths)),
+        ],
+    )
+    var bytes = "{json.write(header)}\n".encode_utf8()
+    for file in files {
+        bytes.extend(file.content)
+    }
+    send(caps, tree, ["cache"], bytes)
+}
 
 pub fn transact(
     caps: Caps,
@@ -10,19 +90,31 @@ pub fn transact(
 ) -> Result<(), String>
     uses env, process
 {
+    send(caps, tree, [], json.write(request).encode_utf8())
+}
+
+fn send(
+    caps: Caps,
+    tree: toolchain.Tree,
+    args: List<String>,
+    bytes: Bytes,
+) -> Result<(), String>
+    uses env, process
+{
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let named = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
     let host = if absolute_host(named) { named } else { tool_paths.absolute(named) }
+    var argv = [host]
+    argv.extend(args)
     let command = process.Command(
         exe: host,
-        argv: [host],
+        argv,
         cwd: ".",
         env: [],
         stdin: process.Stdio.Piped,
         stdout: process.Stdio.Null,
         stderr: process.Stdio.Inherit,
     )
-    let bytes = json.write(request).encode_utf8()
     var child = match process.spawn(process.runner(caps), command) {
         Ok(child) => child
         Err(error) => return Err("cannot start file transaction host: {error}")

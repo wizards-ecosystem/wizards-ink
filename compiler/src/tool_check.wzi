@@ -20,7 +20,9 @@ enum Format {
 
 /// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline] [--std]`,
 /// answered as stage 0 answers it.
-pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc, process {
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
     let parsed = tool_args.parse(accepted, words) ?? return
     let path = parsed.positionals.get(0)
     let deny = parsed.flags.contains("--deny-warnings")
