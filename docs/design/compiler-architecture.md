@@ -257,8 +257,12 @@ Frames reserve a cell for each shared local. An implicit close can enter
 with its own cells even at the limit. Task handles, list literals and
 queues reserve their nodes and buffers. Before a list or queue builtin
 writes, it reserves growth or a private copy of the visible contents.
-Nested writes, map and set storage, strings, other builtin results and
-command-line limits remain open under
+Nested writes separate shared blocks as they descend. A list or byte
+slice narrows the range of the next operation without allocating a
+temporary window. Maps and sets share one table whose bucket chains
+point into the insertion order. Growth reserves both arrays before a
+write takes its input. Strings, key material, other builtin results
+and command-line limits remain open under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 
 A task runs on a reserved stack. Its size includes the declared call depth

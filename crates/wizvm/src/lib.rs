@@ -593,8 +593,8 @@ impl Vm<'_> {
                         let steps = self.place_steps(&program.paths[path as usize], base, site)?;
                         let mut target = self.take_root(index, root);
                         let result = target
-                            .take_load(&steps)
-                            .map_err(|error| self.raise_boxed(module, span, error.to_string()));
+                            .take_load(&steps, &self.memory, self.current_key())
+                            .map_err(|error| self.place_failure(error, site));
                         self.write_root(root, target);
                         result?
                     }
@@ -1101,16 +1101,13 @@ impl Vm<'_> {
                 }
             }
             Op::TupleWrite(root, path, source, source_path, _) => {
-                let value = self
-                    .swap_tuple_reg(base, source, source_path, Value::unit())
-                    .ok_or_else(|| {
-                        self.raise_boxed(module, span, "invalid WIR tuple projection".into())
-                    })?;
+                let site = Site { module, span };
+                let value = self.swap_tuple_reg(base, source, source_path, Value::unit(), site)?;
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
                 {
                     let displaced = self
-                        .swap_tuple_reg(base, source, source_path, failure.value)
+                        .swap_tuple_reg(base, source, source_path, failure.value, site)
                         .expect("a failed write preserves the checked source path");
                     debug_assert!(matches!(displaced, Value::Unit));
                     return Err(failure.panic);
@@ -1597,16 +1594,21 @@ impl Vm<'_> {
         cleanup_displaced: bool,
     ) -> Trap<Option<Value>> {
         let base = target.base;
+        let memory = self.memory.clone();
+        let task = self.current_key();
         let pairs = (0..pairs).map(|pair| {
             let reg = start + pair * 2;
             (self.take_reg(base, reg), self.take_reg(base, reg + 1))
         });
-        let (map, displaced) = WzMap::from_pairs(pairs, cleanup_displaced);
+        let (map, displaced) = WzMap::try_from_pairs(pairs, cleanup_displaced, |bytes| {
+            memory.reserve(task, bytes).map(Some)
+        })
+        .map_err(|limit| self.allocation_failure(limit, target.site))?;
         self.resume_plan(target.frame);
         self.finish_delivery(
             target,
             displaced,
-            Some(Value::Map(Heap::new(map))),
+            Some(Value::Map(map)),
             None,
             CallOwnership::Synthetic,
         )

@@ -1408,6 +1408,27 @@ impl Block {
         }
     }
 
+    pub fn try_make_mut(
+        &mut self,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<&mut [Value], MemoryLimit> {
+        if !self.is_empty() && !self.is_unique() {
+            let header = self.header();
+            let replacement = Self::try_new(
+                memory,
+                task,
+                header.kind,
+                header.id,
+                header.variant,
+                self.iter().cloned(),
+            )?;
+            record_cow_clone(replacement.len());
+            *self = replacement;
+        }
+        Ok(self.make_mut())
+    }
+
     pub fn make_mut(&mut self) -> &mut [Value] {
         if self.header().len == 0 {
             return &mut [];

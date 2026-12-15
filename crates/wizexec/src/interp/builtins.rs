@@ -621,10 +621,18 @@ impl dyn Host + '_ {
             }
             B::MapRemove => {
                 let key = MapKey::of(&args[1]).expect("key type survived checking");
-                let Value::Map(mut map) = args.swap_remove(0) else {
+                let Value::Map(map) = &mut args[0] else {
                     unreachable!("a checked Map argument")
                 };
-                let removed = map.make_mut().remove(&key);
+                let removed = if map.contains(&key) {
+                    map.prepare_write(0, reserve)?;
+                    map.make_mut().remove(&key)
+                } else {
+                    None
+                };
+                let Value::Map(map) = args.swap_remove(0) else {
+                    unreachable!()
+                };
                 Ok((self.option_value(removed), Some(Value::Map(map))))
             }
             B::MapKeys => {
@@ -648,17 +656,27 @@ impl dyn Host + '_ {
                     .map(|(key, value)| Value::new_tuple([key.to_value(), value.clone()]));
                 plain(self.option_value(found))
             }
-            B::SetAdd => {
+            B::SetAdd | B::SetRemove => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
-                let mut set = args.take_first_set();
-                set.make_mut().insert(element);
-                Ok((Value::unit(), Some(Value::Set(set))))
-            }
-            B::SetRemove => {
-                let element = MapKey::of(&args[1]).expect("set element type survived checking");
-                let mut set = args.take_first_set();
-                let removed = set.make_mut().remove(&element);
-                Ok((Value::Bool(removed), Some(Value::Set(set))))
+                let Value::Set(set) = &mut args[0] else {
+                    unreachable!("a checked Set argument")
+                };
+                let present = set.contains(&element);
+                let adding = kind == B::SetAdd;
+                if adding != present {
+                    set.prepare_write(usize::from(adding), reserve)?;
+                    if adding {
+                        set.make_mut().insert(element);
+                    } else {
+                        set.make_mut().remove(&element);
+                    }
+                }
+                let result = if adding {
+                    Value::unit()
+                } else {
+                    Value::Bool(present)
+                };
+                Ok((result, Some(Value::Set(args.take_first_set()))))
             }
             B::SetLen => {
                 let set = args.set(0);
@@ -669,7 +687,9 @@ impl dyn Host + '_ {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 plain(Value::Bool(set.contains(&element)))
             }
-            B::SetUnion | B::SetIntersect | B::SetDifference => plain(set_algebra(kind, args)),
+            B::SetUnion | B::SetIntersect | B::SetDifference => {
+                plain(set_algebra(kind, args, reserve)?)
+            }
 
             B::DequePushFront | B::DequePushBack => {
                 args[0].prepare_queue(1, reserve)?;
@@ -1023,7 +1043,12 @@ impl dyn Host + '_ {
         };
         match self.driver().read_bytes(count, until) {
             Ok(None) => Ok((self.none_value(), None)),
-            Ok(Some(bytes)) => Ok((self.some_value(Value::Bytes(WzBytes::new(bytes))), None)),
+            Ok(Some(bytes)) => Ok((
+                self.some_value(Value::Bytes(WzBytes::try_from_vec(bytes, |n| {
+                    self.reserve(module, span, n)
+                })?)),
+                None,
+            )),
             Err(_) => Err(self.panic_at(module, span, STDIN_FAILED)),
         }
     }
@@ -1311,11 +1336,22 @@ fn joined_list(args: &BuiltinArgs) -> Value {
     Value::str(parts.join(separator.as_ref()))
 }
 
-fn set_algebra(kind: Builtin, args: &BuiltinArgs) -> Value {
+fn set_algebra<E>(
+    kind: Builtin,
+    args: &BuiltinArgs,
+    reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+) -> Result<Value, E> {
     let (Value::Set(left), Value::Set(right)) = (&args[0], &args[1]) else {
         unreachable!("checked Set and Set arguments")
     };
-    let mut members = WzSet::default();
+    let capacity = match kind {
+        Builtin::SetUnion => left.len().saturating_add(right.len()),
+        Builtin::SetIntersect => left.len().min(right.len()),
+        Builtin::SetDifference => left.len(),
+        _ => unreachable!("set algebra"),
+    };
+    let mut result = WzSet::try_with_capacity(capacity, reserve)?;
+    let members = result.make_mut();
     match kind {
         Builtin::SetUnion => {
             for element in left.iter().chain(right.iter()) {
@@ -1334,7 +1370,7 @@ fn set_algebra(kind: Builtin, args: &BuiltinArgs) -> Value {
         }
         _ => unreachable!("only set algebra reaches set_algebra"),
     }
-    Value::Set(Heap::new(members))
+    Ok(Value::Set(result))
 }
 
 pub(crate) fn code_point(text: &str) -> Result<i64, String> {

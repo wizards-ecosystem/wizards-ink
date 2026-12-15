@@ -513,74 +513,6 @@ impl Value {
         }
     }
 
-    pub fn remove_selected_vacancy(&mut self, path: &[ValueProjection]) -> bool {
-        let mut value = self;
-        let mut window = None;
-        for (depth, projection) in path.iter().enumerate() {
-            match projection {
-                ValueProjection::Slice(start, end) => {
-                    let Self::List(items) = value else {
-                        return false;
-                    };
-                    let Some(narrowed) = narrowed_window(window, items.len(), *start, *end) else {
-                        return false;
-                    };
-                    window = Some(narrowed);
-                }
-                ValueProjection::Index(index) => {
-                    let Self::List(items) = value else {
-                        return false;
-                    };
-                    let (offset, limit) = window.unwrap_or((0, items.len()));
-                    if *index >= limit - offset {
-                        return false;
-                    }
-                    if depth + 1 == path.len() {
-                        if items
-                            .get(offset + index)
-                            .is_none_or(|item| !matches!(*item, Self::Unit))
-                        {
-                            return false;
-                        }
-                        drop(items.remove(offset + index));
-                        return true;
-                    }
-                    let Some(selected) = items.get_mut(offset + index) else {
-                        return false;
-                    };
-                    value = selected;
-                    window = None;
-                }
-                ValueProjection::Field(index) => {
-                    if window.is_some() {
-                        return false;
-                    }
-                    let (Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields)) = value
-                    else {
-                        return false;
-                    };
-                    let Some(selected) = fields.make_mut().get_mut(*index) else {
-                        return false;
-                    };
-                    value = selected;
-                }
-                ValueProjection::Key(key) => {
-                    if window.is_some() {
-                        return false;
-                    }
-                    let Self::Map(map) = value else {
-                        return false;
-                    };
-                    let Some(selected) = map.make_mut().get_mut(key) else {
-                        return false;
-                    };
-                    value = selected;
-                }
-            }
-        }
-        false
-    }
-
     pub fn field(&self, field: u32) -> Option<&Self> {
         match self {
             Self::Struct(block) | Self::Enum(block) | Self::Tuple(block) => {
@@ -603,15 +535,6 @@ impl Value {
         }
     }
 
-    pub fn payload_mut(&mut self, variant: u32, field: u32) -> Option<&mut Self> {
-        match self {
-            Self::Enum(block) if block.variant() == variant => {
-                block.make_mut().get_mut(field as usize)
-            }
-            _ => None,
-        }
-    }
-
     pub fn has_field_path(&self, fields: impl IntoIterator<Item = u32>) -> bool {
         fields.into_iter().try_fold(self, Self::field).is_some()
     }
@@ -628,15 +551,6 @@ impl Value {
             _ => return None,
         };
         Some(item.ok_or_else(|| format!("index {index} is out of bounds (length {len})")))
-    }
-
-    pub fn field_mut(&mut self, field: u32) -> Option<&mut Self> {
-        match self {
-            Self::Struct(block) | Self::Enum(block) | Self::Tuple(block) => {
-                block.make_mut().get_mut(field as usize)
-            }
-            _ => None,
-        }
     }
 
     /// Select the implementation of an erased requirement and extract the dictionaries

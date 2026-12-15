@@ -614,6 +614,20 @@ impl WzList {
         self.prepare_write_for(0, Scalar::of(value), reserve)
     }
 
+    pub(super) fn prepare_splice<E>(
+        &mut self,
+        removed: usize,
+        replacement: &Self,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let incoming = if replacement.len == 0 {
+            self.flat()
+        } else {
+            replacement.flat()
+        };
+        self.prepare_write_for(replacement.len.saturating_sub(removed), incoming, reserve)
+    }
+
     fn prepare_write_for<E>(
         &mut self,
         additional: usize,

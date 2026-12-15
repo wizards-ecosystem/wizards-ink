@@ -7,6 +7,19 @@ use wizir::span::Span;
 
 use super::{BuiltinArgs, Host, RawOutcome};
 
+impl BuiltinArgs {
+    fn prepare_bytes<E>(
+        &mut self,
+        additional: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<crate::execution::MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let Value::Bytes(items) = &mut self.values[0] else {
+            unreachable!("a checked Bytes argument")
+        };
+        items.prepare_write(additional, reserve)
+    }
+}
+
 impl dyn Host + '_ {
     pub(super) fn bytes_builtin(
         &mut self,
@@ -18,8 +31,9 @@ impl dyn Host + '_ {
         use Builtin as B;
 
         let plain = |value: Value| Ok((value, None));
+        let reserve = |bytes| self.reserve(module, span, bytes);
         match kind {
-            B::BytesNew => plain(Value::Bytes(WzBytes::new(Vec::new()))),
+            B::BytesNew => plain(Value::Bytes(WzBytes::try_from_vec(Vec::new(), reserve)?)),
             B::BytesLen => {
                 let bytes = args.bytes(0);
                 plain(Value::Int(bytes.len() as i64))
@@ -34,11 +48,13 @@ impl dyn Host + '_ {
             }
             B::BytesPush => {
                 let pushed = args[1].as_byte();
+                args.prepare_bytes(1, reserve)?;
                 let mut bytes = args.take_first_bytes();
                 bytes.extend(&[pushed]);
                 Ok((Value::unit(), Some(Value::Bytes(bytes))))
             }
             B::BytesConcat => {
+                args.prepare_bytes(args.bytes(1).len(), reserve)?;
                 let right = args.pop_bytes();
                 let mut left = args.pop_bytes();
                 left.extend(right.as_slice());
@@ -46,9 +62,10 @@ impl dyn Host + '_ {
             }
             B::ListToBytes => {
                 let items = args.list(0);
-                plain(Value::Bytes(WzBytes::new(
-                    items.iter().map(|item| item.as_byte()).collect(),
-                )))
+                plain(Value::Bytes(WzBytes::try_from_iter(
+                    items.iter().map(|item| item.as_byte()),
+                    reserve,
+                )?))
             }
             B::BytesNumber(Operation::Read, target, endian) => {
                 plain(self.read_number(args, target, endian))
@@ -58,19 +75,25 @@ impl dyn Host + '_ {
             }
             B::BytesNumber(Operation::Push, target, endian) => {
                 let encoded = encode(target, endian, bits(&args[1]));
+                args.prepare_bytes(encoded.len(), reserve)?;
                 let mut bytes = args.take_first_bytes();
                 bytes.extend(&encoded);
                 Ok((Value::unit(), Some(Value::Bytes(bytes))))
             }
             B::StrEncodeUtf8 => {
                 let text = args.text(0);
-                plain(Value::Bytes(WzBytes::new(text.as_bytes().to_vec())))
+                plain(Value::Bytes(WzBytes::try_from_slice(
+                    text.as_bytes(),
+                    reserve,
+                )?))
             }
             B::BytesDecodeUtf8 => plain(self.decode_utf8(args)),
             B::FsReadBytes => {
                 let path = args.text(0);
                 plain(match self.driver().fs_read_bytes(&path.as_ref().into()) {
-                    Ok(bytes) => self.ok_value(Value::Bytes(WzBytes::new(bytes))),
+                    Ok(bytes) => self.ok_value(Value::Bytes(WzBytes::try_from_vec(bytes, |n| {
+                        self.reserve(module, span, n)
+                    })?)),
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
             }
@@ -124,6 +147,7 @@ impl dyn Host + '_ {
             );
             return Err(self.panic_at(module, span, message));
         };
+        args.prepare_bytes(0, |bytes| self.reserve(module, span, bytes))?;
         let mut bytes = args.take_first_bytes();
         bytes.as_mut_slice()[range].copy_from_slice(&encoded);
         Ok((Value::unit(), Some(Value::Bytes(bytes))))

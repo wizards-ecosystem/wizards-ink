@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use wizexec::interp::value::{
-    Capture, INVALID_VARIANT, MapKey, PlaceStep, SliceRequest, Value, ValueProjection,
+    Capture, INVALID_VARIANT, MapKey, PlaceError, PlaceStep, SliceRequest, Value, ValueProjection,
     range_slice_bounds,
 };
 use wizir::code::{Place, Proj, Reg, Root};
@@ -9,6 +9,17 @@ use wizir::code::{Place, Proj, Reg, Root};
 use super::{Site, Slot, Trap, Vm, WriteFailure};
 
 impl Vm<'_> {
+    pub(super) fn place_failure(
+        &self,
+        error: PlaceError,
+        site: Site,
+    ) -> Box<wizexec::interp::Panic> {
+        match error {
+            PlaceError::Memory(limit) => self.allocation_failure(limit, site),
+            other => self.raise_boxed(site.module, site.span, other.to_string()),
+        }
+    }
+
     pub(super) fn validate_place(
         &mut self,
         frame: usize,
@@ -206,10 +217,10 @@ impl Vm<'_> {
         };
         let mut target = self.take_root(frame, root);
         let mut new = Some(new);
-        let done = target.write_place(&projs, &mut new);
+        let done = target.write_place(&projs, &mut new, &self.memory, self.current_key());
         self.write_root(root, target);
         done.map_err(|error| WriteFailure {
-            panic: self.raise_boxed(site.module, site.span, error.to_string()),
+            panic: self.place_failure(error, site),
             value: new.expect("a failed place write has not consumed its value"),
         })
     }
@@ -220,10 +231,15 @@ impl Vm<'_> {
         source: Reg,
         path: u32,
         value: Value,
-    ) -> Option<Value> {
+        site: Site,
+    ) -> Trap<Value> {
         let mut source_value = self.take_reg(base, source);
-        let previous =
-            Self::swap_tuple_path(&mut source_value, &self.program.paths[path as usize], value);
+        let previous = self.swap_tuple_path(
+            &mut source_value,
+            &self.program.paths[path as usize],
+            value,
+            site,
+        );
         self.set_reg(base, source, source_value);
         previous
     }
@@ -279,8 +295,12 @@ impl Vm<'_> {
         site: Site,
     ) -> Trap<Value> {
         target
-            .take_place(&self.place_steps(projs, base, site)?)
-            .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))
+            .take_place(
+                &self.place_steps(projs, base, site)?,
+                &self.memory,
+                self.current_key(),
+            )
+            .map_err(|error| self.place_failure(error, site))
     }
 
     pub(super) fn retire_vacancy(&mut self, place: Place, site: Site) -> Trap<()> {
@@ -292,8 +312,8 @@ impl Vm<'_> {
             Root::Capture(_) => self.take_root(frame, place.root),
         };
         let result = self.place_steps(path, base, site).and_then(|steps| {
-            root.retire_vacancy(&steps)
-                .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))
+            root.retire_vacancy(&steps, &self.memory, self.current_key())
+                .map_err(|error| self.place_failure(error, site))
         });
         self.write_root(place.root, root);
         result
@@ -312,19 +332,36 @@ impl Vm<'_> {
             let step = self.place_step(projection, base, site)?;
             value
                 .extend_projection(&mut resolved, step)
-                .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))?;
+                .map_err(|error| self.place_failure(error, site))?;
         }
         Ok(resolved)
     }
 
-    fn swap_tuple_path(mut target: &mut Value, path: &[Proj], value: Value) -> Option<Value> {
+    fn swap_tuple_path(
+        &self,
+        mut target: &mut Value,
+        path: &[Proj],
+        value: Value,
+        site: Site,
+    ) -> Trap<Value> {
+        let invalid = || {
+            self.raise_boxed(
+                site.module,
+                site.span,
+                "invalid WIR tuple projection".into(),
+            )
+        };
         for projection in path {
             let (Proj::Field(field), Value::Tuple(parts)) = (projection, &mut *target) else {
-                return None;
+                return Err(invalid());
             };
-            target = parts.make_mut().get_mut(*field as usize)?;
+            target = parts
+                .try_make_mut(&self.memory, self.current_key())
+                .map_err(|limit| self.allocation_failure(limit, site))?
+                .get_mut(*field as usize)
+                .ok_or_else(invalid)?;
         }
-        Some(std::mem::replace(target, value))
+        Ok(std::mem::replace(target, value))
     }
 
     fn slice_bounds(

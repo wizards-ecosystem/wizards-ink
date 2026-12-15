@@ -3,7 +3,8 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use crate::interp::heap::{record_byte_slice, record_bytes_copied, record_cow_clone};
+use crate::execution::MemoryCharge;
+use crate::interp::heap::{record_byte_slice, record_bytes_copied};
 use wizir::numeric::{FixedInt, IntKind};
 
 use super::{Heap, HeapPayload, Value};
@@ -19,6 +20,41 @@ pub struct WzBytes {
 }
 
 impl WzBytes {
+    pub fn try_from_slice<E>(
+        bytes: &[u8],
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        Self::try_from_iter(bytes.iter().copied(), reserve)
+    }
+
+    pub fn try_from_iter<E>(
+        bytes: impl ExactSizeIterator<Item = u8>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        let len = bytes.len();
+        let reservation = Heap::<Vec<u8>>::reserve_with(len, reserve)?;
+        let mut storage = Vec::with_capacity(len);
+        storage.extend(bytes);
+        Ok(Self {
+            storage: reservation.fill(storage),
+            start: 0,
+            len,
+        })
+    }
+
+    pub fn try_from_vec<E>(
+        bytes: Vec<u8>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
+        let len = bytes.len();
+        let reservation = Heap::<Vec<u8>>::reserve_with(bytes.capacity(), reserve)?;
+        Ok(Self {
+            storage: reservation.fill(bytes),
+            start: 0,
+            len,
+        })
+    }
+
     pub fn new(bytes: Vec<u8>) -> Self {
         let len = bytes.len();
         Self {
@@ -38,6 +74,38 @@ impl WzBytes {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    pub fn prepare_write<E>(
+        &mut self,
+        additional: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let start = self.start;
+        let len = self.len;
+        let required = len.saturating_add(additional);
+        let unique = self.storage.is_unique();
+        let capacity = if !unique {
+            required
+        } else if required > self.storage.capacity() {
+            required.max(self.storage.capacity().saturating_mul(2))
+        } else {
+            self.storage.capacity()
+        };
+        self.storage
+            .prepare_storage(capacity, reserve, |previous| {
+                let mut storage = Vec::with_capacity(capacity);
+                storage.extend_from_slice(&previous[start..start + len]);
+                record_bytes_copied(len);
+                storage
+            })?;
+        if unique {
+            self.trim_unique();
+            self.storage.make_mut().reserve_exact(capacity - len);
+        }
+        self.start = 0;
+        self.storage.storage_committed(self.storage.capacity());
+        Ok(())
     }
 
     pub(super) fn storage_count(&self) -> usize {
@@ -78,16 +146,18 @@ impl WzBytes {
         if self.storage.is_unique() {
             return;
         }
-        let window = self.as_slice().to_vec();
-        record_cow_clone(window.len());
-        record_bytes_copied(window.len());
-        self.storage = Heap::new(window);
-        self.start = 0;
+        self.prepare_write(0, |_| Ok::<_, std::convert::Infallible>(None))
+            .unwrap();
     }
 
     /// Unique storage that holds exactly the window, ready to grow.
     fn own_exactly(&mut self) -> &mut Vec<u8> {
         self.separate();
+        self.trim_unique();
+        self.storage.make_mut()
+    }
+
+    fn trim_unique(&mut self) {
         if self.start != 0 || self.len != self.storage.len() {
             let (start, len) = (self.start, self.len);
             let storage = self.storage.make_mut();
@@ -95,7 +165,6 @@ impl WzBytes {
             storage.drain(..start);
             self.start = 0;
         }
-        self.storage.make_mut()
     }
 }
 

@@ -1,6 +1,8 @@
 use std::fmt;
 
-use wizir::ids::EnumId;
+use std::ops::Range;
+
+use crate::execution::{GuestMemory, MemoryCharge, MemoryLimit, TaskKey};
 use wizir::numeric::IntKind;
 
 use super::{MapKey, SliceRequest, Value, ValueProjection, WzBytes, WzList};
@@ -17,6 +19,7 @@ pub enum PlaceStep {
 
 #[derive(Debug)]
 pub enum PlaceError {
+    Memory(MemoryLimit),
     Invalid,
     InvalidProjection(&'static str),
     Vacancy,
@@ -25,9 +28,20 @@ pub enum PlaceError {
     MissingKey,
 }
 
+impl From<MemoryLimit> for PlaceError {
+    fn from(value: MemoryLimit) -> Self {
+        Self::Memory(value)
+    }
+}
+
 impl fmt::Display for PlaceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Memory(limit) => write!(
+                formatter,
+                "guest memory limit of {} bytes exceeded",
+                limit.limit
+            ),
             Self::Invalid => formatter.write_str("invalid WIR place projection"),
             Self::InvalidProjection(message) => formatter.write_str(message),
             Self::Vacancy => formatter.write_str("invalid list vacancy"),
@@ -98,88 +112,13 @@ impl Value {
         }
     }
 
-    pub fn retire_vacancy(&mut self, steps: &[PlaceStep]) -> Result<(), PlaceError> {
-        let mut resolved = Vec::with_capacity(steps.len());
-        for step in steps {
-            resolved.push(match step {
-                PlaceStep::Field(field) | PlaceStep::Payload(_, field) => {
-                    ValueProjection::Field(*field as usize)
-                }
-                PlaceStep::Index(index) => ValueProjection::Index(
-                    usize::try_from(*index).map_err(|_| PlaceError::Vacancy)?,
-                ),
-                PlaceStep::Key(key) => ValueProjection::Key(key.clone()),
-                PlaceStep::Slice(range) => {
-                    let len = self.selected_len(&resolved).ok_or(PlaceError::Vacancy)?;
-                    let (start, end) = range.bounds(len).map_err(PlaceError::Slice)?;
-                    ValueProjection::Slice(start, end)
-                }
-            });
-        }
-        if self.remove_selected_vacancy(&resolved) {
-            Ok(())
-        } else {
-            Err(PlaceError::Vacancy)
-        }
-    }
-
-    pub(crate) fn visit_place<T>(
-        &self,
-        steps: &[PlaceStep],
-        visit: impl FnOnce(&Self) -> T,
-    ) -> Result<T, PlaceError> {
-        self.visit_projection(steps, None, visit)
-    }
-
-    // A value lookup returns Option<V>. A place must name an occupied entry.
-    pub(crate) fn visit_projection<T>(
-        &self,
-        steps: &[PlaceStep],
-        option: Option<EnumId>,
-        visit: impl FnOnce(&Self) -> T,
-    ) -> Result<T, PlaceError> {
-        let Some((first, rest)) = steps.split_first() else {
-            return Ok(visit(self));
-        };
-        match (first, self) {
-            (PlaceStep::Field(field), value) => value
-                .field(*field)
-                .ok_or(PlaceError::Invalid)?
-                .visit_projection(rest, option, visit),
-            (PlaceStep::Payload(variant, field), value) => value
-                .payload(*variant, *field)
-                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
-                .visit_projection(rest, option, visit),
-            (PlaceStep::Index(at), value @ (Self::List(_) | Self::Bytes(_))) => {
-                let len = value.selected_len(&[]).ok_or(PlaceError::Invalid)?;
-                checked_index(*at, len)?;
-                let item = value
-                    .index_at(*at)
-                    .ok_or(PlaceError::Invalid)?
-                    .map_err(|_| PlaceError::Invalid)?;
-                item.visit_projection(rest, option, visit)
-            }
-            (PlaceStep::Key(key), Self::Map(map)) => {
-                let found = map.get(key);
-                if let Some(id) = option {
-                    Self::new_enum(id, u32::from(found.is_none()), found.cloned())
-                        .visit_projection(rest, option, visit)
-                } else {
-                    found
-                        .ok_or(PlaceError::MissingKey)?
-                        .visit_place(rest, visit)
-                }
-            }
-            (PlaceStep::Slice(request), sequence @ (Self::Bytes(_) | Self::List(_))) => request
-                .sequence(sequence)
-                .map_err(PlaceError::Slice)?
-                .visit_projection(rest, option, visit),
-            _ => Err(PlaceError::Invalid),
-        }
-    }
-
     /// A last-use load can leave the original field in a shared block. A writeback needs a vacancy.
-    pub fn take_load(&mut self, steps: &[PlaceStep]) -> Result<Self, PlaceError> {
+    pub fn take_load(
+        &mut self,
+        steps: &[PlaceStep],
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<Self, PlaceError> {
         let mut value = &*self;
         let mut path = Vec::with_capacity(steps.len());
         for step in steps {
@@ -191,7 +130,7 @@ impl Value {
                     }
                     field
                 }
-                _ => return self.take_place(steps),
+                _ => return self.take_place(steps, memory, task),
             };
             value = value.field(field).ok_or(PlaceError::Invalid)?;
             path.push(field);
@@ -199,164 +138,225 @@ impl Value {
         self.take_validated_fields(&path).ok_or(PlaceError::Invalid)
     }
 
-    pub fn take_place(&mut self, steps: &[PlaceStep]) -> Result<Self, PlaceError> {
-        let Some((first, rest)) = steps.split_first() else {
-            return Ok(std::mem::replace(self, Self::unit()));
-        };
-        match (first, self) {
-            (PlaceStep::Field(field), target) => target
-                .field_mut(*field)
-                .ok_or(PlaceError::Invalid)?
-                .take_place(rest),
-            (PlaceStep::Payload(variant, field), target) => target
-                .payload_mut(*variant, *field)
-                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
-                .take_place(rest),
-            (PlaceStep::Index(at), Self::List(items)) => {
-                let index = checked_index(*at, items.len())?;
-                if rest.is_empty() {
-                    Ok(items.take(index))
-                } else {
-                    items
-                        .get_mut(index)
-                        .ok_or(PlaceError::Invalid)?
-                        .take_place(rest)
-                }
-            }
-            (PlaceStep::Key(key), Self::Map(map)) => map
-                .make_mut()
-                .get_mut(key)
-                .ok_or(PlaceError::MissingKey)?
-                .take_place(rest),
-            (PlaceStep::Slice(request), Self::List(items)) => {
-                let (start, end) = request.bounds(items.len()).map_err(PlaceError::Slice)?;
-                let selected = (start..end).map(|index| items.take(index)).collect();
-                let mut window = Self::List(WzList::new(selected));
-                if rest.is_empty() {
-                    return Ok(window);
-                }
-                let taken = window.take_place(rest);
-                let Self::List(segment) = window else {
-                    unreachable!("the window stays a list")
-                };
-                items.replace_range(start..end, segment);
-                taken
-            }
-            (PlaceStep::Index(_) | PlaceStep::Slice(_), value @ Self::Bytes(_)) => {
-                value.visit_place(steps, Self::clone)
-            }
-            _ => Err(PlaceError::Invalid),
-        }
+    pub fn take_place(
+        &mut self,
+        steps: &[PlaceStep],
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<Self, PlaceError> {
+        self.edit_place(steps, Edit::Take, memory, task)
     }
 
     pub fn write_place(
         &mut self,
         steps: &[PlaceStep],
         new: &mut Option<Self>,
+        memory: &GuestMemory,
+        task: TaskKey,
     ) -> Result<(), PlaceError> {
-        let Some((first, rest)) = steps.split_first() else {
-            *self = new.take().ok_or(PlaceError::Invalid)?;
-            return Ok(());
-        };
-        match (first, self) {
-            (PlaceStep::Field(field), target) => target
-                .field_mut(*field)
-                .ok_or(PlaceError::Invalid)?
-                .write_place(rest, new),
-            (PlaceStep::Payload(variant, field), target) => target
-                .payload_mut(*variant, *field)
-                .ok_or(PlaceError::InvalidProjection(INVALID_VARIANT))?
-                .write_place(rest, new),
-            (PlaceStep::Index(at), Self::List(items)) => {
-                let index = checked_index(*at, items.len())?;
-                if rest.is_empty() {
-                    items.set(index, new.take().ok_or(PlaceError::Invalid)?);
-                    Ok(())
-                } else {
-                    items
-                        .get_mut(index)
-                        .ok_or(PlaceError::Invalid)?
-                        .write_place(rest, new)
-                }
-            }
-            (PlaceStep::Key(key), Self::Map(map)) => {
-                let map = map.make_mut();
-                let value = if rest.is_empty() {
-                    new.take().ok_or(PlaceError::Invalid)?
-                } else {
-                    let mut inner = map.get(key).cloned().ok_or(PlaceError::MissingKey)?;
-                    inner.write_place(rest, new)?;
-                    inner
-                };
-                map.insert(key.clone(), value);
-                Ok(())
-            }
-            (PlaceStep::Slice(request), Self::List(items)) => {
-                let (start, end) = request.bounds(items.len()).map_err(PlaceError::Slice)?;
-                let segment = if rest.is_empty() {
-                    let Some(Self::List(_)) = new.as_ref() else {
+        self.edit_place(steps, Edit::Write(new), memory, task)
+            .map(drop)
+    }
+
+    pub fn retire_vacancy(
+        &mut self,
+        steps: &[PlaceStep],
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<(), PlaceError> {
+        self.edit_place(steps, Edit::Retire, memory, task).map(drop)
+    }
+
+    fn edit_place(
+        &mut self,
+        mut steps: &[PlaceStep],
+        edit: Edit<'_>,
+        memory: &GuestMemory,
+        task: TaskKey,
+    ) -> Result<Self, PlaceError> {
+        let reserve = |bytes| memory.reserve(task, bytes).map(Some);
+        let mut target = self;
+        while let Some((step, rest)) = steps.split_first() {
+            target = match (step, target) {
+                (PlaceStep::Field(index) | PlaceStep::Payload(_, index), value) => {
+                    if let PlaceStep::Payload(variant, _) = step
+                        && value.payload(*variant, *index).is_none()
+                    {
+                        return Err(PlaceError::InvalidProjection(INVALID_VARIANT));
+                    }
+                    let (Self::Struct(fields) | Self::Enum(fields) | Self::Tuple(fields)) = value
+                    else {
                         return Err(PlaceError::Invalid);
                     };
-                    let Some(Self::List(segment)) = new.take() else {
-                        unreachable!()
+                    fields
+                        .try_make_mut(memory, task)?
+                        .get_mut(*index as usize)
+                        .ok_or(PlaceError::Invalid)?
+                }
+                (PlaceStep::Key(key), Self::Map(map)) => {
+                    let present = map.contains(key);
+                    if rest.is_empty()
+                        && let Edit::Write(new) = edit
+                    {
+                        map.prepare_write(usize::from(!present), reserve)?;
+                        map.make_mut()
+                            .insert(key.clone(), new.take().ok_or(PlaceError::Invalid)?);
+                        return Ok(Self::unit());
+                    }
+                    if !present {
+                        return Err(PlaceError::MissingKey);
+                    }
+                    map.prepare_write(0, reserve)?;
+                    map.make_mut().get_mut(key).ok_or(PlaceError::MissingKey)?
+                }
+                (PlaceStep::Slice(_) | PlaceStep::Index(_), Self::List(items)) => {
+                    let (range, remaining) = window(steps, items.len())?;
+                    let Some((PlaceStep::Index(at), tail)) = remaining.split_first() else {
+                        if !remaining.is_empty() {
+                            return Err(PlaceError::Invalid);
+                        }
+                        return edit.list_range(items, range, reserve);
                     };
-                    segment
-                } else {
-                    let mut inner = Self::List(items.slice(start, end));
-                    inner.write_place(rest, new)?;
-                    let Self::List(segment) = inner else {
-                        unreachable!("the window stays a list")
-                    };
-                    segment
-                };
-                items.replace_range(start..end, segment);
-                Ok(())
+                    let at = range.start + checked_index(*at, range.len())?;
+                    if tail.is_empty() {
+                        return edit.list_element(items, at, reserve);
+                    }
+                    items.prepare_write(0, None, reserve)?;
+                    target = items.get_mut(at).ok_or(PlaceError::Invalid)?;
+                    steps = tail;
+                    continue;
+                }
+                (PlaceStep::Slice(_) | PlaceStep::Index(_), Self::Bytes(bytes)) => {
+                    let (range, remaining) = window(steps, bytes.len())?;
+                    return edit.bytes(bytes, range, remaining, reserve);
+                }
+                _ => return Err(PlaceError::Invalid),
+            };
+            steps = rest;
+        }
+        match edit {
+            Edit::Take => Ok(std::mem::replace(target, Self::unit())),
+            Edit::Write(new) => {
+                *target = new.take().ok_or(PlaceError::Invalid)?;
+                Ok(Self::unit())
             }
-            (PlaceStep::Index(_) | PlaceStep::Slice(_), Self::Bytes(bytes)) => {
-                write_bytes(bytes, steps, new)
-            }
-            _ => Err(PlaceError::Invalid),
+            Edit::Retire => Err(PlaceError::Vacancy),
         }
     }
 }
 
-fn write_bytes(
-    bytes: &mut WzBytes,
-    steps: &[PlaceStep],
-    new: &mut Option<Value>,
-) -> Result<(), PlaceError> {
-    let mut start = 0;
-    let mut end = bytes.len();
-    let mut steps = steps;
+fn window(mut steps: &[PlaceStep], len: usize) -> Result<(Range<usize>, &[PlaceStep]), PlaceError> {
+    let mut range = 0..len;
     while let [PlaceStep::Slice(request), rest @ ..] = steps {
-        let (lower, upper) = request.bounds(end - start).map_err(PlaceError::Slice)?;
-        end = start + upper;
-        start += lower;
+        let (start, end) = request.bounds(range.len()).map_err(PlaceError::Slice)?;
+        range = range.start + start..range.start + end;
         steps = rest;
     }
-    match steps {
-        [] => {
-            let Some(Value::Bytes(_)) = new.as_ref() else {
-                return Err(PlaceError::Invalid);
-            };
-            let Some(Value::Bytes(segment)) = new.take() else {
-                unreachable!()
-            };
-            bytes.replace_range(start..end, segment.as_slice());
-        }
-        [PlaceStep::Index(at)] => {
-            let index = checked_index(*at, end - start)?;
-            let Some(value @ Value::Fixed(fixed)) = new.as_ref() else {
-                return Err(PlaceError::Invalid);
-            };
-            if fixed.kind() != IntKind::U8 {
-                return Err(PlaceError::Invalid);
+    Ok((range, steps))
+}
+
+enum Edit<'a> {
+    Take,
+    Write(&'a mut Option<Value>),
+    Retire,
+}
+
+impl Edit<'_> {
+    fn list_element(
+        self,
+        items: &mut WzList,
+        at: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, MemoryLimit>,
+    ) -> Result<Value, PlaceError> {
+        match self {
+            Self::Take => {
+                if items.flat().is_none() {
+                    items.prepare_write(0, None, reserve)?;
+                }
+                return Ok(items.take(at));
             }
-            let byte = value.as_byte();
-            drop(new.take());
-            bytes.as_mut_slice()[start + index] = byte;
+            Self::Write(new) => {
+                items.prepare_set(new.as_ref().ok_or(PlaceError::Invalid)?, reserve)?;
+                items.set(at, new.take().expect("the checked element"));
+            }
+            Self::Retire => {
+                if !matches!(items.get(at).as_deref(), Some(Value::Unit)) {
+                    return Err(PlaceError::Vacancy);
+                }
+                items.prepare_write(0, None, reserve)?;
+                drop(items.remove(at));
+            }
         }
-        _ => return Err(PlaceError::Invalid),
+        Ok(Value::unit())
     }
-    Ok(())
+
+    fn list_range(
+        self,
+        items: &mut WzList,
+        range: Range<usize>,
+        reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, MemoryLimit>,
+    ) -> Result<Value, PlaceError> {
+        match self {
+            Self::Take => {
+                let flat = items.flat();
+                if flat.is_none() {
+                    items.prepare_write(0, None, &reserve)?;
+                }
+                let values = range.map(|at| items.take(at));
+                Ok(Value::List(WzList::try_from_values(values, flat, reserve)?))
+            }
+            Self::Write(new) => {
+                let Some(Value::List(segment)) = new.as_ref() else {
+                    return Err(PlaceError::Invalid);
+                };
+                items.prepare_splice(range.len(), segment, reserve)?;
+                let Some(Value::List(segment)) = new.take() else {
+                    unreachable!("the checked replacement")
+                };
+                items.replace_range(range, segment);
+                Ok(Value::unit())
+            }
+            Self::Retire => Err(PlaceError::Vacancy),
+        }
+    }
+
+    fn bytes(
+        self,
+        bytes: &mut WzBytes,
+        range: Range<usize>,
+        rest: &[PlaceStep],
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, MemoryLimit>,
+    ) -> Result<Value, PlaceError> {
+        match (rest, self) {
+            ([], Self::Take) => return Ok(Value::Bytes(bytes.slice(range.start, range.end))),
+            ([], Self::Write(new)) => {
+                let Some(Value::Bytes(segment)) = new.as_ref() else {
+                    return Err(PlaceError::Invalid);
+                };
+                bytes.prepare_write(segment.len().saturating_sub(range.len()), reserve)?;
+                bytes.replace_range(range, segment.as_slice());
+                drop(new.take());
+            }
+            ([PlaceStep::Index(at)], edit) => {
+                let index = range.start + checked_index(*at, range.len())?;
+                match edit {
+                    Self::Take => return Ok(Value::byte(bytes.as_slice()[index])),
+                    Self::Write(new) => {
+                        let Some(Value::Fixed(fixed)) = new.as_ref() else {
+                            return Err(PlaceError::Invalid);
+                        };
+                        if fixed.kind() != IntKind::U8 {
+                            return Err(PlaceError::Invalid);
+                        }
+                        bytes.prepare_write(0, reserve)?;
+                        bytes.as_mut_slice()[index] = fixed.bits() as u8;
+                        drop(new.take());
+                    }
+                    Self::Retire => return Err(PlaceError::Vacancy),
+                }
+            }
+            _ => return Err(PlaceError::Invalid),
+        }
+        Ok(Value::unit())
+    }
 }

@@ -102,6 +102,7 @@ fn take_at(
     let reserve = |bytes| memory.reserve(task, bytes).map(Some);
     match value {
         Value::Deque(_) => value.prepare_queue(0, reserve)?,
+        Value::Map(map) => map.prepare_write(0, reserve)?,
         Value::List(items) if items.flat().is_none() => items.prepare_write(0, None, reserve)?,
         _ => {}
     }
