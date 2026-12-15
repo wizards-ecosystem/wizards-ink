@@ -417,7 +417,7 @@ fn same_shape(
                 }
                 true
             }
-            (Shape::Struct(..), _) | (Shape::Enum(..), _) => false,
+            (Shape::Struct(..) | Shape::Enum(..), _) => false,
             (Shape::Dict(a, _), Shape::Dict(b, _)) | (Shape::Param(a), Shape::Param(b)) => a == b,
             (Shape::Fixed(a), Shape::Fixed(b)) => a == b,
             (Shape::Raw(a), Shape::Raw(b)) => a == b,
