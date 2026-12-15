@@ -415,7 +415,10 @@ impl Program {
             for block in self.blocks_of(node) {
                 candidates.push(self.replaced(span, self.body(block)));
             }
-            candidates.extend(self.inlined(node));
+            if let Some((pattern, value)) = self.binding(node) {
+                candidates.extend(self.inlined(node, pattern, value));
+                candidates.push(self.replaced(span, self.text_of(value)));
+            }
         }
         candidates
     }
@@ -478,16 +481,18 @@ impl Program {
         }
     }
 
-    /// `let name = value` dropped with `value` written where later statements of its block read `name`.
-    fn inlined(&self, statement: NodeId) -> Option<String> {
-        if self.kind(statement) != N::LetStmt
-            || self.tokens(statement).next().map(|token| token.kind) != Some(T::Let)
-        {
+    fn binding(&self, statement: NodeId) -> Option<(NodeId, NodeId)> {
+        if self.kind(statement) != N::LetStmt {
             return None;
         }
-        let children: Vec<NodeId> = self.tree().child_nodes(statement).collect();
-        let (&pattern, &value) = (children.first()?, children.last()?);
-        if pattern == value || !is_expression(self.kind(value)) {
+        let mut children = self.tree().child_nodes(statement);
+        let pattern = children.next()?;
+        let value = children.last()?;
+        is_expression(self.kind(value)).then_some((pattern, value))
+    }
+
+    fn inlined(&self, statement: NodeId, pattern: NodeId, value: NodeId) -> Option<String> {
+        if self.tokens(statement).next()?.kind != T::Let {
             return None;
         }
         let name = self.lone_name(pattern, N::PathPat)?;

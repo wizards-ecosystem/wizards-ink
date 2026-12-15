@@ -1466,7 +1466,9 @@ the checked declarations and expressions. Human and JSON output use one report.
 `reduce` runs the supplied command on a copy of the original, then on
 strictly smaller candidates that the formatter can read back. It tries
 deletions one tree level at a time and replacements in source order.
-Exit status zero accepts a candidate. The command runs with host authority
+It can drop a local binding and keep its initializer as a statement when a
+call or spawn matters to the result. Exit status zero accepts a candidate.
+The command runs with host authority
 in its own working directory. A timeout cancels the wait and rejects the
 candidate. The run limit preserves the smallest accepted program so far.
 `reduce` and `merge` use the same file transaction as stage 0 to publish

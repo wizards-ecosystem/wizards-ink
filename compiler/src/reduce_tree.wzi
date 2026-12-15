@@ -113,8 +113,12 @@ pub fn replacements(program: Program, node: NodeId) -> List<String> {
                     replaced(program.text, start, end, body(program.text, syntax, block)),
                 )
             }
-            if let Some(inlined) = inlined(program, node, parent) {
-                candidates.push(inlined)
+            if let Some((pattern, value)) = binding(syntax, node) {
+                if let Some(inlined) = inlined(program, node, parent, pattern, value) {
+                    candidates.push(inlined)
+                }
+                let initializer = view.text(syntax, value)
+                candidates.push(replaced(program.text, start, end, initializer))
             }
         }
     }
@@ -171,11 +175,27 @@ fn body(text: String, syntax: Syntax, block: NodeId) -> String {
     ""
 }
 
-fn inlined(program: Program, statement: NodeId, block: NodeId) -> String? {
-    let syntax = program.syntax
+fn binding(syntax: Syntax, statement: NodeId) -> (NodeId, NodeId)? {
     if view.kind(syntax, statement) != NodeKind.LetStmt {
         return None
     }
+    let children = view.children(syntax, statement)
+    let pattern = children.get(0) ?? return None
+    let value = children.last() ?? return None
+    if pattern == value || !is_expression(view.kind(syntax, value)) {
+        return None
+    }
+    Some((pattern, value))
+}
+
+fn inlined(
+    program: Program,
+    statement: NodeId,
+    block: NodeId,
+    pattern: NodeId,
+    value: NodeId,
+) -> String? {
+    let syntax = program.syntax
     let first_token =
         view
             .tokens_of(syntax, statement)
@@ -185,29 +205,15 @@ fn inlined(program: Program, statement: NodeId, block: NodeId) -> String? {
     if syntax.tokens.kinds[first_token] != TokenKind.Let {
         return None
     }
-    let children = view.children(syntax, statement)
-    let pattern = children.get(0) ?? return None
-    let value = children.last() ?? return None
-    let value_kind = view.kind(syntax, value)
-    if pattern == value || !is_expression(value_kind) {
-        return None
-    }
     let name = lone_name(syntax, pattern, NodeKind.PathPat) ?? return None
     let value_text = view.text(syntax, value)
-    let replacement = if needs_parentheses(value_kind) {
+    let replacement = if needs_parentheses(view.kind(syntax, value)) {
         "({value_text})"
     } else {
         value_text
     }
     let statements = elements(syntax, block)
-    var index: Int? = None
-    for at in 0..statements.len() {
-        if statements[at] == statement {
-            index = Some(at)
-            break
-        }
-    }
-    let at = index ?? return None
+    let at = statements.index_of(statement) ?? return None
     var edits = List<reduce_edits.Edit>()
     var pending = statements[at + 1..statements.len()]
     while let Some(node) = pending.pop() {
