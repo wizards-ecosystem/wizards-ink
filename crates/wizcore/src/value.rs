@@ -507,6 +507,16 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
             }
             text.push(']');
         }
+        Value::Datum(datum) if datum.data == program.capabilities.denial => {
+            let [_, Value::Str(required), Value::Str(granted), _] = datum.fields.as_slice() else {
+                unreachable!("a checked Denial")
+            };
+            write!(
+                text,
+                "the capability you hold does not include {required}; it holds {granted}"
+            )
+            .expect("a String accepts every write");
+        }
         Value::Datum(datum) => {
             if let Some(domains) = program.domains
                 && domain(program, domains, datum, text)
