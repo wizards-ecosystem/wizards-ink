@@ -268,6 +268,13 @@ pub unsafe extern "C" fn wizzy_host_call(
         if foreign(kind)
             && super::callbacks::collect(context, abi::RETURNED, false) != abi::RETURNED
         {
+            start::access(context, |memory, services, driver| {
+                let host = &mut services.bind(driver);
+                discard(host, memory.table(), answer.value);
+                if let Some(updated) = answer.writeback {
+                    discard(host, memory.table(), updated);
+                }
+            });
             start::wizzy_trace(context, site);
             return abi::UNWINDING;
         }

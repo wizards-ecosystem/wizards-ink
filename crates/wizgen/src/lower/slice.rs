@@ -31,7 +31,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 }
                 Form::Sequence { element } => pending.push(element),
                 Form::Channel { .. } | Form::Task { .. } | Form::Callable | Form::Erased => {
-                    observable = true
+                    observable = true;
                 }
                 Form::Scalar(_)
                 | Form::Text
