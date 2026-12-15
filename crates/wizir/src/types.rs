@@ -562,15 +562,12 @@ impl Walker<'_, '_> {
         let annotation = self.body.annotations.get(pc).copied().flatten();
         let mut taken = false;
         let derived = self.derive(op, state, annotation, &mut taken)?;
-        let derived = match derived {
-            Some(ty) => Some(self.into_cell(op, ty)?),
-            None => None,
-        };
+        let derived = derived.map(|ty| self.cell_write(op, ty)).transpose()?;
         Ok((self.apply(op, state, derived), taken))
     }
 
     /// A write of a cell register stores into the cell, whose type is its own for the whole frame.
-    fn into_cell(&self, op: Op, ty: Type) -> Checked<Type> {
+    fn cell_write(&self, op: Op, ty: Type) -> Checked<Type> {
         let Some(reg) = self.written(op) else {
             return Ok(ty);
         };

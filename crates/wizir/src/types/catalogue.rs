@@ -289,21 +289,14 @@ fn parse(
         "Heap" => Shape::Heap(next()),
         "Task" => Shape::Task(next()),
         "Channel" => Shape::Chan(next()),
-        _ => match scalar(head) {
-            Some(shape) => shape,
-            None => {
-                let parts: Vec<TypeId> = std::iter::from_fn(|| Some(next()))
-                    .take(arity(head, module))
-                    .collect();
-                match nominal(head, module) {
-                    Some(NominalId::Struct(id)) => Shape::Struct(id, parts),
-                    Some(NominalId::Enum(id)) => Shape::Enum(id, parts),
-                    None => {
-                        language::defect(line, format_args!("unrecognized signature type `{ty}`"))
-                    }
-                }
+        _ => scalar(head).unwrap_or_else(|| {
+            let parts = (0..arity(head, module)).map(|_| next()).collect();
+            match nominal(head, module) {
+                Some(NominalId::Struct(id)) => Shape::Struct(id, parts),
+                Some(NominalId::Enum(id)) => Shape::Enum(id, parts),
+                None => language::defect(line, format_args!("unrecognized signature type `{ty}`")),
             }
-        },
+        }),
     };
     types.intern(shape)
 }

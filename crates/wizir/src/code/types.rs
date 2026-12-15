@@ -240,12 +240,11 @@ impl Binding {
 
     /// Binds `index`, or answers whether its binding is `ty` already.
     fn set(&mut self, index: u32, ty: TypeId) -> bool {
-        match self.get(index) {
-            Some(bound) => bound == ty,
-            None => {
-                self.0.push((index, ty));
-                true
-            }
+        if let Some(bound) = self.get(index) {
+            bound == ty
+        } else {
+            self.0.push((index, ty));
+            true
         }
     }
 
