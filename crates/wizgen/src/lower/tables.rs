@@ -352,13 +352,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         })
     }
 
+    pub(super) fn empty_store(&mut self, dst: Reg) -> Result<(), String> {
+        let layout = self.result_layout()?;
+        let store = self.new_store(layout, 0);
+        self.write(dst, &[store])
+    }
+
     pub(super) fn store_builtin(&mut self, dst: Reg, kind: B, start: Reg) -> Result<(), String> {
         match kind {
-            B::MapNew | B::SetNew | B::DequeNew | B::HeapNew => {
-                let layout = self.result_layout()?;
-                let store = self.new_store(layout, 0);
-                self.write(dst, &[store])
-            }
+            B::MapNew | B::SetNew | B::DequeNew | B::HeapNew => self.empty_store(dst),
             B::MapLen | B::SetLen | B::DequeLen | B::HeapLen => {
                 let store = self.single(start)?;
                 let len =

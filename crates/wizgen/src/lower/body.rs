@@ -6,7 +6,7 @@ use cranelift::prelude::{
 };
 use std::collections::{BTreeMap, HashMap};
 use wizexec::compiled::abi;
-use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Place, Reg, Root};
+use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Operand, Place, Reg, Root};
 use wizir::types::branch_target;
 
 use super::layouts::{Form, Scalar};
@@ -293,13 +293,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             Op::ReadPath(dst, operand) => self.read_path(dst, operand),
             Op::Assign(dst, operand) | Op::Load(dst, operand) => self.assign(dst, operand),
-            Op::Store(target, operand) if target.path == 0 => {
-                let Root::Local(dst) = target.root else {
-                    return self.replace(target, operand);
-                };
-                self.assign(dst, operand)
+            Op::Store(target, operand) | Op::WritePath(target, operand) => {
+                self.replace(target, operand)
             }
-            Op::WritePath(place, source) => self.replace(place, source),
+            Op::TupleWrite(root, path, tuple, selected, _) => self.replace(
+                Place { root, path },
+                Operand::at(Root::Local(tuple), selected, Mode::Move),
+            ),
+            Op::Set(dst) | Op::Deque(dst) => self.empty_store(dst),
             Op::CheckPlace(root, path) => self.check_place(root, path),
             Op::Decompose(dst, source, _) => self.decompose(dst, source),
             Op::List(dst, start, count) => self.list(dst, start, count),
@@ -384,7 +385,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             | Op::NegInt(dst, a)
             | Op::NegFloat(dst, a)
             | Op::Not(dst, a) => self.arithmetic(op, dst, a, None),
-            _ => Err(format!("no native lowering for {op:?}")),
+            Op::Jump(..)
+            | Op::BackEdge(..)
+            | Op::IncrementInt(..)
+            | Op::JumpIfTrue(..)
+            | Op::JumpIfFalse(..)
+            | Op::JumpIfIntGe(..)
+            | Op::Return(..)
+            | Op::Panic(..)
+            | Op::Unreachable => unreachable!("control flow is lowered at block boundaries"),
         }
     }
 

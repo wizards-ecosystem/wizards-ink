@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi::{self, LayoutId};
-use wizir::code::{Mode, Operand, Place, Proj, Reg, Root, Type};
+use wizir::code::{Mode, Operand, Place, Proj, Reg, Root};
 
 use super::body::Emit;
 use super::layouts::{Field, Form};
@@ -271,32 +271,34 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn replace(&mut self, target: Place, source: Operand) -> Result<(), String> {
-        let reg = local(source.place.root)?;
-        if !source.has_empty_path()
-            || source.mode == Mode::Borrow
-            || target.path == 0 && matches!(target.root, Root::Local(_))
+        if let Place {
+            root: Root::Local(dst),
+            path: 0,
+        } = target
         {
-            return Err("a projection update needs an owned local source".to_owned());
+            return self.assign(dst, source);
         }
-        let values = self.read(reg)?;
-        let destination = target.root;
+        let moving = source.mode == Mode::Move
+            && !self.borrowed_root(source.place.root)
+            && (source.place.root != target.root || !source.has_empty_path());
+        let input = self.project(source.place, moving && !source.has_empty_path())?;
+        let values = self.load_target(input)?;
         let length = self.compiler.program.paths[target.path as usize].len();
         let target = self.walk(target, length, true, true)?;
         if let Some(window) = target.window {
             let failed = self.failure_block();
             self.splice(target.backing(), window, &values, failed)?;
-            if source.mode == Mode::Move && source.place.root != destination {
-                self.release(reg);
+            if moving {
+                self.move_out(input, values[0]);
+                self.release_pointer(values[0]);
             }
             return Ok(());
         }
         if self.counted_layout(target.layout) {
-            if source.mode == Mode::Copy
-                || matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_)))
-            {
-                self.retain(values[0]);
+            if moving {
+                self.move_out(input, values[0]);
             } else {
-                self.take(reg);
+                self.retain(values[0]);
             }
             let previous = self.load_target(target)?;
             self.release_pointer(previous[0]);
