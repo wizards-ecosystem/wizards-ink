@@ -145,7 +145,7 @@ struct Elaborator<'checked> {
     shown: Vec<String>,
     data: Vec<Data>,
     data_of: HashMap<DataKey, u32>,
-    code: Vec<Rc<Code>>,
+    code: Vec<Code>,
     origins: Vec<Origin>,
     current: Option<u32>,
     code_of: HashMap<FnId, Instances>,
@@ -884,8 +884,7 @@ impl<'checked> Elaborator<'checked> {
                 }
                 InstanceKey::Local => return stuck("a deferred body without a function instance"),
             };
-            let body = self.function(id, theta)?;
-            self.code[code as usize] = Rc::new(body);
+            self.function(id, theta, code as usize)?;
         }
         self.current = None;
         Ok(())
@@ -1085,7 +1084,7 @@ impl<'checked> Elaborator<'checked> {
     }
 
     fn reserve(&mut self, instance: InstanceKey, code: Code) -> u32 {
-        self.code.push(Rc::new(code));
+        self.code.push(code);
         self.origins.push(Origin {
             instance,
             parent: self.current,
@@ -1098,7 +1097,7 @@ impl<'checked> Elaborator<'checked> {
         let tables = self.checked.tables(info.module);
         let ast = self.ast(info.module);
         let mut slots = tables.bodies.get(&info.body).map_or(0, |info| info.slots);
-        let params = info
+        let params: Vec<Param> = info
             .params
             .iter()
             .zip(modes(&info.params))
@@ -1110,6 +1109,16 @@ impl<'checked> Elaborator<'checked> {
                 Param { slot, mode }
             })
             .collect();
+        let retiring = info.params.first().and_then(|param| match &param.ty {
+            Ty::Struct(owner, _)
+                if !param.inout
+                    && !param.read
+                    && self.world.struct_info(*owner).close == Some(Close::Fn(id)) =>
+            {
+                params.first().map(|param| param.slot)
+            }
+            _ => None,
+        });
         let site = self.site(info.module, info.span);
         self.reserve(
             instance,
@@ -1119,7 +1128,7 @@ impl<'checked> Elaborator<'checked> {
                 slots,
                 body: None,
                 site,
-                retiring: None,
+                retiring,
                 entry: Vec::new(),
             },
         )
@@ -1149,7 +1158,7 @@ impl<'checked> Elaborator<'checked> {
         }
     }
 
-    fn function(&mut self, id: FnId, theta: Rc<[Ty]>) -> Done<Code> {
+    fn function(&mut self, id: FnId, theta: Rc<[Ty]>, code: usize) -> Done<()> {
         let info = self.world.fn_info(id);
         let result = info.return_type.clone();
         let instance = Instance {
@@ -1157,40 +1166,23 @@ impl<'checked> Elaborator<'checked> {
             witnesses: &info.witnesses,
         };
         let mut body = self.scope_for(info.module, info.body, instance, result);
-        let mut params = Vec::with_capacity(info.params.len());
         let mut prologue = Vec::new();
-        for (param, mode) in info.params.iter().zip(modes(&info.params)) {
-            let slot = self.parameter(&mut body, param.pattern, &mut prologue)?;
-            params.push(Param { slot, mode });
+        body.next_slot = self.code[code].slots;
+        for (index, param) in info.params.iter().enumerate() {
+            let slot = self.code[code].params[index].slot;
+            self.parameter(&mut body, param.pattern, slot, &mut prologue)?;
         }
-        let retiring = info.params.first().and_then(|param| match &param.ty {
-            Ty::Struct(owner, _)
-                if !param.inout
-                    && !param.read
-                    && self.world.struct_info(*owner).close == Some(Close::Fn(id)) =>
-            {
-                params.first().map(|param| param.slot)
-            }
-            _ => None,
-        });
         let span = self.ast(info.module).expr(info.body).span;
         let inner = self.expr(&mut body, info.body)?;
-        let site = self.site(info.module, info.span);
         let body_term = if prologue.is_empty() {
             inner
         } else {
             let at = self.site(info.module, span);
             term(Term::Block(prologue, inner, at))
         };
-        Ok(Code {
-            name: Rc::from(info.name.as_str()),
-            params,
-            slots: body.next_slot,
-            body: Some(body_term),
-            site,
-            retiring,
-            entry: Vec::new(),
-        })
+        self.code[code].body = Some(body_term);
+        self.code[code].slots = body.next_slot;
+        Ok(())
     }
 
     fn closure(
@@ -1224,7 +1216,9 @@ impl<'checked> Elaborator<'checked> {
         let mut slots = Vec::with_capacity(params.len());
         let mut prologue = Vec::new();
         for param in params {
-            let slot = self.parameter(&mut scope, param.pat, &mut prologue)?;
+            let slot = Self::binding_slot(scope.tables, scope.ast, param.pat)
+                .unwrap_or_else(|| scope.fresh());
+            self.parameter(&mut scope, param.pat, slot, &mut prologue)?;
             slots.push(Param {
                 slot,
                 mode: Mode::Value,
@@ -1262,12 +1256,12 @@ impl<'checked> Elaborator<'checked> {
         &mut self,
         body: &mut Body<'checked>,
         pat: PatId,
+        slot: u32,
         prologue: &mut Vec<Stmt>,
-    ) -> Done<u32> {
-        if let Some(slot) = Self::binding_slot(body.tables, body.ast, pat) {
-            return Ok(slot);
+    ) -> Done<()> {
+        if Self::binding_slot(body.tables, body.ast, pat).is_some() {
+            return Ok(());
         }
-        let slot = body.fresh();
         let pattern = self.pattern(body, pat)?;
         let site = self.site(body.module, body.ast.pat(pat).span);
         prologue.push(Stmt::Bind(
@@ -1278,7 +1272,7 @@ impl<'checked> Elaborator<'checked> {
             }))),
             site,
         ));
-        Ok(slot)
+        Ok(())
     }
 
     fn constant(&mut self, id: ConstId) -> Done<u32> {
@@ -2801,15 +2795,12 @@ impl<'checked> Elaborator<'checked> {
             _ => vec![Mode::Value; resolution.args.len()],
         };
         let defaults = match &resolution.target {
-            CallTarget::Fn(_)
-                if !resolution
+            CallTarget::Fn(function)
+                if resolution
                     .args
                     .iter()
                     .any(|source| matches!(source, ArgSource::Default(_))) =>
             {
-                (body.module, body.instance.clone())
-            }
-            CallTarget::Fn(function) => {
                 let info = self.world.fn_info(*function);
                 let instance = Instance {
                     theta: Self::type_args(body, id).into(),

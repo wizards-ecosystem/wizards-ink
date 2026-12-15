@@ -8,7 +8,7 @@ pub type T = Rc<Term>;
 #[derive(Debug)]
 pub struct Program {
     pub data: Vec<Data>,
-    pub code: Vec<Rc<Code>>,
+    pub code: Vec<Code>,
     pub consts: Vec<Constant>,
     /// Each source site, already rendered as `path:line:column`.
     pub sites: Vec<Rc<str>>,

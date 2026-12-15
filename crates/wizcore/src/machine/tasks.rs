@@ -752,7 +752,8 @@ impl Machine<'_> {
     fn start_task(&mut self, start: Start) -> Stepped {
         let Start { mut thunk, stack } = start;
         let body = self.body(thunk.code)?;
-        let code = Rc::clone(&self.program.code[thunk.code as usize]);
+        let code = &self.program.code[thunk.code as usize];
+        let site = code.site;
         self.frames = vec![Frame::TaskRoot];
         self.stack = stack;
         self.store = vec![Slot::Empty; code.slots as usize];
@@ -785,7 +786,7 @@ impl Machine<'_> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site: code.site,
+            site,
             kind: ScopeKind::Entry {
                 inout: Vec::new(),
                 retiring: None,
@@ -794,7 +795,7 @@ impl Machine<'_> {
         self.fire(Rule::RCall);
         self.tick();
         self.control = Control::Eval(body);
-        if let Some(failure) = self.checkpoint(code.site) {
+        if let Some(failure) = self.checkpoint(site) {
             self.raise(failure);
         }
         Ok(())
