@@ -8,9 +8,13 @@ use super::body::Emit;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn site(&mut self) -> Value {
-        self.b
-            .ins()
-            .iconst(types::I32, i64::from(self.sites + self.pc as u32))
+        self.b.ins().iconst(
+            types::I32,
+            i64::from(
+                self.guest
+                    .map_or(abi::SiteId::CALLER.0, |guest| guest.sites + self.pc as u32),
+            ),
+        )
     }
 
     pub(super) fn plan(&mut self, plan: u32) -> Block {
@@ -20,8 +24,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .or_insert_with(|| self.b.create_block())
     }
 
+    pub(super) fn failure_block(&mut self) -> Block {
+        if let Some(guest) = self.guest {
+            self.plan(guest.body.unwind[self.pc])
+        } else {
+            self.failed
+        }
+    }
+
     pub(super) fn propagate(&mut self) {
-        let block = self.plan(self.body.unwind[self.pc]);
+        let block = self.failure_block();
         self.b.ins().jump(block, &[]);
     }
 
@@ -64,11 +76,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(trace);
         let site = self.site();
         self.b.ins().call(self.runtime.trace, &[self.ctx, site]);
-        let block = self.plan(
-            self.compiler
-                .program
-                .suspended_plan(self.id, self.pc as u32),
-        );
+        let block = if let Some(guest) = self.guest {
+            self.plan(
+                self.compiler
+                    .program
+                    .suspended_plan(guest.id, self.pc as u32),
+            )
+        } else {
+            self.failed
+        };
         self.b.ins().jump(block, &[]);
         self.b.switch_to_block(next);
     }
@@ -141,7 +157,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn entry_failure(&mut self) {
         let mut failed = self.b.ins().iconst(types::I32, 1);
-        for (i, param) in self.body.params.iter().enumerate().rev() {
+        for (i, param) in self.guest().body.params.iter().enumerate().rev() {
             let reg = i as Reg;
             if param.mode == ParamMode::Read {
                 continue;
@@ -177,6 +193,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.b.ins().jump(self.failed, &[]);
         }
         self.b.switch_to_block(self.failed);
+        if self.guest.is_none() {
+            for reg in self.owners.keys().rev().copied().collect::<Vec<_>>() {
+                if let Some(owner) = self.take_register(reg) {
+                    self.abandon_returned(owner);
+                }
+            }
+        }
         let mut results = vec![self.b.ins().iconst(types::I32, i64::from(abi::UNWINDING))];
         for index in 1..self.b.func.signature.returns.len() {
             let ty = self.b.func.signature.returns[index].value_type;

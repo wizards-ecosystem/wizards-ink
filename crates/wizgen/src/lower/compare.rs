@@ -27,7 +27,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn failed_if(&mut self, failed: Value) {
         let valid = self.b.create_block();
-        let unwind = self.plan(self.body.unwind[self.pc]);
+        let unwind = self.failure_block();
         self.b.ins().brif(failed, unwind, &[], valid, &[]);
         self.b.switch_to_block(valid);
     }

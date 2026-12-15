@@ -28,7 +28,10 @@ impl Unwind {
     pub(super) fn raise(&mut self, cause: Cause, site: Option<SiteId>) -> Status {
         self.0.push(Failure {
             cause,
-            trace: site.into_iter().collect(),
+            trace: site
+                .filter(|&id| id != SiteId::CALLER)
+                .into_iter()
+                .collect(),
             suppressed: Vec::new(),
         });
         UNWINDING
@@ -49,6 +52,9 @@ impl Unwind {
     }
 
     pub(super) fn trace(&mut self, site: SiteId) {
+        if site == SiteId::CALLER {
+            return;
+        }
         self.0
             .last_mut()
             .expect("a failure is unwinding")

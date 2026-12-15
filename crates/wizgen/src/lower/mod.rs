@@ -170,7 +170,7 @@ struct Compiler<'module, M> {
     functions: BTreeMap<BodyId, FuncId>,
     pending: Vec<BodyId>,
     statics: BTreeMap<(u32, Static), DataId>,
-    references: BTreeMap<(u32, u32), (LayoutId, FuncId)>,
+    references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     adapter_frame: usize,
 }
 

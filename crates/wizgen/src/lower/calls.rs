@@ -108,7 +108,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .ins()
             .call(self.runtime.checkpoint, &[self.ctx, site]);
         let status = self.b.inst_results(call)[0];
-        let plan = self.plan(self.body.unwind[self.pc]);
+        let plan = self.failure_block();
         self.b.ins().brif(status, plan, &[], done, &[]);
         self.b.switch_to_block(done);
     }
@@ -128,7 +128,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let id = self.compiler.declare(target)?;
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
-        self.require_frame();
+        if self.guest.is_some() {
+            self.require_frame();
+        }
         let mut writebacks = Vec::new();
         for &write in &program.writebacks[writes as usize] {
             let target = self.project(write.source.place, true)?;
@@ -178,10 +180,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             args.extend(values);
         }
-        if matches!(
-            self.body.code[self.pc],
-            Op::ConstRef(..) | Op::CallDefault(..)
-        ) {
+        if self.guest.is_some_and(|guest| {
+            matches!(
+                guest.body.code[self.pc],
+                Op::ConstRef(..) | Op::CallDefault(..)
+            )
+        }) {
             self.synthetic();
         }
         let call = self.b.ins().call(function, &args);
@@ -255,6 +259,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let mut results = vec![self.b.ins().iconst(types::I32, i64::from(abi::RETURNED))];
         let values = self.read(reg)?;
         if self
+            .guest()
             .body
             .params
             .get(reg as usize)
@@ -271,9 +276,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.take(reg);
         }
         results.extend(values);
-        for (i, param) in self.body.params.iter().enumerate() {
+        for (i, param) in self.guest().body.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {
-                let ty = self.body.entry[i].id().ok_or("untyped inout")?;
+                let ty = self.guest().body.entry[i].id().ok_or("untyped inout")?;
                 results.extend(self.read_as(i as Reg, ty)?);
                 self.take(i as Reg);
             }

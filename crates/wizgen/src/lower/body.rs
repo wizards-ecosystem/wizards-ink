@@ -10,7 +10,15 @@ use wizir::code::{Body, BodyId, Callee, Mode, Number, Op, Place, Reg, Root};
 use wizir::types::branch_target;
 
 use super::layouts::{Form, Scalar};
+use super::references::Reference;
 use super::{Compiler, Runtime, Typing, arithmetic, signatures};
+
+#[derive(Clone, Copy)]
+pub(super) struct Guest<'program> {
+    pub(super) body: &'program Body,
+    pub(super) id: BodyId,
+    pub(super) sites: u32,
+}
 
 pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) b: FunctionBuilder<'function>,
@@ -20,16 +28,64 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) caller_depth: Value,
     pub(super) closure: Option<Value>,
     pub(super) cells: BTreeMap<Reg, super::cells::Cell>,
-    pub(super) id: BodyId,
-    pub(super) body: &'program Body,
+    pub(super) guest: Option<Guest<'program>>,
     pub(super) typing: &'compile Typing,
     pub(super) pc: usize,
-    pub(super) sites: u32,
     pub(super) variables: HashMap<(Reg, usize, Machine), Variable>,
     pub(super) owners: BTreeMap<Reg, Variable>,
     pub(super) unwind: BTreeMap<u32, Block>,
     pub(super) selected: HashMap<Place, super::vacancy::Selection>,
     pub(super) failed: Block,
+}
+
+impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'program, M> {
+    pub(super) fn guest(&self) -> Guest<'program> {
+        self.guest
+            .expect("a guest instruction belongs to a verified body")
+    }
+
+    pub(super) fn begin(
+        compiler: &'compile mut Compiler<'program, M>,
+        typing: &'compile Typing,
+        guest: Option<Guest<'program>>,
+        mut b: FunctionBuilder<'function>,
+        runtime: Runtime<FuncRef>,
+    ) -> (Self, Block) {
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let ctx = b.block_params(entry)[0];
+        let caller_depth = b.ins().load(
+            types::I32,
+            cranelift::codegen::ir::MemFlagsData::trusted(),
+            ctx,
+            abi::CONTEXT_DEPTH,
+        );
+        let failed = b.create_block();
+        let closure = guest
+            .and_then(|g| g.body.site)
+            .map(|_| b.block_params(entry)[1]);
+        (
+            Self {
+                closure,
+                cells: BTreeMap::new(),
+                b,
+                compiler,
+                runtime,
+                ctx,
+                caller_depth,
+                guest,
+                typing,
+                pc: 0,
+                variables: HashMap::new(),
+                owners: BTreeMap::new(),
+                unwind: BTreeMap::new(),
+                selected: HashMap::new(),
+                failed,
+            },
+            entry,
+        )
+    }
 }
 
 pub(super) fn emit<M: Module>(
@@ -53,38 +109,9 @@ pub(super) fn emit<M: Module>(
     )?;
     context.func.name = UserFuncName::user(0, function.as_u32());
     let runtime = compiler.runtime.imports(compiler.module, &mut context.func);
-    let mut b = FunctionBuilder::new(&mut context.func, frontend);
-    let entry = b.create_block();
-    b.append_block_params_for_function_params(entry);
-    b.switch_to_block(entry);
-    let ctx = b.block_params(entry)[0];
-    let caller_depth = b.ins().load(
-        types::I32,
-        cranelift::codegen::ir::MemFlagsData::trusted(),
-        ctx,
-        abi::CONTEXT_DEPTH,
-    );
-    let failed = b.create_block();
-    let closure = body.site.map(|_| b.block_params(entry)[1]);
-    let mut emit = Emit {
-        closure,
-        cells: BTreeMap::new(),
-        b,
-        compiler,
-        runtime,
-        ctx,
-        caller_depth,
-        id,
-        body,
-        typing,
-        pc: 0,
-        sites,
-        variables: HashMap::new(),
-        owners: BTreeMap::new(),
-        unwind: BTreeMap::new(),
-        selected: HashMap::new(),
-        failed,
-    };
+    let b = FunctionBuilder::new(&mut context.func, frontend);
+    let guest = Guest { body, id, sites };
+    let (mut emit, entry) = Emit::begin(compiler, typing, Some(guest), b, runtime);
     emit.bind(entry)?;
     emit.enter()?;
     emit.instructions()?;
@@ -105,7 +132,7 @@ pub(super) fn emit<M: Module>(
 impl<M: Module> Emit<'_, '_, '_, M> {
     fn instructions(&mut self) -> Result<(), String> {
         let mut blocks = BTreeMap::new();
-        for (pc, &op) in self.body.code.iter().enumerate() {
+        for (pc, &op) in self.guest().body.code.iter().enumerate() {
             if self.typing.reachable(pc)
                 && let Some(target) = branch_target(op)
             {
@@ -115,7 +142,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
         }
         let mut flowing = true;
-        for (pc, &op) in self.body.code.iter().enumerate() {
+        for (pc, &op) in self.guest().body.code.iter().enumerate() {
             if !self.typing.reachable(pc) {
                 continue;
             }
@@ -185,7 +212,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         Ok(())
     }
 
-    fn panic(&mut self, reg: Reg) -> Result<(), String> {
+    pub(super) fn panic(&mut self, reg: Reg) -> Result<(), String> {
         let layout = self.read_layout(reg)?;
         if self.compiler.layouts.layout(layout).form != Form::Text {
             return Err("panic requires a String".to_owned());
@@ -226,7 +253,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let value = self.b.ins().f64const(Ieee64::with_bits(value.to_bits()));
                 self.write(dst, &[value])
             }
-            Op::FnRef(dst, id) => self.function_reference(dst, id),
+            Op::FnRef(dst, id) => self.reference(dst, Reference::Function(id.0)),
+            Op::BuiltinRef(dst, id) => self.reference(dst, Reference::Builtin(id.0)),
+            Op::StructCtorRef(dst, id) => self.reference(dst, Reference::Struct(id.0)),
             Op::ConstRef(dst, id) => self.constant(dst, id),
             Op::Numeric(dst, left, right, op) => self.numeric(dst, left, Some(right), op),
             Op::NumericUnary(dst, left, op) => self.numeric(dst, left, None, op),
@@ -269,6 +298,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             {
                 self.construct(dst, tag, 0, 0, Mode::Move)
             }
+            Op::VariantRef(dst, id, tag) => self.reference(dst, Reference::Variant(id.0, tag)),
             Op::None(dst) => self.construct(dst, 1, 0, 0, Mode::Move),
             Op::Closure(dst, body, captures) => self.make_closure(dst, body, captures),
             Op::Call(dst, Callee::Value(reg), start, count, writes) => {

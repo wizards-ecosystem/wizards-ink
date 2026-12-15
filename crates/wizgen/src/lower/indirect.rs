@@ -102,6 +102,20 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             args.extend(values);
         }
+        let body = self.guest().body;
+        let span = body.spans[self.pc];
+        for (i, word) in [body.module.0, span.start, span.end]
+            .into_iter()
+            .enumerate()
+        {
+            let value = self.b.ins().iconst(types::I32, i64::from(word));
+            self.b.ins().store(
+                MemFlagsData::trusted(),
+                value,
+                self.ctx,
+                abi::INDIRECT_SOURCE + 4 * i as i32,
+            );
+        }
         let call = self.b.ins().call_indirect(signature, code, &args);
         let returned = self.b.inst_results(call).to_vec();
         self.status(returned[0]);

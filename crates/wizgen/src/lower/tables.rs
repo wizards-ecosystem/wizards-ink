@@ -188,7 +188,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let plan = self.plan(
                 self.compiler
                     .program
-                    .suspended_plan(self.id, self.pc as u32),
+                    .suspended_plan(self.guest().id, self.pc as u32),
             );
             self.b.ins().jump(plan, &[]);
             self.b.switch_to_block(success);

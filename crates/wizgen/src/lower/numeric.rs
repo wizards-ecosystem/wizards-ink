@@ -66,7 +66,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             status,
             i64::from(wizexec::compiled::abi::UNWINDING),
         );
-        let failure = self.plan(self.body.unwind[self.pc]);
+        let failure = self.failure_block();
         let continued = self.b.create_block();
         self.b.ins().brif(failed, failure, &[], continued, &[]);
         self.b.switch_to_block(continued);

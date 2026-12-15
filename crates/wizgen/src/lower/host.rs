@@ -17,13 +17,28 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             3,
         ));
         let args = self.b.ins().stack_addr(types::I64, slot, 0);
-        let span = self.body.spans[self.pc];
-        for (at, value) in [
-            (offset_of!(Arguments, module), self.body.module.0),
-            (offset_of!(Arguments, start), span.start),
-            (offset_of!(Arguments, end), span.end),
-        ] {
-            let word = self.b.ins().iconst(types::I32, i64::from(value));
+        let source = self.guest.map(|guest| {
+            let span = guest.body.spans[self.pc];
+            [guest.body.module.0, span.start, span.end]
+        });
+        for (i, at) in [
+            offset_of!(Arguments, module),
+            offset_of!(Arguments, start),
+            offset_of!(Arguments, end),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let word = if let Some(words) = source {
+                self.b.ins().iconst(types::I32, i64::from(words[i]))
+            } else {
+                self.b.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    self.ctx,
+                    abi::INDIRECT_SOURCE + 4 * i as i32,
+                )
+            };
             self.b
                 .ins()
                 .store(MemFlagsData::trusted(), word, args, at as i32);
@@ -75,7 +90,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .call(self.runtime.host, &[self.ctx, op, args, zero, site]);
         let status = self.b.inst_results(call)[0];
         let done = self.b.create_block();
-        let failed = self.plan(self.body.unwind[self.pc]);
+        let failed = self.failure_block();
         self.b.ins().brif(status, failed, &[], done, &[]);
         self.b.switch_to_block(done);
         self.write(dst, &[])

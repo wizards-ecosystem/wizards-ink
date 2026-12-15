@@ -15,6 +15,11 @@ pub struct LayoutId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SiteId(pub u32);
 
+impl SiteId {
+    /// An adapter contributes no guest frame. Its caller supplies the source location.
+    pub const CALLER: Self = Self(u32::MAX);
+}
+
 /// The first 16 bytes of every object a register, field or element points to.
 #[repr(C, align(8))]
 #[derive(Debug)]
@@ -103,6 +108,8 @@ pub struct Context {
     /// The runtime's task, opaque to compiled code.
     pub task: *mut (),
     pub constants: *mut Constant,
+    /// Module, span start and span end for an indirect call to a host builtin.
+    pub indirect_source: [u32; 3],
 }
 
 impl Context {
@@ -116,6 +123,7 @@ impl Context {
             floor: usize::MAX,
             task: std::ptr::null_mut(),
             constants: std::ptr::null_mut(),
+            indirect_source: [0; 3],
         }
     }
 }
@@ -145,6 +153,7 @@ pub const BUFFER_CAPACITY: i32 = offset_of!(Buffer, capacity) as i32;
 pub const BUFFER_ELEMENTS: i32 = size_of::<Buffer>() as i32;
 pub const TEXT_LEN: i32 = offset_of!(Text, len) as i32;
 pub const TEXT_BYTES: i32 = size_of::<Text>() as i32;
+pub const INDIRECT_SOURCE: i32 = offset_of!(Context, indirect_source) as i32;
 pub const CONTEXT_DEPTH: i32 = offset_of!(Context, depth) as i32;
 pub const CONTEXT_DEPTH_LIMIT: i32 = offset_of!(Context, depth_limit) as i32;
 pub const CONTEXT_ADMISSION: i32 = offset_of!(Context, admission) as i32;

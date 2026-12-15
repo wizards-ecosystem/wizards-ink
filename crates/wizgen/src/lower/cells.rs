@@ -36,7 +36,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn bind_environment(&mut self) -> Result<(), String> {
         let mut pending: Vec<(Reg, Cell)> = Vec::new();
-        for (&reg, &ty) in self.body.cells.iter().zip(&self.body.cell_types) {
+        for (&reg, &ty) in self
+            .guest()
+            .body
+            .cells
+            .iter()
+            .zip(&self.guest().body.cell_types)
+        {
             let layout = self.compiler.layouts.cell(ty)?;
             let object = self.fixed_block(layout);
             let valid = self.b.create_block();
@@ -61,8 +67,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             pending.push((reg, cell));
         }
         for (reg, cell) in pending {
-            if (reg as usize) < self.body.params.len() {
-                let ty = self.body.entry[reg as usize];
+            if (reg as usize) < self.guest().body.params.len() {
+                let ty = self.guest().body.entry[reg as usize];
                 let values = self.read_as(reg, ty.id().ok_or("untyped shared parameter")?)?;
                 if self.counted_layout(cell.layout)
                     && matches!(ty, Type::Lent(_))
@@ -83,7 +89,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let layout = self
             .compiler
             .layouts
-            .environment(self.compiler.program, self.id)?;
+            .environment(self.compiler.program, self.guest().id)?;
         let offset = self.compiler.layouts.layout(layout).fields[index as usize].offset;
         Ok(self.b.ins().iadd_imm_s(closure, i64::from(offset)))
     }
@@ -109,7 +115,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         match root {
             Root::Local(reg) => matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_))),
             Root::Capture(index) => {
-                let capture = self.body.captures[index as usize];
+                let capture = self.guest().body.captures[index as usize];
                 capture.storage == CaptureStorage::Snapshot && !capture.ownership.is_linear()
             }
         }
@@ -119,7 +125,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         match root {
             Root::Local(reg) => Ok(Target::register(reg, self.read_layout(reg)?)),
             Root::Capture(index) => {
-                let capture = self.body.captures[index as usize];
+                let capture = self.guest().body.captures[index as usize];
                 let address = match capture.storage {
                     CaptureStorage::Cell => {
                         let object = self.shared(root)?;

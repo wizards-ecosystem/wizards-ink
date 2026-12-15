@@ -111,7 +111,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn bind(&mut self, entry: Block) -> Result<(), String> {
         let empty = self.b.ins().iconst(types::I64, 0);
-        for (pc, &op) in self.body.code.iter().enumerate() {
+        for (pc, &op) in self.guest().body.code.iter().enumerate() {
             if let Some(ty) = self.typing.result(pc)
                 && self.counted(ty)?
                 && let Some(reg) = wizir::types::written(op, self.compiler.program.tables())
@@ -119,13 +119,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.own(reg, empty);
             }
         }
-        for &reg in &self.body.cells {
+        for &reg in &self.guest().body.cells {
             self.own(reg, empty);
         }
         let params = self.b.block_params(entry).to_vec();
         let mut next = 1 + usize::from(self.closure.is_some());
-        for i in 0..self.body.params.len() {
-            let ty = self.body.entry[i];
+        for i in 0..self.guest().body.params.len() {
+            let ty = self.guest().body.entry[i];
             let layout = self.compiler.layout(ty.id().ok_or("untyped parameter")?)?;
             let width = parts(self.compiler.layouts.layout(layout)).len();
             self.set(i as Reg, &params[next..next + width]);
@@ -308,12 +308,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 }
 
-pub(super) fn release(
-    b: &mut FunctionBuilder<'_>,
-    ctx: Value,
-    free_entry: FuncRef,
-    pointer: Value,
-) {
+fn release(b: &mut FunctionBuilder<'_>, ctx: Value, free_entry: FuncRef, pointer: Value) {
     let live = b.create_block();
     let free = b.create_block();
     let done = b.create_block();

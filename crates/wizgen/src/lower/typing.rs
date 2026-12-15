@@ -17,6 +17,21 @@ pub(super) struct Typing {
 }
 
 impl Typing {
+    pub(super) fn reference(params: &[wizir::code::TypeId], result: wizir::code::TypeId) -> Self {
+        let before = params
+            .iter()
+            .enumerate()
+            .map(|(reg, &ty)| (reg as Reg, Type::Owned(ty)))
+            .collect();
+        Self {
+            instructions: vec![Some(Instruction {
+                before,
+                result: Some(Type::Owned(result)),
+                ..Instruction::default()
+            })],
+        }
+    }
+
     /// Walks one verified body with a context the caller reuses for the complete program.
     pub(super) fn new(context: &types::Context<'_>, body: &Body) -> Result<Self, String> {
         let mut instructions: Vec<Option<Instruction>> =

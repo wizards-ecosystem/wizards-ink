@@ -35,7 +35,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .call(self.runtime.code_point, &[self.ctx, text, site]);
                 let code = self.b.inst_results(call)[0];
                 let failed = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, code, 0);
-                let unwind = self.plan(self.body.unwind[self.pc]);
+                let unwind = self.failure_block();
                 let valid = self.b.create_block();
                 self.b.ins().brif(failed, unwind, &[], valid, &[]);
                 self.b.switch_to_block(valid);

@@ -143,7 +143,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let len = self.b.inst_results(call)[0];
                         let invalid = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, len, 0);
                         let valid = self.b.create_block();
-                        let failed = self.plan(self.body.unwind[self.pc]);
+                        let failed = self.failure_block();
                         self.b.ins().brif(invalid, failed, &[], valid, &[]);
                         self.b.switch_to_block(valid);
                         let from = target
@@ -283,7 +283,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let length = self.compiler.program.paths[target.path as usize].len();
         let target = self.walk(target, length, true, true)?;
         if let Some(window) = target.window {
-            let failed = self.plan(self.body.unwind[self.pc]);
+            let failed = self.failure_block();
             self.splice(target.backing(), window, &values, failed)?;
             if source.mode == Mode::Move && source.place.root != destination {
                 self.release(reg);
