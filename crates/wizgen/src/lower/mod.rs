@@ -64,6 +64,7 @@ use abi::Entry;
 pub struct Executable {
     entry: Entry,
     launch: Launch,
+    declarations: wizir::image::Declarations,
     frame: usize,
     constants: usize,
     metadata: Metadata,
@@ -91,6 +92,16 @@ impl Executable {
         limit: u64,
         driver: &mut dyn RuntimeDriver,
     ) -> Result<Result<(), Failure>, ConfigurationError> {
+        self.run_with(profile, limit, driver, None)
+    }
+
+    pub fn run_with(
+        &self,
+        profile: ExecutionProfile,
+        limit: u64,
+        driver: &mut dyn RuntimeDriver,
+        components: Option<wizexec::compiled::foreign::Support>,
+    ) -> Result<Result<(), Failure>, ConfigurationError> {
         // SAFETY: The verified module owns this entry, all closers and the data
         // describing its objects for the full duration of the call.
         unsafe {
@@ -101,6 +112,8 @@ impl Executable {
                     frame: self.frame,
                     constants: self.constants,
                     launch: &self.launch,
+                    declarations: &self.declarations,
+                    components,
                 },
                 profile,
                 limit,
@@ -129,6 +142,15 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
     metadata.sites = sites;
     Ok(Executable {
         launch: launch.clone(),
+        declarations: if program.bindings.is_empty() && program.components.is_empty() {
+            wizir::image::Declarations::default()
+        } else {
+            wizir::image::Declarations {
+                modules: program.world.modules.clone(),
+                components: program.components.clone(),
+                bindings: program.bindings.clone(),
+            }
+        },
         entry,
         frame: code.frame,
         constants: program.consts.len(),

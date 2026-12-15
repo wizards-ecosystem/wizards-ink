@@ -1,0 +1,264 @@
+use std::any::Any;
+
+use wizir::builtin::Builtin;
+use wizir::code::BindingSite;
+use wizir::ids::ModuleId;
+use wizir::image::Declarations;
+use wizir::span::Span;
+
+use crate::authority::Launch;
+use crate::execution::{FailureCause, TaskKey};
+use crate::foreign::native::dispatch::{self, Natives, Site};
+use crate::interp::Panic;
+use crate::interp::builtins::Outcome;
+use crate::interp::value::Value;
+use crate::runtime::RuntimeDriver;
+use crate::runtime::observations::{Kind, Observation, SourceSite, Task};
+
+use super::abi::Context;
+use super::failure::{Cause, Failure};
+use super::start;
+
+pub trait Extension: Sized + 'static {
+    fn prepare(launch: &Launch) -> Result<Self, String>;
+    fn dispatch(caller: &mut Caller, kind: Builtin, args: &[Value]) -> Outcome;
+}
+
+type Dispatch = fn(&mut Caller, Builtin, &[Value]) -> Outcome;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Support {
+    prepare: fn(&Launch) -> Result<Box<dyn Any>, String>,
+    dispatch: Dispatch,
+}
+
+impl Support {
+    pub fn of<T: Extension>() -> Self {
+        Self {
+            prepare: |launch| Ok(Box::new(T::prepare(launch)?)),
+            dispatch: T::dispatch,
+        }
+    }
+}
+
+pub(super) struct Session<'data> {
+    declarations: &'data Declarations,
+    natives: Natives,
+    components: Option<(Dispatch, Box<dyn Any>)>,
+}
+
+impl<'data> Session<'data> {
+    pub(super) fn link(
+        launch: &Launch,
+        declarations: &'data Declarations,
+        support: Option<Support>,
+        driver: &dyn RuntimeDriver,
+    ) -> Result<Option<Self>, Failure> {
+        if declarations.bindings.is_empty() && declarations.components.is_empty() {
+            return Ok(None);
+        }
+        let components = if declarations.components.is_empty() {
+            None
+        } else {
+            let support = support.ok_or_else(|| {
+                Failure::new(Cause::Entry(
+                    "this program requires the component runtime".to_owned(),
+                ))
+            })?;
+            let state =
+                (support.prepare)(launch).map_err(|message| Failure::new(Cause::Entry(message)))?;
+            Some((support.dispatch, state))
+        };
+        let mut natives = Natives::default();
+        natives
+            .link_bindings(&declarations.bindings, launch, driver)
+            .map_err(|error| {
+                Failure::new(Cause::Entry(format!(
+                    "error[{}]: {}",
+                    error.code, error.message
+                )))
+            })?;
+        Ok(Some(Self {
+            declarations,
+            natives,
+            components,
+        }))
+    }
+}
+
+#[derive(Debug)]
+pub struct Caller {
+    context: *mut Context,
+    site: Site,
+    failure: Option<Failure>,
+}
+
+impl Caller {
+    fn active(&self) -> &start::Task<'_, '_> {
+        // SAFETY: The caller lives on the active stack. Reentry requires an exclusive borrow.
+        unsafe { &*(*self.context).task.cast::<start::Task<'_, '_>>() }
+    }
+
+    fn active_mut(&mut self) -> &mut start::Task<'_, '_> {
+        // SAFETY: Every suspension ends this borrow. Resume publishes a new activation.
+        unsafe { &mut *(*self.context).task.cast::<start::Task<'_, '_>>() }
+    }
+
+    fn session(&self) -> &Session<'_> {
+        self.active()
+            .services
+            .foreign
+            .as_ref()
+            .expect("linked foreign declaration")
+    }
+
+    fn session_mut(&mut self) -> &mut Session<'_> {
+        self.active_mut()
+            .services
+            .foreign
+            .as_mut()
+            .expect("linked foreign declaration")
+    }
+
+    pub fn declarations(&self) -> &Declarations {
+        self.session().declarations
+    }
+
+    pub fn extension<T: Extension>(&mut self) -> &mut T {
+        self.session_mut()
+            .components
+            .as_mut()
+            .and_then(|(_, state)| state.downcast_mut())
+            .expect("the selected component runtime")
+    }
+
+    pub fn module(&self) -> ModuleId {
+        self.site.module
+    }
+
+    pub fn span(&self) -> Span {
+        self.site.span
+    }
+
+    pub fn driver(&mut self) -> &mut dyn RuntimeDriver {
+        self.active_mut().driver
+    }
+
+    pub fn task_key(&self) -> TaskKey {
+        self.active()
+            .state
+            .identity
+            .expect("a scheduled foreign call")
+            .0
+    }
+
+    pub fn cancellation_due(&self) -> bool {
+        let state = &self.active().state;
+        state.identity.is_some_and(|(_, cancelling)| cancelling) && !state.unwind.active()
+    }
+
+    pub fn raise(&self, message: String) -> Box<Panic> {
+        Box::new(Panic::new(
+            self.active().services.caps.redact(message),
+            FailureCause::Panic,
+            self.module(),
+            self.span(),
+            Vec::new(),
+        ))
+    }
+
+    pub fn interrupt(&mut self) -> Box<Panic> {
+        // SAFETY: A signal must reach the scheduler before the component unwinds.
+        unsafe {
+            super::scheduler::switch(self.context, super::scheduler::Request::Yield);
+        }
+        let mut error = self.raise("task cancelled".to_owned());
+        error.cause = FailureCause::Cancellation;
+        error
+    }
+
+    pub fn observe(&mut self, kind: Kind) {
+        let key = self.task_key();
+        let site = self.site;
+        self.driver().observe(Observation {
+            task: Some(Task {
+                slot: key.slot,
+                generation: key.generation,
+            }),
+            site: Some(SourceSite {
+                module: site.module.0,
+                span: site.span,
+                body: None,
+                pc: None,
+            }),
+            kind,
+        });
+    }
+
+    pub fn invoke(&mut self, _callable: Value, _args: Vec<Value>) -> Result<Value, Box<Panic>> {
+        Err(self.raise("foreign import has no compiled adapter".to_owned()))
+    }
+}
+
+impl dispatch::Host for Caller {
+    fn bindings(&self) -> &[BindingSite] {
+        &self.declarations().bindings
+    }
+    fn natives(&self) -> &Natives {
+        &self.session().natives
+    }
+    fn natives_mut(&mut self) -> &mut Natives {
+        &mut self.session_mut().natives
+    }
+    fn driver(&mut self) -> &mut dyn RuntimeDriver {
+        self.driver()
+    }
+    fn observe_foreign(&mut self, kind: Kind, _: Site) {
+        self.observe(kind);
+    }
+    fn invoke_callback(
+        &mut self,
+        callable: Value,
+        args: Vec<Value>,
+        _: Site,
+    ) -> Result<Value, Box<Panic>> {
+        self.invoke(callable, args)
+    }
+    fn raise(&self, _: Site, message: String) -> Box<Panic> {
+        self.raise(message)
+    }
+}
+
+pub(super) unsafe fn invoke(
+    context: *mut Context,
+    kind: Builtin,
+    args: &[Value],
+    module: ModuleId,
+    span: Span,
+) -> Result<Outcome, Failure> {
+    let site = Site { module, span };
+    let mut caller = Caller {
+        context,
+        site,
+        failure: None,
+    };
+    let Some(session) = caller.active().services.foreign.as_ref() else {
+        return Err(Failure::new(Cause::Panic(
+            "no foreign declarations are linked".to_owned(),
+        )));
+    };
+    let outcome = if matches!(kind, Builtin::NativeCall | Builtin::NativeTwin) {
+        dispatch::dispatch(&mut caller, kind, args, site)
+    } else {
+        let dispatch = session
+            .components
+            .as_ref()
+            .ok_or_else(|| Failure::new(Cause::Panic("no component runtime is linked".to_owned())))?
+            .0;
+        dispatch(&mut caller, kind, args)
+    };
+    if let Some(failure) = caller.failure {
+        return Err(failure);
+    }
+    Ok(outcome)
+}

@@ -9,13 +9,14 @@ use wizir::run_world::RunWorld;
 use wizir::span::Span;
 
 #[derive(Default)]
-pub(super) struct Services {
+pub(super) struct Services<'data> {
+    pub(super) foreign: Option<super::foreign::Session<'data>>,
     world: RunWorld,
     pub(super) caps: CapabilityState,
     pub(super) root: Option<Value>,
 }
 
-impl Services {
+impl Services<'_> {
     pub(super) fn new(launch: &Launch) -> Self {
         Self {
             root: Some(report::root_value(launch)),
@@ -34,12 +35,12 @@ impl Services {
     }
 }
 
-struct Active<'turn> {
+struct Active<'turn, 'data> {
     driver: &'turn mut dyn RuntimeDriver,
-    services: &'turn mut Services,
+    services: &'turn mut Services<'data>,
 }
 
-impl Host for Active<'_> {
+impl Host for Active<'_, '_> {
     fn world(&self) -> &RunWorld {
         &self.services.world
     }

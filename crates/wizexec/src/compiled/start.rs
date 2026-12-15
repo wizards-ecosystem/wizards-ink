@@ -17,16 +17,17 @@ struct PendingClose {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) identity: Option<(crate::execution::TaskKey, bool)>,
     pending: Vec<PendingClose>,
     retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
 }
 
-struct Task<'run, 'data> {
-    state: &'run mut State,
+pub(super) struct Task<'run, 'data> {
+    pub(super) state: &'run mut State,
     memory: &'run RefCell<Objects<'data>>,
-    driver: &'run mut dyn RuntimeDriver,
-    services: &'run mut Services,
+    pub(super) driver: &'run mut dyn RuntimeDriver,
+    pub(super) services: &'run mut Services<'data>,
 }
 
 impl Task<'_, '_> {
@@ -48,6 +49,8 @@ pub struct Image<'data> {
     pub frame: usize,
     pub constants: usize,
     pub launch: &'data crate::authority::Launch,
+    pub declarations: &'data wizir::image::Declarations,
+    pub components: Option<super::foreign::Support>,
 }
 
 /// # Safety
@@ -60,6 +63,8 @@ pub unsafe fn run(
         frame,
         constants,
         launch,
+        declarations,
+        components,
     }: Image<'_>,
     profile: ExecutionProfile,
     limit: u64,
@@ -68,18 +73,22 @@ pub unsafe fn run(
     driver.begin_execution(profile)?;
     let memory = RefCell::new(Objects::new(table, limit));
     let mut services = Services::new(launch);
-    // SAFETY: All tasks and constants retire before this run releases its code and table.
-    let status = unsafe {
-        super::scheduler::run(
-            entry,
-            profile,
-            frame,
-            constants,
-            &memory,
-            driver,
-            &mut services,
-        )
-    };
+    let prepared = super::foreign::Session::link(launch, declarations, components, driver);
+    let status = prepared.and_then(|foreign| {
+        services.foreign = foreign;
+        // SAFETY: All tasks and constants retire before this run releases its code and table.
+        unsafe {
+            super::scheduler::run(
+                entry,
+                profile,
+                frame,
+                constants,
+                &memory,
+                driver,
+                &mut services,
+            )
+        }
+    });
     for handle in services.caps.take_directories() {
         driver.release_directory(handle);
     }
@@ -126,11 +135,11 @@ pub fn enter(
     state.unwind.finish(status)
 }
 
-pub(super) fn activate<R>(
+pub(super) fn activate<'data, R>(
     state: &mut State,
-    memory: &RefCell<Objects<'_>>,
+    memory: &RefCell<Objects<'data>>,
     driver: &mut dyn RuntimeDriver,
-    services: &mut Services,
+    services: &mut Services<'data>,
     body: impl FnOnce(*mut ()) -> R,
 ) -> R {
     let mut task = Task {

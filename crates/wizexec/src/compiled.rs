@@ -10,6 +10,7 @@ mod display;
 pub mod failure;
 pub mod fault;
 mod fiber;
+pub mod foreign;
 mod hash;
 pub mod layouts;
 mod marshal;

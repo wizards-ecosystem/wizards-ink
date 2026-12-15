@@ -203,17 +203,17 @@ struct Scheduler<'run, 'data> {
     constants: *mut abi::Constant,
     memory: &'run RefCell<Objects<'data>>,
     driver: &'run mut dyn RuntimeDriver,
-    services: &'run mut super::services::Services,
+    services: &'run mut super::services::Services<'data>,
 }
 
-pub(super) unsafe fn run(
+pub(super) unsafe fn run<'data>(
     entry: abi::Entry,
     profile: ExecutionProfile,
     frame: usize,
     constants: usize,
-    memory: &RefCell<Objects<'_>>,
+    memory: &RefCell<Objects<'data>>,
     driver: &mut dyn RuntimeDriver,
-    services: &mut super::services::Services,
+    services: &mut super::services::Services<'data>,
 ) -> Result<(), Failure> {
     let mut slots = Vec::new();
     slots
@@ -281,6 +281,7 @@ impl Scheduler<'_, '_> {
                 Progress::Resume(reply) => reply,
                 Progress::Park => return None,
             };
+            task.state.identity = Some((task.key, task.cancelling));
             let result = start::activate(
                 &mut task.state,
                 self.memory,

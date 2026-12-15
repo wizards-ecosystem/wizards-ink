@@ -159,7 +159,7 @@ impl Dispatch<'_> {
             .expect("preparing made the engine")
             .clone();
         let id = self.host.components().fresh_id();
-        let enums = self.component_enums();
+        let enums = Self::component_enums();
         let interrupted = self.component_interrupt();
         self.host.observe_foreign(
             Kind::ForeignBegin {
@@ -247,7 +247,7 @@ impl Dispatch<'_> {
         if values.len() != function.params.len() {
             return Err(self.component_contract(site, "a call passes the declared parameters"));
         }
-        let enums = self.component_enums();
+        let enums = Self::component_enums();
         let mut transfers = std::collections::BTreeSet::new();
         let params = {
             let mut cx = Crossing {
@@ -340,7 +340,7 @@ impl Dispatch<'_> {
         let mut live = self.component_live(declaration, instance, site)?;
         self.host.components().resources.disown(target);
         let imports = Rc::clone(&live.imports);
-        let enums = self.component_enums();
+        let enums = Self::component_enums();
         let interrupted = self.component_interrupt();
         self.host.observe_foreign(
             Kind::ForeignBegin {
@@ -438,7 +438,7 @@ impl Dispatch<'_> {
         move || watched && wizexec::runtime::host::signals::pending()
     }
 
-    fn component_enums(&self) -> Enums {
+    fn component_enums() -> Enums {
         Enums {
             option: OPTION,
             result: RESULT,

@@ -206,7 +206,7 @@ pub struct Program {
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ComponentSite {
     pub module: ModuleId,
     pub item: u32,
@@ -214,7 +214,7 @@ pub struct ComponentSite {
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BindingSite {
     pub module: ModuleId,
     pub item: u32,

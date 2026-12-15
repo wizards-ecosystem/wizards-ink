@@ -53,6 +53,16 @@ unsafe fn invoke(
 ) -> Result<Outcome, Failure> {
     // SAFETY: A wait retains only owned values on this stack. No driver borrow crosses the switch.
     unsafe {
+        if matches!(
+            kind,
+            Builtin::NativeTwin
+                | Builtin::NativeCall
+                | Builtin::ComponentInstantiate
+                | Builtin::ComponentCall
+                | Builtin::ComponentClose
+        ) {
+            return super::foreign::invoke(context, kind, &args, module, span);
+        }
         let Some(wait) = wait_kind(kind) else {
             return Ok(start::access(context, |_, services, driver| {
                 let host: &mut dyn Host = &mut services.bind(driver);
@@ -185,7 +195,10 @@ pub unsafe extern "C" fn wizzy_outcome(context: *mut Context, result: *mut Heade
                 }
             });
             match rendered {
-                Some(text) => start::deliver(context, Failure::new(Cause::Entry(text))),
+                Some(text) => {
+                    let text = start::access(context, |_, services, _| services.caps.redact(text));
+                    start::deliver(context, Failure::new(Cause::Entry(text)))
+                }
                 None => abi::UNWINDING,
             }
         };
@@ -236,10 +249,21 @@ pub unsafe extern "C" fn wizzy_host_call(
         let answer = match outcome {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => {
-                if let FailureCause::Termination(code) = error.panic.cause {
-                    return tasks::perform(context, Request::Exit(code, site));
-                }
-                return start::panic_at(context, site, error.panic.message);
+                let cause = match error.panic.cause {
+                    FailureCause::Termination(code) => {
+                        return tasks::perform(context, Request::Exit(code, site));
+                    }
+                    FailureCause::Panic => {
+                        return start::panic_at(context, site, error.panic.message);
+                    }
+                    FailureCause::ComponentTrap(_) => Cause::ComponentTrap(error.panic.message),
+                    FailureCause::ResourceLimit(_) => Cause::ResourceLimit(error.panic.message),
+                    FailureCause::Deadlock => Cause::Deadlock,
+                    FailureCause::Cancellation => Cause::Interrupted,
+                };
+                let status = start::deliver(context, Failure::new(cause));
+                start::wizzy_trace(context, site);
+                return status;
             }
             Err(error) => {
                 let status = start::deliver(context, error);

@@ -1,7 +1,7 @@
 use cranelift::module::{DataDescription, Module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
-use wizexec::authority::record::LaunchRecord;
+use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
 use wizexec::compiled::abi::Launch;
 use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{BodyId, Program};
@@ -31,7 +31,18 @@ pub fn object(
         metadata.names().as_bytes().to_vec(),
     )?;
     let layouts = static_data::define(&mut module, metadata.table(), &closers, names)?;
-    let record = record.encode().map_err(|error| error.to_string())?;
+    let opens_native = program
+        .bindings
+        .iter()
+        .any(|site| record.launch.opens(site.module.0, site.item));
+    let policy = if target == Target::LinuxMusl {
+        ForeignPolicy::ComponentsOnly
+    } else {
+        ForeignPolicy::BindingsAndComponents
+    };
+    let record = record
+        .encode_executable(program, policy)
+        .map_err(|error| format!("cannot build an executable: {error}"))?;
     let mut bytes = vec![0; size_of::<Launch>()];
     let mut description = DataDescription::new();
     let entry = module.declare_func_in_data(code.entry, &mut description);
@@ -52,17 +63,23 @@ pub fn object(
         DataDescription::new(),
         serialize_sites(&sites)?,
     )?;
-    define_main(
-        &mut module,
-        [layouts, names, sites, launch],
-        "wizbin_compiled_main",
-    )?;
+    let runtime = if program.components.is_empty() {
+        Runtime::Core
+    } else {
+        Runtime::Component
+    };
+    let entry = if runtime == Runtime::Component {
+        "wizbin_compiled_component_main"
+    } else {
+        "wizbin_compiled_main"
+    };
+    define_main(&mut module, [layouts, names, sites, launch], entry)?;
     let bytes = module.finish().emit().map_err(|error| error.to_string())?;
     Ok(NativeObject {
         bytes,
         target,
-        runtime: Runtime::Core,
-        opens_native: false,
+        runtime,
+        opens_native,
     })
 }
 

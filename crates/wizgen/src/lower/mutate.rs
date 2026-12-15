@@ -168,6 +168,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 | B::FsWriteBytes
                 | B::FsExists
                 | B::FsListDir
+                | B::NativeTwin
+                | B::NativeCall
+                | B::ComponentInstantiate
+                | B::ComponentCall
+                | B::ComponentClose
                 | B::Cap(_),
                 _,
             ) => {

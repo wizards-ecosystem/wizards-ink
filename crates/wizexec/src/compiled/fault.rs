@@ -50,7 +50,8 @@ unsafe fn create(
 #[unsafe(no_mangle)]
 pub extern "C" fn wizzy_fault_kind(fault: &Fault) -> u32 {
     match fault.failure.cause {
-        Cause::Depth { .. } | Cause::Memory(_) => 1,
+        Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_) => 1,
+        Cause::ComponentTrap(_) => 2,
         Cause::Panic(_)
         | Cause::Trap(_)
         | Cause::Deadlock

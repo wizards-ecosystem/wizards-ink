@@ -9,6 +9,8 @@ pub enum Cause {
     Flush,
     Entry(String),
     Panic(String),
+    ComponentTrap(String),
+    ResourceLimit(String),
     Trap(TrapKind),
     Depth { limit: u32, attempted: u32 },
     Memory(Refused),

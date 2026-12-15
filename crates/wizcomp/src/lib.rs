@@ -1,5 +1,6 @@
 //! The component boundary: wasmtime without WASI, instantiated with Wizzy callables and nothing else ([ADR-0196]).
 
+pub mod compiled;
 pub mod dispatch;
 pub mod link;
 pub mod resources;
@@ -16,6 +17,7 @@ pub use wasmtime::component::Val;
 use wasmtime::component::{Instance, ResourceAny};
 use wasmtime::{Engine, Store};
 
+use wizexec::authority::Launch;
 use wizexec::execution::ComponentFault;
 use wizexec::foreign::sources::{Digest32, Sources, hex};
 use wizexec::interp::Panic;
@@ -80,6 +82,22 @@ impl<Callable> Default for Components<Callable> {
             resources: Resources::default(),
         }
     }
+}
+
+pub fn prepare_components(launch: &Launch) -> Result<Components, String> {
+    let mut components = Components::default();
+    if let Some(sources) = launch.components() {
+        for locked in &sources.components {
+            let bytes = sources
+                .read_component(&locked.path)
+                .map_err(|error| format!("cannot read component {}: {error}", locked.artifact))?;
+            if wizexec::sha256::sha256(&bytes) != locked.sha256 {
+                return Err(format!("component digest mismatch for {}", locked.artifact));
+            }
+        }
+        components.set_sources(sources.clone());
+    }
+    Ok(components)
 }
 
 impl<Callable> std::fmt::Debug for Live<Callable> {

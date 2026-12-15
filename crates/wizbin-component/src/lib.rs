@@ -36,6 +36,34 @@ pub unsafe extern "C" fn wizbin_component_main(
     unsafe { wizbin::entry::<Runtime>(argc, argv, entries, image, launch) }
 }
 
+/// # Safety
+/// The object provides live code and immutable descriptors compiled from the same program.
+/// `argv` contains `argc` NUL-terminated process arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizbin_compiled_component_main(
+    argc: c_int,
+    argv: *const *const c_char,
+    layouts: *const wizexec::compiled::layouts::StaticTable,
+    names: *const u8,
+    sites: *const wizexec::compiled::sites::Site,
+    launch: *const wizexec::compiled::abi::Launch,
+) -> c_int {
+    // SAFETY: the object supplies matching compiled descriptors and launch data.
+    unsafe {
+        wizbin::compiled::entry(
+            argc,
+            argv,
+            layouts,
+            names,
+            sites,
+            launch,
+            Some(wizexec::compiled::foreign::Support::of::<
+                wizcomp::compiled::Runtime,
+            >()),
+        )
+    }
+}
+
 /// The runtime that gives an executable's components their instances.
 #[derive(Debug)]
 pub struct Runtime(Components);
@@ -44,19 +72,7 @@ impl Extension for Runtime {
     const COMPONENTS: bool = true;
 
     fn prepare(_: &Program, record: &LaunchRecord) -> Result<Self, String> {
-        let mut components = Components::default();
-        if let Some(sources) = record.launch.components() {
-            for locked in &sources.components {
-                let bytes = sources.read_component(&locked.path).map_err(|error| {
-                    format!("cannot read component {}: {error}", locked.artifact)
-                })?;
-                if wizexec::sha256::sha256(&bytes) != locked.sha256 {
-                    return Err(format!("component digest mismatch for {}", locked.artifact));
-                }
-            }
-            components.set_sources(sources.clone());
-        }
-        Ok(Self(components))
+        Ok(Self(wizcomp::prepare_components(&record.launch)?))
     }
 
     fn component(

@@ -1,9 +1,8 @@
-//! The start of every Wizzy executable ([ADR-0230] items 4 and 8): the object's `main` hands over its embedded
-//! image, launch record and entry table, and `main` runs as compiled code on the wizexec runtime. No bytecode VM
-//! is linked. Builtins reach the host only through what the launch record grants.
+//! Process entry points for image and standalone Wizzy objects. Builtins reach the host through
+//! the embedded launch record's grants.
 
 mod boundary;
-mod compiled;
+pub mod compiled;
 pub mod layout;
 
 pub use boundary::{Core, Extension};

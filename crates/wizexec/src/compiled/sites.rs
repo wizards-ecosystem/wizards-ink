@@ -39,7 +39,10 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
     }
     let mut rendered = String::new();
     if !matches!(failure.cause, Cause::Termination(_) | Cause::Flush) {
-        let limit = matches!(failure.cause, Cause::Depth { .. } | Cause::Memory(_));
+        let limit = matches!(
+            failure.cause,
+            Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_)
+        );
         if !limit {
             rendered.push_str("panic: ");
         }
@@ -99,7 +102,10 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
                 writeln!(rendered, "suppressed panic: exit({code})")
                     .expect("a String accepts every write");
             }
-        } else if matches!(suppressed.cause, Cause::Depth { .. } | Cause::Memory(_)) {
+        } else if matches!(
+            suppressed.cause,
+            Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_)
+        ) {
             writeln!(rendered, "suppressed {}", message(&suppressed.cause))
                 .expect("a String accepts every write");
         } else {
@@ -141,7 +147,10 @@ pub(super) fn message(cause: &Cause) -> String {
         Cause::Interrupted => "task cancelled".to_owned(),
         Cause::Termination(code) => format!("exit({code})"),
         Cause::Flush => "write to standard output failed".to_owned(),
-        Cause::Entry(message) | Cause::Panic(message) => message.clone(),
+        Cause::Entry(message)
+        | Cause::Panic(message)
+        | Cause::ComponentTrap(message)
+        | Cause::ResourceLimit(message) => message.clone(),
         Cause::Trap(kind) => kind.message().to_owned(),
         Cause::Depth { limit, attempted } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
