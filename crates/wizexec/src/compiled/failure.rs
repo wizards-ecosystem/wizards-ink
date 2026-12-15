@@ -132,6 +132,10 @@ impl Unwind {
         error.trace.push(site);
     }
 
+    pub(super) fn take(&mut self) -> Failure {
+        self.0.pop().expect("a failed callback")
+    }
+
     pub(super) fn suppress(&mut self) {
         let secondary = self.0.pop().expect("a failed cleanup");
         self.0

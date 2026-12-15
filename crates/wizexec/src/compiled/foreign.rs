@@ -13,13 +13,16 @@ use crate::interp::Panic;
 use crate::interp::builtins::Outcome;
 use crate::interp::value::Value;
 use crate::runtime::RuntimeDriver;
-use crate::runtime::observations::{Kind, Observation, SourceSite, Task};
+use crate::runtime::observations::{Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task};
 
 use super::abi::Context;
 use super::failure::{Cause, Failure};
 use super::start;
 
-pub trait Extension: Sized + 'static {
+/// # Safety
+/// The adapter must check every imported argument and returned value against
+/// the verified declaration before publishing it to the compiled caller.
+pub unsafe trait Extension: Sized + 'static {
     fn prepare(launch: &Launch) -> Result<Self, String>;
     fn dispatch(caller: &mut Caller, kind: Builtin, args: &[Value]) -> Outcome;
 }
@@ -195,8 +198,41 @@ impl Caller {
         });
     }
 
-    pub fn invoke(&mut self, _callable: Value, _args: Vec<Value>) -> Result<Value, Box<Panic>> {
-        Err(self.raise("foreign import has no compiled adapter".to_owned()))
+    pub fn invoke(&mut self, callable: Value, args: Vec<Value>) -> Result<Value, Box<Panic>> {
+        if let Some(failure) = &self.failure {
+            return Err(self.raise(super::sites::message(&failure.cause)));
+        }
+        let boundary = Boundary::Dirty;
+        self.observe(Kind::ForeignBegin { boundary });
+        // SAFETY: The boundary checked the inputs. No activation borrow crosses the call.
+        let result = unsafe {
+            let ctx = self.context;
+            let was_dirty = std::mem::replace(&mut (*ctx).dirty, true);
+            let source = std::mem::replace(
+                &mut (*ctx).indirect_source,
+                [self.site.module.0, self.site.span.start, self.site.span.end],
+            );
+            let result = super::callbacks::invoke(ctx, &callable, &args);
+            (*ctx).indirect_source = source;
+            (*ctx).dirty = was_dirty;
+            result
+        };
+        let outcome = match &result {
+            Ok(_) => ForeignOutcome::Returned,
+            Err(failure) => match failure.cause {
+                Cause::Depth { .. } | Cause::Memory(_) | Cause::ResourceLimit(_) => {
+                    ForeignOutcome::ResourceLimit
+                }
+                Cause::ComponentTrap(_) => ForeignOutcome::Trap,
+                _ => ForeignOutcome::Panic,
+            },
+        };
+        self.observe(Kind::ForeignEnd { boundary, outcome });
+        result.map_err(|failure| {
+            let panic = self.raise(super::sites::message(&failure.cause));
+            self.failure = Some(failure);
+            panic
+        })
     }
 }
 

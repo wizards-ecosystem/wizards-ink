@@ -207,6 +207,7 @@ impl<'value> Rendering<'_, 'value> {
                 .text
                 .push_str(&world.enum_info(*id).variants[*variant as usize]),
             Value::Closure(_) => self.text.push_str("fn(..)"),
+            Value::Callback(_) => self.text.push_str("fn(..)"),
             Value::Task(_) => self.text.push_str("task"),
             Value::Chan(_) => self.text.push_str("channel"),
             Value::Fault(_) => self.text.push_str("fault"),

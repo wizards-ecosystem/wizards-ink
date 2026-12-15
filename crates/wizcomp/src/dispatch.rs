@@ -138,7 +138,12 @@ impl Dispatch<'_> {
                 Value::Struct(fields) => fields.first().cloned(),
                 _ => None,
             })
-            .filter(|import| matches!(import, Value::Fn(_) | Value::Closure(_)))
+            .filter(|import| {
+                matches!(
+                    import,
+                    Value::Fn(_) | Value::Closure(_) | Value::Callback(_)
+                )
+            })
             .collect();
         if imports.len() != declaration.imports.len() || fields.len() != imports.len() + 1 {
             return Err(self.component_contract(

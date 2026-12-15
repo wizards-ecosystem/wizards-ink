@@ -96,7 +96,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let adapter = if let Some(&adapter) = self.compiler.task_entries.get(&closure_ty) {
             adapter
         } else {
-            let adapter = define_adapter(self.compiler, closure_ty, result)?;
+            let adapter =
+                define_adapter(self.compiler, closure_ty, &[], result, AdapterKind::Task)?;
             self.compiler.task_entries.insert(closure_ty, adapter);
             adapter
         };
@@ -264,36 +265,64 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AdapterKind {
+    Task,
+    Callback,
+}
+
+pub(super) fn define_callback(
+    compiler: &mut Compiler<'_, impl Module>,
+    closure_ty: TypeId,
+) -> Result<FuncId, String> {
+    let (params, result) = match compiler.layouts.types().get(closure_ty) {
+        Some(Shape::Closure(params, result) | Shape::Callable(params, result)) => {
+            (params.clone(), *result)
+        }
+        _ => return Err("a callback needs a callable type".to_owned()),
+    };
+    if compiler.layouts.types().is_never(result) {
+        return Err("a callback needs an ordinary result type".to_owned());
+    }
+    define_adapter(compiler, closure_ty, &params, result, AdapterKind::Callback)
+}
+
 fn define_adapter<M: Module>(
     compiler: &mut Compiler<'_, M>,
     closure_ty: TypeId,
+    params: &[TypeId],
     result: TypeId,
+    kind: AdapterKind,
 ) -> Result<FuncId, String> {
     let program = compiler.program;
     let indirect = indirect::signature(
         compiler.module,
         &mut compiler.layouts,
         program,
-        &[],
+        params,
         result,
         &[],
     )?;
     let pointer = compiler.module.target_config().pointer_type();
     if pointer != types::I64 {
-        return Err("native task adapter needs 64-bit pointers".to_owned());
+        return Err("native closure adapter needs 64-bit pointers".to_owned());
     }
     let mut signature = compiler.module.make_signature();
+    let parameters = match kind {
+        AdapterKind::Task => 3,
+        AdapterKind::Callback => 4,
+    };
     signature
         .params
-        .extend([pointer, pointer, pointer].map(AbiParam::new));
+        .extend((0..parameters).map(|_| AbiParam::new(pointer)));
     signature.returns.push(AbiParam::new(types::I32));
+    let name = match kind {
+        AdapterKind::Task => format!("wizzy_task_{}", closure_ty.0),
+        AdapterKind::Callback => format!("wizzy_callback_{}", closure_ty.0),
+    };
     let function = compiler
         .module
-        .declare_function(
-            &format!("wizzy_task_{}", closure_ty.0),
-            Linkage::Local,
-            &signature,
-        )
+        .declare_function(&name, Linkage::Local, &signature)
         .map_err(|error| error.to_string())?;
     let mut context = compiler.module.make_context();
     context.func.signature = signature;
@@ -313,7 +342,35 @@ fn define_adapter<M: Module>(
         abi::CLOSURE_CODE,
     );
     let callee = builder.import_signature(indirect);
-    let call = builder.ins().call_indirect(callee, code, &[ctx, closure]);
+    let mut arguments = vec![ctx, closure];
+    if matches!(kind, AdapterKind::Callback) {
+        let input = builder.block_params(entry)[3];
+        for (index, &ty) in params.iter().enumerate() {
+            if compiler.layouts.types().is_never(ty) {
+                continue;
+            }
+            let layout = compiler.layout(ty)?;
+            let offset = index
+                .checked_mul(24)
+                .and_then(|bytes| i32::try_from(bytes).ok())
+                .ok_or("callback arguments exceed i32")?;
+            let mut at = offset;
+            for machine in signatures::parts(compiler.layouts.layout(layout)) {
+                arguments.push(
+                    builder
+                        .ins()
+                        .load(machine, MemFlagsData::trusted(), input, at),
+                );
+                at = at
+                    .checked_add(
+                        i32::try_from(machine.bytes())
+                            .map_err(|_| "callback argument exceeds i32")?,
+                    )
+                    .ok_or("callback arguments exceed i32")?;
+            }
+        }
+    }
+    let call = builder.ins().call_indirect(callee, code, &arguments);
     let returned = builder.inst_results(call).to_vec();
     let status = returned[0];
     let failed = builder.create_block();
@@ -332,7 +389,7 @@ fn define_adapter<M: Module>(
             builder
                 .ins()
                 .store(MemFlagsData::trusted(), value, destination, offset);
-            offset += i32::try_from(ty.bytes()).map_err(|_| "task result exceeds i32")?;
+            offset += i32::try_from(ty.bytes()).map_err(|_| "adapter result exceeds i32")?;
         }
     }
     builder.ins().return_(&[status]);
@@ -345,7 +402,7 @@ fn define_adapter<M: Module>(
     let frame = context
         .compiled_code()
         .and_then(|code| code.buffer.frame_layout())
-        .ok_or("native task adapter has no frame layout")?;
+        .ok_or("native closure adapter has no frame layout")?;
     compiler.adapter_frame = compiler
         .adapter_frame
         .max(frame.frame_to_fp_offset as usize + crate::NATIVE_FRAME_SETUP);

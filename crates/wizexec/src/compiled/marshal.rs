@@ -13,6 +13,7 @@ pub(super) unsafe fn read(
     layout: LayoutId,
     src: *const u8,
     floor: usize,
+    callbacks: &mut super::callbacks::Registry,
 ) -> Result<Value, Refused> {
     if ptr::from_ref(&src).addr() <= floor {
         return Err(Refused::Exhausted);
@@ -45,7 +46,13 @@ pub(super) unsafe fn read(
                         .try_reserve_exact(len)
                         .map_err(|_| Refused::Exhausted)?;
                     for index in 0..len {
-                        values.push(read(table, element, base.add(index * stride), floor)?);
+                        values.push(read(
+                            table,
+                            element,
+                            base.add(index * stride),
+                            floor,
+                            callbacks,
+                        )?);
                     }
                     Value::List(WzList::new(values))
                 }
@@ -53,6 +60,10 @@ pub(super) unsafe fn read(
             Repr::Pointer => {
                 let block = src.cast::<*const Header>().read_unaligned();
                 match row.kind {
+                    Kind::Callable => callbacks.register(
+                        layout,
+                        NonNull::new(block.cast_mut().cast()).expect("a live callback"),
+                    ),
                     Kind::Handle => (*block.cast::<Handle>()).value.clone(),
                     Kind::Text => Value::str(text::text_str(block.cast())),
                     Kind::Variant | Kind::Desc | Kind::Block | Kind::Denial => {
@@ -65,6 +76,7 @@ pub(super) unsafe fn read(
                                 slot.layout,
                                 block.byte_add(slot.offset as usize).cast(),
                                 floor,
+                                callbacks,
                             )?);
                         }
                         if matches!(row.kind, Kind::Variant | Kind::Desc) {

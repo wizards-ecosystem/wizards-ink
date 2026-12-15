@@ -407,7 +407,9 @@ fn digest(args: &[Value]) -> String {
     digest_args(args.iter().map(|arg| match arg {
         Value::Str(value) => DigestArg::Text(value.as_str()),
         Value::Bytes(bytes) => DigestArg::Bytes(bytes.as_slice()),
-        Value::Struct(_) | Value::Fn(_) | Value::Closure(_) => DigestArg::Callable,
+        Value::Struct(_) | Value::Fn(_) | Value::Closure(_) | Value::Callback(_) => {
+            DigestArg::Callable
+        }
         Value::Fixed(value) => DigestArg::Fixed(*value),
         Value::Raw(value) => DigestArg::Raw(*value),
         other => DigestArg::Other(other),

@@ -151,6 +151,11 @@ pub(super) fn activate<'data, R>(
     body(ptr::from_mut(&mut task).cast())
 }
 
+pub(super) unsafe fn take_failure(context: *mut Context) -> Failure {
+    // SAFETY: The callee has returned its unwinding status to this active context.
+    unsafe { active(context, |task| task.state.unwind.take()) }
+}
+
 pub(super) unsafe fn deliver(context: *mut Context, failure: Failure) -> Status {
     // SAFETY: The resumed coroutine owns the current activation.
     unsafe { active(context, |task| task.state.unwind.deliver(failure)) }
@@ -683,6 +688,10 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
 pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -> Status {
     // SAFETY: No guest code runs while the active task is borrowed.
     unsafe {
+        if (*context).dirty {
+            (*context).fuel = FUEL;
+            return abi::RETURNED;
+        }
         let yield_turn = (*context).fuel == 0;
         (*context).fuel = FUEL;
         if !(*context).yielder.is_null() {

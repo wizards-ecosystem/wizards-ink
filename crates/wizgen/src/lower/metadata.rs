@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use wizexec::compiled::abi::{Close, LayoutId};
+use wizexec::compiled::abi::{CallbackEntry, Close, LayoutId};
 use wizexec::compiled::layouts::{Kind, Layout, Payload, Repr, Slot, Table};
 use wizexec::compiled::sites::{Name, Site};
 use wizir::code::{Shape, TypeId};
@@ -16,6 +16,7 @@ use super::layouts::{Field, Form, Layouts};
 pub struct Metadata {
     layouts: Vec<Layout>,
     pub(super) closers: Vec<(u32, TypeId)>,
+    pub(super) callbacks: Vec<(u32, TypeId)>,
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
     slots: Vec<Slot>,
@@ -35,6 +36,12 @@ impl Metadata {
             data.layouts[index as usize].close = Some(resolve(target)?);
         }
         Ok(data)
+    }
+
+    pub(super) fn link_callbacks(&mut self, mut resolve: impl FnMut(TypeId) -> CallbackEntry) {
+        for &(index, ty) in &self.callbacks {
+            self.layouts[index as usize].callback = Some(resolve(ty));
+        }
     }
 
     pub(super) fn unlinked(layouts: &Layouts, world: &RunWorld) -> Result<Self, String> {
@@ -141,7 +148,37 @@ impl Metadata {
                 Form::Callable | Form::Environment => {
                     let id = LayoutId(index(data.layouts.len())?);
                     let name = data.intern_name(layouts.reference_name(id).unwrap_or("fn(..)"))?;
-                    data.payload(entry.object_size, &entry.counted, &[], name)?;
+                    let mut slots = Vec::new();
+                    if entry.form == Form::Callable
+                        && layouts.has_callback(entry.ty)
+                        && layouts.defined(entry.ty) == Some(id)
+                    {
+                        let signature = layouts
+                            .types()
+                            .get(entry.ty)
+                            .ok_or("native callback type is missing")?;
+                        let (Shape::Callable(params, result) | Shape::Closure(params, result)) =
+                            signature
+                        else {
+                            return Err("native callback has no callable signature".to_owned());
+                        };
+                        for &ty in params.iter().chain(std::iter::once(result)) {
+                            let shape = layouts
+                                .types()
+                                .get(ty)
+                                .ok_or("native callback parameter type is missing")?;
+                            slots.push(Slot {
+                                layout: layouts.defined(ty).ok_or_else(|| {
+                                    format!("native callback type {} has no layout", ty.0)
+                                })?,
+                                offset: 0,
+                                repr: representation(shape)?,
+                                label: Name::default(),
+                            });
+                        }
+                        data.callbacks.push((id.0, entry.ty));
+                    }
+                    data.payload(entry.object_size, &entry.counted, &slots, name)?;
                     Kind::Callable
                 }
                 Form::Cell | Form::Tuple | Form::Store(_) => {
@@ -222,6 +259,7 @@ impl Metadata {
                 },
                 host_release,
                 close: None,
+                callback: None,
             });
         }
         Ok(data)

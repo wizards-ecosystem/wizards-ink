@@ -11,6 +11,7 @@ use wizir::span::Span;
 #[derive(Default)]
 pub(super) struct Services<'data> {
     pub(super) foreign: Option<super::foreign::Session<'data>>,
+    pub(super) callbacks: super::callbacks::Registry,
     world: RunWorld,
     pub(super) caps: CapabilityState,
     pub(super) root: Option<Value>,

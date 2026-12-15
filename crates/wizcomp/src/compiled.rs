@@ -16,7 +16,8 @@ use crate::{Components, prepare_components};
 #[derive(Debug)]
 pub struct Runtime(Components);
 
-impl Extension for Runtime {
+// SAFETY: The verified WIT adapters check each argument and result at the boundary.
+unsafe impl Extension for Runtime {
     fn prepare(launch: &Launch) -> Result<Self, String> {
         Ok(Self(prepare_components(launch)?))
     }
@@ -32,46 +33,46 @@ impl Extension for Runtime {
 
 impl Host for Caller {
     fn declarations(&self) -> &[ComponentSite] {
-        &Caller::declarations(self).components
+        &Self::declarations(self).components
     }
 
     fn module_name(&self, module: ModuleId) -> &str {
-        &Caller::declarations(self).modules[module.0 as usize]
+        &Self::declarations(self).modules[module.0 as usize]
     }
 
     fn components(&mut self) -> &mut Components {
-        &mut Caller::extension::<Runtime>(self).0
+        &mut Self::extension::<Runtime>(self).0
     }
 
     fn driver(&mut self) -> &mut dyn RuntimeDriver {
-        Caller::driver(self)
+        Self::driver(self)
     }
 
     fn observe_foreign(&mut self, kind: Kind, _: Site) {
-        Caller::observe(self, kind);
+        Self::observe(self, kind);
     }
 
     fn invoke_import(&mut self, callable: Value, args: Vec<Value>) -> Result<Value, Box<Panic>> {
-        Caller::invoke(self, callable, args)
+        Self::invoke(self, callable, args)
     }
 
     fn task_key(&self) -> TaskKey {
-        Caller::task_key(self)
+        Self::task_key(self)
     }
 
     fn cancellation_after_import(&self, _: Site) -> Option<Box<Panic>> {
-        Caller::cancellation_due(self).then(|| {
-            let mut failure = Caller::raise(self, "task cancelled".into());
+        Self::cancellation_due(self).then(|| {
+            let mut failure = Self::raise(self, "task cancelled".into());
             failure.cause = FailureCause::Cancellation;
             failure
         })
     }
 
     fn interrupt(&mut self, _: Site) -> Box<Panic> {
-        Caller::interrupt(self)
+        Self::interrupt(self)
     }
 
     fn raise(&self, _: Site, message: String) -> Box<Panic> {
-        Caller::raise(self, message)
+        Self::raise(self, message)
     }
 }

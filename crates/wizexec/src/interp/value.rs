@@ -41,6 +41,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
+use std::rc::Rc;
 
 use crate::runtime::observations::Crossing;
 use wizir::code::Number;
@@ -318,6 +319,7 @@ pub enum Value {
     Host(Heap<Handle>) = 24,
     /// Bytes that show as `<redacted>` and are zeroed with their last reference.
     Secret(Heap<ZeroedBytes>) = 25,
+    Callback(Callback) = 26,
 }
 
 pub const VALUE_SIZE: usize = std::mem::size_of::<Value>();
@@ -328,6 +330,26 @@ const _: () = assert!(VALUE_SIZE == 32);
 // Under `repr(C, u8)` the payload follows the kind byte at the enum's alignment.
 #[cfg(not(target_family = "wasm"))]
 const _: () = assert!(std::mem::align_of::<Value>() == VALUE_PAYLOAD);
+
+#[derive(Clone, Debug)]
+pub struct Callback(Rc<()>);
+
+impl Callback {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn new() -> Self {
+        Self(Rc::new(()))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn retained(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+}
 
 /// The kind bytes compiled code compares, which are `Value`'s discriminants.
 #[cfg(not(target_family = "wasm"))]
@@ -443,6 +465,16 @@ impl Value {
             Self::Fault(fault) => fault.strong_count(),
             Self::Host(handle) => handle.strong_count(),
             Self::Secret(secret) => secret.strong_count(),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Callback(callback) => {
+                return if callback.retained() {
+                    Crossing::Copy
+                } else {
+                    Crossing::Move
+                };
+            }
+            #[cfg(target_family = "wasm")]
+            Self::Callback(_) => return Crossing::Copy,
             Self::Int(_)
             | Self::Float(_)
             | Self::Fixed(_)
@@ -1327,6 +1359,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
             | Value::Bool(_)
             | Value::Unit
             | Value::Fn(_)
+            | Value::Callback(_)
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _) => {}
@@ -1359,6 +1392,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     | Value::Bool(_)
                     | Value::Unit
                     | Value::Fn(_)
+                    | Value::Callback(_)
                     | Value::Builtin(_)
                     | Value::StructCtor(_)
                     | Value::VariantCtor(_, _) => unreachable!("a scalar left the outer match"),
@@ -1491,6 +1525,7 @@ impl Value {
                 | Self::Bytes(_)
                 | Self::Set(_)
                 | Self::Fn(_)
+                | Self::Callback(_)
                 | Self::Builtin(_)
                 | Self::StructCtor(_)
                 | Self::VariantCtor(..)

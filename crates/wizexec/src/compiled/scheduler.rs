@@ -68,6 +68,17 @@ pub(super) unsafe fn switch(context: *mut Context, request: Request) -> Reply {
     // SAFETY: Only this coroutine can use its yielder. No activation borrow crosses
     // the suspension. The scheduler supplies a fresh pointer on every resume.
     unsafe {
+        if (*context).dirty {
+            if matches!(request, Request::Yield | Request::Poll | Request::Scope(_)) {
+                return Reply::Ready;
+            }
+            if let Request::Wait(op) = request {
+                start::access(context, |_, _, driver| driver.abandon(op));
+            }
+            return Reply::Failed(Failure::new(Cause::Panic(
+                "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn".to_owned()
+            )));
+        }
         let yielder = &*(*context).yielder.cast::<Yielder<Resume, Request>>();
         (*context).task = ptr::null_mut();
         let resumed = yielder.suspend(request);
@@ -105,7 +116,10 @@ fn stack(
         // SAFETY: The scheduler retains all counts, code and constants through retirement.
         unsafe {
             let status = match entry {
-                Entry::Root(body) => body(&raw mut context),
+                Entry::Root(body) => {
+                    let status = body(&raw mut context);
+                    super::callbacks::collect(&raw mut context, status, true)
+                }
                 Entry::Child {
                     closure,
                     entry,

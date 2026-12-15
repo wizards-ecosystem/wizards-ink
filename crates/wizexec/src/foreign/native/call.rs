@@ -82,7 +82,10 @@ pub fn prepare<'function>(
                 return Err(at("the handle is null or closed".to_string()));
             }
             (Cross::Callback(_), Value::Struct(fields))
-                if matches!(fields.first(), Some(Value::Fn(_) | Value::Closure(_))) =>
+                if matches!(
+                    fields.first(),
+                    Some(Value::Fn(_) | Value::Closure(_) | Value::Callback(_))
+                ) =>
             {
                 prepared.callback = Some((prepared.args.len(), fields[0].clone()));
                 prepared.args.extend([Arg::I(0), Arg::I(0)]);

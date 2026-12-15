@@ -138,6 +138,11 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
         // SAFETY: This body takes only the concrete resource object and returns status.
         Ok(unsafe { mem::transmute::<*const u8, abi::Close>(address) })
     })?;
+    metadata.link_callbacks(|ty| {
+        let address = module.get_finalized_function(code.callbacks[&ty]);
+        // SAFETY: Each adapter receives this signature's closure and packed argument slots.
+        unsafe { mem::transmute::<*const u8, abi::CallbackEntry>(address) }
+    });
     let sites = standalone::locations(program, &code.sites, &mut metadata)?;
     metadata.sites = sites;
     Ok(Executable {
@@ -190,6 +195,7 @@ struct Instance {
 struct Code {
     layouts: Layouts,
     closers: BTreeMap<TypeId, FuncId>,
+    callbacks: BTreeMap<TypeId, FuncId>,
     sites: Vec<(BodyId, u32)>,
     entry: FuncId,
     frame: usize,
@@ -214,6 +220,7 @@ struct Compiler<'module, M> {
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
     task_entries: BTreeMap<TypeId, FuncId>,
+    callbacks: BTreeMap<TypeId, FuncId>,
     channels: bool,
     tasks: bool,
     adapter_frame: usize,
@@ -276,6 +283,7 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
         references: BTreeMap::new(),
         dispatch: BTreeMap::new(),
         task_entries: BTreeMap::new(),
+        callbacks: BTreeMap::new(),
         adapter_frame: 0,
     };
     let target = compiler.declare(id)?;
@@ -334,6 +342,7 @@ fn lower(program: &Program, launch: &Launch, module: &mut impl Module) -> Result
             .checked_add(compiler.adapter_frame)
             .ok_or("native adapter and body frame sizes overflow")?,
         layouts: compiler.layouts,
+        callbacks: compiler.callbacks,
         closers,
         entry,
         sites,

@@ -10,6 +10,7 @@ pub(super) fn define(
     module: &mut ObjectModule,
     table: Table<'_>,
     closers: &[(u32, FuncId)],
+    callbacks: &[(u32, FuncId)],
     names: DataId,
 ) -> Result<DataId, String> {
     if size_of::<usize>() != 8 || module.target_config().pointer_type() != types::I64 {
@@ -25,14 +26,23 @@ pub(super) fn define(
             return Err(format!("native layout {index} has multiple closers"));
         }
     }
+    let mut callback_by_layout = vec![None; table.layouts.len()];
+    for &(index, function) in callbacks {
+        let Some(slot) = callback_by_layout.get_mut(index as usize) else {
+            return Err(format!("native callback names unknown layout {index}"));
+        };
+        if slot.replace(function).is_some() {
+            return Err(format!("native layout {index} has multiple callbacks"));
+        }
+    }
 
     let layout_bytes = byte_count(table.layouts.len(), size_of::<Layout>())?;
     let mut layouts = vec![0; layout_bytes.max(size_of::<Layout>())];
     let mut layout_description = DataDescription::new();
     for (index, row) in table.layouts.iter().enumerate() {
-        if row.close.is_some() {
+        if row.close.is_some() || row.callback.is_some() {
             return Err(format!(
-                "native layout {index} already has a closer address"
+                "native layout {index} already has a function address"
             ));
         }
         let base = index * size_of::<Layout>();
@@ -65,6 +75,12 @@ pub(super) fn define(
         );
         if let Some(function) = close_by_layout[index] {
             let offset = u32::try_from(base + offset_of!(Layout, close))
+                .map_err(|_| "native layout table exceeds 4 GiB".to_owned())?;
+            let reference = module.declare_func_in_data(function, &mut layout_description);
+            layout_description.write_function_addr(offset, reference);
+        }
+        if let Some(function) = callback_by_layout[index] {
+            let offset = u32::try_from(base + offset_of!(Layout, callback))
                 .map_err(|_| "native layout table exceeds 4 GiB".to_owned())?;
             let reference = module.declare_func_in_data(function, &mut layout_description);
             layout_description.write_function_addr(offset, reference);

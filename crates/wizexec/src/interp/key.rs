@@ -454,6 +454,7 @@ impl<'source> KeyBuild<'source> {
             Value::Float(_)
             | Value::Raw(_)
             | Value::Fn(_)
+            | Value::Callback(_)
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(..)

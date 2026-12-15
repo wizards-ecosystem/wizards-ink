@@ -108,6 +108,7 @@ pub fn cleanup_plan(
             | Value::Bytes(_)
             | Value::Set(_)
             | Value::Fn(_)
+            | Value::Callback(_)
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _)

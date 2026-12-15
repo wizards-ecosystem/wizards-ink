@@ -1,4 +1,4 @@
-use super::abi::{Close, LayoutId};
+use super::abi::{CallbackEntry, Close, LayoutId};
 use super::sites::{Name, Site};
 
 /// A block's map describes one constructor. A buffer's map describes one element.
@@ -71,6 +71,7 @@ pub struct Layout {
     pub nominal: u32,
     pub host_release: u32,
     pub close: Option<Close>,
+    pub callback: Option<CallbackEntry>,
 }
 
 #[repr(C)]

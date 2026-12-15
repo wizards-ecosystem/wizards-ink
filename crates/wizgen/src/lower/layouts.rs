@@ -100,6 +100,7 @@ pub struct Layouts {
     by_cell: HashMap<TypeId, LayoutId>,
     by_boxed: HashMap<TypeId, LayoutId>,
     by_dictionary: HashMap<(TypeId, u32), LayoutId>,
+    callback_types: HashSet<TypeId>,
     entries: Vec<Layout>,
     reference_names: Vec<Option<String>>,
 }
@@ -113,6 +114,7 @@ impl Layouts {
             by_cell: HashMap::new(),
             by_boxed: HashMap::new(),
             by_dictionary: HashMap::new(),
+            callback_types: HashSet::new(),
             entries: Vec::new(),
             reference_names: Vec::new(),
         }
@@ -330,6 +332,60 @@ impl Layouts {
             pending.extend(layouts.into_iter().rev().map(Visit::Enter));
         }
         Ok(())
+    }
+
+    pub(super) fn prepare_callbacks(
+        &mut self,
+        world: &RunWorld,
+        root: LayoutId,
+    ) -> Result<Vec<TypeId>, String> {
+        let outer = self
+            .entries
+            .get(root.0 as usize)
+            .ok_or_else(|| format!("native callbacks name unknown layout {}", root.0))?;
+        if outer.form != Form::Tuple {
+            return Ok(Vec::new());
+        }
+        let operands: Vec<_> = outer.fields.iter().map(|field| field.ty).collect();
+        let mut found = Vec::new();
+        for ty in operands {
+            let holder = self.define(world, ty)?;
+            let row = self.layout(holder);
+            let Form::Struct { .. } = row.form else {
+                continue;
+            };
+            if row.fields.len() != 1 {
+                continue;
+            }
+            let callback = row.fields[0].ty;
+            let layout = self.define(world, callback)?;
+            if self.layout(layout).form != Form::Callable {
+                continue;
+            }
+            if self.callback_types.contains(&callback) {
+                continue;
+            }
+            let signature = self
+                .types
+                .get(callback)
+                .cloned()
+                .ok_or_else(|| format!("native callback names unknown type {}", callback.0))?;
+            let (Shape::Callable(params, result) | Shape::Closure(params, result)) = signature
+            else {
+                return Err("native callback has no callable signature".to_owned());
+            };
+            for ty in params.into_iter().chain(std::iter::once(result)) {
+                let layout = self.define(world, ty)?;
+                self.prepare_bridge(world, layout)?;
+            }
+            self.callback_types.insert(callback);
+            found.push(callback);
+        }
+        Ok(found)
+    }
+
+    pub(super) fn has_callback(&self, ty: TypeId) -> bool {
+        self.callback_types.contains(&ty)
     }
 
     pub(super) fn defined(&self, ty: TypeId) -> Option<LayoutId> {

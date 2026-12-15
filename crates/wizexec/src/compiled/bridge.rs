@@ -44,6 +44,17 @@ fn builtin(index: u32) -> Builtin {
     wizir::language::functions()[index as usize].kind
 }
 
+fn foreign(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::NativeTwin
+            | Builtin::NativeCall
+            | Builtin::ComponentInstantiate
+            | Builtin::ComponentCall
+            | Builtin::ComponentClose
+    )
+}
+
 unsafe fn invoke(
     context: *mut Context,
     kind: Builtin,
@@ -53,14 +64,7 @@ unsafe fn invoke(
 ) -> Result<Outcome, Failure> {
     // SAFETY: A wait retains only owned values on this stack. No driver borrow crosses the switch.
     unsafe {
-        if matches!(
-            kind,
-            Builtin::NativeTwin
-                | Builtin::NativeCall
-                | Builtin::ComponentInstantiate
-                | Builtin::ComponentCall
-                | Builtin::ComponentClose
-        ) {
+        if foreign(kind) {
             return super::foreign::invoke(context, kind, &args, module, span);
         }
         let Some(wait) = wait_kind(kind) else {
@@ -223,7 +227,9 @@ pub unsafe extern "C" fn wizzy_host_call(
     unsafe {
         let args = &*arguments;
         let inputs = std::slice::from_raw_parts(args.values, args.count as usize);
-        let values = start::inspect(context, Some(site), |table| {
+        let kind = builtin(index);
+        let values = start::access(context, |memory, services, _| {
+            let table = memory.table();
             inputs
                 .iter()
                 .map(|arg| {
@@ -232,20 +238,21 @@ pub unsafe extern "C" fn wizzy_host_call(
                         arg.layout,
                         arg.data.as_ptr().cast(),
                         (*context).floor,
+                        &mut services.callbacks,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()
         });
-        let Some(values) = values else {
-            return abi::UNWINDING;
+        let outcome = match values {
+            Ok(values) => invoke(
+                context,
+                kind,
+                values,
+                ModuleId(args.module),
+                Span::new(args.start, args.end),
+            ),
+            Err(error) => Err(Failure::new(Cause::Memory(error))),
         };
-        let outcome = invoke(
-            context,
-            builtin(index),
-            values,
-            ModuleId(args.module),
-            Span::new(args.start, args.end),
-        );
         let answer = match outcome {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => {
@@ -253,24 +260,23 @@ pub unsafe extern "C" fn wizzy_host_call(
                     FailureCause::Termination(code) => {
                         return tasks::perform(context, Request::Exit(code, site));
                     }
-                    FailureCause::Panic => {
-                        return start::panic_at(context, site, error.panic.message);
-                    }
+                    FailureCause::Panic => Cause::Panic(error.panic.message),
                     FailureCause::ComponentTrap(_) => Cause::ComponentTrap(error.panic.message),
                     FailureCause::ResourceLimit(_) => Cause::ResourceLimit(error.panic.message),
                     FailureCause::Deadlock => Cause::Deadlock,
                     FailureCause::Cancellation => Cause::Interrupted,
                 };
-                let status = start::deliver(context, Failure::new(cause));
-                start::wizzy_trace(context, site);
-                return status;
+                drop(error.owned);
+                return failed(context, Failure::new(cause), site, kind);
             }
-            Err(error) => {
-                let status = start::deliver(context, error);
-                start::wizzy_trace(context, site);
-                return status;
-            }
+            Err(error) => return failed(context, error, site, kind),
         };
+        if foreign(kind)
+            && super::callbacks::collect(context, abi::RETURNED, false) != abi::RETURNED
+        {
+            start::wizzy_trace(context, site);
+            return abi::UNWINDING;
+        }
         let published = start::access(context, |memory, services, driver| {
             if let Some(updated) = answer.writeback {
                 let first = &inputs[0];
@@ -295,6 +301,19 @@ pub unsafe extern "C" fn wizzy_host_call(
                 start::wizzy_trace(context, site);
                 status
             }
+        }
+    }
+}
+
+unsafe fn failed(context: *mut Context, failure: Failure, site: SiteId, kind: Builtin) -> Status {
+    // SAFETY: Failure propagation precedes any cleanup initiated by the boundary.
+    unsafe {
+        let status = start::deliver(context, failure);
+        start::wizzy_trace(context, site);
+        if foreign(kind) {
+            super::callbacks::collect(context, status, false)
+        } else {
+            status
         }
     }
 }

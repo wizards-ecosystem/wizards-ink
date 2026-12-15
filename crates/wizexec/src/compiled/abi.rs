@@ -69,6 +69,9 @@ pub struct Task {
 }
 
 pub const TASK_RESULT: i32 = offset_of!(Task, result) as i32;
+pub type CallbackEntry =
+    unsafe extern "C" fn(*mut Context, *mut Closure, *mut u8, *const u8) -> Status;
+
 pub type SpawnEntry = unsafe extern "C" fn(*mut Context, *mut Closure, *mut u8) -> Status;
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
@@ -146,6 +149,7 @@ pub struct Context {
     /// Nonzero when a checkpoint has something to deliver: a cancellation, a scope's failure or a signal.
     pub interrupt: u32,
     pub(super) retired: u32,
+    pub(super) dirty: bool,
     /// Back edges and calls left before the task yields its turn.
     pub fuel: u32,
     /// The lowest stack address code on this task's stack may grow to before it must refuse to go deeper.
@@ -167,6 +171,7 @@ impl Context {
             admission: Admission::Guest,
             interrupt: 0,
             retired: 0,
+            dirty: false,
             fuel: 0,
             floor: usize::MAX,
             task: std::ptr::null_mut(),

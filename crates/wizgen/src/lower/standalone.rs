@@ -23,6 +23,15 @@ pub fn object(
     for &(index, target) in &metadata.closers {
         closers.push((index, code.closers[&target]));
     }
+    let mut callbacks = Vec::new();
+    for &(index, ty) in &metadata.callbacks {
+        let function = code
+            .callbacks
+            .get(&ty)
+            .copied()
+            .ok_or_else(|| format!("native callback type {} has no thunk", ty.0))?;
+        callbacks.push((index, function));
+    }
     let sites = locations(program, &code.sites, &mut metadata)?;
     let names = define(
         &mut module,
@@ -30,7 +39,7 @@ pub fn object(
         DataDescription::new(),
         metadata.names().as_bytes().to_vec(),
     )?;
-    let layouts = static_data::define(&mut module, metadata.table(), &closers, names)?;
+    let layouts = static_data::define(&mut module, metadata.table(), &closers, &callbacks, names)?;
     let opens_native = program
         .bindings
         .iter()

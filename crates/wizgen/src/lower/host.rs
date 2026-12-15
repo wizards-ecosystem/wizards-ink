@@ -65,6 +65,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.compiler
                 .layouts
                 .prepare_bridge(&self.compiler.program.world, layout)?;
+            if matches!(
+                kind,
+                B::NativeCall | B::NativeTwin | B::ComponentInstantiate
+            ) {
+                let signatures = self
+                    .compiler
+                    .layouts
+                    .prepare_callbacks(&self.compiler.program.world, layout)?;
+                for ty in signatures {
+                    if !self.compiler.callbacks.contains_key(&ty) {
+                        let adapter = super::tasks::define_callback(self.compiler, ty)?;
+                        self.compiler.callbacks.insert(ty, adapter);
+                    }
+                }
+            }
             let offset = i64::from(index) * size_of::<Argument>() as i64;
             let address = self.b.ins().iadd_imm_s(values, offset);
             let id = self.b.ins().iconst(types::I32, i64::from(layout.0));
@@ -153,10 +168,18 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let result = self.b.ins().stack_addr(types::I64, result_slot, 0);
         let builtin = self.b.ins().iconst(types::I32, i64::from(builtin));
         let site = self.site();
+        let foreign = matches!(
+            kind,
+            B::NativeCall | B::ComponentInstantiate | B::ComponentCall | B::ComponentClose
+        );
+        let previous = if foreign { self.link_caller() } else { None };
         let call = self
             .b
             .ins()
             .call(self.runtime.host, &[self.ctx, builtin, args, result, site]);
+        if foreign {
+            self.unlink_caller(previous);
+        }
         if kind == B::Exit {
             self.propagate();
             return Ok(());
