@@ -821,6 +821,13 @@ pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
         match (left, right) {
             (Proj::Field(left), Proj::Field(right)) if left != right => return false,
             (Proj::Field(_), Proj::Field(_)) => {}
+            (
+                Proj::Payload(left_variant, left_field),
+                Proj::Payload(right_variant, right_field),
+            ) if left_variant != right_variant || left_field != right_field => {
+                return false;
+            }
+            (Proj::Payload(..), Proj::Payload(..)) => {}
             _ => return true,
         }
     }
@@ -1085,12 +1092,9 @@ fn moved_fields(payload: &Payload) -> Vec<Vec<u32>> {
         .filter_map(|hole| {
             hole.path
                 .iter()
-                .map(|step| {
-                    if let Proj::Field(field) = step {
-                        Some(*field)
-                    } else {
-                        None
-                    }
+                .map(|step| match step {
+                    Proj::Field(field) | Proj::Payload(_, field) => Some(*field),
+                    _ => None,
                 })
                 .collect()
         })

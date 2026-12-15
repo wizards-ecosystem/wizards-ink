@@ -851,7 +851,7 @@ fn field_path(path: List<Proj>) -> List<Int>? {
     var fields = List<Int>()
     for step in path {
         match step {
-            ToField(field) => fields.push(field)
+            ToField(field) | ToPayload(_, field) => fields.push(field)
             _ => return None
         }
     }

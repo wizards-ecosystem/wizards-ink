@@ -714,7 +714,7 @@ fn held_registers(program: &Program, id: BodyId, slot_ownership: &[OwnershipClas
 fn field_path(path: &[Proj]) -> Option<Vec<u32>> {
     path.iter()
         .map(|projection| match projection {
-            Proj::Field(field) => Some(*field),
+            Proj::Field(field) | Proj::Payload(_, field) => Some(*field),
             _ => None,
         })
         .collect()
