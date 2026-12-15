@@ -54,6 +54,21 @@ impl State {
         state
     }
 
+    fn session_entry(body: &Body, occupied: &[bool]) -> Self {
+        let mut state = Self::entry(body);
+        for reg in 0..body.persistent {
+            if occupied.get(reg as usize) == Some(&true) {
+                if body.cells.contains(&reg) {
+                    Self::insert(&mut state.cells, reg);
+                    Self::insert(&mut state.may_cells, reg);
+                }
+            } else {
+                Self::remove(&mut state.initialized, reg);
+            }
+        }
+        state
+    }
+
     fn places(
         &mut self,
         apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), InvalidBytecode>,
@@ -671,6 +686,10 @@ fn other_code_runs(op: Op, site: CodeLocation) -> bool {
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
+    summaries(program).map(|_| ())
+}
+
+fn summaries(program: &Program) -> Result<Vec<Summary>, InvalidBytecode> {
     let returned: Vec<Vec<Reg>> = program
         .bodies
         .iter()
@@ -696,7 +715,12 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             body: &program.bodies[index],
             summaries: &summaries,
         };
-        let summary = verify_body(&context, &returned[index], CodeLocation::in_body(index))?;
+        let summary = verify_body(
+            &context,
+            &returned[index],
+            CodeLocation::in_body(index),
+            None,
+        )?;
         if summaries[index] != summary {
             summaries[index] = summary;
             for &caller in &callers[index] {
@@ -707,6 +731,33 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
             }
         }
     }
+    Ok(summaries)
+}
+
+pub(super) fn verify_session_suffix(
+    program: &Program,
+    body_id: super::BodyId,
+    from: usize,
+    occupied: &[bool],
+) -> Result<(), InvalidBytecode> {
+    let index = body_id.0 as usize;
+    let body = &program.bodies[index];
+    let site = CodeLocation::in_body(index);
+    site.require(
+        from < body.code.len(),
+        "a session suffix starts within main",
+    )?;
+    site.require(
+        occupied.len() <= body.persistent as usize,
+        "a session has no more values than persistent slots",
+    )?;
+    let summaries = summaries(program)?;
+    let context = Context {
+        program,
+        body,
+        summaries: &summaries,
+    };
+    verify_body(&context, &[], site, Some((from, occupied)))?;
     Ok(())
 }
 
@@ -714,6 +765,7 @@ fn verify_body(
     context: &Context<'_>,
     returned: &[Reg],
     site: CodeLocation,
+    resume: Option<(usize, &[bool])>,
 ) -> Result<Summary, InvalidBytecode> {
     let Context { program, body, .. } = *context;
     let mut summary = Summary::default();
@@ -721,17 +773,30 @@ fn verify_body(
         summary.owned.extend(returned);
         return Ok(summary);
     }
-    let starts = block_starts(body);
+    let mut starts = block_starts(body);
+    if let Some((from, _)) = resume {
+        starts.push(from);
+        starts.sort_unstable();
+        starts.dedup();
+    }
     let blocks = starts.len() - 1;
     let mut incoming = vec![None; blocks];
-    incoming[0] = Some(State::entry(body));
+    let first = resume.map_or(0, |(from, _)| {
+        starts
+            .binary_search(&from)
+            .expect("a session block starts at its suffix")
+    });
+    incoming[first] = Some(resume.map_or_else(
+        || State::entry(body),
+        |(_, occupied)| State::session_entry(body, occupied),
+    ));
     let mut queued = vec![false; blocks];
-    queued[0] = true;
+    queued[first] = true;
     let mut framed = vec![None; body.code.len()];
     for frame in &body.frames {
         framed[frame.pc as usize] = Some(frame);
     }
-    let mut pending = VecDeque::from([0]);
+    let mut pending = VecDeque::from([first]);
     while let Some(block) = pending.pop_front() {
         queued[block] = false;
         let mut state = incoming[block]
@@ -764,6 +829,10 @@ fn verify_body(
             if successor == body.code.len() {
                 continue;
             }
+            site.require(
+                resume.is_none_or(|(from, _)| successor >= from),
+                "a session suffix cannot enter earlier code",
+            )?;
             let next = starts.binary_search(&successor).expect("a block boundary");
             let changed = if let Some(previous) = &mut incoming[next] {
                 previous.meet(&state)

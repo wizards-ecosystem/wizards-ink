@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod plugin;
+mod repl;
 
 #[derive(Parser)]
 #[command(name = "wizhost")]
@@ -26,6 +27,7 @@ struct Host {
 
 #[derive(Subcommand)]
 enum Command {
+    Repl(repl::Args),
     Plugin {
         #[arg(value_name = "IMAGE")]
         image: PathBuf,
@@ -190,12 +192,13 @@ impl LaunchArgs {
 pub fn host() -> ExitCode {
     let command = Host::parse().command;
     match &command {
+        Command::Repl(args) => return repl::run(args),
         Command::Plugin { image, sha256 } => return plugin::run(image, sha256),
         Command::Tools { names } => return plugin::tools(names),
         _ => {}
     }
     let (input, format, report) = match &command {
-        Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
+        Command::Repl(_) | Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
         Command::Run(run) => (&run.launch.image, Format::Human, Some(&run.report)),
         Command::Test {
             image,
@@ -229,7 +232,7 @@ pub fn host() -> ExitCode {
         .map(|(name, (path, source))| Module { name, path, source })
         .collect::<Vec<_>>();
     match command {
-        Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
+        Command::Repl(_) | Command::Plugin { .. } | Command::Tools { .. } => unreachable!(),
         Command::Test {
             image,
             options,

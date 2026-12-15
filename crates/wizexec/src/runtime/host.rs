@@ -271,6 +271,7 @@ pub struct HostIo {
     ready: VecDeque<Completion>,
     os: os::Os,
     base: Option<std::path::PathBuf>,
+    closed_stdin: bool,
 }
 
 impl std::fmt::Debug for HostIo {
@@ -280,6 +281,10 @@ impl std::fmt::Debug for HostIo {
 }
 
 impl HostIo {
+    pub fn close_stdin(&mut self) {
+        self.closed_stdin = true;
+    }
+
     /// A child's relative working directory names a directory below `base`.
     pub fn below(&mut self, base: std::path::PathBuf) {
         self.base = Some(base);
@@ -288,6 +293,15 @@ impl HostIo {
     pub fn submit(&mut self, op: &HostOp) -> OpId {
         self.next_op += 1;
         let id = OpId(self.next_op);
+        if self.closed_stdin
+            && let HostOp::Stdin { count, line, .. } = op
+        {
+            self.ready.push_back(Completion {
+                op: id,
+                result: Ok(Reply::Stdin((!*line && *count == 0).then(Vec::new))),
+            });
+            return id;
+        }
         match op {
             HostOp::Sleep { ms } => self
                 .timers
@@ -327,7 +341,9 @@ impl HostIo {
     }
 
     pub fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        self.os.restore_stdin(bytes);
+        if !self.closed_stdin {
+            self.os.restore_stdin(bytes);
+        }
     }
 
     pub fn complete(&mut self, block: bool) -> Vec<Completion> {
@@ -362,6 +378,14 @@ impl HostIo {
     pub fn process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => {
+                if self.closed_stdin
+                    && (spec.stdout == Stdio::Inherit || spec.stderr == Stdio::Inherit)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "a session child must pipe or discard its output",
+                    ));
+                }
                 let malformed = spec.env.iter().any(|(name, value)| {
                     name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
                 });
@@ -372,6 +396,9 @@ impl HostIo {
                     ));
                 }
                 let mut placed = spec.clone();
+                if self.closed_stdin && placed.stdin == Stdio::Inherit {
+                    placed.stdin = Stdio::Null;
+                }
                 if let Some(base) = &self.base
                     && std::path::Path::new(&spec.cwd).is_relative()
                 {

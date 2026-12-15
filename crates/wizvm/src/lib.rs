@@ -137,6 +137,12 @@ pub struct MainState {
     slots: Vec<Option<Value>>,
 }
 
+impl MainState {
+    pub fn occupied(&self) -> Vec<bool> {
+        self.slots.iter().map(Option::is_some).collect()
+    }
+}
+
 struct Frame {
     /// The instruction whose result the oracle checks when the frame next runs one.
     #[cfg(feature = "type-oracle")]

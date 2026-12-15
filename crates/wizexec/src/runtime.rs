@@ -423,6 +423,7 @@ pub struct ProductionDriver<'stdout> {
     started: std::time::Instant,
     trace: Option<Vec<EffectEvent>>,
     exits: Vec<u8>,
+    closed_stdin: bool,
 }
 
 /// Records an effect only when the driver was built `traced`, so an untraced run formats nothing.
@@ -464,7 +465,15 @@ impl<'stdout> ProductionDriver<'stdout> {
             started: std::time::Instant::now(),
             trace: None,
             exits: Vec::new(),
+            closed_stdin: false,
         }
+    }
+
+    #[must_use]
+    pub fn without_stdin(mut self) -> Self {
+        self.closed_stdin = true;
+        self.host.close_stdin();
+        self
     }
 
     /// Keeps the effect trace `effect_trace` answers; without it the trace is empty.
@@ -522,6 +531,9 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
+        if self.closed_stdin {
+            return Ok((count == 0).then(Vec::new));
+        }
         use std::io::{BufRead as _, Read as _};
         let mut bytes = Vec::new();
         let mut input = std::io::stdin().lock().take(count as u64);
@@ -552,6 +564,9 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if self.closed_stdin {
+            return Ok(None);
+        }
         use std::io::BufRead as _;
         let mut line = Vec::new();
         let result = std::io::stdin()

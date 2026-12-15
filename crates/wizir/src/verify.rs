@@ -956,6 +956,22 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
     Ok(verified)
 }
 
+pub fn verify_session_suffix(
+    program: &Program,
+    main: BodyId,
+    from: usize,
+    occupied: &[bool],
+) -> Result<(), InvalidBytecode> {
+    let body = &program.bodies[main.0 as usize];
+    let site = CodeLocation::in_body(main.0 as usize);
+    site.require(
+        body.entry.len() == body.persistent as usize
+            && program.main_fn().and_then(|id| program.fn_body(id)) == Some(main),
+        "a session suffix belongs to its persistent main",
+    )?;
+    initialization::verify_session_suffix(program, main, from, occupied)
+}
+
 pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     site.require(

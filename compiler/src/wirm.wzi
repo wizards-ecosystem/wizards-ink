@@ -432,6 +432,7 @@ pub struct Body {
     slots: Int
     /// The high-water mark of the temporary stack.
     registers: Int
+    persistent: Int
     entry: List<Type>
     result: ShapeId
     ops: List<Int>
@@ -1058,6 +1059,7 @@ pub fn body(
         captures: [],
         slots,
         registers: slots,
+        persistent: 0,
         entry: [],
         result: unit_shape,
         ops: [],
