@@ -27,6 +27,8 @@ pub(super) use host::{HostValue, Lease, NetHost};
 pub use list::Scalar;
 pub use list::WzList;
 pub use places::{INVALID_VARIANT, PlaceError, PlaceStep};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use render::{FormatInput, format_input};
 pub use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
 pub use secret::ZeroedBytes;

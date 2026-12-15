@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{BodyId, ParamMode, Reg, Root, Shape, Type};
+use wizir::code::{BodyId, Mode, ParamMode, Reg, Root, Shape, Type};
 
 use super::body::Emit;
 use super::signatures::parts;
@@ -81,7 +81,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let mut lent = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             let source = start + i as u32;
-            let reg = if param.mode == ParamMode::Inout {
+            let (reg, copy) = if param.mode == ParamMode::Inout {
                 let write = program.writebacks[writes as usize]
                     .iter()
                     .find(|w| w.param == i as u32)
@@ -94,16 +94,25 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     return Err("native inout path".to_owned());
                 }
                 writebacks.push((reg, self.read_layout(reg)?));
-                reg
+                (reg, write.source.mode == Mode::Copy)
             } else {
-                source
+                (source, false)
             };
-            args.extend(self.read(reg)?);
+            let values = self.read(reg)?;
             if matches!(callee.entry[i], Type::Lent(_)) {
                 lent.push(reg);
+            } else if copy || matches!(self.typing.before(self.pc, reg), Some(Type::Lent(_))) {
+                let id = self.read_layout(reg)?;
+                if !matches!(
+                    self.compiler.layouts.layout(id).form,
+                    super::layouts::Form::Scalar(_)
+                ) {
+                    self.retain(values[0]);
+                }
             } else {
                 self.take(reg);
             }
+            args.extend(values);
         }
         let call = self.b.ins().call(function, &args);
         let returned = self.b.inst_results(call).to_vec();
@@ -125,6 +134,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let mut next = 1 + width;
         for (reg, id) in writebacks {
             let width = parts(self.compiler.layouts.layout(id)).len();
+            self.release(reg);
             self.set(reg, &returned[next..next + width]);
             if !matches!(
                 self.compiler.layouts.layout(id).form,

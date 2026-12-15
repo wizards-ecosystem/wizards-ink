@@ -216,7 +216,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.number(dst, number)
             }
             Op::Unit(dst) => self.write(dst, &[]),
-            Op::Concat(dst, start, count) => self.concat(dst, start, count),
+            Op::Concat(dst, start, count) => self.render(dst, start, count, None),
+            Op::Format(dst, source, spec) => self.render(
+                dst,
+                source,
+                1,
+                Some(self.compiler.program.specs[spec as usize]),
+            ),
             Op::Str(dst, index) => {
                 let id = self.result_layout()?;
                 let data = self.compiler.literal(index, id)?;

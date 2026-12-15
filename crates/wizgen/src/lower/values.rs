@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
+use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{Block, InstBuilder, IntCC, Type as Machine, Value, Variable, types};
 use wizexec::compiled::abi::{self, LayoutId};
@@ -269,41 +269,5 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let condition = super::arithmetic::integer_condition(op, false);
         let value = self.b.ins().icmp_imm_s(condition, ordering, 0);
         self.write(dst, &[value])
-    }
-
-    pub(super) fn concat(&mut self, dst: Reg, start: Reg, count: u32) -> Result<(), String> {
-        let layout = self.result_layout()?;
-        let bytes = count
-            .max(1)
-            .checked_mul(8)
-            .ok_or("native text window too large")?;
-        if bytes > i32::MAX as u32 {
-            return Err("text window exceeds native offset range".to_owned());
-        }
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            bytes,
-            3,
-        ));
-        let array = self.b.ins().stack_addr(types::I64, slot, 0);
-        for i in 0..count {
-            let layout = self.read_layout(start + i)?;
-            if self.compiler.layouts.layout(layout).form != Form::Text {
-                return Err("text interpolation needs a display conversion".to_owned());
-            }
-            let text = self.single(start + i)?;
-            self.b
-                .ins()
-                .store(MemFlagsData::trusted(), text, array, (8 * i) as i32);
-        }
-        let layout = self.b.ins().iconst(types::I32, i64::from(layout.0));
-        let count = self.b.ins().iconst(types::I64, i64::from(count));
-        let call = self
-            .b
-            .ins()
-            .call(self.runtime.concat, &[self.ctx, layout, array, count]);
-        let pointer = self.b.inst_results(call)[0];
-        self.allocated(pointer);
-        self.write(dst, &[pointer])
     }
 }

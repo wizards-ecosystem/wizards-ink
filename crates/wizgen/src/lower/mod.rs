@@ -2,6 +2,7 @@ mod arithmetic;
 mod body;
 mod builtins;
 mod calls;
+mod format;
 pub mod layouts;
 pub mod metadata;
 mod places;

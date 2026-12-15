@@ -11,7 +11,7 @@ use wizexec::compiled::{
         wizzy_free, wizzy_panic, wizzy_retire, wizzy_separate, wizzy_suppress, wizzy_trace,
         wizzy_trap,
     },
-    text::{wizzy_concat, wizzy_text_compare},
+    text::{wizzy_render, wizzy_text_compare},
 };
 
 macro_rules! runtime {
@@ -59,6 +59,6 @@ runtime! {
     cleanup: wizzy_cleanup(I64, I64) -> I32;
     suppress: wizzy_suppress(I64);
     compare: wizzy_text_compare(I64, I64) -> I32;
-    concat: wizzy_concat(I64, I32, I64, I64) -> I64;
+    render: wizzy_render(I64, I32, I64, I32, I32, I32, I32) -> I64;
     panic: wizzy_panic(I64, I64, I32) -> I32;
 }

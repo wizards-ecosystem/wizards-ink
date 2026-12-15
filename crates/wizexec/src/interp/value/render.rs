@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use crate::interp::key::{KeyRef, KeyView};
 use wizir::expr::{Align, FmtKind, FormatSpec};
 use wizir::ids::{EnumId, StructId};
+use wizir::numeric::Exact;
 use wizir::prelude::DENIAL;
 use wizir::run_world::RunWorld;
 
@@ -441,9 +442,25 @@ fn push_domain<'value>(
 
 /// The text of a `{expr:spec}` hole, with spec `[align][sign][0][width][,][.prec][type]`.
 pub fn format_value(value: &Value, spec: &FormatSpec, world: &RunWorld) -> String {
-    let (mut core, suffix, negative, numeric) = match value {
+    let input = match value {
         Value::Int(_) | Value::Fixed(_) => {
-            let exact = value.as_integer().expect("an integer").exact();
+            FormatInput::Integer(value.as_integer().expect("an integer").exact())
+        }
+        Value::Float(float) => FormatInput::Float(*float),
+        other => FormatInput::Text(render_display(other, world)),
+    };
+    format_input(input, spec)
+}
+
+pub(crate) enum FormatInput {
+    Integer(Exact),
+    Float(f64),
+    Text(String),
+}
+
+pub(crate) fn format_input(input: FormatInput, spec: &FormatSpec) -> String {
+    let (mut core, suffix, negative, numeric) = match input {
+        FormatInput::Integer(exact) => {
             let magnitude = exact.magnitude();
             let digits = match spec.kind {
                 Some(FmtKind::HexLower) => format!("{magnitude:x}"),
@@ -453,7 +470,7 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &RunWorld) -> Strin
             };
             (digits, "", exact.is_negative(), true)
         }
-        Value::Float(float) => {
+        FormatInput::Float(float) => {
             let magnitude = float.abs();
             let (body, suffix) = match (spec.kind, spec.precision) {
                 (Some(FmtKind::Percent), precision) => (render_percent(magnitude, precision), "%"),
@@ -467,7 +484,7 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &RunWorld) -> Strin
             // The sign bit, because `-0.0 < 0.0` is false and `{nz:.1}` must agree with `{nz}`.
             (body, suffix, float.is_sign_negative(), true)
         }
-        other => (render_display(other, world), "", false, false),
+        FormatInput::Text(text) => (text, "", false, false),
     };
 
     if spec.comma && numeric {
