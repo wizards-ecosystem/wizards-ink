@@ -1,10 +1,8 @@
 import std.crypto
-import std.env
 import std.fs
 import std.io
 import std.json
 import std.process
-import std.random
 import image
 import loader
 import manifest
@@ -16,6 +14,7 @@ import tool_launch_args
 import tool_launch_args.Options
 import tool_paths
 import tool_program
+import tool_stage
 
 pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     uses env, fs, io, proc, process, random
@@ -108,12 +107,12 @@ fn execute(
         flags.push("--")
         flags.extend(options.args)
     }
-    let directory = env.var("TMPDIR") ?? (env.var("TEMP") ?? "/tmp")
+    let directory = tool_stage.temporary()
     let dir = match fs.read_write(caps, directory) {
         Ok(dir) => dir
         Err(error) => return Err("cannot open {directory}: {manifest.reason(error)}")
     }
-    let name = ".wzi-{random.int(0, 2147483647)}-{random.int(0, 2147483647)}.wzm"
+    let name = ".wzi-{tool_stage.nonce()}.wzm"
     let file = match fs.create_private(dir, name) {
         Ok(file) => file
         Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
@@ -128,7 +127,7 @@ fn execute(
         }
     }
     let staged = Staged(dir, name, identity)
-    let result = match write(file, bytes) {
+    let result = match tool_stage.write(file, bytes) {
         Err(why) => Err(why)
         Ok(()) => {
             let path = tool_paths.join(directory, name)
@@ -167,39 +166,14 @@ fn discard(dir: fs.Dir, name: String, identity: String) -> Result<(), String> us
     }
 }
 
-fn write(file: fs.File, bytes: Bytes) -> Result<(), String> uses fs.write {
-    var file = file
-    var at = 0
-    while at < bytes.len() {
-        let end = min(at + 65536, bytes.len())
-        let count = match fs.write(&file, bytes[at..end]) {
-            Ok(count) => count
-            Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
-        }
-        if count <= 0 || count > end - at {
-            return Err("the staged program was not fully written")
-        }
-        at += count
-    }
-    file.close()
-    Ok(())
-}
-
 fn invoke(caps: Caps, host: String, argv: List<String>) -> Result<Int, String>
     uses env, process
 {
-    let vars = env.vars(caps)
-    var inherited = List<(String, String)>()
-    for name in env.names(vars) {
-        if let Some(value) = env.get(vars, name) {
-            inherited.push((name, value))
-        }
-    }
     let command = process.Command(
         exe: host,
         argv,
         cwd: ".",
-        env: inherited,
+        env: tool_stage.environment(caps),
         stdin: process.Stdio.Inherit,
         stdout: process.Stdio.Inherit,
         stderr: process.Stdio.Inherit,

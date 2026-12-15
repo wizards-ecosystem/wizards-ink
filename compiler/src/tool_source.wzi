@@ -1,0 +1,54 @@
+import std.fs
+import std.io
+import manifest
+import query_inputs
+import tool_paths
+
+pub fn read(caps: Caps, path: String) -> String uses fs.read, io, proc {
+    let (parent, name) = tool_paths.split(path.replace("\\", "/"))
+    let folder = match fs.read_only(caps, parent) {
+        Ok(folder) => folder
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    let bytes = match fs.read_bytes(folder, name) {
+        Ok(bytes) => bytes
+        Err(error) => {
+            io.eprint("error: {path}: {error}\n")
+            exit(1)
+        }
+    }
+    match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => {
+            io.eprint("error: {path}: not UTF-8\n")
+            exit(1)
+        }
+    }
+}
+
+pub fn package_level(
+    caps: Caps,
+    path: String,
+    running: manifest.Toolchain,
+) -> Result<String?, String>
+    uses fs.read
+{
+    let root = query_inputs.package_root(path.replace("\\", "/"))
+    let package = tool_paths.under(root, "wzi.toml")
+    let folder = match fs.read_only(caps, root) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read `{package}`: {error}")
+    }
+    let text = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(fs.Error.NotFound(_)) => return Ok(None)
+        Err(error) => return Err("cannot read `{package}`: {error}")
+    }
+    match manifest.read(package, text, true, running) {
+        Ok(file) => Ok(Some(file.level))
+        Err(error) => Err(error.message)
+    }
+}

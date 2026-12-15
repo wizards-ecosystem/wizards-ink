@@ -1,0 +1,41 @@
+import std.env
+import std.fs
+import std.random
+import manifest
+
+pub fn temporary() -> String uses env {
+    env.var("TMPDIR") ?? (env.var("TEMP") ?? "/tmp")
+}
+
+pub fn nonce() -> String uses random {
+    "{random.int(0, 2147483647)}-{random.int(0, 2147483647)}"
+}
+
+pub fn environment(caps: Caps) -> List<(String, String)> uses env {
+    let vars = env.vars(caps)
+    var inherited = List<(String, String)>()
+    for name in env.names(vars) {
+        if let Some(value) = env.get(vars, name) {
+            inherited.push((name, value))
+        }
+    }
+    inherited
+}
+
+pub fn write(file: fs.File, bytes: Bytes) -> Result<(), String> uses fs.write {
+    var file = file
+    var at = 0
+    while at < bytes.len() {
+        let end = min(at + 65536, bytes.len())
+        let count = match fs.write(&file, bytes[at..end]) {
+            Ok(count) => count
+            Err(error) => return Err("cannot stage program: {manifest.reason(error)}")
+        }
+        if count <= 0 || count > end - at {
+            return Err("the staged program was not fully written")
+        }
+        at += count
+    }
+    file.close()
+    Ok(())
+}

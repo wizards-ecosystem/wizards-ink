@@ -239,3 +239,30 @@ pub fn refuse(accepted: Spec, why: String, usage: String) uses io, proc {
     )
     exit(2)
 }
+
+pub fn separate(words: List<String>) -> (List<String>, List<String>) {
+    for at in 0..words.len() {
+        if words[at] == "--" {
+            return (words[0..at], words[at + 1..words.len()])
+        }
+    }
+    (words, [])
+}
+
+pub fn unsigned(value: String, width: Int) -> Uint64? {
+    if value == "" {
+        return None
+    }
+    var number = Uint64(0)
+    for byte in value.encode_utf8() {
+        if byte < 48 || byte > 57 {
+            return None
+        }
+        let shifted = number.checked_mul(Uint64(10)) ?? return None
+        number = shifted.checked_add(Uint64(Int(byte) - 48)) ?? return None
+    }
+    if width == 32 && number > Uint64(4294967295) {
+        return None
+    }
+    Some(number)
+}

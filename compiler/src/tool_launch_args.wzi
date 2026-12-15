@@ -25,20 +25,7 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         }
     }
     let (source, args) = if command == "run" {
-        var separator = words.len()
-        var at = 0
-        while at < words.len() {
-            if words[at] == "--" {
-                separator = at
-                break
-            }
-            at += 1
-        }
-        if separator == words.len() {
-            (words, [])
-        } else {
-            (words[0..separator], words[separator + 1..words.len()])
-        }
+        tool_args.separate(words)
     } else {
         (words, [])
     }
@@ -83,7 +70,9 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
         "--matrix-report-bytes",
     ] {
         if let Some(value) = parsed.values[name] {
-            if !unsigned(value, if name == "--max-call-depth" { 32 } else { 64 }) {
+            if tool_args
+                .unsigned(value, if name == "--max-call-depth" { 32 } else { 64 })
+                .is_none() {
                 let shown = diagnostics.visible(value)
                 tool_args.invalid(
                     choice(name, "{name} <VALUE>", []),
@@ -151,43 +140,6 @@ fn output_aliases(words: List<String>) -> List<String> {
         }
     }
     normalized
-}
-
-fn unsigned(value: String, width: Int) -> Bool {
-    let digits = "0123456789".chars()
-    if value == "" || !value.chars().all(fn(c) { digits.contains(c) }) {
-        return false
-    }
-    var first = 0
-    while first < value.len() && value.slice(first..first + 1) == "0" {
-        first += 1
-    }
-    let significant = value.slice(first..value.len())
-    if significant == "" {
-        return true
-    }
-    if width == 32 {
-        return match significant.parse_int() {
-            Ok(number) => number <= 4294967295
-            Err(_) => false
-        }
-    }
-    if significant.len() < 20 {
-        return true
-    }
-    if significant.len() != 20 {
-        return false
-    }
-    match significant.slice(0..19).parse_int() {
-        Ok(prefix) if prefix < 1844674407370955161 => true
-        Ok(prefix) if prefix == 1844674407370955161 => match significant
-            .slice(19..20)
-            .parse_int() {
-            Ok(last) => last <= 5
-            Err(_) => false
-        }
-        _ => false
-    }
 }
 
 fn choice(name: String, shown: String, values: List<String>) -> Choice {

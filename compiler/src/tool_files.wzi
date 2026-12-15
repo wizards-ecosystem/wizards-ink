@@ -84,6 +84,21 @@ pub fn cache(
     send(caps, tree, ["cache"], bytes)
 }
 
+pub fn scaffold(root: String, files: List<json.Value>) -> json.Value {
+    let directory = tool_json.object(
+        [
+            tool_json.member("root", json.Value.Text(root)),
+            tool_json.member("files", json.Value.Array(files)),
+        ],
+    )
+    tool_json.object(
+        [
+            tool_json.member("version", tool_json.number(1)),
+            tool_json.member("scaffold", directory),
+        ],
+    )
+}
+
 pub fn transact(
     caps: Caps,
     tree: toolchain.Tree,

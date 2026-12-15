@@ -1,15 +1,14 @@
 import std.fs
 import std.io
-import manifest
 import merge_clauses
 import merge_clauses.Outcome
 import merge_fallback
-import query_inputs
 import tool_args
 import tool_args.Spec
 import tool_files
 import tool_files.InstallFile
 import tool_paths
+import tool_source
 import toolchain
 
 pub fn run(caps: Caps, named: String?, words: List<String>)
@@ -27,10 +26,10 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             exit(1)
         }
     }
-    let base_text = read(caps, base)
-    let ours_text = read(caps, ours)
-    let theirs_text = read(caps, theirs)
-    let level = match package_level(caps, ours, tree.running) {
+    let base_text = tool_source.read(caps, base)
+    let ours_text = tool_source.read(caps, ours)
+    let theirs_text = tool_source.read(caps, theirs)
+    let level = match tool_source.package_level(caps, ours, tree.running) {
         Ok(level) => level
         Err(why) => {
             io.eprint("error: {why}\n")
@@ -76,31 +75,6 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     io.flush()
 }
 
-fn read(caps: Caps, path: String) -> String uses fs.read, io, proc {
-    let (parent, name) = tool_paths.split(path.replace("\\", "/"))
-    let folder = match fs.read_only(caps, parent) {
-        Ok(folder) => folder
-        Err(error) => {
-            io.eprint("error: {path}: {error}\n")
-            exit(1)
-        }
-    }
-    let bytes = match fs.read_bytes(folder, name) {
-        Ok(bytes) => bytes
-        Err(error) => {
-            io.eprint("error: {path}: {error}\n")
-            exit(1)
-        }
-    }
-    match bytes.decode_utf8() {
-        Ok(text) => text
-        Err(_) => {
-            io.eprint("error: {path}: not UTF-8\n")
-            exit(1)
-        }
-    }
-}
-
 fn prior(caps: Caps, path: String) -> Bytes? uses fs.read, io, proc {
     let (parent, name) = tool_paths.split(path.replace("\\", "/"))
     let folder = match fs.read_only(caps, parent) {
@@ -129,30 +103,6 @@ fn prior(caps: Caps, path: String) -> Bytes? uses fs.read, io, proc {
             io.eprint("error: {path}: {error}\n")
             exit(1)
         }
-    }
-}
-
-fn package_level(
-    caps: Caps,
-    ours: String,
-    running: manifest.Toolchain,
-) -> Result<String?, String>
-    uses fs.read
-{
-    let root = query_inputs.package_root(ours.replace("\\", "/"))
-    let package = tool_paths.under(root, "wzi.toml")
-    let folder = match fs.read_only(caps, root) {
-        Ok(folder) => folder
-        Err(error) => return Err("cannot read `{package}`: {error}")
-    }
-    let text = match fs.read_text(folder, "wzi.toml") {
-        Ok(text) => text
-        Err(fs.Error.NotFound(_)) => return Ok(None)
-        Err(error) => return Err("cannot read `{package}`: {error}")
-    }
-    match manifest.read(package, text, true, running) {
-        Ok(file) => Ok(Some(file.level))
-        Err(error) => Err(error.message)
     }
 }
 
