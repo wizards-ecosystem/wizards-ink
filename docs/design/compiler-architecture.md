@@ -210,7 +210,10 @@ ordered host requests with the VM. It can replay the same scheduling choices.
 Native bindings run their declared Wizzy twins under simulation. A binding without
 a twin fails at the call. For components, the reference uses the locked artifact
 and the shared Wasmtime host, with its own conversion between Core values and
-component values. Callable imports and guest resources remain outside this comparison.
+component values. An owned guest resource stays with the caller while arguments
+are checked. The guest takes it when the call begins. A borrow carries only the
+handle, and closing an owned resource invokes its guest destructor. Callable
+imports remain outside this comparison.
 
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported
