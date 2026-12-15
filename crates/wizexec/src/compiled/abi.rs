@@ -55,6 +55,14 @@ pub struct Text {
     pub len: u64,
 }
 
+#[repr(u32)]
+#[derive(Clone, Copy, Debug)]
+pub enum Admission {
+    Guest,
+    Cleanup,
+    Synthetic,
+}
+
 /// What a task's compiled code reads and writes of its task; one per task, at a fixed address while it lives.
 #[repr(C)]
 #[derive(Debug)]
@@ -62,6 +70,8 @@ pub struct Context {
     /// Calls this task has entered and not left, which each body's entry checks against `depth_limit`.
     pub depth: u32,
     pub depth_limit: u32,
+    /// Consumed at entry before any other call or checkpoint.
+    pub admission: Admission,
     /// Nonzero when a checkpoint has something to deliver: a cancellation, a scope's failure or a signal.
     pub interrupt: u32,
     /// Back edges and calls left before the task yields its turn.
@@ -78,6 +88,7 @@ impl Context {
         Self {
             depth: 0,
             depth_limit: 0,
+            admission: Admission::Guest,
             interrupt: 0,
             fuel: 0,
             floor: usize::MAX,
@@ -112,6 +123,7 @@ pub const TEXT_LEN: i32 = offset_of!(Text, len) as i32;
 pub const TEXT_BYTES: i32 = size_of::<Text>() as i32;
 pub const CONTEXT_DEPTH: i32 = offset_of!(Context, depth) as i32;
 pub const CONTEXT_DEPTH_LIMIT: i32 = offset_of!(Context, depth_limit) as i32;
+pub const CONTEXT_ADMISSION: i32 = offset_of!(Context, admission) as i32;
 pub const CONTEXT_INTERRUPT: i32 = offset_of!(Context, interrupt) as i32;
 pub const CONTEXT_FUEL: i32 = offset_of!(Context, fuel) as i32;
 pub const CONTEXT_FLOOR: i32 = offset_of!(Context, floor) as i32;

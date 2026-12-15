@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::module::Module;
 use cranelift::prelude::{InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::{BodyId, Mode, ParamMode, Reg, Shape, Type};
+use wizir::code::{BodyId, Mode, Op, ParamMode, Reg, Shape, Type};
 
 use super::body::Emit;
 use super::signatures::parts;
@@ -14,12 +14,29 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .load(types::I32, MemFlagsData::trusted(), self.ctx, offset)
     }
 
+    fn admission(&mut self, mode: abi::Admission) {
+        let value = self.b.ins().iconst(types::I32, mode as i64);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            value,
+            self.ctx,
+            abi::CONTEXT_ADMISSION,
+        );
+    }
+
+    pub(super) fn synthetic(&mut self) {
+        self.admission(abi::Admission::Synthetic);
+    }
+
     pub(super) fn enter(&mut self) {
-        let depth = self.context_word(abi::CONTEXT_DEPTH);
-        let depth = self.b.ins().iadd_imm_s(depth, 1);
-        self.b
+        let admission = self.context_word(abi::CONTEXT_ADMISSION);
+        self.admission(abi::Admission::Guest);
+        let guest = self
+            .b
             .ins()
-            .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
+            .icmp_imm_s(IntCC::Equal, admission, abi::Admission::Guest as i64);
+        let charge = self.b.ins().uextend(types::I32, guest);
+        let depth = self.b.ins().iadd(self.caller_depth, charge);
         let limit = self.context_word(abi::CONTEXT_DEPTH_LIMIT);
         let exceeded = self.b.ins().icmp(IntCC::UnsignedGreaterThan, depth, limit);
         let refused = self.b.create_block();
@@ -30,21 +47,32 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure();
         self.b.switch_to_block(entered);
-        self.checkpoint(false);
-    }
-
-    pub(super) fn checkpoint(&mut self, tick: bool) {
-        let mut needed = self.context_word(abi::CONTEXT_INTERRUPT);
-        if tick {
-            let fuel = self.context_word(abi::CONTEXT_FUEL);
-            let left = self.b.ins().iadd_imm_s(fuel, -1);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
+        let tick =
             self.b
                 .ins()
-                .store(MemFlagsData::trusted(), left, self.ctx, abi::CONTEXT_FUEL);
-            let empty = self.b.ins().icmp_imm_s(IntCC::Equal, left, 0);
-            let empty = self.b.ins().uextend(types::I32, empty);
-            needed = self.b.ins().bor(needed, empty);
-        }
+                .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
+        let tick = self.b.ins().uextend(types::I32, tick);
+        self.consume_fuel(tick);
+    }
+
+    pub(super) fn checkpoint(&mut self) {
+        let one = self.b.ins().iconst(types::I32, 1);
+        self.consume_fuel(one);
+    }
+
+    fn consume_fuel(&mut self, tick: Value) {
+        let interrupt = self.context_word(abi::CONTEXT_INTERRUPT);
+        let fuel = self.context_word(abi::CONTEXT_FUEL);
+        let left = self.b.ins().isub(fuel, tick);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), left, self.ctx, abi::CONTEXT_FUEL);
+        let empty = self.b.ins().icmp_imm_s(IntCC::Equal, left, 0);
+        let empty = self.b.ins().uextend(types::I32, empty);
+        let needed = self.b.ins().bor(interrupt, empty);
         let check = self.b.create_block();
         let done = self.b.create_block();
         self.b.ins().brif(needed, check, &[], done, &[]);
@@ -75,7 +103,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let id = self.compiler.declare(target)?;
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
-        self.checkpoint(true);
         let mut writebacks = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {
@@ -117,6 +144,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.take(reg);
             }
             args.extend(values);
+        }
+        if matches!(
+            self.body.code[self.pc],
+            Op::ConstRef(..) | Op::CallDefault(..)
+        ) {
+            self.synthetic();
         }
         let call = self.b.ins().call(function, &args);
         let returned = self.b.inst_results(call).to_vec();

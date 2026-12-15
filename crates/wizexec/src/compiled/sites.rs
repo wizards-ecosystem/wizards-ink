@@ -101,9 +101,10 @@ fn message(cause: &Cause) -> String {
 }
 
 fn location<'data>(failure: &Failure, sites: &'data [Site], names: &'data str) -> &'data str {
+    let caller = usize::from(matches!(failure.cause, Cause::Depth { .. }));
     failure
         .trace
-        .first()
+        .get(caller)
         .map_or("host entry (source caller unavailable)", |&site| {
             site_at(sites, site).location.text(names)
         })

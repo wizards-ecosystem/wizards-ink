@@ -17,6 +17,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) compiler: &'compile mut Compiler<'program, M>,
     pub(super) runtime: Runtime<FuncRef>,
     pub(super) ctx: Value,
+    pub(super) caller_depth: Value,
     pub(super) id: BodyId,
     pub(super) body: &'program Body,
     pub(super) typing: &'compile Typing,
@@ -54,12 +55,19 @@ pub(super) fn emit<M: Module>(
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     let ctx = b.block_params(entry)[0];
+    let caller_depth = b.ins().load(
+        types::I32,
+        cranelift::codegen::ir::MemFlagsData::trusted(),
+        ctx,
+        abi::CONTEXT_DEPTH,
+    );
     let failed = b.create_block();
     let mut emit = Emit {
         b,
         compiler,
         runtime,
         ctx,
+        caller_depth,
         id,
         body,
         typing,
@@ -121,7 +129,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         self.set(reg, &[next]);
                     }
                     if target as usize <= pc {
-                        self.checkpoint(true);
+                        self.checkpoint();
                     }
                     self.b.ins().jump(blocks[&target], &[]);
                 }
@@ -147,7 +155,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     if self.compiler.program.world.builtins[id.0 as usize].row.kind
                         == wizir::builtin::Builtin::Panic =>
                 {
-                    self.checkpoint(true);
+                    self.checkpoint();
                     self.panic(reg)?;
                 }
                 Op::Panic(reg) => self.panic(reg)?,
@@ -191,7 +199,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().brif(condition, yes, &[], no, &[]);
         if back {
             self.b.switch_to_block(taken);
-            self.checkpoint(true);
+            self.checkpoint();
             self.b.ins().jump(target, &[]);
         }
         self.b.switch_to_block(next);

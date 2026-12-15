@@ -329,7 +329,11 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
         };
         release = Release::Abandoned;
         // SAFETY: The table supplies the consuming entry for this concrete layout.
-        if unsafe { close(context, value.as_ptr()) } != abi::RETURNED {
+        let status = unsafe {
+            (*context).admission = abi::Admission::Cleanup;
+            close(context, value.as_ptr())
+        };
+        if status != abi::RETURNED {
             if result == abi::UNWINDING {
                 // SAFETY: Both this failure and the earlier one are still pending.
                 unsafe { wizzy_suppress(context) };
@@ -389,14 +393,14 @@ pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: Site
 }
 
 /// # Safety
-/// The context is active, with the rejected entry included in its depth.
+/// The context holds the active caller's depth.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteId) -> Status {
-    // SAFETY: The caller has just updated the active context's depth.
+    // SAFETY: The profile bounds the admitted depth well below u32::MAX.
     unsafe {
         let cause = Cause::Depth {
             limit: (*context).depth_limit,
-            attempted: (*context).depth,
+            attempted: (*context).depth + 1,
         };
         active(context, |task| task.unwind.raise(cause, Some(site)))
     }

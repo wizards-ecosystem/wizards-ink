@@ -18,7 +18,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         count: u32,
         writes: u32,
     ) -> Result<(), String> {
-        self.checkpoint(true);
+        self.checkpoint();
         let writes = &self.compiler.program.writebacks[writes as usize];
         match (kind, writes.as_slice()) {
             (B::ListNew | B::BytesNew, []) => self.list(dst, start, 0)?,

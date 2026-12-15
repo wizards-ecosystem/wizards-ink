@@ -117,19 +117,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
 
     pub(super) fn entry_failure(&mut self) {
         let mut failed = self.b.ins().iconst(types::I32, 1);
-        let retiring = self.compiler.program.cleanups[self.body.unwind[0] as usize].retiring;
         for (i, param) in self.body.params.iter().enumerate().rev() {
             let reg = i as Reg;
             if param.mode == ParamMode::Read {
                 continue;
             }
             if param.ownership.holds_resource() {
-                let closer = if retiring == Some(reg) {
-                    self.runtime.retire
-                } else {
-                    self.runtime.cleanup
-                };
-                failed = self.abandon(reg, closer, failed);
+                failed = self.abandon(reg, self.runtime.cleanup, failed);
             } else {
                 self.release(reg);
             }
@@ -141,16 +135,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         for reg in self.owners.keys().copied().collect::<Vec<_>>() {
             self.release(reg);
         }
-        let depth = self.b.ins().load(
-            types::I32,
+        self.b.ins().store(
             MemFlagsData::trusted(),
+            self.caller_depth,
             self.ctx,
             abi::CONTEXT_DEPTH,
         );
-        let depth = self.b.ins().iadd_imm_s(depth, -1);
-        self.b
-            .ins()
-            .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);
         self.b.ins().return_(results);
     }
 

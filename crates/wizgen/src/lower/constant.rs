@@ -84,12 +84,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().jump(trace, &[]);
 
         self.b.switch_to_block(first);
-        self.checkpoint(true);
         let function = self.compiler.declare(target)?;
         let function = self
             .compiler
             .module
             .declare_func_in_func(function, self.b.func);
+        self.synthetic();
         let call = self.b.ins().call(function, &[self.ctx]);
         let results = self.b.inst_results(call).to_vec();
         self.b.ins().brif(results[0], failed, &[], store, &[]);
