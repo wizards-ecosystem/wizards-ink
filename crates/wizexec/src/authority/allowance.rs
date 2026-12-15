@@ -351,7 +351,7 @@ impl Withheld {
                 .collect::<Vec<_>>()
                 .join(" ");
             lines.push(format!(
-                "error: {subject} {verb} {}, which you did not allow\n  = help: add {flags}, or drop the flags to grant everything it declares",
+                "error: {subject} {verb} {}, which you did not allow\n  = help: add {flags}, or drop the flags for an open launch",
                 self.effects.join(", ")
             ));
         }
@@ -363,7 +363,7 @@ impl Withheld {
         }
         for reach in &self.native {
             lines.push(format!(
-                "error: {subject} {verb} the {} binding `{}`, {}, and you did not allow it\n  = help: add --allow native:{}, or drop the flags to grant everything it declares",
+                "error: {subject} {verb} the {} binding `{}`, {}, and you did not allow it\n  = help: add --allow native:{}, or drop the flags for an open launch",
                 reach.class.name(),
                 reach.binding,
                 reach.hazard(),

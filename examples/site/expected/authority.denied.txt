@@ -1,2 +1,2 @@
 error: this program uses fs.read, which you did not allow
-  = help: add --allow fs.read, or drop the flags to grant everything it declares
+  = help: add --allow fs.read, or drop the flags for an open launch

@@ -61,7 +61,7 @@ stock.txt holds 5 orders
 audit closed with 2 entries
 $ wzi run examples/site/audit.wzi --allow io
 error: this program uses fs.read, which you did not allow
-  = help: add --allow fs.read, or drop the flags to grant everything it declares
+  = help: add --allow fs.read, or drop the flags for an open launch
 ```
 
 Run from another directory, `try` returns `NotFound("examples/site")` and the audit still closes.

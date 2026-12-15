@@ -100,10 +100,10 @@ fn main(caps: Caps) uses io, fs.read {
 
 ## Layer 3: launch flags
 
-A whole-program grant is a flag on the launch command, not a language block: a
-launch is refused unless the grant covers what the checked entry needs, and the root
-`main` receives is that need, not the grant
-([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)):
+The host traces the verified program from the entry to the host operations and
+native bindings it can reach. Launch flags must cover those operations. The root
+that `main` receives holds only the effects that walk found, with any bounds from
+the flags ([ADR-0237](../decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)).
 
 ```bash
 wzi run app.wzi --allow io --allow fs.read
@@ -114,15 +114,14 @@ A refused launch names what is missing, and the program does not start:
 
 ```text
 error: this program uses io, which you did not allow
-  = help: add --allow io, or drop the flags to grant everything it declares
+  = help: add --allow io, or drop the flags for an open launch
 ```
 
-**Built today, whole effects only.** A grant is a namespace, so `--allow fs` covers both
-halves of it, and the check happens *before* `main` runs. Nothing the entry can reach is
-outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
-turns one into authority the check did not see, so refusing to start covers everything the
-run could do at effect granularity. Native code is the one reach the effect set does not
-describe: an `opaque-native` binding is full-authority-equivalent whatever its contract's `uses` row
+A grant is a namespace, so `--allow fs` covers both halves of it. The check happens
+before `main` runs. Receiving a `Caps` adds no effect. A source declaration can
+describe a wider set of effects than the compiled code reaches.
+
+An `opaque-native` binding has full host authority whatever its contract's `uses` row
 says, and a `trusted-native` binding's row is written by the binding's author and trusted, not
 enforced. A restricted launch refuses a program that reaches a binding of either class unless
 `--allow native:<module>.<binding>` names it, refuses a `native:` grant that names no binding the
@@ -140,11 +139,9 @@ no target form is **refused with a message** rather than silently widened. A `ne
 is a host and an optional port (`--allow net.connect:api.example.com:443`), checked when
 `net.host` narrows the root and again at every resolved address.
 
-The same two flags gate `wzi test` and `wzi repl`. A test run starts only when the ground
-effects of the selected test blocks are inside the grant, checked before any test runs; a
-session entry is refused before it runs when the clause `main` would then earn exceeds what
-the session was started with. `wzi capabilities` already reported what a program's tests
-could do; this is the enforcement half of that report.
+The same flags gate `wzi test` and `wzi repl`. The host checks the combined
+requirements of the selected tests before running the first one. A REPL checks
+each new entry against the session's grants before executing it.
 
 A flag is a filter, never a shape: `--allow fs` on a program that reads grants `fs.read`
 and leaves no `fs` for a later `fs.write` to be derived from, and running with no flags is

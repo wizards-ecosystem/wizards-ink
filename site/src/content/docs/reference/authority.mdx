@@ -7,10 +7,11 @@ sidebar:
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Authority is what code may access or cause. The compiler infers it from the effects of the
-whole call graph; `wzi capabilities` reports it, and a launch that grants less than the
-entry needs is refused before `main` runs. A permitted launch hands `main(caps: Caps)` the
-root capability, which the standard modules narrow into the values their operations take.
+Authority is what code may access or cause. `wzi capabilities` reports the effects
+the compiler infers from source. At launch the host checks which operations the
+compiled program can reach. If the flags grant too little, it refuses to start.
+Otherwise it hands `main(caps: Caps)` the root capability, which the standard
+modules narrow into the values their operations take.
 
 <WizzyExample name="authority" />
 
@@ -33,7 +34,7 @@ guest output:
 
 ```text
 error: this program uses fs.read, which you did not allow
-  = help: add --allow fs.read, or drop the flags to grant everything it declares
+  = help: add --allow fs.read, or drop the flags for an open launch
 ```
 
 ## Grants
