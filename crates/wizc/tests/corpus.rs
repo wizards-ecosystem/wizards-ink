@@ -1821,17 +1821,16 @@ fn executable_against_vm(
         let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
             ExecutableError::Failed(format!("mono image does not compile: {error}"))
         })?;
-        let launch = if let StandaloneWorld::Network { listener, .. } = &world {
-            let port = listener.local_addr()?.port();
-            let allowance = Allowance::parse(
-                &[
-                    "io".into(),
-                    "time".into(),
-                    format!("net.connect:127.0.0.1:{port}"),
-                ],
-                false,
-            )
-            .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+        let launch = if let StandaloneWorld::Network { listeners, .. } = &world {
+            let mut grants = vec!["io".into(), "time".into()];
+            for listener in listeners {
+                grants.push(format!(
+                    "net.connect:127.0.0.1:{}",
+                    listener.local_addr()?.port()
+                ));
+            }
+            let allowance = Allowance::parse(&grants, false)
+                .map_err(|error| ExecutableError::Failed(error.to_string()))?;
             Launch::derive(&mono, &allowance)
                 .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?
         } else {
@@ -1952,13 +1951,14 @@ enum StandaloneWorld<'case> {
     Plain,
     Process(String, Vec<u8>),
     Network {
-        listener: std::net::TcpListener,
+        listeners: Vec<std::net::TcpListener>,
         action: NetworkAction<'case>,
     },
 }
 
 enum NetworkAction<'case> {
     Reply(&'case [u8]),
+    Replies(Vec<&'case [u8]>),
     AwaitEof,
 }
 
@@ -1969,6 +1969,10 @@ const PARKED_READ_CASE: &str = concat!(
 const CANCELLED_READ_CASE: &str = concat!(
     "crates/wizc/tests/programs/capabilities/",
     "a_cancelled_projected_read_closes_its_socket.wzi",
+);
+const HTTP_HEADERS_CASE: &str = concat!(
+    "crates/wizc/tests/programs/http/",
+    "a_head_two_parsers_could_read_differently_is_refused.wzi",
 );
 const REVOCATION_MARKER: &[u8] = b"revoked\n";
 const CANCELLATION_MARKER: &[u8] = b"connection closed\nsupervised: cancel the reader\n";
@@ -2049,7 +2053,43 @@ fn standalone_world<'case>(
         }
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        return Ok(StandaloneWorld::Network { listener, action });
+        return Ok(StandaloneWorld::Network {
+            listeners: vec![listener],
+            action,
+        });
+    }
+    if case.label == HTTP_HEADERS_CASE
+        && world.processes.is_empty()
+        && world.network.names.is_empty()
+        && world.network.clients.is_empty()
+        && case.allow.is_empty()
+        && world.network.servers.len() == 6
+        && world
+            .network
+            .servers
+            .iter()
+            .enumerate()
+            .all(|(index, server)| {
+                server.address == "10.0.0.5"
+                    && server.port == 80 + index as u16
+                    && server.response.len() == 1
+                    && !server.refuse
+                    && server.delay_ms == 0
+            })
+        && case.stdin == b"10.0.0.5\n80\n81\n82\n83\n84\n85\n"
+    {
+        let mut listeners = Vec::new();
+        let mut responses = Vec::new();
+        for server in &world.network.servers {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+            listener.set_nonblocking(true)?;
+            listeners.push(listener);
+            responses.push(server.response[0].as_bytes());
+        }
+        return Ok(StandaloneWorld::Network {
+            listeners,
+            action: NetworkAction::Replies(responses),
+        });
     }
     Err(unsupported())
 }
@@ -2088,9 +2128,12 @@ fn run_alone(
     let inputs = directory.join("inputs");
     seed_working_directory(&inputs, case);
     let input = match &world {
-        StandaloneWorld::Network { listener, .. } => {
-            let port = listener.local_addr()?.port();
-            format!("127.0.0.1\n{port}\n").into_bytes()
+        StandaloneWorld::Network { listeners, .. } => {
+            let mut input = b"127.0.0.1\n".to_vec();
+            for listener in listeners {
+                input.extend_from_slice(format!("{}\n", listener.local_addr()?.port()).as_bytes());
+            }
+            input
         }
         StandaloneWorld::Process(name, bytes) => {
             write_executable(&inputs.join(name), bytes);
@@ -2150,13 +2193,13 @@ fn run_scripted(
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let network = match world {
-        StandaloneWorld::Network { listener, action } => Some((listener, action)),
+        StandaloneWorld::Network { listeners, action } => Some((listeners, action)),
         _ => None,
     };
     let marker = match &network {
         Some((_, NetworkAction::Reply(_))) => REVOCATION_MARKER,
         Some((_, NetworkAction::AwaitEof)) => CANCELLATION_MARKER,
-        None => &[],
+        Some((_, NetworkAction::Replies(_))) | None => &[],
     };
     let (seen, wait) = std::sync::mpsc::sync_channel(1);
     std::thread::scope(|threads| {
@@ -2174,7 +2217,7 @@ fn run_scripted(
             Ok::<_, std::io::Error>(bytes)
         });
         let status = (|| {
-            if let Some((listener, action)) = &network {
+            if let Some((listeners, action)) = &network {
                 if matches!(action, NetworkAction::AwaitEof) {
                     child
                         .stdin
@@ -2187,18 +2230,34 @@ fn run_scripted(
                         "the executable did not announce the network reply",
                     ));
                 }
-                let (mut stream, peer) = listener.accept()?;
-                if peer.ip() != std::net::Ipv4Addr::LOCALHOST {
-                    return Err(std::io::Error::other(
-                        "unexpected connection to the fixture",
-                    ));
-                }
                 match action {
                     NetworkAction::Reply(response) => {
+                        let mut stream = accept_loopback(&listeners[0], deadline)?;
                         stream.set_write_timeout(Some(limit))?;
                         stream.write_all(response)?;
                     }
+                    NetworkAction::Replies(responses) => {
+                        for (listener, response) in listeners.iter().zip(responses) {
+                            let mut stream = accept_loopback(listener, deadline)?;
+                            stream.set_read_timeout(Some(limit))?;
+                            stream.set_write_timeout(Some(limit))?;
+                            let mut request = Vec::new();
+                            while !request.ends_with(b"\r\n\r\n") {
+                                if request.len() == 8192 {
+                                    return Err(std::io::Error::other(
+                                        "the HTTP request is too long",
+                                    ));
+                                }
+                                let mut byte = [0];
+                                stream.read_exact(&mut byte)?;
+                                request.push(byte[0]);
+                            }
+                            stream.write_all(response)?;
+                            stream.shutdown(std::net::Shutdown::Write)?;
+                        }
+                    }
                     NetworkAction::AwaitEof => {
+                        let mut stream = accept_loopback(&listeners[0], deadline)?;
                         stream.set_read_timeout(Some(limit))?;
                         if stream.read(&mut [0])? != 0 || child.try_wait()?.is_some() {
                             return Err(std::io::Error::other(
@@ -2237,6 +2296,29 @@ fn run_scripted(
             stderr: stderr?,
         })
     })
+}
+
+fn accept_loopback(
+    listener: &std::net::TcpListener,
+    deadline: std::time::Instant,
+) -> std::io::Result<std::net::TcpStream> {
+    loop {
+        match listener.accept() {
+            Ok((stream, peer)) if peer.ip() == std::net::Ipv4Addr::LOCALHOST => return Ok(stream),
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "unexpected connection to the fixture",
+                ));
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(unix)]

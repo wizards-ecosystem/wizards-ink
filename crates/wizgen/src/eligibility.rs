@@ -204,6 +204,8 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
         Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
             (path == 0
                 || field_path(program, path).is_some()
+                || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Copy)))
+                    && indexed_path(program, path).is_some()
                 || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move)))
                     && projected_move(program, path))
                 && (body.result_ownership[pc] != OwnershipClass::Resource
