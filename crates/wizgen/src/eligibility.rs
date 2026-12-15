@@ -553,10 +553,12 @@ pub(super) fn path_is_empty(program: &Program, path: u32) -> bool {
 
 pub(super) fn indexed_path(program: &Program, path: u32) -> Option<&[Proj]> {
     let parts = program.paths.get(path as usize)?;
-    (parts.iter().any(|part| matches!(part, Proj::Index(_)))
+    (parts
+        .iter()
+        .any(|part| matches!(part, Proj::Index(_) | Proj::Payload(..)))
         && parts
             .iter()
-            .all(|part| matches!(part, Proj::Field(_) | Proj::Index(_))))
+            .all(|part| matches!(part, Proj::Field(_) | Proj::Index(_) | Proj::Payload(..))))
     .then_some(parts)
 }
 
