@@ -61,7 +61,9 @@ impl Vm<'_> {
             return Ok(Vec::new());
         }
         match self.resolved_slot(slot) {
-            Slot::Direct(value) => self.resolve_projection(value, prefix, projs, base, site),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => {
+                self.resolve_projection(value, prefix, projs, base, site)
+            }
             Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
             _ => {
                 Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
@@ -82,7 +84,9 @@ impl Vm<'_> {
             return self.read_checked(base, src, site);
         }
         match self.resolved_slot(base + src as usize) {
-            Slot::Direct(value) => self.project_ref(value, projs, base, site, as_place),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => {
+                self.project_ref(value, projs, base, site, as_place)
+            }
             Slot::Cell(cell) => self.project_ref(&cell.borrow(), projs, base, site, as_place),
             Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit | Slot::Uninit => {
                 Err(self.raise_boxed(site.module, site.span, "invalid WIR projection base".into()))
@@ -190,7 +194,12 @@ impl Vm<'_> {
             }
             (Proj::Slice(range), Value::List(items)) => {
                 let (start, end) = self.slice_bounds(base, range, items.len(), site)?;
-                Ok(Cow::Owned(Value::List(items.slice(start, end))))
+                let window = items
+                    .try_slice(start, end, |bytes| {
+                        self.memory.reserve(self.current_key(), bytes).map(Some)
+                    })
+                    .map_err(|limit| self.allocation_failure(limit, site))?;
+                Ok(Cow::Owned(Value::List(window)))
             }
             (Proj::Slice(range), Value::Bytes(bytes)) => {
                 let (start, end) = self.slice_bounds(base, range, bytes.len(), site)?;

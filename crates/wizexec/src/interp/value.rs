@@ -545,11 +545,22 @@ impl Value {
     }
 
     pub(crate) fn select_value(&self, path: &[ValueProjection]) -> Option<Cow<'_, Self>> {
-        let (value, window) = self.selected_window(path)?;
-        match (&*value, window) {
-            (Self::List(items), Some((start, end))) => {
-                Some(Cow::Owned(Self::List(items.slice(start, end))))
-            }
+        self.try_select(path, |_| Ok::<_, std::convert::Infallible>(None))
+            .unwrap()
+    }
+
+    pub fn try_select<E>(
+        &self,
+        path: &[ValueProjection],
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Option<Cow<'_, Self>>, E> {
+        let Some((value, window)) = self.selected_window(path) else {
+            return Ok(None);
+        };
+        Ok(match (&*value, window) {
+            (Self::List(items), Some((start, end))) => Some(Cow::Owned(Self::List(
+                items.try_slice(start, end, reserve)?,
+            ))),
             (Self::Bytes(bytes), Some((start, _)))
                 if matches!(path.last(), Some(ValueProjection::Index(_))) =>
             {
@@ -560,7 +571,7 @@ impl Value {
             }
             (_, None) => Some(value),
             _ => None,
-        }
+        })
     }
 
     pub fn field(&self, field: u32) -> Option<&Self> {

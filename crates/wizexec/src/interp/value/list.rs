@@ -744,6 +744,16 @@ impl WzList {
     /// leaves out, which must retire with the last list that shows it ([ADR-0209]).
     #[must_use]
     pub fn slice(&self, start: usize, end: usize) -> Self {
+        self.try_slice(start, end, |_| Ok::<_, std::convert::Infallible>(None))
+            .unwrap()
+    }
+
+    pub fn try_slice<E>(
+        &self,
+        start: usize,
+        end: usize,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
         debug_assert!(start <= end && end <= self.len);
         let mut window = Self {
             storage: self.storage.clone(),
@@ -754,9 +764,9 @@ impl WzList {
             && super::channels_live()
             && Value::List(self.clone()).reaches_channel()
         {
-            window.detach_visible_if_shared();
+            window.prepare_write(0, None, reserve)?;
         }
-        window
+        Ok(window)
     }
 
     pub fn push(&mut self, value: Value) {

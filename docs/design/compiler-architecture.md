@@ -259,7 +259,9 @@ queues reserve their nodes and buffers. Before a list or queue builtin
 writes, it reserves growth or a private copy of the visible contents.
 Nested writes separate shared blocks as they descend. A list or byte
 slice narrows the range of the next operation without allocating a
-temporary window. Maps and sets share one table whose bucket chains
+temporary window. A list slice that must release excluded channels
+reserves a private copy of its visible elements. A borrowed slice keeps
+that window for the duration of the loan. Maps and sets share one table whose bucket chains
 point into the insertion order. Growth reserves both arrays before a
 write takes its input. Joining, repeating and replacing text reserve
 the output before copying. Host text and byte buffers transfer their

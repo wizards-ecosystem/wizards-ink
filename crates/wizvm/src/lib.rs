@@ -116,6 +116,7 @@ enum Slot {
     Direct(Value),
     Cell(Heap<RefCell<Value>>),
     Borrowed(usize),
+    BorrowedWindow(Value),
     BorrowedPlace {
         owner: usize,
         path: Vec<wizexec::interp::value::ValueProjection>,
@@ -123,6 +124,13 @@ enum Slot {
 }
 
 impl Slot {
+    fn is_borrowed(&self) -> bool {
+        matches!(
+            self,
+            Self::Borrowed(_) | Self::BorrowedWindow(_) | Self::BorrowedPlace { .. }
+        )
+    }
+
     fn from_value(value: Value) -> Self {
         match value {
             Value::Int(value) => Self::Int(value),
@@ -1782,7 +1790,7 @@ fn parameter_drops(args: &[Slot], params: &[ParamDecl]) -> Vec<CleanupDrop> {
         .zip(params)
         .enumerate()
         .rev()
-        .filter(|(_, (slot, _))| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
+        .filter(|(_, (slot, _))| !slot.is_borrowed())
         .map(|(slot, (_, param))| {
             CleanupDrop::intact(slot as u32, param.ownership == OwnershipClass::Resource)
         })

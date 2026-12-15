@@ -360,7 +360,7 @@ fn session_cell(held: Slot, cells: &mut heap::Nodes<RefCell<Value>>) -> Slot {
         Slot::Direct(value) => value,
         Slot::Uninit => return Slot::Uninit,
         Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
-        Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+        Slot::Borrowed(_) | Slot::BorrowedWindow(_) | Slot::BorrowedPlace { .. } => {
             unreachable!("session state stores values, not runtime borrows")
         }
     };

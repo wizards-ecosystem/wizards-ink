@@ -183,9 +183,7 @@ impl Vm<'_> {
             if admitted && info.cells.binary_search(&index).is_ok() {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
-            } else if info.typing.scalar[index as usize]
-                && matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. })
-            {
+            } else if info.typing.scalar[index as usize] && slot.is_borrowed() {
                 // A scalar parameter owns its value, so no loan of a caller's slot outlives entry.
                 self.regs[base + index as usize] = Slot::from_value(self.materialize(slot));
             } else {
@@ -330,7 +328,7 @@ impl Vm<'_> {
             Slot::Float(value) => Slot::Float(*value),
             Slot::Bool(value) => Slot::Bool(*value),
             Slot::Unit => Slot::Unit,
-            Slot::Direct(value) => Slot::Direct(value.clone()),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => Slot::Direct(value.clone()),
             Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
             Slot::BorrowedPlace { owner, path } => {
                 Slot::from_value(self.read_borrowed_place(*owner, path))
@@ -355,7 +353,7 @@ impl Vm<'_> {
         path: &[wizexec::interp::value::ValueProjection],
     ) -> Option<Value> {
         match self.resolved_slot(owner) {
-            Slot::Direct(value) => value.copy_selected(path),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => value.copy_selected(path),
             Slot::Cell(cell) => cell.borrow().copy_selected(path),
             _ => None,
         }
@@ -400,10 +398,30 @@ impl Vm<'_> {
             }
         }
         fields = self.resolve_projection_slot(owner, &fields, projections, base, site)?;
-        self.regs[base + dst as usize] = Slot::BorrowedPlace {
-            owner,
-            path: fields,
+        let loan = if matches!(
+            fields.last(),
+            Some(wizexec::interp::value::ValueProjection::Slice(..))
+        ) {
+            let select = |value: &Value| {
+                value
+                    .try_select(&fields, |bytes| {
+                        self.memory.reserve(self.current_key(), bytes).map(Some)
+                    })
+                    .map(|window| window.expect("a validated slice has a window").into_owned())
+                    .map_err(|limit| self.allocation_failure(limit, site))
+            };
+            Slot::BorrowedWindow(match self.resolved_slot(owner) {
+                Slot::Direct(value) | Slot::BorrowedWindow(value) => select(value)?,
+                Slot::Cell(cell) => select(&cell.borrow())?,
+                _ => unreachable!("a validated slice has a list or byte source"),
+            })
+        } else {
+            Slot::BorrowedPlace {
+                owner,
+                path: fields,
+            }
         };
+        self.regs[base + dst as usize] = loan;
         Ok(())
     }
 
@@ -422,7 +440,7 @@ impl Vm<'_> {
             Slot::Float(value) => Value::Float(*value),
             Slot::Bool(value) => Value::Bool(*value),
             Slot::Unit => Value::Unit,
-            Slot::Direct(value) => value.clone(),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => value.clone(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
         })
@@ -619,7 +637,7 @@ impl Vm<'_> {
             Slot::Float(value) => Value::Float(value),
             Slot::Bool(value) => Value::Bool(value),
             Slot::Unit => Value::Unit,
-            Slot::Direct(value) => value,
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => value,
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(owner),
             Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(owner, &path),
@@ -633,7 +651,7 @@ impl Vm<'_> {
             Slot::Float(value) => Value::Float(*value),
             Slot::Bool(value) => Value::Bool(*value),
             Slot::Unit => Value::Unit,
-            Slot::Direct(value) => value.clone(),
+            Slot::Direct(value) | Slot::BorrowedWindow(value) => value.clone(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(*owner),
             Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
@@ -715,7 +733,7 @@ impl Vm<'_> {
                 self.regs[at] = Slot::Cell(cell);
                 value
             }
-            Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+            Slot::Borrowed(_) | Slot::BorrowedWindow(_) | Slot::BorrowedPlace { .. } => {
                 unreachable!("cleanup owners are not borrowed")
             }
             slot => self.materialize(slot),
