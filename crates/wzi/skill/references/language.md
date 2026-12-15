@@ -15,13 +15,13 @@ Sections, by the line of this file each starts on:
 - 759: Interfaces and generics
 - 817: Effects and `uses`
 - 856: Capabilities and `main(caps: Caps)`
-- 958: Resources and cleanup
-- 1033: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1199: Tests
-- 1240: Modules and packages
-- 1301: The standard library
-- 1368: The command line
-- 1384: Habits from other languages
+- 960: Resources and cleanup
+- 1035: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1201: Tests
+- 1242: Modules and packages
+- 1303: The standard library
+- 1370: The command line
+- 1386: Habits from other languages
 
 # Writing Wizzy
 

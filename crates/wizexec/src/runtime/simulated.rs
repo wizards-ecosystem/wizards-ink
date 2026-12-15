@@ -453,9 +453,8 @@ impl SimulationDriver {
                 Ok(FsReply::Done)
             }
             FsRequest::Lock { file } => {
-                let (path, node) = match self.handles.open.get(file) {
-                    Some(Open::File { path, node, .. }) => (path, node),
-                    _ => return Err(Self::unknown(*file)),
+                let Some(Open::File { path, node, .. }) = self.handles.open.get(file) else {
+                    return Err(Self::unknown(*file));
                 };
                 let held = self.handles.open.iter().any(|(other, open)| {
                     other != file
