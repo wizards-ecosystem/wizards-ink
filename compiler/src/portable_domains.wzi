@@ -1,4 +1,4 @@
-import declare
+import query_inputs.Snapshot
 import tree.NodeId
 import typed
 import types
@@ -8,14 +8,9 @@ import view
 import wirm
 import wirm.Callee
 import wirm.Definition
-import world
 
-pub fn refusal(
-    lowered: wirm.Program,
-    found: world.World,
-    units: List<declare.Unit>,
-    checked: List<typed.Body>,
-) -> String? {
+pub fn refusal(lowered: wirm.Program, checked: Snapshot) -> String? {
+    let found = checked.analysis.program.world
     let entry = lowered.main ?? return None
     var reached = Set<Int>()
     var pending = [lowered.functions[entry.function.index].body.index]
@@ -38,9 +33,11 @@ pub fn refusal(
         }
     }
     var functions = Map<Int, typed.Body>()
-    for body in checked {
-        if let typed.Owner.OfFunction(index) = body.owner {
-            functions[index] = body
+    for module in checked.analysis.program.modules {
+        for body in module.bodies {
+            if let typed.Owner.OfFunction(index) = body.owner {
+                functions[index] = body
+            }
         }
     }
     for function in lowered.functions {
@@ -52,11 +49,12 @@ pub fn refusal(
             Definition.FunctionDef(index) => index
             _ => continue
         }
-        let typed_body = functions[index] ?? panic("a lowered function has no typed body")
+        let typed_body =
+            functions[index] ?? return Some("a lowered function has no typed body")
         if typed_body.module < found.hosts {
             continue
         }
-        let syntax = units[typed_body.module - found.hosts].syntax
+        let syntax = checked.declarations[typed_body.module - found.hosts].syntax
         var earliest: (Int, Int, Int, String)? = None
         for row in 0..typed_body.types.len() {
             let ty = typed_body.types[row] ?? continue

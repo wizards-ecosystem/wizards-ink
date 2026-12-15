@@ -6,9 +6,11 @@ import std.json
 import std.process
 import std.random
 import diagnostics
+import image
 import loader
 import lower_world.Unlowered
 import manifest
+import portable_domains
 import program_image
 import query_authority
 import query_inputs
@@ -118,8 +120,7 @@ fn compile(
     caps: Caps,
     standard: String,
     checked: Snapshot,
-    every: Bool,
-    portable: Bool,
+    options: Options,
 ) -> Result<Bytes, String>
     uses fs.read
 {
@@ -132,7 +133,9 @@ fn compile(
         Err(error) =>
             return Err("cannot read instructions.toml: {manifest.reason(error)}")
     }
-    match program_image.encode(
+    let every =
+        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
+    let program = match program_image.prepare(
         checked.analysis,
         checked.modules,
         checked.declarations,
@@ -140,12 +143,17 @@ fn compile(
         table,
         checked.package.map(fn(package) { package.root }),
         every,
-        portable,
     ) {
-        Ok(bytes) => Ok(bytes)
-        Err(Broken(why)) => Err("defect {why}")
-        Err(NotYet(what)) => Err("not-yet {what}")
+        Ok(program) => program
+        Err(Broken(why)) => return Err("defect {why}")
+        Err(NotYet(what)) => return Err("not-yet {what}")
     }
+    if options.emit == "image" {
+        if let Some(why) = portable_domains.refusal(program, checked) {
+            return Err(why)
+        }
+    }
+    Ok(image.encode(program))
 }
 
 fn execute(
@@ -157,9 +165,7 @@ fn execute(
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
-    let every =
-        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
-    let image = try compile(caps, tree.standard, checked, every, options.emit == "image")
+    let compiled = try compile(caps, tree.standard, checked, options)
     let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
     let host = tool_paths.join(tree.root, "lib/wizzy/bin/wizhost{suffix}")
     var flags = options.host
@@ -174,7 +180,7 @@ fn execute(
     } else {
         Bytes()
     }
-    bytes.extend(image)
+    bytes.extend(compiled)
     if command == "run" {
         let entry = options.file ?? "."
         flags.push("--entry={entry}")

@@ -146,9 +146,12 @@ zero-parameter `main` stays portable, and the portable capability ABI belongs to
 versioned image. `wizrt` is unchanged by this: its verifier already requires an entry with
 no parameters, and that rule is part of what makes an artifact's entry shape unforgeable.
 
-This is a closed migration boundary, not a source subset interpreted by a second compiler.
-`wizc` first produces its checked VM program and then translates supported operations one
-for one. Adding an operation requires its portable representation, decoder validation,
+Both frontends check the typed expressions of reachable functions, including
+parameter defaults, before types can disappear during translation. Stage 0
+passes its checked program directly to the encoder. The Wizzy frontend sends
+WIR-M to the private host, which verifies the image and uses the same encoder.
+The encoder checks the entry, signatures and operations it translates.
+Adding an operation requires its portable representation, decoder validation,
 runtime implementation, compiler/runtime differential fixture, and a refusal test for the
 old boundary.
 

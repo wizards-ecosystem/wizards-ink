@@ -1329,6 +1329,15 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
+The staged `bin/wzi` is still stage 0. To run a Wizzy-built frontend against
+that tree, pass its root with `--toolchain`. For example, from the repository
+root, with B and its toolchain in the current directory,
+
+```sh
+./B --toolchain toolchain run examples/v0.1/tests.wzi --allow io
+./B --toolchain toolchain test examples/v0.1/tests.wzi --filter percentage --json
+```
+
 Full toolchain staging enables `wzi/image-host` and installs the private host
 at `lib/wizzy/bin/wizhost`. It reads a WIR-M image from a file or
 from standard input (`-`). It verifies the image before selecting an entry or
@@ -1341,20 +1350,40 @@ rejects such an image. Shadow registers must be separate from entry values.
 wizhost run app.wzm --project . --allow io --entry app.wzi -- argument
 wizhost test app.wzm --project . --filter parser --json
 wizhost build app-mono.wzm --project . --output app
+wizhost portable sums.wzm --output sums.wzb
 ```
 
 `run` and `test` use the VM. The frontend prepares the instances for `build`,
 including the erased bodies that polymorphic recursion needs. The host compiles
 each body and links with the installed native runtime. Each command derives the
 launch from the verified code. Only an explicit `--project` supplies a lock.
-Source audits still run through the source CLI, which can supply the manifest
-of declared and inferred effects.
+The frontend writes the program to a private file so the guest inherits
+standard input. On Unix the host borrows the terminal from a foreground
+launcher for the duration of the run. With `--audit`, a byte count separates
+the frontend's JSON manifest from the image. The host checks the digest of
+the whole file before decoding either part. Only the audit report uses
+the source manifest. Grants and loading decisions come from the verified
+program and the launch arguments.
+
+`check`, `run`, `test` and `build` share package preparation. Unless
+`--offline` is set, the frontend reads the named registries to check the
+pinned versions and fetch missing artifacts. The loader verifies cached
+files against the lock in either mode. `add` and `update` select the
+greatest required minimum for each package identity, assess the new lock
+against policy and commit the changed manifest and lock together.
 
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
 
-Both CLIs share the [file transaction](../../crates/wzi/src/transaction.rs).
+For a cache write, `wizfiles` reads one line of JSON with the root, tree
+digest, paths and lengths, then the exact bytes of each file in path order.
+The package store checks names, sizes and digest before publication. An
+existing directory must contain the same files, even if another writer
+created it during publication.
+
+Both CLIs use the [file transaction](../../crates/wzi/src/transaction.rs)
+for source edits and skill installation.
 It holds file identities across publication, checks the original contents and
 keeps backups until the batch succeeds. During rollback it preserves a concurrent
 editor's replacement and reports any files it could not safely restore.
