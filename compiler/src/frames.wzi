@@ -1,7 +1,7 @@
 // The frame pass (ADR-0228 item 9): each lowered body's register types at every instruction,
 // derived forward from its entry, the types the lowering wrote and the program's tables, written as
-// a frame wherever control arrives other than by falling through and as a narrowing wherever one
-// narrows an `Any`. One walk in instruction order settles every frame point whose predecessors
+// a frame wherever control arrives other than by falling through and an annotation wherever
+// the operands leave a result variable free. One walk settles every frame point whose predecessors
 // all precede it; a loop header a back edge widens is walked again, lowest first, as ASM's
 // COMPUTE_FRAMES iterates and as stage 0's `wizir::types::infer` does, whose frames the
 // verifier requires these to equal.
@@ -61,6 +61,7 @@ struct Walk {
     falls: List<Bool>
     /// Per row, the word offset of its branch target, or -1.
     targets: List<Int>
+    annotated: Bool
 }
 
 /// One body's frame points and the joined types where each is reached.
@@ -79,7 +80,7 @@ struct Flow {
     known: List<Int>
 }
 
-/// Writes every body's frames and keeps the narrowings that narrow, once every body is lowered
+/// Writes every body's frames and keeps required result annotations, once every body is lowered
 /// and so every callee's result is set.
 pub fn settle(program: inout Program) {
     var w = walk(program)
@@ -93,7 +94,15 @@ pub fn settle(program: inout Program) {
 fn walk(program: Program) -> Walk {
     let rows = program.table.rows
     let prelude = program.prelude ?? panic("the frame pass needs the prelude's types")
-    var w = Walk(program, offsets: [], touches: [], prelude, falls: [], targets: [])
+    var w = Walk(
+        program,
+        offsets: [],
+        touches: [],
+        prelude,
+        falls: [],
+        targets: [],
+        annotated: false,
+    )
     for row in rows {
         var offsets = List<Int>()
         var words = 0
@@ -191,7 +200,7 @@ fn with(ty: Int, id: Int) -> Int {
     4 * id + (if ty % 4 == 2 { 2 } else { 1 })
 }
 
-let any = 0
+let never = 0
 
 fn intern(w: inout Walk, made: Shape) -> Int {
     wirm.shape(&w.program, made).index
@@ -205,8 +214,6 @@ fn parts(w: Walk, id: Int) -> List<Int> {
     wirm.components(shape_at(w, id)).map(fn(part) { part.index })
 }
 
-/// The least upper bound of two types (ADR-0228 item 1): owned with owned and lent with lent join
-/// their entries, anything else is `Void`.
 fn join(w: inout Walk, one: Int, other: Int) -> Int {
     if one == other {
         return one
@@ -214,48 +221,33 @@ fn join(w: inout Walk, one: Int, other: Int) -> Int {
     if one == 0 || other == 0 || one % 4 != other % 4 {
         return 0
     }
-    with(one, wider(w, one / 4, other / 4))
+    let joined = wider(w, one / 4, other / 4)
+    if joined >= 0 {
+        return with(one, joined)
+    }
+    let first = widen(&w, one / 4)
+    let second = widen(&w, other / 4)
+    if first != one / 4 && first == second { with(one, first) } else { 0 }
 }
 
-/// The least type both are within: the wider one, or `Any`.
 fn wider(w: Walk, ty: Int, other: Int) -> Int {
-    if le(w, ty, other) { other } else if le(w, other, ty) { ty } else { any }
+    if le(w, ty, other) { other } else if le(w, other, ty) { ty } else { -1 }
 }
 
-/// `ty` holds no more than `other` says: they are equal, `other` is `Any`, a closure is a function
-/// value, or one shape whose components are each within the other's, as erasure leaves them.
 fn le(w: Walk, ty: Int, other: Int) -> Bool {
-    if ty == other || other == any {
+    if ty == other || ty == never {
         return true
     }
-    if !comparable(w, ty, other) {
-        return false
-    }
-    let (narrow, wide) = (parts(w, ty), parts(w, other))
-    if narrow.len() != wide.len() {
-        return false
-    }
-    for at in 0..narrow.len() {
-        if !le(w, narrow[at], wide[at]) {
-            return false
-        }
-    }
-    true
-}
-
-fn comparable(w: Walk, ty: Int, other: Int) -> Bool {
     match (shape_at(w, ty), shape_at(w, other)) {
-        (ClosureShape(_, _), ClosureShape(_, _) | CallableShape(_, _)) => true
-        (CallableShape(_, _), CallableShape(_, _)) => true
-        (StructShape(id, _), StructShape(wide, _)) => id == wide
-        (EnumShape(id, _), EnumShape(wide, _)) => id == wide
-        (made, wide) => tag(made) == tag(wide) && wirm.components(made).len() > 0
+        (ClosureShape(params, result), CallableShape(wide, returned)) =>
+            params == wide && result == returned
+        _ => false
     }
 }
 
 fn tag(made: Shape) -> Int {
     match made {
-        AnyShape => 0
+        NeverShape => 0
         IntShape => 1
         FloatShape => 2
         FixedShape(_) => 3
@@ -277,17 +269,17 @@ fn tag(made: Shape) -> Int {
         TaskShape(_) => 19
         ChanShape(_) => 20
         ParamShape(_) => 21
+        DictShape(_, _) => 22
     }
 }
 
-/// The template `ty` with each type parameter `i` replaced by `args[i]`, or `Any` past them.
 fn instantiate(w: inout Walk, ty: Int, args: List<Int>) -> Int {
     if !wirm.is_open(w.program, ShapeId(index: ty)) {
         return ty
     }
     let made = shape_at(w, ty)
     if let ParamShape(index) = made {
-        return args.get(index) ?? any
+        return args.get(index) ?? panic("a type template has an unbound parameter")
     }
     var replaced = List<ShapeId>()
     for part in wirm.components(made) {
@@ -296,30 +288,58 @@ fn instantiate(w: inout Walk, ty: Int, args: List<Int>) -> Int {
     intern(&w, wirm.with_components(made, replaced))
 }
 
+fn free(w: Walk, ty: Int, bound: List<Int>) -> Bool {
+    if let ParamShape(index) = shape_at(w, ty) {
+        return bound.get(index) == None || bound[index] < 0
+    }
+    if !wirm.is_open(w.program, ShapeId(index: ty)) {
+        return false
+    }
+    for part in parts(w, ty) {
+        if free(w, part, bound) {
+            return true
+        }
+    }
+    false
+}
+
+fn unbound(w: Walk, template: Int) -> List<Int> {
+    var bound = List<Int>()
+    for _ in 0..w.program.shape_params[template] {
+        bound.push(-1)
+    }
+    bound
+}
+
+fn result_at(w: inout Walk, template: Int, bound: List<Int>, known: Int) -> Int {
+    var binding = bound
+    if free(w, template, binding) {
+        if known < 0 || !bind(&w, template, known, &binding) {
+            panic("a result its operands leave unbound needs an instance annotation")
+        }
+        w.annotated = true
+    }
+    let result = instantiate(&w, template, binding)
+    if w.annotated && result != known {
+        panic("an annotation is not the result's instance")
+    }
+    result
+}
+
 /// The type of one step of a place from a value of `ty`, or -1 where the step does not apply; as
 /// a value rather than a place, a map key reads as an option of the value.
 fn project(w: inout Walk, ty: Int, step: Proj, place: Bool) -> Int {
     match (shape_at(w, ty), step) {
-        (AnyShape, _) => ty
+        (NeverShape, _) => ty
         (StructShape(id, args), ToField(field)) => {
             let template = w.program.structs[id.index].field_types.get(field) ?? return -1
             instantiate(&w, template.index, args.map(fn(arg) { arg.index }))
         }
         (TupleShape(items), ToField(field)) => (items.get(field) ?? return -1).index
-        (EnumShape(id, args), ToField(field)) => {
-            var found = -1
-            var agree = true
-            for payload in w.program.enums[id.index].payloads {
-                let template = payload.get(field) ?? continue
-                let part = instantiate(
-                    &w,
-                    template.index,
-                    args.map(fn(arg) { arg.index }),
-                )
-                agree = agree && (found < 0 || found == part)
-                found = part
-            }
-            if found >= 0 && !agree { any } else { found }
+        (EnumShape(id, args), ToPayload(variant, field)) => {
+            let payload = w.program.enums[id.index].payloads.get(variant) ?? return -1
+            let template = payload.get(field) ?? return -1
+            instantiate(&w, template.index, args.map(fn(arg) { arg.index }))
         }
         (ListShape(element), AtIndex(_)) => element.index
         (BytesShape, AtIndex(_)) => intern(&w, FixedShape(U8))
@@ -334,36 +354,58 @@ fn project(w: inout Walk, ty: Int, step: Proj, place: Bool) -> Int {
     }
 }
 
-/// Binds each type parameter of `template` not yet bound to the part of `actual` it stands at.
-fn bind(w: Walk, template: Int, actual: Int, bound: inout List<Int>) {
+fn bind(w: inout Walk, template: Int, actual: Int, bound: inout List<Int>) -> Bool {
+    if actual == never {
+        return true
+    }
     if !wirm.is_open(w.program, ShapeId(index: template)) {
-        return
+        return le(w, actual, template)
     }
     let made = shape_at(w, template)
-    let held = shape_at(w, actual)
     if let ParamShape(index) = made {
-        if index < bound.len() && bound[index] < 0 {
-            bound[index] = actual
+        if index >= bound.len() {
+            return false
         }
-        return
+        let widened = widen(&w, actual)
+        if bound[index] < 0 {
+            bound[index] = widened
+        }
+        return bound[index] == widened
     }
+    let actual = widen(&w, actual)
+    let held = shape_at(w, actual)
     let same = match (made, held) {
         (StructShape(id, _), StructShape(other, _)) => id == other
         (EnumShape(id, _), EnumShape(other, _)) => id == other
+        (DictShape(id, _), DictShape(other, _)) => id == other
+        (FixedShape(kind), FixedShape(other)) => kind == other
+        (RawShape(kind), RawShape(other)) => kind == other
         _ => tag(made) == tag(held)
     }
-    if same {
-        let (templates, actuals) = (parts(w, template), parts(w, actual))
-        for at in 0..templates.len() {
-            if at < actuals.len() {
-                bind(w, templates[at], actuals[at], &bound)
-            }
+    if !same {
+        return false
+    }
+    let (templates, actuals) = (parts(w, template), parts(w, actual))
+    if templates.len() != actuals.len() {
+        return false
+    }
+    for at in 0..templates.len() {
+        if !bind(&w, templates[at], actuals[at], &bound) {
+            return false
         }
+    }
+    true
+}
+
+fn widen(w: inout Walk, ty: Int) -> Int {
+    match shape_at(w, ty) {
+        ClosureShape(params, result) =>
+            wirm.shape(&w.program, CallableShape(params, result)).index
+        _ => ty
     }
 }
 
-/// The arguments `generics` type parameters take from the actual types at their first
-/// occurrence among `templates`, `Any` where none, and the templates at them.
+/// The arguments `generics` parameters take from actual types, leaving unbound parameters open.
 fn constructed(
     w: inout Walk,
     generics: Int,
@@ -377,15 +419,18 @@ fn constructed(
     if let Some(given) = actual {
         for at in 0..templates.len() {
             if at < given.len() {
-                bind(w, templates[at].index, given[at], &bound)
+                if !bind(&w, templates[at].index, given[at], &bound) {
+                    panic("a constructor argument does not match its field type")
+                }
             }
         }
     }
-    let args = bound.map(
-        fn(arg) {
-            if arg < 0 { any } else { arg }
-        },
-    )
+    var args = List<Int>()
+    for index in 0..bound.len() {
+        args.push(
+            if bound[index] < 0 { intern(&w, ParamShape(index)) } else { bound[index] },
+        )
+    }
     var fields = List<Int>()
     for template in templates {
         fields.push(instantiate(&w, template.index, args))
@@ -525,7 +570,7 @@ fn state_at(f: Flow, point: Int) -> List<Int> {
 }
 
 /// The body with a frame at every frame point, unreachable where no path arrives, and only the
-/// narrowings that narrow what its operands give, on the paths from the entry.
+/// annotations that instantiate results whose operands leave variables unbound.
 fn record(w: inout Walk, f: Flow, b: Body, entry: List<Int>) -> Body {
     var out = b
     out.narrow_pcs = []
@@ -582,14 +627,9 @@ fn step(
 ) -> (Int, Bool) {
     let row = b.ops[pc]
     let at = b.starts[pc]
-    var result = derive(&w, b, at, row, state)
-    var narrows = false
-    if result > 0 && known >= 0 && known != result / 4
-        && !wirm.is_open(w.program, ShapeId(index: known))
-        && le(w, known, result / 4) {
-        result = with(result, known)
-        narrows = true
-    }
+    w.annotated = false
+    var result = derive(&w, b, at, row, state, known)
+    let narrows = w.annotated
     for touch in w.touches[row] {
         empty(w, b, at, touch, &state)
     }
@@ -601,7 +641,7 @@ fn step(
     (result, narrows)
 }
 
-/// A scalar owns nothing, whether a narrowing or its operands gave the result its type.
+/// A scalar owns nothing, whether an annotation or its operands gave the result its type.
 fn scalar(made: Shape) -> Bool {
     match made {
         IntShape | FloatShape | FixedShape(_) | RawShape(_) | BoolShape | UnitShape =>
@@ -672,28 +712,78 @@ fn moved(w: Walk, operand: wirm.Operand, state: inout List<Int>) {
 fn write(w: Walk, b: Body, at: Int, touch: Touch, ty: Int, state: inout List<Int>) {
     let words = b.words
     match touch {
-        WritesRegister(offset) => set(&state, words[at + offset], ty)
-        WritesRoot(offset) => set_root(&state, wirm.root_at(words, at + offset), ty)
+        WritesRegister(offset) => {
+            let reg = words[at + offset]
+            set(&state, reg, cell_type(w, b, reg, ty))
+        }
+        WritesRoot(offset) =>
+            if let Local(reg) = wirm.root_at(words, at + offset) {
+                set(&state, reg.index, cell_type(w, b, reg.index, ty))
+            }
         AssignsPlace(root, path) => {
             if w.program.paths.items[words[at + path]].len() == 0 {
-                set_root(&state, wirm.root_at(words, at + root), ty)
+                if let Local(reg) = wirm.root_at(words, at + root) {
+                    set(&state, reg.index, cell_type(w, b, reg.index, ty))
+                }
             }
         }
         _ => {}
     }
 }
 
-/// The type instruction `at`, of row `row`, writes before any narrowing, or -1 when it writes
+fn cell_type(w: Walk, b: Body, reg: Int, ty: Int) -> Int {
+    for at in 0..b.cells.len() {
+        if b.cells[at] == reg {
+            let cell = b.cell_types[at].index
+            if !le(w, ty / 4, cell) {
+                panic("a cell write does not have the cell's type")
+            }
+            return owned(cell)
+        }
+    }
+    ty
+}
+
+/// The type instruction `at`, of row `row`, writes, or -1 when it writes
 /// none.
-fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
+fn derive(
+    w: inout Walk,
+    b: Body,
+    at: Int,
+    row: Int,
+    state: List<Int>,
+    known: Int,
+) -> Int {
     let words = b.words
     let offsets = w.offsets[row]
     let made = match w.program.table.rows[row].result {
         NoResult => return -1
         OfShape(leaf) => leaf
-        OfSet => SetShape(wirm.any_shape)
-        OfDeque => DequeShape(wirm.any_shape)
-        OfOption => EnumShape(w.prelude.option, [wirm.any_shape])
+        OfSet => {
+            let element = intern(&w, ParamShape(0))
+            return owned(
+                result_at(&w, intern(&w, SetShape(ShapeId(index: element))), [-1], known),
+            )
+        }
+        OfDeque => {
+            let element = intern(&w, ParamShape(0))
+            return owned(
+                result_at(
+                    &w,
+                    intern(&w, DequeShape(ShapeId(index: element))),
+                    [-1],
+                    known,
+                ),
+            )
+        }
+        OfOption => {
+            let element = intern(&w, ParamShape(0))
+            let template = intern(
+                &w,
+                EnumShape(w.prelude.option, [ShapeId(index: element)]),
+            )
+            return owned(result_at(&w, template, [-1], known))
+        }
         OfNumber(operand) =>
             of_domain(w.program.numbers.items[words[at + offsets[operand]]].kind)
         OfNumeric(operand) =>
@@ -726,38 +816,47 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
                 )
             }
             let held = state.get(root) ?? 0
-            return if held == 0 { owned(any) } else { held }
+            return if held == 0 { owned(never) } else { held }
         }
         OfFunction(operand) => {
             let f = w.program.functions[words[at + offsets[operand]]]
-            function_value(w, f.body.index, false)
+            let template = intern(&w, function_value(w, f.body.index, false))
+            return owned(result_at(&w, template, unbound(w, template), known))
         }
         OfBuiltin(operand) => {
-            let (params, result) = builtin_signature(&w, words[at + offsets[operand]], [])
-            CallableShape(ids(params), ShapeId(index: result))
+            let (params, result) =
+                w.program.builtin_signatures[words[at + offsets[operand]]]
+            let template = intern(&w, CallableShape(params, result))
+            return owned(result_at(&w, template, unbound(w, template), known))
         }
-        OfConstructor(operand) => constructor(&w, words[at + offsets[operand]], None)
+        OfConstructor(operand) => {
+            let template = intern(&w, constructor(&w, words[at + offsets[operand]], None))
+            return owned(result_at(&w, template, unbound(w, template), known))
+        }
         OfVariant(id, variant) => {
             let index = words[at + offsets[id]]
             let made = variant_value(&w, index, words[at + offsets[variant]], None)
-            match made {
-                CallableShape(fields, result) if fields.len() == 0 =>
-                    return owned(result.index)
-                _ => made
+            let template = match made {
+                CallableShape(fields, result) if fields.len() == 0 => result.index
+                _ => intern(&w, made)
             }
+            return owned(result_at(&w, template, unbound(w, template), known))
         }
-        OfList(start, count) =>
-            ListShape(
-                ShapeId(
-                    index: join_run(
-                        w,
-                        state,
-                        words[at + offsets[start]],
-                        words[at + offsets[count]],
-                        1,
-                    ),
-                ),
+        OfList(start, count) => {
+            let element = intern(&w, ParamShape(0))
+            let template = intern(&w, ListShape(ShapeId(index: element)))
+            var bound = [-1]
+            bind_run(
+                &w,
+                state,
+                words[at + offsets[start]],
+                words[at + offsets[count]],
+                1,
+                element,
+                &bound,
             )
+            return owned(result_at(&w, template, bound, known))
+        }
         OfTuple(start, count) => {
             let first = words[at + offsets[start]]
             let many = words[at + offsets[count]]
@@ -766,7 +865,7 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
             } else {
                 var items = List<ShapeId>()
                 for reg in first..first + many {
-                    items.push(ShapeId(index: held(state, reg) ?? any))
+                    items.push(ShapeId(index: widen(&w, held(state, reg) ?? never)))
                 }
                 TupleShape(items)
             }
@@ -774,18 +873,23 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
         OfMap(start, pairs) => {
             let first = words[at + offsets[start]]
             let many = words[at + offsets[pairs]]
-            let key = join_run(w, state, first, many, 2)
-            MapShape(
-                ShapeId(index: key),
-                ShapeId(index: join_run(w, state, first + 1, many, 2)),
+            let key = intern(&w, ParamShape(0))
+            let value = intern(&w, ParamShape(1))
+            let template = intern(
+                &w,
+                MapShape(ShapeId(index: key), ShapeId(index: value)),
             )
+            var bound = [-1, -1]
+            bind_run(&w, state, first, many, 2, key, &bound)
+            bind_run(&w, state, first + 1, many, 2, value, &bound)
+            return owned(result_at(&w, template, bound, known))
         }
         OfClosure(operand) => function_value(w, words[at + offsets[operand]], true)
         OfElement(tuple, path) => {
-            var ty = held(state, words[at + offsets[tuple]]) ?? any
+            var ty = held(state, words[at + offsets[tuple]]) ?? never
             for proj in w.program.paths.items[words[at + offsets[path]]] {
                 let projected = project(&w, ty, proj, true)
-                ty = if projected < 0 { any } else { projected }
+                ty = if projected < 0 { never } else { projected }
             }
             return owned(ty)
         }
@@ -796,7 +900,7 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
                 Captured(_) => -1
             }
             if collection < 0 {
-                AnyShape
+                NeverShape
             } else {
                 match shape_at(w, collection) {
                     ListShape(element) |
@@ -805,13 +909,13 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
                         HeapShape(element) => return owned(element.index)
                     MapShape(key, item) => TupleShape([key, item])
                     BytesShape => FixedShape(U8)
-                    _ => AnyShape
+                    _ => NeverShape
                 }
             }
         }
         OfSome(operand) => {
             let source = wirm.operand_at(words, at + offsets[operand])
-            let payload = operand_type(&w, b, source, state, true) / 4
+            let payload = widen(&w, operand_type(&w, b, source, state, true) / 4)
             EnumShape(w.prelude.option, [ShapeId(index: payload)])
         }
         OfTask(closure) =>
@@ -846,7 +950,7 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
                         .len()
                     var fields = List<ShapeId>()
                     for _ in 0..count {
-                        fields.push(wirm.any_shape)
+                        fields.push(wirm.never_shape)
                     }
                     TupleShape(fields)
                 }
@@ -857,8 +961,44 @@ fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
             return owned(w.program.bodies[body.index].result.index)
         }
         OfBody(operand) =>
-            return owned(w.program.bodies[words[at + offsets[operand]]].result.index)
-        OfCall(operand) => return owned(call_result(&w, b, at, offsets, operand, state))
+            return owned(
+                result_at(
+                    &w,
+                    w.program.bodies[words[at + offsets[operand]]].result.index,
+                    [],
+                    known,
+                ),
+            )
+        OfCall(operand) =>
+            return owned(call_result(&w, b, at, offsets, operand, state, known))
+        OfDictionary(conformance, start, count) => {
+            let decl = w.program.conformances[words[at + offsets[conformance]]]
+            let first = words[at + offsets[start]]
+            let many = words[at + offsets[count]]
+            if decl.witnesses.len() != many {
+                panic("a dictionary's witnesses do not match its conformance")
+            }
+            var bound = List<Int>()
+            for _ in 0..decl.generics {
+                bound.push(-1)
+            }
+            for index in 0..many {
+                let (contract, args) = decl.witnesses[index]
+                let template = intern(&w, DictShape(contract, args))
+                let actual = held(state, first + index) ?? never
+                if !bind(&w, template, actual, &bound) {
+                    panic("a dictionary witness does not match its bound")
+                }
+            }
+            let template = intern(
+                &w,
+                DictShape(
+                    decl.contract ?? panic("a headless conformance has no dictionary"),
+                    decl.args,
+                ),
+            )
+            return owned(result_at(&w, template, bound, known))
+        }
     }
     owned(intern(&w, made))
 }
@@ -868,22 +1008,30 @@ fn held(state: List<Int>, reg: Int) -> Int? {
     if ty == 0 { None } else { Some(ty / 4) }
 }
 
-/// The join of the types of `count` registers from `start`, `step` apart; `Any` when there are none.
-fn join_run(w: Walk, state: List<Int>, start: Int, count: Int, step: Int) -> Int {
-    var joined = -1
+fn bind_run(
+    w: inout Walk,
+    state: List<Int>,
+    start: Int,
+    count: Int,
+    step: Int,
+    template: Int,
+    bound: inout List<Int>,
+) {
     for index in 0..count {
-        let found = held(state, start + index * step) ?? any
-        joined = if joined < 0 { found } else { wider(w, joined, found) }
+        let found =
+            held(state, start + index * step) ?? panic("a collection element is empty")
+        if !bind(&w, template, found, &bound) {
+            panic("a collection's elements have one type")
+        }
     }
-    if joined < 0 { any } else { joined }
 }
 
 /// What a closure register's body returns.
 fn returned(w: Walk, state: List<Int>, closure: Int) -> Int {
-    let ty = held(state, closure) ?? return any
+    let ty = held(state, closure) ?? return never
     match shape_at(w, ty) {
         ClosureShape(_, result) | CallableShape(_, result) => result.index
-        _ => any
+        _ => never
     }
 }
 
@@ -904,7 +1052,7 @@ fn function_value(w: Walk, body: Int, closure: Bool) -> Shape {
     }
 }
 
-/// A struct's constructor at the field types given, or as a function value at `Any` arguments.
+/// A struct constructor over its declaration's parameters or matched field arguments.
 fn constructor(w: inout Walk, id: Int, fields: List<Int>?) -> Shape {
     let decl = w.program.structs[id]
     let (args, types) = constructed(&w, decl.generics, decl.field_types, fields)
@@ -913,51 +1061,13 @@ fn constructor(w: inout Walk, id: Int, fields: List<Int>?) -> Shape {
 }
 
 fn variant_value(w: inout Walk, id: Int, variant: Int, fields: List<Int>?) -> Shape {
-    let decl = w.program.enums.get(id) ?? return AnyShape
-    let payload = decl.payloads.get(variant) ?? return AnyShape
+    let decl = w.program.enums.get(id) ?? return NeverShape
+    let payload = decl.payloads.get(variant) ?? return NeverShape
     let (args, types) = constructed(&w, decl.generics, payload, fields)
     let instance = intern(&w, EnumShape(wirm.EnumId(index: id), ids(args)))
     CallableShape(ids(types), ShapeId(index: instance))
 }
 
-/// A builtin's parameters and result at the argument types a call passes: each type variable is
-/// what the argument at its first occurrence holds there, or `Any`.
-fn builtin_signature(
-    w: inout Walk,
-    builtin: Int,
-    arguments: List<Int?>,
-) -> (List<Int>, Int) {
-    let (params, result) = w.program.builtin_signatures[builtin]
-    var vars = w.program.shape_params[result.index]
-    for param in params {
-        if w.program.shape_params[param.index] > vars {
-            vars = w.program.shape_params[param.index]
-        }
-    }
-    var bound = List<Int>()
-    for _ in 0..vars {
-        bound.push(-1)
-    }
-    for at in 0..params.len() {
-        if let Some(Some(argument)) = arguments.get(at) {
-            bind(w, params[at].index, argument, &bound)
-        }
-    }
-    let args = bound.map(
-        fn(arg) {
-            if arg < 0 { any } else { arg }
-        },
-    )
-    var built = List<Int>()
-    for param in params {
-        built.push(instantiate(&w, param.index, args))
-    }
-    (built, instantiate(&w, result.index, args))
-}
-
-/// The type a call writes, its callee followed by its window's start, count and writebacks: its
-/// callee's result, a builtin's at its arguments' types, a
-/// constructor's instance at its fields' types.
 fn call_result(
     w: inout Walk,
     b: Body,
@@ -965,6 +1075,7 @@ fn call_result(
     offsets: List<Int>,
     operand: Int,
     state: List<Int>,
+    known: Int,
 ) -> Int {
     let words = b.words
     let callee = wirm.callee_at(words, at + offsets[operand])
@@ -983,48 +1094,125 @@ fn call_result(
         arguments.push(argument)
     }
     match callee {
-        ToFunction(f) => function_result(w.program, f)
-        ToDictionary(id) =>
-            function_result(
-                w.program,
-                w.program.dictionary_calls.items[id.index].function,
-            )
+        ToFunction(f) => {
+            let body = w.program.functions[f.index].body.index
+            let (params, result) = signature(w.program.bodies[body])
+            call_template(&w, params, result, arguments, known)
+        }
+        ToDictionary(id) => {
+            let f = w.program.dictionary_calls.items[id.index].function
+            let body = w.program.functions[f.index].body.index
+            let (params, result) = signature(w.program.bodies[body])
+            call_template(&w, params, result, arguments, known)
+        }
         ToBuiltin(id) => {
-            let (_, result) = builtin_signature(&w, id.index, arguments)
-            result
+            let (params, result) = w.program.builtin_signatures[id.index]
+            call_template(
+                &w,
+                params.map(fn(ty) { ty.index }),
+                result.index,
+                arguments,
+                known,
+            )
         }
-        ToStruct(id) => match known(arguments) {
-            Some(fields) => {
-                let made = constructor(&w, id.index, Some(fields))
-                instance_of(made)
-            }
-            None => any
+        ToStruct(id) => {
+            let decl = w.program.structs[id.index]
+            let args = generic_params(&w, decl.generics)
+            let result = intern(&w, StructShape(id, ids(args)))
+            call_template(
+                &w,
+                decl.field_types.map(fn(ty) { ty.index }),
+                result,
+                arguments,
+                known,
+            )
         }
-        ToVariant(id, variant) => match known(arguments) {
-            Some(fields) => {
-                let made = variant_value(&w, id.index, variant, Some(fields))
-                instance_of(made)
-            }
-            None => any
+        ToVariant(id, variant) => {
+            let decl = w.program.enums[id.index]
+            let args = generic_params(&w, decl.generics)
+            let result = intern(&w, EnumShape(id, ids(args)))
+            let payload = decl.payloads[variant]
+            call_template(&w, payload.map(fn(ty) { ty.index }), result, arguments, known)
         }
         ToValue(reg) => match held(state, reg.index) {
             Some(ty) => instance(w, ty)
-            None => any
+            None => never
         }
-        ToBound(_, _) => any
+        ToBound(dictionary, id) => {
+            let call = w.program.bound_calls.items[id.index]
+            let dict =
+                held(state, dictionary.index)
+                    ?? panic("a bound call's dictionary is empty")
+            let args = match shape_at(w, dict) {
+                DictShape(contract, args) if contract == call.contract =>
+                    args.map(fn(arg) { arg.index })
+                _ => panic("a bound call has a dictionary of its interface")
+            }
+            let params = call.types.map(fn(ty) { instantiate(&w, ty.index, args) })
+            if params.len() != arguments.len() {
+                panic("a bound call supplies every parameter")
+            }
+            for at in 0..params.len() {
+                if !le(w, arguments[at] ?? never, params[at]) {
+                    panic("a bound call argument has its parameter's type")
+                }
+            }
+            instantiate(&w, call.result.index, args)
+        }
     }
 }
 
-/// Every argument's type, when every argument has one.
-fn known(arguments: List<Int?>) -> List<Int>? {
-    var found = List<Int>()
-    for argument in arguments {
-        found.push(argument ?? return None)
+fn signature(body: Body) -> (List<Int>, Int) {
+    var params = List<Int>()
+    for at in 0..body.params.len() {
+        match body.entry[at] {
+            Owned(ty) | Lent(ty) => params.push(ty.index)
+            Void => panic("a function parameter is void")
+        }
     }
-    Some(found)
+    (params, body.result.index)
 }
 
-/// What a function value of this type returns, or `Any`.
+fn generic_params(w: inout Walk, count: Int) -> List<Int> {
+    var params = List<Int>()
+    for index in 0..count {
+        params.push(intern(&w, ParamShape(index)))
+    }
+    params
+}
+
+fn call_template(
+    w: inout Walk,
+    params: List<Int>,
+    result: Int,
+    arguments: List<Int?>,
+    known: Int,
+) -> Int {
+    if params.len() != arguments.len() {
+        panic("a call supplies every parameter")
+    }
+    var bound = unbound(w, result)
+    for param in params {
+        let count = w.program.shape_params[param]
+        while bound.len() < count {
+            bound.push(-1)
+        }
+    }
+    for at in 0..params.len() {
+        let actual = arguments[at] ?? panic("a call argument is empty")
+        if !bind(&w, params[at], actual, &bound) {
+            panic("a call argument does not match its parameter")
+        }
+    }
+    for at in 0..params.len() {
+        let actual = arguments[at] ?? never
+        if !le(w, actual, instantiate(&w, params[at], bound)) {
+            panic("a call argument does not fit its parameter")
+        }
+    }
+    result_at(&w, result, bound, known)
+}
+
 fn instance(w: Walk, ty: Int) -> Int {
     instance_of(shape_at(w, ty))
 }
@@ -1032,12 +1220,8 @@ fn instance(w: Walk, ty: Int) -> Int {
 fn instance_of(made: Shape) -> Int {
     match made {
         ClosureShape(_, result) | CallableShape(_, result) => result.index
-        _ => any
+        _ => never
     }
-}
-
-fn function_result(p: Program, f: wirm.FunctionId) -> Int {
-    p.bodies[p.functions[f.index].body.index].result.index
 }
 
 /// An operand's type: a whole local keeps its own through a move, is copied owned and borrowed
@@ -1053,14 +1237,14 @@ fn operand_type(
         Local(reg) => state.get(reg.index) ?? 0
         Captured(index) => match b.captures.get(index) {
             Some(capture) => owned(capture.ty.index)
-            None => owned(any)
+            None => owned(never)
         }
     }
-    var ty = if root == 0 { any } else { root / 4 }
+    var ty = if root == 0 { never } else { root / 4 }
     let steps = w.program.paths.items[operand.place.path.index]
     for proj in steps {
         let projected = project(&w, ty, proj, place)
-        ty = if projected < 0 { any } else { projected }
+        ty = if projected < 0 { never } else { projected }
     }
     if operand.mode == Borrowed
         || (operand.mode == Moved && root % 4 == 2 && steps.len() == 0) {

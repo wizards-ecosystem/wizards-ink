@@ -281,7 +281,7 @@ fn optional_call(
         Some(param) => {
             let seated = Register(index: window.index + param)
             let mode = if !linear { Copied } else if reads { Borrowed } else { Moved }
-            let path = wirm.path(&l.program, [ToField(0)])
+            let path = wirm.path(&l.program, [ToPayload(0, 0)])
             let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode)
             let pc = l.b.load(seated, source, at)
             if reads && linear {
@@ -309,7 +309,7 @@ fn optional_call(
                 )
             }
             let function = l.b.temp()
-            let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+            let path = wirm.path(&l.program, [ToPayload(0, 0), ToField(field)])
             let source = wirm.Operand(
                 place: wirm.Place(root: Local(value), path),
                 mode: Copied,
@@ -850,7 +850,7 @@ pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     l.b.bind(ok)
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `try`")
     let mode = if l.typed.linear[row] { Mode.Moved } else { Mode.Copied }
-    let payload = wirm.path(&l.program, [Proj.ToField(0)])
+    let payload = wirm.path(&l.program, [Proj.ToPayload(0, 0)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path: payload), mode)
     let pc = l.b.load(dst, source, at)
     lower.writes(&l, pc, ty)
@@ -882,7 +882,7 @@ fn rewrap(
         None => 0
     }
     let window = l.b.window(1 + hidden)
-    let payload = wirm.path(&l.program, [Proj.ToField(0)])
+    let payload = wirm.path(&l.program, [Proj.ToPayload(1, 0)])
     let copied = lower_places.copyable(&l, operand_ty)
     let source = wirm.Operand(
         place: wirm.Place(root: Local(value), path: payload),
@@ -910,9 +910,7 @@ fn rewrap(
         .b
         .call(wrapped, wirm.Callee.ToVariant(result, 1), payload_reg, 1, none, at)
     l.b.set_class(err, if class == Plain { Counted } else { class })
-    if l.b.result != wirm.any_shape {
-        l.b.narrow(err, l.b.result)
-    }
+    l.b.narrow(err, l.b.result)
     Ok(wrapped)
 }
 

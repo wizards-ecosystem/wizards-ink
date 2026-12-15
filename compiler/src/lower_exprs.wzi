@@ -819,7 +819,10 @@ fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let otherwise = l.b.label()
     let _ = l.b.branch("JumpIfFalse", is_some, otherwise, at)
     let payload = wirm.Operand(
-        place: wirm.Place(root: Local(left), path: wirm.path(&l.program, [ToField(0)])),
+        place: wirm.Place(
+            root: Local(left),
+            path: wirm.path(&l.program, [ToPayload(0, 0)]),
+        ),
         mode,
     )
     let pc = l.b.load(dst, payload, at)

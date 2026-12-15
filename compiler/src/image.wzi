@@ -88,8 +88,8 @@ fn sections(t: inout Numbering, program: Program, builtins: List<Int>) -> Bytes 
     plans(&out, program)
     decompositions(&out, program)
     dictionary_calls(&out, program)
-    bound_calls(&out, program)
-    ints(&out, program.conformance_slots)
+    bound_calls(&out, &t, program)
+    conformances(&out, &t, program)
     closures(&out, program)
     components(&out, program)
     bindings(&out, program)
@@ -193,7 +193,7 @@ fn type_id(out: inout Bytes, t: inout Numbering, program: Program, id: ShapeId) 
 
 fn shape(out: inout Bytes, entry: Shape) {
     match entry {
-        AnyShape => u8(&out, 0)
+        NeverShape => u8(&out, 0)
         IntShape => u8(&out, 1)
         FloatShape => u8(&out, 2)
         FixedShape(kind) => {
@@ -242,6 +242,11 @@ fn shape(out: inout Bytes, entry: Shape) {
         ParamShape(index) => {
             u8(&out, 21)
             u32(&out, index)
+        }
+        DictShape(contract, args) => {
+            u8(&out, 22)
+            u32(&out, contract)
+            shape_ids(&out, args)
         }
     }
 }
@@ -373,6 +378,7 @@ fn body(
             u32(&out, site.instance)
         }
     }
+    u32(&out, b.generics)
     params(&out, b.params)
     u32(&out, b.captures.len())
     for capture in b.captures {
@@ -393,7 +399,11 @@ fn body(
     ints(&out, b.unwind)
     // Reuse capacity: frame reuse is an optimisation pass not written yet, and 0 keeps no cell.
     u32(&out, 0)
-    ints(&out, b.cells)
+    u32(&out, b.cells.len())
+    for at in 0..b.cells.len() {
+        u32(&out, b.cells[at])
+        type_id(&out, &t, program, b.cell_types[at])
+    }
     let count = b.ops.len()
     u32(&out, count)
     for pc in 0..count {
@@ -760,6 +770,11 @@ fn paths(out: inout Bytes, program: Program) {
                     u8(&out, 0)
                     u32(&out, index)
                 }
+                ToPayload(variant, field) => {
+                    u8(&out, 4)
+                    u32(&out, variant)
+                    u32(&out, field)
+                }
                 AtIndex(reg) => {
                     u8(&out, 1)
                     u32(&out, reg.index)
@@ -870,13 +885,45 @@ fn dictionary_calls(out: inout Bytes, program: Program) {
     }
 }
 
-fn bound_calls(out: inout Bytes, program: Program) {
+fn bound_calls(out: inout Bytes, t: inout Numbering, program: Program) {
     u32(&out, program.bound_calls.items.len())
     for call in program.bound_calls.items {
         params(&out, call.params)
+        u32(&out, call.contract)
+        u32(&out, call.types.len())
+        for ty in call.types {
+            type_id(&out, &t, program, ty)
+        }
+        type_id(&out, &t, program, call.result)
         u32(&out, call.arms.len())
         for arm in call.arms {
             u32(&out, arm.index)
+        }
+    }
+}
+
+fn conformances(out: inout Bytes, t: inout Numbering, program: Program) {
+    u32(&out, program.conformances.len())
+    for conformance in program.conformances {
+        match conformance.contract {
+            None => u8(&out, 0)
+            Some(contract) => {
+                u8(&out, 1)
+                u32(&out, contract)
+            }
+        }
+        u32(&out, conformance.generics)
+        u32(&out, conformance.args.len())
+        for arg in conformance.args {
+            type_id(&out, &t, program, arg)
+        }
+        u32(&out, conformance.witnesses.len())
+        for (contract, args) in conformance.witnesses {
+            u32(&out, contract)
+            u32(&out, args.len())
+            for arg in args {
+                type_id(&out, &t, program, arg)
+            }
         }
     }
 }

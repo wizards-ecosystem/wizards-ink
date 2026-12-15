@@ -258,13 +258,14 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
         passing.push(param.passing)
     }
     let hidden = if l.erased { f.generics.witnesses.len() } else { 0 }
-    for _ in 0..hidden {
+    for index in 0..hidden {
         params.push(dictionary_param())
-        entry.push(wirm.Type.Owned(wirm.any_shape))
+        entry.push(wirm.Type.Owned(dictionary_shape(&l, f.generics.witnesses[index])))
     }
     let span = wirm.Span(start: f.start, end: f.end)
     let slots = if t.slots.len() > params.len() { t.slots.len() } else { params.len() }
     l.b = wirm.body(l.program.table, f.name, f.module, span, params, slots)
+    l.b.generics = if l.erased { f.generics.names.len() } else { 0 }
     l.b.entry = entry
     l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
     l.b.result = shape(&l, f.signature.result)
@@ -297,6 +298,7 @@ fn default_body(
     begin(&l, t, f.module, types, f.generics.bounds)
     let at = span(l, node)
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
+    l.b.generics = if wanted.is_none() { f.generics.names.len() } else { 0 }
     l.b.result = shape(&l, f.signature.params[param].ty)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
@@ -410,13 +412,17 @@ fn closure_body(
         declared.push(wirm.CaptureDecl(storage, class: class(&l, ty), ty: shape(&l, ty)))
         l.captured.push(Captured(root: wirm.Root.Captured(index), ty))
     }
-    for _ in 0..enclosed.dictionaries {
+    for index in 0..enclosed.dictionaries {
         l.dictionaries.push(wirm.Root.Captured(declared.len()))
+        let witness = match enclosed.owner {
+            OfFunction(owner) => l.world.fns[owner].generics.witnesses[index]
+            _ => panic("a dictionary captured outside a function")
+        }
         declared.push(
             wirm.CaptureDecl(
                 storage: wirm.Storage.Snapshotted,
                 class: Counted,
-                ty: wirm.any_shape,
+                ty: dictionary_shape(&l, witness),
             ),
         )
     }
@@ -434,6 +440,10 @@ fn closure_body(
     }
     let span = span(l, node)
     l.b = wirm.body(l.program.table, "fn(..)", module, span, params, found.slots.len())
+    l.b.generics = match enclosed.owner {
+        OfFunction(owner) if l.erased => l.world.fns[owner].generics.names.len()
+        _ => 0
+    }
     l.b.site = Some(
         wirm.Site(module, item, ordinal: ordinal(l, typed_body, node), instance),
     )
@@ -536,6 +546,7 @@ fn begin(
 fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let at = span(l, root)
     l.b.cells = l.typed.cells.sorted()
+    l.b.cell_types = l.b.cells.map(fn(slot) { shape(&l, l.typed.slots[slot]) })
     lower_cleanup.open(&l, root)
     if let Some(list) = view.child(l.s, root, ParamList) {
         let params = view.children_of(l.s, list, Param)
@@ -779,6 +790,15 @@ pub fn dictionary_param() -> wirm.Param {
     wirm.Param(mode: wirm.ParamMode.ByValue, class: Counted)
 }
 
+fn dictionary_shape(l: inout Lowering, witness: world.Witness) -> wirm.ShapeId {
+    var args = List<wirm.ShapeId>()
+    for arg in witness.args {
+        args.push(shape(&l, arg))
+    }
+    args.push(wirm.shape(&l.program, wirm.Shape.ParamShape(witness.param)))
+    wirm.shape(&l.program, wirm.Shape.DictShape(witness.wanted, args))
+}
+
 pub fn dictionary_operand(root: wirm.Root, mode: wirm.Mode) -> wirm.Operand {
     wirm.Operand(place: wirm.Place(root, path: wirm.PathId(index: 0)), mode)
 }
@@ -789,14 +809,12 @@ pub fn builtin_id(l: inout Lowering, index: Int) -> wirm.BuiltinId {
 }
 
 /// Records that instruction `pc` writes a value of `ty`, by the ownership class it has here, and
-/// the concrete type it has for the frame pass to narrow an `Any` to (ADR-0228 item 9).
+/// the concrete type it has for the frame pass to retain when an annotation is required.
 pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
     let found = class(&l, ty)
     l.b.set_class(pc, found)
     let written = shape(&l, ty)
-    if written != wirm.any_shape {
-        l.b.narrow(pc, written)
-    }
+    l.b.narrow(pc, written)
     if found == Counted {
         let release = holds.release(l.world, l.held, closed(&l, ty))
         if release != holds.Release.Unordered {

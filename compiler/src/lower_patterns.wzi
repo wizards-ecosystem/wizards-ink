@@ -341,6 +341,7 @@ fn check(
     match view.kind(l.s, node) {
         PathPat | TuplePat => {
             let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
+            var payload_variant: Int? = None
             let parts = match l.typed.matched[row] {
                 Some(MatchesVariant(_, variant, parts)) => {
                     let ty =
@@ -353,6 +354,7 @@ fn check(
                     let same = l.b.temp()
                     let _ = l.b.is_variant(same, value, id, variant, at)
                     let _ = l.b.branch("JumpIfFalse", same, fail, at)
+                    payload_variant = Some(variant)
                     parts
                 }
                 Some(MatchesStruct(_, parts)) => parts
@@ -363,7 +365,14 @@ fn check(
             }
             l.b.free_to(mark)
             for (field, inner) in parts {
-                if !check(&l, pattern, inner, extended(path, field), from, fail) {
+                if !check(
+                    &l,
+                    pattern,
+                    inner,
+                    extended(path, payload_variant, field),
+                    from,
+                    fail,
+                ) {
                     return false
                 }
             }
@@ -399,9 +408,14 @@ fn numbered(nodes: List<NodeId>) -> List<(Int, NodeId)> {
     found
 }
 
-fn extended(path: List<Proj>, field: Int) -> List<Proj> {
+fn extended(path: List<Proj>, variant: Int?, field: Int) -> List<Proj> {
     var found = path
-    found.push(ToField(field))
+    found.push(
+        match variant {
+            Some(selected) => ToPayload(selected, field)
+            None => ToField(field)
+        },
+    )
     found
 }
 
@@ -625,6 +639,7 @@ fn take(
             var root = from
             var base = path
             var behind = List<(Int, TypeId)>()
+            var payload_variant: Int? = None
             let parts = match l.typed.matched[row] {
                 Some(BindsSlot(slot)) if wildcard(l, node) => {
                     if let Some(pos) = apart.discards.starts[node.index] {
@@ -658,6 +673,7 @@ fn take(
                         let args = arguments(&l, node) ?? return false
                         behind = left_behind(&l, payload, args, parts)
                     }
+                    payload_variant = Some(variant)
                     parts
                 }
                 Some(MatchesStruct(def, parts)) => {
@@ -679,11 +695,18 @@ fn take(
                 None => return refuse(&l, "a pattern the check left unresolved")
             }
             for (field, inner) in parts {
-                if !take(&l, apart, inner, root, extended(base, field), &bound) {
+                if !take(
+                    &l,
+                    apart,
+                    inner,
+                    root,
+                    extended(base, payload_variant, field),
+                    &bound,
+                ) {
                     return false
                 }
             }
-            release_behind(&l, node, root, base, behind)
+            release_behind(&l, node, root, base, payload_variant, behind)
             if root != from {
                 let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
                 lower_cleanup.discard(&l, root, ty, node)
@@ -975,6 +998,7 @@ fn release_behind(
     node: NodeId,
     from: Register,
     path: List<Proj>,
+    variant: Int?,
     behind: List<(Int, TypeId)>,
 ) {
     if behind.len() == 0 {
@@ -986,7 +1010,7 @@ fn release_behind(
         let reg = l.b.temp()
         let place = wirm.Place(
             root: Local(from),
-            path: wirm.path(&l.program, extended(path, field)),
+            path: wirm.path(&l.program, extended(path, variant, field)),
         )
         let pc = l.b.load(reg, wirm.Operand(place, mode: Moved), at)
         lower.writes(&l, pc, ty)

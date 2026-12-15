@@ -311,7 +311,7 @@ fn selectors(program: wirm.Program, path: Int, f: inout Flow) {
     for step in program.paths.items[path] {
         match step {
             AtIndex(reg) | AtKey(reg) | AtSlice(reg) => f.reads.push(reg.index)
-            ToField(_) => {}
+            ToField(_) | ToPayload(_, _) => {}
         }
     }
 }

@@ -216,7 +216,7 @@ fn optional_field(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
     let end = optional_branch(&l, node, result, value, cleanup, dst)
     let read = if result.payload.is_some() { l.b.temp() } else { dst }
-    let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+    let path = wirm.path(&l.program, [ToPayload(0, 0), ToField(field)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode: Copied)
     let at = lower.span(l, node)
     let pc = l.b.load(read, source, at)

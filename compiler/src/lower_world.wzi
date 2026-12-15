@@ -70,7 +70,7 @@ pub fn lower_world(
     try type_tables(&program, found)
     program.prelude = Some(try prelude_types(program, found))
     program.domains = domains(program, found)
-    program.conformance_slots = try slots(found)
+    program.conformances = conformances(&program, found)
     foreign_sites(&program, found, modules)
     Ok(())
 }
@@ -209,8 +209,7 @@ fn enum_decl(program: inout wirm.Program, found: World, def: world.Def) -> wirm.
     )
 }
 
-/// The type table's entry for a type of the world: a type variable left open is `Any` in an
-/// instance, and the declaration's own parameter in a declaration's field types (`template`).
+/// The type table entry for a world type; a type variable retains its scope's index.
 pub fn shape(
     program: inout wirm.Program,
     found: World,
@@ -219,8 +218,9 @@ pub fn shape(
 ) -> wirm.ShapeId {
     let made = match found.types.kind(ty) {
         Scalar(name) => scalar_shape(name)
-        Generic(index) => if template { Shape.ParamShape(index) } else { Shape.AnyShape }
-        Never | Failed | Unsolved(_) => Shape.AnyShape
+        Generic(index) => Shape.ParamShape(index)
+        Never => Shape.NeverShape
+        Failed | Unsolved(_) => Shape.UnitShape
         Tuple(parts) =>
             if parts.count == 0 {
                 Shape.UnitShape
@@ -264,7 +264,7 @@ fn scalar_shape(name: String) -> Shape {
         "Bool" => Shape.BoolShape
         "String" => Shape.StrShape
         "Bytes" => Shape.BytesShape
-        "Never" => Shape.AnyShape
+        "Never" => Shape.NeverShape
         "Int8" => Shape.FixedShape(I8)
         "Int16" => Shape.FixedShape(I16)
         "Int32" => Shape.FixedShape(I32)
@@ -463,21 +463,39 @@ fn prelude_struct(found: World, name: String) -> Int? {
     }
 }
 
-/// Each conformance's place among its interface's, in declaration order.
-fn slots(found: World) -> Result<List<Int>, Unlowered> {
-    var out = List<Int>()
+fn conformances(program: inout wirm.Program, found: World) -> List<wirm.Conformance> {
+    var out = List<wirm.Conformance>()
     for conformance in found.conformances {
-        match conformance.slot {
-            Some(slot) => out.push(slot)
-            None =>
-                return Err(
-                    Broken(
-                        "a conformance in module {conformance.module} names no interface",
-                    ),
-                )
+        var args = List<wirm.ShapeId>()
+        for arg in conformance.args {
+            args.push(shape(&program, found, arg, true))
         }
+        if let Some(target) = conformance.target {
+            args.push(shape(&program, found, target, true))
+        }
+        var witnesses = List<(Int, List<wirm.ShapeId>)>()
+        for witness in conformance.generics.witnesses {
+            var bound = List<wirm.ShapeId>()
+            for arg in witness.args {
+                bound.push(shape(&program, found, arg, true))
+            }
+            bound.push(wirm.shape(&program, Shape.ParamShape(witness.param)))
+            witnesses.push((witness.wanted, bound))
+        }
+        out.push(
+            wirm.Conformance(
+                contract: if conformance.target.is_some() {
+                    conformance.conformed
+                } else {
+                    None
+                },
+                generics: conformance.generics.names.len(),
+                args,
+                witnesses,
+            ),
+        )
     }
-    Ok(out)
+    out
 }
 
 /// Every component, then every binding, the runtime calls through, in module and item order; an

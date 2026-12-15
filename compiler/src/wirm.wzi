@@ -194,6 +194,7 @@ pub struct Operand {
 
 pub enum Proj {
     ToField(Int)
+    ToPayload(Int, Int)
     AtIndex(Register)
     AtKey(Register)
     AtSlice(Register)
@@ -267,7 +268,17 @@ pub struct DictionaryCall {
 /// dictionary call by its slot among its interface's conformances.
 pub struct BoundCall {
     params: List<Param>
+    contract: Int
+    types: List<ShapeId>
+    result: ShapeId
     arms: List<DictionaryCallId>
+}
+
+pub struct Conformance {
+    contract: Int?
+    generics: Int
+    args: List<ShapeId>
+    witnesses: List<(Int, List<ShapeId>)>
 }
 
 pub enum Callee {
@@ -312,11 +323,9 @@ pub struct ShapeId {
     index: Int
 }
 
-/// A concrete type: an entry of the program's type table, each part by its entry (ADR-0236 item
-/// 2). A struct or enum is its declaration at its type arguments; a type variable of an erased
-/// instance is `Any`, and `ParamShape` is a declaration's type parameter inside its field types.
+/// A type table entry, with components by entry. `ParamShape` names a scope's parameter.
 pub enum Shape {
-    AnyShape
+    NeverShape
     IntShape
     FloatShape
     FixedShape(IntKind)
@@ -338,6 +347,7 @@ pub enum Shape {
     TaskShape(ShapeId)
     ChanShape(ShapeId)
     ParamShape(Int)
+    DictShape(Int, List<ShapeId>)
 }
 
 pub enum Type {
@@ -415,6 +425,7 @@ pub struct Body {
     module: Int
     span: Span
     site: Site?
+    generics: Int
     params: List<Param>
     captures: List<CaptureDecl>
     /// The checker's frame slots, parameters first; temporaries are numbered above them.
@@ -432,8 +443,7 @@ pub struct Body {
     unwind: List<Int>
     /// The ownership class of each instruction's result, as `class_code` numbers it.
     classes: List<Int>
-    /// Ascending: the instructions whose result's type the lowering knows. The frame pass keeps
-    /// those that narrow an `Any`.
+    /// Ascending: result types known to lowering; the frame pass keeps required annotations.
     narrow_pcs: List<Int>
     narrow_types: List<ShapeId>
     /// Ascending frame points; frame `f` is its entries from `frame_starts[f]` to the next
@@ -446,6 +456,7 @@ pub struct Body {
     frame_types: List<Type>
     /// Slots a non-escaping closure shares, ascending.
     cells: List<Int>
+    cell_types: List<ShapeId>
     failures: Failures?
     /// A resource's own `close`: once it starts, no plan hands its argument back to it.
     retires_argument: Bool
@@ -734,7 +745,7 @@ pub struct Program {
     prelude: PreludeTypes?
     domains: Domains?
     /// Each conformance's place among its interface's conformances.
-    conformance_slots: List<Int>
+    conformances: List<Conformance>
     locations: List<Location>
     /// Per world definition, where the type tables hold it.
     nominals: List<Nominal>
@@ -781,12 +792,12 @@ pub fn intern<T: Hash>(pool: inout Pool<T>, item: T) -> Int {
     index
 }
 
-pub let any_shape = ShapeId(index: 0)
+pub let never_shape = ShapeId(index: 0)
 
 pub let unit_shape = ShapeId(index: 1)
 
 /// An empty program: path, writeback list and plan zero are the shared empty entries, and the
-/// type table starts with `Any` and `()`.
+/// type table starts with `Never` and `()`.
 pub fn new(table: Instructions) -> Program {
     var paths = pool<List<Proj>>()
     let _ = intern(&paths, List<Proj>())
@@ -834,13 +845,13 @@ pub fn new(table: Instructions) -> Program {
         enums: [],
         prelude: None,
         domains: None,
-        conformance_slots: [],
+        conformances: [],
         locations: [],
         nominals: [],
         components: [],
         bindings: [],
     )
-    let _ = shape(&program, AnyShape)
+    let _ = shape(&program, NeverShape)
     let _ = shape(&program, UnitShape)
     program
 }
@@ -990,7 +1001,10 @@ pub fn components(value: Shape) -> List<ShapeId> {
             TaskShape(part) |
             ChanShape(part) => [part]
         MapShape(key, item) => [key, item]
-        TupleShape(parts) | StructShape(_, parts) | EnumShape(_, parts) => parts
+        TupleShape(parts) |
+            StructShape(_, parts) |
+            EnumShape(_, parts) |
+            DictShape(_, parts) => parts
         ClosureShape(params, result) | CallableShape(params, result) => {
             var parts = params
             parts.push(result)
@@ -1013,6 +1027,7 @@ pub fn with_components(value: Shape, parts: List<ShapeId>) -> Shape {
         TupleShape(_) => TupleShape(parts)
         StructShape(id, _) => StructShape(id, parts)
         EnumShape(id, _) => EnumShape(id, parts)
+        DictShape(id, _) => DictShape(id, parts)
         ClosureShape(_, _) =>
             ClosureShape(parts[0..parts.len() - 1], parts[parts.len() - 1])
         CallableShape(_, _) =>
@@ -1041,6 +1056,7 @@ pub fn body(
         module,
         span,
         site: None,
+        generics: 0,
         params,
         captures: [],
         slots,
@@ -1062,6 +1078,7 @@ pub fn body(
         frame_registers: [],
         frame_types: [],
         cells: [],
+        cell_types: [],
         failures: None,
         retires_argument: false,
         shadows: [],
@@ -2062,6 +2079,22 @@ pub fn back_edge(b: inout Body, target: Label, span: Span) -> Int {
     pc
 }
 
+pub fn dictionary(
+    b: inout Body,
+    dst: Register,
+    conformance: Int,
+    start: Register,
+    count: Int,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Dictionary", span)
+    put_register(&b, dst)
+    put_int(&b, conformance)
+    put_register(&b, start)
+    put_count(&b, count)
+    pc
+}
+
 /// The program as text: the roots and tables, each pool entry, then each body with one line
 /// per instruction, all in table order, so two programs built alike dump alike.
 pub fn dump(program: Program) -> List<String> {
@@ -2083,7 +2116,7 @@ pub fn dump(program: Program) -> List<String> {
     }
     lines.push("prelude {program.prelude}")
     lines.push("domains {program.domains}")
-    lines.push("conformance slots {program.conformance_slots}")
+    lines.push("conformances {program.conformances}")
     for location in program.locations {
         lines.push("location {location.path} {location.source.byte_count()} bytes")
     }
