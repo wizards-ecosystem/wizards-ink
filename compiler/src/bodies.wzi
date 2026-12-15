@@ -7290,8 +7290,6 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     c.world.types.function(param_types, returned, row)
 }
 
-/// The body of a task or supervised domain: a closure of no parameters with its own `return`s,
-/// which stage 0 does not write down itself.
 fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let outer_returns = c.returns
     let outer_scopes = c.scope_depth
@@ -7309,6 +7307,9 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     c.scope_depth = outer_scopes
     c.loop_depth = outer_loops
     leave_frame(&c, node, entered)
+    let row = infer.fresh_row(&c.infer)
+    let callable = c.world.types.function([], returned, row)
+    record_at(&c, view.start(c.s, node), view.end(c.s, node), false, callable)
     returned
 }
 

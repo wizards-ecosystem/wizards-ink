@@ -146,6 +146,14 @@ pub enum HostRequest {
 }
 
 impl HostRequest {
+    fn stdin(count: u64, until: Option<u8>, line: bool) -> Self {
+        if line {
+            Self::ReadLine
+        } else {
+            Self::ReadStdin { count, until }
+        }
+    }
+
     fn operation(&self) -> String {
         match self {
             Self::Stdout { text } => format!("stdout:{text:?}"),
@@ -230,9 +238,8 @@ impl ScriptedFault {
     /// The fault the matrix injects at `target`: a short read, a late exit, or an error.
     pub fn for_occurrence(target: &HostOccurrence) -> Result<Self, String> {
         let shape = match &target.request {
-            HostRequest::Op(
-                HostOp::Stdin { line: false, .. } | HostOp::Read { .. } | HostOp::Recv { .. },
-            ) => Shape::Short(1),
+            HostRequest::ReadStdin { .. }
+            | HostRequest::Op(HostOp::Read { .. } | HostOp::Recv { .. }) => Shape::Short(1),
             HostRequest::Op(HostOp::Wait { .. }) => Shape::Delay(DELAYED_EXIT_MS),
             _ => Shape::Error,
         };
@@ -1512,7 +1519,11 @@ impl RuntimeDriver for SimulationDriver {
         let fault = if matches!(op, HostOp::Sleep { .. }) {
             Fault::None
         } else {
-            self.record_host_op(&operation, HostRequest::Op(op.clone()))
+            let request = match &op {
+                HostOp::Stdin { count, until, line } => HostRequest::stdin(*count, *until, *line),
+                _ => HostRequest::Op(op.clone()),
+            };
+            self.record_host_op(&operation, request)
         };
         let id = self.sim_submit(op, fault);
         self.event(format!("host.submit:#{}:{operation}", id.0));

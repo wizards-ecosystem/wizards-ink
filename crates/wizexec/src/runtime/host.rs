@@ -105,13 +105,7 @@ impl HostOp {
         match self {
             Self::Sleep { ms } => format!("time.sleep_ms:{ms}"),
             Self::Stdin { count, until, line } => {
-                if *line {
-                    "stdin.read_line".to_string()
-                } else if let Some(byte) = until {
-                    format!("stdin.read_until:{byte:#04x}:{count}")
-                } else {
-                    format!("stdin.read_bytes:{count}")
-                }
+                super::HostRequest::stdin(*count, *until, *line).operation()
             }
             Self::Read { pipe, max } => format!("process.read:#{pipe}:{max}"),
             Self::Write { pipe, bytes } => format!("process.write:#{pipe}:{} bytes", bytes.len()),

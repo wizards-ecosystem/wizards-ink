@@ -6,7 +6,7 @@ Commands:
   check                 Check a file and its imports: lexical, syntax, and type checks
   capabilities          Show what a program is allowed to do, computed from its effects
   run                   Run a program's `fn main()`
-  build                 Build a clean program into a native executable, or into the portable bytecode image
+  build                 Build a native executable, portable bytecode image or core WebAssembly module
   test                  Run test blocks: of one file, or of the whole project
   new                   Scaffold a new Wizzy project
   skill                 The agent skill for writing Wizzy, as this toolchain carries it
