@@ -423,7 +423,7 @@ fn scaffold_failure(root: String, reason: String, kept: List<String>) -> String 
     "could not scaffold {root}: {reason}; {cleanup}"
 }
 
-fn reasoned<T>(result: Result<T, fs.Error>) -> Result<T, String> {
+fn reasoned<resource T>(result: Result<T, fs.Error>) -> Result<T, String> {
     match result {
         Ok(value) => Ok(value)
         Err(error) => Err(manifest.reason(error))
