@@ -2,6 +2,9 @@ use super::*;
 
 use crate::generated::{elaborate, world};
 
+#[path = "../support/component.rs"]
+mod component;
+
 // A run of the oracle that has not finished after this many steps fails, naming its program: every corpus
 // program ends inside it, the sha512 and ed25519 vectors taking past 100,000,000.
 const ORACLE_STEPS: u64 = 1_000_000_000;
@@ -419,22 +422,25 @@ fn main() uses io {
 }
 "#
     .to_owned();
-    let resource = wat::parse_str(r#"
-        (component
-            (type $session (resource (rep i32)))
-            (core func $new (canon resource.new $session))
-            (core func $rep (canon resource.rep $session))
-            (core func $drop (canon resource.drop $session))
-            (func $open (param "n" s32) (result (own $session)) (canon lift (core func $new)))
-            (func $width (param "self" (borrow $session)) (result s32) (canon lift (core func $rep)))
-            (func $finish (param "s" (own $session)) (canon lift (core func $drop)))
-            (instance $api
-                (export "session" (type $session))
-                (export "open" (func $open))
-                (export "[method]session.width" (func $width))
-                (export "finish" (func $finish)))
-            (export "wizzy:example/sessions" (instance $api)))
-    "#).unwrap();
+    let resource = component::assemble(
+        &[r#"
+            package wizzy:example;
+            interface sessions {
+                resource session { width: func() -> s32; }
+                open: func(n: s32) -> session;
+                finish: func(s: session);
+            }
+            world tally { export sessions; }
+        "#],
+        r#"(module
+            (import "[export]wizzy:example/sessions" "[resource-new]session" (func $new (param i32) (result i32)))
+            (import "[export]wizzy:example/sessions" "[resource-drop]session" (func $drop (param i32)))
+            (func (export "wizzy:example/sessions#open") (param i32) (result i32) (call $new (local.get 0)))
+            (func (export "wizzy:example/sessions#[method]session.width") (param i32) (result i32) (local.get 0))
+            (func (export "wizzy:example/sessions#finish") (param i32) (call $drop (local.get 0)))
+            (func (export "wizzy:example/sessions#[dtor]session") (param i32)))"#,
+        "tally",
+    );
     let root = std::env::temp_dir().join(format!("wizzy-core-component-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let scalar = |body: &str| {

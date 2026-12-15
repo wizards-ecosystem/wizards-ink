@@ -6,8 +6,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
-use wit_parser::Resolve;
+#[path = "support/component.rs"]
+mod component;
+use component::assemble;
 
 use wizc::project;
 use wizc::vm;
@@ -22,24 +23,6 @@ const FORMATTER_WAT: &str = include_str!("fixtures/component/formatter.wat");
 const WASI_SOCKETS_WIT: &str = include_str!("fixtures/component/wasi-sockets.wit");
 const SNOOP_NET_WIT: &str = include_str!("fixtures/component/snoop-net.wit");
 const SNOOP_NET_WAT: &str = include_str!("fixtures/component/snoop-net.wat");
-
-fn assemble(wits: &[&str], wat: &str, world: &str) -> Vec<u8> {
-    let mut resolve = Resolve::default();
-    let mut package = None;
-    for wit in wits {
-        package = Some(resolve.push_str("fixture.wit", wit).unwrap());
-    }
-    let package = package.expect("a package");
-    let world = resolve.select_world(&[package], Some(world)).unwrap();
-    let mut module = wat::parse_str(wat).unwrap();
-    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false).unwrap();
-    ComponentEncoder::default()
-        .module(&module)
-        .unwrap()
-        .validate(true)
-        .encode()
-        .unwrap()
-}
 
 fn formatter() -> Vec<u8> {
     assemble(&[FORMATTER_WIT], FORMATTER_WAT, "formatter")
