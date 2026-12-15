@@ -59,6 +59,8 @@ fn filled(name: String) -> Channel<Res> uses io {
 fn wildcards_out_of_order() uses io {
     let Outer(q: _, p: Pair(t: kept, r: _, ..)) = Outer(p: pair("w"), q: res("w.q"))
     print("wildcards and a rest {kept.name}")
+    let Pair(t: third, r: first, ..) = pair("named")
+    print("named {third.name} {first.name}")
 }
 
 fn wildcards_at_depths() uses io {

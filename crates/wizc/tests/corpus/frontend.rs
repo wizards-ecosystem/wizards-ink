@@ -526,7 +526,9 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
         .files
         .get_mut(&format!("{STANDARD}/json.wzi"))
         .expect("the Wizzy source of std.json");
-    json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
+    json.extend_from_slice(
+        b"\npub fn bad_probe() { let _ = 1.never_existing_method() }\ntest \"local\" { assert true }\n",
+    );
     let (code, stdout, stderr) = run(&standard_error, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
@@ -541,6 +543,16 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("error[unknown-method]"), "{stdout}");
     assert!(stdout.contains("std/json.wzi"), "{stdout}");
     assert!(!stdout.contains("std: ok"), "{stdout}");
+
+    standard_error.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import std.json\nfn main() { json.bad_probe() }\n".to_vec(),
+    );
+    for command in [&args[..], &["check", "project"]] {
+        let (code, stdout, stderr) = run(&standard_error, command);
+        assert_eq!(code, 1, "{stdout} {stderr}");
+        assert!(format!("{stdout}{stderr}").contains("unknown-method"), "{stdout} {stderr}");
+    }
 
     let mut missing = args;
     missing[2] = "missing";

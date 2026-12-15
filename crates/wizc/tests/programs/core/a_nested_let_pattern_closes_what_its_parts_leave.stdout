@@ -13,6 +13,10 @@ close w.q
 close w.s
 close w.r
 wildcards and a rest w.t
+close named.s
+named named.t named.r
+close named.r
+close named.t
 close w.t
 close d.b
 close d.s
