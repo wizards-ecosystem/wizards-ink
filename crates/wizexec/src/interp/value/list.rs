@@ -699,45 +699,6 @@ impl WzList {
         *self.storage.make_mut() = Elements::Flat(Scalar::Int, Words::W8(Vec::new()));
         true
     }
-
-    /// The flat `Int` buffer of a unique list whose window is its whole storage.
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn int_values_mut(&mut self) -> Option<&mut Vec<i64>> {
-        if !self.storage.is_unique() {
-            return None;
-        }
-        self.int_values()?;
-        match self.storage.make_mut() {
-            Elements::Flat(Scalar::Int, Words::W8(values)) => Some(values),
-            _ => None,
-        }
-    }
-
-    /// Publishes a length compiled code wrote into the flat `Int` buffer's spare capacity.
-    ///
-    /// # Safety
-    ///
-    /// Every appended slot below `len` has been initialized through `data`.
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) unsafe fn sync_int_len(&mut self, data: *const i64, len: usize) {
-        let values = self
-            .int_values_mut()
-            .expect("dirty native lists are unique and flat");
-        assert_eq!(
-            data.addr(),
-            values.as_ptr().addr(),
-            "a dirty native list view names this list's elements"
-        );
-        assert!(
-            (values.len()..=values.capacity()).contains(&len),
-            "native list length stays within its initialized append window"
-        );
-        if len > values.len() {
-            // SAFETY: the caller initializes the append window bounded above.
-            unsafe { values.set_len(len) };
-        }
-        self.len = len;
-    }
 }
 
 fn widen<T: Into<Wide>>(word: T) -> u128 {

@@ -2,8 +2,6 @@ mod bytes;
 mod cleanup;
 mod collections;
 mod host;
-#[cfg(not(target_family = "wasm"))]
-mod int_map;
 mod list;
 mod places;
 mod render;
@@ -148,11 +146,6 @@ impl NativeIntList {
             .expect("a native list is flat `Int`s")
     }
 
-    pub(crate) fn append_view(&mut self) -> Option<(*mut i64, usize)> {
-        let values = self.list.int_values_mut()?;
-        Some((values.as_mut_ptr(), values.capacity()))
-    }
-
     pub fn write(&mut self, index: usize, value: i64) -> bool {
         if index >= self.list.len() {
             return false;
@@ -163,14 +156,6 @@ impl NativeIntList {
 
     pub fn push(&mut self, value: i64) {
         self.list.push(Value::Int(value));
-    }
-
-    /// # Safety
-    ///
-    /// Every appended slot below `len` has been initialized through `data`.
-    pub(crate) unsafe fn sync_len(&mut self, data: *const i64, len: usize) {
-        // SAFETY: the caller initialized the appended elements.
-        unsafe { self.list.sync_int_len(data, len) };
     }
 
     pub fn into_list(self) -> WzList {

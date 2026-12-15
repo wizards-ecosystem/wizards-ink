@@ -49,6 +49,7 @@ impl DerefMut for JitCode {
 }
 
 /// The program supplies source locations for structured diagnostics.
+#[derive(Debug)]
 pub struct Loaded<'program> {
     program: &'program Program,
     executable: lower::Executable,
