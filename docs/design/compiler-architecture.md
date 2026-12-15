@@ -1688,8 +1688,10 @@ rejects a proposal when it cannot establish that the references still agree.
 
 Interface comparison, version checks and diff certificates use the same resolved
 declarations. The SARIF adapter reads the same diagnostic spans, edits and rule
-explanations as the editor. The executable still relies on the host for package
-installation, launch grants, verification, native code generation and linking.
+explanations as the editor. The [package driver](../../compiler/src/tool_package.wzi)
+resolves and assesses changes and sends the file transaction to `wizfiles`.
+`wizhost` verifies images, checks launch grants, runs plugins, generates native
+code and links executables.
 
 Both check commands accept `--format json`, `--format sarif` and `--deny-warnings`. Read the exit
 status as well as stdout. The JSON array carries byte spans, zero-based source
@@ -1787,9 +1789,12 @@ When an unsaved file supplies a missing local import, the editor reloads the
 entries that looked for it. Closing that tab restores the saved source or the
 missing import diagnostic.
 
-When the editor replaces one source in a [snapshot](../../compiler/src/query_inputs.wzi),
-it keeps the other modules' syntax. An identical replacement also keeps the edited
-module's outline. The edited module resolves its imports again so aliases and
+Editing a project file keeps the other sources in the
+[snapshot](../../compiler/src/query_inputs.wzi), even when the edit changes
+imports. A loose file needs another search if its list of local module names
+changes. Changing an alias alone keeps the same files. When standard imports
+change, the loader reuses the standard modules still in reach and reads any
+new ones. The editor resolves the edited module's imports again so aliases and
 diagnostics use the new positions.
 
 An import of a module binds its key. An import of a type or interface also binds
