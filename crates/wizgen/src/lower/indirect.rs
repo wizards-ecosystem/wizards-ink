@@ -78,7 +78,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             dictionary,
             abi::DICTIONARY_SLOT,
         );
-        let offset = self.b.ins().ishl_imm(slot, 3);
+        let offset = self.b.ins().ishl_imm_u(slot, 3);
         let entry = self.b.ins().iadd(base, offset);
         Ok(self
             .b

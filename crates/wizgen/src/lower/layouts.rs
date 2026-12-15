@@ -270,16 +270,13 @@ impl Layouts {
         }
 
         let mut pending = vec![Visit::Enter(root)];
-        let mut visited = HashSet::new();
+
         let mut active = Vec::new();
         while let Some(visit) = pending.pop() {
             let Visit::Enter(id) = visit else {
                 active.pop();
                 continue;
             };
-            if !visited.insert(id) {
-                continue;
-            }
             let layout = self
                 .entries
                 .get(id.0 as usize)
@@ -289,12 +286,15 @@ impl Layouts {
                 .types
                 .get(layout.ty)
                 .ok_or_else(|| format!("native bridge names unknown type {}", layout.ty.0))?;
+            if self.by_boxed.contains_key(&layout.ty)
+                || matches!(shape, Shape::Param(_) | Shape::Dict(..))
+            {
+                continue;
+            }
             if self.expands(layout.ty, &active) {
                 return Err(format!("native bridge recursively expands type {shape:?}"));
             }
-            if !matches!(shape, Shape::Param(_) | Shape::Dict(..)) {
-                self.boxed(layout.ty)?;
-            }
+            self.boxed(layout.ty)?;
             active.push(layout.ty);
             pending.push(Visit::Leave);
             let mut children = Vec::new();
