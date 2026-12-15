@@ -185,6 +185,11 @@ def main():
     compiled = arguments.compiler.resolve() if arguments.compiler is not None else None
     launcher = [str(compiled)] if compiled is not None else [reference, "run", str(COMPILER), "--"]
     cases = json.loads((COMPILER / "frontends.json").read_text(encoding="utf-8"))
+    if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
+        raise SystemExit("frontends.json must contain a list of sessions")
+    cases = [case for case in cases if compiled is not None or not case.get("compiled")]
+    if not cases:
+        raise SystemExit("frontends.json has no sessions for this compiler")
     failures = []
     with tempfile.TemporaryDirectory(prefix="wzi-frontends-") as scratch:
         scratch = Path(scratch)
@@ -200,8 +205,6 @@ def main():
         (library / "bin").mkdir()
         shutil.copy(installed if installed.is_file() else executable.with_name(host), library / "bin")
         for case in cases:
-            if case.get("compiled") and compiled is None:
-                continue
             directory = scratch / "case"
             names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain), "python": sys.executable}
             args = case.get("args")
@@ -218,7 +221,7 @@ def main():
                 )))
     if failures:
         raise SystemExit(f"{len(failures)} of {len(cases)} sessions differ: {', '.join(failures)}")
-    print("Wizzy tool frontends passed")
+    print(f"Wizzy tool frontends passed ({len(cases)} sessions)")
 
 
 if __name__ == "__main__":

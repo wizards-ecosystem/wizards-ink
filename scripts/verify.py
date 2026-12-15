@@ -533,12 +533,14 @@ def require_unfiltered() -> None:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
 
-def execute(label: str, plan: tuple[Step, ...]) -> int:
+def execute(label: str, plan: tuple[Step, ...], *, after_step: Callable[[], None] | None = None) -> int:
     failed = 0
     for step in plan:
         print(f"$ {shown(step)}", flush=True)
         try:
             code = run_step(step)
+            if after_step is not None:
+                after_step()
         except KeyboardInterrupt:
             print(f"{label}: interrupted", file=sys.stderr)
             return 130
@@ -646,10 +648,14 @@ def generations(args: argparse.Namespace) -> int:
         return 0
     require_unfiltered()
     try:
-        bootstrap_artifacts.verify_retained(out)
+        manifest = bootstrap_artifacts.verify_retained(out)
+
+        def recheck() -> None:
+            bootstrap_artifacts.verify_retained(out, manifest)
+
+        return execute("generations", plan, after_step=recheck)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
-    return execute("generations", plan)
 
 
 def land(args: argparse.Namespace) -> int:

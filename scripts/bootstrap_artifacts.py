@@ -139,12 +139,17 @@ def expected(path: Path):
     return read_manifest(path)["artifacts"]
 
 
-def verify_retained(out: Path):
-    """Check the staged executables and every compared input against this run's manifest."""
+def verify_retained(out: Path, original: dict | None = None):
+    """Bind the comparison to the same clean checkout and retained run at every stage."""
     manifest = read_manifest(out / "manifest.json")
+    if original is not None and manifest != original:
+        raise ValueError("the bootstrap manifest changed during the generation comparison")
+    source = manifest.get("source")
+    if not isinstance(source, dict) or source.get("dirty") is not False:
+        raise ValueError("the generation comparison requires a bootstrap from a clean Git checkout")
     if artifacts(out) != manifest["artifacts"]:
         raise ValueError("the retained artifacts differ from the bootstrap manifest")
-    verify_checkout(manifest.get("source"), manifest["artifacts"])
+    verify_checkout(source, manifest["artifacts"])
     if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
         raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
     if tree_fingerprint(out / "toolchain" / "bin") != manifest.get("host_tools"):

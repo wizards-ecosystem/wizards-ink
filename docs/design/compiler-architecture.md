@@ -1276,10 +1276,13 @@ To exercise the retained compilers, use the same checkout and directory.
 python3 scripts/verify.py generations ../wizzy-bootstrap
 ```
 
-The runner checks the retained inputs, binaries and host against the run's manifest.
-Before starting a compiler it compares the checkout's entire `compiler/` directory,
-including the frontend sessions, with the retained copy. In a Git checkout the
-revision, source archive digest and clean or dirty status must also match.
+The generation comparison requires a bootstrap from a clean Git checkout.
+Before starting A and after each step it checks the original manifest, the
+retained inputs, binaries and host, and the current checkout. The revision,
+source archive digest and entire `compiler/` directory must match, including
+the frontend sessions. A run with no applicable sessions fails. An offline
+source archive can still rebuild the compiler and compare bootstrap artifacts
+with `--against`.
 It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
 and C with the staged `wzi` as a reference. Only the Wizzy compiler checks
 a rename preview against changed files and hard links. The frontend sessions
