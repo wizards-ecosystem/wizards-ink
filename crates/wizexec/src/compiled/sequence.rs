@@ -40,7 +40,7 @@ impl Objects<'_> {
                 // SAFETY: The unique buffer owns every initialized element. The excluded
                 // elements have no guest closer by the caller's verified slice contract.
                 unsafe {
-                    self.compact(source, sequence, stride, offsets, start_bytes, active_bytes)
+                    self.compact(source, sequence, stride, offsets, start_bytes, active_bytes);
                 };
             }
             return Ok(());
@@ -138,12 +138,9 @@ impl Objects<'_> {
 }
 
 fn capacity(old: u64, required: u64, stride: usize) -> Result<u64, Refused> {
-    let maximum = if stride == 0 {
-        u64::MAX
-    } else {
-        let available = (isize::MAX as usize - size_of::<Buffer>()) / stride;
-        u64::try_from(available).unwrap_or(u64::MAX)
-    };
+    let maximum = (isize::MAX as usize - size_of::<Buffer>())
+        .checked_div(stride)
+        .unwrap_or(isize::MAX as usize) as u64;
     if required > maximum {
         return Err(Refused::Exhausted);
     }
