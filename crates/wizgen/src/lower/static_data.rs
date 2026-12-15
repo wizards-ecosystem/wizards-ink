@@ -1,17 +1,16 @@
 use std::mem::{align_of, offset_of, size_of};
 
-use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift::module::{DataDescription, DataId, FuncId, Module};
 use cranelift::object::ObjectModule;
 use cranelift::prelude::types;
 use wizexec::compiled::layouts::{Layout, Payload, Slot, StaticTable, Table};
-use wizexec::compiled::sites::Name;
+use wizexec::compiled::sites::{Name, Site};
 
 pub(super) fn define(
     module: &mut ObjectModule,
     table: Table<'_>,
     closers: &[(u32, FuncId)],
     callbacks: &[(u32, FuncId)],
-    names: DataId,
 ) -> Result<DataId, String> {
     if size_of::<usize>() != 8 || module.target_config().pointer_type() != types::I64 {
         return Err("native layout data requires a 64-bit target and host".to_owned());
@@ -136,7 +135,26 @@ pub(super) fn define(
     }
     let slots_id = define_array(module, DataDescription::new(), slots, align_of::<Slot>())?;
 
+    let mut names = table.names.as_bytes().to_vec();
+    if names.is_empty() {
+        names.push(0);
+    }
+    let names = crate::object::define(module, "wizzy_names", DataDescription::new(), names)?;
+    let site_bytes = byte_count(table.sites.len(), size_of::<Site>())?;
+    let mut sites = vec![0; site_bytes.max(size_of::<Site>())];
+    for (row, site) in sites.chunks_exact_mut(size_of::<Site>()).zip(table.sites) {
+        write_name(row, offset_of!(Site, function), site.function);
+        write_name(row, offset_of!(Site, location), site.location);
+        write_name(row, offset_of!(Site, declaration), site.declaration);
+    }
+    let sites = crate::object::define(module, "wizzy_sites", DataDescription::new(), sites)?;
+
     let mut root = vec![0; size_of::<StaticTable>()];
+    write_u64(
+        &mut root,
+        offset_of!(StaticTable, site_count),
+        table.sites.len() as u64,
+    );
     write_u64(
         &mut root,
         offset_of!(StaticTable, layout_count),
@@ -169,19 +187,12 @@ pub(super) fn define(
         (offset_of!(StaticTable, offsets), offsets_id),
         (offset_of!(StaticTable, slots), slots_id),
         (offset_of!(StaticTable, names), names),
+        (offset_of!(StaticTable, sites), sites),
     ] {
         let reference = module.declare_data_in_data(data, &mut description);
         description.write_data_addr(offset as u32, reference, 0);
     }
-    description.define(root.into_boxed_slice());
-    description.set_align(align_of::<StaticTable>() as u64);
-    let symbol = module
-        .declare_data("wizzy_layouts", Linkage::Export, false, false)
-        .map_err(|error| error.to_string())?;
-    module
-        .define_data(symbol, &description)
-        .map_err(|error| error.to_string())?;
-    Ok(symbol)
+    crate::object::define(module, "wizzy_layouts", description, root)
 }
 
 fn byte_count(count: usize, stride: usize) -> Result<usize, String> {

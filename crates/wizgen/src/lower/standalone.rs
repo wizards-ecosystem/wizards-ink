@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
 use wizexec::authority::record::{ForeignPolicy, LaunchRecord, VerifiedLaunch};
 use wizexec::compiled::abi::Launch;
-use wizexec::compiled::sites::{Name, Site};
+use wizexec::compiled::sites::Site;
 use wizir::code::{BodyId, Program};
 use wizir::ids::ModuleId;
 
@@ -46,44 +46,29 @@ pub fn object(
             .ok_or_else(|| format!("native callback type {} has no thunk", ty.0))?;
         callbacks.push((index, function));
     }
-    let sites = locations(program, &code.sites, &mut metadata)?;
-    let names = define(
-        &mut module,
-        "wizzy_names",
-        DataDescription::new(),
-        metadata.names().as_bytes().to_vec(),
-    )?;
-    let layouts = static_data::define(&mut module, metadata.table(), &closers, &callbacks, names)?;
+    metadata.sites = locations(program, &code.sites, &mut metadata)?;
+    let layouts = static_data::define(&mut module, metadata.table(), &closers, &callbacks)?;
     let mut bytes = vec![0; size_of::<Launch>()];
     let mut description = DataDescription::new();
     let entry = module.declare_func_in_data(code.entry, &mut description);
     description.write_function_addr(offset_of!(Launch, entry) as u32, entry);
+    let table = module.declare_data_in_data(layouts, &mut description);
+    description.write_data_addr(offset_of!(Launch, table) as u32, table, 0);
     for (at, value) in [
         (offset_of!(Launch, frame), code.frame),
         (offset_of!(Launch, constants), program.consts.len()),
-        (offset_of!(Launch, site_count), code.sites.len()),
         (offset_of!(Launch, record_bytes), record.len()),
     ] {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&record);
     let launch = define(&mut module, "wizzy_launch", description, bytes)?;
-    let sites = define(
-        &mut module,
-        "wizzy_sites",
-        DataDescription::new(),
-        serialize_sites(&sites)?,
-    )?;
     let runtime = if program.components.is_empty() {
         Runtime::Core
     } else {
         Runtime::Component
     };
-    define_main(
-        &mut module,
-        [layouts, names, sites, launch],
-        runtime.entry(),
-    )?;
+    define_main(&mut module, launch, runtime.entry())?;
     let bytes = module.finish().emit().map_err(|error| error.to_string())?;
     Ok(NativeObject {
         bytes,
@@ -147,25 +132,4 @@ pub(super) fn locations(
         });
     }
     Ok(result)
-}
-
-fn serialize_sites(sites: &[Site]) -> Result<Vec<u8>, String> {
-    let size = sites
-        .len()
-        .checked_mul(size_of::<Site>())
-        .ok_or("native sites exceed address space")?;
-    let mut bytes = vec![0; size];
-    for (row, site) in bytes.chunks_exact_mut(size_of::<Site>()).zip(sites) {
-        for (base, name) in [
-            (offset_of!(Site, function), site.function),
-            (offset_of!(Site, location), site.location),
-            (offset_of!(Site, declaration), site.declaration),
-        ] {
-            let at = base + offset_of!(Name, offset);
-            row[at..at + 4].copy_from_slice(&name.offset.to_le_bytes());
-            let at = base + offset_of!(Name, len);
-            row[at..at + 4].copy_from_slice(&name.len.to_le_bytes());
-        }
-    }
-    Ok(bytes)
 }

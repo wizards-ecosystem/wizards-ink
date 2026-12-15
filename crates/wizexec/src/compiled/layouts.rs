@@ -129,6 +129,8 @@ pub struct StaticTable {
     pub slot_count: usize,
     pub names: *const u8,
     pub name_bytes: usize,
+    pub sites: *const Site,
+    pub site_count: usize,
 }
 
 impl StaticTable {
@@ -147,7 +149,7 @@ impl StaticTable {
                     self.names,
                     self.name_bytes,
                 )),
-                sites: &[],
+                sites: std::slice::from_raw_parts(self.sites, self.site_count),
             }
         }
     }

@@ -5,8 +5,7 @@ use std::slice;
 use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
 use wizexec::compiled::abi::Launch;
 use wizexec::compiled::foreign::Support;
-use wizexec::compiled::layouts::StaticTable;
-use wizexec::compiled::sites::{self, Site};
+use wizexec::compiled::sites;
 use wizexec::compiled::start;
 use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 
@@ -17,13 +16,10 @@ use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 pub unsafe extern "C" fn wizbin_compiled_main(
     argc: c_int,
     argv: *const *const c_char,
-    layouts: *const StaticTable,
-    names: *const u8,
-    sites: *const Site,
     launch: *const Launch,
 ) -> c_int {
     // SAFETY: The object provides the compiled code and matching immutable descriptors.
-    unsafe { entry(argc, argv, layouts, names, sites, launch, None) }
+    unsafe { entry(argc, argv, launch, None) }
 }
 
 /// # Safety
@@ -32,9 +28,6 @@ pub unsafe extern "C" fn wizbin_compiled_main(
 pub unsafe fn entry(
     argc: c_int,
     argv: *const *const c_char,
-    layouts: *const StaticTable,
-    _names: *const u8,
-    sites: *const Site,
     launch: *const Launch,
     components: Option<Support>,
 ) -> c_int {
@@ -51,10 +44,9 @@ pub unsafe fn entry(
         );
     }
     let mut stdout = std::io::stdout();
-    // SAFETY: These two descriptors are aligned static data owned by this executable.
-    let (mut table, header) = unsafe { ((*layouts).table(), &*launch) };
-    // SAFETY: The object writer supplies one initialized Site per launch site.
-    table.sites = unsafe { slice::from_raw_parts(sites, header.site_count) };
+    // SAFETY: The launch descriptor and its table are immutable data from this object.
+    let header = unsafe { &*launch };
+    let table = unsafe { (*header.table).table() };
     // SAFETY: The serialized launch record immediately follows its fixed descriptor.
     let record = unsafe { slice::from_raw_parts(launch.add(1).cast::<u8>(), header.record_bytes) };
     let policy = if cfg!(target_env = "musl") {

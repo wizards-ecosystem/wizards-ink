@@ -298,10 +298,6 @@ impl Metadata {
         }
     }
 
-    pub(super) fn names(&self) -> &str {
-        &self.names
-    }
-
     pub(super) fn intern_name(&mut self, text: &str) -> Result<Name, String> {
         if let Some(&name) = self.name_index.get(text) {
             return Ok(name);

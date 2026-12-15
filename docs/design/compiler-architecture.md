@@ -161,14 +161,15 @@ Cranelift emits a relocatable object at the target's CPU baseline
 ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)).
 The object defines C `main` and the compiled bodies. It links against
 `libwizbin.a` or the component archive. Linux uses static linking.
-The process entry receives the arguments and four pointers into the object.
+The process entry receives the arguments and a pointer to `wizzy_launch`.
+That descriptor links the compiled entry to a single table of layouts, names and source sites.
 
 | Symbol | What the runtime reads |
 | --- | --- |
 | `wizzy_layouts` | Sizes, counted fields, variant payloads, slot types, resource closers and callback adapters |
 | `wizzy_names` | Shared UTF-8 text for the descriptors and diagnostics |
 | `wizzy_sites` | Source location, function name and declaration for each compiled instruction |
-| `wizzy_launch` | Entry address, largest frame bound, constant and site counts, and the launch record |
+| `wizzy_launch` | Entry address, layout table, largest frame bound, constant count and launch record |
 
 The entry checks the launch record and prepares the selected host services before
 entering compiled code. The executable carries no WIR-M instruction stream.

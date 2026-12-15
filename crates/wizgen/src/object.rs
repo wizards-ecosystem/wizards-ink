@@ -73,9 +73,9 @@ pub(super) fn define(
     Ok(data)
 }
 
-pub(super) fn define_main<const N: usize>(
+pub(super) fn define_main(
     module: &mut ObjectModule,
-    data: [DataId; N],
+    launch: DataId,
     entry: &str,
 ) -> Result<(), String> {
     let pointer = module.target_config().pointer_type();
@@ -87,9 +87,7 @@ pub(super) fn define_main<const N: usize>(
         .declare_function("main", Linkage::Export, &signature)
         .map_err(|error| error.to_string())?;
     let mut start_signature = signature.clone();
-    start_signature
-        .params
-        .extend(std::iter::repeat_n(AbiParam::new(pointer), data.len()));
+    start_signature.params.push(AbiParam::new(pointer));
     let start = module
         .declare_function(entry, Linkage::Import, &start_signature)
         .map_err(|error| error.to_string())?;
@@ -103,10 +101,8 @@ pub(super) fn define_main<const N: usize>(
     builder.switch_to_block(block);
     builder.seal_block(block);
     let mut arguments = builder.block_params(block).to_vec();
-    for data in data {
-        let global = module.declare_data_in_func(data, builder.func);
-        arguments.push(builder.ins().symbol_value(pointer, global));
-    }
+    let global = module.declare_data_in_func(launch, builder.func);
+    arguments.push(builder.ins().symbol_value(pointer, global));
     let start = module.declare_func_in_func(start, builder.func);
     let call = builder.ins().call(start, &arguments);
     let result = builder.inst_results(call)[0];

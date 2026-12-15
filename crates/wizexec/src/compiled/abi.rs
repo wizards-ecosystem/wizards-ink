@@ -231,7 +231,7 @@ pub struct Launch {
     pub frame: usize,
     pub constants: usize,
     pub record_bytes: usize,
-    pub site_count: usize,
+    pub table: *const super::layouts::StaticTable,
 }
 
 #[repr(C)]
