@@ -201,7 +201,7 @@ def main():
             if case.get("compiled") and compiled is None:
                 continue
             directory = scratch / "case"
-            names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain)}
+            names = {"dir": str(directory), "uri": directory.as_uri(), "toolchain": str(toolchain), "python": sys.executable}
             args = case.get("args")
             mine = ["--toolchain", "{toolchain}", *(case.get("candidate") or args)]
             framed = (args or [""])[0] == "lsp"

@@ -13,6 +13,7 @@ import tool_levels
 import tool_memory
 import tool_merge
 import tool_package
+import tool_reduce
 import tool_registry
 import tool_skill
 import toolchain
@@ -23,7 +24,7 @@ fn arguments() -> List<String> uses env {
     if all.len() == 0 { [] } else { all[1..all.len()] }
 }
 
-fn main(caps: Caps) uses env, fs, io, proc, process, random {
+fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
     let all = arguments()
     let (named, args) = match (all.get(0), all.get(1)) {
         (Some("--toolchain"), Some(root)) => (Some(root), all[2..all.len()])
@@ -65,6 +66,7 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random {
         "audit" => tool_audit.run(caps, named, words)
         "fix" => tool_fix.run(caps, named, words)
         "explain-memory" => tool_memory.run(caps, named, words)
+        "reduce" => tool_reduce.run(caps, named, words)
         "merge" => tool_merge.run(caps, named, words)
         "fmt" => tool_format.run(caps, named, words)
         "skill" => tool_skill.run(caps, named, words)

@@ -1,0 +1,205 @@
+import std.crypto
+import std.process
+import driver
+import format_check
+import reduce_tree
+import reduce_tree.Program
+import reduce_trial
+import reduce_trial.Trial
+import tree.NodeId
+
+pub enum Stop {
+    Ceiling
+    Failed(String)
+}
+
+pub struct Report {
+    best: String
+    runs: Int
+    timeouts: Int
+    stopped: Stop?
+}
+
+struct Search {
+    best: String
+    level: String?
+    trial: Trial
+    ceiling: Int
+    runs: Int
+    timeouts: Int
+    rejected: Set<Bytes>
+}
+
+pub fn shrink(
+    path: String,
+    original: String,
+    level: String?,
+    trial: Trial,
+    ceiling: Int,
+) -> Result<Report, String>
+    uses fs.write, process, random, time
+{
+    let reason = match try reduce_trial.run(trial, original.encode_utf8()) {
+        Some(process.Status.Exited(0)) => ""
+        Some(process.Status.Exited(code)) =>
+            "it must exit 0 on the original, and it exit status: {code}"
+        Some(process.Status.Signaled(signal)) =>
+            "it must exit 0 on the original, and it received signal {signal}"
+        None => "it ran past the {trial.timeout}-second timeout"
+    }
+    if reason != "" {
+        return Err("the test does not find {path} interesting: {reason}")
+    }
+    var search = Search(
+        best: original,
+        level,
+        trial,
+        ceiling,
+        runs: 1,
+        timeouts: 0,
+        rejected: Set<Bytes>(),
+    )
+    let stopped = match fixed_point(&search) {
+        Ok(()) => None
+        Err(why) => Some(why)
+    }
+    Ok(Report(best: search.best, runs: search.runs, timeouts: search.timeouts, stopped))
+}
+
+fn current(search: Search) -> Result<Program, Stop> {
+    match reduce_tree.parse(search.best, search.level) {
+        Ok(program) => Ok(program)
+        Err(why) => Err(Stop.Failed(why))
+    }
+}
+
+fn adopt(search: inout Search, raw: String) -> Result<Bool, Stop>
+    uses fs.write, process, random, time
+{
+    let text = match driver.canonical(raw, format_check.read_at(raw, search.level)) {
+        Ok((text, _)) => text
+        Err(_) => return Ok(false)
+    }
+    if text.byte_count() >= search.best.byte_count() {
+        return Ok(false)
+    }
+    let bytes = text.encode_utf8()
+    let digest = crypto.sha256(bytes)
+    if search.rejected.contains(digest) {
+        return Ok(false)
+    }
+    if search.runs == search.ceiling {
+        return Err(Stop.Ceiling)
+    }
+    search.runs += 1
+    match reduce_trial.run(search.trial, bytes) {
+        Ok(Some(process.Status.Exited(0))) => {
+            search.best = text
+            return Ok(true)
+        }
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            search.timeouts += 1
+        }
+        Err(why) => return Err(Stop.Failed(why))
+    }
+    search.rejected.add(digest)
+    Ok(false)
+}
+
+fn fixed_point(search: inout Search) -> Result<(), Stop>
+    uses fs.write, process, random, time
+{
+    if let Some(raw) = reduce_tree.strip_comments(try current(search)) {
+        let _ = try adopt(&search, raw)
+    }
+    loop {
+        let before = search.best.byte_count()
+        var program = try current(search)
+        var depth = 1
+        while let Some(groups) = reduce_tree.groups(program, depth) {
+            try minimize(&search, program, groups)
+            if program.text != search.best {
+                program = try current(search)
+            }
+            depth += 1
+        }
+        var at = 0
+        while let Some(node) = program.order.get(at) {
+            for raw in reduce_tree.replacements(program, node) {
+                if try adopt(&search, raw) {
+                    break
+                }
+            }
+            if program.text == search.best {
+                at += 1
+            } else {
+                program = try current(search)
+            }
+        }
+        if search.best.byte_count() == before {
+            return Ok(())
+        }
+    }
+}
+
+fn minimize(
+    search: inout Search,
+    program: Program,
+    groups: List<List<NodeId>>,
+) -> Result<(), Stop>
+    uses fs.write, process, random, time
+{
+    var count = 0
+    for group in groups {
+        count += group.len()
+    }
+    if count == 0 {
+        return Ok(())
+    }
+    let all = (0..count).map(fn(_) { true })
+    if try adopt(&search, reduce_tree.excluding(program, groups, all)) {
+        return Ok(())
+    }
+    var removed = (0..count).map(fn(_) { false })
+    var chunks = 2
+    loop {
+        var kept = List<Int>()
+        for index in 0..count {
+            if !removed[index] {
+                kept.push(index)
+            }
+        }
+        if kept.len() < 2 {
+            return Ok(())
+        }
+        chunks = min(chunks, kept.len())
+        let width = (kept.len() + chunks - 1) / chunks
+        let parts = (kept.len() + width - 1) / width
+        var reduced = false
+        for complement in [false, true] {
+            if reduced || (complement && parts <= 2) {
+                break
+            }
+            for part in 0..parts {
+                var mask = if complement { removed } else { all }
+                let start = part * width
+                for at in start..min(kept.len(), start + width) {
+                    mask[kept[at]] = complement
+                }
+                if try adopt(&search, reduce_tree.excluding(program, groups, mask)) {
+                    removed = mask
+                    chunks = if complement { max(2, chunks - 1) } else { 2 }
+                    reduced = true
+                    break
+                }
+            }
+        }
+        if !reduced {
+            if chunks == kept.len() {
+                return Ok(())
+            }
+            chunks = min(chunks * 2, kept.len())
+        }
+    }
+}

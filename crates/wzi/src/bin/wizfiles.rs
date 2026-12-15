@@ -29,6 +29,15 @@ fn commit() -> Result<(), String> {
         changes: Option<Vec<Replacement>>,
         scaffold: Option<Scaffold>,
         installs: Option<Vec<InstallFile>>,
+        publish: Option<Publication>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Publication {
+        path: PathBuf,
+        source: String,
+        expected: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -72,8 +81,13 @@ fn commit() -> Result<(), String> {
     if version != 1 {
         return Err(format!("unknown file transaction version {version}"));
     }
-    let result = match (request.changes, request.scaffold, request.installs) {
-        (None, Some(project), None) => {
+    let result = match (
+        request.changes,
+        request.scaffold,
+        request.installs,
+        request.publish,
+    ) {
+        (None, Some(project), None, None) => {
             use wzi::transaction::scaffold::{self, File};
             let files: Vec<_> = project
                 .files
@@ -85,7 +99,7 @@ fn commit() -> Result<(), String> {
                 .collect();
             scaffold::project(&project.root, &files)
         }
-        (Some(replacements), None, None) => {
+        (Some(replacements), None, None, None) => {
             let changes: Vec<_> = replacements
                 .into_iter()
                 .map(|change| CommitChange {
@@ -97,7 +111,12 @@ fn commit() -> Result<(), String> {
                 .collect();
             commit_changes(&changes)
         }
-        (None, None, Some(files)) => return install_files(files),
+        (None, None, Some(files), None) => return install_files(files),
+        (None, None, None, Some(file)) => wzi::transaction::publish(
+            &file.path,
+            file.source.as_bytes(),
+            file.expected.as_deref().map(str::as_bytes),
+        ),
         _ => return Err("expected exactly one transaction operation".to_string()),
     };
     result.map_err(|failure| format!("{}: {}", failure.code, failure.message))

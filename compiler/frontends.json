@@ -1,5 +1,11 @@
 [
 {
+  "name": "reduce tests a copy and publishes only a smaller accepted program",
+  "args": ["reduce", "{dir}/sample.wzi", "--", "{python}", "-c", "import pathlib, sys\np = pathlib.Path(sys.argv[1])\nsys.exit(p.parent != pathlib.Path.cwd() or 'keep' not in p.read_text(encoding='utf-8'))", "{}"],
+  "files": {"sample.wzi": "// A report\nfn drop() {}\n\nfn keep() {}\n"},
+  "tree": true
+},
+{
   "name": "memory decisions match emitted list and aggregate layouts",
   "args": ["explain-memory", "{dir}/sample.wzi", "--json"],
   "files": {"sample.wzi": "struct Point { x: Int }\n\nfn main() {\n    var xs = [1, 2]\n    xs.push(3)\n    assert Point(x: xs[2]).x == 3\n}\n"}

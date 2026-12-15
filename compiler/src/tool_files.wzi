@@ -32,6 +32,35 @@ fn install_value(file: InstallFile) -> json.Value {
     )
 }
 
+pub fn publish(
+    caps: Caps,
+    tree: toolchain.Tree,
+    path: String,
+    source: String,
+    expected: String?,
+) -> Result<(), String>
+    uses process
+{
+    let original = match expected {
+        Some(text) => json.Value.Text(text)
+        None => json.Value.Null
+    }
+    let file = tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(path)),
+            tool_json.member("source", json.Value.Text(source)),
+            tool_json.member("expected", original),
+        ],
+    )
+    let request = tool_json.object(
+        [
+            tool_json.member("version", tool_json.number(1)),
+            tool_json.member("publish", file),
+        ],
+    )
+    transact(caps, tree, request)
+}
+
 pub fn install(
     caps: Caps,
     tree: toolchain.Tree,

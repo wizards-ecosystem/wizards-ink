@@ -1380,6 +1380,15 @@ the same project supplies the sources, lock and audit acknowledgments.
 lowered program before encoding it. Source spans connect those decisions to
 the checked declarations and expressions. Human and JSON output use one report.
 
+`reduce` runs the supplied command on a copy of the original, then on
+strictly smaller candidates that the formatter can read back. It tries
+deletions one tree level at a time and replacements in source order.
+Exit status zero accepts a candidate. The command runs with host authority
+in its own working directory. A timeout cancels the wait and rejects the
+candidate. The run limit preserves the smallest accepted program so far.
+`reduce` and `merge` use the same file transaction as stage 0 to publish
+the result. An in-place edit checks the original contents again at commit.
+
 `check`, `fix`, `explain-memory`, `run`, `test` and `build` share package preparation. Unless
 `--offline` is set, the frontend reads the named registries to check the
 pinned versions and fetch missing artifacts. The loader verifies cached

@@ -1,0 +1,149 @@
+import std.fs
+import std.io
+import std.process
+import std.time
+import manifest
+import tool_files
+import tool_paths
+import tool_stage
+import toolchain
+
+pub struct Trial {
+    folder: fs.Dir
+    name: String
+    runner: process.Runner
+    command: process.Command
+    timeout: Uint64
+}
+
+pub resource Scratch {
+    parent: fs.Dir
+    name: String
+    identity: String
+}
+
+pub fn close(scratch: Scratch) uses fs, io {
+    let Scratch(parent: parent, name: name, identity: identity) = scratch
+    match fs.lstat(parent, name) {
+        Ok(found) if found.kind == fs.Kind.Dir && found.identity == identity => {
+            if let Err(error) = fs.remove_dir_all(parent, name) {
+                io.eprint("warning: {name} is left behind: {manifest.reason(error)}\n")
+            }
+        }
+        Err(fs.Error.NotFound(_)) => {}
+        _ =>
+            io.eprint(
+                "warning: the reducer's working directory {name} changed identity\n",
+            )
+    }
+}
+
+pub fn prepare(
+    caps: Caps,
+    tree: toolchain.Tree,
+    name: String,
+    words: List<String>,
+    timeout: Uint64,
+) -> Result<(Scratch, Trial), String>
+    uses env, fs, io, process, random
+{
+    let program = words.get(0) ?? return Err("the test command is empty")
+    let base = tool_paths.absolute(tool_stage.temporary().replace("\\", "/"))
+    let parent = match fs.read_write(caps, base) {
+        Ok(parent) => parent
+        Err(error) => return Err("cannot open {base}: {manifest.reason(error)}")
+    }
+    let entry = "wzi-reduce-{tool_stage.nonce()}"
+    let cwd = tool_paths.join(base, entry)
+    try tool_files.transact(caps, tree, tool_files.scaffold(cwd, []))
+    let identity = match fs.lstat(parent, entry) {
+        Ok(found) if found.kind == fs.Kind.Dir => found.identity
+        _ => return Err("cannot identify the reducer's working directory {cwd}")
+    }
+    let scratch = Scratch(parent, name: entry, identity)
+    let folder = match fs.read_write(parent, entry) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot open {cwd}: {manifest.reason(error)}")
+    }
+    match fs.stat(folder, ".") {
+        Ok(found) if found.identity == identity => {}
+        _ => return Err("the reducer's working directory {cwd} changed identity")
+    }
+    let candidate = tool_paths.join(cwd, name)
+    var argv = [program]
+    var inserted = false
+    for argument in words[1..words.len()] {
+        if argument == "{{}}" {
+            argv.push(candidate)
+            inserted = true
+        } else {
+            argv.push(argument)
+        }
+    }
+    if !inserted {
+        argv.push(candidate)
+    }
+    let command = process.Command(
+        exe: program,
+        argv,
+        cwd,
+        env: tool_stage.environment(caps),
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Null,
+        stderr: process.Stdio.Null,
+    )
+    Ok((scratch, Trial(folder, name, runner: process.runner(caps), command, timeout)))
+}
+
+fn stage(trial: Trial, bytes: Bytes) -> Result<(), String> uses fs.write, random {
+    let temporary = ".candidate-{tool_stage.nonce()}"
+    let file = match fs.create_private(trial.folder, temporary) {
+        Ok(file) => file
+        Err(error) => return Err("cannot create the candidate: {manifest.reason(error)}")
+    }
+    try tool_stage.write(file, bytes)
+    match fs.rename_replace(trial.folder, temporary, trial.name) {
+        Ok(()) => Ok(())
+        Err(error) => Err("cannot replace {trial.name}: {manifest.reason(error)}")
+    }
+}
+
+fn delay(seconds: Uint64) uses time {
+    var left = seconds
+    while left > Uint64(86400) {
+        time.sleep_ms(86400000)
+        left -= Uint64(86400)
+    }
+    time.sleep_ms(Int(left) * 1000)
+}
+
+pub fn run(trial: Trial, bytes: Bytes) -> Result<process.Status?, String>
+    uses fs.write, process, random, time
+{
+    try stage(trial, bytes)
+    let command = trial.command
+    let child = match process.spawn(trial.runner, command) {
+        Ok(child) => child
+        Err(error) => return Err("the test {command.exe}: {error}")
+    }
+    let seconds = trial.timeout
+    let first: Channel<Result<process.Status, process.Error>?> = channel(2)
+    let outcome = scope {
+        let waiter = spawn {
+            first.send(Some(process.wait(child)))
+        }
+        let timer = spawn {
+            delay(seconds)
+            first.send(None)
+        }
+        let answer = first.receive() ?? None
+        waiter.cancel()
+        timer.cancel()
+        answer
+    }
+    match outcome {
+        Some(Ok(status)) => Ok(Some(status))
+        Some(Err(error)) => Err("the test {command.exe}: {error}")
+        None => Ok(None)
+    }
+}

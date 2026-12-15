@@ -6,7 +6,6 @@ import merge_fallback
 import tool_args
 import tool_args.Spec
 import tool_files
-import tool_files.InstallFile
 import tool_paths
 import tool_source
 import toolchain
@@ -29,6 +28,11 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     let base_text = tool_source.read(caps, base)
     let ours_text = tool_source.read(caps, ours)
     let theirs_text = tool_source.read(caps, theirs)
+    let expected = if target == ours || same_file(caps, ours, target) {
+        Some(ours_text)
+    } else {
+        None
+    }
     let level = match tool_source.package_level(caps, ours, tree.running) {
         Ok(level) => level
         Err(why) => {
@@ -55,13 +59,7 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             (fallback.text, fallback.clean, reason, fallback.note)
         }
     }
-    let original = if target == ours {
-        Some(ours_text.encode_utf8())
-    } else {
-        prior(caps, target)
-    }
-    let file = InstallFile(path: target, source: text, original)
-    if let Err(why) = tool_files.install(caps, tree, [file]) {
+    if let Err(why) = tool_files.publish(caps, tree, target, text, expected) {
         io.eprint("error: {why}\n")
         exit(1)
     }
@@ -75,35 +73,21 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     io.flush()
 }
 
-fn prior(caps: Caps, path: String) -> Bytes? uses fs.read, io, proc {
+fn identity(caps: Caps, path: String) -> String? uses fs.read {
     let (parent, name) = tool_paths.split(path.replace("\\", "/"))
     let folder = match fs.read_only(caps, parent) {
         Ok(folder) => folder
-        Err(fs.Error.NotFound(_)) => return None
-        Err(error) => {
-            io.eprint("error: {path}: {error}\n")
-            exit(1)
-        }
+        Err(_) => return None
     }
-    match fs.lstat(folder, name) {
-        Ok(found) if found.kind == fs.Kind.File => {}
-        Ok(_) => {
-            io.eprint("error: {path} is not a regular file (a link is not followed)\n")
-            exit(1)
-        }
-        Err(fs.Error.NotFound(_)) => return None
-        Err(error) => {
-            io.eprint("error: {path}: {error}\n")
-            exit(1)
-        }
+    match fs.stat(folder, name) {
+        Ok(found) => Some(found.identity)
+        Err(_) => None
     }
-    match fs.read_bytes(folder, name) {
-        Ok(bytes) => Some(bytes)
-        Err(error) => {
-            io.eprint("error: {path}: {error}\n")
-            exit(1)
-        }
-    }
+}
+
+fn same_file(caps: Caps, first: String, second: String) -> Bool uses fs.read {
+    let original = identity(caps, first) ?? return false
+    identity(caps, second) == Some(original)
 }
 
 let accepted =

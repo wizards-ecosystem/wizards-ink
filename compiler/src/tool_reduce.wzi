@@ -1,0 +1,155 @@
+import std.io
+import diagnostics
+import driver
+import format_check
+import reduce_search
+import reduce_search.Stop
+import reduce_trial
+import tool_args
+import tool_args.Choice
+import tool_args.Spec
+import tool_files
+import tool_paths
+import tool_source
+import toolchain
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs, io, proc, process, random, time
+{
+    let (options, test_command) = tool_args.separate(words)
+    let parsed = tool_args.parse(accepted, options) ?? return
+    if test_command.len() == 0 {
+        tool_args.refuse(
+            accepted,
+            "the following required arguments were not provided:\n  <TEST>...\n",
+            "<FILE> -- <TEST>...",
+        )
+    }
+    let timeout = positive(timeout_option, parsed.values["--timeout"] ?? "10", 64)
+    let ceiling = Int(positive(runs_option, parsed.values["--max-runs"] ?? "2000", 32))
+    let path = parsed.positionals[0]
+    let original = tool_source.read(caps, path)
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => return refuse(why)
+    }
+    let level = match tool_source.package_level(caps, path, tree.running) {
+        Ok(level) => level
+        Err(why) => return refuse(why)
+    }
+    if let Err(_) = driver.canonical(original, format_check.read_at(original, level)) {
+        refuse(
+            "{path} does not parse: the reducer keeps every candidate parsing, so it starts from a program that does",
+        )
+    }
+    let (_, name) = tool_paths.split(path.replace("\\", "/"))
+    if name == "" || name == "." || name == ".." {
+        refuse("{path} names no file")
+    }
+    let (scratch, trial) = match reduce_trial.prepare(
+        caps,
+        tree,
+        name,
+        test_command,
+        timeout,
+    ) {
+        Ok(prepared) => prepared
+        Err(why) => return refuse(why)
+    }
+    let result = reduce_search.shrink(path, original, level, trial, ceiling)
+    scratch.close()
+    let report = match result {
+        Ok(report) => report
+        Err(why) => return refuse(why)
+    }
+    let in_place = parsed.flags.contains("--in-place")
+    let target = if in_place { path } else { sibling(path, name) }
+    let expected = if in_place { Some(original) } else { None }
+    if let Err(why) = tool_files.publish(caps, tree, target, report.best, expected) {
+        refuse(why)
+    }
+    io.write(
+        "reduced {path} from {lines(original)} lines to {lines(report.best)} in {report.runs} test run{plural(report.runs)}: {target}\n",
+    )
+    if report.timeouts > 0 {
+        io.write(
+            "{report.timeouts} run{plural(report.timeouts)} passed the {timeout}-second timeout and counted as not interesting\n",
+        )
+    }
+    match report.stopped {
+        Some(Stop.Ceiling) =>
+            io.write(
+                "stopped at the ceiling of {ceiling} runs; reducing the result again continues\n",
+            )
+        Some(Stop.Failed(why)) => {
+            io.flush()
+            refuse(why)
+        }
+        None => {}
+    }
+    io.flush()
+}
+
+fn refuse(why: String) uses io, proc {
+    io.eprint("error: {why}\n")
+    exit(1)
+}
+
+fn positive(choice: Choice, value: String, width: Int) -> Uint64 uses io, proc {
+    let digits = if value.starts_with("+") { value.slice(1..value.len()) } else { value }
+    let reason = match tool_args.unsigned(digits, 64) {
+        Some(n) if width == 32 && (n == Uint64(0) || n > Uint64(4294967295)) =>
+            "{n} is not in 1..=4294967295"
+        Some(n) if n == Uint64(0) => "0 is not in 1..18446744073709551615"
+        Some(n) => return n
+        None if digits != ""
+            && digits.chars().all(fn(c) { "0123456789".chars().contains(c) }) =>
+            "number too large to fit in target type"
+        None => "invalid digit found in string"
+    }
+    tool_args.invalid(
+        choice,
+        "invalid value '{diagnostics.visible(value)}' for '{choice.shown}': {reason}",
+    )
+    exit(2)
+}
+
+fn sibling(path: String, name: String) -> String {
+    let parts = name.split(".")
+    let stem = if parts.len() == 1 || (parts.len() == 2 && parts[0] == "") {
+        name
+    } else {
+        parts[0..parts.len() - 1].join(".")
+    }
+    let prefix = path.slice(0..path.len() - name.len())
+    "{prefix}{stem}_reduced.wzi"
+}
+
+fn lines(text: String) -> Int {
+    if text == "" {
+        return 0
+    }
+    let count = text.split("\n").len()
+    if text.ends_with("\n") { count - 1 } else { count }
+}
+
+fn plural(count: Int) -> String {
+    if count == 1 { "" } else { "s" }
+}
+
+let timeout_option = Choice(name: "--timeout", shown: "--timeout <TIMEOUT>", values: [])
+
+let runs_option = Choice(name: "--max-runs", shown: "--max-runs <MAX_RUNS>", values: [])
+
+let accepted =
+    Spec(
+        command: "reduce",
+        help: "Shrink a program to the smallest one a test still finds interesting\n\nUsage: wzi reduce [OPTIONS] <FILE> -- <TEST>...\n\nArguments:\n  <FILE>     The program to reduce; it must parse, and it is only rewritten with `--in-place`\n  <TEST>...  The test, after `--`: exit status 0 means a candidate is still interesting. It runs in a temporary directory on a copy; `{{}}` stands for the copy's path, otherwise appended\n\nOptions:\n      --timeout <TIMEOUT>    Seconds one run of the test may take; a run that takes longer is not interesting [default: 10]\n      --max-runs <MAX_RUNS>  The most test runs to make; the smallest program found by then is the result [default: 2000]\n      --in-place             Write the result over the input instead of beside it as `<name>_reduced.wzi`\n  -h, --help                 Print help\n",
+        brief: None,
+        flags: ["--in-place"],
+        options: [timeout_option, runs_option],
+        required: ["<FILE>"],
+        optional: Some(0),
+        usage: "<FILE> -- <TEST>...",
+        conflicts: [],
+    )
