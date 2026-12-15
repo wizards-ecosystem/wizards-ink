@@ -1,0 +1,118 @@
+import std.io
+import std.json
+import diagnostics
+import package_report
+import tool_args
+import tool_cli
+import tool_json
+import tool_package
+
+pub fn run(caps: Caps, named: String?, words: List<String>)
+    uses env, fs.read, io, proc, process
+{
+    let parsed = tool_args.parse(accepted, words) ?? return
+    let machine = parsed.flags.contains("--json")
+    if let Some(package) = parsed.values["--acknowledge"] {
+        let values = parsed.positionals
+        let adjacent = match words.index_of("--acknowledge") {
+            Some(at) =>
+                words.get(at + 2) == values.get(0) && words.get(at + 3) == values.get(1)
+            None => false
+        }
+        if values.len() != 2 || !adjacent {
+            tool_args.refuse(
+                accepted,
+                "3 values required for '{acknowledge_option}'\n",
+                accepted.usage,
+            )
+        }
+        match tool_package.acknowledge(caps, named, package, values[0], values[1]) {
+            Ok(recorded) =>
+                show_acknowledgment(machine, package, values[0], values[1], recorded)
+            Err(error) => tool_package.refuse(error)
+        }
+        return
+    }
+    if let Some(word) = parsed.positionals.get(0) {
+        tool_args.refuse(
+            accepted,
+            "unexpected argument '{diagnostics.visible(word)}' found\n",
+            accepted.usage,
+        )
+    }
+    if parsed.flags.contains("--trust") {
+        tool_cli.fail(
+            false,
+            "not-yet",
+            "audit --trust requires running the build steps and recording their outputs, which this compiler does not yet support",
+        )
+        exit(1)
+    }
+    match tool_package.audit(caps, named, parsed.flags.contains("--offline")) {
+        Ok((identity, report)) => {
+            if machine {
+                let data = tool_json.object(
+                    [
+                        tool_json.member("identity", json.Value.Text(identity)),
+                        tool_json.member("report", package_report.document(report)),
+                    ],
+                )
+                io.write("{tool_json.pretty(data)}\n")
+            } else {
+                io.write("{package_report.render(report)}program identity {identity}\n")
+            }
+            io.flush()
+            if package_report.denied(report).len() > 0 {
+                tool_package.deny(report)
+            }
+        }
+        Err(error) => tool_package.refuse(error)
+    }
+}
+
+fn show_acknowledgment(
+    machine: Bool,
+    package: String,
+    fact: String,
+    digest: String,
+    recorded: Bool,
+)
+    uses io
+{
+    if machine {
+        let data = tool_json.object(
+            [
+                tool_json.member("acknowledged", json.Value.Bool(recorded)),
+                tool_json.member("digest", json.Value.Text(digest)),
+                tool_json.member("fact", json.Value.Text(fact)),
+                tool_json.member("package", json.Value.Text(package)),
+            ],
+        )
+        io.write("{tool_json.pretty(data)}\n")
+    } else {
+        let said = if recorded { "acknowledged" } else { "already acknowledged:" }
+        io.write("{said} {package} {fact}\n")
+    }
+    io.flush()
+}
+
+let acknowledge_option = "--acknowledge <PACKAGE@VERSION> <FACT> <DIGEST>"
+
+let accepted =
+    tool_args.Spec(
+        command: "audit",
+        help: "Show the six facts of every locked package under the project's policy\n\nUsage: wzi audit [OPTIONS]\n\nOptions:\n      --json\n          Emit the facts and the program identity as JSON\n      --acknowledge <PACKAGE@VERSION> <FACT> <DIGEST>\n          Record a reviewed change in `wzi.lock` instead of auditing\n      --trust\n          Run build steps and record their outputs (not yet supported)\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help\n          Print help\n",
+        brief: None,
+        flags: ["--json", "--offline", "--trust"],
+        options: [
+            tool_args.Choice(
+                name: "--acknowledge",
+                shown: acknowledge_option,
+                values: [],
+            ),
+        ],
+        required: [],
+        optional: Some(2),
+        usage: "[OPTIONS]",
+        conflicts: [("--acknowledge", "--trust")],
+    )
