@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, types};
 
 use crate::eligibility::{
-    field_path, hosted_place_is_native, indexed_path, list_index, map_key, path_is_empty,
+    dynamic_path, field_path, hosted_place_is_native, list_index, map_key, path_is_empty,
     projected_move, slice_range,
 };
 use crate::registers::native_regs;
@@ -90,7 +90,7 @@ pub(super) fn emit_place_op(
             );
         }
         Op::CheckPlace(Root::Local(_), _) => {
-            emit_indexed_place(builder, context, op, pc);
+            emit_dynamic_place(builder, context, op, pc);
         }
         Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
             emit_read_path(builder, context, pc, dst, src, path)?;
@@ -133,14 +133,14 @@ pub(super) fn emit_place_op(
         }
         Op::WritePath(..) | Op::TupleWrite(..) => emit_place_write(builder, context, op, pc),
         Op::Load(_, local_operand!(_, path, OperandMode::Copy))
-            if indexed_path(program, path).is_some() =>
+            if dynamic_path(program, path).is_some() =>
         {
-            emit_indexed_place(builder, context, op, pc);
+            emit_dynamic_place(builder, context, op, pc);
         }
         Op::Load(_, local_operand!(_, path, OperandMode::Move))
             if projected_move(program, path) =>
         {
-            emit_indexed_place(builder, context, op, pc);
+            emit_dynamic_place(builder, context, op, pc);
         }
         Op::Load(
             dst,
@@ -276,7 +276,7 @@ fn projection_registers(context: EmitContext<'_>, pc: usize, op: Op) -> Vec<Reg>
     registers
 }
 
-fn emit_indexed_place(
+fn emit_dynamic_place(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     op: Op,

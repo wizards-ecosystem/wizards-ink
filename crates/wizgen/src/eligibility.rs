@@ -205,7 +205,7 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
             (path == 0
                 || field_path(program, path).is_some()
                 || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Copy)))
-                    && indexed_path(program, path).is_some()
+                    && dynamic_path(program, path).is_some()
                 || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move)))
                     && projected_move(program, path))
                 && (body.result_ownership[pc] != OwnershipClass::Resource
@@ -551,7 +551,7 @@ pub(super) fn path_is_empty(program: &Program, path: u32) -> bool {
     program.paths.get(path as usize).is_some_and(Vec::is_empty)
 }
 
-pub(super) fn indexed_path(program: &Program, path: u32) -> Option<&[Proj]> {
+pub(super) fn dynamic_path(program: &Program, path: u32) -> Option<&[Proj]> {
     let parts = program.paths.get(path as usize)?;
     (parts
         .iter()
@@ -899,11 +899,11 @@ fn load_is_native(
                 && selectors_are_local(&program.paths[path as usize], local)
         }
         Op::Load(dst, local_operand!(src, path, OperandMode::Copy))
-            if indexed_path(program, path).is_some() =>
+            if dynamic_path(program, path).is_some() =>
         {
             local(dst)
                 && local(src)
-                && indexed_path(program, path)
+                && dynamic_path(program, path)
                     .is_some_and(|parts| selectors_are_local(parts, local))
         }
         Op::Load(dst, local_operand!(src, path, OperandMode::Move))
