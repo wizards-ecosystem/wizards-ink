@@ -1,0 +1,70 @@
+import tool_locations.Location
+
+pub enum Crossing {
+    Moved
+    IfUnshared
+    Copied
+}
+
+pub enum Action {
+    Threaded(String?)
+    Shared(String?)
+    Written
+    Sliced
+    Sent(Crossing)
+    Captured(Crossing)
+    Built(String)
+}
+
+pub struct Decision {
+    action: Action
+    hops: Int
+    at: Location
+}
+
+pub struct Function {
+    name: String
+    at: Location
+    decisions: List<Decision>
+}
+
+pub struct Declaration {
+    name: String
+    layout: String
+    at: Location
+}
+
+pub enum Element {
+    Flat(String, Int)
+    Parametric
+    General
+}
+
+let header_bytes = 24
+let value_bytes = 32
+
+pub fn aggregate(fields: Int) -> String {
+    if fields == 0 {
+        return "no guest allocation, each value shares a process-wide block"
+    }
+    let bytes = header_bytes + value_bytes * fields
+    let suffix = if fields == 1 { "" } else { "s" }
+    "one block, a {header_bytes}-byte header and {fields} field{suffix}, {bytes} bytes"
+}
+
+pub fn list_layout(element: Element, count: Int) -> String? {
+    match element {
+        Flat(name, width) => {
+            let form = if count == 0 {
+                "an empty list, flat when populated with"
+            } else {
+                "a flat list of"
+            }
+            let suffix = if width == 1 { "" } else { "s" }
+            Some("{form} {name}, {width} byte{suffix} per element")
+        }
+        _ if count == 0 => None
+        Parametric => Some("a list whose storage follows its element type")
+        General => Some("a list of {value_bytes}-byte values, one per element")
+    }
+}
