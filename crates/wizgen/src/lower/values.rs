@@ -128,8 +128,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let ty = self
                 .guest()
                 .receiver
-                .map(Type::Owned)
-                .unwrap_or(self.guest().body.entry[i]);
+                .map_or(self.guest().body.entry[i], Type::Owned);
             let layout = self.compiler.layout(ty.id().ok_or("untyped parameter")?)?;
             let width = parts(self.compiler.layouts.layout(layout)).len();
             self.set(i as Reg, &params[next..next + width]);
