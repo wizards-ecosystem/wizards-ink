@@ -351,11 +351,7 @@ impl Compiler<'_> {
         lexical_fn: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(body).span;
-        let signature = self.expr_type(module, expr);
-        let Shape::Callable(_, result) = self.program.types.shape(signature) else {
-            unreachable!("the checker types a closure as a callable")
-        };
-        let result = *result;
+        let result = self.expr_type(module, body);
         BodyPlan {
             module,
             body,
@@ -388,7 +384,11 @@ impl Compiler<'_> {
             .take(params as usize)
             .map(|ty| self.type_of(ty))
             .collect();
-        let result = self.expr_type(module, body);
+        let signature = self.expr_type(module, expr);
+        let Shape::Callable(_, result) = self.program.types.shape(signature) else {
+            unreachable!("the checker types a closure as a callable")
+        };
+        let result = *result;
         BodyPlan {
             module,
             body,
