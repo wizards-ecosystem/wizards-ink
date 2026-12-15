@@ -594,12 +594,9 @@ def bootstrap(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as error:
         raise VerifyError(str(error)) from error
     try:
-        source = {"tree": git("rev-parse", "HEAD^{tree}"), "dirty": bool(git("status", "--porcelain"))}
-    except (OSError, VerifyError):
-        source = None  # A source archive has no checkout.
-    try:
+        source = bootstrap_artifacts.provenance()
         bootstrap_artifacts.capture_inputs(out)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
     for step in probes:
         print(f"$ {shown(step)}", flush=True)
@@ -611,7 +608,7 @@ def bootstrap(args: argparse.Namespace) -> int:
             return code
     try:
         bootstrap_artifacts.record(out, source, reference)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise VerifyError(str(error)) from error
     print("bootstrap: pass")
     return 0

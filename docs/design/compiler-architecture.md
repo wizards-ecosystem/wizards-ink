@@ -1289,52 +1289,41 @@ uses the same input as the VM, including each LeetCode program's input file.
 #### Replaying from verified archives
 
 Collect the candidate on a connected Linux host with Git, Cargo and Python 3.12 or later.
-The collector archives the committed tree at `HEAD` and vendors the lockfile from that
-archive. Uncommitted changes stay out of the seed. It checks all four installers against
-the SHA-256 pins from the 2026-07-16 Rust distribution manifest. Review those pins
-independently of the archive server. Retain the source tree ID and the hash of
-`seed.json` separately from the files.
+Use the same clean commit as the reference bootstrap. The collector resolves
+`--revision` once, archives the commit with its recorded timestamp and vendors
+the lockfile from the archive. Omitting the option selects `HEAD`. The collector
+checks all four Rust installers against the SHA-256 pins from the 2026-07-16
+distribution manifest. Review those pins independently of the archive server.
+Retain the revision, tree ID and hash of `seed.json` separately from the files.
 
 ```sh
-python3 scripts/seed_inputs.py --out ../inputs
+python3 scripts/seed_inputs.py --revision HEAD --out ../inputs
 ```
 
-`scripts/seed.py` prepares an isolated source, vendor directory and Rust installation,
-then runs the same bootstrap comparison with Cargo offline. The input manifest uses paths
-relative to itself. Each SHA-256 covers the complete archive.
+The `wizzy-seed-inputs-v2` manifest names the commit and Git tree, the source and
+vendor archives with their SHA-256 digests, and each pinned Rust installer by
+filename and digest. All files sit beside the manifest. The source archive has
+the checkout contents at its root. The vendor archive contains the output of
+`cargo vendor --locked --versioned-dirs` with each crate's checksum file.
 
-```json
-{
-  "kind": "wizzy-seed-inputs-v1",
-  "source": {"path": "source.tar", "sha256": "<sha256>"},
-  "vendor": {"path": "vendor.tar.gz", "sha256": "<sha256>"},
-  "rust": [
-    {"path": "rustc.tar.xz", "sha256": "<sha256>"},
-    {"path": "cargo.tar.xz", "sha256": "<sha256>"},
-    {"path": "rust-std-host.tar.xz", "sha256": "<sha256>"},
-    {"path": "rust-std-musl.tar.xz", "sha256": "<sha256>"}
-  ]
-}
-```
-
-The source archive has the checkout contents at its root, including `Cargo.lock`,
-`rust-toolchain.toml` and `scripts/`; the vendor archive has the `cargo vendor --locked --versioned-dirs`
-output at its root, including each crate's checksum file. Rust archives are the official
-component installers for the pinned host and musl target. On a clean, disconnected
-host, check the manifest digest against the independently retained value before
-executing any installer. Use the manifest from a separate successful bootstrap as
-the reference for the comparison.
+On a clean, disconnected Linux host, check the manifest digest against the
+independently retained value. Use the manifest from a separate successful
+bootstrap as the reference. Replay requires that reference to name the same
+clean commit, tree and source archive. Collect new inputs and a new reference
+for runs that predate those fields.
 
 ```sh
 python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json --out ../seed-replay
 ```
 
-The script verifies every archive before extraction, checks the installed `rustc` release
+The script checks the exact set of Rust pins and verifies every archive before
+extraction. It checks the installed `rustc` release
 against the source pin, sets an isolated Cargo home with vendored sources and offline mode,
 and invokes `verify.py bootstrap --against` using the installed Rust tools. The staged
 runtime maps registry and versioned vendor source directories to the same virtual path;
 a reference made before that normalization needs to be rebuilt before comparison. A successful
-comparison prints `offline bootstrap replay` and the output directory. Cargo offline mode
+comparison writes `replay.json` with the source identity and the digests of the
+seed, reference and rebuilt manifests. Cargo offline mode
 alone leaves build scripts able to use the network. Run replay in a new network
 namespace when checking network independence. This exercises the first hop. Holding
 G-113 and G-114 also requires the reference host, permanent retention and the other

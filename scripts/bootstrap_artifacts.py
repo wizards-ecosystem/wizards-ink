@@ -4,6 +4,8 @@ import hashlib
 import json
 import platform
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 from toolchain import EXE, ROOT, RUNTIME_ARCHIVES, TARGETS
@@ -12,6 +14,30 @@ from toolchain import EXE, ROOT, RUNTIME_ARCHIVES, TARGETS
 def fingerprint(path):
     with path.open("rb") as source:
         return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
+
+
+def source_archive(path: Path, revision: str) -> dict:
+    def resolve(ref: str) -> str:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", ref], cwd=ROOT, text=True,
+        ).strip()
+
+    commit = resolve(f"{revision}^{{commit}}")
+    tree = resolve(f"{commit}^{{tree}}")
+    subprocess.run(
+        ["git", "-c", "tar.umask=0022", "archive", "--format=tar", "-o", path, commit],
+        cwd=ROOT, check=True,
+    )
+    return {"revision": commit, "tree": tree, "sha256": fingerprint(path)["sha256"]}
+
+
+def provenance():
+    if not (ROOT / ".git").exists():
+        return None
+    with tempfile.TemporaryDirectory() as temporary:
+        source = source_archive(Path(temporary) / "source.tar", "HEAD")
+    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+    return {**source, "dirty": bool(dirty)}
 
 
 def tree_fingerprint(root):
@@ -113,13 +139,15 @@ def verify_retained(out: Path):
     return manifest
 
 
-def record(out, provenance, reference):
+def record(out, source, reference):
     verify_checkout(out)
+    if source != provenance():
+        raise ValueError("the checkout changed during bootstrap")
     items = artifacts(out)
     # The host tool is provenance only. Compare its outputs and both runtime archives.
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
     data = {
-        "kind": "wizzy-bootstrap-v1", "host": host, "source": provenance, "artifacts": items,
+        "kind": "wizzy-bootstrap-v1", "host": host, "source": source, "artifacts": items,
         "host_tools": tree_fingerprint(out / "toolchain" / "bin"),
     }
     if reference is not None:

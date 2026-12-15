@@ -12,17 +12,11 @@ import tempfile
 import tomllib
 import urllib.request
 
-from seed import digest, extract
+from bootstrap_artifacts import source_archive
+from seed import RUST, RUST_RELEASE, digest, extract
 
 
 ROOT = Path(__file__).resolve().parent.parent
-# xz_hash entries from the 1.97.1 rustup channel manifest, dated 2026-07-16.
-RUST = {
-    "rustc-1.97.1-x86_64-unknown-linux-gnu.tar.xz": "9819d0a32d56bd339585319c80260e332779f5541fd66838ab7e016d6c814819",
-    "cargo-1.97.1-x86_64-unknown-linux-gnu.tar.xz": "e1be5f5ff7f7f80ca506fb65770b759edbdc6d303781ed71c5de8ec8a8394779",
-    "rust-std-1.97.1-x86_64-unknown-linux-gnu.tar.xz": "1c1e704ae80126b7de34f72ea2825f7fd01736dec20732faed47374b95282fba",
-    "rust-std-1.97.1-x86_64-unknown-linux-musl.tar.xz": "51d83178680556f73a5fa8ad865b76a1ff541867445c00fc65dc67246bc2de66",
-}
 
 
 def installer(directory, name, expected):
@@ -32,7 +26,6 @@ def installer(directory, name, expected):
         shutil.copyfileobj(source, destination)
     if digest(path) != expected:
         raise ValueError(f"Rust archive SHA-256 mismatch: {name}")
-    return {"path": name, "sha256": expected}
 
 
 def pack_vendor(root, archive):
@@ -51,7 +44,7 @@ def pack_vendor(root, archive):
                         bundle.addfile(info, source)
 
 
-def collect(out):
+def collect(out, revision):
     out = out.resolve()
     if out.exists() or out.is_relative_to(ROOT):
         raise ValueError("choose a new directory outside the checkout")
@@ -60,13 +53,12 @@ def collect(out):
         work = Path(work)
         inputs = work / "inputs"
         inputs.mkdir()
-        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip()
         source = inputs / "source.tar"
-        subprocess.run(["git", "archive", "--format=tar", "--mtime=@0", "-o", source, tree], cwd=ROOT, check=True)
+        identity = source_archive(source, revision)
         checkout = work / "checkout"
         extract(source, checkout)
         pin = tomllib.loads((checkout / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
-        if pin != "1.97.1":
+        if pin != RUST_RELEASE:
             raise ValueError(f"no archive pins for Rust {pin}")
         # Resolve from the archived source, never a mutable worktree's Cargo.lock.
         vendor = work / "vendor"
@@ -74,23 +66,29 @@ def collect(out):
                        cwd=checkout, check=True, stdout=subprocess.DEVNULL)
         dependencies = inputs / "vendor.tar.gz"
         pack_vendor(vendor, dependencies)
+        for name, expected in RUST.items():
+            installer(inputs, name, expected)
         record = {
-            "kind": "wizzy-seed-inputs-v1",
-            "source": {"path": source.name, "sha256": digest(source)},
+            "kind": "wizzy-seed-inputs-v2",
+            "revision": identity["revision"],
+            "tree": identity["tree"],
+            "source": {"path": source.name, "sha256": identity["sha256"]},
             "vendor": {"path": dependencies.name, "sha256": digest(dependencies)},
-            "rust": [installer(inputs, name, expected) for name, expected in RUST.items()],
+            "rust": RUST,
         }
         manifest = inputs / "seed.json"
         manifest.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        print(f"source tree {tree}, seed.json sha256 {digest(manifest)}")
+        print(f"revision {identity['revision']}, tree {identity['tree']}, seed.json sha256 {digest(manifest)}")
         inputs.rename(out)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="new directory outside the checkout")
+    parser.add_argument("--revision", default="HEAD", help="commit or tag to archive (default HEAD)")
+    args = parser.parse_args()
     try:
-        collect(parser.parse_args().out)
+        collect(args.out, args.revision)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"seed collection failed: {error}", file=sys.stderr)
         return 1
