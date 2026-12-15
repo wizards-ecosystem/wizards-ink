@@ -408,7 +408,10 @@ fn print_results_json(
             "schemaVersion": 2,
             "backend": "vm",
             "seed": seed,
-            "executionProfile": { "maxCallDepth": profile.max_call_depth() },
+            "executionProfile": {
+                "maxCallDepth": profile.max_call_depth(),
+                "maxMemory": profile.max_memory(),
+            },
             "results": results,
             "coverage": observed.coverage,
             "matrices": observed.matrices,

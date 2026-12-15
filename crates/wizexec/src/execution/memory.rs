@@ -1,4 +1,7 @@
-use super::TaskKey;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::{Budget, CallableIdentity, FailureSite, ResourceLimit, TaskKey};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryLimit {
@@ -7,47 +10,86 @@ pub struct MemoryLimit {
     pub task: TaskKey,
 }
 
+impl MemoryLimit {
+    pub fn at(self, site: FailureSite, callee: CallableIdentity) -> ResourceLimit {
+        ResourceLimit {
+            budget: Budget::Memory,
+            limit: self.limit,
+            attempted: self.attempted,
+            task: self.task,
+            site,
+            callee,
+        }
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct GuestMemory {
+struct Account {
     limit: u64,
-    live: u64,
-    task: TaskKey,
+    remaining: Cell<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GuestMemory(Rc<Account>);
+
+#[derive(Debug)]
+#[must_use]
+pub struct MemoryCharge {
+    memory: GuestMemory,
+    bytes: usize,
+}
+
+impl Drop for MemoryCharge {
+    fn drop(&mut self) {
+        self.memory.release(self.bytes);
+    }
 }
 
 impl GuestMemory {
-    pub(crate) fn new(limit: u64) -> Self {
-        Self {
+    pub fn new(limit: u64) -> Self {
+        Self(Rc::new(Account {
             limit,
-            live: 0,
-            task: TaskKey::ROOT,
-        }
+            remaining: Cell::new(limit),
+        }))
     }
 
-    pub(crate) fn resume(&mut self, task: TaskKey) {
-        self.task = task;
+    pub fn reserve(&self, task: TaskKey, bytes: usize) -> Result<MemoryCharge, Box<MemoryLimit>> {
+        self.charge(task, bytes)?;
+        Ok(MemoryCharge {
+            memory: self.clone(),
+            bytes,
+        })
     }
 
-    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), Box<MemoryLimit>> {
-        let bytes = bytes as u64;
-        if bytes > self.limit - self.live {
-            return Err(Box::new(MemoryLimit {
-                limit: self.limit,
-                attempted: self.live.saturating_add(bytes),
-                task: self.task,
-            }));
-        }
-        self.live += bytes;
+    pub(crate) fn refusal(&self, task: TaskKey, bytes: usize) -> Box<MemoryLimit> {
+        Box::new(MemoryLimit {
+            limit: self.0.limit,
+            attempted: self.live().saturating_add(bytes as u64),
+            task,
+        })
+    }
+
+    pub(crate) fn charge(&self, task: TaskKey, bytes: usize) -> Result<(), Box<MemoryLimit>> {
+        let remaining = self
+            .0
+            .remaining
+            .get()
+            .checked_sub(bytes as u64)
+            .ok_or_else(|| self.refusal(task, bytes))?;
+        self.0.remaining.set(remaining);
         Ok(())
     }
 
-    pub(crate) fn release(&mut self, bytes: usize) {
-        self.live = self
-            .live
-            .checked_sub(bytes as u64)
-            .expect("released memory was live");
+    pub(crate) fn release(&self, bytes: usize) {
+        assert!(bytes as u64 <= self.live(), "released memory was live");
+        self.0.remaining.set(self.0.remaining.get() + bytes as u64);
     }
 
-    pub(crate) fn live(&self) -> u64 {
-        self.live
+    pub fn live(&self) -> u64 {
+        self.0.limit - self.0.remaining.get()
+    }
+
+    pub(crate) fn remaining_ptr(&self) -> *mut u64 {
+        self.0.remaining.as_ptr()
     }
 }

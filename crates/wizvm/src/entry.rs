@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use wizexec::authority::Launch;
-use wizexec::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
+use wizexec::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite, GuestMemory};
 #[cfg(not(target_family = "wasm"))]
 use wizexec::foreign::native::libraries::Refusal;
 use wizexec::interp::ConstantCache;
@@ -136,15 +136,13 @@ impl<'program> Vm<'program> {
         );
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
 
-        let ownership = match self
+        let depth = self
             .task_mut(self.current)
             .depth
-            .enter(CallAdmission::Guest)
-        {
-            Ok(ownership) => ownership,
-            Err(refusal) => {
-                let failure =
-                    self.depth_failure(refusal, self.current_key(), body, FailureSite::HostEntry);
+            .enter(CallAdmission::Guest);
+        let (ownership, memory) = match self.admit_frame(body, 0, depth, FailureSite::HostEntry) {
+            Ok(permit) => permit,
+            Err(failure) => {
                 Rc::make_mut(&mut self.stack).pop();
                 return Err(failure);
             }
@@ -162,6 +160,7 @@ impl<'program> Vm<'program> {
             #[cfg(feature = "type-oracle")]
             written: None,
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
+            _memory: Some(memory),
             ownership,
             body,
             observed_anchor: None,
@@ -249,6 +248,7 @@ impl<'program> Vm<'program> {
         let observing = driver.observing();
         Self {
             _running: heap::RunningMachine::new(heap::DomainLayout::for_world(&program.world)),
+            memory: GuestMemory::new(profile.max_memory()),
             linear: program
                 .bodies
                 .iter()

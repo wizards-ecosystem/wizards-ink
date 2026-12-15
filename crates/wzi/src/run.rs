@@ -349,6 +349,7 @@ fn executable(
     let refuse = |message: String| console::exit(eoutln!("error: {message}"), ExitCode::FAILURE);
     let profile = ExecutionOptions {
         max_call_depth: max_call_depth.unwrap_or(ExecutionOptions::DEFAULT_MAX_CALL_DEPTH),
+        ..ExecutionOptions::default()
     }
     .validate()
     .map_err(|error| fail(Format::Human, error))?;

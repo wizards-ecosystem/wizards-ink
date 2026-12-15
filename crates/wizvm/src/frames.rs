@@ -4,6 +4,7 @@ use std::rc::Rc;
 use crate::coverage::{Outcome, Phase};
 use wizexec::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite,
+    MemoryCharge, ResourceLimit,
 };
 use wizexec::interp::heap::FrameContext;
 use wizexec::interp::value::{Capture, Heap, TaskKey, Value};
@@ -64,10 +65,8 @@ impl Vm<'_> {
         } else {
             site.into()
         };
-        let (ownership, refusal) = match self.task_mut(self.current).depth.enter(admission) {
-            Ok(ownership) => (ownership, None),
-            Err(refusal) => (CallOwnership::Refused, Some(refusal)),
-        };
+        let depth = self.task_mut(self.current).depth.enter(admission);
+        let permit = self.admit_frame(body, captures.len(), depth, failure_site);
         if admission == CallAdmission::Guest {
             let anchor = if ret.caller_base == usize::MAX {
                 Some(crate::coverage::CodeAnchor {
@@ -82,7 +81,7 @@ impl Vm<'_> {
                     anchor,
                     wizir::code::FailureSiteKind::ResourceLimit,
                     Phase::Boundary,
-                    if refusal.is_some() {
+                    if permit.is_err() {
                         Outcome::Failed
                     } else {
                         Outcome::Clear
@@ -90,17 +89,14 @@ impl Vm<'_> {
                 );
             }
         }
-        if refusal.is_none() && admission != CallAdmission::Synthetic {
+        if permit.is_ok() && admission != CallAdmission::Synthetic {
             self.fuel = self.fuel.saturating_sub(1);
         }
-        self.push_owned_frame(body, args, captures, ret, site, ownership);
+        let result = self.push_owned_frame(body, args, captures, ret, site, permit);
         if admission == CallAdmission::Cleanup {
             self.frames.last_mut().expect("close frame").observed_call = None;
         }
-        if let Some(refusal) = refusal {
-            return Err(self.depth_failure(refusal, self.current_key(), body, failure_site));
-        }
-        Ok(())
+        result
     }
 
     pub(super) fn push_owned_frame(
@@ -110,8 +106,12 @@ impl Vm<'_> {
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
-        ownership: CallOwnership,
-    ) {
+        permit: Trap<(CallOwnership, MemoryCharge)>,
+    ) -> Trap<()> {
+        let (ownership, memory, result) = match permit {
+            Ok((ownership, memory)) => (ownership, Some(memory), Ok(())),
+            Err(failure) => (CallOwnership::Refused, None, Err(failure)),
+        };
         let Ret {
             dst,
             caller_base,
@@ -122,8 +122,12 @@ impl Vm<'_> {
         let info = self.program.body(body);
         let base = self.regs.len();
         let entry_params = Some(args.len());
-        self.regs
-            .resize_with(base + info.registers as usize, || Slot::Uninit);
+        let registers = if memory.is_some() {
+            info.registers as usize
+        } else {
+            args.len()
+        };
+        self.regs.resize_with(base + registers, || Slot::Uninit);
         if cache_const.is_some() {
             self.const_frames += 1;
         }
@@ -131,6 +135,7 @@ impl Vm<'_> {
             #[cfg(feature = "type-oracle")]
             written: None,
             heap: FrameContext::new(info.reuse_capacity as usize),
+            _memory: memory,
             ownership,
             body,
             observed_anchor: None,
@@ -171,6 +176,7 @@ impl Vm<'_> {
             }
         }
         self.spare_args = args;
+        result
     }
 
     pub(super) fn depth_failure(
@@ -180,24 +186,50 @@ impl Vm<'_> {
         body: BodyId,
         site: FailureSite,
     ) -> Box<Panic> {
+        self.limit_failure(refusal.at(task, site, self.callee_identity(body)))
+    }
+
+    pub(super) fn admit_frame(
+        &mut self,
+        body: BodyId,
+        captures: usize,
+        depth: Result<CallOwnership, DepthRefusal>,
+        site: FailureSite,
+    ) -> Trap<(CallOwnership, MemoryCharge)> {
+        let task = self.current_key();
+        let ownership = depth.map_err(|refusal| self.depth_failure(refusal, task, body, site))?;
+        let registers = self.program.body(body).registers as usize;
+        let bytes = size_of::<Frame>()
+            .saturating_add(registers.saturating_mul(size_of::<Slot>()))
+            .saturating_add(captures.saturating_mul(size_of::<Capture>()));
+        match self.memory.reserve(task, bytes) {
+            Ok(memory) => Ok((ownership, memory)),
+            Err(refusal) => {
+                ownership.retire(&mut self.task_mut(self.current).depth);
+                Err(self.limit_failure(refusal.at(site, self.callee_identity(body))))
+            }
+        }
+    }
+
+    fn callee_identity(&self, body: BodyId) -> CallableIdentity {
         let info = self.program.body(body);
-        let cause = refusal.at(
-            task,
-            site,
-            CallableIdentity {
-                module: info.module,
-                span: info.span,
-                name: info.name.clone(),
-            },
-        );
-        let (module, span) = match site {
+        CallableIdentity {
+            module: info.module,
+            span: info.span,
+            name: info.name.clone(),
+        }
+    }
+
+    fn limit_failure(&self, cause: ResourceLimit) -> Box<Panic> {
+        let info = &cause.callee;
+        let (module, span) = match cause.site {
             FailureSite::Source { module, span } => (module, span),
             FailureSite::HostEntry => (info.module, info.span),
         };
         let mut failure = self.raise_boxed(module, span, cause.to_string());
-        failure.cause = FailureCause::ResourceLimit(cause);
         failure.unwind_module = info.module;
         failure.unwind_span = info.span;
+        failure.cause = FailureCause::ResourceLimit(cause);
         failure
     }
 

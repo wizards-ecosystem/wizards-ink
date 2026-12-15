@@ -70,6 +70,14 @@ impl<'data> Objects<'data> {
         self.pool.resume(task);
     }
 
+    pub(super) fn memory(&self) -> &crate::execution::GuestMemory {
+        &self.pool.memory
+    }
+
+    pub(super) fn refused(&self, bytes: usize) -> Refused {
+        self.pool.refused(bytes)
+    }
+
     pub fn stats(&self) -> Stats {
         self.pool.stats()
     }

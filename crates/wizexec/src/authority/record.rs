@@ -24,11 +24,11 @@ use super::NativeReach;
 use super::{Bound, Launch, RootGrant};
 
 pub const MAGIC: [u8; 8] = *b"WIZLNCH\0";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 4;
 #[cfg(not(target_family = "wasm"))]
-const FOREIGN_VERSION: u32 = 2;
+const FOREIGN_VERSION: u32 = 5;
 #[cfg(not(target_family = "wasm"))]
-const EXECUTABLE_VERSION: u32 = 3;
+const EXECUTABLE_VERSION: u32 = 6;
 
 /// The foreign authority a build or runtime can enforce.
 #[cfg(not(target_family = "wasm"))]
@@ -114,6 +114,7 @@ impl LaunchRecord {
     fn write_root(&self, out: &mut Vec<u8>) {
         let root = &self.launch.root;
         out.extend_from_slice(&self.profile.max_call_depth().to_le_bytes());
+        out.extend_from_slice(&self.profile.max_memory().to_le_bytes());
         put_len(out, root.effects.len());
         for effect in &root.effects {
             put_text(out, effect);
@@ -610,6 +611,10 @@ impl Reader<'_> {
         self.take().map(u32::from_le_bytes)
     }
 
+    fn u64(&mut self) -> Result<u64, RecordError> {
+        self.take().map(u64::from_le_bytes)
+    }
+
     fn version(&mut self) -> Result<u32, RecordError> {
         if self.take::<8>()? != MAGIC {
             return Err(self.error("not a launch record"));
@@ -620,6 +625,7 @@ impl Reader<'_> {
     fn root(&mut self) -> Result<LaunchRecord, RecordError> {
         let profile = ExecutionOptions {
             max_call_depth: self.u32()?,
+            max_memory: self.u64()?,
         }
         .validate()
         .map_err(RecordError::Configuration)?;
@@ -760,16 +766,25 @@ mod tests {
                 Vec::new(),
                 BTreeSet::new(),
             ),
-            profile: ExecutionOptions { max_call_depth: 42 }.validate().unwrap(),
+            profile: ExecutionOptions {
+                max_call_depth: 42,
+                max_memory: 8192,
+            }
+            .validate()
+            .unwrap(),
         }
     }
 
     #[test]
-    fn a_plain_record_keeps_its_original_bytes() {
+    fn a_plain_record_persists_both_limits_and_refuses_an_obsolete_profile() {
         let record = plain();
-        let bytes = b"WIZLNCH\0\x01\0\0\0\x2a\0\0\0\x01\0\0\0\x02\0\0\0io\0\0\0\0";
+        let bytes =
+            b"WIZLNCH\0\x04\0\0\0\x2a\0\0\0\0\x20\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0io\0\0\0\0";
         assert_eq!(record.encode().unwrap(), bytes);
         assert_eq!(LaunchRecord::decode(bytes).unwrap(), record);
+        let mut obsolete = bytes.to_vec();
+        obsolete[8] = 1;
+        assert!(LaunchRecord::decode(&obsolete).is_err());
     }
 
     #[cfg(not(target_family = "wasm"))]

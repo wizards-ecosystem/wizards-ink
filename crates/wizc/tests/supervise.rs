@@ -58,7 +58,12 @@ fn run(source: &str, max_call_depth: Option<u32>) -> Run {
         let units = units(&modules);
         let launch = wizexec::authority::Launch::unflagged(&checked, &units).unwrap();
         let profile = max_call_depth.map_or_else(ExecutionProfile::default, |max_call_depth| {
-            ExecutionOptions { max_call_depth }.validate().unwrap()
+            ExecutionOptions {
+                max_call_depth,
+                ..ExecutionOptions::default()
+            }
+            .validate()
+            .unwrap()
         });
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();

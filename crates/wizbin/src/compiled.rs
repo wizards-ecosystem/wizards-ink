@@ -7,7 +7,6 @@ use wizexec::compiled::abi::Launch;
 use wizexec::compiled::foreign::Support;
 use wizexec::compiled::sites;
 use wizexec::compiled::start;
-use wizexec::execution::ExecutionOptions;
 use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
 
 /// # Safety
@@ -87,7 +86,6 @@ pub unsafe fn entry(
                 components,
             },
             record.profile,
-            ExecutionOptions::DEFAULT_MAX_MEMORY,
             &mut driver,
         )
     };

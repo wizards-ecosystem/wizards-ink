@@ -36,7 +36,8 @@ struct Class {
 
 #[derive(Debug)]
 pub(super) struct Pool {
-    memory: GuestMemory,
+    pub(super) memory: GuestMemory,
+    task: TaskKey,
     stats: Stats,
     classes: [Class; CLASSES],
     pages: Vec<NonNull<u8>>,
@@ -47,6 +48,7 @@ impl Pool {
     pub(super) fn new(limit: u64) -> Self {
         Self {
             memory: GuestMemory::new(limit),
+            task: TaskKey::ROOT,
             stats: Stats::default(),
             classes: std::array::from_fn(|_| Class::default()),
             pages: Vec::new(),
@@ -55,27 +57,31 @@ impl Pool {
     }
 
     pub(super) fn stats(&self) -> Stats {
-        Stats {
-            live: self.memory.live(),
-            ..self.stats
-        }
+        self.stats
     }
 
     pub(super) fn resume(&mut self, task: TaskKey) {
-        self.memory.resume(task);
+        self.task = task;
+    }
+
+    pub(super) fn refused(&self, bytes: usize) -> Refused {
+        Refused::Limit(self.memory.refusal(self.task, bytes))
     }
 
     pub(super) fn allocate(&mut self, bytes: usize) -> Result<NonNull<u8>, Refused> {
         if self.stats.allocations == u64::MAX {
             return Err(Refused::Exhausted);
         }
-        self.memory.charge(bytes).map_err(Refused::Limit)?;
+        self.memory
+            .charge(self.task, bytes)
+            .map_err(Refused::Limit)?;
         let block = match class_for(bytes) {
             Some((index, size)) => self.small(index, size),
             None => self.system(bytes),
         };
         let ptr = block.inspect_err(|_| self.memory.release(bytes))?;
-        self.stats.peak = self.stats.peak.max(self.memory.live());
+        self.stats.live += bytes as u64;
+        self.stats.peak = self.stats.peak.max(self.stats.live);
         self.stats.allocations += 1;
         self.stats.peak_objects = self
             .stats
@@ -119,6 +125,7 @@ impl Pool {
             unsafe { dealloc(ptr.as_ptr(), layout) };
         }
         self.memory.release(bytes);
+        self.stats.live -= bytes as u64;
         self.stats.frees += 1;
     }
 

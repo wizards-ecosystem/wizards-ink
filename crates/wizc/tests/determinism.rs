@@ -95,6 +95,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
 
     let shallower = ExecutionOptions {
         max_call_depth: ExecutionProfile::default().max_call_depth() - 1,
+        ..ExecutionOptions::default()
     }
     .validate()
     .unwrap();
@@ -110,6 +111,30 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
         matches!(
             refused.configuration_error,
             Some(ConfigurationError::ReplayCallDepth { .. })
+        ),
+        "{:?}",
+        refused.failure
+    );
+    assert!(elsewhere.stdout.is_empty() && elsewhere.recording().decisions.is_empty());
+
+    let less_memory = ExecutionOptions {
+        max_memory: ExecutionProfile::default().max_memory() - 1,
+        ..ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let mut elsewhere = SimulationDriver::replay(seeded.recording());
+    let refused = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked, &units).unwrap(),
+        &mut elsewhere,
+        less_memory,
+    );
+    assert!(
+        matches!(
+            refused.configuration_error,
+            Some(ConfigurationError::ReplayMemory { .. })
         ),
         "{:?}",
         refused.failure

@@ -384,7 +384,10 @@ impl Vm<'_> {
                     site: resumed,
                     kind: wizexec::runtime::observations::Kind::Resumed,
                 });
-            self.run_ready(id, task_state);
+            if let Err(failure) = self.run_ready(id, task_state) {
+                self.begin_unwind(failure);
+                return Ok(());
+            }
             let shielded = cancelling && self.cleanup_shielded();
             // A task woken into cancellation or a deadlock inside a handoff takes
             // it at that operation, which hands back what the operation still owns.
@@ -648,17 +651,18 @@ impl Vm<'_> {
         }
     }
 
-    fn run_ready(&mut self, id: usize, task_state: TaskState) {
+    fn run_ready(&mut self, id: usize, task_state: TaskState) -> Trap<()> {
         match task_state {
             TaskState::Ready(saved) => self.install(saved),
             TaskState::ReadyStart(pending) => {
                 self.task(id).heap.activate();
                 self.stack = pending.stack;
                 self.fuel = FUEL;
-                self.enter_task(pending.body, pending.captures, pending.site);
+                self.enter_task(pending.body, pending.captures, pending.site)?;
             }
             _ => unreachable!("the ready queue contains only ready tasks"),
         }
+        Ok(())
     }
 
     fn parked_in_handoff(&self) -> bool {

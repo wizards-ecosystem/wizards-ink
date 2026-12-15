@@ -75,11 +75,10 @@ pub unsafe fn run(
         components,
     }: Image<'_>,
     profile: ExecutionProfile,
-    limit: u64,
     driver: &mut dyn RuntimeDriver,
 ) -> Result<Result<(), Failure>, ConfigurationError> {
     driver.begin_execution(profile)?;
-    let memory = RefCell::new(Objects::new(table, limit));
+    let memory = RefCell::new(Objects::new(table, profile.max_memory()));
     let mut services = Services::new(launch);
     let prepared = super::foreign::Session::link(launch, declarations, components, driver, frame);
     let status = prepared.and_then(|foreign| {
@@ -101,6 +100,7 @@ pub unsafe fn run(
         driver.release_directory(handle);
     }
     let stats = memory.borrow().stats();
+    debug_assert_eq!(memory.borrow().memory().live(), 0);
     debug_assert_eq!(stats.live, 0);
     debug_assert_eq!(stats.allocations, stats.frees);
     drop(memory);
@@ -136,6 +136,8 @@ pub fn enter(
                 depth_limit: profile.max_call_depth(),
                 fuel: FUEL,
                 floor,
+                stack_cursor: ptr::from_ref(&floor).addr(),
+                remaining: memory.borrow().memory().remaining_ptr(),
                 task,
                 ..Context::new()
             };
@@ -704,6 +706,23 @@ pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: Site
 }
 
 /// # Safety
+/// The context belongs to the task whose attempted frame exceeded the remaining budget.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_memory_exceeded(
+    context: *mut Context,
+    bytes: usize,
+    site: SiteId,
+) -> Status {
+    // SAFETY: The caller has not yet charged or entered this frame.
+    unsafe {
+        active(context, |task| {
+            let refused = task.memory.borrow().refused(bytes);
+            task.state.unwind.raise(Cause::Memory(refused), Some(site))
+        })
+    }
+}
+
+/// # Safety
 /// The context holds the active caller's depth.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_depth_exceeded(context: *mut Context, site: SiteId) -> Status {
@@ -789,6 +808,7 @@ const _: abi::Reserve = wizzy_reserve;
 const _: abi::Separate = wizzy_separate;
 const _: abi::Panic = wizzy_panic;
 const _: abi::Trap = wizzy_trap;
+const _: abi::MemoryExceeded = wizzy_memory_exceeded;
 const _: abi::DepthExceeded = wizzy_depth_exceeded;
 const _: abi::Trace = wizzy_trace;
 const _: abi::Suppress = wizzy_suppress;

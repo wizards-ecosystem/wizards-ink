@@ -16,7 +16,7 @@ pub(super) fn recovered(here: usize, floor: usize) -> bool {
 pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
     profile: ExecutionProfile,
     frame: usize,
-    body: impl FnOnce(&Yielder<I, Y>, usize, I) -> R + 'static,
+    body: impl FnOnce(&Yielder<I, Y>, usize, usize, I) -> R + 'static,
 ) -> Result<Coroutine<I, Y, R>, Failure> {
     let frames = usize::try_from(profile.max_call_depth()).map_err(|_| exhausted())?;
     let guest = frames.checked_mul(frame).ok_or_else(exhausted)?;
@@ -28,13 +28,10 @@ pub(super) fn create<I: 'static, Y: 'static, R: 'static>(
         .and_then(|bytes| bytes.checked_add(HEADROOM))
         .ok_or_else(exhausted)?;
     let stack = DefaultStack::new(reserved).map_err(|_| exhausted())?;
-    let floor = stack
-        .base()
-        .get()
-        .checked_sub(usable)
-        .ok_or_else(exhausted)?;
+    let top = stack.base().get();
+    let floor = top.checked_sub(usable).ok_or_else(exhausted)?;
     Ok(Coroutine::with_stack(stack, move |yielder, input| {
-        body(yielder, floor, input)
+        body(yielder, floor, top, input)
     }))
 }
 
@@ -97,7 +94,9 @@ impl Segment {
         // SAFETY: A dirty call never suspends. Restore the task's floor before any switch.
         unsafe {
             let previous = std::mem::replace(&mut (*context).floor, self.floor);
+            let cursor = std::mem::replace(&mut (*context).stack_cursor, self.stack.base().get());
             let result = corosensei::on_stack(&mut self.stack, body);
+            (*context).stack_cursor = cursor;
             (*context).floor = previous;
             result
         }

@@ -96,16 +96,14 @@ impl Executable {
     pub fn run(
         &self,
         profile: ExecutionProfile,
-        limit: u64,
         driver: &mut dyn RuntimeDriver,
     ) -> Result<Result<(), Failure>, ConfigurationError> {
-        self.run_with(profile, limit, driver, None)
+        self.run_with(profile, driver, None)
     }
 
     pub fn run_with(
         &self,
         profile: ExecutionProfile,
-        limit: u64,
         driver: &mut dyn RuntimeDriver,
         components: Option<wizexec::compiled::foreign::Support>,
     ) -> Result<Result<(), Failure>, ConfigurationError> {
@@ -123,7 +121,6 @@ impl Executable {
                     components,
                 },
                 profile,
-                limit,
                 driver,
             )
         }

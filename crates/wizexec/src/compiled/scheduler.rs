@@ -102,43 +102,51 @@ fn stack(
     profile: ExecutionProfile,
     frame: usize,
     constants: *mut abi::Constant,
+    memory: crate::execution::GuestMemory,
     entry: Entry,
 ) -> Result<Stack, Failure> {
-    fiber::create(profile, frame, move |yielder, floor, resume: Resume| {
-        let mut context = Context {
-            depth_limit: profile.max_call_depth(),
-            floor,
-            fuel: FUEL,
-            interrupt: u32::from(resume.interrupt),
-            task: resume.task,
-            constants,
-            yielder: ptr::from_ref(yielder).cast(),
-            ..Context::new()
-        };
-        // SAFETY: The scheduler retains all counts, code and constants through retirement.
-        unsafe {
-            let status = match entry {
-                Entry::Root(body) => {
-                    let status = body(&raw mut context);
-                    super::callbacks::collect(&raw mut context, status, true)
-                }
-                Entry::Child {
-                    closure,
-                    entry,
-                    handle,
-                } => {
-                    let dst = ptr::addr_of_mut!((*handle.as_ptr()).result).cast();
-                    let status = entry(&raw mut context, closure.as_ptr(), dst);
-                    let released = start::wizzy_cleanup(&raw mut context, closure.as_ptr().cast());
-                    start::merge(&raw mut context, status, released)
-                }
+    fiber::create(
+        profile,
+        frame,
+        move |yielder, floor, stack_cursor, resume: Resume| {
+            let mut context = Context {
+                depth_limit: profile.max_call_depth(),
+                floor,
+                stack_cursor,
+                remaining: memory.remaining_ptr(),
+                fuel: FUEL,
+                interrupt: u32::from(resume.interrupt),
+                task: resume.task,
+                constants,
+                yielder: ptr::from_ref(yielder).cast(),
+                ..Context::new()
             };
-            let released = start::wizzy_collect(&raw mut context);
-            let status = start::merge(&raw mut context, status, released);
-            let status = start::finish_closes(&raw mut context, status);
-            super::tasks::finish(&raw mut context, status)
-        }
-    })
+            // SAFETY: The scheduler retains all counts, code and constants through retirement.
+            unsafe {
+                let status = match entry {
+                    Entry::Root(body) => {
+                        let status = body(&raw mut context);
+                        super::callbacks::collect(&raw mut context, status, true)
+                    }
+                    Entry::Child {
+                        closure,
+                        entry,
+                        handle,
+                    } => {
+                        let dst = ptr::addr_of_mut!((*handle.as_ptr()).result).cast();
+                        let status = entry(&raw mut context, closure.as_ptr(), dst);
+                        let released =
+                            start::wizzy_cleanup(&raw mut context, closure.as_ptr().cast());
+                        start::merge(&raw mut context, status, released)
+                    }
+                };
+                let released = start::wizzy_collect(&raw mut context);
+                let status = start::merge(&raw mut context, status, released);
+                let status = start::finish_closes(&raw mut context, status);
+                super::tasks::finish(&raw mut context, status)
+            }
+        },
+    )
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -244,7 +252,13 @@ pub(super) unsafe fn run<'data>(
     let root = Runnable::new(
         TaskKey::ROOT,
         None,
-        stack(profile, frame, constants, Entry::Root(entry))?,
+        stack(
+            profile,
+            frame,
+            constants,
+            memory.borrow().memory().clone(),
+            Entry::Root(entry),
+        )?,
     );
     let outcome = Scheduler {
         tasks: TaskSlots::new(root),
@@ -371,10 +385,12 @@ impl Scheduler<'_, '_> {
             ptr::addr_of_mut!((*ptr).slot).write(0);
             ptr::addr_of_mut!((*ptr).generation).write(0);
         }
+        let budget = self.memory.borrow().memory().clone();
         let child = match stack(
             self.profile,
             self.frame,
             self.constants,
+            budget,
             Entry::Child {
                 closure,
                 entry,

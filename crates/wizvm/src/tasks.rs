@@ -318,7 +318,12 @@ impl Vm<'_> {
         self.enqueue_ready(id);
     }
 
-    pub(super) fn enter_task(&mut self, body: BodyId, captures: Vec<Capture>, site: Site) {
+    pub(super) fn enter_task(
+        &mut self,
+        body: BodyId,
+        captures: Vec<Capture>,
+        site: Site,
+    ) -> Trap<()> {
         let ret = Ret {
             dst: 0,
             caller_base: usize::MAX,
@@ -331,8 +336,11 @@ impl Vm<'_> {
             .entry
             .take()
             .expect("a child reserves its root before publication");
-        self.fuel = self.fuel.saturating_sub(1);
-        self.push_owned_frame(body, Vec::new(), captures, ret, site, ownership);
+        let permit = self.admit_frame(body, captures.len(), Ok(ownership), site.into());
+        if permit.is_ok() {
+            self.fuel = self.fuel.saturating_sub(1);
+        }
+        self.push_owned_frame(body, Vec::new(), captures, ret, site, permit)
     }
 
     pub(super) fn open_scope(&mut self) {

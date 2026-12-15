@@ -230,6 +230,7 @@ impl ExecutionArgs {
     fn profile(&self) -> Result<ExecutionProfile, ConfigurationError> {
         ExecutionOptions {
             max_call_depth: self.max_call_depth,
+            ..ExecutionOptions::default()
         }
         .validate()
     }

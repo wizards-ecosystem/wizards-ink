@@ -101,6 +101,65 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.switch_to_block(ready);
     }
 
+    fn stack_budget(&mut self) -> (Value, Value) {
+        let flags = MemFlagsData::trusted();
+        let counter = self
+            .b
+            .ins()
+            .load(types::I64, flags, self.ctx, abi::CONTEXT_REMAINING);
+        let remaining = self.b.ins().load(types::I64, flags, counter, 0);
+        (counter, remaining)
+    }
+
+    fn admit_stack(&mut self, caller: Value) {
+        let sp = self.b.ins().get_stack_pointer(types::I64);
+        let bytes = self.b.ins().isub(caller, sp);
+        let (counter, remaining) = self.stack_budget();
+        let exceeded = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, bytes, remaining);
+        let refused = self.b.create_block();
+        let entered = self.b.create_block();
+        self.b.ins().brif(exceeded, refused, &[], entered, &[]);
+        self.b.switch_to_block(refused);
+        self.b.set_cold_block(refused);
+        let site = self.site();
+        self.b
+            .ins()
+            .call(self.runtime.memory, &[self.ctx, bytes, site]);
+        self.entry_failure();
+        self.b.switch_to_block(entered);
+        let remaining = self.b.ins().isub(remaining, bytes);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), remaining, counter, 0);
+        self.b.ins().store(
+            MemFlagsData::trusted(),
+            sp,
+            self.ctx,
+            abi::CONTEXT_STACK_CURSOR,
+        );
+    }
+
+    pub(super) fn release_stack(&mut self) {
+        let Some(caller) = self.caller_stack else {
+            return;
+        };
+        let flags = MemFlagsData::trusted();
+        let current = self
+            .b
+            .ins()
+            .load(types::I64, flags, self.ctx, abi::CONTEXT_STACK_CURSOR);
+        let bytes = self.b.ins().isub(caller, current);
+        let (counter, remaining) = self.stack_budget();
+        let remaining = self.b.ins().iadd(remaining, bytes);
+        self.b.ins().store(flags, remaining, counter, 0);
+        self.b
+            .ins()
+            .store(flags, caller, self.ctx, abi::CONTEXT_STACK_CURSOR);
+    }
+
     pub(super) fn enter(&mut self) -> Result<(), String> {
         let admission = self.context_word(abi::CONTEXT_ADMISSION);
         self.admission(abi::Admission::Guest);
@@ -120,6 +179,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure();
         self.b.switch_to_block(entered);
+        if let Some(caller) = self.caller_stack {
+            self.admit_stack(caller);
+        }
         self.b
             .ins()
             .store(MemFlagsData::trusted(), depth, self.ctx, abi::CONTEXT_DEPTH);

@@ -403,6 +403,7 @@ pub struct CaseReport {
 pub struct MatrixReport {
     pub seed: u64,
     pub max_call_depth: u32,
+    pub max_memory: u64,
     pub options: MatrixOptions,
     pub world: SimulationWorld,
     pub baseline: CaseReport,
@@ -572,6 +573,7 @@ pub(super) fn run_with_ledger(
     let mut report = MatrixReport {
         seed: request.seed,
         max_call_depth: request.profile.max_call_depth(),
+        max_memory: request.profile.max_memory(),
         options,
         world,
         baseline,

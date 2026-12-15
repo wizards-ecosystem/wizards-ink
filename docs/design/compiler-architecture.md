@@ -238,12 +238,15 @@ arguments. It returns a status, the result and each updated `inout` argument
 in parameter order. On failure only the status is defined. The caller enters
 the cleanup plan for that site and records its frame as the failure propagates.
 
-The native object pool has a 2 GiB live-byte limit shared by all tasks in
-a run. Each block costs its layout size, including a buffer's capacity.
-Releasing a block returns the charge even when the pool keeps the storage
-for reuse. A refused allocation identifies the task, limit and attempted
-byte count. This accounting covers native blocks. VM storage, task stacks
-and a lower user-selected limit remain open under
+The launch profile sets one memory limit for the run, up to the default of
+2 GiB. All tasks share it. Replay checks it before the first effect. A refusal
+reports the task, limit and attempted live byte count.
+
+A native block costs its layout size, including buffer capacity, until release.
+A native frame costs the bytes between the previous stack position and its
+own, including the task's initial stack setup on the first call. A suspended
+task keeps its charges. The VM reserves each frame, its register window and
+captures before entry. VM heap storage and command-line limits remain open under
 [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md).
 
 A task runs on a reserved stack. Its size includes the declared call depth

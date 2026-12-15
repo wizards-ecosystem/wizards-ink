@@ -189,9 +189,12 @@ fn failed_with(run: &Run, text: &str) -> bool {
 
 #[test]
 fn a_live_file_closes_once_however_the_function_ends() {
-    let limited = wizexec::execution::ExecutionOptions { max_call_depth: 8 }
-        .validate()
-        .unwrap();
+    let limited = wizexec::execution::ExecutionOptions {
+        max_call_depth: 8,
+        ..wizexec::execution::ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
     let default = ExecutionProfile::default();
     let cases: [(&str, &str, ExecutionProfile, bool, Ending); 6] = [
         (

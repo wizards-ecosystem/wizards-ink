@@ -1278,17 +1278,30 @@ impl RuntimeDriver for SimulationDriver {
             self.begin_simulation();
             return Ok(());
         }
-        let configured = self.profile.max_call_depth();
-        let requested = profile.max_call_depth();
-        if self.expected_effects.is_some() || matches!(self.strategy, ScheduleStrategy::Replay(_)) {
-            Err(ConfigurationError::ReplayCallDepth {
-                recorded: configured,
-                requested,
+        let replay =
+            self.expected_effects.is_some() || matches!(self.strategy, ScheduleStrategy::Replay(_));
+        if self.profile.max_call_depth() != profile.max_call_depth() {
+            return if replay {
+                Err(ConfigurationError::ReplayCallDepth {
+                    recorded: self.profile.max_call_depth(),
+                    requested: profile.max_call_depth(),
+                })
+            } else {
+                Err(ConfigurationError::DriverCallDepth {
+                    configured: self.profile.max_call_depth(),
+                    requested: profile.max_call_depth(),
+                })
+            };
+        }
+        if replay {
+            Err(ConfigurationError::ReplayMemory {
+                recorded: self.profile.max_memory(),
+                requested: profile.max_memory(),
             })
         } else {
-            Err(ConfigurationError::DriverCallDepth {
-                configured,
-                requested,
+            Err(ConfigurationError::DriverMemory {
+                configured: self.profile.max_memory(),
+                requested: profile.max_memory(),
             })
         }
     }

@@ -3,8 +3,7 @@
 mod depth;
 mod memory;
 
-pub(crate) use memory::GuestMemory;
-pub use memory::MemoryLimit;
+pub use memory::{GuestMemory, MemoryCharge, MemoryLimit};
 
 pub use depth::{CallDepth, CallOwnership, CallPermit, DepthRefusal};
 pub use wizir::code::FailureSite;
@@ -23,10 +22,12 @@ pub const INVALID_PANIC_MESSAGE: &str = "invalid WIR value: expected String";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionOptions {
     pub max_call_depth: u32,
+    pub max_memory: u64,
 }
 
 impl ExecutionOptions {
     pub const DEFAULT_MAX_MEMORY: u64 = 2 << 30;
+    pub const MAX_SUPPORTED_MEMORY: u64 = Self::DEFAULT_MAX_MEMORY;
     pub const DEFAULT_MAX_CALL_DEPTH: u32 = 65_536;
     pub const MAX_SUPPORTED_CALL_DEPTH: u32 = 65_536;
 
@@ -37,8 +38,15 @@ impl ExecutionOptions {
                 supported: Self::MAX_SUPPORTED_CALL_DEPTH,
             });
         }
+        if self.max_memory > Self::MAX_SUPPORTED_MEMORY {
+            return Err(ConfigurationError::UnsupportedMemory {
+                requested: self.max_memory,
+                supported: Self::MAX_SUPPORTED_MEMORY,
+            });
+        }
         Ok(ExecutionProfile {
             max_call_depth: self.max_call_depth,
+            max_memory: self.max_memory,
         })
     }
 }
@@ -47,6 +55,7 @@ impl Default for ExecutionOptions {
     fn default() -> Self {
         Self {
             max_call_depth: Self::DEFAULT_MAX_CALL_DEPTH,
+            max_memory: Self::DEFAULT_MAX_MEMORY,
         }
     }
 }
@@ -54,11 +63,16 @@ impl Default for ExecutionOptions {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionProfile {
     max_call_depth: u32,
+    max_memory: u64,
 }
 
 impl ExecutionProfile {
     pub const fn max_call_depth(self) -> u32 {
         self.max_call_depth
+    }
+
+    pub const fn max_memory(self) -> u64 {
+        self.max_memory
     }
 }
 
@@ -66,6 +80,7 @@ impl Default for ExecutionProfile {
     fn default() -> Self {
         Self {
             max_call_depth: ExecutionOptions::DEFAULT_MAX_CALL_DEPTH,
+            max_memory: ExecutionOptions::DEFAULT_MAX_MEMORY,
         }
     }
 }
@@ -73,8 +88,11 @@ impl Default for ExecutionProfile {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ConfigurationError {
     UnsupportedCallDepth { requested: u32, supported: u32 },
+    UnsupportedMemory { requested: u64, supported: u64 },
     ReplayCallDepth { recorded: u32, requested: u32 },
+    ReplayMemory { recorded: u64, requested: u64 },
     DriverCallDepth { configured: u32, requested: u32 },
+    DriverMemory { configured: u64, requested: u64 },
 }
 
 impl fmt::Display for ConfigurationError {
@@ -94,12 +112,33 @@ impl fmt::Display for ConfigurationError {
                 formatter,
                 "replay max-call-depth differs: recorded {recorded}, requested {requested}"
             ),
+            Self::UnsupportedMemory {
+                requested,
+                supported,
+            } => write!(
+                formatter,
+                "unsupported max-memory {requested}: supported range is 0 through {supported}"
+            ),
+            Self::ReplayMemory {
+                recorded,
+                requested,
+            } => write!(
+                formatter,
+                "replay max-memory differs: recorded {recorded}, requested {requested}"
+            ),
             Self::DriverCallDepth {
                 configured,
                 requested,
             } => write!(
                 formatter,
                 "driver max-call-depth differs: configured {configured}, requested {requested}"
+            ),
+            Self::DriverMemory {
+                configured,
+                requested,
+            } => write!(
+                formatter,
+                "driver max-memory differs: configured {configured}, requested {requested}"
             ),
         }
     }

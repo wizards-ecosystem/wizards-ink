@@ -35,7 +35,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::coverage::{Outcome, Phase};
-use wizexec::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
+use wizexec::execution::{
+    CallAdmission, CallOwnership, FailureCause, FailureSite, GuestMemory, MemoryCharge,
+};
 use wizexec::interp::builtins::Host;
 use wizexec::interp::heap::{self, FrameContext, TaskContext};
 use wizexec::interp::value::{
@@ -148,6 +150,7 @@ struct Frame {
     #[cfg(feature = "type-oracle")]
     written: Option<usize>,
     heap: FrameContext,
+    _memory: Option<MemoryCharge>,
     ownership: CallOwnership,
     body: BodyId,
     observed_anchor: Option<crate::coverage::CodeAnchor>,
@@ -185,6 +188,7 @@ struct WriteFailure {
 pub struct Vm<'program> {
     /// Drops first: what the fields retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
+    memory: GuestMemory,
     program: &'program Program,
     linear: Vec<wizir::memory::LinearRegisters>,
     coverage: Option<crate::coverage::Collector>,

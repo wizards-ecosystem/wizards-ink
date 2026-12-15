@@ -509,6 +509,8 @@ pub struct Collector {
     pub seed: u64,
     #[cfg(feature = "serde")]
     max_call_depth: u32,
+    #[cfg(feature = "serde")]
+    max_memory: u64,
     pub limits: Limits,
     pub sources: Vec<Source>,
     pub events: Vec<Event>,
@@ -549,12 +551,14 @@ impl Collector {
     ) -> Self {
         let mut collector = Self {
             #[cfg(feature = "serde")]
-            schema_version: 2,
+            schema_version: 3,
             backend,
             timing,
             seed,
             #[cfg(feature = "serde")]
             max_call_depth: profile.max_call_depth(),
+            #[cfg(feature = "serde")]
+            max_memory: profile.max_memory(),
             limits,
             sources: Vec::new(),
             events: Vec::new(),

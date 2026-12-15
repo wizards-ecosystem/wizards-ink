@@ -134,6 +134,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             self.ctx,
             abi::CONTEXT_DEPTH,
         );
+        self.release_stack();
         self.b.ins().return_(&results);
         Ok(())
     }

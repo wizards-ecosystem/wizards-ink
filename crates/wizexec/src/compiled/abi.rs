@@ -154,6 +154,8 @@ pub struct Context {
     pub fuel: u32,
     /// The lowest stack address code on this task's stack may grow to before it must refuse to go deeper.
     pub floor: usize,
+    pub(super) stack_cursor: usize,
+    pub(super) remaining: *mut u64,
     /// The runtime's task, opaque to compiled code.
     pub task: *mut (),
     pub(super) caller: *const Caller,
@@ -174,6 +176,8 @@ impl Context {
             dirty: false,
             fuel: 0,
             floor: usize::MAX,
+            stack_cursor: 0,
+            remaining: std::ptr::null_mut(),
             task: std::ptr::null_mut(),
             caller: std::ptr::null(),
             yielder: std::ptr::null(),
@@ -216,6 +220,8 @@ pub const CONTEXT_ADMISSION: i32 = offset_of!(Context, admission) as i32;
 pub const CONTEXT_RETIRED: i32 = offset_of!(Context, retired) as i32;
 pub const CONTEXT_INTERRUPT: i32 = offset_of!(Context, interrupt) as i32;
 pub const CONTEXT_FUEL: i32 = offset_of!(Context, fuel) as i32;
+pub const CONTEXT_STACK_CURSOR: i32 = offset_of!(Context, stack_cursor) as i32;
+pub const CONTEXT_REMAINING: i32 = offset_of!(Context, remaining) as i32;
 pub const CONTEXT_FLOOR: i32 = offset_of!(Context, floor) as i32;
 
 const _: () = assert!(size_of::<Header>() == 16);
@@ -263,6 +269,7 @@ pub type Panic = unsafe extern "C" fn(*mut Context, *mut Text, SiteId) -> Status
 /// A failure the runtime words: overflow, division by zero, an index out of range, a failed narrowing.
 pub type Trap = unsafe extern "C" fn(*mut Context, u32, SiteId) -> Status;
 /// The call depth budget refused the body entered at the site.
+pub type MemoryExceeded = unsafe extern "C" fn(*mut Context, usize, SiteId) -> Status;
 pub type DepthExceeded = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 /// A frame the unwinding failure passes through, in the order the frames return.
 pub type Trace = unsafe extern "C" fn(*mut Context, SiteId);

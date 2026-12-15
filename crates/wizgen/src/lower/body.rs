@@ -28,6 +28,7 @@ pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) runtime: Runtime<FuncRef>,
     pub(super) ctx: Value,
     pub(super) caller_depth: Value,
+    pub(super) caller_stack: Option<Value>,
     pub(super) caller: Option<cranelift::codegen::ir::StackSlot>,
     pub(super) closure: Option<Value>,
     pub(super) cells: BTreeMap<Reg, super::cells::Cell>,
@@ -64,6 +65,14 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
             ctx,
             abi::CONTEXT_DEPTH,
         );
+        let caller_stack = guest.map(|_| {
+            b.ins().load(
+                types::I64,
+                cranelift::codegen::ir::MemFlagsData::trusted(),
+                ctx,
+                abi::CONTEXT_STACK_CURSOR,
+            )
+        });
         let failed = b.create_block();
         let closure = guest
             .and_then(|g| g.body.site)
@@ -79,6 +88,7 @@ impl<'function, 'compile, 'program, M: Module> Emit<'function, 'compile, 'progra
                 runtime,
                 ctx,
                 caller_depth,
+                caller_stack,
                 guest,
                 typing,
                 pc: 0,

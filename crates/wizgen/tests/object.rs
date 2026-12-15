@@ -50,20 +50,24 @@ fn a_program_builds_to_identical_object_bytes_twice() {
     let program = mono("core/scalar_loops_and_calls_build_ahead_of_time");
     let compiled = wizgen::lower::load(&program, &launch(&program).launch, true)
         .expect("typed scalar lowering");
-    let run = |max_call_depth| {
-        let profile = wizexec::execution::ExecutionOptions { max_call_depth }
-            .validate()
-            .unwrap();
+    use wizexec::execution::{ExecutionOptions, TaskKey};
+    let run = |max_call_depth, max_memory| {
+        let profile = ExecutionOptions {
+            max_call_depth,
+            max_memory,
+        }
+        .validate()
+        .unwrap();
         compiled
             .run(
                 profile,
-                0,
                 &mut wizexec::runtime::SimulationDriver::with_profile(0, profile),
             )
             .unwrap()
     };
-    run(32).expect("native loops and recursive calls");
-    let failure = run(2).expect_err("recursive call exceeds the profile");
+    run(32, ExecutionOptions::DEFAULT_MAX_MEMORY).expect("native loops and recursive calls");
+    let failure = run(2, ExecutionOptions::DEFAULT_MAX_MEMORY)
+        .expect_err("recursive call exceeds the profile");
     assert_eq!(
         failure.cause,
         wizexec::compiled::failure::Cause::Depth {
@@ -73,6 +77,17 @@ fn a_program_builds_to_identical_object_bytes_twice() {
         }
     );
     assert_eq!(failure.trace.len(), 3);
+
+    let failure = run(32, 0).expect_err("the root frame needs guest memory");
+    let wizexec::compiled::failure::Cause::Memory(wizexec::compiled::Refused::Limit(limit)) =
+        failure.cause
+    else {
+        panic!("expected a memory refusal");
+    };
+    assert_eq!(limit.task, TaskKey::ROOT);
+    assert_eq!(limit.limit, 0);
+    assert!(limit.attempted > 0);
+    run(32, ExecutionOptions::DEFAULT_MAX_MEMORY).expect("a fresh run owns its budget");
 }
 
 #[test]
