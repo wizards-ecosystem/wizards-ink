@@ -384,7 +384,7 @@ fn closure_body(
     let enclosed =
         l.enclosed[id.index]
             ?? panic("closure body {id.index} was requested outside closure_request")
-    let types = wanted ?? []
+    let type_args = wanted ?? []
     let (t, item, bounds) = match enclosed.owner {
         OfFunction(index) =>
             (
@@ -400,7 +400,7 @@ fn closure_body(
         typed.row(typed_body, node) ?? return broken(&l, "a closure outside its body")
     let found =
         typed_body.closures[at] ?? return broken(&l, "a closure the check left unread")
-    begin(&l, typed_body, module, types, bounds)
+    begin(&l, typed_body, module, type_args, bounds)
     l.erased = wanted.is_none()
     l.typed.slots = found.slots
     l.typed.cells = found.cells
@@ -454,10 +454,11 @@ fn closure_body(
     l.b.captures = declared
     l.b.entry = entry
     if view.kind(l.s, node) == ClosureExpr {
-        let block =
-            view.child(l.s, node, Block) ?? return broken(&l, "a closure without a block")
-        let result =
-            type_of(l, block) ?? return broken(&l, "a closure's body no check typed")
+        let signature = type_of(l, node) ?? return broken(&l, "a closure no check typed")
+        let result = match types.kind(l.world.types, signature) {
+            Callable(_, result, _) => result
+            _ => return broken(&l, "a closure of no callable type")
+        }
         l.b.result = shape(&l, result)
     }
     frame(&l, node, entry.map(fn(_) { Passing.ByValue }))

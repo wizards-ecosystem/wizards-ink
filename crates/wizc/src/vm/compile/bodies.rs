@@ -5,7 +5,7 @@ use crate::check::world::CleanupHold;
 use crate::interp::run_fn;
 use wizir::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
-    ParamDecl, ParamMode, Reg, Root, Type, TypeId, Typing,
+    ParamDecl, ParamMode, Reg, Root, Shape, Type, TypeId, Typing,
 };
 use wizir::ids::Close;
 use wizir::ids::MainEntry;
@@ -384,7 +384,11 @@ impl Compiler<'_> {
             .take(params as usize)
             .map(|ty| self.type_of(ty))
             .collect();
-        let result = self.expr_type(module, body);
+        let signature = self.expr_type(module, expr);
+        let Shape::Callable(_, result) = self.program.types.shape(signature) else {
+            unreachable!("the checker types a closure as a callable")
+        };
+        let result = *result;
         BodyPlan {
             module,
             body,
