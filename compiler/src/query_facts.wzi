@@ -162,7 +162,8 @@ pub fn probe_hole(
     }
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     if let Some(node) = select(snapshot, cursor).expression {
-        if view.kind(syntax, node) != NodeKind.Block
+        let kind = view.kind(syntax, node)
+        if kind != NodeKind.Block && kind != NodeKind.LetStmt
             && view.start(syntax, node) < cursor.offset {
             return Ok(None)
         }

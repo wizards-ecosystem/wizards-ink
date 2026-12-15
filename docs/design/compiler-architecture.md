@@ -923,8 +923,9 @@ empty member context rather than falling back to unrelated global symbols.
 
 `possible_tokens(position)` is not built, for the reason below. `expectedType` answers
 from the checker's own result, between tokens too on the recovered expression paths the
-query API supports; a bare missing right-hand side still recovers as `Unit` before the
-query layer and offers no `fits`, so not every incomplete parser state is a hole position.
+query API supports. After `let n: Int =`, the editor can ask for the expected type
+and matching values before an initializer is written. Both queries check a temporary
+`???` at the cursor and leave the open source and its diagnostics unchanged.
 
 A client asks what can legally appear at a position instead of guessing. From the
 repository root, `wzi serve` takes one JSON request per line. For the `???` in

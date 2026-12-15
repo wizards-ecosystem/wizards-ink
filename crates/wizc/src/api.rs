@@ -465,8 +465,7 @@ impl Session {
         })
     }
 
-    // Mid-expression the tree already has the answer; only an expression's start, a block's gaps
-    // and positions outside every expression are worth a re-check.
+    // Recovery may give a missing value its entire statement's span.
     fn is_value_position(
         &self,
         projection: &projection::Projection<'_, '_>,
@@ -476,8 +475,12 @@ impl Session {
         let module = &self.modules[index].lowered.module;
         Ok(match projection.expr_at(index, offset)? {
             Some(expr) => {
-                module.expr(expr).span.start == offset
-                    || matches!(module.expr(expr).kind, ast::ExprKind::Block(_))
+                let expr = module.expr(expr);
+                match &expr.kind {
+                    ast::ExprKind::Block(_) => true,
+                    ast::ExprKind::Missing(children) if children.is_empty() => true,
+                    _ => expr.span.start == offset,
+                }
             }
             None => true,
         })
