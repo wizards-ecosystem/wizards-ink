@@ -247,9 +247,9 @@ struct Header {
 }
 
 /// A `// world:` line: a simulation world that holds nothing the other header lines and the case's arguments hold.
-fn simulated(json: &str) -> SimulationWorld {
-    let world =
-        SimulationWorld::from_json(json).unwrap_or_else(|error| panic!("`// world:` {error}"));
+fn simulated(json: &str, files: &BTreeMap<String, Vec<u8>>) -> SimulationWorld {
+    let mut world: SimulationWorld =
+        serde_json::from_str(json).unwrap_or_else(|error| panic!("`// world:` {error}"));
     let rest = SimulationWorld {
         processes: Vec::new(),
         network: wizexec::runtime::ScriptedNetwork::default(),
@@ -262,6 +262,14 @@ fn simulated(json: &str) -> SimulationWorld {
         SimulationWorld::default(),
         "`// world:` holds `processes`, `network`, `links` and `readOnly` only"
     );
+    world.files = files
+        .keys()
+        .map(|path| (path.clone(), String::new()))
+        .collect();
+    let mut world = world
+        .validate()
+        .unwrap_or_else(|error| panic!("`// world:` {error}"));
+    world.files.clear();
     world
 }
 
@@ -300,6 +308,7 @@ fn listed(text: &str) -> impl Iterator<Item = String> {
 
 fn header(source: &str) -> Header {
     let mut header = Header::default();
+    let mut simulation = None;
     for line in source.lines() {
         let Some(comment) = line.strip_prefix("//") else {
             break;
@@ -310,12 +319,10 @@ fn header(source: &str) -> Header {
         } else if let Some(grants) = comment.strip_prefix("allow:") {
             header.allow.extend(listed(grants));
         } else if let Some(world) = comment.strip_prefix("world:") {
-            assert_eq!(
-                header.world,
-                SimulationWorld::default(),
+            assert!(
+                simulation.replace(world.trim()).is_none(),
                 "one `// world:` line"
             );
-            header.world = simulated(world.trim());
         } else if let Some(level) = comment.strip_prefix("to:") {
             header.to = Some(
                 Level::parse(level.trim())
@@ -334,6 +341,9 @@ fn header(source: &str) -> Header {
                 .files
                 .insert(path.to_string(), contents.as_bytes().to_vec());
         }
+    }
+    if let Some(json) = simulation {
+        header.world = simulated(json, &header.files);
     }
     header
 }
@@ -848,7 +858,12 @@ fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.stdin = case.stdin.iter().copied().collect();
     driver.scripts.clone_from(&case.world.processes);
     driver.network.clone_from(&case.world.network);
-    driver.links.clone_from(&case.world.links);
+    driver.links = case
+        .world
+        .links
+        .iter()
+        .map(|(path, target)| (SimulationDriver::rooted(path), target.clone()))
+        .collect();
     driver.read_only = case
         .world
         .read_only
@@ -1954,6 +1969,26 @@ fn seed_working_directory(directory: &Path, case: &Case) {
             .expect("create the fixture's parents");
         std::fs::write(path, contents).expect("seed a fixture file");
     }
+    for name in &case.world.read_only {
+        let path = input(name.trim_start_matches('/'));
+        let mut permissions = std::fs::metadata(&path)
+            .expect("fixture file")
+            .permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions).expect("make fixture file read-only");
+    }
+    for (name, target) in &case.world.links {
+        let path = input(name.trim_start_matches('/'));
+        assert!(
+            Path::new(target)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, path).expect("seed a fixture link");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, path).expect("seed a fixture link");
+    }
 }
 
 /// The case stores the complete simulated argv. A real launch supplies its own argv[0].
@@ -1997,7 +2032,7 @@ fn standalone_world<'case>(
     toolchain: &wizgen::Toolchain,
 ) -> Result<StandaloneWorld<'case>, ExecutableError> {
     let world = &case.world;
-    if *world == SimulationWorld::default() {
+    if world.processes.is_empty() && world.network == wizexec::runtime::ScriptedNetwork::default() {
         return Ok(StandaloneWorld::Plain);
     }
     let unsupported =

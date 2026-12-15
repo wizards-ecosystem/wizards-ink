@@ -180,7 +180,17 @@ impl SimulationWorld {
             }
         }
         for path in &self.read_only {
-            PathView::checked(path)?;
+            let normalized = PathView::checked(path)?;
+            if !self
+                .files
+                .keys()
+                .any(|file| normalized.equals(PathView::new(file)))
+            {
+                return Err(WorldError::Invalid(format!(
+                    "simulated read-only path `{}` is not a file",
+                    normalized.display()?
+                )));
+            }
         }
         for root in &self.roots {
             let normalized = PathView::checked(root)?;

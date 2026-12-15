@@ -280,10 +280,12 @@ describes the entry itself without following a link, and is the one call whose `
 (a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
 refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an
 open `File`, so what a program checks is what it reads; its `read_only` says whether its permissions
-refuse a write. `dir.replace(name, bytes, seen)` writes a whole file in one step, so a reader sees the
-old file or the new one, and only while the name still holds what `seen` (an `lstat`, or `None` for
-nothing) describes, else `fs.Error.Changed`; `fs.Error.Unsynced` means it was written but not
-confirmed durable. `mkdir` makes exactly one directory and is refused when the name is taken.
+refuse a write. `dir.replace(name, bytes, seen)` publishes a whole file so a reader sees the old
+file or the new one. Pass `None` to create a new file exclusively or the last `lstat` of a regular
+file to replace it. A failed comparison returns `fs.Error.Changed`. The host checks metadata just
+before renaming. Writers that need to exclude one another must coordinate across those two steps.
+`fs.Error.Unsynced` means the change was made but durability was not confirmed.
+`mkdir` makes exactly one directory and is refused when the name is taken.
 `remove_dir` removes an empty directory. `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
 and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as

@@ -1140,18 +1140,22 @@ impl SimulationDriver {
             .map_or(0, |(index, _)| index)
     }
 
+    fn entries(&self) -> impl Iterator<Item = &String> {
+        self.files
+            .keys()
+            .chain(&self.directories)
+            .chain(self.links.keys())
+            .chain(&self.others)
+    }
+
     fn is_directory(&self, path: &str) -> bool {
         path == "/"
             || self.directories.contains(path)
-            || self
-                .files
-                .keys()
-                .chain(self.directories.iter())
-                .any(|entry| {
-                    entry
-                        .strip_prefix(path)
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
+            || self.entries().any(|entry| {
+                entry
+                    .strip_prefix(path)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
     }
 
     fn has_file_ancestor(&self, path: &str) -> bool {
@@ -1213,7 +1217,7 @@ impl SimulationDriver {
             format!("{path}/")
         };
         let mut names = BTreeSet::new();
-        for candidate in self.files.keys().chain(self.directories.iter()) {
+        for candidate in self.entries() {
             if let Some(rest) = candidate.strip_prefix(&prefix)
                 && let Some(name) = rest.split('/').next()
                 && !name.is_empty()

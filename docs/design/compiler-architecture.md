@@ -1462,6 +1462,11 @@ It holds file identities across publication, checks the original contents and
 keeps backups until the batch succeeds. During rollback it preserves a concurrent
 editor's replacement and reports any files it could not safely restore.
 
+The public `std.fs.replace` publishes one regular file after checking its metadata.
+The compiler needs original byte comparisons and rollback across files. It keeps
+that work in the transaction host, which returns a diagnostic code and message
+to the frontend on failure.
+
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.
 The query catalogue lists the implemented questions. For example, in `builds/first`:

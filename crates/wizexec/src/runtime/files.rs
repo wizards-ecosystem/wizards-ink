@@ -351,6 +351,35 @@ pub enum FsFailure {
     Unsynced(String),
 }
 
+pub(super) fn check_replacement(
+    path: impl fmt::Display,
+    found: Option<&Metadata>,
+    expected: Option<&Metadata>,
+) -> Result<(), FsFailure> {
+    if found.is_some_and(|entry| entry.kind != Kind::File)
+        && expected.is_none_or(|entry| entry.kind != Kind::File)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{path} is not a regular file"),
+        )
+        .into());
+    }
+    if found != expected {
+        return Err(FsFailure::Changed(format!(
+            "{path} changed since it was observed"
+        )));
+    }
+    if found.is_some_and(|entry| entry.read_only) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{path} is read-only"),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 impl From<io::Error> for FsFailure {
     fn from(error: io::Error) -> Self {
         if is_escape(&error) {

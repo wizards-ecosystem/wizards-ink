@@ -43,12 +43,18 @@ fn main(caps: Caps) -> Result<(), fs.Error> uses fs, io {
     print("locked read_only: {locked.read_only}")
     let x = "x".encode_utf8()
     print("replace locked: {outcome(fs.replace(dir, "locked.txt", x, Some(locked)))}")
+    assert outcome(fs.replace(dir, "locked.txt", x, None)) == "Changed"
+    assert outcome(fs.replace(dir, "alias", x, Some(current))) == "Changed"
     print("replace a directory: {outcome(fs.replace(dir, "full", x, None))}")
     print("replace a link: {outcome(fs.replace(dir, "alias", x, None))}")
     print("replace outside: {outcome(fs.replace(dir, "../x", x, None))}")
     print("remove_dir full: {outcome(fs.remove_dir(dir, "full"))}")
     print("remove_dir a file: {outcome(fs.remove_dir(dir, "notes.txt"))}")
     print("remove_dir a link: {outcome(fs.remove_dir(dir, "alias"))}")
+    try fs.rename_replace(dir, "alias", "moved")
+    assert (try fs.read_text(dir, "notes.txt")) == "saved by an editor"
+    try fs.remove_file(dir, "moved")
+    assert (try fs.read_text(dir, "notes.txt")) == "saved by an editor"
     print("remove_dir itself: {outcome(fs.remove_dir(dir, "."))}")
     print("remove_dir empty name: {outcome(fs.remove_dir(dir, ""))}")
     print("remove_dir made: {outcome(fs.remove_dir(dir, "made"))}")

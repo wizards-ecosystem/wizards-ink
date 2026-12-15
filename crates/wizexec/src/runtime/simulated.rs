@@ -116,21 +116,7 @@ impl SimulationDriver {
             }
             FsRequest::ListDir { dir, path } => {
                 let target = self.beneath(*dir, path)?;
-                let mut names = self.list_directory(&target)?;
-                let prefix = if target == "/" {
-                    "/".to_string()
-                } else {
-                    format!("{target}/")
-                };
-                names.extend(self.links.keys().chain(&self.others).filter_map(|entry| {
-                    entry
-                        .strip_prefix(&prefix)
-                        .filter(|rest| !rest.contains('/'))
-                        .map(str::to_string)
-                }));
-                names.sort();
-                names.dedup();
-                Ok(FsReply::Names(names))
+                Ok(FsReply::Names(self.list_directory(&target)?))
             }
             FsRequest::Open { dir, path, mode } => {
                 let reads = matches!(mode, OpenMode::Read | OpenMode::Entry);
@@ -328,49 +314,35 @@ impl SimulationDriver {
                 Ok(FsReply::Done)
             }
             FsRequest::Remove { dir, path, what } => {
+                let target = self.named_entry(*dir, path)?;
                 if *what == Removal::Dir {
-                    let target = self.entry(*dir, path)?;
-                    if target == self.dir_path(*dir)? {
-                        return Err(failure(io::ErrorKind::InvalidInput, target));
-                    }
                     if self.files.contains_key(&target)
                         || self.links.contains_key(&target)
                         || self.others.contains(&target)
                     {
                         return Err(failure(io::ErrorKind::NotADirectory, target));
                     }
-                    let inside = format!("{target}/");
-                    let occupied = self.list_directory(&target)?.len()
-                        + self
-                            .links
-                            .keys()
-                            .chain(&self.others)
-                            .filter(|entry| entry.starts_with(&inside))
-                            .count();
-                    if target == "/" || occupied > 0 {
+                    if !self.list_directory(&target)?.is_empty() {
                         return Err(failure(io::ErrorKind::DirectoryNotEmpty, target));
                     }
                     self.directories.remove(&target);
-                    if let Some(node) = self.handles.nodes.remove(&target) {
-                        self.handles.metadata.remove(&node);
-                    }
-                    self.read_only.remove(&target);
+                    self.forget_entry(&target);
                     return Ok(FsReply::Done);
                 }
-                let target = self.beneath(*dir, path)?;
-                if self.links.remove(&target).is_some() || self.others.remove(&target) {
-                    if let Some(node) = self.handles.nodes.remove(&target) {
-                        self.handles.metadata.remove(&node);
-                    }
+                if self.links.contains_key(&target)
+                    || (*what == Removal::File && self.others.contains(&target))
+                {
+                    self.forget_entry(&target);
                     return Ok(FsReply::Done);
                 }
                 if *what == Removal::Tree {
-                    if self.files.contains_key(&target) {
+                    if self.files.contains_key(&target) || self.others.contains(&target) {
                         return Err(failure(io::ErrorKind::NotADirectory, target));
                     }
                     if !self.is_directory(&target) {
                         return Err(failure(io::ErrorKind::NotFound, target));
                     }
+                    self.keep_parent(&target);
                     let prefix = format!("{target}/");
                     let removed: Vec<_> = self
                         .files
@@ -427,20 +399,7 @@ impl SimulationDriver {
                     Err(FsFailure::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
                     Err(other) => return Err(other),
                 };
-                match &found {
-                    Some(found) if found.kind == Kind::File && found.read_only => {
-                        return Err(failure(io::ErrorKind::PermissionDenied, target));
-                    }
-                    Some(found) if found.kind != Kind::File => {
-                        return Err(failure(io::ErrorKind::InvalidInput, target));
-                    }
-                    _ => {}
-                }
-                if found.as_ref() != expected.as_ref() {
-                    return Err(FsFailure::Changed(format!(
-                        "{target} changed since it was observed"
-                    )));
-                }
+                super::files::check_replacement(&target, found.as_ref(), expected.as_ref())?;
                 if found.is_some() {
                     self.retire_file(&target);
                     self.files.remove(&target);
@@ -449,38 +408,48 @@ impl SimulationDriver {
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
-                let source = self.beneath(*dir, from)?;
-                let target = self.beneath(*dir, to)?;
+                let source = self.named_entry(*dir, from)?;
+                let target = self.named_entry(*dir, to)?;
+                let kind = self.measure(source.clone())?.kind;
                 if source == target {
-                    return if self.files.contains_key(&source) || self.is_directory(&source) {
-                        Ok(FsReply::Done)
-                    } else {
-                        Err(failure(io::ErrorKind::NotFound, source))
-                    };
+                    return Ok(FsReply::Done);
                 }
-                if !self.files.contains_key(&source) && self.is_directory(&source) {
+                if kind == Kind::Dir {
                     return self.rename_directory(&source, &target);
                 }
                 if self.is_directory(&target) {
                     return Err(failure(io::ErrorKind::IsADirectory, target));
                 }
-                if !self.files.contains_key(&source) {
-                    return Err(failure(io::ErrorKind::NotFound, source));
+                if !self.is_directory(parent(&target)) {
+                    return Err(self.not_a_directory(parent(&target)));
                 }
-                let node = self.node(&source);
                 if self.files.contains_key(&target) {
                     self.retire_file(&target);
+                    self.files.remove(&target);
                 }
-                let source_read_only = self.read_only.remove(&source);
-                self.read_only.remove(&target);
-                if source_read_only {
+                self.forget_entry(&target);
+                self.keep_parent(&source);
+                let node = self.handles.nodes.remove(&source).expect("measured entry");
+                self.handles.nodes.insert(target.clone(), node);
+                if self.read_only.remove(&source) {
                     self.read_only.insert(target.clone());
                 }
-                let bytes = self.files.remove(&source).expect("source checked");
-                self.handles.nodes.remove(&source);
-                self.handles.nodes.insert(target.clone(), node);
-                self.handles.live_files.insert(node, target.clone());
-                self.files.insert(target, bytes);
+                match kind {
+                    Kind::File => {
+                        let bytes = self.files.remove(&source).expect("measured file");
+                        self.handles.live_files.insert(node, target.clone());
+                        self.files.insert(target, bytes);
+                    }
+                    Kind::Link => {
+                        let link = self.links.remove(&source).expect("measured link");
+                        self.links.insert(target, link);
+                    }
+                    Kind::Other => {
+                        self.others.remove(&source);
+                        self.others.insert(target);
+                    }
+                    Kind::Dir => unreachable!(),
+                }
                 Ok(FsReply::Done)
             }
             FsRequest::Lock { file } => {
@@ -519,14 +488,14 @@ impl SimulationDriver {
 
     /// Moves a directory and everything below it; the target may be absent or an empty directory.
     fn rename_directory(&mut self, source: &str, target: &str) -> FsOutcome {
-        if source == target {
-            return Ok(FsReply::Done);
-        }
         let inside = format!("{source}/");
         if source == "/" || target.starts_with(&inside) {
             return Err(failure(io::ErrorKind::InvalidInput, target));
         }
-        if self.files.contains_key(target) {
+        if self.files.contains_key(target)
+            || self.links.contains_key(target)
+            || self.others.contains(target)
+        {
             return Err(failure(io::ErrorKind::NotADirectory, target));
         }
         if self
@@ -538,9 +507,8 @@ impl SimulationDriver {
         if !self.is_directory(parent(target)) {
             return Err(failure(io::ErrorKind::NotFound, target));
         }
-        if let Some(node) = self.handles.nodes.remove(target) {
-            self.handles.metadata.remove(&node);
-        }
+        self.forget_entry(target);
+        self.keep_parent(source);
         let moved = |name: String| -> String {
             if name == source {
                 target.to_string()
@@ -570,6 +538,11 @@ impl SimulationDriver {
             .into_iter()
             .map(|(name, node)| (moved(name), node))
             .collect();
+        for open in self.handles.open.values_mut() {
+            if let Open::Dir(path) = open {
+                *path = moved(std::mem::take(path));
+            }
+        }
         for path in self.handles.live_files.values_mut() {
             *path = moved(std::mem::take(path));
         }
@@ -640,6 +613,32 @@ impl SimulationDriver {
         Ok(join(&self.resolve(&root, parent)?, last))
     }
 
+    fn named_entry(&self, dir: Handle, path: &HostPath) -> Result<String, FsFailure> {
+        let text = path.to_str()?.trim_end_matches('/');
+        let target = self.entry(dir, &HostPath::from(text))?;
+        if matches!(text.rsplit('/').next(), Some("" | "." | "..")) {
+            return Err(failure(io::ErrorKind::InvalidInput, target));
+        }
+        Ok(target)
+    }
+
+    fn keep_parent(&mut self, path: &str) {
+        let directory = parent(path);
+        if directory != "/" {
+            self.directories.insert(directory.to_string());
+        }
+    }
+
+    fn forget_entry(&mut self, path: &str) {
+        self.keep_parent(path);
+        self.links.remove(path);
+        self.others.remove(path);
+        self.read_only.remove(path);
+        if let Some(node) = self.handles.nodes.remove(path) {
+            self.handles.metadata.remove(&node);
+        }
+    }
+
     fn node(&mut self, path: &str) -> u64 {
         if let Some(&node) = self.handles.nodes.get(path) {
             return node;
@@ -682,6 +681,7 @@ impl SimulationDriver {
     }
 
     fn retire_file(&mut self, path: &str) {
+        self.keep_parent(path);
         let node = self.node(path);
         self.handles.nodes.remove(path);
         self.handles.live_files.remove(&node);

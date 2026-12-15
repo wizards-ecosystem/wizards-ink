@@ -276,18 +276,6 @@ fn replace(
         _ => dir.try_clone()?,
     };
     let found = match parent.symlink_metadata(leaf) {
-        Ok(found) if !found.is_file() => {
-            return Err(FsFailure::Io(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} is not a regular file", path.display()),
-            )));
-        }
-        Ok(found) if found.permissions().readonly() => {
-            return Err(FsFailure::Io(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is read-only", path.display()),
-            )));
-        }
         Ok(found) => {
             let id = identity(&parent, leaf, &found, false)?;
             Some((measure(&found, id), found.permissions()))
@@ -295,9 +283,11 @@ fn replace(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    if found.as_ref().map(|(metadata, _)| metadata) != expected {
-        return Err(changed(path));
-    }
+    super::check_replacement(
+        path.display(),
+        found.as_ref().map(|(metadata, _)| metadata),
+        expected,
+    )?;
     let mut nonce = [0; 16];
     crate::runtime::fill_secret(&mut nonce)?;
     let stage = format!(".wzi-{:032x}", u128::from_le_bytes(nonce));
@@ -401,12 +391,11 @@ fn sync_parent(dir: &Dir, path: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the signature the Unix half shares"
-)]
 fn sync_parent(_dir: &Dir, _path: &Path) -> io::Result<()> {
-    Ok(())
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "directory sync unavailable",
+    ))
 }
 
 #[cfg(unix)]
