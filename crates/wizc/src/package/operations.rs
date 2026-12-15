@@ -688,16 +688,17 @@ pub fn raise(
     )
 }
 
-enum Change<'a> {
-    Add(Option<&'a str>),
+#[derive(Clone, Copy)]
+enum Change<'registry> {
+    Add(Option<&'registry str>),
     Raise,
 }
 
-fn registry_for<'a>(
+fn registry_for<'registry>(
     key: &str,
-    existing: Option<&'a super::schema::Dependency>,
-    change: Change<'a>,
-) -> Result<(&'a str, Option<u32>), CompilerError> {
+    existing: Option<&'registry super::schema::Dependency>,
+    change: Change<'registry>,
+) -> Result<(&'registry str, Option<u32>), CompilerError> {
     let requested = match change {
         Change::Add(registry) => {
             if let Err(reason) = super::schema::valid_name(key) {
