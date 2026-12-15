@@ -892,9 +892,12 @@ fn makes(found: World, module: Int, called: List<String>, error: Int) -> Bool {
         2 => (found.modules[module].imports[called[0]] ?? return false, called[1])
         _ => return false
     }
+    if owner != found.defs[error].module {
+        return false
+    }
     for function in found.fns {
         if function.module != owner || function.name != name
-            || !(owner == module || function.public)
+            || !function.public
             || function.generics.names.len() > 0 {
             continue
         }

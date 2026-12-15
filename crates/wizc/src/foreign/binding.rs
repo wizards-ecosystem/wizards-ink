@@ -46,24 +46,37 @@ impl ForeignDef {
     }
 }
 
-/// The path the wrappers call to make the `error` enum from a native code: `from_code` of this module, or
-/// behind the module named before the enum in the import that binds it.
+/// The path the wrappers call to make the `error` enum from a native code.
 pub fn from_code(module: &Module, def: &ForeignDef) -> Vec<String> {
     let error = def.header("error").unwrap_or_default();
-    let imported = module.items.iter().find_map(|item| match item {
+    let Some(imported) = module.written_items().iter().find_map(|item| match item {
         Item::Import(import) if import.bound_name().is_some_and(|name| name.text == error) => {
-            import
-                .path
-                .len()
-                .checked_sub(2)
-                .map(|at| import.path[at].text.clone())
+            Some(import)
+        }
+        _ => None,
+    }) else {
+        return vec!["from_code".to_string()];
+    };
+    if imported.path.len() < 2 {
+        return vec!["from_code".to_string()];
+    }
+    let qualifier = module.written_items().iter().find_map(|item| match item {
+        Item::Import(import)
+            if import.path.len() + 1 == imported.path.len()
+                && import
+                    .path
+                    .iter()
+                    .zip(&imported.path)
+                    .all(|(module, ty)| module.text == ty.text) =>
+        {
+            import.bound_name().map(|name| name.text.clone())
         }
         _ => None,
     });
-    match imported {
-        Some(qualifier) => vec![qualifier, "from_code".to_string()],
-        None => vec!["from_code".to_string()],
-    }
+    vec![
+        qualifier.unwrap_or_else(|| imported.path[imported.path.len() - 2].text.clone()),
+        "from_code".to_string(),
+    ]
 }
 
 fn word(words: &[ClauseWord], at: usize) -> &str {

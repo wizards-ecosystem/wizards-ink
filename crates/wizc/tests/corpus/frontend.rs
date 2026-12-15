@@ -831,7 +831,7 @@ enum CbError {
     Other(Int)
 }
 
-fn from_code(code: Int64) -> CbError {
+pub fn from_code(code: Int64) -> CbError {
     Other(code)
 }
 

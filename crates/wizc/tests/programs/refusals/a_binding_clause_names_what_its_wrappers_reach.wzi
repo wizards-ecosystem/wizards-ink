@@ -24,7 +24,7 @@ binding counted from "cellx" {
     trust trusted-native
     affinity any
     twin none
-    error CellError
+    error CellError //~ ERROR foreign-clause-name
 
     fn ticks() -> Int64
         symbol "cell_ticks"
@@ -75,7 +75,7 @@ binding generic from "cellx" {
         reentrancy none
 }
 
-binding unmade from "cellx" {
+binding missing_conversion from "cellx" {
     abi c
     trust trusted-native
     affinity any
@@ -94,7 +94,7 @@ binding twinned from "cellx" {
     trust trusted-native
     affinity any
     twin nowhere //~ ERROR foreign-clause-name
-    error CellError
+    error CellError //~ ERROR foreign-clause-name
     resource Spare cleanup "spare_close"
 }
 
