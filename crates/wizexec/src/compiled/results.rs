@@ -15,6 +15,10 @@ pub(super) enum Field {
 /// # Safety
 /// The task is active. The field matches the checked constructor and transfers
 /// one live count for a pointer. A null child carries a pending allocation failure.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "an owned field transfers its count to the constructor"
+)]
 pub(super) unsafe fn construct(
     context: *mut Context,
     layout: LayoutId,

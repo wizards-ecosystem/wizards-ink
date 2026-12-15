@@ -24,7 +24,7 @@ use wizir::builtin::Builtin;
 use wizir::expr::BinOp;
 use wizir::ids::ModuleId;
 use wizir::numeric::{
-    Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
+    Family, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
 };
 use wizir::run_world::RunWorld;
 use wizir::span::Span;
