@@ -964,28 +964,6 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 }
             })
         }
-        Prim::ListSlice => {
-            let (xs, window) = (next(), next());
-            let Value::Datum(window) = window else {
-                return Outcome::Undefined("a slice by something other than a range");
-            };
-            let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
-                (&window.fields[0], &window.fields[1], &window.fields[2])
-            else {
-                return Outcome::Undefined("a slice by a malformed range");
-            };
-            if let Value::Bytes(data) = &xs {
-                return match selection(*start, *end, *inclusive, data.len()) {
-                    Some((from, to)) => done(Value::Bytes(Rc::new(data[from..to].to_vec()))),
-                    None => panic(slice_outside(*start, *end, *inclusive, data.len())),
-                };
-            }
-            let items = list(xs);
-            match selection(*start, *end, *inclusive, items.len()) {
-                Some((from, to)) => done(Value::List(items.slice(from, to))),
-                None => panic(slice_outside(*start, *end, *inclusive, items.len())),
-            }
-        }
         Prim::ListGet => {
             let (xs, at) = (list(next()), int(&next()));
             let found = usize::try_from(at).ok().and_then(|at| xs.get(at).cloned());
@@ -1980,7 +1958,12 @@ fn shown_range(start: i64, end: i64, inclusive: bool) -> String {
 
 /// The range a slice takes, as the first index and the one past its last; `None` when its bounds do not lie in
 /// `0..=length` or cross.
-fn selection(start: i64, end: i64, inclusive: bool, length: usize) -> Option<(usize, usize)> {
+pub(crate) fn selection(
+    start: i64,
+    end: i64,
+    inclusive: bool,
+    length: usize,
+) -> Option<(usize, usize)> {
     let past = i128::from(end) + i128::from(inclusive);
     match (usize::try_from(start), usize::try_from(past)) {
         (Ok(from), Ok(to)) if from <= to && to <= length => Some((from, to)),

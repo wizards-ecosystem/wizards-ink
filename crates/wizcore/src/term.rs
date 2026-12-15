@@ -120,7 +120,6 @@ pub enum Term {
     Unary(UnOp, T, Site),
     Binary(BinOp, T, T, Site),
     Field(T, u32),
-    Index(T, T, Site),
     Range(T, T, bool),
     If(T, T, T),
     Match(T, Vec<Arm>),
@@ -368,8 +367,6 @@ pub enum Prim {
     NativeCall,
     Process(crate::machine::process::Op),
     Net(crate::machine::net::Op),
-    /// `xs[range]` read as a value.
-    ListSlice,
     /// Interpolation: one value shown, then the pieces joined.
     Show(Format),
     Concat,

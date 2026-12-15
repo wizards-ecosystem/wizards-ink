@@ -1560,28 +1560,12 @@ impl<'checked> Elaborator<'checked> {
                 if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
-                    if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice) {
-                        let base = self.operand(body, *base)?;
-                        let window = self.operand(body, *index)?;
-                        let args = [base, window]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(param, value)| Arg {
-                                param: param as u32,
-                                kind: ArgKind::Value(value),
-                            })
-                            .collect();
-                        return Ok(term(Term::Primitive(Prim::ListSlice, args, site)));
-                    }
-                    if body.tables.index_kind.get(&id) != Some(&IndexKind::ListIndex) {
-                        return outside("an index of something other than a list");
-                    }
-                    if !self.copy(Self::ty(body, *base).as_ref()) {
-                        return outside("an index of a temporary that holds a resource");
-                    }
-                    let base = self.expr(body, *base)?;
-                    let index = self.operand(body, *index)?;
-                    term(Term::Index(base, index, site))
+                    self.held(body, *base, site, |elaborator, body, mut place| {
+                        place
+                            .path
+                            .push(elaborator.index_projection(body, id, *index, site)?);
+                        Ok(elaborator.read_or_move(body, id, place))
+                    })?
                 }
             }
             ExprKind::Range {
@@ -1978,7 +1962,22 @@ impl<'checked> Elaborator<'checked> {
         term(Term::Value(Value::Fn(code)))
     }
 
-    /// `[E-PLACE]`: a local, or a field or list index of a place.
+    fn index_projection(
+        &mut self,
+        body: &mut Body<'checked>,
+        id: ExprId,
+        index: ExprId,
+        site: Site,
+    ) -> Done<Proj> {
+        let index = self.operand(body, index)?;
+        match body.tables.index_kind.get(&id) {
+            Some(IndexKind::MapKey) => Ok(Proj::Key(index, site)),
+            Some(IndexKind::ListIndex | IndexKind::ListSlice) => Ok(Proj::Index(index, site)),
+            _ => outside("an index without a collection type"),
+        }
+    }
+
+    /// `[E-PLACE]`: a local or capture, or a projection of a place.
     fn place(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<Option<Place>> {
         if let Some((payload, _)) = body.bound.get(&id) {
             return Ok(Some(payload.clone()));
@@ -2010,17 +2009,6 @@ impl<'checked> Elaborator<'checked> {
                 })
             }
             ExprKind::Index { base, index }
-                if body.tables.index_kind.get(&id) == Some(&IndexKind::MapKey) =>
-            {
-                let Some(mut place) = self.place(body, *base)? else {
-                    return outside("a key of a temporary map");
-                };
-                let site = self.site(body.module, expr.span);
-                let key = self.operand(body, *index)?;
-                place.path.push(Proj::Key(key, site));
-                Some(place)
-            }
-            ExprKind::Index { base, index }
                 if body
                     .tables
                     .index_kind
@@ -2039,15 +2027,10 @@ impl<'checked> Elaborator<'checked> {
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
                 };
-                if !matches!(
-                    body.tables.index_kind.get(&id),
-                    Some(&IndexKind::ListIndex | &IndexKind::ListSlice)
-                ) {
-                    return outside("an index of something other than a list");
-                }
                 let site = self.site(body.module, expr.span);
-                let index = self.operand(body, *index)?;
-                place.path.push(Proj::Index(index, site));
+                place
+                    .path
+                    .push(self.index_projection(body, id, *index, site)?);
                 Some(place)
             }
             _ => None,

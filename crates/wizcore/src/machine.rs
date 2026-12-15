@@ -485,8 +485,6 @@ enum Frame {
     BinaryLeft(T),
     BinaryRight(T, Value),
     Field(u32),
-    IndexBase(T),
-    IndexKey(T, Value),
     RangeStart(T),
     RangeEnd(T, Value),
     If(T),
@@ -908,10 +906,6 @@ impl<'program> Machine<'program> {
                 self.context(Frame::Field(*index));
                 self.control = Control::Eval(Rc::clone(base));
             }
-            Term::Index(base, _, _) => {
-                self.context(Frame::IndexBase(Rc::clone(term)));
-                self.control = Control::Eval(Rc::clone(base));
-            }
             Term::Range(start, _, _) => {
                 self.context(Frame::RangeStart(Rc::clone(term)));
                 self.control = Control::Eval(Rc::clone(start));
@@ -1175,39 +1169,6 @@ impl<'program> Machine<'program> {
                 };
                 self.fire(Rule::RLocal);
                 self.control = Control::Value(field);
-            }
-            Frame::IndexBase(term) => {
-                let Term::Index(_, index, _) = &*term else {
-                    unreachable!("an index frame holds its term")
-                };
-                let index = Rc::clone(index);
-                self.context(Frame::IndexKey(term, value));
-                self.control = Control::Eval(index);
-            }
-            Frame::IndexKey(term, base) => {
-                let Term::Index(_, _, site) = &*term else {
-                    unreachable!("an index frame holds its term")
-                };
-                if let (Value::Bytes(octets), Value::Int(at)) = (&base, &value) {
-                    let Some(octet) = usize::try_from(*at).ok().and_then(|at| octets.get(at))
-                    else {
-                        self.panic(index_outside(*at, octets.len()), *site);
-                        return Ok(());
-                    };
-                    self.fire(Rule::PBytes);
-                    self.control = Control::Value(Value::Fixed(Width::U8, i128::from(*octet)));
-                    return Ok(());
-                }
-                let (Value::List(items), Value::Int(at)) = (&base, &value) else {
-                    return Err(self.no_rule(Rule::RLocal, "an index of a value that is no list"));
-                };
-                match usize::try_from(*at).ok().and_then(|at| items.get(at)) {
-                    Some(item) => {
-                        self.fire(Rule::RLocal);
-                        self.control = Control::Value(item.clone());
-                    }
-                    None => self.panic(index_outside(*at, items.len()), *site),
-                }
             }
             Frame::RangeStart(term) => {
                 let Term::Range(_, end, _) = &*term else {
@@ -1510,7 +1471,7 @@ impl<'program> Machine<'program> {
             }
             Frame::Constant { id, .. } => self.constant_failed(id, signal),
             Frame::Seq { done, .. } => self.unwind_held(done, signal),
-            Frame::BinaryRight(_, held) | Frame::IndexKey(_, held) | Frame::RangeEnd(_, held) => {
+            Frame::BinaryRight(_, held) | Frame::RangeEnd(_, held) => {
                 self.unwind_held(vec![held], signal);
             }
             Frame::Guard {
@@ -1538,7 +1499,6 @@ impl<'program> Machine<'program> {
             | Frame::Unary(..)
             | Frame::BinaryLeft(_)
             | Frame::Field(_)
-            | Frame::IndexBase(_)
             | Frame::RangeStart(_)
             | Frame::If(_)
             | Frame::Match(_)
@@ -1758,7 +1718,7 @@ impl<'program> Machine<'program> {
     }
 
     /// A nonescaping closure shares its creator's location; a capture the creator holds by copy is copied again.
-    fn cell_of(&self, root: Root) -> Result<Captured, Stuck> {
+    fn cell_of(&mut self, root: Root) -> Result<Captured, Stuck> {
         let fixed = self.fixed(root, Vec::new());
         match fixed.base {
             Base::Loc(loc) => Ok(Captured::Cell(loc)),
@@ -1853,7 +1813,7 @@ impl<'program> Machine<'program> {
         }
     }
 
-    fn read(&self, fixed: &Fixed) -> Result<Value, Fault> {
+    fn read(&mut self, fixed: &Fixed) -> Result<Value, Fault> {
         let mut current = self.base(&fixed.base)?;
         let Some((last, path)) = fixed.path.split_last() else {
             return if current.is_hole() {
@@ -1867,19 +1827,25 @@ impl<'program> Machine<'program> {
         }
         match (last, current) {
             (Step::Index(at, site), Value::Bytes(octets)) => {
-                return usize::try_from(*at)
+                let byte = usize::try_from(*at)
                     .ok()
                     .and_then(|at| octets.get(at))
                     .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)))
-                    .ok_or_else(|| Fault::Panic(index_outside(*at, octets.len()), *site));
+                    .ok_or_else(|| Fault::Panic(index_outside(*at, octets.len()), *site))?;
+                self.fire(Rule::PBytes);
+                return Ok(byte);
             }
             (range @ Step::Range { .. }, Value::Bytes(octets)) => {
                 let (from, to) = selected(range, octets.len())?;
-                return Ok(Value::Bytes(Rc::new(octets[from..to].to_vec())));
+                let window = Value::Bytes(Rc::new(octets[from..to].to_vec()));
+                self.fire(Rule::PBytes);
+                return Ok(window);
             }
             (range @ Step::Range { .. }, Value::List(items)) => {
                 let (from, to) = selected(range, items.len())?;
-                return Ok(Value::List(items.slice(from, to)));
+                let window = Value::List(items.slice(from, to));
+                self.fire(Rule::PBytes);
+                return Ok(window);
             }
             _ => {}
         }
@@ -1897,7 +1863,7 @@ impl<'program> Machine<'program> {
     }
 
     /// The value at a place, every step required to be present: what a call takes, copies or lends.
-    fn present(&self, fixed: &Fixed) -> Result<Value, Fault> {
+    fn present(&mut self, fixed: &Fixed) -> Result<Value, Fault> {
         if let Some(Step::Range { .. }) = fixed.path.last() {
             return self.read(fixed);
         }
@@ -2761,7 +2727,6 @@ fn frame_tags(frame: &Frame, found: &mut Vec<Tag>) {
             }
         }
         Frame::BinaryRight(_, value)
-        | Frame::IndexKey(_, value)
         | Frame::RangeEnd(_, value)
         | Frame::Guard {
             scrutinee: value, ..
@@ -2813,14 +2778,12 @@ fn selected(step: &Step, len: usize) -> Result<(usize, usize), Fault> {
     else {
         return Err(Fault::NoRule("a range step that is no range"));
     };
-    let past = i128::from(*end) + i128::from(*inclusive);
-    match (usize::try_from(*start), usize::try_from(past)) {
-        (Ok(from), Ok(to)) if from <= to && to <= len => Ok((from, to)),
-        _ => Err(Fault::Panic(
+    crate::prim::selection(*start, *end, *inclusive, len).ok_or_else(|| {
+        Fault::Panic(
             crate::prim::slice_outside(*start, *end, *inclusive, len),
             *site,
-        )),
-    }
+        )
+    })
 }
 
 fn project<'value>(value: &'value Value, step: &Step) -> Result<&'value Value, Fault> {
