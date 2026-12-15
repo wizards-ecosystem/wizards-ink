@@ -118,7 +118,7 @@ fn run(
     }
     match command {
         "serve" if args.len() == 0 => query_stdio.serve(caps, input, release)
-        "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, release)
+        "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, tree)
         "query" => try ask(caps, input, args)
         "authority-transition" => return tool_transition.run(caps, input, args)
         "doc" => try doc(caps, input, args)

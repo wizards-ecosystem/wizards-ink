@@ -17,7 +17,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         ),
     )
     loop {
-        let line = match tool_wire.line(tool_wire.message_limit, true) {
+        let line = match tool_wire.line() {
             tool_wire.Read.End => return
             tool_wire.Read.LineRead(found) => found
             tool_wire.Read.TooLong => {
@@ -28,10 +28,10 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
                 continue
             }
         }
-        if tool_wire.blank(line.bytes) {
+        if tool_wire.blank(line) {
             continue
         }
-        let request: json.Value = match tool_wire.parsed(line.bytes) {
+        let request: json.Value = match tool_wire.parsed(line) {
             Ok(value) => value
             Err(why) => {
                 error(json.Value.Null, "bad request: {why}")

@@ -89,7 +89,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         workspaces: Map<String, Service>(),
     )
     loop {
-        let line = match tool_wire.line(tool_wire.message_limit, true) {
+        let line = match tool_wire.line() {
             tool_wire.Read.End => return
             tool_wire.Read.LineRead(line) => line
             tool_wire.Read.TooLong => {
@@ -104,10 +104,10 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
                 continue
             }
         }
-        if tool_wire.blank(line.bytes) {
+        if tool_wire.blank(line) {
             continue
         }
-        let value: json.Value = match tool_wire.parsed(line.bytes) {
+        let value: json.Value = match tool_wire.parsed(line) {
             Ok(value) => value
             Err(why) => {
                 tool_wire.write_line(

@@ -1,3 +1,4 @@
+import std.bytes
 import std.json
 import std.process
 import loader.TreeFile
@@ -168,6 +169,59 @@ fn send(
     Ok(())
 }
 
+fn executable(tree: toolchain.Tree) -> String {
+    let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
+    tool_paths.join(tree.root, "bin/wizfiles{suffix}")
+}
+
+pub fn input(caps: Caps, tree: toolchain.Tree) -> Result<process.Child, String>
+    uses process
+{
+    let host = executable(tree)
+    let command = process.Command(
+        exe: host,
+        argv: [host, "input"],
+        cwd: ".",
+        env: [],
+        stdin: process.Stdio.Inherit,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Inherit,
+    )
+    match process.spawn(process.runner(caps), command) {
+        Ok(child) => Ok(child)
+        Err(error) => Err("cannot open the editor input stream: {error}")
+    }
+}
+
+pub fn read_batch(pipe: inout process.Pipe) -> Result<Bytes, String> uses process {
+    let header = try read_exact(&pipe, 4)
+    let count = Int(bytes.read_uint32_le(header, 0) ?? return Err("short input header"))
+    if count > 65536 {
+        return Err("the input host exceeded the byte limit")
+    }
+    read_exact(&pipe, count)
+}
+
+fn read_exact(pipe: inout process.Pipe, count: Int) -> Result<Bytes, String>
+    uses process
+{
+    var data = Bytes()
+    while data.len() < count {
+        let chunk = match process.read(&pipe, count - data.len()) {
+            Ok(chunk) => chunk
+            Err(error) => return Err("cannot read the editor input stream: {error}")
+        }
+        if chunk.len() == 0 {
+            return Err("the editor input stream ended early")
+        }
+        if chunk.len() == count {
+            return Ok(chunk)
+        }
+        data.extend(chunk)
+    }
+    Ok(data)
+}
+
 fn exchange(
     caps: Caps,
     tree: toolchain.Tree,
@@ -176,8 +230,7 @@ fn exchange(
 ) -> Result<Bytes, String>
     uses process
 {
-    let suffix = if tree.running.target == "windows" { ".exe" } else { "" }
-    let host = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
+    let host = executable(tree)
     var argv = [host]
     argv.extend(args)
     let command = process.Command(

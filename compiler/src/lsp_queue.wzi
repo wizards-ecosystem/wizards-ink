@@ -1,10 +1,14 @@
 import std.json
 import lsp_wire.Frame
+import tool_json
+import tool_rpc
+import tool_rpc.Invalid
+import tool_rpc.Message
 import tool_wire
 
 pub struct Pending {
-    frame: Frame
-    id: json.Value?
+    message: Result<Message, Invalid>
+    bytes: Int
     cancelled: Bool
 }
 
@@ -17,14 +21,39 @@ pub fn empty() -> Queue {
     Queue(entries: [], bytes: 0)
 }
 
-pub fn push(queue: inout Queue, frame: Frame, id: json.Value?) -> Bool {
-    let bytes = size(frame)
-    if queue.entries.len() >= 64 || queue.bytes + bytes > tool_wire.message_limit {
-        return false
+pub fn admit(queue: inout Queue, frame: Frame) -> Result<json.Value?, Invalid> {
+    let (message, bytes): (Result<Message, Invalid>, Int) = match frame {
+        Frame.Unrecoverable(why) =>
+            return Err(Invalid(id: None, code: -32700, message: why))
+        Frame.Refused(why) => (Err(Invalid(id: None, code: -32700, message: why)), 0)
+        Frame.Received(value, length) => match parse_message(value) {
+            Ok(None) => return Ok(None)
+            Ok(Some(request)) => {
+                if request.method == "$/cancelRequest" && request.id.is_none() {
+                    if let Some(id) = tool_json.get(request.params, "id") {
+                        if valid_id(id) {
+                            cancel(&queue, id)
+                            return Ok(Some(id))
+                        }
+                    }
+                }
+                (Ok(request), length)
+            }
+            Err(invalid) => (Err(invalid), length)
+        }
     }
-    queue.entries.push(Pending(frame, id, cancelled: false))
+    if queue.entries.len() >= 64 || queue.bytes + bytes > tool_wire.message_limit {
+        return Err(
+            Invalid(
+                id: None,
+                code: -32000,
+                message: "the LSP request backlog limit was exceeded",
+            ),
+        )
+    }
+    queue.entries.push(Pending(message, bytes, cancelled: false))
     queue.bytes += bytes
-    true
+    Ok(None)
 }
 
 pub fn pop(queue: inout Queue) -> Pending? {
@@ -32,21 +61,77 @@ pub fn pop(queue: inout Queue) -> Pending? {
         return None
     }
     let pending = queue.entries.remove(0)
-    queue.bytes -= size(pending.frame)
+    queue.bytes -= pending.bytes
     Some(pending)
 }
 
-pub fn cancel(queue: inout Queue, id: json.Value) {
+fn cancel(queue: inout Queue, id: json.Value) {
     for at in 0..queue.entries.len() {
-        if queue.entries[at].id == Some(id) {
-            queue.entries[at].cancelled = true
+        if let Ok(message) = queue.entries[at].message {
+            if message.id == Some(id) {
+                queue.entries[at].cancelled = true
+            }
         }
     }
 }
 
-fn size(frame: Frame) -> Int {
-    match frame {
-        Frame.Received(_, length) => length
-        _ => 0
+fn parse_message(value: json.Value) -> Result<Message?, Invalid> {
+    if !tool_rpc.object(value) {
+        return Err(
+            Invalid(id: None, code: -32600, message: "an LSP message must be an object"),
+        )
+    }
+    let id = tool_json.get(value, "id")
+    let method = tool_json.get(value, "method")
+    if id.is_some() && method.is_none()
+        && (
+            tool_json.get(value, "result").is_some()
+                || tool_json.get(value, "error").is_some()
+        ) {
+        return Ok(None)
+    }
+    if let Some(proposed) = id {
+        if !valid_id(proposed) {
+            return Err(
+                Invalid(
+                    id: None,
+                    code: -32600,
+                    message: "an LSP request id must be a string or signed 32-bit integer",
+                ),
+            )
+        }
+    }
+    if tool_json.text(value, "jsonrpc") != Some("2.0") {
+        return Err(Invalid(id, code: -32600, message: "an LSP message needs jsonrpc 2.0"))
+    }
+    let name = match method {
+        Some(json.Value.Text(text)) => text
+        _ =>
+            return Err(
+                Invalid(
+                    id,
+                    code: -32600,
+                    message: "an LSP message needs a string method",
+                ),
+            )
+    }
+    let params = match tool_json.get(value, "params") {
+        None | Some(json.Value.Null) => tool_json.object([])
+        Some(params) => params
+    }
+    Ok(Some(Message(id, method: name, params)))
+}
+
+fn valid_id(value: json.Value) -> Bool {
+    match value {
+        json.Value.Text(_) => true
+        json.Value.Number("-0") => false
+        json.Value.Number(token) => {
+            let negative = token.starts_with("-")
+            let digits = if negative { token.slice(1..token.len()) } else { token }
+            let magnitude = tool_json.decimal(digits) ?? return false
+            magnitude <= (if negative { 2147483648 } else { 2147483647 })
+        }
+        _ => false
     }
 }

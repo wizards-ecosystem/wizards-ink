@@ -856,12 +856,16 @@ and positions before querying, republishes every close-affected program, and neg
 position/workspace-edit representations explicitly
 ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
 
-The Wizzy LSP reader hands each frame to the server through a rendezvous.
-One queue accounts for both the frame count and the byte limit. Cancellation
-can mark a pending request or interrupt a query on an immutable snapshot.
-Operations that need file authority stay with the owner. It computes their
-new state and replies together and discards both if cancellation arrives
-before publication. It cannot interrupt a synchronous file operation.
+The Wizzy LSP reader starts one `wizfiles input` child. The child forwards
+each standard input read, up to 64 KiB, through a cancellable pipe. The
+server decodes all complete messages in that read before dispatching work.
+A partial message stays in the decoder and never delays a ready reply.
+One queue bounds both the message count and the total payload bytes.
+
+Cancellation can mark a queued request or interrupt a query on an immutable
+snapshot. Operations that need file authority stay with the owner. It stages
+their state changes with their replies and discards both on cancellation
+before publication. A synchronous file operation runs to completion.
 
 On Unix, a guest waiting for standard input parks in the scheduler. A
 cancelled read returns its unconsumed bytes to the driver. Windows still

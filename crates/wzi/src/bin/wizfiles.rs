@@ -16,7 +16,7 @@ fn main() -> ExitCode {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn commit() -> Result<(), String> {
+fn run() -> Result<(), String> {
     use std::path::PathBuf;
 
     use serde::Deserialize;
@@ -66,6 +66,9 @@ fn commit() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next()) {
         (None, None) => {}
+        (Some(name), None) if name == "input" => {
+            return input().map_err(|error| format!("cannot forward standard input: {error}"));
+        }
         (Some(name), None) if name == "cache" => return cache(),
         (Some(name), None) if name == "registry" => {
             return wzi::transaction::registry::transact(
@@ -120,6 +123,27 @@ fn commit() -> Result<(), String> {
         _ => return Err("expected exactly one transaction operation".to_string()),
     };
     result.map_err(|failure| format!("{}: {}", failure.code, failure.message))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn input() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let size = match input.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        output.write_all(&(size as u32).to_le_bytes())?;
+        output.write_all(&buffer[..size])?;
+        output.flush()?;
+        if size == 0 {
+            return Ok(());
+        }
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -203,7 +227,7 @@ fn install_files(files: Vec<InstallFile>) -> Result<(), String> {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> ExitCode {
-    match commit() {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("{why}");
