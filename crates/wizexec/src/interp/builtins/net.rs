@@ -2,7 +2,7 @@ use std::io;
 
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::authority::{Enforcer, net_target};
-use crate::interp::value::{HostValue, Value, WzBytes};
+use crate::interp::value::{HostValue, NetHost, Value, WzBytes};
 use crate::runtime::host::{HostOp, Reply};
 use crate::runtime::network::{self, AddressDenied, GrantDenied, NetRequest};
 use wizir::builtin::CapOp;
@@ -46,32 +46,11 @@ fn port_of(value: i64) -> Option<u16> {
     u16::try_from(value).ok()
 }
 
-struct NetHost<'host> {
-    name: &'host str,
-    rights: i64,
-    chain: &'host [i64],
-    connect: &'host [i64],
-    listen: &'host [i64],
-}
-
-fn host_parts(value: &Value) -> NetHost<'_> {
-    let HostValue::Net {
-        name,
-        rights,
-        chain,
-        connect,
-        listen,
-    } = value.held()
-    else {
+fn host_parts(value: &Value) -> &NetHost {
+    let HostValue::Net(host) = value.held() else {
         unreachable!("a checked net.Host")
     };
-    NetHost {
-        name,
-        rights: *rights,
-        chain,
-        connect,
-        listen,
-    }
+    host
 }
 
 fn net_listener(value: &Value) -> (u64, u16, &[i64]) {
@@ -93,12 +72,13 @@ fn net_socket(value: &Value) -> (u64, &[i64]) {
     (*handle, chain)
 }
 
-fn host_ports(host: &Value, right: i64) -> &[i64] {
-    let host = host_parts(host);
-    if right == LISTEN {
-        host.listen
-    } else {
-        host.connect
+impl NetHost {
+    fn ports(&self, right: i64) -> &[i64] {
+        if right == LISTEN {
+            &self.listen
+        } else {
+            &self.connect
+        }
     }
 }
 
@@ -154,7 +134,7 @@ impl dyn Host + '_ {
     /// Why a call on `host` is refused before the host is asked: revoked, missing the right, or off its ports.
     fn net_refusal(&mut self, host: &Value, needs: i64, port: i64) -> Option<GrantDenied> {
         let host = host_parts(host);
-        if let Some(revoked) = self.net_revoked(host.chain, rights_text(needs)) {
+        if let Some(revoked) = self.net_revoked(&host.chain, rights_text(needs)) {
             return Some(revoked);
         }
         if host.rights & needs != needs {
@@ -163,11 +143,7 @@ impl dyn Host + '_ {
                 granted: rights_text(host.rights),
             });
         }
-        let ports = if needs == LISTEN {
-            host.listen
-        } else {
-            host.connect
-        };
+        let ports = host.ports(needs);
         (!admits(ports, port)).then(|| GrantDenied {
             required: format!("port {port}"),
             granted: format!("ports {ports:?}"),
@@ -184,7 +160,7 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match op {
             CapOp::NetHost => plain(self.net_host(args)),
-            CapOp::NetName => plain(Value::str(host_parts(&args[0]).name)),
+            CapOp::NetName => plain(Value::str(host_parts(&args[0]).name.clone())),
             CapOp::NetLocalPort => plain(Value::Int(i64::from(net_listener(&args[0]).1))),
             CapOp::NetShutdown => {
                 let (socket, chain) = net_socket(&args[0]);
@@ -281,13 +257,13 @@ impl dyn Host + '_ {
             "net.host",
         );
         let [connect, listen] = ports;
-        self.ok_value(Value::hold(HostValue::Net {
+        self.ok_value(Value::hold(HostValue::Net(NetHost {
             name,
             rights,
             chain: Vec::new(),
             connect,
             listen,
-        }))
+        })))
     }
 
     fn narrow_host(&mut self, host: &Value, port: i64) -> Value {
@@ -298,15 +274,15 @@ impl dyn Host + '_ {
         }
         let admitted: Vec<i64> = [CONNECT, LISTEN]
             .into_iter()
-            .filter(|right| held.rights & right != 0 && admits(host_ports(host, *right), port))
+            .filter(|right| held.rights & right != 0 && admits(held.ports(*right), port))
             .collect();
-        let refusal = if self.capability_state().revoked(held.chain) {
+        let refusal = if self.capability_state().revoked(&held.chain) {
             Some((rights_text(0), "nothing: it was revoked".to_string()))
         } else if admitted.is_empty() {
             let mut ports: Vec<i64> = [CONNECT, LISTEN]
                 .into_iter()
                 .filter(|right| held.rights & right != 0)
-                .flat_map(|right| host_ports(host, right).iter().copied())
+                .flat_map(|right| held.ports(right).iter().copied())
                 .collect();
             ports.sort_unstable();
             ports.dedup();
@@ -341,13 +317,13 @@ impl dyn Host + '_ {
                 vec![port]
             }
         };
-        self.ok_value(Value::hold(HostValue::Net {
+        self.ok_value(Value::hold(HostValue::Net(NetHost {
             name,
             rights,
             chain: held.chain.to_vec(),
             connect: narrowed(CONNECT),
             listen: narrowed(LISTEN),
-        }))
+        })))
     }
 
     pub(super) fn begin_net(
@@ -401,7 +377,7 @@ impl dyn Host + '_ {
                 }
             }
             CapOp::NetAccept => {
-                let (listener, chain) = net_listener(&args[0]);
+                let (listener, _, chain) = net_listener(&args[0]);
                 if let Some(GrantDenied { required, granted }) =
                     self.net_revoked(chain, "net.accept".to_string())
                 {

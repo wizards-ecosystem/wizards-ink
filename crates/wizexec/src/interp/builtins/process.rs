@@ -305,11 +305,11 @@ impl dyn Host + '_ {
         let HostValue::Runner { exes, id } = runner.held() else {
             unreachable!("a checked process.Runner")
         };
-        if exes.as_ref().is_some_and(|exes| !exes.contains(&exe)) {
+        if let Some(exes) = exes
+            && !exes.contains(&exe)
+        {
             let held = exes
-                .as_ref()
-                .into_iter()
-                .flatten()
+                .iter()
                 .map(|exe| format!("process:{exe}"))
                 .collect::<Vec<_>>();
             return self.denial_value(

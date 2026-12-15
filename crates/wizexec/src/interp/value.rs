@@ -22,7 +22,7 @@ pub use collections::{
     range_slice_bounds, slice_sequence, slice_string, take_iter_element,
 };
 pub use host::Handle;
-pub(super) use host::{HostValue, Lease};
+pub(super) use host::{HostValue, Lease, NetHost};
 #[cfg(not(target_family = "wasm"))]
 pub use list::Scalar;
 pub use list::WzList;

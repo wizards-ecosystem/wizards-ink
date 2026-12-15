@@ -37,6 +37,14 @@ impl fmt::Debug for Lease {
 }
 
 #[derive(Clone)]
+pub(in crate::interp) struct NetHost {
+    pub name: String,
+    pub rights: i64,
+    pub chain: Vec<i64>,
+    pub connect: Vec<i64>,
+    pub listen: Vec<i64>,
+}
+
 pub(in crate::interp) enum HostValue {
     Root(RootGrant),
     Dir {
@@ -65,13 +73,7 @@ pub(in crate::interp) enum HostValue {
         pipes: [Option<u64>; 3],
     },
     Pipe(u64),
-    Net {
-        name: String,
-        rights: i64,
-        chain: Vec<i64>,
-        connect: Vec<i64>,
-        listen: Vec<i64>,
-    },
+    Net(NetHost),
     Listener {
         handle: u64,
         port: u16,
@@ -105,7 +107,7 @@ impl Handle {
             HostValue::Runner { .. } => prelude::RUNNER,
             HostValue::Child { .. } => prelude::CHILD,
             HostValue::Pipe(_) => prelude::PIPE,
-            HostValue::Net { .. } => prelude::HOST,
+            HostValue::Net(_) => prelude::HOST,
             HostValue::Listener { .. } => prelude::LISTENER,
             HostValue::Socket { .. } => prelude::SOCKET,
         }

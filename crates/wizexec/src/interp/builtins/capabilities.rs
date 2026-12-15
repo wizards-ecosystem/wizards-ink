@@ -518,11 +518,27 @@ impl dyn Host + '_ {
                     boundary: None,
                 });
                 let id = self.capability_state().issue(effect);
-                let mut narrowed = args[0].held().clone();
-                match &mut narrowed {
-                    HostValue::Dir { chain, .. } | HostValue::Net { chain, .. } => chain.push(id),
+                let narrowed = match args[0].held() {
+                    HostValue::Dir {
+                        lease,
+                        rights,
+                        chain,
+                    } => {
+                        let mut chain = chain.clone();
+                        chain.push(id);
+                        HostValue::Dir {
+                            lease: Rc::clone(lease),
+                            rights: *rights,
+                            chain,
+                        }
+                    }
+                    HostValue::Net(host) => {
+                        let mut host = host.clone();
+                        host.chain.push(id);
+                        HostValue::Net(host)
+                    }
                     _ => unreachable!("a revocable capability"),
-                }
+                };
                 let revoker = Value::hold(HostValue::Revoker(id));
                 plain(Value::new_tuple([Value::hold(narrowed), revoker]))
             }
