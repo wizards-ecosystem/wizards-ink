@@ -306,23 +306,6 @@ unsafe fn visit<'data>(
     answer: &mut Option<u64>,
 ) -> Result<(), Refused> {
     *answer = Some(match repr {
-        Repr::Unit => leaf(0, ()),
-        Repr::Bool | Repr::U8 => leaf(1, unsafe { read::<u8>(address) }),
-        Repr::I8 => leaf(2, unsafe { read::<i8>(address) }),
-        Repr::I16 => leaf(3, unsafe { read::<i16>(address) }),
-        Repr::I32 => leaf(4, unsafe { read::<i32>(address) }),
-        Repr::I64 => leaf(5, unsafe { read::<i64>(address) }),
-        Repr::I128 => leaf(6, unsafe { wide(address) as i128 }),
-        Repr::U16 => leaf(7, unsafe { read::<u16>(address) }),
-        Repr::U32 => leaf(8, unsafe { read::<u32>(address) }),
-        Repr::U64 => leaf(9, unsafe { read::<u64>(address) }),
-        Repr::U128 => leaf(10, unsafe { wide(address) }),
-        Repr::Float => {
-            let bits = unsafe { read::<u64>(address) };
-            leaf(11, if bits & !(1u64 << 63) == 0 { 0 } else { bits })
-        }
-        Repr::F32 => leaf(12, unsafe { read::<u32>(address) }),
-        Repr::F64 => leaf(13, unsafe { read::<u64>(address) }),
         Repr::Pointer => {
             // SAFETY: The typed pointer slot names a live object.
             let object = unsafe { read::<*const Header>(address) };
@@ -332,14 +315,9 @@ unsafe fn visit<'data>(
             match kind {
                 Kind::Text => {
                     // SAFETY: Text's declared bytes are initialized UTF-8.
-                    let text = unsafe { &*object.cast::<Text>() };
-                    let bytes = unsafe {
-                        slice::from_raw_parts(
-                            object.cast::<Text>().add(1).cast(),
-                            text.len as usize,
-                        )
-                    };
-                    leaf(14, bytes)
+                    leaf(14, unsafe {
+                        super::text::text_bytes(object.cast::<Text>())
+                    })
                 }
                 Kind::Block
                 | Kind::Variant
@@ -451,6 +429,29 @@ unsafe fn visit<'data>(
                 return Ok(());
             }
         }
+        // SAFETY: Each scalar is read at its verified width from a live slot.
+        _ => unsafe {
+            match repr {
+                Repr::Unit => leaf(0, ()),
+                Repr::Bool | Repr::U8 => leaf(1, read::<u8>(address)),
+                Repr::I8 => leaf(2, read::<i8>(address)),
+                Repr::I16 => leaf(3, read::<i16>(address)),
+                Repr::I32 => leaf(4, read::<i32>(address)),
+                Repr::I64 => leaf(5, read::<i64>(address)),
+                Repr::I128 => leaf(6, wide(address) as i128),
+                Repr::U16 => leaf(7, read::<u16>(address)),
+                Repr::U32 => leaf(8, read::<u32>(address)),
+                Repr::U64 => leaf(9, read::<u64>(address)),
+                Repr::U128 => leaf(10, wide(address)),
+                Repr::Float => {
+                    let bits = read::<u64>(address);
+                    leaf(11, if bits & !(1u64 << 63) == 0 { 0 } else { bits })
+                }
+                Repr::F32 => leaf(12, read::<u32>(address)),
+                Repr::F64 => leaf(13, read::<u64>(address)),
+                Repr::Pointer | Repr::Sequence => unreachable!(),
+            }
+        },
     });
     Ok(())
 }

@@ -5,7 +5,7 @@ use std::ptr;
 use wizir::numeric::{FloatKind, RawFloat};
 
 use super::Refused;
-use super::abi::{Buffer, Header, LayoutId, Sequence, Text};
+use super::abi::{Buffer, Header, LayoutId, Sequence, Store, Text};
 use super::layouts::{Kind, Repr, Slot, Table};
 use super::text::text_bytes;
 use super::{queue, stores, table};
@@ -39,8 +39,8 @@ enum Step<'data> {
     StoreElements {
         repr: Repr,
         stride: usize,
-        left: *const super::abi::Store,
-        right: *const super::abi::Store,
+        left: *const Store,
+        right: *const Store,
         left_len: usize,
         right_len: usize,
         next: usize,
@@ -50,8 +50,8 @@ enum Step<'data> {
     HeapElements {
         repr: Repr,
         stride: usize,
-        left: *const super::abi::Store,
-        right: *const super::abi::Store,
+        left: *const Store,
+        right: *const Store,
         left_indices: Vec<usize>,
         right_indices: Vec<usize>,
         next: usize,
@@ -60,7 +60,6 @@ enum Step<'data> {
     Match(usize),
     Commit {
         matcher: usize,
-        right: usize,
         value: Option<(Repr, *const u8, *const u8)>,
     },
 }
@@ -74,19 +73,17 @@ enum MatchKind {
 struct Matcher {
     kind: MatchKind,
     stride: usize,
-    left: *const super::abi::Store,
-    right: *const super::abi::Store,
+    left: *const Store,
+    right: *const Store,
     next_left: usize,
     current_left: Option<usize>,
-    next_right: usize,
-    used: Vec<bool>,
+    chain: table::Candidates,
 }
 
 struct Candidate {
     repr: Repr,
     left: *const u8,
     right: *const u8,
-    right_index: usize,
     value: Option<(Repr, *const u8, *const u8)>,
 }
 
@@ -96,29 +93,16 @@ struct Fallback {
 }
 
 impl Matcher {
-    unsafe fn new(
-        kind: MatchKind,
-        stride: usize,
-        left: *const super::abi::Store,
-        right: *const super::abi::Store,
-    ) -> Result<Self, Refused> {
-        // SAFETY: Both stores stay live through the comparison.
-        let used = unsafe { (*right).used };
-        let mut matched = Vec::new();
-        matched
-            .try_reserve_exact(used)
-            .map_err(|_| Refused::Exhausted)?;
-        matched.resize(used, false);
-        Ok(Self {
+    fn new(kind: MatchKind, stride: usize, left: *const Store, right: *const Store) -> Self {
+        Self {
             kind,
             stride,
             left,
             right,
             next_left: 0,
             current_left: None,
-            next_right: 0,
-            used: matched,
-        })
+            chain: table::Candidates::default(),
+        }
     }
 
     unsafe fn candidate(&mut self) -> Option<Candidate> {
@@ -132,48 +116,37 @@ impl Matcher {
                         return None;
                     }
                     self.current_left = Some(index);
-                    self.next_right = 0;
+                    self.chain =
+                        table::Candidates::start(self.right, table::stored_hash(self.left, index));
                     index
                 }
             };
             let left = stores::entry(self.left, self.stride, left_index);
             let hash = table::stored_hash(self.left, left_index);
-            loop {
-                let right_index = table::advance(self.right, self.next_right);
-                if right_index >= (*self.right).used {
-                    return None;
-                }
-                self.next_right = right_index + 1;
-                if self.used[right_index] || table::stored_hash(self.right, right_index) != hash {
-                    continue;
-                }
-                let right = stores::entry(self.right, self.stride, right_index);
-                return Some(match self.kind {
-                    MatchKind::Set { element } => Candidate {
-                        repr: element.repr,
-                        left: left.add(element.offset as usize),
-                        right: right.add(element.offset as usize),
-                        right_index,
-                        value: None,
-                    },
-                    MatchKind::Map { key, value } => Candidate {
-                        repr: key.repr,
-                        left: left.add(key.offset as usize),
-                        right: right.add(key.offset as usize),
-                        right_index,
-                        value: Some((
-                            value.repr,
-                            left.add(value.offset as usize),
-                            right.add(value.offset as usize),
-                        )),
-                    },
-                });
-            }
+            let right_index = self.chain.next(self.right, hash)?;
+            let right = stores::entry(self.right, self.stride, right_index);
+            Some(match self.kind {
+                MatchKind::Set { element } => Candidate {
+                    repr: element.repr,
+                    left: left.add(element.offset as usize),
+                    right: right.add(element.offset as usize),
+                    value: None,
+                },
+                MatchKind::Map { key, value } => Candidate {
+                    repr: key.repr,
+                    left: left.add(key.offset as usize),
+                    right: right.add(key.offset as usize),
+                    value: Some((
+                        value.repr,
+                        left.add(value.offset as usize),
+                        right.add(value.offset as usize),
+                    )),
+                },
+            })
         }
     }
 
-    fn accept(&mut self, right: usize) {
-        self.used[right] = true;
+    fn accept(&mut self) {
         self.next_left = self
             .current_left
             .expect("accepted candidate has a current left entry")
@@ -388,10 +361,10 @@ pub(super) unsafe fn compare(
                         &mut work,
                         Step::Commit {
                             matcher,
-                            right: candidate.right_index,
                             value: candidate.value,
                         },
                     )?;
+                    fallbacks.try_reserve(1).map_err(|_| Refused::Exhausted)?;
                     fallbacks.push(Fallback {
                         work: depth,
                         matcher,
@@ -404,21 +377,18 @@ pub(super) unsafe fn compare(
                     };
                     continue;
                 }
+                let matching = matches.pop().expect("active table comparison");
                 // SAFETY: The matcher retains only the two live stores.
-                if unsafe { matches[matcher].complete() } {
+                if unsafe { matching.complete() } {
                     Ordering::Equal
                 } else {
                     Ordering::Less
                 }
             }
-            Step::Commit {
-                matcher,
-                right,
-                value,
-            } => {
+            Step::Commit { matcher, value } => {
                 let fallback = fallbacks.pop().expect("matched comparison has a fallback");
                 debug_assert_eq!(fallback.matcher, matcher);
-                matches[matcher].accept(right);
+                matches[matcher].accept();
                 if let Some((repr, left, right)) = value {
                     pending(&mut work, Step::Match(matcher))?;
                     step = Step::Pair {
@@ -436,6 +406,7 @@ pub(super) unsafe fn compare(
         if order != Ordering::Equal {
             if let Some(fallback) = fallbacks.pop() {
                 work.truncate(fallback.work);
+                matches.truncate(fallback.matcher + 1);
                 step = Step::Match(fallback.matcher);
                 continue;
             }
@@ -523,12 +494,13 @@ unsafe fn pair<'data>(
                         Ordering::Equal
                     }
                     Kind::Map | Kind::Set => {
-                        let (left, right) = (left_object.cast(), right_object.cast());
+                        let (left, right) =
+                            (left_object.cast::<Store>(), right_object.cast::<Store>());
                         let (kind, stride, _) = table.payload(id, 0);
                         debug_assert!(matches!(kind, Kind::Map | Kind::Set));
                         let slots = table.slots(id, 0);
-                        // SAFETY: The two compared objects are stores of the same layout.
-                        let lengths = unsafe { ((*left).len, (*right).len) };
+
+                        let lengths = ((*left).len, (*right).len);
                         if lengths.0 != lengths.1 {
                             lengths.0.cmp(&lengths.1)
                         } else {
@@ -550,8 +522,7 @@ unsafe fn pair<'data>(
                                 }
                                 _ => unreachable!(),
                             };
-                            // SAFETY: The same live stores are retained by the surrounding pair.
-                            let matcher = unsafe { Matcher::new(kind, stride, left, right)? };
+                            let matcher = Matcher::new(kind, stride, left, right);
                             matches.try_reserve(1).map_err(|_| Refused::Exhausted)?;
                             let index = matches.len();
                             matches.push(matcher);
@@ -564,9 +535,10 @@ unsafe fn pair<'data>(
                             unreachable!("a deque has one element slot")
                         };
                         let (_, stride, _) = table.payload(id, 0);
-                        let (left, right) = (left_object.cast(), right_object.cast());
-                        // SAFETY: The objects have the deque store representation.
-                        let (left_len, right_len) = unsafe { ((*left).len, (*right).len) };
+                        let (left, right) =
+                            (left_object.cast::<Store>(), right_object.cast::<Store>());
+
+                        let (left_len, right_len) = ((*left).len, (*right).len);
                         pending(
                             work,
                             Step::StoreElements {
@@ -588,16 +560,16 @@ unsafe fn pair<'data>(
                             unreachable!("a heap has one element slot")
                         };
                         let (_, stride, _) = table.payload(id, 0);
-                        let (left, right) = (left_object.cast(), right_object.cast());
-                        // SAFETY: The objects have the heap store representation.
-                        let (left_len, right_len) = unsafe { ((*left).len, (*right).len) };
+                        let (left, right) =
+                            (left_object.cast::<Store>(), right_object.cast::<Store>());
+
+                        let (left_len, right_len) = ((*left).len, (*right).len);
                         if left_len != right_len {
                             left_len.cmp(&right_len)
                         } else {
-                            // SAFETY: Queue ordering reads only the live dense entries.
-                            let left_indices = unsafe { queue::ordered(table, left)? };
-                            // SAFETY: Queue ordering reads only the live dense entries.
-                            let right_indices = unsafe { queue::ordered(table, right)? };
+                            let left_indices = queue::ordered(table, left)?;
+
+                            let right_indices = queue::ordered(table, right)?;
                             pending(
                                 work,
                                 Step::HeapElements {
@@ -691,7 +663,7 @@ unsafe fn element(
 }
 
 unsafe fn store_element(
-    store: *const super::abi::Store,
+    store: *const Store,
     stride: usize,
     logical: usize,
     deque: bool,

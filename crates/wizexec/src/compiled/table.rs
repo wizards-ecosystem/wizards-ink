@@ -77,6 +77,38 @@ pub(super) unsafe fn stored_hash(store: *const Store, index: usize) -> u64 {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Candidates(usize);
+
+impl Candidates {
+    pub(super) unsafe fn start(store: *const Store, hash: u64) -> Self {
+        // SAFETY: The store's active bucket heads are initialized.
+        unsafe {
+            let count = (*store).buckets;
+            Self(if count == 0 {
+                0
+            } else {
+                *heads(store).add(bucket(hash, count))
+            })
+        }
+    }
+
+    pub(super) unsafe fn next(&mut self, store: *const Store, hash: u64) -> Option<usize> {
+        // SAFETY: The store's chains remain unchanged throughout the walk.
+        unsafe {
+            while self.0 != 0 {
+                let index = self.0 - 1;
+                let link = &*links(store).add(index);
+                self.0 = link.next;
+                if link.hash == hash {
+                    return Some(index);
+                }
+            }
+            None
+        }
+    }
+}
+
 /// # Safety
 /// `store` and `key` name live values of the verified map or set layout. The first
 /// `used` Links and all live entries are initialized; bucket heads form valid chains.
@@ -89,26 +121,16 @@ pub(super) unsafe fn lookup(
 ) -> Result<Option<usize>, Refused> {
     // SAFETY: The caller supplies a live typed Store, key, and initialized index.
     unsafe {
-        let count = (*store).buckets;
-        if count == 0 {
-            return Ok(None);
-        }
         let layout = (*store).header.layout;
         let (_, stride, _) = table.payload(layout, 0);
         let key_slot = &table.slots(layout, 0)[0];
-        let links = links(store);
-        let mut next = *heads(store).add(bucket(hash, count));
-        while next != 0 {
-            let index = next - 1;
-            let link = &*links.add(index);
-            if link.hash == hash {
-                let entry = stores::entry(store, stride, index);
-                let stored_key = entry.add(key_slot.offset as usize);
-                if order::compare(table, key_slot.repr, stored_key, key)? == Ordering::Equal {
-                    return Ok(Some(index));
-                }
+        let mut chain = Candidates::start(store, hash);
+        while let Some(index) = chain.next(store, hash) {
+            let entry = stores::entry(store, stride, index);
+            let stored_key = entry.add(key_slot.offset as usize);
+            if order::compare(table, key_slot.repr, stored_key, key)? == Ordering::Equal {
+                return Ok(Some(index));
             }
-            next = link.next;
         }
         Ok(None)
     }
