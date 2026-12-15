@@ -964,11 +964,11 @@ fn observe_loaded(
     Ok(observe(built, case, Engine::Native(&loaded)))
 }
 
-fn load_native<'a>(
+fn load_native<'program>(
     built: &Built,
-    program: &'a Program,
+    program: &'program Program,
     optimized: bool,
-) -> Result<wizgen::Loaded<'a>, String> {
+) -> Result<wizgen::Loaded<'program>, String> {
     let record = LaunchRecord {
         launch: derived(built, program),
         profile: ExecutionProfile::default(),

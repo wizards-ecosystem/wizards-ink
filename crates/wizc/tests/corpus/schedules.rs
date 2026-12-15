@@ -89,8 +89,8 @@ fn laws_broken(run: &Run, recorded_deadlock: bool) -> Vec<String> {
     broken
 }
 
-fn replay_failures(original: &Run, replay: Run, engine: &str, schedule: &str) -> Vec<String> {
-    let mut failures = laws_broken(&replay, original.deadlocked);
+fn replay_failures(original: &Run, replay: &Run, engine: &str, schedule: &str) -> Vec<String> {
+    let mut failures = laws_broken(replay, original.deadlocked);
     if let Some(divergence) = replay.driver.divergence() {
         failures.push(format!("replay diverged: {divergence}"));
     } else if replay.observed != original.observed || replay.deadlocked != original.deadlocked {
@@ -184,7 +184,7 @@ impl Sweep {
                         SimulationDriver::replay(run.driver.recording()),
                         |driver| loaded.run_with::<wizcomp::compiled::Runtime>(driver),
                     );
-                    failures.extend(replay_failures(&run, replay, "native", &schedule));
+                    failures.extend(replay_failures(&run, &replay, "native", &schedule));
                 }
                 match oracle_replays(
                     case,
@@ -200,7 +200,7 @@ impl Sweep {
                 }
             }
             let replay = vm(SimulationDriver::replay(run.driver.recording()));
-            failures.extend(replay_failures(&run, replay, "VM", &schedule));
+            failures.extend(replay_failures(&run, &replay, "VM", &schedule));
         }
         let mut replays = self.replays.lock().unwrap();
         if let Some(why) = not_judged {
