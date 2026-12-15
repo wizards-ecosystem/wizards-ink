@@ -27,7 +27,7 @@
   "args": ["run", "{dir}/src/alternate.wzi", "--allow", "io"],
   "files": {
     "wzi.toml": "[package]\nname = \"example\"\nversion = \"0.1.0\"\n",
-    "src/alternate.wzi": "import main\n\nfn main() uses io { print(main.message()) }\n",
+    "src/alternate.wzi": "import main as greetings\n\nfn main() uses io { print(greetings.message()) }\n",
     "src/main.wzi": "pub fn message() -> String { \"alternate\" }\n\nfn main() uses io { print(\"project\") }\n"
   }
 },
