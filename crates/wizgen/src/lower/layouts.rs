@@ -791,14 +791,7 @@ impl Layouts {
             | Shape::Param(_)
             | Shape::Dict(..)
             | Shape::Task(_)
-            | Shape::Chan(_) => {
-                if matches!(shape, Shape::Struct(declaration, arguments) if !(*declaration == FAULT && arguments.is_empty()))
-                    && !self.types.rep(ty).is_block()
-                {
-                    return Err(format!("native layout refuses builtin host object {ty:?}"));
-                }
-                Ok((POINTER_SIZE, POINTER_ALIGN, true))
-            }
+            | Shape::Chan(_) => Ok((POINTER_SIZE, POINTER_ALIGN, true)),
             Shape::Bytes | Shape::List(_) => Ok((
                 size_of::<Sequence>() as u32,
                 align_of::<Sequence>() as u32,

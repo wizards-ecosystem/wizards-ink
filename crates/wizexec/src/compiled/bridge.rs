@@ -114,7 +114,7 @@ fn discard(host: &mut dyn Host, table: Table<'_>, value: Value) {
                 }
             }
             Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
-                pending.extend(fields.iter().cloned())
+                pending.extend(fields.iter().cloned());
             }
             Value::List(list) => pending.extend(list.into_vec()),
             _ => {}

@@ -28,7 +28,7 @@ pub(super) unsafe fn read(
             Repr::F64 => Value::Raw(RawFloat::from_f64(src.cast::<f64>().read_unaligned())),
             Repr::I64 => Value::Int(src.cast::<i64>().read_unaligned()),
             Repr::Sequence => {
-                let window = &*src.cast::<Sequence>();
+                let window = src.cast::<Sequence>().read_unaligned();
                 let (kind, stride, _) = table.payload(layout, 0);
                 let base = window
                     .buffer

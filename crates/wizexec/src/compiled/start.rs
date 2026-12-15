@@ -41,7 +41,7 @@ impl Task<'_, '_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Image<'data> {
     pub entry: abi::Entry,
     pub table: super::layouts::Table<'data>,
