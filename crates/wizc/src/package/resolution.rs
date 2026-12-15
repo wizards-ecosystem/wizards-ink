@@ -380,7 +380,10 @@ impl<'run> Online<'run> {
             return store::cached(request, self.project, &row.tree).map(|(_, files)| files);
         }
         let index = self.registry(request, &identity.registry)?;
-        self.registries[index].1.artifact(request, &row.tree)
+        let files = self.registries[index].1.artifact(request, &row.tree)?;
+        let cache = store::cache_dir(self.project)?;
+        store::place_tree(request, &cache, &row.tree, ".wzi/cache", &files)?;
+        Ok(files)
     }
 
     /// What the selection needs of one chosen version: refused if unknown or newly yanked, and cached.
@@ -445,10 +448,6 @@ impl<'run> Online<'run> {
             ));
         }
         let files = self.artifact(request, &identity, &row)?;
-        if !store::is_cached(self.project, &row.tree) {
-            let cache = store::cache_dir(self.project)?;
-            store::place_tree(request, &cache, &row.tree, ".wzi/cache", &files)?;
-        }
         let label = Project::cache_path(&row.tree);
         let file = read_member(request, &files, &label, &identity.name, Some(version))?;
         let index = self.registry(request, &identity.registry)?;

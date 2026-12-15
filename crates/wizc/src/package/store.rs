@@ -1,18 +1,18 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, DirBuilder, OpenOptions};
 use unicode_width::UnicodeWidthStr;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use wizexec::io::{fs_reason, io_reason};
 use wizexec::sha256::sha256_hex;
 
-use super::digest::{portable, tree_digest};
+use super::digest::{is_digest, portable, tree_digest};
 use super::file::MAX_FILE_BYTES;
 use super::{PACKAGE_FILE, refuse};
 
@@ -246,14 +246,7 @@ pub(super) fn read_tree(
 ) -> Result<Files, CompilerError> {
     let files = read_files(request, dir, label, true)?;
     request.work(files.len() as u64)?;
-    check_names(&files).map_err(|(path, why)| {
-        refuse(
-            "invalid-package-path",
-            label,
-            None,
-            format_args!("`{}` is not a portable file name: {why}", shown(&path)),
-        )
-    })?;
+    check_names(&files, label)?;
     Ok(files)
 }
 
@@ -383,7 +376,7 @@ pub(super) fn read_bounded(
     label: &str,
 ) -> Result<Vec<u8>, CompilerError> {
     let room = MAX_TREE_BYTES - held_bytes;
-    let mut options = cap_std::fs::OpenOptions::new();
+    let mut options = OpenOptions::new();
     options.read(true);
     // A link or a pipe swapped in after the listing is refused here instead of followed or waited on.
     #[cfg(unix)]
@@ -428,27 +421,41 @@ fn shown(path: &str) -> String {
 }
 
 /// The first path of `files` with a component some supported host cannot hold, or that another path only differs from in case.
-fn check_names(files: &Files) -> Result<(), (String, String)> {
-    let mut seen: HashMap<String, &str> = HashMap::new();
+fn check_names(files: &[(String, Vec<u8>)], label: &str) -> Result<(), CompilerError> {
+    let mut seen = HashMap::new();
     for (path, _) in files {
+        let invalid = |why: &str| {
+            refuse(
+                "invalid-package-path",
+                label,
+                None,
+                format_args!("`{}` is not a portable file name: {why}", shown(path)),
+            )
+        };
+        let mut parent = 0;
         let mut end = 0;
         for component in path.split('/') {
+            if component.is_empty() {
+                return Err(invalid("a path component is empty"));
+            }
             end += component.len();
             let prefix = &path[..end];
+            let leaf = end == path.len();
             end += 1;
-            match seen.insert(prefix.to_lowercase(), prefix) {
-                Some(earlier) if earlier == prefix => continue,
-                Some(earlier) => {
-                    return Err((
-                        path.clone(),
-                        format!("it differs from `{earlier}` only in case"),
-                    ));
-                }
-                None => {}
+            let next = seen.len() + 1;
+            let (index, earlier, file) = *seen
+                .entry((parent, component.to_lowercase()))
+                .or_insert((next, prefix, leaf));
+            if earlier != prefix {
+                return Err(invalid(&format!(
+                    "it differs from `{earlier}` only in case"
+                )));
             }
-            if let Err(why) = portable(component) {
-                return Err((path.clone(), why));
+            if index != next && (file || leaf) {
+                return Err(invalid("a file cannot appear twice or also be a directory"));
             }
+            portable(component).map_err(|why| invalid(&why))?;
+            parent = index;
         }
     }
     Ok(())
@@ -472,57 +479,348 @@ pub(super) fn write_files(
     label: &str,
     files: &Files,
 ) -> Result<(), CompilerError> {
-    for (path, content) in files {
-        request.poll()?;
-        request.work(content.len() as u64 / 64 + 1)?;
-        if let Some((parent, _)) = path.rsplit_once('/') {
-            dir.create_dir_all(parent)
-                .map_err(|error| cannot_write(label, &error))?;
-        }
-        dir.write(path, content)
-            .map_err(|error| cannot_write(label, &error))?;
-    }
-    Ok(())
+    Created::default().write(request, dir, label, files)
 }
 
-/// Writes `files` to `<parent>/<name>` through a sibling that never carries the final name until it is whole.
+#[derive(Default)]
+struct Created<'tree> {
+    directories: Vec<&'tree str>,
+    files: Vec<&'tree str>,
+}
+
+impl<'tree> Created<'tree> {
+    fn write(
+        &mut self,
+        request: &CompilerRequest,
+        dir: &Dir,
+        label: &str,
+        files: &'tree [(String, Vec<u8>)],
+    ) -> Result<(), CompilerError> {
+        let fail = |error: io::Error| cannot_write(label, &error);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        for (path, content) in files {
+            request.poll()?;
+            request.work(content.len() as u64 / 64 + 1)?;
+            for (end, _) in path.match_indices('/') {
+                let parent = &path[..end];
+                request.work(end as u64 / 64 + 1)?;
+                match dir.create_dir(parent) {
+                    Ok(()) => self.directories.push(parent),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(fail(error)),
+                }
+            }
+            let mut file = dir.open_with(path, &options).map_err(fail)?;
+            self.files.push(path);
+            file.write_all(content).map_err(fail)?;
+        }
+        Ok(())
+    }
+
+    fn discard(&self, dir: &Dir) -> io::Result<()> {
+        for path in &self.files {
+            dir.remove_file(path)?;
+        }
+        for path in self.directories.iter().rev() {
+            dir.remove_dir(path)?;
+        }
+        Ok(())
+    }
+}
+
+/// Only an exact copy, including the files of a writer that won the rename, is a cache hit.
+fn existing(
+    request: &CompilerRequest,
+    parent: &Dir,
+    name: &str,
+    label: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<bool, CompilerError> {
+    let entry = match parent.symlink_metadata(name) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(io_at(label, &error)),
+    };
+    if entry.is_dir() {
+        let dir = directory(parent, name).map_err(|error| io_at(label, &error))?;
+        if read_all(request, &dir, label)? == files {
+            return Ok(true);
+        }
+    }
+    Err(refuse(
+        "artifact-mismatch",
+        label,
+        None,
+        format_args!("the existing tree at `{name}` differs from the verified files"),
+    ))
+}
+
+/// The private parent stays open across publication. Even a writer that loses the race
+/// can remove its own files without enumerating or recursively deleting a shared path.
 pub(super) fn place_tree(
     request: &CompilerRequest,
     parent: &Dir,
     name: &str,
     label: &str,
-    files: &Files,
+    files: &[(String, Vec<u8>)],
 ) -> Result<(), CompilerError> {
-    let partial = unique(&format!(".partial-{name}"));
-    let placed = (|| {
-        parent
-            .create_dir(&partial)
-            .map_err(|error| cannot_write(label, &error))?;
-        {
-            let staged = parent
-                .open_dir(&partial)
-                .map_err(|error| cannot_write(label, &error))?;
-            write_files(request, &staged, label, files)?;
-        }
-        request.poll()?;
-        match parent.rename(&partial, parent, name) {
-            Ok(()) => Ok(()),
-            Err(_) if parent.is_dir(name) => Ok(()),
-            Err(error) => Err(cannot_write(label, &error)),
-        }
-    })();
-    if placed.is_err() || parent.is_dir(&partial) {
-        let _ = parent.remove_dir_all(&partial);
+    request.poll()?;
+    if existing(request, parent, name, label, files)? {
+        return Ok(());
     }
-    placed
+    let fail = |error: io::Error| cannot_write(label, &error);
+    let partial = unique(".partial");
+    let mut builder = DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    cap_std::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    parent.create_dir_with(&partial, &builder).map_err(fail)?;
+    let stage = directory(parent, &partial).map_err(fail)?;
+    let result = (|| {
+        stage.create_dir("tree").map_err(fail)?;
+        let mut created = Created::default();
+        let dir = directory(&stage, "tree").map_err(fail)?;
+        let ready = created
+            .write(request, &dir, label, files)
+            .and_then(|()| request.poll());
+        drop(dir);
+        let discard = || {
+            let dir = directory(&stage, "tree")?;
+            created.discard(&dir)?;
+            drop(dir);
+            stage.remove_dir("tree")
+        };
+        if let Err(error) = ready {
+            discard().map_err(fail)?;
+            return Err(error);
+        }
+        if let Err(error) = publish(&stage, parent, name) {
+            discard().map_err(fail)?;
+            request.poll()?;
+            if !existing(request, parent, name, label, files)? {
+                return Err(fail(error));
+            }
+        }
+        Ok(())
+    })();
+    #[cfg(unix)]
+    let removed = remove_stage(parent, &partial, &stage).map_err(fail);
+    #[cfg(not(unix))]
+    let removed = stage.remove_open_dir().map_err(fail);
+    result.and(removed)
+}
+
+#[cfg(unix)]
+fn remove_stage(parent: &Dir, name: &str, stage: &Dir) -> io::Result<()> {
+    use cap_std::fs::MetadataExt as _;
+
+    let created = stage.dir_metadata()?;
+    let found = parent.symlink_metadata(name)?;
+    if (found.dev(), found.ino()) != (created.dev(), created.ino()) {
+        return Err(io::Error::other("the staging directory changed"));
+    }
+    parent.remove_dir(name)
+}
+
+#[cfg(unix)]
+fn directory(parent: &Dir, name: &str) -> io::Result<Dir> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    if name.contains('/') || matches!(name, "." | "..") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(Dir::from_std_file(
+        openat(parent, name, flags, Mode::empty())?.into(),
+    ))
+}
+
+#[cfg(not(unix))]
+fn directory(parent: &Dir, name: &str) -> io::Result<Dir> {
+    let found = parent.symlink_metadata(name)?;
+    #[cfg(windows)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if found.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    if !found.is_dir() {
+        return Err(io::Error::from(io::ErrorKind::NotADirectory));
+    }
+    parent.open_dir(name)
 }
 
 pub(super) fn cache_dir(project: &Project) -> Result<Dir, CompilerError> {
-    project
-        .dir
-        .create_dir_all(CACHE_DIR)
-        .and_then(|()| project.dir.open_dir(CACHE_DIR))
+    fn child(parent: &Dir, name: &str) -> io::Result<Dir> {
+        match parent.create_dir(name) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        directory(parent, name)
+    }
+    child(&project.dir, ".wzi")
+        .and_then(|dir| child(&dir, "cache"))
         .map_err(|error| cannot_write(CACHE_DIR, &error))
+}
+
+/// Places the package files supplied by the frontend, in digest order, beneath the project.
+pub fn cache_artifact(
+    request: &CompilerRequest,
+    root: &Path,
+    tree: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), CompilerError> {
+    request.poll()?;
+    if !is_digest(tree) {
+        return Err(refuse(
+            "artifact-mismatch",
+            CACHE_DIR,
+            None,
+            format_args!("expected a SHA-256 tree digest"),
+        ));
+    }
+    let label = Project::cache_path(tree);
+    if files.len() > MAX_TREE_FILES {
+        return Err(too_large(&label));
+    }
+    let mut remaining = MAX_TREE_BYTES;
+    for (path, content) in files {
+        remaining = remaining
+            .checked_sub(content.len())
+            .ok_or_else(|| too_large(&label))?;
+        request.work(path.len() as u64 + content.len() as u64 / 64 + 1)?;
+        request.nodes(1)?;
+        for (end, _) in path.match_indices('/') {
+            request.work(end as u64)?;
+            request.nodes(1)?;
+        }
+    }
+    if !files.is_sorted_by(|left, right| left.0 < right.0)
+        || !files.iter().any(|(path, _)| path == PACKAGE_FILE)
+        || files
+            .iter()
+            .any(|(path, _)| path != PACKAGE_FILE && !path.starts_with("src/"))
+    {
+        return Err(refuse(
+            "invalid-package-path",
+            &label,
+            None,
+            format_args!("an artifact contains `wzi.toml` and files under `src/` in path order"),
+        ));
+    }
+    check_names(files, &label)?;
+    if tree_digest(files) != tree {
+        return Err(refuse(
+            "artifact-mismatch",
+            &label,
+            None,
+            format_args!("the supplied files do not hash to {tree}"),
+        ));
+    }
+    request.poll()?;
+    let project = Project::ambient(root)?;
+    let parent = cache_dir(&project)?;
+    place_tree(request, &parent, tree, &label, files)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn publish(stage: &Dir, parent: &Dir, name: &str) -> io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+
+    renameat_with(stage, "tree", parent, name, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(target_vendor = "apple")]
+fn publish(stage: &Dir, parent: &Dir, name: &str) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::fd::AsRawFd as _;
+
+    let name = CString::new(name)?;
+    // SAFETY: both directory descriptors and the two terminated names live through the call.
+    let result = unsafe {
+        libc::renameatx_np(
+            stage.as_raw_fd(),
+            c"tree".as_ptr(),
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn publish(stage: &Dir, parent: &Dir, name: &str) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle as _;
+
+    use cap_std::fs::OpenOptionsExt as _;
+    use windows_sys::Wdk::Storage::FileSystem::{FileRenameInformation, NtSetInformationFile};
+    use windows_sys::Win32::Foundation::{HANDLE, RtlNtStatusToDosError};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    #[repr(C)]
+    struct Rename {
+        replace: u32,
+        root: HANDLE,
+        length: u32,
+        digest: [u16; 64],
+    }
+
+    let digest: &[u8; 64] = name
+        .as_bytes()
+        .try_into()
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let info = Rename {
+        replace: 0,
+        root: parent.as_raw_handle(),
+        length: 128,
+        digest: digest.map(u16::from),
+    };
+    let mut options = OpenOptions::new();
+    options
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let source = stage.open_with("tree", &options)?;
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY: the open directory handles outlive the call and Rename is FILE_RENAME_INFORMATION
+    // with the complete, unterminated UTF-16 digest in its trailing array.
+    let result = unsafe {
+        NtSetInformationFile(
+            source.as_raw_handle(),
+            &raw mut status,
+            (&raw const info).cast(),
+            size_of::<Rename>() as u32,
+            FileRenameInformation,
+        )
+    };
+    if result < 0 {
+        // SAFETY: result is the NTSTATUS returned by NtSetInformationFile.
+        let code = unsafe { RtlNtStatusToDosError(result) };
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows
+)))]
+fn publish(_stage: &Dir, _parent: &Dir, _name: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// The cached tree `tree`, re-hashed now: absent is `not-cached`, a different digest is `artifact-mismatch`.
