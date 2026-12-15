@@ -45,8 +45,10 @@ pub unsafe fn entry(
     }
     let mut stdout = std::io::stdout();
     // SAFETY: The launch descriptor and its table are immutable data from this object.
-    let header = unsafe { &*launch };
-    let table = unsafe { (*header.table).table() };
+    let (header, table) = unsafe {
+        let header = &*launch;
+        (header, (*header.table).table())
+    };
     // SAFETY: The serialized launch record immediately follows its fixed descriptor.
     let record = unsafe { slice::from_raw_parts(launch.add(1).cast::<u8>(), header.record_bytes) };
     let policy = if cfg!(target_env = "musl") {
