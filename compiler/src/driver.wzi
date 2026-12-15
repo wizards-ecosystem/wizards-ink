@@ -25,10 +25,6 @@ import syntax
 import task_escape
 import tool_paths
 import tree
-import tree.NodeKind
-import view
-import view.Syntax
-import world.World
 
 pub fn canonical(
     text: String,
@@ -367,14 +363,8 @@ pub fn analyze_partial(
     for index in 0..d.units.len() {
         let checked = program.modules[index]
         let unit = d.units[index]
-        let module = hosts + index
-        if let Some(what) = effects.pending_in(
-            program.world,
-            effected.analysis,
-            module,
-            checked.bodies,
-        ) {
-            if pending.is_none() {
+        if pending.is_none() {
+            if let Some(what) = effects.pending_in(effected.analysis, checked.bodies) {
                 pending = Some("{d.units[index].name}: {what}")
             }
         }
@@ -392,16 +382,6 @@ pub fn analyze_partial(
         if let Some(issue) = filename_issue(d.modules[index]) {
             diagnostics.push(issue)
         }
-        if index >= shown && d.modules[index].key.package == "std" {
-            let held = body_spans(program.world, unit.syntax, module)
-            diagnostics = diagnostics.filter(
-                fn(issue) {
-                    !held.any(
-                        fn((start, end)) { start <= issue.start && issue.end <= end },
-                    )
-                },
-            )
-        }
         issues.push(diagnostics)
     }
     Ok(
@@ -415,27 +395,6 @@ pub fn analyze_partial(
             pending,
         ),
     )
-}
-
-/// Where the function and test bodies of `module` lie. The toolchain checks a standard module's
-/// bodies once when it is built, so a check of another package reports nothing inside them.
-fn body_spans(found: World, s: Syntax, module: Int) -> List<(Int, Int)> {
-    var spans = List<(Int, Int)>()
-    for function in found.fns {
-        if function.module == module {
-            if let Some(body) = function.body {
-                spans.push((view.start(s, body), view.end(s, body)))
-            }
-        }
-    }
-    for written in found.tests {
-        if written.module == module {
-            if let Some(body) = view.child(s, written.node, Block) {
-                spans.push((view.start(s, body), view.end(s, body)))
-            }
-        }
-    }
-    spans
 }
 
 /// Whether no module has a known error, so later passes may report their diagnostics.

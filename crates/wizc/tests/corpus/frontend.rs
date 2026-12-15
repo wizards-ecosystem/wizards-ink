@@ -534,7 +534,6 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    // The toolchain checks standard-library bodies when it is built; a project check reports none.
     assert!(!stdout.contains("std/json.wzi"), "{stdout}");
     assert!(!stderr.contains("not-yet"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
@@ -551,7 +550,10 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     for command in [&args[..], &["check", "project"]] {
         let (code, stdout, stderr) = run(&standard_error, command);
         assert_eq!(code, 1, "{stdout} {stderr}");
-        assert!(format!("{stdout}{stderr}").contains("unknown-method"), "{stdout} {stderr}");
+        assert!(
+            format!("{stdout}{stderr}").contains("unknown-method"),
+            "{stdout} {stderr}"
+        );
     }
 
     let mut missing = args;

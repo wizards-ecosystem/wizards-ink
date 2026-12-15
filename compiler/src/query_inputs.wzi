@@ -131,7 +131,9 @@ pub fn open_checked(
 
 /// The standard package itself, as a request that names it reads it: every body typed, and every
 /// diagnostic inside one reported.
-pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError> uses fs.read {
+pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError>
+    uses fs.read
+{
     let (sources, language) = try standard_sources(caps, input)
     match loader.load_standard(sources, language.names) {
         Ok(loaded) => analyzed(sources, loaded, language, true)
@@ -139,7 +141,10 @@ pub fn open_standard(caps: Caps, input: Input) -> Result<Snapshot, OpenError> us
     }
 }
 
-fn standard_sources(caps: Caps, input: Input) -> Result<(fs.Dir, language.Language), OpenError>
+fn standard_sources(
+    caps: Caps,
+    input: Input,
+) -> Result<(fs.Dir, language.Language), OpenError>
     uses fs.read
 {
     let sources = match fs.read_only(caps, input.standard) {

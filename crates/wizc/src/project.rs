@@ -268,24 +268,6 @@ impl ModuleData {
         self.standard.is_some()
     }
 
-    /// Whether `span` lies inside a function's or a test's body in an embedded standard module. The
-    /// toolchain checks those once when it is built, so a project check reports none of them.
-    pub(crate) fn in_standard_body(&self, span: wizir::span::Span) -> bool {
-        if !self.is_standard() {
-            return false;
-        }
-        let module = self.ast();
-        module.items.iter().any(|item| {
-            let body = match item {
-                ast::Item::Fn(function) => function.body,
-                ast::Item::Test(test) => test.body,
-                _ => return false,
-            };
-            let held = module.expr(body).span;
-            held.start <= span.start && span.end <= held.end
-        })
-    }
-
     /// Whether the root package owns this module; the resolved package graph labels the root package's scope empty.
     pub fn in_root_package(&self) -> bool {
         !self.is_standard()

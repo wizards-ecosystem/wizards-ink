@@ -188,9 +188,6 @@ impl<'modules> ProgramView<'modules> {
         if self.modules.len() > self.checked.module_tables.len() {
             return Err(meter.stop_error(CompilerError::Invalidated));
         }
-        // Only a request for the standard package itself, which holds no other module, reports
-        // inside standard bodies.
-        let standard_package = self.modules.iter().all(ModuleData::is_standard);
         let mut all = Vec::new();
         let mut capacity = 0;
         for (index, module) in self.modules().enumerate() {
@@ -214,9 +211,6 @@ impl<'modules> ProgramView<'modules> {
             };
             let table = &self.checked.module_tables[index].diagnostics;
             module.visit_shown_diagnostics_in(meter, table, |diagnostic| {
-                if !standard_package && module.in_standard_body(diagnostic.span) {
-                    return Ok(());
-                }
                 let required = all
                     .len()
                     .checked_add(1)

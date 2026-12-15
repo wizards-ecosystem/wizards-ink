@@ -137,7 +137,8 @@ pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
                                     .options
                                     .filter(fn(choice) { choice.name == other })
                                     .get(0)
-                                    .map(fn(choice) { choice.shown }) ?? other
+                                    .map(fn(choice) { choice.shown })
+                                    ?? other
                             },
                         )
                     if !former.starts_with("-") {
