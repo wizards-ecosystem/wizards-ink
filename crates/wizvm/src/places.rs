@@ -272,9 +272,14 @@ impl Vm<'_> {
         }
     }
 
-    fn projection_key(&self, base: usize, reg: Reg, site: Site) -> Trap<MapKey> {
-        let value = self.read_checked(base, reg, site)?;
-        MapKey::of(&value)
+    pub(super) fn projection_key(&self, base: usize, reg: Reg, site: Site) -> Trap<MapKey> {
+        let reserve = |bytes| self.memory.reserve(self.current_key(), bytes).map(Some);
+        let key = match self.resolved_slot(base + reg as usize) {
+            Slot::Direct(value) => MapKey::try_of(value, reserve),
+            Slot::Cell(cell) => MapKey::try_of(&cell.borrow(), reserve),
+            _ => MapKey::try_of(&self.read_checked(base, reg, site)?, reserve),
+        };
+        key.map_err(|limit| self.allocation_failure(limit, site))?
             .ok_or_else(|| self.raise_boxed(site.module, site.span, "invalid WIR map key".into()))
     }
 

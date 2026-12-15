@@ -1,6 +1,6 @@
 use wizexec::execution::{GuestMemory, MemoryLimit, TaskKey};
 use wizexec::interp::value::{
-    Value, iter_advance, iter_element, iter_len, live_iteration_position, take_iter_element,
+    Value, iter_advance, iter_len, live_iteration_position, try_iter_element, try_take_iter_element,
 };
 use wizir::code::{Mode, Reg};
 
@@ -51,9 +51,13 @@ impl Vm<'_> {
         let at = self.iteration_index(base, cursor, site)?;
         if mode == Mode::Copy {
             let value = self.read_checked(base, source, site)?;
-            return live_iteration_position(&value, at)
-                .then(|| iter_element(&value, at))
-                .ok_or_else(|| self.iteration_position_failure(site));
+            if !live_iteration_position(&value, at) {
+                return Err(self.iteration_position_failure(site));
+            }
+            return try_iter_element(&value, at, |bytes| {
+                self.memory.reserve(self.current_key(), bytes).map(Some)
+            })
+            .map_err(|limit| self.allocation_failure(limit, site));
         }
 
         let slot = base + source as usize;
@@ -106,5 +110,5 @@ fn take_at(
         Value::List(items) if items.flat().is_none() => items.prepare_write(0, None, reserve)?,
         _ => {}
     }
-    Ok(Some(take_iter_element(value, at)))
+    try_take_iter_element(value, at, reserve).map(Some)
 }

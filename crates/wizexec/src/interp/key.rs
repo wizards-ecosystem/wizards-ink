@@ -1,13 +1,15 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use wizir::ids::{EnumId, StructId};
 use wizir::numeric::FixedInt;
 
-use super::value::{Heap, Value, WzBytes, WzList, WzMap, WzSet, WzString};
+use super::value::{
+    BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE, Block, Heap, Scalar, Value, WzBytes, WzList, WzMap,
+    WzSet, WzString,
+};
+use crate::execution::MemoryCharge;
 
 #[derive(Debug)]
 enum KeyNode {
@@ -33,6 +35,7 @@ enum KeyNode {
 
 #[derive(Debug)]
 struct KeyArena {
+    _storage: Option<MemoryCharge>,
     nodes: Vec<KeyNode>,
 }
 
@@ -65,41 +68,49 @@ pub struct MapKey {
 
 impl MapKey {
     pub fn of(value: &Value) -> Option<Self> {
-        let leaf = match value {
-            Value::Int(value) => KeyNode::Int(*value),
-            Value::Fixed(value) => KeyNode::Fixed(*value),
-            Value::Bool(value) => KeyNode::Bool(*value),
-            // A text key keeps one shared node, so copying the key copies no counted text.
-            Value::Str(value) => return Some(Self::shared(KeyNode::Str(value.clone()))),
-            Value::Bytes(value) => return Some(Self::shared(KeyNode::Bytes(value.clone()))),
-            _ => return Self::built(value),
-        };
-        Some(Self::leaf(leaf))
+        Self::try_of(value, |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
     }
 
-    const fn leaf(node: KeyNode) -> Self {
-        Self {
-            store: KeyStore::Leaf(node),
-            root: 0,
+    pub fn try_of<E>(
+        value: &Value,
+        reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Option<Self>, E> {
+        match value {
+            Value::Int(value) => return Ok(Some(Self::leaf(KeyNode::Int(*value)))),
+            Value::Fixed(value) => return Ok(Some(Self::leaf(KeyNode::Fixed(*value)))),
+            Value::Bool(value) => return Ok(Some(Self::leaf(KeyNode::Bool(*value)))),
+            Value::Str(_) | Value::Bytes(_) => {
+                let storage = reserve(size_of::<KeyArena>() + size_of::<KeyNode>())?;
+                let node = match value {
+                    Value::Str(text) => KeyNode::Str(text.clone()),
+                    Value::Bytes(bytes) => KeyNode::Bytes(bytes.clone()),
+                    _ => unreachable!(),
+                };
+                return Ok(Some(Self::tree(vec![node], 0, storage)));
+            }
+            _ => {}
         }
+        Self::build(BuildSource::Value(value), &reserve)
     }
 
-    fn shared(node: KeyNode) -> Self {
-        Self {
-            store: KeyStore::Tree(Rc::new(KeyArena { nodes: vec![node] })),
-            root: 0,
-        }
-    }
-
-    fn built(value: &Value) -> Option<Self> {
+    fn build<E>(
+        source: BuildSource<'_>,
+        reserve: &impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Option<Self>, E> {
+        let mut storage = reserve(size_of::<KeyArena>())?;
         let mut build = KeyBuild {
             nodes: Vec::new(),
             roots: Vec::new(),
-            work: vec![BuildStep::Visit(BuildSource::Value(value))],
+            work: vec![BuildStep::Visit(source)],
         };
         while let Some(step) = build.work.pop() {
+            build.prepare(&step, &mut storage, reserve)?;
             match step {
-                BuildStep::Visit(BuildSource::Value(value)) => build.visit_value(value)?,
+                BuildStep::Visit(BuildSource::Value(value)) => {
+                    if build.visit_value(value).is_none() {
+                        return Ok(None);
+                    }
+                }
                 BuildStep::Visit(BuildSource::Node(arena, node)) => build.visit_node(arena, node),
                 BuildStep::Finish(shape) => build.finish(shape),
             }
@@ -109,10 +120,24 @@ impl MapKey {
         } = build;
         let root = roots.pop().expect("one root from one value");
         debug_assert!(roots.is_empty());
-        Some(Self {
-            store: KeyStore::Tree(Rc::new(KeyArena { nodes })),
+        Ok(Some(Self::tree(nodes, root, storage)))
+    }
+
+    const fn leaf(node: KeyNode) -> Self {
+        Self {
+            store: KeyStore::Leaf(node),
+            root: 0,
+        }
+    }
+
+    fn tree(nodes: Vec<KeyNode>, root: usize, storage: Option<MemoryCharge>) -> Self {
+        Self {
+            store: KeyStore::Tree(Rc::new(KeyArena {
+                nodes,
+                _storage: storage,
+            })),
             root,
-        })
+        }
     }
 
     fn nodes(&self) -> &[KeyNode] {
@@ -123,6 +148,14 @@ impl MapKey {
     }
 
     pub fn to_value(&self) -> Value {
+        self.try_to_value(|_| Ok::<_, std::convert::Infallible>(None))
+            .unwrap()
+    }
+
+    pub fn try_to_value<E>(
+        &self,
+        reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Value, E> {
         enum Step {
             Visit(usize),
             Finish(usize),
@@ -155,20 +188,20 @@ impl MapKey {
                         }
                     }
                     KeyNode::Set { inserted, .. } => {
-                        let mut set = WzSet::default();
+                        let mut set = WzSet::try_with_capacity(inserted.len(), &reserve)?;
                         for &item in inserted {
-                            set.insert(self.detached_at(item));
+                            set.make_mut().insert(self.detached_at(item, &reserve)?);
                         }
-                        values.push(Value::Set(Heap::new(set)));
+                        values.push(Value::Set(set));
                     }
                 },
                 Step::Finish(node) => {
-                    let composite = self.finish_composite(node, &mut values);
+                    let composite = self.finish_composite(node, &mut values, &reserve)?;
                     values.push(composite);
                 }
             }
         }
-        values.pop().expect("one value from one key")
+        Ok(values.pop().expect("one value from one key"))
     }
 
     pub fn root_ref(&self) -> KeyRef<'_> {
@@ -178,70 +211,72 @@ impl MapKey {
         }
     }
 
-    #[must_use]
-    fn detached_at(&self, node: usize) -> Self {
+    fn detached_at<E>(
+        &self,
+        node: usize,
+        reserve: &impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
         match &self.nodes()[node] {
-            KeyNode::Int(value) => return Self::leaf(KeyNode::Int(*value)),
-            KeyNode::Fixed(value) => return Self::leaf(KeyNode::Fixed(*value)),
-            KeyNode::Bool(value) => return Self::leaf(KeyNode::Bool(*value)),
-            _ => {}
-        }
-        let mut reachable = HashSet::new();
-        let mut work = vec![node];
-        while let Some(current) = work.pop() {
-            if !reachable.insert(current) {
-                continue;
-            }
-            push_children(&self.nodes()[current], &mut work);
-        }
-
-        let mut order: Vec<_> = reachable.into_iter().collect();
-        order.sort_unstable();
-        let mut remap = HashMap::with_capacity(order.len());
-        let mut nodes = Vec::with_capacity(order.len());
-        for old in order {
-            let new = nodes.len();
-            nodes.push(remap_node(&self.nodes()[old], &remap));
-            remap.insert(old, new);
-        }
-        let root = remap[&node];
-        Self {
-            store: KeyStore::Tree(Rc::new(KeyArena { nodes })),
-            root,
+            KeyNode::Int(value) => Ok(Self::leaf(KeyNode::Int(*value))),
+            KeyNode::Fixed(value) => Ok(Self::leaf(KeyNode::Fixed(*value))),
+            KeyNode::Bool(value) => Ok(Self::leaf(KeyNode::Bool(*value))),
+            _ => Self::build(BuildSource::Node(self.nodes(), node), reserve)
+                .map(|key| key.expect("a stored key is hashable")),
         }
     }
 
-    fn finish_composite(&self, node: usize, values: &mut Vec<Value>) -> Value {
-        match &self.nodes()[node] {
+    fn finish_composite<E>(
+        &self,
+        node: usize,
+        values: &mut Vec<Value>,
+        reserve: &impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Value, E> {
+        Ok(match &self.nodes()[node] {
             KeyNode::Tuple(items) if items.is_empty() => Value::Unit,
-            KeyNode::Tuple(items) => Value::new_tuple(take_last(values, items.len())),
-            KeyNode::List(items) => Value::List(WzList::new(take_last(values, items.len()))),
-            KeyNode::Deque(items) => Value::Deque(Heap::new(take_last(values, items.len()).into())),
-            KeyNode::Struct(id, fields) => {
-                let fields = take_last(values, fields.len());
-                Value::new_struct(StructId(*id), fields)
+            KeyNode::Tuple(items) => Value::Tuple(Block::try_with(
+                BLOCK_TUPLE,
+                0,
+                0,
+                take_last(values, items.len()).into_iter(),
+                reserve,
+            )?),
+            KeyNode::List(items) => {
+                let items = take_last(values, items.len());
+                let flat = items
+                    .first()
+                    .and_then(Scalar::of)
+                    .filter(|&kind| items.iter().all(|item| Scalar::of(item) == Some(kind)));
+                Value::List(WzList::try_from_values(items.into_iter(), flat, reserve)?)
             }
-            KeyNode::Enum(id, variant, payload) => {
-                let payload = take_last(values, payload.len());
-                Value::new_enum(EnumId(*id), *variant, payload)
+            KeyNode::Deque(items) => {
+                let node =
+                    Heap::reserve_with(items.len().saturating_mul(size_of::<Value>()), reserve)?;
+                Value::Deque(node.fill(take_last(values, items.len()).into()))
             }
+            KeyNode::Struct(id, fields) => Value::Struct(Block::try_with(
+                BLOCK_STRUCT,
+                *id,
+                0,
+                take_last(values, fields.len()).into_iter(),
+                reserve,
+            )?),
+            KeyNode::Enum(id, variant, payload) => Value::Enum(Block::try_with(
+                BLOCK_ENUM,
+                *id,
+                *variant,
+                take_last(values, payload.len()).into_iter(),
+                reserve,
+            )?),
             KeyNode::Map { inserted, .. } => {
-                let entry_values = take_last(values, inserted.len());
-                let mut map = WzMap::default();
-                for ((key, _), value) in inserted.iter().zip(entry_values) {
-                    let _ = map.insert(self.detached_at(*key), value);
-                }
-                Value::Map(Heap::new(map))
+                let keys = inserted
+                    .iter()
+                    .map(|&(key, _)| self.detached_at(key, reserve))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let pairs = keys.into_iter().zip(take_last(values, inserted.len()));
+                Value::Map(WzMap::try_from_pairs(pairs, false, reserve)?.0)
             }
-            KeyNode::Int(_)
-            | KeyNode::Fixed(_)
-            | KeyNode::Str(_)
-            | KeyNode::Bytes(_)
-            | KeyNode::Bool(_)
-            | KeyNode::Set { .. } => {
-                unreachable!("only composites are finished")
-            }
-        }
+            _ => unreachable!("only composites are finished"),
+        })
     }
 }
 
@@ -393,6 +428,52 @@ struct KeyBuild<'source> {
 }
 
 impl<'source> KeyBuild<'source> {
+    fn prepare<E>(
+        &mut self,
+        step: &BuildStep<'_>,
+        storage: &mut Option<MemoryCharge>,
+        reserve: &impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<(), E> {
+        let (count, indices) = match step {
+            BuildStep::Visit(BuildSource::Value(Value::List(items))) if items.flat().is_some() => {
+                (items.len(), 0)
+            }
+            BuildStep::Finish(shape) => (
+                1,
+                match *shape {
+                    BuildShape::Map(n) => n.saturating_mul(4),
+                    BuildShape::Set(n) => n.saturating_mul(2),
+                    BuildShape::Tuple(n)
+                    | BuildShape::List(n)
+                    | BuildShape::Deque(n)
+                    | BuildShape::Struct(_, n)
+                    | BuildShape::Enum(_, _, n) => n,
+                },
+            ),
+            BuildStep::Visit(_) => (1, 0),
+        };
+        let required = self.nodes.len().saturating_add(count);
+        let current = self.nodes.capacity();
+        let growth = if required > current {
+            required.max(current.saturating_mul(2)).max(4) - current
+        } else {
+            0
+        };
+        if let Some(storage) = storage
+            && (growth != 0 || indices != 0)
+        {
+            let bytes = growth
+                .saturating_mul(size_of::<KeyNode>())
+                .saturating_add(indices.saturating_mul(size_of::<usize>()));
+            storage.extend(reserve(bytes)?.expect("a key stays in its execution"));
+        }
+        if growth != 0 {
+            self.nodes
+                .reserve_exact(current + growth - self.nodes.len());
+        }
+        Ok(())
+    }
+
     fn visit_value(&mut self, value: &'source Value) -> Option<()> {
         match value {
             Value::Int(value) => self.add(KeyNode::Int(*value)),
@@ -564,64 +645,6 @@ impl<'source> KeyBuild<'source> {
 enum CompareStep<'arena> {
     Nodes(&'arena [KeyNode], usize, &'arena [KeyNode], usize),
     Lengths(usize, usize),
-}
-
-fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
-    match node {
-        KeyNode::Tuple(items)
-        | KeyNode::List(items)
-        | KeyNode::Deque(items)
-        | KeyNode::Struct(_, items)
-        | KeyNode::Enum(_, _, items) => work.extend(items),
-        KeyNode::Map { inserted, .. } => {
-            for &(key, value) in inserted {
-                work.push(key);
-                work.push(value);
-            }
-        }
-        KeyNode::Set { inserted, .. } => work.extend(inserted),
-        KeyNode::Int(_)
-        | KeyNode::Fixed(_)
-        | KeyNode::Str(_)
-        | KeyNode::Bytes(_)
-        | KeyNode::Bool(_) => {}
-    }
-}
-
-fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
-    let at = |old: &usize| {
-        *remap
-            .get(old)
-            .expect("key children are stored before their parent")
-    };
-    match node {
-        KeyNode::Int(value) => KeyNode::Int(*value),
-        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
-        KeyNode::Str(value) => KeyNode::Str(value.clone()),
-        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
-        KeyNode::Bool(value) => KeyNode::Bool(*value),
-        KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
-        KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
-        KeyNode::Deque(items) => KeyNode::Deque(items.iter().map(at).collect()),
-        KeyNode::Struct(id, fields) => KeyNode::Struct(*id, fields.iter().map(at).collect()),
-        KeyNode::Enum(id, variant, payload) => {
-            KeyNode::Enum(*id, *variant, payload.iter().map(at).collect())
-        }
-        KeyNode::Map { sorted, inserted } => KeyNode::Map {
-            sorted: sorted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-            inserted: inserted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-        },
-        KeyNode::Set { sorted, inserted } => KeyNode::Set {
-            sorted: sorted.iter().map(at).collect(),
-            inserted: inserted.iter().map(at).collect(),
-        },
-    }
 }
 
 fn take_last<T>(items: &mut Vec<T>, count: usize) -> Vec<T> {

@@ -3,6 +3,7 @@ mod ordered;
 pub use ordered::{WzMap, WzSet};
 
 use crate::execution::MemoryCharge;
+use crate::interp::heap::BlockSlot;
 use wizir::ids::StructId;
 
 use super::Value;
@@ -204,30 +205,47 @@ pub fn iter_advance(value: &Value, at: usize) -> usize {
 }
 
 pub fn take_iter_element(value: &mut Value, at: usize) -> Value {
-    match value {
+    try_take_iter_element(value, at, |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
+}
+
+pub fn try_take_iter_element<E>(
+    value: &mut Value,
+    at: usize,
+    reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+) -> Result<Value, E> {
+    Ok(match value {
         Value::List(items) => items.take(at),
         Value::Map(map) => {
-            let (key, value) = map.make_mut().take_value_at(at);
-            Value::new_tuple([key.to_value(), value])
+            let pair = BlockSlot::<2>::reserve(&reserve)?;
+            let key = map.entry_at(at).0.try_to_value(reserve)?;
+            pair.pair(key, map.make_mut().take_value_at(at))
         }
         Value::Deque(items) => std::mem::replace(&mut items.make_mut()[at], Value::unit()),
-        Value::Set(_) | Value::Bytes(_) => iter_element(value, at),
+        Value::Set(_) | Value::Bytes(_) => try_iter_element(value, at, reserve)?,
         other => unreachable!("iterating {other:?} survived checking"),
-    }
+    })
 }
 
 pub fn iter_element(value: &Value, at: usize) -> Value {
-    match value {
+    try_iter_element(value, at, |_| Ok::<_, std::convert::Infallible>(None)).unwrap()
+}
+
+pub fn try_iter_element<E>(
+    value: &Value,
+    at: usize,
+    reserve: impl Fn(usize) -> Result<Option<MemoryCharge>, E>,
+) -> Result<Value, E> {
+    Ok(match value {
         Value::List(items) => items.get(at).expect("an iterated position").into_owned(),
         Value::Map(map) => {
             let (key, value) = map.entry_at(at);
-            Value::new_tuple([key.to_value(), value.clone()])
+            BlockSlot::<2>::reserve(&reserve)?.pair(key.try_to_value(reserve)?, value.clone())
         }
-        Value::Set(set) => set.element_at(at).to_value(),
+        Value::Set(set) => set.element_at(at).try_to_value(reserve)?,
         Value::Deque(items) => items[at].clone(),
         Value::Bytes(bytes) => Value::byte(bytes.as_slice()[at]),
         other => unreachable!("iterating {other:?} survived checking"),
-    }
+    })
 }
 
 fn slice_request(range: &Value, range_id: StructId) -> SliceRequest {

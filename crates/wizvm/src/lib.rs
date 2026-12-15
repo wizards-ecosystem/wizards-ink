@@ -1607,9 +1607,13 @@ impl Vm<'_> {
         let base = target.base;
         let memory = self.memory.clone();
         let task = self.current_key();
-        let pairs = (0..pairs).map(|pair| {
+        let keys = (0..pairs)
+            .map(|pair| self.projection_key(base, start + pair * 2, target.site))
+            .collect::<Trap<Vec<_>>>()?;
+        let pairs = (0..pairs).zip(keys).map(|(pair, key)| {
             let reg = start + pair * 2;
-            (self.take_reg(base, reg), self.take_reg(base, reg + 1))
+            drop(self.take_reg(base, reg));
+            (key, self.take_reg(base, reg + 1))
         });
         let (map, displaced) = WzMap::try_from_pairs(pairs, cleanup_displaced, |bytes| {
             memory.reserve(task, bytes).map(Some)

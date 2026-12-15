@@ -1262,11 +1262,25 @@ impl Block {
         variant: u32,
         values: impl ExactSizeIterator<Item = Value>,
     ) -> Result<Self, MemoryLimit> {
+        Self::try_with(kind, id, variant, values, |bytes| {
+            memory.reserve(task, bytes).map(Some)
+        })
+    }
+
+    pub(crate) fn try_with<E>(
+        kind: u8,
+        id: u32,
+        variant: u32,
+        values: impl ExactSizeIterator<Item = Value>,
+        reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
+    ) -> Result<Self, E> {
         let len = u32::try_from(values.len()).expect("a block's field count fits its header");
         let owner = if len == 0 {
             BlockOwner::default()
         } else {
-            BlockOwner::attach(memory.reserve(task, block_layout(len).size())?)
+            reserve(block_layout(len).size())?
+                .map(BlockOwner::attach)
+                .unwrap_or_default()
         };
         Ok(Self::build(kind, id, variant, values, owner))
     }

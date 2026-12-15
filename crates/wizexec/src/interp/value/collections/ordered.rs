@@ -266,7 +266,7 @@ pub struct WzMap {
 
 impl WzMap {
     pub fn try_from_pairs<E>(
-        pairs: impl ExactSizeIterator<Item = (Value, Value)>,
+        pairs: impl ExactSizeIterator<Item = (MapKey, Value)>,
         cleanup_displaced: bool,
         reserve: impl FnOnce(usize) -> Result<Option<MemoryCharge>, E>,
     ) -> Result<(Heap<Self>, Vec<Value>), E> {
@@ -277,7 +277,6 @@ impl WzMap {
         };
         let mut displaced = Vec::new();
         for (key, value) in pairs {
-            let key = MapKey::of(&key).expect("the checker proved this key hashes");
             if let Some(previous) = map.insert(key, value)
                 && cleanup_displaced
             {
@@ -343,12 +342,12 @@ impl WzMap {
             .expect("a live position")
     }
 
-    pub(super) fn take_value_at(&mut self, at: usize) -> (MapKey, Value) {
-        let (key, value) = self.table.entries[at]
+    pub(super) fn take_value_at(&mut self, at: usize) -> Value {
+        let (_, value) = self.table.entries[at]
             .value
             .as_mut()
             .expect("a live position");
-        (key.clone(), std::mem::replace(value, Value::unit()))
+        std::mem::replace(value, Value::unit())
     }
 
     pub fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {

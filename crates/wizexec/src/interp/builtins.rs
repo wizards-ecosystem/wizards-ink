@@ -630,11 +630,11 @@ impl dyn Host + '_ {
             }
             B::MapContainsKey => {
                 let map = args.map(0);
-                let key = MapKey::of(&args[1]).expect("key type survived checking");
+                let key = MapKey::try_of(&args[1], reserve)?.expect("key type survived checking");
                 plain(Value::Bool(map.contains(&key)))
             }
             B::MapRemove => {
-                let key = MapKey::of(&args[1]).expect("key type survived checking");
+                let key = MapKey::try_of(&args[1], reserve)?.expect("key type survived checking");
                 let Value::Map(map) = &mut args[0] else {
                     unreachable!("a checked Map argument")
                 };
@@ -658,16 +658,19 @@ impl dyn Host + '_ {
                 let map = args.map(0);
                 let values = map.iter().map(|(key, value)| {
                     if kind == B::MapKeys {
-                        key.to_value()
+                        key.try_to_value(reserve)
                     } else {
-                        value.clone()
+                        Ok(value.clone())
                     }
                 });
                 let mut values = values.peekable();
-                let flat = values.peek().and_then(Scalar::of);
+                let flat = values
+                    .peek()
+                    .and_then(|value| value.as_ref().ok())
+                    .and_then(Scalar::of);
                 plain(Value::List(WzList::try_collect(
                     map.len(),
-                    values.map(Ok),
+                    values,
                     flat,
                     reserve,
                 )?))
@@ -678,11 +681,13 @@ impl dyn Host + '_ {
                 let Some((key, value)) = map.iter().next() else {
                     return plain(self.none_value());
                 };
-                let pair = BlockSlot::<2>::reserve(reserve)?.pair(key.to_value(), value.clone());
+                let pair = BlockSlot::<2>::reserve(reserve)?
+                    .pair(key.try_to_value(reserve)?, value.clone());
                 plain(option(Some(pair))?)
             }
             B::SetAdd | B::SetRemove => {
-                let element = MapKey::of(&args[1]).expect("set element type survived checking");
+                let element =
+                    MapKey::try_of(&args[1], reserve)?.expect("set element type survived checking");
                 let Value::Set(set) = &mut args[0] else {
                     unreachable!("a checked Set argument")
                 };
@@ -709,7 +714,8 @@ impl dyn Host + '_ {
             }
             B::SetContains => {
                 let set = args.set(0);
-                let element = MapKey::of(&args[1]).expect("set element type survived checking");
+                let element =
+                    MapKey::try_of(&args[1], reserve)?.expect("set element type survived checking");
                 plain(Value::Bool(set.contains(&element)))
             }
             B::SetUnion | B::SetIntersect | B::SetDifference => {
