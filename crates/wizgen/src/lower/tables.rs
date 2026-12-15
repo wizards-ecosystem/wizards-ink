@@ -343,7 +343,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let ty = emit.compiler.layouts.layout(option).variants[0].fields[0].ty;
             let tuple = emit.compiler.layout(ty)?;
             let pair = emit.pair(layout, row, tuple, false)?;
-            let pending = emit.body.registers;
+            let pending = super::body::TEMPORARY;
             emit.own(pending, pair);
             let (some, payload) = emit.some_storage(option);
             emit.take(pending);

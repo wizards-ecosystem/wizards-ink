@@ -147,7 +147,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let place = self.project(receiver.source.place, true)?;
         let target = if place.window.is_some() {
             let values = self.load_target(place)?;
-            let temporary = Target::register(self.guest().body.registers, place.layout);
+            let temporary = Target::register(super::body::TEMPORARY, place.layout);
             self.retain(values[0]);
             self.store_target(temporary, &values)?;
             temporary
@@ -184,7 +184,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let segment = self.load_target(target)?;
             let failed = self.plan(receiver.return_plan);
             self.splice(place.backing(), window, &segment, failed)?;
-            self.release(self.guest().body.registers);
+            self.release(super::body::TEMPORARY);
         }
         Ok(())
     }

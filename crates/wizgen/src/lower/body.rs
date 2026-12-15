@@ -20,6 +20,8 @@ pub(super) struct Guest<'program> {
     pub(super) sites: u32,
 }
 
+pub(super) const TEMPORARY: Reg = Reg::MAX;
+
 pub(super) struct Emit<'function, 'compile, 'program, M> {
     pub(super) b: FunctionBuilder<'function>,
     pub(super) compiler: &'compile mut Compiler<'program, M>,
