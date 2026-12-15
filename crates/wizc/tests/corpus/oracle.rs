@@ -221,16 +221,16 @@ pub(super) fn judge(
     decisions: Option<&[usize]>,
     watch: bool,
 ) -> Judgement {
-    let elaborated = match elaborate::elaborate(&built.checked, &built.modules, built.launch.root())
-    {
-        Ok(elaborated) => elaborated,
-        Err(elaborate::Refusal::Outside(why)) => {
-            return Judgement::NotJudged(format!("outside its coverage: {why}"));
-        }
-        Err(elaborate::Refusal::Stuck(why)) => {
-            return Judgement::Fails(format!("the oracle's elaboration is stuck: {why}"));
-        }
-    };
+    let mut elaborated =
+        match elaborate::elaborate(&built.checked, &built.modules, built.launch.root()) {
+            Ok(elaborated) => elaborated,
+            Err(elaborate::Refusal::Outside(why)) => {
+                return Judgement::NotJudged(format!("outside its coverage: {why}"));
+            }
+            Err(elaborate::Refusal::Stuck(why)) => {
+                return Judgement::Fails(format!("the oracle's elaboration is stuck: {why}"));
+            }
+        };
     let input = wizcore::Input {
         limit: ExecutionProfile::default().max_call_depth(),
         schedule,
@@ -244,7 +244,7 @@ pub(super) fn judge(
         steps: ORACLE_STEPS,
         watch: if watch { SOAK_WATCH } else { 0 },
     };
-    match wizcore::run(&elaborated.program, &input, &mut world, budget) {
+    match elaborated.run(&input, &mut world, budget) {
         Ok(run) => {
             let oracle = Observed {
                 stdout: run.stdout,
@@ -296,9 +296,12 @@ pub(super) fn judge(
                     chosen.get(at)
                 ));
             }
-            let mut fired = elaborated.fired;
+            let mut fired = elaborated.fired();
             fired.extend(run.fired);
             Judgement::Agree(fired)
+        }
+        Err(wizcore::Stop::Outside(why)) => {
+            Judgement::NotJudged(format!("outside its coverage: {why}"))
         }
         Err(wizcore::Stop::Diverged {
             decision,
@@ -627,18 +630,18 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
     if built.checked.main_entry().is_none() {
         return Err(Explored::Skipped("it has no main".to_string()));
     }
-    let elaborated = match elaborate::elaborate(&built.checked, &built.modules, built.launch.root())
-    {
-        Ok(elaborated) => elaborated,
-        Err(elaborate::Refusal::Outside(why)) => {
-            return Err(Explored::Skipped(format!("outside the oracle: {why}")));
-        }
-        Err(elaborate::Refusal::Stuck(why)) => {
-            return Err(Explored::Fails(format!(
-                "the oracle's elaboration is stuck: {why}"
-            )));
-        }
-    };
+    let mut elaborated =
+        match elaborate::elaborate(&built.checked, &built.modules, built.launch.root()) {
+            Ok(elaborated) => elaborated,
+            Err(elaborate::Refusal::Outside(why)) => {
+                return Err(Explored::Skipped(format!("outside the oracle: {why}")));
+            }
+            Err(elaborate::Refusal::Stuck(why)) => {
+                return Err(Explored::Fails(format!(
+                    "the oracle's elaboration is stuck: {why}"
+                )));
+            }
+        };
     let limit = ExecutionProfile::default().max_call_depth();
     let fifo = wizcore::Input {
         limit,
@@ -653,10 +656,11 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
         steps: SCHEDULE_STEPS,
         watch: 0,
     };
-    match wizcore::run(&elaborated.program, &fifo, &mut world, unwatched) {
+    match elaborated.run(&fifo, &mut world, unwatched) {
         Ok(run) if run.offered.iter().all(|offered| offered.len() < 2) => {
             return Err(Explored::Skipped("it has one schedule".to_string()));
         }
+        Err(wizcore::Stop::Outside(why)) => return Err(Explored::Skipped(why)),
         Ok(_) | Err(wizcore::Stop::Stuck(_)) => {}
         Err(wizcore::Stop::Budget { .. }) => {
             return Err(Explored::Skipped(format!(
@@ -686,8 +690,9 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
             &built.modules,
             &built.launch,
         );
-        let run = match wizcore::run(&elaborated.program, &input, &mut world, budget) {
+        let run = match elaborated.run(&input, &mut world, budget) {
             Ok(run) => run,
+            Err(wizcore::Stop::Outside(why)) => return Err(Explored::Skipped(why)),
             Err(wizcore::Stop::Stuck(stuck)) => {
                 return Err(Explored::Fails(format!(
                     "the schedule {prefix:?} then FIFO: {:?} at {}: {}",

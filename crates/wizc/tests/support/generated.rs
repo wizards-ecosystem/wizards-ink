@@ -1538,7 +1538,7 @@ fn seen(
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let failed = |why: String| Some((Vec::new(), why, u8::MAX));
     let launch = wizexec::authority::Launch::unflagged_for(front.program);
-    let elaborated = match elaborate::elaborate(front.checked, front.modules, launch.root()) {
+    let mut elaborated = match elaborate::elaborate(front.checked, front.modules, launch.root()) {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(_)) => return None,
         Err(elaborate::Refusal::Stuck(why)) => {
@@ -1558,8 +1558,9 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
         steps: 5_000_000,
         watch: 0,
     };
-    match wizcore::run(&elaborated.program, &input, &mut world, budget) {
+    match elaborated.run(&input, &mut world, budget) {
         Ok(run) => Some((run.stdout, run.stderr, run.exit)),
+        Err(wizcore::Stop::Outside(_)) => None,
         Err(wizcore::Stop::Budget { steps }) => {
             failed(format!("the oracle did not finish within {steps} steps"))
         }

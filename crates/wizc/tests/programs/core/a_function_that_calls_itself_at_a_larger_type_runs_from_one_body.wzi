@@ -1,6 +1,5 @@
 // run
-// A function that calls itself at a larger type each time: its instances never end, so it runs
-// from one erased body that takes its dictionaries.
+// rules: E-PROGRAM, E-REQUIRE
 interface Size {
     fn size(value: Self) -> Int
 }

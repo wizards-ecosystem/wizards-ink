@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
-use wizc::check::types::{InterfaceId, Ty, display};
+use wizc::check::types::{InterfaceId, MAX_TYPE_NODES, Ty, display};
 use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
@@ -17,9 +17,9 @@ use wizc::check::{
 use wizc::project::ModuleData;
 use wizcore::machine::{net, process};
 use wizcore::term::{
-    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Domains,
-    Draw, Encoding, Endian, Family, Format, FormatKind, Held, IntOp, Loop, Mint, Mode, Param, Pat,
-    Place, Prim, Program, Proj, Root, Site, Stmt, T, Term, UnOp,
+    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data,
+    Definition, Domains, Draw, Encoding, Endian, Family, Format, FormatKind, Held, IntOp, Loop,
+    Mint, Mode, Param, Pat, Place, Prim, Program, Proj, Root, Site, Stmt, T, Term, UnOp,
 };
 use wizcore::term::{CapabilityTypes, Closer, FileOp, FileTypes};
 use wizcore::value::{Raw, RawWidth, Value, Width};
@@ -36,17 +36,26 @@ use wizir::numeric::{FloatKind, IntKind, Target};
 use wizir::prelude::DELEGATED;
 use wizir::span::Span;
 
-/// Why a checked program has no Core terms here: a construct or primitive the oracle does not cover yet,
-/// or a rule of section 4 that has no answer for a program the checker accepted, a counterexample.
-#[derive(Debug)]
-pub(crate) enum Refusal {
-    Outside(String),
-    Stuck(String),
+pub(crate) use wizcore::machine::Refusal;
+
+pub(crate) struct Elaborated<'checked> {
+    program: Program,
+    source: Elaborator<'checked>,
 }
 
-pub(crate) struct Elaborated {
-    pub(crate) program: Program,
-    pub(crate) fired: BTreeSet<Rule>,
+impl Elaborated<'_> {
+    pub(crate) fn run(
+        &mut self,
+        input: &wizcore::Input,
+        driver: &mut dyn wizcore::Driver,
+        budget: wizcore::Budget,
+    ) -> Result<wizcore::Run, wizcore::Stop> {
+        wizcore::run(&mut self.program, &mut self.source, input, driver, budget)
+    }
+
+    pub(crate) fn fired(self) -> BTreeSet<Rule> {
+        self.source.fired
+    }
 }
 
 type Done<V> = Result<V, Refusal>;
@@ -142,24 +151,24 @@ struct Elaborator<'checked> {
     shown: Vec<String>,
     data: Vec<Data>,
     data_of: HashMap<DataKey, u32>,
-    code: Vec<Option<Code>>,
+    code: Vec<Definition>,
     origins: Vec<Origin>,
     current: Option<u32>,
     code_of: HashMap<FnId, Instances>,
     jobs: VecDeque<Job<'checked>>,
-    consts: Vec<Option<Constant>>,
-    const_of: HashMap<ConstId, u32>,
+    consts: Vec<Constant>,
+    const_of: HashMap<ConstId, Option<u32>>,
     sites: Vec<Rc<str>>,
     site_of: HashMap<(ModuleId, u32), u32>,
     fired: BTreeSet<Rule>,
 }
 
 /// Elaborate the effects and bounds of the admitted launch along with the entry.
-pub(crate) fn elaborate(
-    checked: &Checked,
-    modules: &[ModuleData],
+pub(crate) fn elaborate<'checked>(
+    checked: &'checked Checked,
+    modules: &'checked [ModuleData],
     root: &RootGrant,
-) -> Done<Elaborated> {
+) -> Done<Elaborated<'checked>> {
     let Some(main) = checked.main_entry() else {
         return outside("no main");
     };
@@ -250,47 +259,14 @@ pub(crate) fn elaborate(
         None => None,
     };
     let entry = elaborator.code_for(main.function, Vec::new())?;
-    while let Some(job) = elaborator.jobs.pop_front() {
-        elaborator.current = Some(match &job {
-            Job::Function(_, _, code) | Job::Closure { code, .. } => *code,
-        });
-        let (code, body) = match job {
-            Job::Function(id, theta, code) => (code, elaborator.function(id, theta)?),
-            Job::Closure {
-                module,
-                expr,
-                instance,
-                code,
-                captures,
-                thunk,
-            } => (
-                code,
-                elaborator.closure(module, expr, instance, captures, thunk)?,
-            ),
-        };
-        elaborator.code[code as usize] = Some(body);
-    }
+    elaborator.expand()?;
     elaborator.fire(Rule::GProgram);
-    let Elaborator {
-        data,
-        code,
-        consts,
-        sites,
-        fired,
-        ..
-    } = elaborator;
     Ok(Elaborated {
         program: Program {
-            data,
-            code: code
-                .into_iter()
-                .map(|code| code.expect("every queued body is elaborated"))
-                .collect(),
-            consts: consts
-                .into_iter()
-                .map(|constant| constant.expect("every constant is elaborated where it is named"))
-                .collect(),
-            sites,
+            data: std::mem::take(&mut elaborator.data),
+            code: std::mem::take(&mut elaborator.code),
+            consts: std::mem::take(&mut elaborator.consts),
+            sites: std::mem::take(&mut elaborator.sites),
             entry,
             result,
             option,
@@ -314,7 +290,7 @@ pub(crate) fn elaborate(
                 .collect(),
             domains,
         },
-        fired,
+        source: elaborator,
     })
 }
 
@@ -854,28 +830,15 @@ fn children(ty: &Ty) -> Vec<&Ty> {
     }
 }
 
-fn same_head(left: &Ty, right: &Ty) -> bool {
-    match (left, right) {
-        (Ty::Struct(left, _), Ty::Struct(right, _)) => left == right,
-        (Ty::Enum(left, _), Ty::Enum(right, _)) => left == right,
-        (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => left == right,
-        (Ty::Fixed(left), Ty::Fixed(right)) => left == right,
-        (Ty::Raw(left), Ty::Raw(right)) => left == right,
-        (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right)) => left == right,
-        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
+fn exceeds_instance(ty: &Ty) -> bool {
+    let mut pending = vec![ty];
+    for _ in 0..MAX_TYPE_NODES {
+        let Some(part) = pending.pop() else {
+            return false;
+        };
+        pending.extend(children(part));
     }
-}
-
-/// Homeomorphic embedding: `small` is `big` with nodes taken out. A well-quasi-order (Kruskal), so every
-/// infinite sequence of types has an earlier one embedded in a later one.
-fn embeds(small: &Ty, big: &Ty) -> bool {
-    let inside = children(big);
-    (same_head(small, big) && {
-        let mut rest = inside.iter();
-        children(small)
-            .into_iter()
-            .all(|part| rest.any(|candidate| embeds(part, candidate)))
-    }) || inside.into_iter().any(|child| embeds(small, child))
+    !pending.is_empty()
 }
 
 fn modes(params: &[ParamSig]) -> Vec<Mode> {
@@ -893,7 +856,54 @@ fn modes(params: &[ParamSig]) -> Vec<Mode> {
         .collect()
 }
 
+impl wizcore::machine::Instantiate for Elaborator<'_> {
+    fn instantiate(&mut self, program: &mut Program, code: u32) -> Done<()> {
+        let Some((id, theta)) = self.origins[code as usize].instance.clone() else {
+            return stuck("a deferred body without a function instance");
+        };
+        if theta.iter().any(exceeds_instance) {
+            return outside(format!(
+                "a demanded recursive type argument exceeds {MAX_TYPE_NODES} nodes"
+            ));
+        }
+        self.jobs.push_back(Job::Function(id, theta, code));
+        self.exchange(program);
+        let result = self.expand();
+        self.exchange(program);
+        result
+    }
+}
+
 impl<'checked> Elaborator<'checked> {
+    fn exchange(&mut self, program: &mut Program) {
+        std::mem::swap(&mut self.data, &mut program.data);
+        std::mem::swap(&mut self.code, &mut program.code);
+        std::mem::swap(&mut self.consts, &mut program.consts);
+        std::mem::swap(&mut self.sites, &mut program.sites);
+    }
+
+    fn expand(&mut self) -> Done<()> {
+        while let Some(job) = self.jobs.pop_front() {
+            self.current = Some(match &job {
+                Job::Function(_, _, code) | Job::Closure { code, .. } => *code,
+            });
+            let (code, body) = match job {
+                Job::Function(id, theta, code) => (code, self.function(id, theta)?),
+                Job::Closure {
+                    module,
+                    expr,
+                    instance,
+                    code,
+                    captures,
+                    thunk,
+                } => (code, self.closure(module, expr, instance, captures, thunk)?),
+            };
+            self.code[code as usize] = Definition::Ready(Rc::new(body));
+        }
+        self.current = None;
+        Ok(())
+    }
+
     fn fire(&mut self, rule: Rule) {
         self.fired.insert(rule);
     }
@@ -1049,10 +1059,8 @@ impl<'checked> Elaborator<'checked> {
         index
     }
 
-    /// The instance of a function at closed type arguments, one `Code` each. An instance is not made when
-    /// the chain of bodies asking for it already holds the same function at arguments that embed in its
-    /// own: polymorphic recursion, whose instances never end. Embedding is a well-quasi-order and each
-    /// body asks for finitely many instances, so every program elaborates to finitely many.
+    /// Each function has one body per closed substitution. A fresh instance on a recursive
+    /// path waits until entry, so even an infinite family has a finite initial elaboration.
     fn code_for(&mut self, id: FnId, theta: Vec<Ty>) -> Done<u32> {
         if theta.len() != self.world.fn_info(id).generics as usize {
             return outside("a call whose type arguments the checker did not record");
@@ -1064,17 +1072,17 @@ impl<'checked> Elaborator<'checked> {
         {
             return Ok(*code);
         }
+        let mut recursive = false;
         let mut asking = self.current;
         while let Some(code) = asking {
             let origin = &self.origins[code as usize];
-            if let Some((function, args)) = &origin.instance
-                && *function == id
-                && args
-                    .iter()
-                    .zip(&theta)
-                    .all(|(small, big)| embeds(small, big))
+            if origin
+                .instance
+                .as_ref()
+                .is_some_and(|(function, _)| *function == id)
             {
-                return outside("polymorphic recursion, whose instances grow without end");
+                recursive = true;
+                break;
             }
             asking = origin.parent;
         }
@@ -1084,12 +1092,17 @@ impl<'checked> Elaborator<'checked> {
             .entry(id)
             .or_default()
             .push((Rc::clone(&theta), code));
-        self.jobs.push_back(Job::Function(id, theta, code));
+        if !recursive {
+            self.jobs.push_back(Job::Function(id, theta, code));
+        }
         Ok(code)
     }
 
     fn reserve(&mut self, instance: Option<(FnId, Rc<[Ty]>)>) -> u32 {
-        self.code.push(None);
+        let name = instance
+            .as_ref()
+            .map_or("fn(..)", |(id, _)| self.world.fn_info(*id).name.as_str());
+        self.code.push(Definition::Deferred(Rc::from(name)));
         self.origins.push(Origin {
             instance,
             parent: self.current,
@@ -1248,11 +1261,12 @@ impl<'checked> Elaborator<'checked> {
 
     fn constant(&mut self, id: ConstId) -> Done<u32> {
         if let Some(constant) = self.const_of.get(&id) {
-            return Ok(*constant);
+            return match constant {
+                Some(index) => Ok(*index),
+                None => stuck("a cyclic constant initializer"),
+            };
         }
-        let index = self.consts.len() as u32;
-        self.consts.push(None);
-        self.const_of.insert(id, index);
+        self.const_of.insert(id, None);
         let info = self.world.const_info(id);
         let instance = Instance {
             theta: Rc::from([]),
@@ -1262,7 +1276,7 @@ impl<'checked> Elaborator<'checked> {
         let init = self.expr(&mut body, info.value)?;
         let mut deps = Vec::new();
         for named in &body.constants {
-            if let Some(Some(constant)) = self.consts.get(*named as usize) {
+            if let Some(constant) = self.consts.get(*named as usize) {
                 for dep in &constant.deps {
                     if !deps.contains(dep) {
                         deps.push(*dep);
@@ -1273,11 +1287,13 @@ impl<'checked> Elaborator<'checked> {
                 deps.push(*named);
             }
         }
-        self.consts[index as usize] = Some(Constant {
+        let index = self.consts.len() as u32;
+        self.consts.push(Constant {
             init,
             slots: body.next_slot,
             deps,
         });
+        self.const_of.insert(id, Some(index));
         Ok(index)
     }
 
@@ -1965,7 +1981,7 @@ impl<'checked> Elaborator<'checked> {
             })
             .collect();
         let code = self.reserve(None);
-        self.code[code as usize] = Some(Code {
+        self.code[code as usize] = Definition::Ready(Rc::new(Code {
             name: Rc::from(name),
             params,
             slots: arity as u32,
@@ -1973,7 +1989,7 @@ impl<'checked> Elaborator<'checked> {
             site,
             retiring: None,
             entry: Vec::new(),
-        });
+        }));
         term(Term::Value(Value::Fn(code)))
     }
 

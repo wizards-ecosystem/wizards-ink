@@ -8,8 +8,8 @@ use crate::rule::Rule;
 use crate::seq::{Holds, Seq};
 use crate::table::Table;
 use crate::term::{
-    ArgKind, BinOp, Callee, Closer, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site,
-    Stmt, T, Term, UnOp,
+    ArgKind, BinOp, Callee, Closer, Code, Definition, Loop, Mode, Pat, Place, Prim, Program, Proj,
+    Root, Site, Stmt, T, Term, UnOp,
 };
 use crate::value::{
     Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, integer_order,
@@ -131,6 +131,7 @@ pub struct Run {
 
 #[derive(Debug)]
 pub enum Stop {
+    Outside(String),
     Budget {
         steps: u64,
     },
@@ -154,12 +155,16 @@ pub struct Stuck {
 
 #[derive(Debug)]
 pub enum Monitor {
+    Outside,
     /// T1: the machine has no transition.
     NoRule,
     /// T4: a read of the hole a move or a taken `inout` place left.
     HoleRead,
     /// T10: a linear leaf with no owner or more than one.
-    Owners { tag: Tag, count: usize },
+    Owners {
+        tag: Tag,
+        count: usize,
+    },
     /// T10: a write over a place that still owns a linear leaf.
     Overwritten,
     /// T11: a leaf retired a second time.
@@ -170,14 +175,28 @@ pub enum Monitor {
     NotQuiescent,
 }
 
+/// An elaboration can exceed the oracle's coverage or find a checked program with no rule.
+#[derive(Debug)]
+pub enum Refusal {
+    Outside(String),
+    Stuck(String),
+}
+
+/// `[E-PROGRAM]` may describe infinitely many closed instances. Expansion adds terms only,
+/// without running the program or consuming a scheduling step.
+pub trait Instantiate {
+    fn instantiate(&mut self, program: &mut Program, code: u32) -> Result<(), Refusal>;
+}
+
 pub fn run(
-    program: &Program,
+    program: &mut Program,
+    source: &mut dyn Instantiate,
     input: &Input,
     driver: &mut dyn Driver,
     budget: Budget,
 ) -> Result<Run, Stop> {
-    let mut machine = Machine::new(program, input, driver, budget);
-    machine.start();
+    let mut machine = Machine::new(program, source, input, driver, budget);
+    machine.start()?;
     while machine.finished.is_none() {
         machine.advance()?;
     }
@@ -228,7 +247,10 @@ pub fn run(
 
 impl From<Stuck> for Stop {
     fn from(stuck: Stuck) -> Self {
-        Self::Stuck(Box::new(stuck))
+        match stuck.monitor {
+            Monitor::Outside => Self::Outside(stuck.redex),
+            _ => Self::Stuck(Box::new(stuck)),
+        }
     }
 }
 
@@ -555,7 +577,8 @@ struct Regs {
 }
 
 struct Machine<'program> {
-    program: &'program Program,
+    program: &'program mut Program,
+    source: &'program mut dyn Instantiate,
     input: &'program Input,
     driver: &'program mut dyn Driver,
     control: Control,
@@ -602,13 +625,16 @@ type Stepped = Result<(), Stuck>;
 
 impl<'program> Machine<'program> {
     fn new(
-        program: &'program Program,
+        program: &'program mut Program,
+        source: &'program mut dyn Instantiate,
         input: &'program Input,
         driver: &'program mut dyn Driver,
         budget: Budget,
     ) -> Self {
+        let consts = vec![Forced::Unforced; program.consts.len()];
         Self {
             program,
+            source,
             input,
             driver,
             control: Control::Idle,
@@ -633,7 +659,7 @@ impl<'program> Machine<'program> {
             initiator: None,
             terminated: Vec::new(),
             stopped: None,
-            consts: vec![Forced::Unforced; program.consts.len()],
+            consts,
             stdout: Vec::new(),
             stderr: String::new(),
             remembered: Vec::new(),
@@ -671,15 +697,30 @@ impl<'program> Machine<'program> {
         self.stuck(rule, Monitor::NoRule, what.to_string())
     }
 
-    fn code(&self, code: u32) -> &'program Code {
-        &self.program.code[code as usize]
+    fn code(&mut self, id: u32) -> Result<Rc<Code>, Stuck> {
+        if let Definition::Deferred(_) = self.program.code[id as usize] {
+            self.source
+                .instantiate(self.program, id)
+                .map_err(|reason| match reason {
+                    Refusal::Outside(why) => self.stuck(Rule::EProgram, Monitor::Outside, why),
+                    Refusal::Stuck(why) => self.stuck(Rule::EProgram, Monitor::NoRule, why),
+                })?;
+            self.consts
+                .resize(self.program.consts.len(), Forced::Unforced);
+        }
+        match &self.program.code[id as usize] {
+            Definition::Ready(code) => Ok(Rc::clone(code)),
+            Definition::Deferred(_) => {
+                Err(self.no_rule(Rule::EProgram, "the requested instance has no body"))
+            }
+        }
     }
 
-    fn start(&mut self) {
+    fn start(&mut self) -> Stepped {
         self.fire(Rule::GMachine);
         self.frames.push(Frame::Main);
         let entry = self.program.entry;
-        let code = self.code(entry);
+        let code = self.code(entry)?;
         let mut root = Vec::new();
         if !code.params.is_empty() {
             self.fire(Rule::ERoot);
@@ -687,7 +728,8 @@ impl<'program> Machine<'program> {
                 &self.program.root,
             )))));
         }
-        self.enter(entry, None, root, Vec::new(), Vec::new(), code.site, false);
+        self.enter(&code, None, root, Vec::new(), Vec::new(), code.site, false);
+        Ok(())
     }
 
     fn advance(&mut self) -> Result<(), Stop> {
@@ -1600,8 +1642,9 @@ impl<'program> Machine<'program> {
         self.frames.push(Frame::Clean(clean));
         match close {
             Closer::Function(code) => {
+                let target = self.code(code)?;
                 self.enter(
-                    code,
+                    &target,
                     None,
                     vec![Slot::Val(leaf)],
                     Vec::new(),
@@ -2094,12 +2137,12 @@ impl<'program> Machine<'program> {
                     }
                 };
                 let slots = params.into_iter().map(|(_, slot)| slot).collect();
-                let target = self.code(code);
+                let target = self.code(code)?;
                 let writeback = writeback
                     .into_iter()
                     .map(|(fixed, param, _)| (fixed, target.params[param as usize].slot))
                     .collect();
-                self.enter(code, closure, slots, writeback, temps, site, false);
+                self.enter(&target, closure, slots, writeback, temps, site, false);
                 Ok(())
             }
             _ => unreachable!("arguments belong to a call"),
@@ -2113,7 +2156,7 @@ impl<'program> Machine<'program> {
     )]
     fn enter(
         &mut self,
-        code: u32,
+        target: &Code,
         closure: Option<Rc<Closure>>,
         args: Vec<Slot>,
         writeback: Vec<(Fixed, u32)>,
@@ -2121,7 +2164,6 @@ impl<'program> Machine<'program> {
         site: Site,
         exempt: bool,
     ) {
-        let target = self.code(code);
         let base = self.store.len();
         self.store.resize(base + target.slots as usize, Slot::Empty);
         let mut declared = Vec::new();
@@ -2559,8 +2601,7 @@ impl<'program> Machine<'program> {
     }
 
     fn constant(&mut self, id: u32, from: usize) -> Stepped {
-        let program = self.program;
-        let constant = &program.consts[id as usize];
+        let constant = &self.program.consts[id as usize];
         for (index, dep) in constant.deps.iter().enumerate().skip(from) {
             if matches!(self.consts[*dep as usize], Forced::Unforced) {
                 self.frames.push(Frame::Constant { id, dep: index + 1 });

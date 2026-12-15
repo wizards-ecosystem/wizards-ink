@@ -195,6 +195,12 @@ The independent reference is `crates/wizcore`, Core run as a machine one rule pe
 which shares no table, value or primitive with the engines
 ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
 An elaborator in the corpus runner turns the checked program into Core terms.
+It keeps one body per function and closed substitution. A recursive call with
+new type arguments can describe an infinite family of bodies. Core asks for
+each such body on first entry. The elaborator resolves its requirements from
+the checked declarations without consulting the engines' dictionaries. This
+adds no execution step or scheduling decision. A demanded recursive argument
+larger than the checker's type node budget leaves the program unjudged.
 For programs inside its coverage the runner compares output, exit status and the
 ordered host requests with the VM. It can replay the same scheduling choices.
 Native bindings run their declared Wizzy twins under simulation. A binding without

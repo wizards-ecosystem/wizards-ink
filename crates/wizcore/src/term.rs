@@ -8,7 +8,7 @@ pub type T = Rc<Term>;
 #[derive(Debug)]
 pub struct Program {
     pub data: Vec<Data>,
-    pub code: Vec<Code>,
+    pub code: Vec<Definition>,
     pub consts: Vec<Constant>,
     /// Each source site, already rendered as `path:line:column`.
     pub sites: Vec<Rc<str>>,
@@ -64,6 +64,22 @@ pub struct Ctor {
     pub name: Rc<str>,
     /// The labels a value shows, empty for a positional variant.
     pub labels: Vec<Rc<str>>,
+}
+
+/// A closed instance can be named before its body is needed. Its identity survives expansion.
+#[derive(Debug)]
+pub enum Definition {
+    Deferred(Rc<str>),
+    Ready(Rc<Code>),
+}
+
+impl Definition {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Deferred(name) => name,
+            Self::Ready(code) => &code.name,
+        }
+    }
 }
 
 /// A declared function or a closure: its parameters land in `params[i].slot` at entry.

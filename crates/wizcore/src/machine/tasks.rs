@@ -416,9 +416,12 @@ impl Machine<'_> {
                 .regs
                 .as_ref()
                 .map_or_else(Vec::new, |regs| regs.stack.clone());
-            let site = stack
-                .last()
-                .map_or(self.code(self.program.entry).site, |(_, site)| *site);
+            let crate::term::Definition::Ready(entry) =
+                &self.program.code[self.program.entry as usize]
+            else {
+                unreachable!("the root has started")
+            };
+            let site = stack.last().map_or(entry.site, |(_, site)| *site);
             self.fire(Rule::GSignal);
             self.driver.exit(130);
             self.fire(Rule::PDriver);
@@ -751,8 +754,7 @@ impl Machine<'_> {
     /// entry fuel, then the checkpoint a resumption is.
     fn start_task(&mut self, start: Start) -> Stepped {
         let Start { mut thunk, stack } = start;
-        let program = self.program;
-        let code = &program.code[thunk.code as usize];
+        let code = self.code(thunk.code)?;
         self.frames = vec![Frame::TaskRoot];
         self.stack = stack;
         self.store = vec![Slot::Empty; code.slots as usize];
@@ -993,14 +995,14 @@ impl Machine<'_> {
             self.block(op, Wait::Scope(scope));
             return Ok(());
         }
-        let program = self.program;
+        let result = self.program.result;
         match self.scope_mut(scope).failure.take() {
             None => {
                 if let Handle::Done(value) =
                     std::mem::replace(&mut self.handles[handle as usize], Handle::Taken)
                 {
                     self.close_domain(scope)?;
-                    self.control = Control::Value(Value::datum(program.result, 0, vec![value]));
+                    self.control = Control::Value(Value::datum(result, 0, vec![value]));
                 } else {
                     let failure = Box::new(self.failure(Kind::Cancel, CANCELLED.to_string(), site));
                     self.frames.push(Frame::ScopeBody(scope, site));
@@ -1025,7 +1027,7 @@ impl Machine<'_> {
                     restarts,
                     site,
                 }));
-                self.control = Control::Value(Value::datum(program.result, 1, vec![fault]));
+                self.control = Control::Value(Value::datum(result, 1, vec![fault]));
             }
             Some(failure) => {
                 self.fire(Rule::RDomainFail);
@@ -1316,7 +1318,7 @@ impl Machine<'_> {
         let mut values = values.into_iter();
         let first = values.next().unwrap_or(Value::Hole);
         let mut held = temps;
-        let program = self.program;
+        let program = &*self.program;
         let done = |machine: &mut Self, value: Value, held: Vec<Value>| {
             machine.unwind_values(held, site, Pending::Value(value));
             Ok(())

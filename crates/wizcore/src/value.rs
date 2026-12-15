@@ -542,7 +542,7 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Closure(_) => text.push_str("fn(..)"),
         Value::Fn(code) => {
             text.push_str("fn ");
-            text.push_str(&program.code[*code as usize].name);
+            text.push_str(program.code[*code as usize].name());
         }
         Value::Task(_) => text.push_str("<task>"),
         Value::Channel(_) => text.push_str("<channel>"),
