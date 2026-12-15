@@ -338,7 +338,7 @@ impl Service {
         let file = change.file();
         let opening = matches!(change, BufferChange::Open { .. });
         let closing = matches!(change, BufferChange::Close { .. });
-        let affected = self.affected_programs(request, file, closing)?;
+        let affected = self.affected_programs(request, change)?;
         if !opening && !closing && affected.is_empty() {
             return Err(request_error(request, format_args!("`{file}` is not open")));
         }
@@ -366,17 +366,22 @@ impl Service {
     fn affected_programs(
         &self,
         request: &CompilerRequest,
-        file: &str,
-        closing: bool,
+        change: BufferChange<'_>,
     ) -> Result<Vec<usize>, CompilerError> {
         request.work(1)?;
+        let file = change.file();
+        let opening = matches!(change, BufferChange::Open { .. });
+        let closing = matches!(change, BufferChange::Close { .. });
         let mut affected = Vec::new();
         let mut capacity = 0;
         for (index, program) in self.programs.iter().enumerate() {
             request.work(1)?;
             let anchored_by_closing =
                 closing && target_is_document_with_request(request, &program.target, file)?;
-            if !anchored_by_closing && program_affects_with_request(request, program, file)? {
+            if !anchored_by_closing
+                && (program_affects_with_request(request, program, file)?
+                    || opening && opening_satisfies_loose_import(request, program, file)?)
+            {
                 request.work(1)?;
                 request.push_vec(&mut affected, &mut capacity, index)?;
             }
@@ -676,6 +681,22 @@ fn program_affects_with_request(
         return Ok(true);
     }
     target_covers_with_request(request, &program.target, file)
+}
+
+fn opening_satisfies_loose_import(
+    request: &CompilerRequest,
+    program: &OpenProgram,
+    file: &str,
+) -> Result<bool, CompilerError> {
+    let ProgramTarget::File(entry) = &program.target else {
+        return Ok(false);
+    };
+    let Some(name) = crate::project::loose_import_name_with_request(request, entry, file)? else {
+        return Ok(false);
+    };
+    program
+        .session
+        .imports_local_module_with_request(request, name)
 }
 
 fn edit_reloads(

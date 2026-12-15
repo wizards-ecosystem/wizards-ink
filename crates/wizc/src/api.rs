@@ -179,6 +179,24 @@ impl Session {
         )?))
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn imports_local_module_with_request(
+        &self,
+        request: &CompilerRequest,
+        name: &str,
+    ) -> Result<bool, CompilerError> {
+        request.poll()?;
+        for module in &self.modules {
+            request.work(1)?;
+            if module.in_root_package()
+                && project::imports_local_module(request, module.ast(), name)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The imports an edit would name, without changing this coherent revision.
     pub fn local_imports_after_edit_with_request(
         &self,

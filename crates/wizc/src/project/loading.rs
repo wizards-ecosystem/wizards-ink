@@ -1018,29 +1018,59 @@ pub(crate) fn local_imports(
         let ast::Item::Import(import) = item else {
             continue;
         };
-        let name = match import.path.as_slice() {
-            [name] => name,
-            [name, ty] => {
-                if !crate::naming::is_canonical_in(
-                    meter,
-                    &ty.text,
-                    crate::naming::NameClass::UpperCamel,
-                )? || text_eq(meter, &name.text, "std")?
-                {
-                    continue;
-                }
-                name
-            }
-            _ => continue,
+        let Some(name) = local_import_name(meter, import)? else {
+            continue;
         };
         meter.charge_storage(LOGICAL_NODE_BYTES)?;
-        let name = copy_prepaid_text(meter, &name.text)?;
+        let name = copy_prepaid_text(meter, name)?;
         let required = next_len(meter, imports.len())?;
         meter.reserve_vec(&mut imports, &mut capacity, required)?;
         imports.push(name);
     }
     meter.poll()?;
     Ok(imports)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn imports_local_module(
+    request: &CompilerRequest,
+    module: &ast::Module,
+    name: &str,
+) -> Result<bool, CompilerError> {
+    let meter = request.control();
+    meter.work(1)?;
+    for item in &module.items {
+        meter.charge_work(1)?;
+        let ast::Item::Import(import) = item else {
+            continue;
+        };
+        if let Some(local) = local_import_name(meter, import)?
+            && text_eq(meter, local, name)?
+        {
+            return Ok(true);
+        }
+    }
+    meter.poll()?;
+    Ok(false)
+}
+
+fn local_import_name<'import>(
+    meter: &CompilerControl,
+    import: &'import ast::Import,
+) -> Result<Option<&'import str>, CompilerError> {
+    Ok(match import.path.as_slice() {
+        [name] => Some(name.text.as_str()),
+        [name, ty]
+            if crate::naming::is_canonical_in(
+                meter,
+                &ty.text,
+                crate::naming::NameClass::UpperCamel,
+            )? && !text_eq(meter, &name.text, "std")? =>
+        {
+            Some(name.text.as_str())
+        }
+        _ => None,
+    })
 }
 
 /// Where an `import` names a module: one of this package's, or one of a dependency's.
@@ -1324,6 +1354,38 @@ fn program_search_directories(
         )?;
     }
     Ok(directories)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn loose_import_name_with_request<'file>(
+    request: &CompilerRequest,
+    entry: &Path,
+    file: &'file str,
+) -> Result<Option<&'file str>, CompilerError> {
+    if is_virtual_uri_with_request(request, file)? {
+        return Ok(None);
+    }
+    let path = Path::new(file);
+    if !path_extension_is_with_request(request, path, "wzi")? {
+        return Ok(None);
+    }
+    let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return Ok(None);
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let directories = program_search_directories(request, entry)?;
+    let mut in_search_directory = false;
+    for directory in &directories {
+        request.control().charge_work(1)?;
+        if same_file_path(request, parent, directory)? {
+            in_search_directory = true;
+        }
+    }
+    retire_paths(request, &directories)?;
+    Ok(in_search_directory.then_some(name))
 }
 
 fn admit_scalar_collection_owner(request: &CompilerRequest) -> Result<(), CompilerError> {

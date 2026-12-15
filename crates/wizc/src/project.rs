@@ -41,14 +41,15 @@ pub(crate) use loading::{
     admit_module_data_collection_owner, admit_module_data_owner,
     charge_module_data_collection_retirement_walk, charge_module_data_retirement_walk,
 };
+#[cfg(not(target_family = "wasm"))]
+pub(super) use loading::{
+    imports_local_module, load_program_confined_with_analyzer, load_project_confined_with_analyzer,
+    load_project_hashed_with_analyzer, load_project_staged_with_analyzer,
+    loose_import_name_with_request,
+};
 pub use loading::{
     load_program, load_program_with_request, load_program_with_sources, load_project,
     load_project_with_request, load_project_with_sources, project_root,
-};
-#[cfg(not(target_family = "wasm"))]
-pub(super) use loading::{
-    load_program_confined_with_analyzer, load_project_confined_with_analyzer,
-    load_project_hashed_with_analyzer, load_project_staged_with_analyzer,
 };
 pub(super) use materialize::copy_modules;
 #[doc(hidden)]
