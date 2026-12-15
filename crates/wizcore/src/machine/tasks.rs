@@ -317,10 +317,11 @@ impl Machine<'_> {
 
     /// The scopes a running cleanup found open, below which its shield keeps cancellation out.
     fn floor(&self) -> Option<usize> {
-        self.frames.iter().rev().find_map(|frame| match frame {
+        let cleanup = self.frames.iter().rev().find_map(|frame| match frame {
             Frame::Clean(clean) => Some(clean.floor),
             _ => None,
-        })
+        });
+        cleanup.max(self.dirty.last().map(|entry| entry.floor))
     }
 
     fn here(&self) -> Site {
@@ -368,12 +369,11 @@ impl Machine<'_> {
                 let Some(at) =
                     wanted.and_then(|id| self.ready.iter().position(|ready| *ready == id))
                 else {
-                    self.diverged = Some(Stop::Diverged {
+                    self.stopped = Some(Stop::Diverged {
                         decision,
                         wanted,
                         runnable: self.ready.iter().copied().collect(),
                     });
-                    self.finished = Some((0, None));
                     return Ok(());
                 };
                 at
@@ -569,6 +569,9 @@ impl Machine<'_> {
     /// outside any shield, or the failure of a scope opened inside the current cleanup extent once that
     /// scope's children have retired.
     pub(super) fn checkpoint(&mut self, site: Site) -> Option<Box<Failure>> {
+        if !self.dirty.is_empty() {
+            return None;
+        }
         let id = self.current?;
         if std::mem::take(&mut self.task_mut(id).deadlocked) {
             self.fire(Rule::RDeadlock);
@@ -660,7 +663,7 @@ impl Machine<'_> {
 
     pub(super) fn cancelled_at_return(&mut self) -> Option<Box<Failure>> {
         let id = self.me();
-        if !self.task(id).cancelled {
+        if !self.dirty.is_empty() || !self.task(id).cancelled {
             return None;
         }
         self.fire(Rule::RCancel);

@@ -1,7 +1,7 @@
 use crate::machine::Driver;
 use crate::prim::{Outcome, done, panic};
 use crate::term::Program;
-use crate::value::{Raw, Tag, Value, Width};
+use crate::value::{Raw, Value, Width};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Trust {
@@ -96,7 +96,7 @@ pub struct ComponentCall<'call> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action<'call> {
-    Instantiate,
+    Instantiate(&'call [Value]),
     Call {
         target: Target,
         member: usize,
@@ -113,7 +113,22 @@ pub enum Target {
 }
 
 #[derive(Debug)]
+pub struct Raised(pub(crate) Box<crate::machine::Failure>);
+
+pub type Enter<'a> = dyn FnMut(&Value, Vec<Value>) -> Result<Value, ComponentError> + 'a;
+
+pub trait Components {
+    fn run(
+        &self,
+        request: ComponentCall<'_>,
+        enter: &mut Enter<'_>,
+    ) -> Result<Value, ComponentError>;
+}
+
+#[derive(Debug)]
 pub enum ComponentError {
+    Raised(Raised),
+    Stopped(Box<crate::machine::Stop>),
     Rejected(String),
     Panic(String),
     Trap(String),
@@ -121,27 +136,25 @@ pub enum ComponentError {
     Invalid(&'static str),
 }
 
-pub(crate) fn component(
+pub(crate) fn component<'call>(
     program: &Program,
-    driver: &mut dyn Driver,
     module: u32,
     op: ComponentOp,
-    arguments: &[Value],
-    transferred: &mut Vec<Tag>,
-) -> Outcome {
+    arguments: &'call [Value],
+) -> Result<ComponentCall<'call>, &'static str> {
     let operands = match arguments {
         [Value::Tuple(operands)] => operands.as_slice(),
         [Value::Int(_)] => arguments,
-        _ => return Outcome::Undefined("a component primitive without its operands"),
+        _ => return Err("a component primitive without its operands"),
     };
     let [Value::Int(item), fields @ ..] = operands else {
-        return Outcome::Undefined("a component primitive without its declaration");
+        return Err("a component primitive without its declaration");
     };
     let Ok(item) = u32::try_from(*item) else {
-        return Outcome::Undefined("an invalid component declaration index");
+        return Err("an invalid component declaration index");
     };
     let action = match (op, fields) {
-        (ComponentOp::Instantiate, []) => Action::Instantiate,
+        (ComponentOp::Instantiate, imports) => Action::Instantiate(imports),
         (
             ComponentOp::Call,
             [
@@ -170,45 +183,15 @@ pub(crate) fn component(
         {
             Action::Release(*handle as u64)
         }
-        _ => return Outcome::Undefined("invalid operands for a component operation"),
+        _ => return Err("invalid operands for a component operation"),
     };
-    let request = ComponentCall {
+    Ok(ComponentCall {
         module,
         item,
         action,
         option: program.option,
         result: program.result,
-    };
-    let result = driver.component(request);
-    if let Action::Call { arguments, .. } = action
-        && !matches!(
-            result,
-            Err(ComponentError::Rejected(_) | ComponentError::Invalid(_))
-        )
-    {
-        // A borrow crosses as an integer. Only a whole owned argument carries a tag.
-        transferred.extend(arguments.iter().filter_map(|value| match value {
-            Value::Datum(wrapper) => wrapper.tag,
-            _ => None,
-        }));
-    }
-    match result {
-        Ok(value) => done(value),
-        Err(ComponentError::Rejected(message)) => Outcome::Failed {
-            fail: crate::prim::Fail::Panic(message),
-            rest: arguments.to_vec(),
-        },
-        Err(ComponentError::Panic(message)) => panic(message),
-        Err(ComponentError::Trap(message)) => Outcome::Failed {
-            fail: crate::prim::Fail::ComponentTrap(message),
-            rest: vec![],
-        },
-        Err(ComponentError::Fuel(limit)) => Outcome::Failed {
-            fail: crate::prim::Fail::ComponentFuel(limit),
-            rest: vec![],
-        },
-        Err(ComponentError::Invalid(message)) => Outcome::Undefined(message),
-    }
+    })
 }
 
 impl Member {

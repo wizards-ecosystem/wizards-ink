@@ -84,7 +84,7 @@ impl Types {
             })
     }
 
-    fn lower(self, ty: &Wit, value: &Value) -> Result<Val, ComponentError> {
+    pub(super) fn lower(self, ty: &Wit, value: &Value) -> Result<Val, ComponentError> {
         match (ty, value) {
             (Wit::Unit, Value::Tuple(fields)) if fields.is_empty() => Ok(Val::Tuple(vec![])),
             (Wit::Bool, Value::Bool(flag)) => Ok(Val::Bool(*flag)),

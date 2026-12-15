@@ -343,11 +343,8 @@ fn bindings(modules: &[ModuleData]) -> Done<Vec<foreign::Binding>> {
                 continue;
             };
             if def.kind == ast::ForeignKind::Component {
-                let Some(component) = wizc::foreign::declaration::read(def, ast) else {
+                if wizc::foreign::declaration::read(def, ast).is_none() {
                     return stuck("a component without a canonical declaration");
-                };
-                if !component.imports.is_empty() {
-                    return outside("component imports");
                 }
                 continue;
             }

@@ -405,6 +405,7 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
     let mut session = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
     session.source = r#"component tally from "tally.wasm" {
     world "wizzy:example/tally"
+    import measure(n: Int32) -> Int32 uses io
     resource Session {
         fn width(s: read Session) -> Int32
     }
@@ -413,7 +414,11 @@ fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
 }
 
 fn main() uses io {
-    let instance = tally.instantiate()
+    let prefix = "measuring"
+    let instance = tally.instantiate(measure: fn(n: Int32) {
+        print("{prefix} {n}")
+        n + 1
+    })
     let first = instance.open(4)
     let last = instance.open(7)
     print("{first.width()}")
@@ -422,6 +427,11 @@ fn main() uses io {
 }
 "#
     .to_owned();
+    let mut raised = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+    raised.source = session.source.replace(
+        "n + 1",
+        "if n == 0 { panic(\"measurement failed\") }\n        n + 1",
+    );
     let resource = component::assemble(
         &[r"
             package wizzy:example;
@@ -430,14 +440,15 @@ fn main() uses io {
                 open: func(n: s32) -> session;
                 finish: func(s: session);
             }
-            world tally { export sessions; }
+            world tally { import measure: func(n: s32) -> s32; export sessions; }
         "],
         r#"(module
+            (import "$root" "measure" (func $measure (param i32) (result i32)))
             (import "[export]wizzy:example/sessions" "[resource-new]session" (func $new (param i32) (result i32)))
             (import "[export]wizzy:example/sessions" "[resource-drop]session" (func $drop (param i32)))
             (func (export "wizzy:example/sessions#open") (param i32) (result i32) (call $new (local.get 0)))
-            (func (export "wizzy:example/sessions#[method]session.width") (param i32) (result i32) (local.get 0))
-            (func (export "wizzy:example/sessions#finish") (param i32) (call $drop (local.get 0)))
+            (func (export "wizzy:example/sessions#[method]session.width") (param i32) (result i32) (call $measure (local.get 0)))
+            (func (export "wizzy:example/sessions#finish") (param i32) (drop (call $measure (i32.const 0))) (call $drop (local.get 0)))
             (func (export "wizzy:example/sessions#[dtor]session") (param i32)))"#,
         "tally",
     );
@@ -459,10 +470,15 @@ fn main() uses io {
         (
             &case,
             scalar("local.get 0 i32.const 3 i32.add"),
-            Some("instantiating\n5\n"),
+            Ok("instantiating\n5\n"),
         ),
-        (&case, scalar("unreachable"), None),
-        (&session, resource, Some("4\n7\n")),
+        (&case, scalar("unreachable"), Err("component trap")),
+        (
+            &session,
+            resource.clone(),
+            Ok("measuring 4\n5\nmeasuring 0\nmeasuring 7\n8\n"),
+        ),
+        (&raised, resource, Err("measurement failed")),
     ] {
         let mut built = build(case, analyze(case)).unwrap();
         let artifact = "tally.wasm";
@@ -480,11 +496,12 @@ fn main() uses io {
         });
         let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
         let vm = run_on(&built, Engine::Vm, &mut driver);
-        if let Some(expected) = expected {
-            assert_eq!(vm.stdout, expected.as_bytes(), "{vm:?}");
-            assert_eq!(vm.exit, 0, "{vm:?}");
-        } else {
-            assert!(vm.stderr.contains("component trap"), "{vm:?}");
+        match expected {
+            Ok(stdout) => {
+                assert_eq!(vm.stdout, stdout.as_bytes(), "{vm:?}");
+                assert_eq!(vm.exit, 0, "{vm:?}");
+            }
+            Err(message) => assert!(vm.stderr.contains(message), "{vm:?}"),
         }
         match judge(
             &built,
@@ -495,7 +512,12 @@ fn main() uses io {
             None,
             true,
         ) {
-            Judgement::Agree(rules) => assert!(rules.contains(&Rule::PComponent)),
+            Judgement::Agree(rules) => {
+                assert!(rules.contains(&Rule::PComponent));
+                if case.source.contains("import measure") {
+                    assert!(rules.contains(&Rule::RDirty));
+                }
+            }
             Judgement::NotJudged(why) | Judgement::Fails(why) => panic!("{why}"),
         }
     }

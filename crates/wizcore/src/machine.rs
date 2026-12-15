@@ -15,6 +15,7 @@ use crate::value::{
     Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
 };
 
+mod components;
 mod files;
 pub mod net;
 pub mod process;
@@ -48,10 +49,7 @@ pub trait Driver: crate::files::Files + crate::host::Host {
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
     fn revoke(&mut self, id: i64);
-    fn component(
-        &mut self,
-        request: crate::foreign::ComponentCall<'_>,
-    ) -> Result<Value, crate::foreign::ComponentError>;
+    fn components(&self) -> Rc<dyn crate::foreign::Components>;
     fn native(
         &mut self,
         call: &str,
@@ -177,21 +175,10 @@ pub fn run(
     driver: &mut dyn Driver,
     budget: Budget,
 ) -> Result<Run, Stop> {
-    let mut machine = Machine::new(program, input, driver);
+    let mut machine = Machine::new(program, input, driver, budget);
     machine.start();
     while machine.finished.is_none() {
-        if machine.steps >= budget.steps {
-            return Err(Stop::Budget {
-                steps: machine.steps,
-            });
-        }
-        machine.step().map_err(Stop::from)?;
-        if budget.watch > 0 && machine.steps.is_multiple_of(budget.watch) {
-            machine.count_owners().map_err(Stop::from)?;
-        }
-    }
-    if let Some(diverged) = machine.diverged.take() {
-        return Err(diverged);
+        machine.advance()?;
     }
     machine.count_owners().map_err(Stop::from)?;
     machine.quiescent().map_err(Stop::from)?;
@@ -595,7 +582,7 @@ struct Machine<'program> {
     primary: Option<Box<Failure>>,
     initiator: Option<u32>,
     terminated: Vec<Failure>,
-    diverged: Option<Stop>,
+    stopped: Option<Stop>,
     consts: Vec<Forced>,
     stdout: Vec<u8>,
     stderr: String,
@@ -606,6 +593,8 @@ struct Machine<'program> {
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
+    budget: Budget,
+    dirty: Vec<components::Entry>,
     steps: u64,
     finished: Option<(u8, Option<String>)>,
 }
@@ -617,6 +606,7 @@ impl<'program> Machine<'program> {
         program: &'program Program,
         input: &'program Input,
         driver: &'program mut dyn Driver,
+        budget: Budget,
     ) -> Self {
         Self {
             program,
@@ -643,7 +633,7 @@ impl<'program> Machine<'program> {
             primary: None,
             initiator: None,
             terminated: Vec::new(),
-            diverged: None,
+            stopped: None,
             consts: vec![Forced::Unforced; program.consts.len()],
             stdout: Vec::new(),
             stderr: String::new(),
@@ -654,6 +644,8 @@ impl<'program> Machine<'program> {
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
+            budget,
+            dirty: Vec::new(),
             steps: 0,
             finished: None,
         }
@@ -699,6 +691,20 @@ impl<'program> Machine<'program> {
         self.enter(entry, None, root, Vec::new(), Vec::new(), code.site, false);
     }
 
+    fn advance(&mut self) -> Result<(), Stop> {
+        if self.steps >= self.budget.steps {
+            return Err(Stop::Budget { steps: self.steps });
+        }
+        self.step()?;
+        if let Some(stop) = self.stopped.take() {
+            return Err(stop);
+        }
+        if self.budget.watch > 0 && self.steps.is_multiple_of(self.budget.watch) {
+            self.count_owners()?;
+        }
+        Ok(())
+    }
+
     /// One transition: a scheduling decision when no task is current, otherwise one rule of the current task.
     fn step(&mut self) -> Stepped {
         self.steps += 1;
@@ -712,7 +718,7 @@ impl<'program> Machine<'program> {
                 .frames
                 .iter()
                 .any(|frame| matches!(frame, Frame::Constant { .. } | Frame::ConstInit(_)));
-            if !atomic {
+            if !atomic && self.dirty.is_empty() {
                 self.yield_now();
                 return Ok(());
             }
@@ -2285,19 +2291,9 @@ impl<'program> Machine<'program> {
             }
             Prim::Files(op) => self.file_operation(op, &values)?,
             Prim::Component(module, op) => {
-                let mut transferred = Vec::new();
-                let outcome = crate::foreign::component(
-                    self.program,
-                    self.driver,
-                    module,
-                    op,
-                    &values,
-                    &mut transferred,
-                );
-                for tag in transferred {
-                    self.retire(tag)?;
-                }
-                outcome
+                let request = crate::foreign::component(self.program, module, op, &values)
+                    .map_err(|what| self.no_rule(Rule::PComponent, what))?;
+                return self.component(prim, request, temps, site);
             }
             _ => {
                 let mut host = crate::prim::Host::new(
@@ -2672,6 +2668,9 @@ impl<'program> Machine<'program> {
         let mut found = Vec::new();
         registers_tags(&self.control, &self.frames, &self.store, &mut found);
         self.held_tags(&mut found);
+        for entry in &self.dirty {
+            found.extend_from_slice(&entry.held);
+        }
         let mut counts: HashMap<Tag, usize> = HashMap::new();
         for tag in found {
             *counts.entry(tag).or_default() += 1;

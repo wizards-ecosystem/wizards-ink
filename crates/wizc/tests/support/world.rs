@@ -1,7 +1,8 @@
 use std::io;
+use std::rc::Rc;
 
 use wizcore::files::{Failure, Files, Kind, Metadata, OpenMode, Removal, Request};
-use wizcore::foreign::{ComponentCall, ComponentError};
+use wizcore::foreign::Components;
 use wizcore::host::{self, Host};
 use wizcore::value::{Raw, Value, Width};
 use wizexec::foreign::native::dispatch::{DigestArg, digest_args};
@@ -24,7 +25,7 @@ mod values;
 /// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.
 pub(crate) struct World {
     pub(crate) host: SimulationDriver,
-    instances: components::Instances,
+    instances: Rc<components::Instances>,
 }
 
 impl World {
@@ -35,7 +36,7 @@ impl World {
     ) -> Self {
         Self {
             host: driver,
-            instances: components::Instances::new(modules, launch),
+            instances: Rc::new(components::Instances::new(modules, launch)),
         }
     }
 }
@@ -357,8 +358,8 @@ impl Files for World {
 }
 
 impl wizcore::Driver for World {
-    fn component(&mut self, request: ComponentCall<'_>) -> Result<Value, ComponentError> {
-        self.instances.run(request)
+    fn components(&self) -> Rc<dyn Components> {
+        self.instances.clone()
     }
 
     fn native(

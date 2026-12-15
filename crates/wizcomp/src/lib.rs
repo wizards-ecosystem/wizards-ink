@@ -188,12 +188,12 @@ impl Components {
     }
 }
 
-pub fn instantiate(
+pub fn instantiate<E>(
     engine: &Engine,
     prepared: &Arc<Prepared>,
-    serve: &mut Serve<'_>,
+    serve: &mut Serve<'_, E>,
     interrupted: &dyn Fn() -> bool,
-) -> Driven<Live> {
+) -> Driven<Live, E> {
     let mut store = link::store(engine);
     let linked = Arc::clone(prepared);
     let outcome = drive(&mut store, serve, interrupted, move |store| {
@@ -214,13 +214,13 @@ pub fn instantiate(
 }
 
 impl Live {
-    pub fn invoke(
+    pub fn invoke<E>(
         &mut self,
         slot: Slot,
         params: Vec<Val>,
-        serve: &mut Serve<'_>,
+        serve: &mut Serve<'_, E>,
         interrupted: &dyn Fn() -> bool,
-    ) -> Driven<Vec<Val>> {
+    ) -> Driven<Vec<Val>, E> {
         let index = self.prepared.resolved.exports[&slot];
         let instance = self.instance;
         drive(&mut self.store, serve, interrupted, move |store| {
@@ -233,12 +233,12 @@ impl Live {
         })
     }
 
-    pub fn release(
+    pub fn release<E>(
         &mut self,
         resource: ResourceAny,
-        serve: &mut Serve<'_>,
+        serve: &mut Serve<'_, E>,
         interrupted: &dyn Fn() -> bool,
-    ) -> Driven<()> {
+    ) -> Driven<(), E> {
         drive(&mut self.store, serve, interrupted, move |store| {
             resource.resource_drop(store)
         })

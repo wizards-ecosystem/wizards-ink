@@ -162,16 +162,16 @@ pub fn prepare(
     })
 }
 
-pub type Serve<'serve> = dyn FnMut(usize, Vec<Val>) -> Result<Vec<Val>, Box<Panic>> + 'serve;
+pub type Serve<'serve, E = Box<Panic>> = dyn FnMut(usize, Vec<Val>) -> Result<Vec<Val>, E> + 'serve;
 
 #[derive(Debug)]
-pub enum Driven<R> {
+pub enum Driven<R, E = Box<Panic>> {
     Done(R),
     Trapped {
         code: String,
         message: String,
     },
-    Raised(Box<Panic>),
+    Raised(E),
     /// The call burned its [`GUEST_FUEL`].
     Exhausted,
     /// `interrupted` held while the call ran, and the host ended it.
@@ -180,12 +180,12 @@ pub enum Driven<R> {
 
 /// Runs `work` on the guest's own thread while this one answers its imports, so the callable behind an import runs on the program's machine and the guest runs on a stack of its own.
 /// The call gets a fresh [`GUEST_FUEL`], and ends at its next epoch check once `interrupted` holds.
-pub fn drive<R: Send>(
+pub fn drive<R: Send, E>(
     store: &mut Store<Link>,
-    serve: &mut Serve<'_>,
+    serve: &mut Serve<'_, E>,
     interrupted: &dyn Fn() -> bool,
     work: impl FnOnce(&mut Store<Link>) -> wasmtime::Result<R> + Send,
-) -> Driven<R> {
+) -> Driven<R, E> {
     if let Err(error) = store.set_fuel(GUEST_FUEL) {
         return Driven::Trapped {
             code: "host-error".to_string(),
