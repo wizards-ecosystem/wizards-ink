@@ -1,0 +1,86 @@
+import query_inputs
+import tree.NodeId
+import tree.NodeKind
+import typed
+import view
+import wirm
+import wirm.Program
+import wirm.Span
+
+pub fn names(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    target: Int,
+) -> List<Span?> {
+    let thunk = program.bodies[target]
+    var found = List<Span?>()
+    for _ in thunk.captures {
+        found.push(None)
+    }
+    let (module, index) = match program.requests[target].definition {
+        wirm.Definition.ClosureDef(module, node) => (module, node)
+        _ => return found
+    }
+    let unit = module - snapshot.analysis.program.world.hosts
+    let loaded = snapshot.modules.get(unit) ?? return found
+    let checked = snapshot.analysis.program.modules.get(unit) ?? return found
+    let syntax = loaded.outlined.syntax
+    let closure = NodeId(index)
+    let first = view.start(syntax, closure)
+    let end = view.end(syntax, closure)
+    var nested = List<(Int, Int)>()
+    for node_index in 0..syntax.tree.kinds.len() {
+        if node_index == index {
+            continue
+        }
+        let node = NodeId(index: node_index)
+        match view.kind(syntax, node) {
+            NodeKind.ClosureExpr | NodeKind.SpawnExpr | NodeKind.SuperviseExpr => {
+                if within(view.start(syntax, node), view.end(syntax, node), first, end) {
+                    nested.push((view.start(syntax, node), view.end(syntax, node)))
+                }
+            }
+            _ => {}
+        }
+    }
+    for body in checked.bodies {
+        if typed.row(body, closure).is_none() {
+            continue
+        }
+        for node_index in body.first..body.root.index + 1 {
+            let node = NodeId(index: node_index)
+            let row = typed.row(body, node) ?? continue
+            let capture = match body.names[row] {
+                Some(typed.Resolution.CaptureIndex(capture)) => capture
+                _ => continue
+            }
+            if capture < 0 || capture >= found.len() {
+                continue
+            }
+            let start = view.start(syntax, node)
+            let stop = view.end(syntax, node)
+            if !within(start, stop, first, end)
+                || nested.any(
+                    fn(pair) {
+                        let (inner_start, inner_end) = pair
+                        within(start, stop, inner_start, inner_end)
+                    },
+                ) {
+                continue
+            }
+            let span = Span(start, end: stop)
+            if let Some(previous) = found[capture] {
+                if previous.start <= start {
+                    continue
+                }
+            }
+            found[capture] = Some(span)
+        }
+        break
+    }
+    found
+}
+
+fn within(start: Int, end: Int, outer_start: Int, outer_end: Int) -> Bool {
+    outer_start <= start && end <= outer_end
+}

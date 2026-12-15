@@ -1,0 +1,340 @@
+import diagnostics.Source
+import memory_captures
+import memory_report
+import memory_report.Action
+import memory_report.Crossing
+import memory_report.Decision
+import query_inputs
+import tool_locations.Location
+import wirm
+import wirm.Body
+import wirm.Callee
+import wirm.Mode
+import wirm.Operand
+import wirm.Ownership
+import wirm.Place
+import wirm.Proj
+import wirm.Program
+import wirm.Root
+import wirm.Span
+import world
+
+pub fn decisions(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    index: Int,
+    elements: Map<(Int, Int), memory_report.Element>,
+) -> List<Decision> {
+    let body = program.bodies[index]
+    let module = body.module - snapshot.analysis.program.world.hosts
+    let source = snapshot.units.get(module) ?? return []
+    var found = List<Decision>()
+    for pc in 0..body.ops.len() {
+        let span = Span(start: body.span_starts[pc], end: body.span_ends[pc])
+        if let Some(layout) = built_layout(snapshot, program, body, pc, span, elements) {
+            found.push(decision(program, source, Action.Built(layout), 0, span))
+            continue
+        }
+        let name = row(body, pc)
+        match name {
+            "Call" => {
+                let callee = wirm.callee_at(body.words, at(body, pc, "callee"))
+                if let Callee.ToBuiltin(id) = callee {
+                    if let Some(builtin) = builtin(snapshot, program, id) {
+                        if builtin.operation == world.CheckedOperation.ChannelSend {
+                            let reg = body.words[at(body, pc, "start")] + 1
+                            if let Some((seat, mode)) = seat(body, pc, reg) {
+                                let crossing = crossing(
+                                    wirm.class_of(body.classes[seat]),
+                                    mode,
+                                )
+                                let site = Span(
+                                    start: body.span_starts[seat],
+                                    end: body.span_ends[seat],
+                                )
+                                found.push(
+                                    decision(
+                                        program,
+                                        source,
+                                        Action.Sent(crossing),
+                                        0,
+                                        site,
+                                    ),
+                                )
+                            }
+                            continue
+                        }
+                    }
+                }
+                let writebacks = body.words[at(body, pc, "writebacks")]
+                let called = callee_name(snapshot, program, callee)
+                for writeback in program.writebacks.items[writebacks] {
+                    let action = match writeback.source.mode {
+                        Mode.Copied => Action.Shared(called)
+                        Mode.Moved | Mode.Borrowed => Action.Threaded(called)
+                    }
+                    found.push(
+                        decision(
+                            program,
+                            source,
+                            action,
+                            writeback.source.place.path.index,
+                            writeback.span,
+                        ),
+                    )
+                }
+            }
+            "Spawn" => {
+                let reg = body.words[at(body, pc, "source")]
+                if let Some(earlier) = assigned(body, pc, reg) {
+                    if row(body, earlier) == "Closure" {
+                        let target = body.words[at(body, earlier, "body")]
+                        let captures = body.words[at(body, earlier, "captures")]
+                        let thunk = program.bodies[target]
+                        let names = memory_captures.names(snapshot, program, target)
+                        let sources = program.captures.items[captures]
+                        for capture in 0..min(sources.len(), thunk.captures.len()) {
+                            let mode = match sources[capture] {
+                                wirm.CaptureSource.Snapshot(operand) => operand.mode
+                                wirm.CaptureSource.Shared(_) |
+                                    wirm.CaptureSource.Boxed(_) => Mode.Copied
+                            }
+                            let site = names[capture] ?? span
+                            let crossing = crossing(thunk.captures[capture].class, mode)
+                            found.push(
+                                decision(
+                                    program,
+                                    source,
+                                    Action.Captured(crossing),
+                                    0,
+                                    site,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            "ReadPath" => {
+                let read = wirm.operand_at(body.words, at(body, pc, "source"))
+                let path = read.place.path.index
+                if let Some(Proj.AtSlice(_)) = program.paths.items[path].last() {
+                    found.push(decision(program, source, Action.Sliced, path, span))
+                }
+            }
+            "WritePath" => {
+                let source_operand = wirm.operand_at(body.words, at(body, pc, "source"))
+                if whole_local(source_operand.place).is_some()
+                    && source_operand.mode != Mode.Borrowed {
+                    let target = wirm.place_at(body.words, at(body, pc, "target"))
+                    found.push(
+                        decision(
+                            program,
+                            source,
+                            Action.Written,
+                            target.path.index,
+                            span,
+                        ),
+                    )
+                }
+            }
+            "TupleWrite" => {
+                let path = body.words[at(body, pc, "path")]
+                found.push(decision(program, source, Action.Written, path, span))
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn built_layout(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    body: Body,
+    pc: Int,
+    span: Span,
+    elements: Map<(Int, Int), memory_report.Element>,
+) -> String? {
+    match row(body, pc) {
+        "Call" => {
+            let callee = wirm.callee_at(body.words, at(body, pc, "callee"))
+            let count = body.words[at(body, pc, "count")]
+            let writebacks = body.words[at(body, pc, "writebacks")]
+            match callee {
+                Callee.ToStruct(_) | Callee.ToVariant(_, _) if writebacks == 0 =>
+                    Some(memory_report.aggregate(count))
+                Callee.ToBuiltin(id) if is_list_new(
+                    snapshot,
+                    program,
+                    id,
+                ) => match elements[(span.start, span.end)] {
+                    Some(element) => memory_report.list_layout(element, 0)
+                    None => None
+                }
+                _ => None
+            }
+        }
+        "Tuple" => Some(memory_report.aggregate(body.words[at(body, pc, "count")]))
+        "Some" => Some(memory_report.aggregate(1))
+        "None" | "VariantRef" => Some(memory_report.aggregate(0))
+        "List" => {
+            let count = body.words[at(body, pc, "count")]
+            match elements[(span.start, span.end)] {
+                Some(element) => memory_report.list_layout(element, count)
+                None => None
+            }
+        }
+        _ => None
+    }
+}
+
+fn builtin(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    id: wirm.BuiltinId,
+) -> world.Builtin? {
+    let identity = program.builtins.items[id.index]
+    snapshot
+        .analysis
+        .program
+        .world
+        .builtins
+        .filter(fn(known) { known.identity == identity })
+        .get(0)
+}
+
+fn is_list_new(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    id: wirm.BuiltinId,
+) -> Bool {
+    let found = snapshot.analysis.program.world
+    match builtin(snapshot, program, id) {
+        Some(known) => known.name == "List" && known.module == found.prelude
+        None => false
+    }
+}
+
+fn callee_name(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    callee: Callee,
+) -> String? {
+    match callee {
+        Callee.ToFunction(id) => function_name(snapshot, program, id)
+        Callee.ToDictionary(id) => {
+            let function = program.dictionary_calls.items[id.index].function
+            function_name(snapshot, program, function)
+        }
+        Callee.ToBuiltin(id) =>
+            builtin(snapshot, program, id).map(fn(known) { known.name })
+        _ => None
+    }
+}
+
+fn function_name(
+    snapshot: query_inputs.Snapshot,
+    program: Program,
+    id: wirm.FunctionId,
+) -> String? {
+    let body = program.functions[id.index].body.index
+    match program.requests[body].definition {
+        wirm.Definition.FunctionDef(index) =>
+            Some(snapshot.analysis.program.world.fns[index].name)
+        _ => None
+    }
+}
+
+fn decision(
+    program: Program,
+    source: Source,
+    action: Action,
+    path: Int,
+    span: Span,
+) -> Decision {
+    var hops = 0
+    for step in program.paths.items[path] {
+        match step {
+            Proj.AtSlice(_) => {}
+            _ => {
+                hops += 1
+            }
+        }
+    }
+    Decision(action, hops, at: Location(source, start: span.start, end: span.end))
+}
+
+fn row(body: Body, pc: Int) -> String {
+    body.table.rows[body.ops[pc]].name
+}
+
+fn at(body: Body, pc: Int, field: String) -> Int {
+    let row = body.table.rows[body.ops[pc]]
+    var word = body.starts[pc]
+    for part in row.operands {
+        if part.name == field {
+            return word
+        }
+        word += wirm.width(part.kind)
+    }
+    panic("instruction `{row.name}` has no `{field}` operand")
+}
+
+fn whole_local(place: Place) -> Int? {
+    match place.root {
+        Root.Local(reg) if place.path.index == 0 => Some(reg.index)
+        _ => None
+    }
+}
+
+fn assigned(body: Body, pc: Int, reg: Int) -> Int? {
+    for earlier in (0..pc).reversed() {
+        let name = row(body, earlier)
+        let fields = body.table.rows[body.ops[earlier]].operands
+        if fields.get(0).map(fn(field) { field.name }) == Some("dst")
+            && body.words[body.starts[earlier]] == reg {
+            return Some(earlier)
+        }
+        if name == "Store" {
+            let target = wirm.place_at(body.words, at(body, earlier, "target"))
+            let source = wirm.operand_at(body.words, at(body, earlier, "source"))
+            if whole_local(target) == Some(reg) && whole_local(source.place).is_some()
+                && source.mode != Mode.Borrowed {
+                return Some(earlier)
+            }
+        }
+    }
+    None
+}
+
+fn seat(body: Body, pc: Int, reg: Int) -> (Int, Mode)? {
+    var before = pc
+    var wanted = reg
+    loop {
+        let earlier = assigned(body, before, wanted) ?? return None
+        match row(body, earlier) {
+            "Load" => {
+                let source = wirm.operand_at(body.words, at(body, earlier, "source"))
+                return Some((earlier, source.mode))
+            }
+            "Assign" => {
+                let source = wirm.operand_at(body.words, at(body, earlier, "source"))
+                if let Some(local) = whole_local(source.place) {
+                    before = earlier
+                    wanted = local
+                } else {
+                    return Some((earlier, Mode.Moved))
+                }
+            }
+            _ => return Some((earlier, Mode.Moved))
+        }
+    }
+}
+
+fn crossing(class: Ownership, mode: Mode) -> Crossing {
+    match (class, mode) {
+        (Ownership.Linear | Ownership.Resource, _) => Crossing.Moved
+        (Ownership.Counted, Mode.Moved) => Crossing.IfUnshared
+        _ => Crossing.Copied
+    }
+}
