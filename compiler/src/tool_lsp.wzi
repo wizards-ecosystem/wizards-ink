@@ -1302,7 +1302,9 @@ fn publish_one(
     version: Int?,
     diagnostics: List<json.Value>,
 ) {
-    server.outbox.push(Outgoing.Diagnostics(PublishDiagnostics(uri, diagnostics, version)))
+    server
+        .outbox
+        .push(Outgoing.Diagnostics(PublishDiagnostics(uri, diagnostics, version)))
 }
 
 fn show(server: inout Server, why: String) {
