@@ -131,15 +131,19 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         });
     }
     let launched = locked_sources(run.file.as_deref(), &analyzed.modules)?;
-    let allowance =
-        tests_permitted(&tests, &run.allow, run.deny_all)?.with_locked(launched.sources);
+    let allowance = Allowance::parse(&run.allow, run.deny_all)
+        .map_err(|error| Failure::Message {
+            code: "bad-allowance",
+            message: allowance_error(&error),
+        })?
+        .with_locked(launched.sources);
+    let launch = tests_permitted(tests, allowance)?;
     if !run.json {
         outln!("running {running} test{}", plural(running))?;
     }
-    let mut log = run
-        .audit
-        .as_ref()
-        .map(|_| AuditLog::new(allowance.mode(), &units).acknowledging(launched.acknowledged));
+    let mut log = run.audit.as_ref().map(|_| {
+        AuditLog::new(launch.allowance().mode(), &units).acknowledging(launched.acknowledged)
+    });
     let passed = (|| -> Result<bool, Failure> {
         let observations = if observing {
             let matrix = run.fault_matrix.then_some((&world, matrix_options));
@@ -147,10 +151,9 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
                 &analyzed.checked,
                 &units,
                 seed,
-                &tests,
+                &launch,
                 profile,
                 matrix,
-                &allowance,
                 log.as_mut(),
             )
             .map_err(execution_preparation)?;
@@ -160,8 +163,8 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         };
         let outcome = match &observations {
             Some(observed) => &observed.outcome,
-            None => &tests
-                .run(seed, profile, &allowance, log.as_mut())
+            None => &launch
+                .run(seed, profile, log.as_mut())
                 .map_err(|error| execution_preparation(error.to_string()))?,
         };
         let complete = observations.as_ref().is_none_or(observations_complete);
@@ -243,19 +246,15 @@ fn report_refusing_diagnostics(session: &Session, json: bool) -> Result<bool, Fa
 }
 
 fn tests_permitted(
-    tests: &wizvm::testing::Tests<'_>,
-    allow: &[String],
-    deny_all: bool,
-) -> Result<Allowance, Failure> {
-    let allowance = Allowance::parse(allow, deny_all).map_err(|error| Failure::Message {
-        code: "bad-allowance",
-        message: allowance_error(&error),
-    })?;
-    match tests.admit(&allowance) {
-        Ok(natives) => {
+    tests: wizvm::testing::Tests<'_>,
+    allowance: Allowance,
+) -> Result<wizvm::testing::AdmittedTests<'_>, Failure> {
+    match tests.admit(allowance) {
+        Ok((launch, natives)) => {
+            let allowance = launch.allowance();
             super::run::warn_unconfined_child(allowance.mode(), allowance.permits("process"))?;
             super::run::warn_unconfined_native(&natives)?;
-            Ok(allowance)
+            Ok(launch)
         }
         Err(refusal) => Err(Failure::Message {
             code: "authority-withheld",

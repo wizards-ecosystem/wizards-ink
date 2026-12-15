@@ -49,6 +49,12 @@ pub struct Tests<'program> {
     total: usize,
 }
 
+#[derive(Debug)]
+pub struct AdmittedTests<'program> {
+    tests: Tests<'program>,
+    allowance: Allowance,
+}
+
 impl<'program> Tests<'program> {
     pub fn select(program: &'program Program, filter: Option<&str>) -> Self {
         let mut selected = Vec::new();
@@ -81,11 +87,22 @@ impl<'program> Tests<'program> {
         self.total
     }
 
-    pub fn admit(&self, allowance: &Allowance) -> Result<Vec<NativeReach>, LaunchRefusal> {
-        Launch::admit_tests(self.program, &self.selected, allowance)
+    pub fn admit(
+        self,
+        allowance: Allowance,
+    ) -> Result<(AdmittedTests<'program>, Vec<NativeReach>), LaunchRefusal> {
+        let reached = Launch::admit_tests(self.program, &self.selected, &allowance)?;
+        Ok((
+            AdmittedTests {
+                tests: self,
+                allowance,
+            },
+            reached,
+        ))
     }
 
-    pub fn run(
+    /// Each test sees its own denials. Command-line launches first admit the entire selection.
+    pub fn run_bounded(
         &self,
         seed: u64,
         profile: ExecutionProfile,
@@ -99,29 +116,6 @@ impl<'program> Tests<'program> {
                 .err()
                 .map(|failure| *failure))
         })
-    }
-
-    pub fn run_with_coverage(
-        &self,
-        units: &[impl LoadedModule],
-        seed: u64,
-        profile: ExecutionProfile,
-        allowance: &Allowance,
-        audit: Option<&mut AuditLog>,
-    ) -> Result<(TestOutcome, Report), String> {
-        let mut coverage = Report::empty(self.program, units);
-        let outcome = self.run_each(seed, allowance, audit, |driver, index, launch| {
-            let mut vm =
-                Vm::start(self.program, driver, profile).map_err(|error| error.to_string())?;
-            vm.enable_coverage()?;
-            let failure = vm
-                .call_test_launched(index, launch)
-                .err()
-                .map(|failure| *failure);
-            coverage.merge(vm.take_coverage(units).expect("enabled coverage"));
-            Ok::<_, String>(failure)
-        })?;
-        Ok((outcome, coverage))
     }
 
     fn run_each<E>(
@@ -162,5 +156,78 @@ impl<'program> Tests<'program> {
             });
         }
         Ok(TestOutcome { tests })
+    }
+}
+
+impl<'program> AdmittedTests<'program> {
+    pub fn selection(&self) -> &Tests<'program> {
+        &self.tests
+    }
+
+    pub fn allowance(&self) -> &Allowance {
+        &self.allowance
+    }
+
+    pub fn run(
+        &self,
+        seed: u64,
+        profile: ExecutionProfile,
+        audit: Option<&mut AuditLog>,
+    ) -> Result<TestOutcome, ExecutionError> {
+        self.tests
+            .run_bounded(seed, profile, &self.allowance, audit)
+    }
+
+    pub fn run_with_coverage(
+        &self,
+        seed: u64,
+        profile: ExecutionProfile,
+        audit: Option<&mut AuditLog>,
+    ) -> Result<(TestOutcome, Report), String> {
+        let program = self.tests.program;
+        if !program.has_failure_metadata() {
+            return Err("compiler failure metadata is unavailable for coverage".to_string());
+        }
+        let modules: Vec<_> = program
+            .world
+            .modules
+            .iter()
+            .skip(wizir::language::std_modules())
+            .zip(program.locations.parts())
+            .map(|(name, (path, source))| ImageModule { name, path, source })
+            .collect();
+        let mut coverage = Report::empty(program, &modules);
+        let outcome =
+            self.tests
+                .run_each(seed, &self.allowance, audit, |driver, index, launch| {
+                    let mut vm =
+                        Vm::start(program, driver, profile).map_err(|error| error.to_string())?;
+                    vm.enable_coverage()?;
+                    let failure = vm
+                        .call_test_launched(index, launch)
+                        .err()
+                        .map(|failure| *failure);
+                    coverage.merge(vm.take_coverage(&modules).expect("enabled coverage"));
+                    Ok::<_, String>(failure)
+                })?;
+        Ok((outcome, coverage))
+    }
+}
+
+struct ImageModule<'program> {
+    name: &'program str,
+    path: &'program str,
+    source: &'program str,
+}
+
+impl LoadedModule for ImageModule<'_> {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn path(&self) -> &str {
+        self.path
+    }
+    fn source(&self) -> &str {
+        self.source
     }
 }

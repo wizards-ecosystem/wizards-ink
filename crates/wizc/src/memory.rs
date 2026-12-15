@@ -338,6 +338,8 @@ fn function_reports(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                 .collect()
         })
         .collect();
+    let tests: std::collections::HashSet<_> =
+        program.tests.iter().map(|body| body.0 as usize).collect();
     let mut reports = Vec::new();
     for (body_index, body) in program.bodies.iter().enumerate() {
         if world.is_prelude(body.module) || derived.contains(&body_index) {
@@ -361,7 +363,11 @@ fn function_reports(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
             continue;
         }
         reports.push(FnMemory {
-            function: body.name.clone(),
+            function: if tests.contains(&body_index) {
+                format!("test \"{}\"", body.name)
+            } else {
+                body.name.clone()
+            },
             at: session.location_of(module_index, body.span)?,
             decisions,
         });

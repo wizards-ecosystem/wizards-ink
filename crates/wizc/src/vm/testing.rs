@@ -1,7 +1,7 @@
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome};
 use wizexec::authority::{Allowance, AuditLog};
-use wizvm::testing::Tests;
+use wizvm::testing::{AdmittedTests, Tests};
 
 use super::compile;
 use super::fault_matrix::{self, MatrixProgram, SimulationWorld, bounds};
@@ -59,30 +59,39 @@ pub fn run_tests_launched(
     audit: Option<&mut AuditLog>,
 ) -> Result<TestOutcome, wizexec::interp::ExecutionError> {
     let program = compile(checked, units)?;
-    Tests::select(&program, filter).run(seed, profile, allowance, audit)
+    Tests::select(&program, filter).run_bounded(seed, profile, allowance, audit)
 }
 
-#[expect(clippy::too_many_arguments, reason = "one launch's inputs")]
 pub fn run_tests_observed_launched(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     seed: u64,
-    tests: &Tests<'_>,
+    launch: &AdmittedTests<'_>,
     profile: wizexec::execution::ExecutionProfile,
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
-    allowance: &Allowance,
     audit: Option<&mut AuditLog>,
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
         world.validate_borrowed()?;
     }
+    let tests = launch.selection();
     let program = tests.program();
     if !super::belongs_to(program, checked) {
         return Err(wizexec::interp::ExecutionError::ProgramMismatch.to_string());
     }
     crate::interp::validate_execution(checked, units).map_err(|error| error.to_string())?;
-    let (outcome, coverage) = tests.run_with_coverage(units, seed, profile, allowance, audit)?;
+    if !checked.world.fns.iter().all(|function| {
+        program
+            .world
+            .fn_sites
+            .contains_key(&(function.module, function.site, 0))
+    }) {
+        return Err(
+            "coverage requires every function, including those no test reaches".to_string(),
+        );
+    }
+    let (outcome, coverage) = launch.run_with_coverage(seed, profile, audit)?;
     let subject = MatrixProgram {
         program,
         checked,
@@ -93,7 +102,7 @@ pub fn run_tests_observed_launched(
             run_matrices(
                 subject,
                 tests.indices(),
-                (seed, profile, allowance),
+                (seed, profile, launch.allowance()),
                 scenario,
             )
         })
