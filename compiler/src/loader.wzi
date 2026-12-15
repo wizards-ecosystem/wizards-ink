@@ -150,7 +150,8 @@ fn standard_module(
     let key = ModuleKey(package: "std", name)
     let found = outlined(text, program.names)
     program.outlines[key] = found.outline
-    Ok(Module(key, path: "std/{name}.wzi", outlined: found))
+    let path = if name == "prelude" { "<prelude>" } else { "<std.{name}>" }
+    Ok(Module(key, path, outlined: found))
 }
 
 /// One loaded program module: its key, its path in the workspace and its outline.

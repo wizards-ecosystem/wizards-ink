@@ -105,11 +105,7 @@ fn module_name(module: Module) -> String {
 /// directory, and one outside it by its name.
 fn shown(module: Module, root: String?) -> String {
     if module.key.package == "std" {
-        return if module.key.name == "prelude" {
-            "<prelude>"
-        } else {
-            "<std.{module.key.name}>"
-        }
+        return module.path
     }
     let directory = match root {
         Some(directory) => directory
