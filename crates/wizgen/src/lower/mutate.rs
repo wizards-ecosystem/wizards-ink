@@ -113,7 +113,15 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             (B::BytesNumber(Operation::Read, number, endian), []) => {
                 self.read_number(dst, start, number, endian)?;
             }
-            (_, [receiver]) if receiver.param == 0 => {
+            (
+                B::BytesNumber(Operation::Write | Operation::Push, ..)
+                | B::ListSort
+                | B::ListSwap
+                | B::ListPush
+                | B::BytesPush
+                | B::ListPop,
+                [receiver],
+            ) if receiver.param == 0 => {
                 self.update_sequence(dst, kind, start, receiver)?;
             }
             (B::ListConcat | B::BytesConcat, []) if count == 2 => {
