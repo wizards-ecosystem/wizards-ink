@@ -28,6 +28,28 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.admission(abi::Admission::Synthetic);
     }
 
+    pub(super) fn require_frame(&mut self) {
+        let floor = self.b.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            self.ctx,
+            abi::CONTEXT_FLOOR,
+        );
+        let sp = self.b.ins().get_stack_pointer(types::I64);
+        let room = self.b.ins().icmp(IntCC::UnsignedGreaterThan, sp, floor);
+        let ready = self.b.create_block();
+        let failed = self.b.create_block();
+        self.b.ins().brif(room, ready, &[], failed, &[]);
+        self.b.switch_to_block(failed);
+        self.b.set_cold_block(failed);
+        let site = self.site();
+        self.b
+            .ins()
+            .call(self.runtime.stack_exhausted, &[self.ctx, site]);
+        self.propagate();
+        self.b.switch_to_block(ready);
+    }
+
     pub(super) fn enter(&mut self) {
         let admission = self.context_word(abi::CONTEXT_ADMISSION);
         self.admission(abi::Admission::Guest);
@@ -103,6 +125,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let id = self.compiler.declare(target)?;
         let function = self.compiler.module.declare_func_in_func(id, self.b.func);
+        self.require_frame();
         let mut writebacks = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             if param.mode == ParamMode::Inout {

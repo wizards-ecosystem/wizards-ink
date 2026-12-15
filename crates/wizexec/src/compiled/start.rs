@@ -8,7 +8,14 @@ use super::object::{Objects, Release};
 use crate::execution::{ConfigurationError, ExecutionProfile, FUEL};
 use crate::runtime::RuntimeDriver;
 
+struct PendingClose {
+    close: abi::Close,
+    value: NonNull<Header>,
+    depth: u32,
+}
+
 struct Task<'run, 'data> {
+    pending: Vec<PendingClose>,
     memory: &'run RefCell<Objects<'data>>,
     unwind: Unwind,
     driver: &'run mut dyn RuntimeDriver,
@@ -49,7 +56,10 @@ pub unsafe fn run(
         enter(&memory, profile, floor, driver, |context| {
             context.constants = slots.as_mut_ptr();
             // SAFETY: The entry owns this stack and has a slot for each of its constants.
-            let status = unsafe { entry(context) };
+            let status = unsafe {
+                let status = entry(context);
+                finish_closes(context, status)
+            };
             for slot in slots {
                 if let Some(object) = NonNull::new(slot.owner) {
                     // SAFETY: Each initialized slot holds one count until this run ends.
@@ -80,6 +90,7 @@ pub fn enter(
     body: impl FnOnce(&mut Context) -> Status,
 ) -> Result<(), Failure> {
     let mut task = Task {
+        pending: Vec::new(),
         memory,
         driver,
         unwind: Unwind::default(),
@@ -346,16 +357,57 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
         };
         release = Release::Abandoned;
         // SAFETY: The table supplies the consuming entry for this concrete layout.
+        // At the floor, keep the obligation and unwind to a frame that can run it.
         let status = unsafe {
-            (*context).admission = abi::Admission::Cleanup;
-            close(context, value.as_ptr())
-        };
-        if status != abi::RETURNED {
-            if result == abi::UNWINDING {
-                // SAFETY: Both this failure and the earlier one are still pending.
-                unsafe { wizzy_suppress(context) };
+            if ptr::from_ref(&result).addr() <= (*context).floor {
+                let depth = (*context).depth;
+                active(context, |task| {
+                    task.pending.push(PendingClose {
+                        close,
+                        value,
+                        depth,
+                    });
+                    task.unwind.raise(Cause::Memory(Refused::Exhausted), None)
+                })
+            } else {
+                (*context).admission = abi::Admission::Cleanup;
+                let status = close(context, value.as_ptr());
+                finish_closes(context, status)
             }
-            result = abi::UNWINDING;
+        };
+        // SAFETY: The task retains the prior failure until all its closers return.
+        result = unsafe { merge(context, result, status) };
+    }
+}
+
+unsafe fn merge(context: *mut Context, earlier: Status, later: Status) -> Status {
+    if earlier == abi::UNWINDING && later == abi::UNWINDING {
+        // SAFETY: Both this failure and the earlier one are still pending.
+        unsafe { wizzy_suppress(context) };
+    }
+    earlier | later
+}
+
+unsafe fn finish_closes(context: *mut Context, mut status: Status) -> Status {
+    let mut work = Vec::new();
+    loop {
+        // SAFETY: Queued closers each hold one intact owner. Resume nested obligations
+        // before older siblings with the same permits occupied as at the point of release.
+        unsafe {
+            active(context, |task| work.extend(task.pending.drain(..).rev()));
+            let Some(PendingClose {
+                close,
+                value,
+                depth,
+            }) = work.pop()
+            else {
+                return status;
+            };
+            let saved = std::mem::replace(&mut (*context).depth, depth);
+            (*context).admission = abi::Admission::Cleanup;
+            let result = close(context, value.as_ptr());
+            (*context).depth = saved;
+            status = merge(context, status, result);
         }
     }
 }
@@ -405,6 +457,19 @@ pub unsafe extern "C" fn wizzy_trap(context: *mut Context, kind: u32, site: Site
     unsafe {
         active(context, |task| {
             task.unwind.raise(Cause::Trap(trap), Some(site))
+        })
+    }
+}
+
+/// # Safety
+/// The caller owns the running context and a site in its program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_stack_exhausted(context: *mut Context, site: SiteId) -> Status {
+    // SAFETY: The attempted call has not yet transferred any arguments.
+    unsafe {
+        active(context, |task| {
+            task.unwind
+                .raise(Cause::Memory(Refused::Exhausted), Some(site))
         })
     }
 }

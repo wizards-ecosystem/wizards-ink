@@ -89,6 +89,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .compiler
             .module
             .declare_func_in_func(function, self.b.func);
+        self.require_frame();
         self.synthetic();
         let call = self.b.ins().call(function, &[self.ctx]);
         let results = self.b.inst_results(call).to_vec();
