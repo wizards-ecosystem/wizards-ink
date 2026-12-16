@@ -165,7 +165,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         release,
         era: Era.Undecided,
         phase: Phase.Initialize,
-        implicit: query_service.new(input),
+        implicit: query_service.new(),
         workspaces: Map<String, Service>(),
     )
     loop {
@@ -924,7 +924,14 @@ fn legacy_call(
     }
     var request = query_accounting.new(connection.input.limits)
     var candidate = connection.implicit
-    let outcome = match query_service.call(caps, &candidate, name, arguments, &request) {
+    let outcome = match query_service.call(
+        caps,
+        connection.input,
+        &candidate,
+        name,
+        arguments,
+        &request,
+    ) {
         Ok(value) if !tool_rpc.object(value) =>
             Ok(tool_json.object([tool_json.member("result", value)]))
         answered => answered
@@ -1061,8 +1068,15 @@ fn workspace_call(
                 "at most {workspace_limit} workspaces may be open; call `{close_tool}`",
             )
         }
-        var service = query_service.new(connection.input)
-        let answer = try query_service.call(caps, &service, name, args, &request)
+        var service = query_service.new()
+        let answer = try query_service.call(
+            caps,
+            connection.input,
+            &service,
+            name,
+            args,
+            &request,
+        )
         let fields = match answer {
             json.Value.Object(fields) => fields
             _ => return Err("the compiler returned an invalid open result")
@@ -1091,7 +1105,14 @@ fn workspace_call(
     }
     if let Some(entry) = query_catalogue.lookup(name) {
         if !query_catalogue.needs_program(entry.question) {
-            return query_service.call(caps, &connection.implicit, name, args, &request)
+            return query_service.call(
+                caps,
+                connection.input,
+                &connection.implicit,
+                name,
+                args,
+                &request,
+            )
         }
     }
     let handle =
@@ -1103,6 +1124,7 @@ fn workspace_call(
     let without = fields.filter(fn(field) { field.key != "workspace" })
     let result = query_service.call(
         caps,
+        connection.input,
         &service,
         name,
         tool_json.object(without),

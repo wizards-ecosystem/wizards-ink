@@ -19,6 +19,7 @@ import resolve
 import resolve.ModuleKey
 import resolve.Program
 import tool_paths
+import toolchain
 import traits
 import world
 
@@ -39,6 +40,16 @@ pub struct Input {
     skill: String
     root: SourceRoot?
     toolchain: manifest.Toolchain
+}
+
+pub fn local(tree: toolchain.Tree, limits: query_accounting.Limits) -> Input {
+    Input(
+        limits,
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
 }
 
 pub struct Snapshot {

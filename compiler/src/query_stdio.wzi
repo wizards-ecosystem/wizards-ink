@@ -30,7 +30,7 @@ struct Shutdown {
 }
 
 pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
-    var service = query_service.new(input)
+    var service = query_service.new()
     tool_wire.write_line(
         Greeting(
             service: "wzi",
@@ -69,7 +69,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         let params = tool_json.get(request, "params") ?? tool_json.object([])
         var candidate = service
         var budget = query_accounting.new(input.limits)
-        let outcome = query_service.call(caps, &candidate, method, params, &budget)
+        let outcome = query_service.call(caps, input, &candidate, method, params, &budget)
         if let Some(field) = budget.stopped {
             tool_wire.write_line(failure(id, tool_limits.detail(input.limits, field)))
             continue

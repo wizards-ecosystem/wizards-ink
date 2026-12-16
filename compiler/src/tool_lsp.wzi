@@ -8,12 +8,12 @@ import lsp_paths
 import lsp_queue
 import lsp_wire
 import query_accounting
+import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
 import query_authority
 import query_facts
-import query_facts.Cursor
 import query_holes
 import query_members
 import query_prefix
@@ -99,22 +99,13 @@ struct ShowMessage {
 enum Event {
     Input(Bytes)
     Failed(String)
-    Prepared(serial: Int, replies: List<String>)
+    Prepared(serial: Int, candidate: Server, replies: List<String>)
 }
 
 enum Terminal {
     End
     Refused(Invalid)
     Failed(String)
-}
-
-struct Job {
-    id: json.Value
-    method: String
-    snapshot: Snapshot
-    cursor: Cursor
-    completion: Completion
-    documents: Map<String, Document>
 }
 
 struct Completion {
@@ -149,7 +140,11 @@ fn read_input(live: process.Child, events: Channel<Event>) -> Result<(), String>
     }
 }
 
-pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), String>
+pub fn serve(
+    caps: Caps,
+    tree: toolchain.Tree,
+    limits: query_accounting.Limits,
+) -> Result<(), String>
     uses env, fs.read, io, process
 {
     let live = try tool_files.input(caps, tree)
@@ -158,7 +153,7 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
     scope {
         var server = Server(
             phase: Phase.AwaitingInitialize,
-            service: query_service.new(input),
+            service: query_service.new(),
             documents: Map<String, Document>(),
             published: Map<String, String>(),
             release,
@@ -183,7 +178,6 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
         var workers = List<Task<()>>()
         var active_id: json.Value? = None
         var generation = 0
-        var candidate: Server? = None
         loop {
             if workers.len() == 0 {
                 if let Some(pending) = lsp_queue.pop(&queue) {
@@ -217,55 +211,29 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                             lsp_wire.write_encoded(cancellation(id))
                             continue
                         }
-                        generation += 1
-                        active_id = Some(id)
-                        let serial = generation
-                        if let Some(job) = feature_job(server, message, id) {
-                            workers.push(
-                                spawn {
-                                    let reply = match snapshot_feature(job) {
-                                        Ok(value) => tool_rpc.result(job.id, value)
-                                        Err((code, why)) =>
-                                            tool_rpc.error(Some(job.id), code, why)
-                                    }
-                                    events.send(Event.Prepared(serial, replies: [reply]))
-                                },
-                            )
-                        } else {
-                            var current = server
-                            dispatch(caps, &current, message, method)
-                            let replies = current.outbox
-                            current.outbox = []
-                            candidate = Some(current)
-                            workers.push(
-                                spawn {
-                                    let encoded = replies.map(encode)
-                                    events.send(Event.Prepared(serial, replies: encoded))
-                                },
-                            )
-                        }
-                    } else {
-                        var current = server
-                        dispatch(caps, &current, message, method)
-                        let encoded = current.outbox.map(encode)
-                        current.outbox = []
-                        if let Some(why) = answer_refusal(
-                            server.service.input.limits,
-                            encoded,
-                        ) {
-                            if method == Method.Initialized {
-                                server.phase = Phase.Ready
-                            }
-                            show(&server, "Wizzy: diagnostics were not published: {why}")
-                            flush(&server)
-                        } else {
-                            server = current
-                            for reply in encoded {
-                                lsp_wire.write_encoded(reply)
-                            }
-                        }
-                        continue
                     }
+                    generation += 1
+                    active_id = message.id
+                    let serial = generation
+                    let base = server
+                    let access = delegate(caps)
+                    workers.push(
+                        spawn {
+                            let input = query_inputs.local(tree, limits)
+                            let (candidate, replies) = prepare(
+                                receive(access),
+                                input,
+                                base,
+                                message,
+                                method,
+                            )
+                            events.send(Event.Prepared(serial, candidate, replies))
+                        },
+                    )
+                } else if let Some(overflow) = queue.overflow {
+                    reader.cancel()
+                    reject(overflow)
+                    return Err(overflow.message)
                 } else if let Some(reason) = terminal {
                     reader.cancel()
                     return match reason {
@@ -307,7 +275,6 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                                         ?? panic("an active worker has a handle")
                                 worker.cancel()
                                 active_id = None
-                                candidate = None
                                 lsp_wire.write_encoded(cancellation(cancelled))
                             }
                             Ok(_) => {}
@@ -321,26 +288,14 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
                         }
                     }
                 }
-                Event.Prepared(serial, replies) => {
+                Event.Prepared(serial, candidate, replies) => {
                     if serial != generation || workers.len() == 0 {
                         continue
                     }
                     let worker = workers.pop() ?? panic("an active worker has a handle")
                     worker.join()
-                    let id = active_id ?? panic("an active worker has a request id")
                     active_id = None
-                    if let Some(why) = answer_refusal(
-                        server.service.input.limits,
-                        replies,
-                    ) {
-                        candidate = None
-                        lsp_wire.write_encoded(tool_rpc.error(Some(id), -32803, why))
-                        continue
-                    }
-                    if let Some(current) = candidate {
-                        server = current
-                        candidate = None
-                    }
+                    server = candidate
                     for reply in replies {
                         lsp_wire.write_encoded(reply)
                     }
@@ -350,17 +305,52 @@ pub fn serve(caps: Caps, input: Input, tree: toolchain.Tree) -> Result<(), Strin
     }
 }
 
-fn answer_refusal(limits: query_accounting.Limits, replies: List<String>) -> String? {
-    var used = 0
-    for reply in replies {
-        let bytes = reply.byte_count()
-        if bytes > limits.answer_bytes - used {
-            let (code, message) = query_accounting.failure(limits, "answer_bytes")
-            return Some("{code}: {message}")
-        }
-        used += bytes
+fn prepare(
+    caps: Caps,
+    input: Input,
+    base: Server,
+    message: Message,
+    method: Method,
+) -> (Server, List<String>)
+    uses env, fs.read
+{
+    var candidate = base
+    dispatch(caps, input, &candidate, message, method)
+    let why = match encode_replies(input.limits, candidate.outbox) {
+        Ok(replies) => return (Server(..candidate, outbox: []), replies)
+        Err(why) => why
     }
-    None
+    if let Some(id) = message.id {
+        return (base, [tool_rpc.error(Some(id), -32803, why)])
+    }
+    var previous = base
+    if method == Method.Initialized {
+        previous.phase = Phase.Ready
+    }
+    let warning = ShowMessage(
+        kind: 1,
+        message: "Wizzy: diagnostics were not published: {why}",
+    )
+    (previous, [encode(Outgoing.ShowMessage(warning))])
+}
+
+fn encode_replies(
+    limits: query_accounting.Limits,
+    replies: List<Outgoing>,
+) -> Result<List<String>, String> {
+    var remaining = limits.answer_bytes
+    var encoded = List<String>()
+    for reply in replies {
+        let text = encode(reply)
+        let bytes = text.byte_count()
+        if bytes > remaining {
+            let (code, message) = query_accounting.failure(limits, "answer_bytes")
+            return Err("{code}: {message}")
+        }
+        remaining -= bytes
+        encoded.push(text)
+    }
+    Ok(encoded)
 }
 
 fn encode(reply: Outgoing) -> String {
@@ -477,7 +467,13 @@ fn lifecycle(phase: Phase, method: Method) -> (Int, String)? {
     }
 }
 
-fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
+fn dispatch(
+    caps: Caps,
+    input: Input,
+    server: inout Server,
+    message: Message,
+    method: Method,
+)
     uses env, fs.read
 {
     if let Some(id) = message.id {
@@ -487,6 +483,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
                     error(&server, id, -32600, "the server is already initialized")
                 } else if let Err((code, why)) = initialize(
                     caps,
+                    input,
                     &server,
                     id,
                     message.params,
@@ -499,7 +496,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
                 server.outbox.push(Outgoing.Answer(id, json.Value.Null))
             }
             Method.Feature => {
-                match feature(caps, &server, message.method, message.params) {
+                match feature(caps, input, &server, message.method, message.params) {
                     Ok(answer) => server.outbox.push(Outgoing.Answer(id, answer))
                     Err((code, why)) => error(&server, id, code, why)
                 }
@@ -520,7 +517,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
                 }
             }
             Method.Document => {
-                match update(caps, &server, message.method, message.params) {
+                match update(caps, input, &server, message.method, message.params) {
                     Ok(()) => publish(&server)
                     Err(why) => show(&server, why)
                 }
@@ -566,6 +563,7 @@ fn settings(params: json.Value) -> Result<Settings, String> {
 
 fn initialize(
     caps: Caps,
+    input: Input,
     server: inout Server,
     id: json.Value,
     params: json.Value,
@@ -578,9 +576,10 @@ fn initialize(
     }
     var warning: String? = None
     if let Some(root) = chosen.root {
-        var request = query_accounting.new(server.service.input.limits)
+        var request = query_accounting.new(input.limits)
         if let Err(why) = query_service.open(
             caps,
+            input,
             &server.service,
             Target.Project(root),
             &request,
@@ -682,6 +681,7 @@ fn version(document: json.Value) -> Result<Int, String> {
 
 fn update(
     caps: Caps,
+    input: Input,
     server: inout Server,
     method: String,
     params: json.Value,
@@ -705,9 +705,10 @@ fn update(
         Err(why) => return Err("Wizzy: document was not {refused}: {why}")
     }
     if let Some(text) = change {
-        var request = query_accounting.new(server.service.input.limits)
+        var request = query_accounting.new(input.limits)
         if let Err(why) = query_service.change(
             caps,
+            input,
             &server.service,
             path,
             text,
@@ -829,13 +830,14 @@ fn position(params: json.Value) -> Result<(String, Position), String> {
 
 fn feature(
     caps: Caps,
+    input: Input,
     server: inout Server,
     method: String,
     params: json.Value,
 ) -> Result<json.Value, (Int, String)>
     uses env, fs.read
 {
-    var request = query_accounting.new(server.service.input.limits)
+    var request = query_accounting.new(input.limits)
     if method == "textDocument/codeAction" {
         if !server.quickfix {
             return Ok(json.Value.Array([]))
@@ -848,7 +850,7 @@ fn feature(
         let (_, _, path) = try invalid(document(params))
         let args = tool_json.object([tool_json.member("file", json.Value.Text(path))])
         let formatted = try failed(
-            query_service.call(caps, &server.service, "format", args, &request),
+            query_service.call(caps, input, &server.service, "format", args, &request),
         )
         let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Null)
         let (snapshot, index) = try failed(query_service.file_of(server.service, path))
@@ -864,6 +866,7 @@ fn feature(
         let (snapshot, change) = try invalid(
             query_service.rename(
                 caps,
+                input,
                 server.service,
                 path,
                 at,
@@ -877,55 +880,8 @@ fn feature(
     let (snapshot, cursor) = try invalid(
         query_service.selection(server.service, path, at, Units.Utf16),
     )
-    compute_feature(method, snapshot, cursor, server.completion, server.documents)
-}
-
-fn feature_job(server: Server, message: Message, id: json.Value) -> Job? uses env {
-    if message.method != "textDocument/completion"
-        && message.method != "textDocument/hover"
-        && message.method != "textDocument/definition" {
-        return None
-    }
-    let (path, at) = match position(message.params) {
-        Ok(position) => position
-        Err(_) => return None
-    }
-    let (snapshot, cursor) = match query_service.selection(
-        server.service,
-        path,
-        at,
-        Units.Utf16,
-    ) {
-        Ok(selected) => selected
-        Err(_) => return None
-    }
-    Some(
-        Job(
-            id,
-            method: message.method,
-            snapshot,
-            cursor,
-            completion: server.completion,
-            documents: server.documents,
-        ),
-    )
-}
-
-fn snapshot_feature(job: Job) -> Result<json.Value, (Int, String)> uses env {
-    compute_feature(job.method, job.snapshot, job.cursor, job.completion, job.documents)
-}
-
-fn compute_feature(
-    method: String,
-    snapshot: Snapshot,
-    cursor: Cursor,
-    completion: Completion,
-    documents: Map<String, Document>,
-) -> Result<json.Value, (Int, String)>
-    uses env
-{
     if method == "textDocument/completion" {
-        var request = query_accounting.new(snapshot.limits)
+        let completion = server.completion
         let (symbols, ranks) = match try invalid(
             query_members.at(snapshot, cursor, &request),
         ) {
@@ -990,7 +946,7 @@ fn compute_feature(
             [
                 tool_json.member(
                     "uri",
-                    json.Value.Text(document_uri_from(documents, location.source.name)),
+                    json.Value.Text(document_uri(server, location.source.name)),
                 ),
                 tool_json.member("range", tool_locations.range(location, Units.Utf16)),
             ],
@@ -1220,12 +1176,8 @@ fn completion_item(
 }
 
 fn document_uri(server: Server, path: String) -> String uses env {
-    document_uri_from(server.documents, path)
-}
-
-fn document_uri_from(documents: Map<String, Document>, path: String) -> String uses env {
     let key = tool_paths.absolute(path)
-    match documents[key] {
+    match server.documents[key] {
         Some(document) => document.uri
         None => lsp_paths.uri(path)
     }

@@ -15,10 +15,11 @@ pub struct Pending {
 pub struct Queue {
     entries: List<Pending>
     bytes: Int
+    overflow: Invalid?
 }
 
 pub fn empty() -> Queue {
-    Queue(entries: [], bytes: 0)
+    Queue(entries: [], bytes: 0, overflow: None)
 }
 
 pub fn admit(queue: inout Queue, frame: Frame) -> Result<json.Value?, Invalid> {
@@ -42,14 +43,18 @@ pub fn admit(queue: inout Queue, frame: Frame) -> Result<json.Value?, Invalid> {
             Err(invalid) => (Err(invalid), length)
         }
     }
+    if queue.overflow.is_some() {
+        return Ok(None)
+    }
     if queue.entries.len() >= 64 || queue.bytes + bytes > tool_wire.message_limit {
-        return Err(
+        queue.overflow = Some(
             Invalid(
                 id: None,
                 code: -32000,
                 message: "the LSP request backlog limit was exceeded",
             ),
         )
+        return Ok(None)
     }
     queue.entries.push(Pending(message, bytes, cancelled: false))
     queue.bytes += bytes

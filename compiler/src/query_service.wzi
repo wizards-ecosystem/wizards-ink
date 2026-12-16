@@ -43,7 +43,6 @@ pub struct Program {
 }
 
 pub struct Service {
-    input: Input
     programs: Map<ProgramKey, Program>
     by_file: Map<String, List<ProgramKey>>
     next_serial: Int
@@ -52,9 +51,8 @@ pub struct Service {
     explanations: Map<String, String>?
 }
 
-pub fn new(input: Input) -> Service {
+pub fn new() -> Service {
     Service(
-        input,
         programs: Map<ProgramKey, Program>(),
         by_file: Map<String, List<ProgramKey>>(),
         next_serial: 0,
@@ -116,6 +114,7 @@ fn program_at(service: Service, key: ProgramKey) -> Program {
 
 pub fn call(
     caps: Caps,
+    input: Input,
     service: inout Service,
     name: String,
     params: json.Value,
@@ -142,7 +141,7 @@ pub fn call(
                     tool_json.text(params, "root") ?? return Err("missing query root")
                 Target.Project(tool_paths.lexical(root))
             }
-            let program = try open(caps, &service, target, &request)
+            let program = try open(caps, input, &service, target, &request)
             let files = program.modules[0..program.count].map(fn(module) { module.path })
             Ok(tool_json.object([tool_json.member("files", tool_json.strings(files))]))
         }
@@ -150,7 +149,7 @@ pub fn call(
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let text =
                 tool_json.text(params, "source") ?? return Err("missing query source")
-            try change(caps, &service, file, Some(text), false, &request)
+            try change(caps, input, &service, file, Some(text), false, &request)
             Ok(tool_json.object([tool_json.member("ok", json.Value.Bool(true))]))
         }
         Question.Diagnostics => {
@@ -220,6 +219,7 @@ pub fn call(
             )
             let found = try transition(
                 caps,
+                input,
                 service,
                 file,
                 source,
@@ -264,11 +264,11 @@ pub fn call(
         Question.Explain => {
             let code =
                 tool_json.text(params, "code") ?? return Err("missing diagnostic code")
-            let found = try explanations(caps, &service)
+            let found = try explanations(caps, input.standard, &service)
             Ok(query_explanations.explanation(code, found[code]))
         }
         Question.Explained => {
-            let found = try explanations(caps, &service)
+            let found = try explanations(caps, input.standard, &service)
             Ok(tool_json.strings(query_explanations.codes(found)))
         }
         Question.Sarif => {
@@ -280,11 +280,11 @@ pub fn call(
                 rows.extend(try tool_sarif.checked_rows(program.snapshot))
             }
             let found = if rows.len() > 0 {
-                try explanations(caps, &service)
+                try explanations(caps, input.standard, &service)
             } else {
                 Map<String, String>()
             }
-            let release = manifest.shown(service.input.toolchain.release)
+            let release = manifest.shown(input.toolchain.release)
             tool_sarif.report(rows, found, release)
         }
         Question.Format => {
@@ -367,6 +367,7 @@ pub fn call(
                     ?? return Err("missing replacement name")
             let (_, change) = try rename(
                 caps,
+                input,
                 service,
                 file,
                 Position(line, column),
@@ -402,13 +403,17 @@ pub fn call(
     }
 }
 
-fn explanations(caps: Caps, service: inout Service) -> Result<Map<String, String>, String>
+fn explanations(
+    caps: Caps,
+    standard: String,
+    service: inout Service,
+) -> Result<Map<String, String>, String>
     uses fs.read
 {
     if let Some(known) = service.explanations {
         return Ok(known)
     }
-    let found = try query_explanations.load(caps, service.input.standard)
+    let found = try query_explanations.load(caps, standard)
     service.explanations = Some(found)
     Ok(found)
 }
@@ -484,6 +489,7 @@ pub fn answer(
 
 pub fn rename(
     caps: Caps,
+    input: Input,
     service: Service,
     file: String,
     at: Position,
@@ -499,7 +505,7 @@ pub fn rename(
         let cursor = try cursor_of(snapshot, index, file, at, units)
         let change = try query_rename.at(
             caps,
-            service.input,
+            input,
             root,
             snapshot,
             service.buffers,
@@ -573,6 +579,7 @@ fn transition_coordinate(params: json.Value, name: String) -> Result<Int, String
 
 pub fn transition(
     caps: Caps,
+    input: Input,
     service: Service,
     file: String,
     source: String,
@@ -591,7 +598,7 @@ pub fn transition(
     let (snapshot, index) = try file_of(service, file)
     query_transition.compare(
         caps,
-        service.input,
+        input,
         snapshot,
         index,
         source,
@@ -622,6 +629,7 @@ fn same(first: Target, second: Target) -> Bool uses env {
 
 pub fn open(
     caps: Caps,
+    input: Input,
     service: inout Service,
     target: Target,
     request: inout Request,
@@ -642,7 +650,7 @@ pub fn open(
     }
     let snapshot = try query_inputs.opened_for(
         caps,
-        service.input,
+        input,
         target,
         service.buffers,
         &request,
@@ -666,6 +674,7 @@ pub fn open(
 
 pub fn change(
     caps: Caps,
+    input: Input,
     service: inout Service,
     file: String,
     source: String?,
@@ -715,7 +724,15 @@ pub fn change(
     }
     for id in affected {
         let program = program_at(service, id)
-        next.programs[id] = try refresh(caps, next, program, path, source, &request)
+        next.programs[id] = try refresh(
+            caps,
+            input,
+            next,
+            program,
+            path,
+            source,
+            &request,
+        )
     }
     if add && !anchored && source.is_some() {
         let target = if tool_paths.virtual(file) {
@@ -725,7 +742,7 @@ pub fn change(
         }
         let snapshot = try query_inputs.opened_for(
             caps,
-            next.input,
+            input,
             target,
             next.buffers,
             &request,
@@ -743,6 +760,7 @@ pub fn change(
 
 fn refresh(
     caps: Caps,
+    input: Input,
     candidate: Service,
     program: Program,
     path: String,
@@ -754,7 +772,7 @@ fn refresh(
     if let (Some(text), Some(at)) = (source, program.by_path[path]) {
         if let Some(snapshot) = try query_inputs.revised(
             caps,
-            candidate.input,
+            input,
             program.target,
             program.snapshot,
             at,
@@ -770,7 +788,7 @@ fn refresh(
     }
     let snapshot = try query_inputs.opened_for(
         caps,
-        candidate.input,
+        input,
         program.target,
         candidate.buffers,
         &request,

@@ -1749,15 +1749,23 @@ edits share the request's source and program allowances. Each checked version
 has its own diagnostic ceiling. A speculative completion counts only the
 diagnostics in its answer.
 
-The query service, LSP and MCP encode typed replies with `std.json`.
-An error with no request ID omits the field. A reply to an explicit null
-ID keeps the field and its null value. LSP workers encode replies before
-the server checks cancellation and publishes the pending snapshot.
-The driver measures the encoded reply and sends those same bytes.
-A limit refusal discards the candidate. The size checks do not
-measure compiler work or allocation. Until the runtime can meter those per
-operation, the Wizzy driver refuses custom `work` and `storage` budgets and
-returns no usage profile.
+The query service holds programs and buffers. Each frontend supplies its
+toolchain, limits and file access when it calls the service. An MCP session
+keeps every workspace under its selected root. The query service, LSP and MCP
+encode typed replies with `std.json`. An error with no request ID omits the
+field. A reply to an explicit null ID keeps the field and its null value.
+
+The LSP input loop admits messages while a worker prepares one at a time.
+The worker starts from the last published state and checks the combined
+size as it encodes the replies. The input loop accepts the state and
+those exact bytes only from the active worker. Cancellation discards the
+pending state. After the first message exceeds a queue limit, the server
+still accepts cancellations while it drains the admitted messages, then
+reports the overflow once and exits.
+
+The size checks do not measure compiler work or allocation. Until the
+runtime can meter those per operation, the Wizzy driver refuses custom
+`work` and `storage` budgets and returns no usage profile.
 
 `authority-transition` checks the proposed source without publishing it. The service
 requires the expected revision and uses zero-based UTF-16 positions. The standalone

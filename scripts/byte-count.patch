@@ -412,15 +412,15 @@
  }
 --- a/src/tool_lsp.wzi
 +++ b/src/tool_lsp.wzi
-@@ -353,7 +353,7 @@
- fn answer_refusal(limits: query_accounting.Limits, replies: List<String>) -> String? {
-     var used = 0
+@@ -342,7 +342,7 @@
+     var encoded = List<String>()
      for reply in replies {
--        let bytes = reply.byte_count()
-+        let bytes = reply.encode_utf8().len()
-         if bytes > limits.answer_bytes - used {
+         let text = encode(reply)
+-        let bytes = text.byte_count()
++        let bytes = text.encode_utf8().len()
+         if bytes > remaining {
              let (code, message) = query_accounting.failure(limits, "answer_bytes")
-             return Some("{code}: {message}")
+             return Err("{code}: {message}")
 --- a/src/tool_mcp.wzi
 +++ b/src/tool_mcp.wzi
 @@ -999,7 +999,7 @@

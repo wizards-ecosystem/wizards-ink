@@ -196,17 +196,11 @@ fn run(
         }
         Err(why) => return Err(why)
     }
-    let input = Input(
-        limits,
-        standard: tree.standard,
-        skill: tree.skill,
-        root: None,
-        toolchain: tree.running,
-    )
+    let input = query_inputs.local(tree, limits)
     let release = tree.running.named
     match command {
         "serve" => query_stdio.serve(caps, input, release)
-        "lsp" => try tool_lsp.serve(caps, input, tree)
+        "lsp" => try tool_lsp.serve(caps, tree, limits)
         "query" => try ask(caps, input, parsed)
         "mcp" => try mcp(caps, input, parsed.values["--root"] ?? ".", release)
         "new" => return tool_scaffold.run(caps, tree, parsed.positionals[0])
@@ -290,9 +284,15 @@ fn ask(caps: Caps, input: Input, parsed: tool_args.Parsed) -> Result<(), String>
         (_, Some(file)) => tool_json.member("file", json.Value.Text(file))
         _ => tool_json.member("root", json.Value.Text("."))
     }
-    var service = query_service.new(input)
-    let _ = try request_answer(caps, &service, "open", tool_json.object([target]))
-    let answer = try request_answer(caps, &service, question, tool_json.object(params))
+    var service = query_service.new()
+    let _ = try request_answer(caps, input, &service, "open", tool_json.object([target]))
+    let answer = try request_answer(
+        caps,
+        input,
+        &service,
+        question,
+        tool_json.object(params),
+    )
     let shown = if brief { concise(answer) } else { answer }
     let output = "{json.write(shown)}\n"
     tool_limits.answer(true, input.limits, output, "")
@@ -303,14 +303,15 @@ fn ask(caps: Caps, input: Input, parsed: tool_args.Parsed) -> Result<(), String>
 
 fn request_answer(
     caps: Caps,
+    input: Input,
     service: inout query_service.Service,
     method: String,
     params: json.Value,
 ) -> Result<json.Value, String>
     uses env, fs.read, io, proc
 {
-    var request = query_accounting.new(service.input.limits)
-    let answer = query_service.call(caps, &service, method, params, &request)
+    var request = query_accounting.new(input.limits)
+    let answer = query_service.call(caps, input, &service, method, params, &request)
     tool_limits.check(true, request)
     answer
 }
