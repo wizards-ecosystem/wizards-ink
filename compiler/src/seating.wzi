@@ -14,9 +14,7 @@ import wirm.Place
 import wirm.Proj
 import wirm.Root
 
-/// Moves each copied writeback of the lowered body `b` that no one else can see during its call;
-/// `pinned` are the places the lowering keeps copied.
-pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
+pub fn candidates(program: wirm.Program, b: Body) -> (List<Int>, Bool) {
     var calls = List<Int>()
     var borrows = false
     for pc in 0..b.ops.len() {
@@ -31,14 +29,16 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
             }
         }
     }
-    if calls.len() == 0 {
-        return
-    }
-    let loans = if borrows {
-        loans_at_calls(program, b, calls.to_set())
-    } else {
-        Map<Int, List<Root>>()
-    }
+    (calls, borrows && calls.len() > 0)
+}
+
+pub fn seat(
+    program: inout wirm.Program,
+    b: inout Body,
+    pinned: List<Place>,
+    calls: List<Int>,
+    loans: Map<Int, List<Root>>,
+) {
     for pc in calls {
         let operands = disposition.derived(b, pc, "call") ?? continue
         let at = disposition.word_of(b, pc, operands[3])
@@ -61,15 +61,12 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
 }
 
 /// The loans that can reach each call, with overwritten registers retired before their reuse.
-fn loans_at_calls(
-    program: wirm.Program,
+pub fn loans_at_calls(
     b: Body,
+    starts: List<Int>,
     calls: Set<Int>,
+    indexed: ownership_flow.Liveness,
 ) -> Map<Int, List<Root>> {
-    let next = ownership_flow.control_edges(b)
-    let flows = (0..b.ops.len()).map(fn(pc) { ownership_flow.flow(program, b, pc) })
-    let indexed = ownership_flow.liveness(next, flows, b.registers)
-    let starts = disposition.block_starts(b)
     let entries = disposition.forward(
         b,
         starts,
@@ -77,7 +74,7 @@ fn loans_at_calls(
         fn(block, entry) {
             var state = entry
             for pc in starts[block]..starts[block + 1] {
-                step_loan(b, pc, flows[pc], &state)
+                step_loan(b, pc, indexed.flows[pc], &state)
             }
             state
         },
@@ -107,7 +104,7 @@ fn loans_at_calls(
                 }
                 out[pc] = roots
             }
-            step_loan(b, pc, flows[pc], &state)
+            step_loan(b, pc, indexed.flows[pc], &state)
         }
     }
     out

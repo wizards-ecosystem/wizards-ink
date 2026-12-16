@@ -20,6 +20,7 @@ import lower_places
 import lower_tasks
 import lower_world
 import lower_world.Unlowered
+import ownership_flow
 import releases
 import seating
 import traits
@@ -546,11 +547,27 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
     if l.missing.is_some() {
         return
     }
-    seating.seat(&l.program, &l.b, l.pinned)
-    disposition.annotate(&l.program, &l.b, l.pattern_cleanups)
+    plan_cleanup(&l)
     let movable = movable_inputs(&l)
     releases.last_uses(l.program, &l.b, movable)
     wirm.complete(&l.program, id, l.b)
+}
+
+fn plan_cleanup(l: inout Lowering) {
+    let starts = disposition.block_starts(l.b)
+    let (calls, needs_loans) = seating.candidates(l.program, l.b)
+    let slots = ownership_flow.temporary_slots(l.b)
+    var loans = Map<Int, List<wirm.Root>>()
+    var live_after = Map<Int, Set<Int>>()
+    if needs_loans || slots.len() > 0 {
+        let indexed = ownership_flow.before_cleanup(l.program, l.b)
+        if needs_loans {
+            loans = seating.loans_at_calls(l.b, starts, calls.to_set(), indexed)
+        }
+        live_after = ownership_flow.temporary_liveness(indexed, slots)
+    }
+    seating.seat(&l.program, &l.b, l.pinned, calls, loans)
+    disposition.annotate(&l.program, &l.b, l.pattern_cleanups, starts, live_after)
 }
 
 /// Starts a body: what it is lowered from and under which substitution, and nothing pending.

@@ -9,7 +9,6 @@
 
 import instructions.Access
 import instructions.Effect
-import ownership_flow
 import wirm
 import wirm.Body
 import instructions.Kind
@@ -54,7 +53,13 @@ struct Pass {
 
 /// Writes every plan of the finished body `b` from its instructions and the bindings its scopes
 /// release.
-pub fn annotate(program: inout wirm.Program, b: inout Body, pattern_cleanups: Set<Int>) {
+pub fn annotate(
+    program: inout wirm.Program,
+    b: inout Body,
+    pattern_cleanups: Set<Int>,
+    starts: List<Int>,
+    live_after: Map<Int, Set<Int>>,
+) {
     var held = List<Bool>()
     for _ in 0..b.registers {
         held.push(false)
@@ -79,10 +84,9 @@ pub fn annotate(program: inout wirm.Program, b: inout Body, pattern_cleanups: Se
         bound_at,
         binding_pc,
         stamp_base: b.params.len() + 1,
-        live_after: ownership_flow.temporary_liveness(program, b),
+        live_after,
         pattern_cleanups,
     )
-    let starts = block_starts(b)
     let entries = forward(
         b,
         starts,

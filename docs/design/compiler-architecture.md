@@ -1876,13 +1876,19 @@ the verified graph. The command driver resolves them through the same host
 search as `process.spawn` and supplies their digests. A read-only query
 without that authority refuses the load.
 
-The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
-in place, it can turn last-use copies into moves. A temporary that can reach a channel
+The Wizzy compiler computes the block boundaries once before placing cleanup plans.
+Calls that may borrow a value during an `inout` writeback and temporaries that need
+cleanup share an index of register reads, writes and control flow. The compiler builds
+the index only when one of those analyses needs it. Choosing whether a writeback
+copies or moves a value leaves the set of registers the call reads and updates unchanged.
+
+A temporary that can reach a channel
 joins the acquisition order when an instruction writes it. Its ordinary reads and explicit
 exits determine how long it remains live. Inferred unwind plans participate only in
 the subsequent liveness analysis, so a plan cannot prolong its own temporary.
 
-Last-use moves and branch releases share one liveness calculation. It counts reads
+After cleanup planning narrows the candidate releases, last-use moves and branch
+releases share a fresh liveness calculation. It counts reads
 by unwind plans, including the plan a pending call resumes. It indexes reads once and
 walks predecessors from each read until a write kills the old value. Turning a copy
 into a move preserves its read. A move is valid only if the old value is dead on every

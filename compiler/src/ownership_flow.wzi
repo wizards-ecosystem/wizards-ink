@@ -112,22 +112,24 @@ pub fn live_in(indexed: Liveness, reg: Int) -> Set<Int> {
     live
 }
 
-/// Before unwind plans exist, the ordinary reads and explicit cleanup candidates
-/// tell us which acquisitions survive an instruction. Reading the inferred plans
-/// here would let a temporary keep itself alive.
-pub fn temporary_liveness(program: wirm.Program, b: Body) -> Map<Int, Set<Int>> {
+pub fn before_cleanup(program: wirm.Program, b: Body) -> Liveness {
+    let flows = (0..b.ops.len()).map(fn(pc) { flow(program, b, pc) })
+    liveness(control_edges(b), flows, b.registers)
+}
+
+pub fn temporary_slots(b: Body) -> Set<Int> {
     var slots = Set<Int>()
     for binding in b.bindings {
         if binding.temporary {
             slots.add(binding.slot)
         }
     }
+    slots
+}
+
+/// Counting inferred plans as reads here would let a temporary keep itself alive.
+pub fn temporary_liveness(indexed: Liveness, slots: Set<Int>) -> Map<Int, Set<Int>> {
     var after = Map<Int, Set<Int>>()
-    if slots.len() == 0 {
-        return after
-    }
-    let flows = (0..b.ops.len()).map(fn(pc) { flow(program, b, pc) })
-    let indexed = liveness(control_edges(b), flows, b.registers)
     for slot in slots {
         var out = Set<Int>()
         for pc in live_in(indexed, slot) {
@@ -198,7 +200,7 @@ fn read_plan(program: wirm.Program, plan: wirm.Plan, f: inout Flow) {
 }
 
 /// What instruction `pc` reads and may change, as stage 0's `Op::effects` derives it from its row.
-pub fn flow(program: wirm.Program, b: Body, pc: Int) -> Flow {
+fn flow(program: wirm.Program, b: Body, pc: Int) -> Flow {
     var f = Flow(reads: [], replaced: [], updated: [])
     let row = b.table.rows[b.ops[pc]]
     if row.name == "Return" {
