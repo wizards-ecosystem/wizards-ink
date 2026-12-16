@@ -381,8 +381,9 @@ fn the_compiler_reproduces_its_image_and_executable() {
         &fs::read(&again).unwrap(),
     );
 
-    let b = rebuild(Parent::A(&a), &left, &toolchain);
-    let c = rebuild(Parent::B(&b), &right, &toolchain);
+    let peaks = GuestPeaks::default();
+    let b = rebuild(Parent::A(&a), &left, &toolchain, &peaks);
+    let c = rebuild(Parent::B(&b), &right, &toolchain, &peaks);
     compare("B and C images", &b.image, &c.image);
     compare(
         "B and C executables",
@@ -398,6 +399,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
         }
     }
     let compilers = Generations {
+        peaks: &peaks,
         executables: [&a, &b.executable, &c.executable],
         directory: &right,
         program: &b.program,
@@ -480,11 +482,18 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
     probe(&invalid, &["internal", "check"], 1);
-    benchmark_pins(cases, &b.executable, &right, &toolchain);
+    benchmark_pins(cases, &b.executable, &right, &toolchain, &peaks);
+    peaks.report();
 }
 
 /// B must satisfy the recorded answers even if the two frontends agree on a wrong result.
-fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolchain) {
+fn benchmark_pins(
+    mut cases: Vec<Case>,
+    b: &Path,
+    dir: &Path,
+    toolchain: &Toolchain,
+    peaks: &GuestPeaks,
+) {
     const LEETCODE: &str = "evals/leetcode/comparisons/";
     const AWFY: &str = "benchmarks/are-we-fast-yet/";
     cases.retain(|case| case.label.starts_with(LEETCODE) || case.label.starts_with(AWFY));
@@ -520,7 +529,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
             Ok(program) => program,
             Err(error) => return vec![error.to_string()],
         };
-        let (run, mut failures) = compare_image(case, &built.with_program(program));
+        let (run, mut failures) = compare_image(case, &built.with_program(program), peaks);
         failures.extend(super::compare(case, &run, false));
         verified
             .lock()
@@ -627,7 +636,13 @@ enum Parent<'build> {
 
 const SELF_BUILD: [&str; 3] = ["internal", "project-image", "compiler"];
 
-fn compare_seeded(parent: Parent<'_>, dir: &Path, child: &Program, expected: &[u8]) {
+fn compare_seeded(
+    parent: Parent<'_>,
+    dir: &Path,
+    child: &Program,
+    expected: &[u8],
+    peaks: &GuestPeaks,
+) {
     let a;
     let (program, seed) = {
         let (modules, entry) =
@@ -654,7 +669,7 @@ fn compare_seeded(parent: Parent<'_>, dir: &Path, child: &Program, expected: &[u
         seed_tree(&dir.join(name), dir, &mut host);
     }
     let mut driver = seeded_frontend_driver(&SELF_BUILD, &host, b"", seed);
-    let outcome = loaded.run(&mut driver);
+    let (outcome, counters) = measured(|| loaded.run(&mut driver));
     let label = format!(
         "native self-build in {} with PCT seed {seed}",
         dir.display()
@@ -665,6 +680,11 @@ fn compare_seeded(parent: Parent<'_>, dir: &Path, child: &Program, expected: &[u
     assert_eq!(outcome.code, 0, "{label}: {}", driver.stderr);
     assert!(driver.stderr.is_empty(), "{label}: {}", driver.stderr);
     compare(&label, expected, &driver.stdout);
+    let compiler = match parent {
+        Parent::A(_) => "A-building-B",
+        Parent::B(_) => "B-building-C",
+    };
+    peaks.record("self-build-native", compiler, &counters);
     eprintln!(
         "{label}: {} decisions, image {}",
         driver.decisions().len(),
@@ -672,7 +692,12 @@ fn compare_seeded(parent: Parent<'_>, dir: &Path, child: &Program, expected: &[u
     );
 }
 
-fn rebuild(parent: Parent<'_>, dir: &Path, toolchain: &Toolchain) -> Generation {
+fn rebuild(
+    parent: Parent<'_>,
+    dir: &Path,
+    toolchain: &Toolchain,
+    peaks: &GuestPeaks,
+) -> Generation {
     let (executable, stage) = match parent {
         Parent::A(path) => (path, "B"),
         Parent::B(b) => (b.executable.as_path(), "C"),
@@ -687,7 +712,7 @@ fn rebuild(parent: Parent<'_>, dir: &Path, toolchain: &Toolchain) -> Generation 
     let bytes = success(executable, output);
     let program =
         image::decode(&bytes).unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
-    compare_seeded(parent, dir, &program, &bytes);
+    compare_seeded(parent, dir, &program, &bytes, peaks);
     let record = LaunchRecord {
         launch: Launch::unflagged_for(&program),
         profile: ExecutionProfile::default(),
@@ -728,6 +753,7 @@ fn compare(what: &str, first: &[u8], second: &[u8]) {
 }
 
 struct Generations<'run> {
+    peaks: &'run GuestPeaks,
     executables: [&'run Path; 3],
     directory: &'run Path,
     program: &'run Program,
@@ -875,7 +901,9 @@ fn retained_generations_compare_corpus() {
         profile: ExecutionProfile::default(),
     };
     let sweep = crate::schedules::Sweep::full();
+    let peaks = GuestPeaks::default();
     let generations = Generations {
+        peaks: &peaks,
         executables: compilers.each_ref().map(PathBuf::as_path),
         program: &b,
         host: &standard,
@@ -903,6 +931,7 @@ fn retained_generations_compare_corpus() {
         |case| case.label == "compiler",
         |case| generations.compiler(case, &sources, &b_image, &tally),
     ));
+    peaks.report();
     if std::env::var_os("WIZZY_CASES").is_none() {
         assert!(chosen.iter().any(|case| case.label == "compiler"));
         failures.extend(tally.into_inner().unwrap().summary(true));
@@ -958,12 +987,13 @@ impl Generations<'_> {
             host: &files,
             ..*self
         };
-        let args = ["internal", "project-image", "compiler"];
-        let mut check = args.to_vec();
+        let mut check = SELF_BUILD.to_vec();
         check[1] = "project-check";
         check.extend(["--format", "json", "--deny-warnings"]);
         compiler.diagnostics(b"", &check, &[]);
-        let image = compiler.compare(b"", &args, 0);
+        let (image, counters) = measured(|| compiler.compare(b"", &SELF_BUILD, 0));
+        self.peaks
+            .record("self-build-vm", "B-building-C", &counters);
         compare(
             "self-compilation and B",
             &fs::read(retained).unwrap(),
@@ -1088,7 +1118,7 @@ impl Generations<'_> {
         bytes: &[u8],
         tally: &Mutex<OracleTally>,
     ) -> Vec<String> {
-        let program = match verified_case_image(case, &built, bytes) {
+        let program = match verified_case_image(case, &built, bytes, self.peaks) {
             Ok(program) => program,
             Err(error) => return vec![error],
         };
@@ -1103,7 +1133,8 @@ impl Generations<'_> {
         }
         let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
         let built = built.with_program(program);
-        let (run, mut failures) = compare_image_on(case, &built, &mut driver, self.sweep);
+        let (run, mut failures) =
+            compare_image_on(case, &built, &mut driver, self.sweep, self.peaks);
         failures.extend(super::compare(case, &run, false));
         let judgement = crate::oracle::judge(
             &built,

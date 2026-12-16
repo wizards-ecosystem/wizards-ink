@@ -1853,7 +1853,12 @@ fn first_error(modules: &[ModuleData], entry: usize) -> Option<String> {
         .map(|row| format!("error[{}]: {}", row.diagnostic.code, row.diagnostic.message))
 }
 
-fn verified_case_image(case: &Case, built: &Built, bytes: &[u8]) -> Result<Program, String> {
+fn verified_case_image(
+    case: &Case,
+    built: &Built,
+    bytes: &[u8],
+    peaks: &GuestPeaks,
+) -> Result<Program, String> {
     use wizvm::testing::Tests;
 
     let program = image::decode(bytes).map_err(|error| error.to_string())?;
@@ -1882,7 +1887,9 @@ fn verified_case_image(case: &Case, built: &Built, bytes: &[u8]) -> Result<Progr
                 .map_err(|error| error.to_string())
         };
         let expected = run(reference)?;
-        let actual = run(candidate)?;
+        let (actual, counters) = measured(|| run(candidate));
+        let actual = actual?;
+        peaks.record("image-vm-tests", &case.label, &counters);
         if expected.tests.len() != declared
             || expected.failed() != 0
             || actual.tests != expected.tests
@@ -1896,6 +1903,13 @@ fn verified_case_image(case: &Case, built: &Built, bytes: &[u8]) -> Result<Progr
 }
 
 fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
+    let peaks = GuestPeaks::default();
+    let failures = check_image(case, &peaks);
+    peaks.report();
+    failures
+}
+
+fn check_image(case: &Case, peaks: &GuestPeaks) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
         Err(refusal) => return refused_alike(case, &refusal),
@@ -1904,19 +1918,19 @@ fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
         Ok(bytes) => bytes,
         Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => return vec![error],
     };
-    let program = match verified_case_image(case, &built, &bytes) {
+    let program = match verified_case_image(case, &built, &bytes, peaks) {
         Ok(program) => program,
         Err(error) => return vec![error],
     };
     if built.checked.main_entry().is_none() {
         return Vec::new();
     }
-    compare_image(case, &built.with_program(program)).1
+    compare_image(case, &built.with_program(program), peaks).1
 }
 
-fn compare_image(case: &Case, built: &Built) -> (Observed, Vec<String>) {
+fn compare_image(case: &Case, built: &Built, peaks: &GuestPeaks) -> (Observed, Vec<String>) {
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-    compare_image_on(case, built, &mut driver, None)
+    compare_image_on(case, built, &mut driver, None, peaks)
 }
 
 fn compare_image_on(
@@ -1924,9 +1938,11 @@ fn compare_image_on(
     built: &Built,
     driver: &mut SimulationDriver,
     sweep: Option<&crate::schedules::Sweep>,
+    peaks: &GuestPeaks,
 ) -> (Observed, Vec<String>) {
     let program = &built.program;
-    let image = run_on(built, Engine::Compiled(program), driver);
+    let (image, counters) = run_on(built, Engine::Compiled(program), driver);
+    peaks.record("image-vm", &case.label, &counters);
     let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let mono = match vm::compile_mono(&built.checked, &units) {
         Ok(program) => program,
@@ -1955,7 +1971,8 @@ fn compare_image_on(
     }
     match load_native(built, program, true) {
         Ok(loaded) => {
-            let native = observe(built, case, Engine::Native(&loaded));
+            let (native, counters) = observe_counted(built, case, Engine::Native(&loaded));
+            peaks.record("image-native", &case.label, &counters);
             failures.extend(loaded_divergence(
                 "the Wizzy image's native code",
                 &image,
@@ -1981,7 +1998,9 @@ fn images_run_alike(sample: usize) {
         .map(|(_, case)| case)
         .collect();
     require_selection(chosen.len());
-    let failures = on_workers_where(&chosen, 1, |_| true, runs_alike_from_its_image);
+    let peaks = GuestPeaks::default();
+    let failures = on_workers_where(&chosen, 1, |_| true, |case| check_image(case, &peaks));
+    peaks.report();
     eprintln!("images: {} programs and projects compared", chosen.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

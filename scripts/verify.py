@@ -407,7 +407,7 @@ def soak_commands(directory: Path) -> tuple[Command, ...]:
     return (
         (
             *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
-            "--skip", BOOTSTRAP, "--skip", GENERATIONS,
+            "--skip", BOOTSTRAP, "--skip", GENERATIONS, "--nocapture",
         ),
         (PY, "scripts/toolchain.py", str(toolchain)),
         linked_component(toolchain),

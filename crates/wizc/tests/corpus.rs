@@ -69,6 +69,7 @@ use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
+use wizexec::interp::heap::RuntimeCounters;
 use wizexec::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizir::code::Program;
 use wizir::expr::{Align, BinOp, FmtKind};
@@ -89,6 +90,8 @@ mod images;
 mod mutants;
 #[path = "corpus/oracle.rs"]
 mod oracle;
+#[path = "corpus/peaks.rs"]
+mod peaks;
 #[path = "corpus/rules.rs"]
 mod rules;
 #[path = "corpus/schedules.rs"]
@@ -101,6 +104,7 @@ mod shrink;
 use oracle::{
     Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,
 };
+use peaks::{GuestPeaks, measured};
 use rules::{UNSUPPORTED_NATIVE, match_named, rules_written};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -892,6 +896,10 @@ fn scheduled_by(strategy: ScheduleStrategy) -> SimulationDriver {
 }
 
 fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
+    observe_counted(built, case, engine).0
+}
+
+fn observe_counted(built: &Built, case: &Case, engine: Engine<'_>) -> (Observed, RuntimeCounters) {
     run_on(
         built,
         engine,
@@ -909,20 +917,25 @@ fn derived(built: &Built, program: &Program) -> Launch {
     })
 }
 
-fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> Observed {
+fn run_on(
+    built: &Built,
+    engine: Engine<'_>,
+    driver: &mut SimulationDriver,
+) -> (Observed, RuntimeCounters) {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let launch = &built.launch;
     let profile = ExecutionProfile::default();
-    wizc::memory::reset_runtime_counters();
-    let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
-        Engine::Vm => vm::run_main_with_profile(&built.checked, &units, launch, driver, profile),
-        Engine::Compiled(program) => {
-            vm::run_compiled_main(program, &derived(built, program), driver, profile)
-        }
-        Engine::Native(loaded) => loaded.run_with::<wizcomp::compiled::Runtime>(driver),
-    }));
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
+    let (outcome, counters) = measured(|| {
+        catch_unwind(AssertUnwindSafe(|| match engine {
+            Engine::Vm => {
+                vm::run_main_with_profile(&built.checked, &units, launch, driver, profile)
+            }
+            Engine::Compiled(program) => {
+                vm::run_compiled_main(program, &derived(built, program), driver, profile)
+            }
+            Engine::Native(loaded) => loaded.run_with::<wizcomp::compiled::Runtime>(driver),
+        }))
+    });
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
         if let Some(message) = outcome.failure.or(outcome.entry_error) {
@@ -934,7 +947,7 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
         stderr.push_str("host panic\n");
         101
     };
-    Observed {
+    let observed = Observed {
         stdout: driver.stdout.clone(),
         stderr,
         exit,
@@ -948,7 +961,8 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
             domains_retired: counters.domains_retired,
             domain_slots_reclaimed: counters.domain_slots_reclaimed,
         },
-    }
+    };
+    (observed, counters)
 }
 
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
@@ -1006,15 +1020,15 @@ fn tests_declared(root: Option<&Path>, modules: &[ModuleData]) -> usize {
         .count()
 }
 
-fn check_case(case: &Case, bless: bool) -> Outcome {
+fn check_case(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
     if let Some(root) = &case.project {
         return match (case.mode, case.to) {
-            (Mode::Fix, Some(to)) => check_project_migration(case, root, to, bless),
+            (Mode::Fix, Some(to)) => check_project_migration(case, root, to, bless, peaks),
             (Mode::Fix, None) => check_project_fix(root, bless),
             _ => match materialized(root) {
-                Some(copy) if copy == *root => check_project(case, root, bless),
+                Some(copy) if copy == *root => check_project(case, root, bless, peaks),
                 Some(copy) => {
-                    let outcome = check_project(case, &copy, bless);
+                    let outcome = check_project(case, &copy, bless, peaks);
                     let _ = std::fs::remove_dir_all(&copy);
                     outcome
                 }
@@ -1030,7 +1044,7 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
         );
     }
     if case.mode == Mode::Fix {
-        return check_fix(case, bless);
+        return check_fix(case, bless, peaks);
     }
     if let Some(checked) = &analysis.checked
         && let Some(failure) = archive_disagreement(&analysis.modules, 0, checked)
@@ -1071,16 +1085,26 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
     }
     let declared = tests_declared(None, &analysis.modules);
     let failures = match build(case, analysis) {
-        Ok(built) => execute(case, &built, declared, bless),
+        Ok(built) => execute(case, &built, declared, bless, peaks),
         Err(error) => vec![format!("does not compile: {error}")],
     };
     (failures, written)
 }
 
-fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<String> {
+fn execute(
+    case: &Case,
+    built: &Built,
+    declared: usize,
+    bless: bool,
+    peaks: &GuestPeaks,
+) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let tests = vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None)
-        .expect("program is executable");
+    let (tests, counters) =
+        measured(|| vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None));
+    let tests = tests.expect("program is executable");
+    if !tests.tests.is_empty() {
+        peaks.record("vm-tests", &case.label, &counters);
+    }
     let mut failures: Vec<String> = tests
         .tests
         .iter()
@@ -1107,8 +1131,9 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         .iter()
         .any(|info| info.resource);
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-    let vm = run_on(built, Engine::Vm, &mut driver);
-    failures.extend(looked_inside("VM", resources));
+    let (vm, counters) = run_on(built, Engine::Vm, &mut driver);
+    peaks.record("vm", &case.label, &counters);
+    failures.extend(looked_inside("VM", resources, &counters));
     failures.extend(compare(case, &vm, bless));
     if vm.counted.allocations != vm.counted.logical_frees {
         failures.push(format!("counters do not balance: {:?}", vm.counted));
@@ -1121,8 +1146,9 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     drop(units);
     match &mono {
         Ok(mono) => {
-            let observed = observe(built, case, Engine::Compiled(mono));
-            failures.extend(looked_inside("mono image", resources));
+            let (observed, counters) = observe_counted(built, case, Engine::Compiled(mono));
+            peaks.record("vm-mono", &case.label, &counters);
+            failures.extend(looked_inside("mono image", resources, &counters));
             // The erased run builds dictionaries that instances do without, so the mono run never
             // allocates more; it shows what the VM run shows and its counters balance.
             if (&observed.stdout, &observed.stderr, observed.exit)
@@ -1143,9 +1169,11 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Err(error) => failures.push(format!("mono image does not compile: {error}")),
     }
     if let Ok(mono) = &mono {
-        match observe_loaded(built, case, mono, true) {
-            Ok(native) => {
-                failures.extend(looked_inside("native code", resources));
+        match load_native(built, mono, true) {
+            Ok(loaded) => {
+                let (native, counters) = observe_counted(built, case, Engine::Native(&loaded));
+                peaks.record("native", &case.label, &counters);
+                failures.extend(looked_inside("native code", resources, &counters));
                 failures.extend(loaded_divergence("native code", &vm, &native));
             }
             Err(error) => failures.push(format!("the executable's lowering failed: {error}")),
@@ -1155,8 +1183,8 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
 }
 
 /// The last run's cleanup searched no value when the program declares no resource to find.
-fn looked_inside(engine: &str, resources: bool) -> Option<String> {
-    let visits = wizc::memory::runtime_counters().cleanup_visits;
+fn looked_inside(engine: &str, resources: bool, counters: &RuntimeCounters) -> Option<String> {
+    let visits = counters.cleanup_visits;
     (visits != 0 && !resources).then(|| {
         format!("cleanup on the {engine} looked inside {visits} values of a program that has no resource")
     })
@@ -1292,7 +1320,7 @@ fn project_tests_declared(root: &Path, level: Level) -> usize {
         .sum()
 }
 
-fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
+fn check_project(case: &Case, root: &Path, bless: bool, peaks: &GuestPeaks) -> Outcome {
     let (modules, entry) = match project::load_project(root) {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -1349,13 +1377,13 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
         rules: BTreeSet::new(),
     };
     let failures = match build(case, analysis) {
-        Ok(built) => execute(case, &built, declared, bless),
+        Ok(built) => execute(case, &built, declared, bless, peaks),
         Err(error) => vec![format!("does not compile: {error}")],
     };
     (failures, rules)
 }
 
-fn check_fix(case: &Case, bless: bool) -> Outcome {
+fn check_fix(case: &Case, bless: bool, peaks: &GuestPeaks) -> Outcome {
     let expected = annotated(&case.source);
     let actual: Vec<_> = analyze(case)
         .found
@@ -1419,7 +1447,7 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
             level: case.level,
             to: None,
         };
-        let (after_failures, after_written) = check_case(&after, false);
+        let (after_failures, after_written) = check_case(&after, false, peaks);
         failures.extend(
             after_failures
                 .into_iter()
@@ -1562,8 +1590,14 @@ fn check_project_fix(root: &Path, bless: bool) -> Outcome {
 }
 
 // A project at an old level: its root package moves to `to` in one change and then runs as it ran before.
-fn check_project_migration(case: &Case, root: &Path, to: Level, bless: bool) -> Outcome {
-    let (mut failures, rules) = check_project(case, root, bless);
+fn check_project_migration(
+    case: &Case,
+    root: &Path,
+    to: Level,
+    bless: bool,
+    peaks: &GuestPeaks,
+) -> Outcome {
+    let (mut failures, rules) = check_project(case, root, bless, peaks);
     let (modules, _) = project::load_project(root).expect("the project loads");
     let session = Session::open_project(root).expect("the project opens");
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -1632,7 +1666,7 @@ fn check_project_migration(case: &Case, root: &Path, to: Level, bless: bool) -> 
         level: to,
         to: None,
     };
-    let (after, _) = check_project(&moved, &copy, false);
+    let (after, _) = check_project(&moved, &copy, false, peaks);
     failures.extend(
         after
             .into_iter()
@@ -1648,6 +1682,7 @@ fn counts(rule: Rule, mode: Mode) -> bool {
 
 #[test]
 fn every_program_behaves_as_recorded() {
+    let peaks = GuestPeaks::default();
     let bless = std::env::var_os("WIZZY_BLESS").is_some();
     let cases: Vec<Case> = cases()
         .into_iter()
@@ -1670,7 +1705,7 @@ fn every_program_behaves_as_recorded() {
                             break;
                         };
                         let (mut found, written) =
-                            catch_unwind(AssertUnwindSafe(|| check_case(case, bless)))
+                            catch_unwind(AssertUnwindSafe(|| check_case(case, bless, &peaks)))
                                 .unwrap_or_else(|_| {
                                     (
                                         vec!["the compiler or a backend panicked".into()],
@@ -1711,6 +1746,7 @@ fn every_program_behaves_as_recorded() {
                 .expect("corpus worker");
         }
     });
+    peaks.report();
     let count = |mode| cases.iter().filter(|case| case.mode == mode).count();
     println!(
         "{} programs: {} run, {} check, {} check-fail, {} fix; {} compared native against the VM",
@@ -1770,6 +1806,7 @@ fn every_program_behaves_as_recorded() {
 #[test]
 #[ignore = "benchmarks too slow for a debug run, run by the nightly soak"]
 fn every_slow_benchmark_behaves_as_recorded() {
+    let peaks = GuestPeaks::default();
     let slow: Vec<Case> = [
         "benchmarks/are-we-fast-yet/soak",
         "benchmarks/benchmarks-game/soak",
@@ -1780,12 +1817,13 @@ fn every_slow_benchmark_behaves_as_recorded() {
     let failures: Vec<String> = slow
         .iter()
         .flat_map(|case| {
-            let (found, _) = check_case(case, false);
+            let (found, _) = check_case(case, false, &peaks);
             found
                 .into_iter()
                 .map(|failure| format!("{}: {failure}", case.label))
         })
         .collect();
+    peaks.report();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

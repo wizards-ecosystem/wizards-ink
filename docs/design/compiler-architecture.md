@@ -307,6 +307,14 @@ Both engines sample the remaining allowance just before each refund,
 including native frame returns. Between refunds the allowance can only
 fall, so the smallest sample and the current balance give the peak. A refused allocation never raises the peak.
 
+The corpus runner reports guest bytes by program and engine, then names
+the largest peak in each group beside the default limit. Run it with
+`--nocapture` to see the figures. The VM reports the largest of a
+program's test blocks separately from `main`. Programs without an entry
+point can therefore contribute a test peak. Repeated runs under the
+same label keep the higher peak. Memory layouts differ across engines,
+so the comparison checks output and cleanup independently of these sizes.
+
 A task runs on a reserved stack. Its size includes the declared call depth
 times the largest compiled frame, a frame for a refused call, and runtime
 headroom. Guest calls consume the declared permits of
@@ -1293,6 +1301,13 @@ The runner compares the three executables with B on the VM across the
 corpus, including checks, refusals and fix-it cases. For the
 compiler itself it compares formatting with stage 0, denies warnings and requires
 every build to reproduce the retained image byte for byte.
+
+The bootstrap log includes peak guest bytes for the seeded native
+compilations of B and C. The generation comparison measures B compiling
+itself on the VM. The `image-vm` and `image-native` rows measure the
+programs B produced, with separate `image-vm-tests` rows for test blocks.
+These figures describe the in-process runs. They exclude the compiler
+subprocesses and the host's own working storage.
 
 Formatting must agree with stage 0 for single files, project sources and tests,
 and the current-level dependency modules the loader discovers. A formatter

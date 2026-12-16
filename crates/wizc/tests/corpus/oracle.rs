@@ -520,7 +520,7 @@ fn main() uses io {
             libraries: vec![],
         });
         let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-        let vm = run_on(&built, Engine::Vm, &mut driver);
+        let (vm, _) = run_on(&built, Engine::Vm, &mut driver);
         match expected {
             Ok(stdout) => {
                 assert_eq!(vm.stdout, stdout.as_bytes(), "{vm:?}");
@@ -588,7 +588,7 @@ fn every_covered_program_agrees_with_the_oracle() {
                                 }
                             };
                             let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
-                            let vm = run_on(&built, Engine::Vm, &mut driver);
+                            let (vm, _) = run_on(&built, Engine::Vm, &mut driver);
                             let decisions = driver.decisions().to_vec();
                             judge(
                                 &built,
