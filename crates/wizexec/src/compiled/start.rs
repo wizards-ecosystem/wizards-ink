@@ -4,7 +4,7 @@ use std::ptr::{self, NonNull};
 use super::Refused;
 use super::abi::{self, Context, Header, LayoutId, SiteId, Status, Text, TrapKind};
 use super::failure::{Cause, Failure, Unwind};
-use super::object::{Objects, Release};
+use super::object::{Objects, Release, ReleaseStack};
 use super::services::Services;
 use crate::execution::{ConfigurationError, ExecutionProfile, FUEL, MemoryCharge, TaskKey};
 use crate::runtime::RuntimeDriver;
@@ -501,9 +501,7 @@ pub unsafe extern "C" fn wizzy_free(context: *mut Context, object: *mut Header) 
     // SAFETY: The last count transfers this object to the active task's pool.
     unsafe {
         active(context, |task| {
-            task.memory
-                .borrow_mut()
-                .drain(Some(root), &mut Vec::new(), Release::Consumed);
+            task.memory.borrow_mut().free(root);
         });
     }
 }
@@ -537,7 +535,7 @@ unsafe fn cleanup(context: *mut Context, object: *mut Header, mut release: Relea
         return abi::RETURNED;
     }
     let mut first = Some(root);
-    let mut pending = Vec::new();
+    let mut pending = ReleaseStack::default();
     let mut result = abi::RETURNED;
     loop {
         // SAFETY: Every queued value is exclusively owned. No task or pool borrow

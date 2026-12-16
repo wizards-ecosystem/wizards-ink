@@ -1,7 +1,7 @@
 use std::mem::size_of;
 use std::ptr::{self, NonNull};
 
-use super::{Extent, Objects, Release};
+use super::{Extent, Objects, Release, ReleaseStack};
 use crate::compiled::abi::{Buffer, Header, LayoutId, Sequence};
 use crate::compiled::alloc::Refused;
 use crate::compiled::layouts::Kind;
@@ -83,7 +83,7 @@ impl Objects<'_> {
             let right_data = right_buffer.as_ptr().add(1).cast::<u8>().add(right_start);
             ptr::copy_nonoverlapping(left_data, destination, left_bytes);
             ptr::copy_nonoverlapping(right_data, destination.add(left_bytes), right_bytes);
-            retain_range(result, 0, count, stride, offsets);
+            range(0, count, stride, offsets).retain(result.cast());
         }
         Ok(result)
     }
@@ -126,13 +126,6 @@ impl Objects<'_> {
         let tail_bytes = element_bytes(tail, stride)?;
         let source_count = usize::try_from(replacement.len).map_err(|_| Refused::Exhausted)?;
         let removed_count = usize::try_from(removed).map_err(|_| Refused::Exhausted)?;
-        let mut pending = Vec::new();
-        let direct = removed_count
-            .checked_mul(offsets.len())
-            .ok_or(Refused::Exhausted)?;
-        pending
-            .try_reserve(direct)
-            .map_err(|_| Refused::Exhausted)?;
         if removed == 0 && replacement.len == 0 {
             return Ok(());
         }
@@ -146,27 +139,12 @@ impl Objects<'_> {
         // SAFETY: The source remains borrowed, the target is unique, and all byte extents
         // were checked before reserve changed the destination.
         unsafe {
-            retain_range(source, source_start, source_count, stride, offsets);
+            range(source_start, source_count, stride, offsets).retain(source.cast());
 
-            let dropped = Extent {
-                bytes: 0,
-                rows: super::Rows::Contiguous {
-                    base: size_of::<Buffer>() + prefix_bytes,
-                    count: removed_count,
-                },
-                stride,
-                offsets,
-            };
-            dropped.children(target.cast::<Header>(), |child| {
-                let count = &child.as_ref().count;
-                let remaining = count.get() - 1;
-                count.set(remaining);
-                if remaining == 0 {
-                    pending.push(child);
-                }
-            });
-            let retired = self.drain(None, &mut pending, Release::Consumed);
-            debug_assert!(retired.is_none());
+            let dropped = range(prefix_bytes, removed_count, stride, offsets);
+            let mut pending = ReleaseStack::default();
+            pending.release_children(target.cast(), &dropped);
+            self.drain(None, &mut pending, Release::Consumed);
 
             let elements = target.as_ptr().add(1).cast::<u8>();
             let old_tail = elements.add(prefix_bytes + removed_bytes);
@@ -199,53 +177,54 @@ impl Objects<'_> {
         assert!(sequence.start <= old.len);
         assert!(sequence.len <= old.len - sequence.start);
         assert!(old.len <= old.capacity);
-        buffer_bytes(old.capacity, stride)?;
+        let old_bytes = buffer_bytes(old.capacity, stride)?;
         let required = sequence
             .len
             .checked_add(additional)
             .ok_or(Refused::Exhausted)?;
         let unique = old.header.count.get() == 1;
-        let full_window = sequence.start == 0 && sequence.len == old.len;
-        if unique && old.capacity >= required {
-            if !full_window {
-                let start_bytes = element_bytes(sequence.start, stride)?;
-                let active_bytes = element_bytes(sequence.len, stride)?;
-                // SAFETY: The unique buffer owns every initialized element. The excluded
-                // elements have no guest closer by the caller's verified slice contract.
-                unsafe {
-                    self.compact(source, sequence, stride, offsets, start_bytes, active_bytes);
-                };
-            }
+        let in_place = unique && old.capacity >= required;
+        if in_place && sequence.start == 0 && sequence.len == old.len {
             return Ok(());
         }
 
-        let capacity = capacity(old.capacity, required, stride)?;
-        let bytes = buffer_bytes(capacity, stride)?;
         let active_bytes = element_bytes(sequence.len, stride)?;
         let start_bytes = element_bytes(sequence.start, stride)?;
         let live_count = usize::try_from(sequence.len).map_err(|_| Refused::Exhausted)?;
+        let target = if in_place {
+            source
+        } else {
+            let capacity = capacity(old.capacity, required, stride)?;
+            let bytes = buffer_bytes(capacity, stride)?;
+            let fresh = self.allocate(layout, bytes)?.cast::<Buffer>();
+            // SAFETY: The fresh allocation has room for the prefix and the requested window.
+            unsafe { (*fresh.as_ptr()).capacity = capacity };
+            fresh
+        };
 
-        let fresh = self.allocate(layout, bytes)?.cast::<Buffer>();
-        // SAFETY: The fresh allocation has room for the buffer prefix and its active window.
+        // SAFETY: The source window is live and fits the target. A unique buffer
+        // transfers its visible counts, including when the windows overlap.
         unsafe {
-            (*fresh.as_ptr()).len = sequence.len;
-            (*fresh.as_ptr()).capacity = capacity;
-            let source_bytes = source.as_ptr().add(1).cast::<u8>().add(start_bytes);
-            let target_bytes = fresh.as_ptr().add(1).cast::<u8>();
-            ptr::copy_nonoverlapping(source_bytes, target_bytes, active_bytes);
-            retain_range(fresh, 0, live_count, stride, offsets);
+            let mut pending = ReleaseStack::default();
             if unique {
-                old.header.count.set(0);
-                let retired = self.drain(
-                    Some(source.cast::<Header>()),
-                    &mut Vec::new(),
-                    Release::Consumed,
-                );
-                debug_assert!(retired.is_none());
+                let prefix = range(0, sequence.start as usize, stride, offsets);
+                let tail = old.len - sequence.start - sequence.len;
+                let suffix = range(start_bytes + active_bytes, tail as usize, stride, offsets);
+                pending.release_children(source.cast(), &prefix);
+                pending.release_children(source.cast(), &suffix);
             } else {
+                range(start_bytes, live_count, stride, offsets).retain(source.cast());
                 old.header.count.set(old.header.count.get() - 1);
             }
-            sequence.buffer = fresh.as_ptr();
+            let from = source.as_ptr().add(1).cast::<u8>().add(start_bytes);
+            let to = target.as_ptr().add(1).cast::<u8>();
+            ptr::copy(from, to, active_bytes);
+            (*target.as_ptr()).len = sequence.len;
+            if unique && !in_place {
+                self.pool.free(source.cast(), old_bytes);
+            }
+            self.drain(None, &mut pending, Release::Consumed);
+            sequence.buffer = target.as_ptr();
             sequence.start = 0;
         }
         Ok(())
@@ -263,16 +242,8 @@ fn window(sequence: &Sequence, buffer: &Buffer, stride: usize) -> Result<(usize,
     ))
 }
 
-/// # Safety
-/// The indicated initialized elements each hold their recorded counted children.
-unsafe fn retain_range(
-    buffer: NonNull<Buffer>,
-    start: usize,
-    count: usize,
-    stride: usize,
-    offsets: &[u32],
-) {
-    let range = Extent {
+fn range(start: usize, count: usize, stride: usize, offsets: &[u32]) -> Extent<'_> {
+    Extent {
         bytes: 0,
         rows: super::Rows::Contiguous {
             base: size_of::<Buffer>() + start,
@@ -280,63 +251,6 @@ unsafe fn retain_range(
         },
         stride,
         offsets,
-    };
-    // SAFETY: The caller supplies live initialized elements and matching pointer offsets.
-    unsafe {
-        range.children(buffer.cast::<Header>(), |child| {
-            let count = &child.as_ref().count;
-            count.set(count.get() + 1);
-        });
-    }
-}
-
-impl Objects<'_> {
-    unsafe fn compact(
-        &mut self,
-        source: NonNull<Buffer>,
-        sequence: &mut Sequence,
-        stride: usize,
-        offsets: &[u32],
-        start_bytes: usize,
-        active_bytes: usize,
-    ) {
-        // SAFETY: The caller owns this buffer uniquely and its window is in bounds.
-        unsafe {
-            let old = source.as_ref();
-            let end = sequence.start + sequence.len;
-            let mut pending = Vec::new();
-            for (base, count) in [
-                (size_of::<Buffer>(), sequence.start),
-                (
-                    size_of::<Buffer>() + start_bytes + active_bytes,
-                    old.len - end,
-                ),
-            ] {
-                let excluded = Extent {
-                    bytes: 0,
-                    rows: super::Rows::Contiguous {
-                        base,
-                        count: count as usize,
-                    },
-                    stride,
-                    offsets,
-                };
-                excluded.children(source.cast::<Header>(), |child| {
-                    let count = &child.as_ref().count;
-                    let remaining = count.get() - 1;
-                    count.set(remaining);
-                    if remaining == 0 {
-                        pending.push(child);
-                    }
-                });
-            }
-            let retired = self.drain(None, &mut pending, Release::Consumed);
-            debug_assert!(retired.is_none());
-            let elements = source.as_ptr().add(1).cast::<u8>();
-            ptr::copy(elements.add(start_bytes), elements, active_bytes);
-            (*source.as_ptr()).len = sequence.len;
-            sequence.start = 0;
-        }
     }
 }
 

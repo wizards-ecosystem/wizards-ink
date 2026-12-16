@@ -23,6 +23,43 @@ pub(super) enum Release {
     Retiring,
 }
 
+#[repr(transparent)]
+#[derive(Default)]
+pub(super) struct ReleaseStack(Option<NonNull<Header>>);
+
+const _: () = assert!(size_of::<ReleaseStack>() == size_of::<u64>());
+const _: () = assert!(align_of::<ReleaseStack>() <= align_of::<u64>());
+
+impl ReleaseStack {
+    unsafe fn release_children(&mut self, object: NonNull<Header>, extent: &Extent<'_>) {
+        // SAFETY: Each edge owns one count. Only the last edge can repurpose
+        // the count word, and no other owner can observe it before pop.
+        unsafe {
+            extent.children(object, |child| {
+                let count = &child.as_ref().count;
+                if count.get() == 1 {
+                    let next = self.0.replace(child);
+                    count.as_ptr().cast::<Self>().write(Self(next));
+                } else {
+                    count.set(count.get() - 1);
+                }
+            });
+        }
+    }
+
+    unsafe fn pop(&mut self) -> Option<NonNull<Header>> {
+        let child = self.0?;
+        // SAFETY: Every link is a still allocated, exclusively held child.
+        // Restore its count before inspecting the payload or calling a closer.
+        unsafe {
+            let count = &child.as_ref().count;
+            *self = count.as_ptr().cast::<Self>().read();
+            count.set(0);
+        }
+        Some(child)
+    }
+}
+
 struct Extent<'data> {
     bytes: usize,
     rows: Rows,
@@ -61,7 +98,7 @@ impl<'data> Objects<'data> {
             let count = &object.as_ref().count;
             count.set(count.get() - 1);
             if count.get() == 0 {
-                self.drain(Some(object), &mut Vec::new(), Release::Consumed);
+                self.free(object);
             }
         }
     }
@@ -129,16 +166,28 @@ impl<'data> Objects<'data> {
         Ok(fresh)
     }
 
+    pub(super) unsafe fn free(&mut self, object: NonNull<Header>) {
+        // SAFETY: The caller transfers the final, already decremented owner.
+        unsafe {
+            self.drain(
+                Some(object),
+                &mut ReleaseStack::default(),
+                Release::Consumed,
+            );
+        }
+    }
+
     /// # Safety
     /// Each entry has reached zero counts. All remaining edges match its layout.
     /// Moved fields contain null pointers. A closer takes ownership of the entire value.
     pub(super) unsafe fn drain(
         &mut self,
         mut first: Option<NonNull<Header>>,
-        pending: &mut Vec<NonNull<Header>>,
+        pending: &mut ReleaseStack,
         mut release: Release,
     ) -> Option<(Close, NonNull<Header>)> {
-        while let Some(object) = first.take().or_else(|| pending.pop()) {
+        // SAFETY: Each queued object belongs exclusively to this drain.
+        while let Some(object) = first.take().or_else(|| unsafe { pending.pop() }) {
             // SAFETY: Only the transition to zero queues a child. Its storage and children
             // remain intact until this loop reaches it.
             unsafe {
@@ -157,14 +206,7 @@ impl<'data> Objects<'data> {
                     release = Release::Abandoned;
                 }
                 let extent = Extent::of(self.table, object);
-                extent.children(object, |child| {
-                    let count = &child.as_ref().count;
-                    let remaining = count.get() - 1;
-                    count.set(remaining);
-                    if remaining == 0 {
-                        pending.push(child);
-                    }
-                });
+                pending.release_children(object, &extent);
                 if layout.kind == Kind::Channel {
                     let channel = object.cast::<super::channel::Channel>().as_ptr();
                     debug_assert!((*channel).senders.is_empty() && (*channel).receivers.is_empty());

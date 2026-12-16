@@ -423,6 +423,13 @@ and `bytes_copied` (bytes copied on separation). These counters are
 is independent of the call-bounded copies made at foreign boundaries.
 
 The VM release worklist is a `Vec<Value>` with O(n) worst-case auxiliary space.
+The [native drain](../../crates/wizexec/src/compiled/object.rs) links pending
+children through their count words once the last owner releases them. The
+worklist needs one pointer regardless of the number of children. A closer
+can run its own drain while the caller keeps the remaining siblings in order.
+When a unique list moves to a larger buffer, its visible elements keep their
+counts. Only elements outside the window lose a count.
+
 The production scheduler runs on one OS thread. Multithreaded promotion,
 cross-thread delayed free and `Shared<T>` remain future work.
 
