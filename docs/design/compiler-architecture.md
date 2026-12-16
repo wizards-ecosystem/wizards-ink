@@ -1620,9 +1620,20 @@ publication. It sends lengths and raw file contents to `wizfiles` so the
 transaction can publish binary libraries, generated sources and their trust
 rows together.
 
+The command parser distinguishes a help path from arguments to execute.
+`wzi help skill install` and `wzi skill install --help` use the same command
+description. Neither opens a project or starts an installation. The parser
+reports missing options and positional arguments together, including options
+required by another argument.
+
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
+
+`wzi doc` checks the package before rendering HTML or JSON. Without `--out`
+the page goes to standard output. With `--out PATH` or `-o PATH`, the driver
+uses the same file transaction as `merge` and prints the path after the
+write succeeds. Source errors leave the previous page in place.
 
 For `add` and `update`, the resolver supplies the selected package identities,
 trees and dependencies. The loader verifies each tree and outlines its sources

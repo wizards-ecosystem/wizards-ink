@@ -2,6 +2,7 @@ import std.io
 import diagnostics
 import tool_args
 import tool_args.Choice
+import tool_args.Requirement
 import tool_args.Spec
 
 pub struct Options {
@@ -14,7 +15,7 @@ pub struct Options {
     audit: String?
 }
 
-pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
+pub fn parse(command: String, words: tool_args.Invocation) -> Options? uses io, proc {
     let accepted = match command {
         "repl" => repl_spec()
         "run" => run_spec()
@@ -30,21 +31,20 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
     } else {
         (words, [])
     }
-    let normalized = if command == "build" { output_aliases(source) } else { source }
+    let normalized = if command == "build" {
+        tool_args.output_alias(source, "--output")
+    } else {
+        source
+    }
+    let required = if command == "build" { [Requirement.Named("--output")] } else { [] }
     let parsed =
-        tool_args.parse_many(
+        tool_args.parse_with(
             accepted,
             normalized,
-            ["--allow": tool_args.Multiplicity.Repeat],
+            ["--allow": tool_args.ValueMode.Repeat],
+            required,
         )
             ?? return None
-    if command == "build" && parsed.values["--output"].is_none() {
-        tool_args.refuse(
-            accepted,
-            "the following required arguments were not provided:\n  --output <OUTPUT>\n",
-            "--output <OUTPUT> [FILE]",
-        )
-    }
     if command == "test" {
         for name in [
             "--simulation",
@@ -136,28 +136,6 @@ pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
     )
 }
 
-fn output_aliases(words: List<String>) -> List<String> {
-    var normalized = List<String>()
-    var literal = false
-    for word in words {
-        if word == "--" {
-            literal = true
-        }
-        if literal
-            || word != "-o" && !word.starts_with("-o=")
-                && !(word.starts_with("-o") && word.len() > 2) {
-            normalized.push(word)
-        } else if word == "-o" {
-            normalized.push("--output")
-        } else if word.starts_with("-o=") {
-            normalized.push("--output={word.slice(3..word.len())}")
-        } else {
-            normalized.push("--output={word.slice(2..word.len())}")
-        }
-    }
-    normalized
-}
-
 fn choice(name: String, shown: String, values: List<String>) -> Choice {
     Choice(name: name, shown: shown, values: values)
 }
@@ -175,7 +153,7 @@ fn repl_spec() -> Spec {
             choice("--audit", "--audit <AUDIT>", []),
         ],
         required: [],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS]",
         conflicts: [],
     )
@@ -196,7 +174,7 @@ fn run_spec() -> Spec {
             choice("--audit", "--audit <AUDIT>", []),
         ],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("FILE"),
         usage: "[OPTIONS] [FILE] [-- <ARGS>...]",
         conflicts: [],
     )
@@ -215,7 +193,7 @@ fn build_spec() -> Spec {
             choice("--allow", "--allow <ALLOW>", []),
         ],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("FILE"),
         usage: "[OPTIONS] --output <OUTPUT> [FILE]",
         conflicts: [],
     )
@@ -260,7 +238,7 @@ fn test_spec() -> Spec {
             ),
         ],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("FILE"),
         usage: "[OPTIONS] [FILE]",
         conflicts: [("--audit", "--fault-matrix")],
     )

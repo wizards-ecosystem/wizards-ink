@@ -1,11 +1,13 @@
 import std.io
 import diagnostics
+import names
 
-/// A subcommand's command line as stage 0's parser reads it: flags and options, each at most
-/// once by default, then the required positionals and up to `optional` more, any number when None. `brief`
-/// is the `-h` text where it differs from the `--help` text. Each pair in `conflicts` names two
-/// arguments that cannot be given together: a flag or option by its name, the positionals by
-/// their shown name, such as `[FILE]`.
+pub enum Tail {
+    End
+    One(String)
+    Many
+}
+
 pub struct Spec {
     command: String
     help: String
@@ -13,7 +15,7 @@ pub struct Spec {
     flags: List<String>
     options: List<Choice>
     required: List<String>
-    optional: Int?
+    tail: Tail
     usage: String
     conflicts: List<(String, String)>
 }
@@ -25,34 +27,113 @@ pub struct Choice {
     values: List<String>
 }
 
-pub enum Multiplicity {
+pub enum Invocation {
+    Arguments(List<String>)
+    Help(List<String>)
+}
+
+pub fn subcommand(
+    invocation: Invocation,
+    name: String,
+    help: String,
+) -> (String, Invocation)?
+    uses io, proc
+{
+    let (words, describing) = match invocation {
+        Arguments(args) if args.get(0) == Some("help") => (args[1..args.len()], true)
+        Arguments(args) => (args, false)
+        Help(path) => (path, true)
+    }
+    if words.len() == 0 && !describing {
+        io.eprint(help)
+        exit(2)
+    }
+    if words.len() == 0 || !describing && ["--help", "-h"].contains(words[0]) {
+        io.write(help)
+        io.flush()
+        return None
+    }
+    let command = words[0]
+    let rest = words[1..words.len()]
+    if describing && command == "help" {
+        let usage = "Usage: {name} help [COMMAND]..."
+        if let Some(extra) = rest.get(0) {
+            io.eprint(
+                "error: unrecognized subcommand '{diagnostics.visible(extra)}'\n\n{usage}\n",
+            )
+            exit(2)
+        }
+        io.write(
+            "Print this message or the help of the given subcommand(s)\n\n{usage}\n\nArguments:\n  [COMMAND]...  Print help for the subcommand(s)\n",
+        )
+        io.flush()
+        return None
+    }
+    let child = if describing {
+        Invocation.Help(rest)
+    } else {
+        Invocation.Arguments(rest)
+    }
+    Some((command, child))
+}
+
+pub fn unknown(usage: String, name: String) uses io, proc {
+    io.eprint(
+        "error: unrecognized subcommand '{diagnostics.visible(name)}'\n\nUsage: {usage}\n\nFor more information, try '--help'.\n",
+    )
+    exit(2)
+}
+
+pub enum ValueMode {
     Repeat
     Group(Int)
+    Positive(Int)
+}
+
+pub enum Requirement {
+    Named(String)
+    Needs(String, String)
+    NeedsPositional(String)
+    Trailing(String, Bool)
 }
 
 pub struct Parsed {
     flags: Set<String>
     values: Map<String, String>
+    numbers: Map<String, Uint64>
     groups: Map<String, List<String>>
     positionals: List<String>
 }
 
 /// The words read against `accepted`, or None once help is printed. A command line it does
 /// not take is refused in stage 0's words, and the process exits with status 2.
-pub fn parse(accepted: Spec, words: List<String>) -> Parsed? uses io, proc {
-    parse_many(accepted, words, Map<String, Multiplicity>())
+pub fn parse(accepted: Spec, words: Invocation) -> Parsed? uses io, proc {
+    parse_with(accepted, words, Map<String, ValueMode>(), [])
 }
 
-pub fn parse_many(
+pub fn parse_with(
     accepted: Spec,
-    words: List<String>,
-    multiple: Map<String, Multiplicity>,
+    invocation: Invocation,
+    modes: Map<String, ValueMode>,
+    requirements: List<Requirement>,
 ) -> Parsed?
     uses io, proc
 {
+    let words = match invocation {
+        Arguments(words) => words
+        Help(path) => {
+            if let Some(extra) = path.get(0) {
+                unknown("wzi {accepted.command} {accepted.usage}", extra)
+            }
+            io.write(accepted.help)
+            io.flush()
+            return None
+        }
+    }
     var flags = Set<String>()
     var values = Map<String, String>()
     var many = Map<String, List<String>>()
+    var numbers = Map<String, Uint64>()
     var positionals = List<String>()
     var given = List<String>()
     var literal = false
@@ -61,14 +142,17 @@ pub fn parse_many(
         let word = words[at]
         at += 1
         if literal || word == "-" || !word.starts_with("-") {
-            if let Some(most) = accepted.optional {
-                if positionals.len() == accepted.required.len() + most {
-                    refuse(
-                        accepted,
-                        "unexpected argument '{diagnostics.visible(word)}' found\n",
-                        accepted.usage,
-                    )
-                }
+            let full = match accepted.tail {
+                End => positionals.len() == accepted.required.len()
+                One(_) => positionals.len() == accepted.required.len() + 1
+                Many => false
+            }
+            if full {
+                refuse(
+                    accepted,
+                    "unexpected argument '{diagnostics.visible(word)}' found\n",
+                    accepted.usage,
+                )
             }
             if positionals.len() == 0 {
                 given.push("")
@@ -96,7 +180,7 @@ pub fn parse_many(
             .options
             .filter(fn(choice) { choice.name == name })
             .get(0) {
-            let mode = multiple[name]
+            let mode = modes[name]
             if given.contains(name) && mode != Some(Repeat) {
                 repeated(accepted, choice.shown)
             }
@@ -106,6 +190,10 @@ pub fn parse_many(
                     && (words[at] == "-" || !words[at].starts_with("-")) => {
                     at += 1
                     words[at - 1]
+                }
+                None if at < words.len() && !known_option(accepted, words[at]) => {
+                    unexpected(accepted, words[at])
+                    return None
                 }
                 None => ""
             }
@@ -122,6 +210,9 @@ pub fn parse_many(
             match mode {
                 None => {
                     values[name] = value
+                }
+                Some(Positive(width)) => {
+                    numbers[name] = positive(choice, value, width)
                 }
                 Some(Repeat) => {
                     var all = many[name] ?? []
@@ -160,58 +251,165 @@ pub fn parse_many(
             flags.add(name)
             given.push(name)
         } else {
-            let shown = diagnostics.visible(word)
-            refuse(
-                accepted,
-                "unexpected argument '{shown}' found\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n",
-                accepted.usage,
-            )
+            unexpected(accepted, word)
         }
     }
     for name in given {
         for (one, two) in accepted.conflicts {
             for (former, latter) in [(one, two), (two, one)] {
-                if names([name], former) && names(given, latter) {
+                if supplied([name], former) && supplied(given, latter) {
                     var usage = given
                         .filter(fn(other) { other != "" && other != latter })
-                        .map(
-                            fn(other) {
-                                accepted
-                                    .options
-                                    .filter(fn(choice) { choice.name == other })
-                                    .get(0)
-                                    .map(fn(choice) { choice.shown })
-                                    ?? other
+                        .map(fn(other) { shown_name(accepted, other) })
+                    if let One(label) = accepted.tail {
+                        usage.push(
+                            if former.starts_with("-") {
+                                "[{label}]"
+                            } else {
+                                "<{label}>"
                             },
                         )
-                    if !former.starts_with("-") {
-                        usage.push(former.replace("[", "<").replace("]", ">"))
                     }
+                    let left = shown_name(accepted, former)
+                    let right = shown_name(accepted, latter)
                     refuse(
                         accepted,
-                        "the argument '{former}' cannot be used with '{latter}'\n",
+                        "the argument '{left}' cannot be used with '{right}'\n",
                         usage.join(" "),
                     )
                 }
             }
         }
     }
-    if positionals.len() < accepted.required.len() {
-        let missing = accepted.required[positionals.len()..accepted.required.len()]
-        let listed = missing.map(fn(name) { "  {name}\n" }).join("")
-        refuse(
-            accepted,
-            "the following required arguments were not provided:\n{listed}",
-            accepted.required.join(" "),
-        )
+    check_required(accepted, requirements, given, positionals.len())
+    Some(Parsed(flags, values, numbers, groups: many, positionals))
+}
+
+fn shown_name(accepted: Spec, name: String) -> String {
+    for choice in accepted.options {
+        if choice.name == name {
+            return choice.shown
+        }
     }
-    Some(Parsed(flags: flags, values: values, groups: many, positionals: positionals))
+    name
+}
+
+fn check_required(
+    accepted: Spec,
+    requirements: List<Requirement>,
+    given: List<String>,
+    count: Int,
+)
+    uses io, proc
+{
+    if requirements.len() == 0 && count >= accepted.required.len() {
+        return
+    }
+    var options = List<String>()
+    var arguments = accepted.required
+    var missing_arguments = List<String>()
+    if count < arguments.len() {
+        missing_arguments.extend(arguments[count..arguments.len()])
+    }
+    var needed = false
+    for requirement in requirements {
+        match requirement {
+            Needs(trigger, _) if !supplied(given, trigger) => {}
+            NeedsPositional(trigger) => {
+                needed = needed || supplied(given, trigger)
+            }
+            Named(name) | Needs(_, name) => options.push(name)
+            Trailing(name, present) => {
+                arguments.push("-- {name}")
+                if !present {
+                    missing_arguments.push(name)
+                }
+            }
+        }
+    }
+    if let One(label) = accepted.tail {
+        let supplied = count > accepted.required.len()
+        arguments.push(if needed || supplied { "<{label}>" } else { "[{label}]" })
+        if needed && !supplied {
+            missing_arguments.push("<{label}>")
+        }
+    }
+    var missing = options
+        .filter(fn(name) { !given.contains(name) })
+        .map(fn(name) { shown_name(accepted, name) })
+    missing.extend(missing_arguments)
+    if missing.len() == 0 {
+        return
+    }
+    for name in given {
+        if name != "" && !options.contains(name) {
+            options.push(name)
+        }
+    }
+    var usage = options.map(fn(name) { shown_name(accepted, name) })
+    usage.extend(arguments)
+    let listed = missing.map(fn(name) { "  {name}\n" }).join("")
+    refuse(
+        accepted,
+        "the following required arguments were not provided:\n{listed}",
+        usage.join(" "),
+    )
 }
 
 /// Whether `given` holds the argument `name` names: a flag or option by its name, the
 /// positionals by any other.
-fn names(given: List<String>, name: String) -> Bool {
+fn supplied(given: List<String>, name: String) -> Bool {
     given.contains(if name.starts_with("-") { name } else { "" })
+}
+
+fn known_option(accepted: Spec, word: String) -> Bool {
+    let name = word.split("=")[0]
+    ["--", "--help", "-h"].contains(name) || accepted.flags.contains(name)
+        || accepted.options.any(fn(option) { option.name == name })
+}
+
+fn closest_option(accepted: Spec, word: String) -> String? {
+    if !word.starts_with("--") {
+        return None
+    }
+    let written = word.split("=")[0]
+    var candidates = accepted.options.map(fn(option) { option.name })
+    candidates.extend(accepted.flags)
+    var best: String? = None
+    var rank = 5
+    for name in candidates {
+        if written.len() > name.len() + 2 {
+            continue
+        }
+        if let Some(distance) = names.nearness(name, written) {
+            if distance < rank {
+                rank = distance
+                best = Some(name)
+            } else if distance == rank {
+                best = None
+            }
+        }
+    }
+    best
+}
+
+fn unexpected(accepted: Spec, word: String) uses io, proc {
+    let shown = diagnostics.visible(word)
+    let why = "unexpected argument '{shown}' found"
+    if let Some(name) = closest_option(accepted, word) {
+        let option = shown_name(accepted, name)
+        let usage = if accepted.usage.contains(option) {
+            accepted.usage.replace("[OPTIONS] ", "")
+        } else {
+            accepted.usage.replace("[OPTIONS]", option)
+        }
+        refuse(accepted, "{why}\n\n  tip: a similar argument exists: '{name}'\n", usage)
+    }
+    refuse(
+        accepted,
+        "{why}\n\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n",
+        accepted.usage,
+    )
 }
 
 fn repeated(accepted: Spec, shown: String) uses io, proc {
@@ -240,13 +438,55 @@ pub fn refuse(accepted: Spec, why: String, usage: String) uses io, proc {
     exit(2)
 }
 
-pub fn separate(words: List<String>) -> (List<String>, List<String>) {
-    for at in 0..words.len() {
-        if words[at] == "--" {
-            return (words[0..at], words[at + 1..words.len()])
+pub fn separate(invocation: Invocation) -> (Invocation, List<String>) {
+    let words = match invocation {
+        Arguments(words) => words
+        Help(_) => return (invocation, [])
+    }
+    let at = words.index_of("--") ?? return (invocation, [])
+    (Invocation.Arguments(words[0..at]), words[at + 1..words.len()])
+}
+
+pub fn output_alias(invocation: Invocation, option: String) -> Invocation {
+    let words = match invocation {
+        Arguments(words) => words
+        Help(_) => return invocation
+    }
+    var normalized = List<String>()
+    var literal = false
+    for word in words {
+        if word == "--" {
+            literal = true
+        }
+        if literal || !word.starts_with("-o") {
+            normalized.push(word)
+        } else if word == "-o" {
+            normalized.push(option)
+        } else {
+            let at = if word.starts_with("-o=") { 3 } else { 2 }
+            normalized.push("{option}={word.slice(at..word.len())}")
         }
     }
-    (words, [])
+    Invocation.Arguments(normalized)
+}
+
+fn positive(choice: Choice, value: String, width: Int) -> Uint64 uses io, proc {
+    let digits = if value.starts_with("+") { value.slice(1..value.len()) } else { value }
+    let reason = match unsigned(digits, 64) {
+        Some(n) if width == 32 && (n == Uint64(0) || n > Uint64(4294967295)) =>
+            "{n} is not in 1..=4294967295"
+        Some(n) if n == Uint64(0) => "0 is not in 1..18446744073709551615"
+        Some(n) => return n
+        None if digits != ""
+            && digits.chars().all(fn(c) { "0123456789".chars().contains(c) }) =>
+            "number too large to fit in target type"
+        None => "invalid digit found in string"
+    }
+    invalid(
+        choice,
+        "invalid value '{diagnostics.visible(value)}' for '{choice.shown}': {reason}",
+    )
+    exit(2)
 }
 
 pub fn unsigned(value: String, width: Int) -> Uint64? {

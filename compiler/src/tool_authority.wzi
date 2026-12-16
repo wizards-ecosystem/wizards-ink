@@ -11,99 +11,47 @@ import query_authority.EffectRow
 import query_authority.Manifest
 import query_facts
 import query_inputs
-import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
+import tool_args
+import tool_cli
 import tool_json
+import tool_package
+import toolchain
 import tool_locations
 import tool_locations.Units
 
 pub let suspension_note =
     "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration."
 
-pub struct Options {
-    file: String?
-    machine: Bool
-    explain_evidence: Bool
-    help: Bool
-}
-
-pub fn options(command: String, args: List<String>) -> Result<Options, String> {
-    var found = Options(file: None, machine: false, explain_evidence: false, help: false)
-    var positional = false
-    for arg in args {
-        match arg {
-            "--" if !positional => {
-                positional = true
-            }
-            "--json" if !positional => {
-                found.machine = true
-            }
-            "--offline" if !positional => {}
-            "--explain-evidence" if command == "capabilities" && !positional => {
-                found.explain_evidence = true
-            }
-            "--help" | "-h" if !positional => {
-                found.help = true
-            }
-            _ => {
-                if arg.starts_with("-") && !positional {
-                    return Err("unknown {command} option `{arg}`")
-                }
-                if found.file.is_some() {
-                    return Err("{command} takes one entry file or project directory")
-                }
-                found.file = Some(arg)
-            }
-        }
-    }
-    if found.explain_evidence && (found.machine || found.file.is_some()) {
-        return Err("--explain-evidence takes no path or --json")
-    }
-    Ok(found)
-}
-
-pub fn without_program(command: String, options: Options) -> Bool uses io {
-    if options.help {
-        let extra = if command == "capabilities" { " [--explain-evidence]" } else { "" }
-        io.write("Usage: wzi {command} [FILE] [--json] [--offline]{extra}\n")
-    } else if options.explain_evidence {
-        io.write(explain())
-    } else {
-        return false
-    }
-    io.flush()
-    true
-}
-
-pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bool
-    uses env, fs.read, io
+pub fn report(
+    caps: Caps,
+    tree: toolchain.Tree,
+    command: String,
+    parsed: tool_args.Parsed,
+) -> Bool
+    uses env, fs.read, io, process
 {
-    let target = match options.file {
-        Some(path) => match fs.read_only(caps, path) {
-            Ok(_) => Target.Project(path)
-            Err(_) => Target.File(path)
-        }
-        None => Target.Project(".")
-    }
-    let snapshot = match query_inputs.open_checked(
+    let machine = parsed.flags.contains("--json")
+    let target = query_inputs.target_of(caps, parsed.positionals.get(0))
+    let snapshot = match tool_package.checked(
         caps,
-        input,
+        tree,
         target,
-        Map<String, String>(),
+        parsed.flags.contains("--offline"),
         false,
     ) {
         Ok(found) => found
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)
-            failure(options.machine, code, message)
+            tool_cli.fail(machine, code, message)
             return false
         }
     }
     if command == "effects" {
-        return report_effects(snapshot, options.machine)
+        return report_effects(snapshot, machine)
     }
-    let release = manifest.shown(input.toolchain.release)
+    let release = manifest.shown(tree.running.release)
     let dependencies = if let Some(package) = snapshot.package {
         let root = match target {
             Project(root) => root
@@ -113,8 +61,8 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
         let folder = match fs.read_only(caps, root) {
             Ok(folder) => folder
             Err(error) => {
-                failure(
-                    options.machine,
+                tool_cli.fail(
+                    machine,
                     "cannot-read",
                     "cannot read {root}: {manifest.reason(error)}",
                 )
@@ -124,7 +72,7 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
         let identity = match loader.program_identity(folder, root, release, package) {
             Ok(identity) => identity
             Err(error) => {
-                failure(options.machine, error.code, error.message)
+                tool_cli.fail(machine, error.code, error.message)
                 return false
             }
         }
@@ -133,7 +81,7 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
         None
     }
     let found = query_authority.capabilities(snapshot)
-    if options.machine {
+    if machine {
         var fields = query_authority.manifest_fields(found)
         if let Some((package, identity)) = dependencies {
             fields.push(
@@ -154,21 +102,6 @@ pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bo
     }
     io.flush()
     found.unsound.is_none()
-}
-
-pub fn failure(machine: Bool, code: String, message: String) uses io {
-    if machine {
-        let detail = tool_json.object(
-            [
-                tool_json.member("code", json.Value.Text(code)),
-                tool_json.member("message", json.Value.Text(message)),
-            ],
-        )
-        io.write("{json.write(tool_json.object([tool_json.member("error", detail)]))}\n")
-        io.flush()
-    } else {
-        io.eprint("error: {message}\n")
-    }
 }
 
 fn dependency_json(
@@ -386,7 +319,7 @@ fn property(lines: inout List<String>, label: String, items: List<String>) {
     lines.push("      {label}: {value}")
 }
 
-fn explain() -> String {
+pub fn explain() -> String {
     let columns = [
         "Type",
         "Authority",

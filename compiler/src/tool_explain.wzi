@@ -1,90 +1,49 @@
 import std.io
 import query_explanations
+import tool_args
 import tool_json
+import toolchain
 
-pub enum Request {
-    Help
-    Codes(Bool)
-    Code(String, Bool)
-}
-
-pub fn options(args: List<String>) -> Result<Request, String> {
-    var code: String? = None
-    var listing = false
-    var machine = false
-    var positional = false
-    for arg in args {
-        match arg {
-            "--" if !positional => {
-                positional = true
-            }
-            "--help" | "-h" if !positional => return Ok(Request.Help)
-            "--list" if !positional => {
-                listing = true
-            }
-            "--json" if !positional => {
-                machine = true
-            }
-            _ => {
-                if !positional && arg.starts_with("-") {
-                    return Err("unknown explain option `{arg}`")
-                }
-                if code.is_some() {
-                    return Err("explain takes one diagnostic code")
-                }
-                code = Some(arg)
-            }
-        }
-    }
-    if listing {
-        return Ok(Request.Codes(machine))
-    }
-    let named =
-        code
-            ?? return Err(
-                "which code? `wzi explain --list` shows the ones with a long-form answer",
-            )
-    Ok(Request.Code(named, machine))
-}
-
-pub fn help() uses io {
-    io.write("Usage: wzi explain [CODE] [--list] [--json]\n")
-    io.flush()
-}
-
-pub fn show(caps: Caps, standard: String, request: Request) -> Result<Bool, String>
-    uses fs.read, io
+pub fn show(caps: Caps, named: String?, parsed: tool_args.Parsed) -> Result<Bool, String>
+    uses env, fs.read, io
 {
-    let found = try query_explanations.load(caps, standard)
-    match request {
-        Request.Help => help()
-        Request.Codes(machine) => {
-            let codes = query_explanations.codes(found)
-            let text = if machine {
-                tool_json.pretty(tool_json.strings(codes))
-            } else {
-                codes.join("\n")
+    let machine = parsed.flags.contains("--json")
+    let code = if parsed.flags.contains("--list") {
+        None
+    } else {
+        Some(
+            parsed.positionals.get(0)
+                ?? return Err(
+                    "which code? `wzi explain --list` shows the ones with a long-form answer",
+                ),
+        )
+    }
+    let tree = try toolchain.locate(caps, named)
+    let found = try query_explanations.load(caps, tree.standard)
+    let name =
+        code
+            ?? {
+                let codes = query_explanations.codes(found)
+                let text = if machine {
+                    tool_json.pretty(tool_json.strings(codes))
+                } else {
+                    codes.join("\n")
+                }
+                io.write("{text}\n")
+                io.flush()
+                return Ok(true)
             }
-            io.write("{text}\n")
-        }
-        Request.Code(code, machine) => {
-            let text = found[code]
-            if machine {
-                let response = tool_json.pretty(
-                    query_explanations.explanation(code, text),
-                )
-                io.write("{response}\n")
-            } else if let Some(prose) = text {
-                io.write("{code}\n\n{prose}\n")
-            } else {
-                io.eprint(
-                    "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one\n",
-                )
-            }
-            io.flush()
-            return Ok(text.is_some())
-        }
+    let text = found[name]
+    if machine {
+        let response = tool_json.pretty(query_explanations.explanation(name, text))
+        io.write("{response}\n")
+    } else if let Some(prose) = text {
+        io.write("{name}\n\n{prose}\n")
+    } else {
+        io.eprint(
+            "error: no long-form explanation for `{name}` yet: `wzi explain --list` shows the codes that have one\n",
+        )
     }
     io.flush()
-    Ok(true)
+    Ok(text.is_some())
 }

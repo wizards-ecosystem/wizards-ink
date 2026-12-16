@@ -9,6 +9,7 @@ import manifest
 import program_image
 import repl_compile
 import repl_input
+import tool_args
 import tool_cli
 import tool_files
 import tool_launch_args
@@ -22,7 +23,7 @@ struct Reply {
     text: String
 }
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
     let options = tool_launch_args.parse("repl", words) ?? return

@@ -463,6 +463,13 @@
   "args": ["doc", "{dir}/work/src/terms.wzi"]
 },
 {
+  "name": "doc replaces the selected page with the private JSON report",
+  "cwd": "{dir}",
+  "args": ["doc", "-opage", "terms.wzi", "--private", "--offline", "--json"],
+  "files": {"terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n", "page": "old"},
+  "tree": true
+},
+{
   "name": "lsp malformed frames",
   "args": ["lsp"],
   "steps": [

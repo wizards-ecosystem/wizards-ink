@@ -1,6 +1,5 @@
 import std.fs
 import std.io
-import diagnostics
 import driver
 import format_check
 import reduce_project
@@ -17,20 +16,23 @@ import tool_paths
 import tool_source
 import toolchain
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs, io, proc, process, random, time
 {
     let (options, test_command) = tool_args.separate(words)
-    let parsed = tool_args.parse(accepted, options) ?? return
-    if test_command.len() == 0 {
-        tool_args.refuse(
+    let parsed =
+        tool_args.parse_with(
             accepted,
-            "the following required arguments were not provided:\n  <TEST>...\n",
-            "<FILE> -- <TEST>...",
+            options,
+            [
+                "--timeout": tool_args.ValueMode.Positive(64),
+                "--max-runs": tool_args.ValueMode.Positive(32),
+            ],
+            [tool_args.Requirement.Trailing("<TEST>...", test_command.len() > 0)],
         )
-    }
-    let timeout = positive(timeout_option, parsed.values["--timeout"] ?? "10", 64)
-    let ceiling = Int(positive(runs_option, parsed.values["--max-runs"] ?? "2000", 32))
+            ?? return
+    let timeout = parsed.numbers["--timeout"] ?? Uint64(10)
+    let ceiling = Int(parsed.numbers["--max-runs"] ?? Uint64(2000))
     let path = parsed.positionals[0]
     let in_place = parsed.flags.contains("--in-place")
     let project = match fs.read_only(caps, path) {
@@ -131,7 +133,9 @@ fn file(
     scratch.close()
     let target = if in_place { path } else { sibling(path, name) }
     let expected = if in_place { Some(original) } else { None }
-    try tool_files.publish(caps, tree, target, report.best, expected)
+    if let Err(failure) = tool_files.publish(caps, tree, target, report.best, expected) {
+        return Err(failure.message)
+    }
     let change = "{lines(original)} lines to {lines(report.best)}"
     Ok(Summary(target, change, budget: report.budget, stopped: report.stopped))
 }
@@ -139,25 +143,6 @@ fn file(
 fn refuse(why: String) uses io, proc {
     io.eprint("error: {why}\n")
     exit(1)
-}
-
-fn positive(choice: Choice, value: String, width: Int) -> Uint64 uses io, proc {
-    let digits = if value.starts_with("+") { value.slice(1..value.len()) } else { value }
-    let reason = match tool_args.unsigned(digits, 64) {
-        Some(n) if width == 32 && (n == Uint64(0) || n > Uint64(4294967295)) =>
-            "{n} is not in 1..=4294967295"
-        Some(n) if n == Uint64(0) => "0 is not in 1..18446744073709551615"
-        Some(n) => return n
-        None if digits != ""
-            && digits.chars().all(fn(c) { "0123456789".chars().contains(c) }) =>
-            "number too large to fit in target type"
-        None => "invalid digit found in string"
-    }
-    tool_args.invalid(
-        choice,
-        "invalid value '{diagnostics.visible(value)}' for '{choice.shown}': {reason}",
-    )
-    exit(2)
 }
 
 fn sibling(path: String, name: String) -> String {
@@ -195,7 +180,7 @@ let accepted =
         flags: ["--in-place"],
         options: [timeout_option, runs_option],
         required: ["<FILE>"],
-        optional: Some(0),
-        usage: "<FILE> -- <TEST>...",
+        tail: tool_args.Tail.End,
+        usage: "[OPTIONS] <FILE> -- <TEST>...",
         conflicts: [],
     )

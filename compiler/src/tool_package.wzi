@@ -58,7 +58,7 @@ struct Install {
     accepted: List<lock.Acknowledgment>
 }
 
-pub fn add(caps: Caps, named: String?, words: List<String>)
+pub fn add(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(add_spec, words) ?? return
@@ -67,17 +67,18 @@ pub fn add(caps: Caps, named: String?, words: List<String>)
     install(caps, opened(caps, named), parsed.flags, change)
 }
 
-pub fn update(caps: Caps, named: String?, words: List<String>)
+pub fn update(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
-    let parsed = tool_args.parse(update_spec, words) ?? return
-    let key = parsed.positionals.get(0)
-    if parsed.values["--version"].is_some() && key.is_none() {
-        io.eprint(
-            "error: the following required arguments were not provided:\n  [NAME]\n\nUsage: wzi update --version <VERSION> [NAME]\n\nFor more information, try '--help'.\n",
+    let parsed =
+        tool_args.parse_with(
+            update_spec,
+            words,
+            Map<String, tool_args.ValueMode>(),
+            [tool_args.Requirement.NeedsPositional("--version")],
         )
-        exit(2)
-    }
+            ?? return
+    let key = parsed.positionals.get(0)
     let wanted = requested(parsed.values["--version"])
     let change = match key {
         Some(name) => Change.Raise(name, wanted)
@@ -1046,7 +1047,7 @@ let add_spec =
             Choice(name: "--registry", shown: "--registry <REGISTRY>", values: []),
         ],
         required: ["<NAME>"],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS] <NAME>",
         conflicts: [],
     )
@@ -1059,7 +1060,7 @@ let update_spec =
         flags: ["--non-interactive", "--offline"],
         options: [Choice(name: "--version", shown: "--version <VERSION>", values: [])],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("NAME"),
         usage: "[OPTIONS] [NAME]",
         conflicts: [],
     )

@@ -1,5 +1,4 @@
 import std.json
-import diagnostics
 import interface_signatures
 import outline.ItemKind
 import query_authority
@@ -68,37 +67,32 @@ struct Module {
     items: List<Entry>
 }
 
-pub fn render(
-    snapshot: Snapshot,
-    private: Bool,
-    machine: Bool,
-) -> Result<String, String> {
-    for at in 0..snapshot.count {
-        let source = snapshot.units[at]
-        let issues = diagnostics.ordered(snapshot.analysis.issues[at])
-        for issue in issues {
-            if !issue.warning {
-                return Err(diagnostics.render(source, issue))
-            }
-        }
-    }
-    if let Some(what) = snapshot.analysis.pending {
-        return Err("not-yet {what}")
-    }
+pub fn render(snapshot: Snapshot, private: Bool, issues: List<json.Value>?) -> String {
     let modules = collect(snapshot, private)
-    if machine {
+    if let Some(found) = issues {
         let payload = tool_json.object(
             [
-                tool_json.member(
-                    "diagnostics",
-                    json.Value.Array(query_facts.issues(snapshot)),
-                ),
+                tool_json.member("diagnostics", json.Value.Array(found)),
                 tool_json.member("modules", json.Value.Array(modules.map(module_json))),
             ],
         )
-        return Ok("{json.write(payload)}\n")
+        return "{tool_json.pretty(ordered(payload))}\n"
     }
-    Ok(html(modules))
+    html(modules)
+}
+
+fn ordered(value: json.Value) -> json.Value {
+    match value {
+        json.Value.Array(items) => json.Value.Array(items.map(ordered))
+        json.Value.Object(fields) => {
+            var members = fields.map(
+                fn(field) { tool_json.member(field.key, ordered(field.value)) },
+            )
+            members.sort_by_key(fn(member) { member.key })
+            json.Value.Object(members)
+        }
+        _ => value
+    }
 }
 
 fn collect(snapshot: Snapshot, private: Bool) -> List<Module> {

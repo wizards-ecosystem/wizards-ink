@@ -1,11 +1,10 @@
 import std.fs
 import std.io
 import std.json
-import def_hash
+import diagnostics
 import query_inputs
 import query_accounting
 import query_inputs.Input
-import query_inputs.Target
 import query_service
 import query_stdio
 import tool_args
@@ -15,23 +14,40 @@ import tool_limits
 import tool_authority
 import tool_docs
 import tool_explain
+import tool_files
 import tool_mcp
 import tool_lsp
+import tool_package
 import tool_paths
+import tool_sarif
 import tool_scaffold
 import toolchain
 import tool_transition
 import tool_json
 
-pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
+pub fn launch(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
-    let result = if let Some(accepted) = service_spec(command) {
-        let parsed = tool_args.parse(accepted, words) ?? return
-        service(caps, named, command, parsed)
-    } else {
-        run(caps, named, command, words)
+    let supplied = match command {
+        "authority-transition" => tool_transition.parse(words)
+        _ => {
+            let accepted = match command_spec(command) {
+                Some(found) => found
+                None => {
+                    tool_args.unknown("wzi <COMMAND>", command)
+                    return
+                }
+            }
+            let arguments = if command == "doc" {
+                tool_args.output_alias(words, "--out")
+            } else {
+                words
+            }
+            tool_args.parse(accepted, arguments)
+        }
     }
+    let parsed = supplied ?? return
+    let result = run(caps, named, command, parsed)
     match result {
         Ok(true) => {}
         Ok(false) => exit(1)
@@ -54,7 +70,7 @@ pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
     }
 }
 
-fn service_spec(command: String) -> Spec? {
+fn command_spec(command: String) -> Spec? {
     let base = Spec(
         command,
         help: "",
@@ -62,12 +78,57 @@ fn service_spec(command: String) -> Spec? {
         flags: [],
         options: [tool_limits.option],
         required: [],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS]",
         conflicts: [],
     )
+    let file = Spec(
+        ..base,
+        flags: ["--json", "--offline"],
+        options: [],
+        tail: tool_args.Tail.One("FILE"),
+        usage: "[OPTIONS] [FILE]",
+    )
     Some(
         match command {
+            "new" =>
+                Spec(
+                    ..base,
+                    help: "Scaffold a new Wizzy project\n\nUsage: wzi new <NAME>\n\nArguments:\n  <NAME>  \n\nOptions:\n  -h, --help  Print help\n",
+                    options: [],
+                    required: ["<NAME>"],
+                    usage: "<NAME>",
+                )
+            "doc" =>
+                Spec(
+                    ..file,
+                    help: "Render `///` documentation to one self-contained HTML page\n\nUsage: wzi doc [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n  -o, --out <OUT>  Where to write it; prints to stdout when omitted\n      --private    Include what a module keeps to itself\n      --json       Emit what the page renders, as JSON\n      --offline    Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help       Print help\n",
+                    flags: ["--private", "--json", "--offline"],
+                    options: [Choice(name: "--out", shown: "--out <OUT>", values: [])],
+                )
+            "explain" =>
+                Spec(
+                    ..file,
+                    help: "Explain a diagnostic code at length\n\nUsage: wzi explain [OPTIONS] [CODE]\n\nArguments:\n  [CODE]  A diagnostic code, such as `missing-effect`\n\nOptions:\n      --list  List every code that has a long-form explanation\n      --json  Emit the explanation, or the list, as JSON\n  -h, --help  Print help\n",
+                    flags: ["--json", "--list"],
+                    tail: tool_args.Tail.One("CODE"),
+                    usage: "[OPTIONS] [CODE]",
+                )
+            "effects" =>
+                Spec(
+                    ..file,
+                    help: "Show the effect tree of a program: what every function can do\n\nUsage: wzi effects [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json     Emit the effect tree and the diagnostics as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
+                )
+            "capabilities" =>
+                Spec(
+                    ..file,
+                    help: "Show what a program is allowed to do, computed from its effects\n\nUsage: wzi capabilities [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json              Emit the report as JSON\n      --explain-evidence  Print what each evidence class checks instead of reporting a program\n      --offline           Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help              Print help\n",
+                    flags: ["--json", "--offline", "--explain-evidence"],
+                    conflicts: [
+                        ("--explain-evidence", "[FILE]"),
+                        ("--explain-evidence", "--json"),
+                    ],
+                )
             "query" =>
                 Spec(
                     ..base,
@@ -110,7 +171,7 @@ fn service_spec(command: String) -> Spec? {
     )
 }
 
-fn service(
+fn run(
     caps: Caps,
     named: String?,
     command: String,
@@ -118,8 +179,23 @@ fn service(
 ) -> Result<Bool, String>
     uses env, fs.read, io, proc, process
 {
+    if parsed.flags.contains("--explain-evidence") {
+        io.write(tool_authority.explain())
+        io.flush()
+        return Ok(true)
+    }
+    if command == "explain" {
+        return tool_explain.show(caps, named, parsed)
+    }
     let limits = tool_limits.profile(parsed)
-    let tree = try toolchain.locate(caps, named)
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) if parsed.flags.contains("--json") => {
+            fail(true, "invalid-toolchain", why)
+            return Ok(false)
+        }
+        Err(why) => return Err(why)
+    }
     let input = Input(
         limits,
         standard: tree.standard,
@@ -133,7 +209,13 @@ fn service(
         "lsp" => try tool_lsp.serve(caps, input, tree)
         "query" => try ask(caps, input, parsed)
         "mcp" => try mcp(caps, input, parsed.values["--root"] ?? ".", release)
-        _ => return Err("unknown service `{command}`")
+        "new" => return tool_scaffold.run(caps, tree, parsed.positionals[0])
+        "authority-transition" =>
+            return Ok(tool_transition.run(caps, tree, input, parsed))
+        "effects" | "capabilities" =>
+            return Ok(tool_authority.report(caps, tree, command, parsed))
+        "doc" => return Ok(doc(caps, tree, parsed))
+        _ => return Err("unknown command `{command}`")
     }
     Ok(true)
 }
@@ -155,64 +237,6 @@ pub fn fail(machine: Bool, code: String, message: String) uses io {
     } else {
         io.eprint("error: {message}\n")
     }
-}
-
-fn run(
-    caps: Caps,
-    named: String?,
-    command: String,
-    args: List<String>,
-) -> Result<Bool, String>
-    uses env, fs.read, io, process
-{
-    if command == "new" {
-        return tool_scaffold.run(caps, try toolchain.locate(caps, named), args)
-    }
-    if command == "authority-transition" && ["-h", "--help"].contains(args.get(0) ?? "") {
-        io.write("{tool_transition.usage}\n")
-        io.flush()
-        return Ok(true)
-    }
-    let authority = if command == "effects" || command == "capabilities" {
-        let options = try tool_authority.options(command, args)
-        if tool_authority.without_program(command, options) {
-            return Ok(true)
-        }
-        Some(options)
-    } else {
-        None
-    }
-    let explanation = if command == "explain" {
-        let request = try tool_explain.options(args)
-        if request == tool_explain.Request.Help {
-            tool_explain.help()
-            return Ok(true)
-        }
-        Some(request)
-    } else {
-        None
-    }
-    let tree = try toolchain.locate(caps, named)
-    if let Some(request) = explanation {
-        return tool_explain.show(caps, tree.standard, request)
-    }
-    let input = Input(
-        limits: query_accounting.v1,
-        standard: tree.standard,
-        skill: tree.skill,
-        root: None,
-        toolchain: tree.running,
-    )
-    if let Some(options) = authority {
-        return Ok(tool_authority.report(caps, input, command, options))
-    }
-    match command {
-        "authority-transition" => return tool_transition.run(caps, input, args)
-        "doc" => try doc(caps, input, args)
-        "def-hash" => try hashes(caps, input, args)
-        _ => return Err("unexpected arguments for `{command}`")
-    }
-    Ok(true)
 }
 
 let questions =
@@ -309,51 +333,64 @@ fn coordinate(text: String, option: String) -> Result<Int, String> {
     Ok(value - 1)
 }
 
-fn doc(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
-    uses env, fs.read, io
+fn doc(caps: Caps, tree: toolchain.Tree, parsed: tool_args.Parsed) -> Bool
+    uses env, fs.read, io, process
 {
-    var target: Target? = None
-    var private = false
-    var machine = false
-    var index = 0
-    while index < args.len() {
-        let option = args[index]
-        index += 1
-        match option {
-            "--private" => {
-                private = true
-            }
-            "--json" => {
-                machine = true
-            }
-            "--offline" => {}
-            "--root" => {
-                if target.is_some() {
-                    return Err("doc takes one source path or project root")
-                }
-                let root = args.get(index) ?? return Err("--root needs a directory")
-                index += 1
-                target = Some(Target.Project(root))
-            }
-            _ if option.starts_with("-") => return Err("unknown doc option `{option}`")
-            _ => {
-                if target.is_some() {
-                    return Err("doc takes one source path or project root")
-                }
-                target = Some(Target.File(option))
-            }
+    let machine = parsed.flags.contains("--json")
+    let target = query_inputs.target_of(caps, parsed.positionals.get(0))
+    let snapshot = match tool_package.checked(
+        caps,
+        tree,
+        target,
+        parsed.flags.contains("--offline"),
+        false,
+    ) {
+        Ok(snapshot) => snapshot
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            fail(machine, code, message)
+            return false
         }
     }
-    let snapshot = try query_inputs.opened(
-        caps,
-        input,
-        target ?? Target.Project("."),
-        Map<String, String>(),
-    )
-    let page = try tool_docs.render(snapshot, private, machine)
-    io.write(page)
+    let rows = match tool_sarif.checked_rows(snapshot) {
+        Ok(rows) => rows
+        Err(why) => {
+            fail(machine, "not-yet", why)
+            return false
+        }
+    }
+    let clean = rows.all(fn(row) { row.issue.warning })
+    let issues = if machine {
+        let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
+        if !clean {
+            let report = tool_json.object(
+                [tool_json.member("diagnostics", json.Value.Array(found))],
+            )
+            io.write("{tool_json.pretty(report)}\n")
+            io.flush()
+        }
+        Some(found)
+    } else {
+        for row in rows {
+            io.eprint("{diagnostics.render(row.source, row.issue)}\n\n")
+        }
+        None
+    }
+    if !clean {
+        return false
+    }
+    let page = tool_docs.render(snapshot, parsed.flags.contains("--private"), issues)
+    if let Some(path) = parsed.values["--out"] {
+        if let Err(failure) = tool_files.publish(caps, tree, path, page, None) {
+            fail(machine, failure.code, failure.message)
+            return false
+        }
+        io.write("{path}\n")
+    } else {
+        io.write(page)
+    }
     io.flush()
-    Ok(())
+    true
 }
 
 fn mcp(caps: Caps, input: Input, named: String, release: String) -> Result<(), String>
@@ -366,41 +403,5 @@ fn mcp(caps: Caps, input: Input, named: String, release: String) -> Result<(), S
     }
     let root = query_inputs.SourceRoot(path, folder)
     tool_mcp.serve(caps, Input(..input, root: Some(root)), release)
-    Ok(())
-}
-
-fn hashes(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
-    uses env, fs.read, io
-{
-    var machine = false
-    var target = Target.Project(".")
-    var named = false
-    for arg in args {
-        match arg {
-            "--json" => {
-                machine = true
-            }
-            "--offline" => {}
-            _ if arg.starts_with("-") => return Err("unknown def-hash option `{arg}`")
-            _ => {
-                if named {
-                    return Err("def-hash takes one source file")
-                }
-                target = Target.File(arg)
-                named = true
-            }
-        }
-    }
-    let snapshot = try query_inputs.opened(caps, input, target, Map<String, String>())
-    let found = try def_hash.collect(snapshot)
-    if machine {
-        let answer = json.Value.Array(found.map(def_hash.structured))
-        io.write("{json.write(answer)}\n")
-    } else {
-        for entry in found {
-            io.write("{entry.module}.{entry.name} fmt-1:{entry.sha256}\n")
-        }
-    }
-    io.flush()
     Ok(())
 }

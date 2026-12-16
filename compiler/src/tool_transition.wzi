@@ -12,77 +12,77 @@ import query_transition.Comparison
 import query_transition.Delta
 import query_transition.Nominal
 import query_transition.Version
-import tool_authority
+import tool_args
+import tool_args.Choice
+import tool_cli
+import tool_package
+import toolchain
 import tool_json
 import tool_locations
 import tool_locations.Position
 import tool_locations.Units
 
-pub let usage =
-    "Usage: wzi authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json] [--offline]"
+let accepted =
+    tool_args.Spec(
+        command: "authority-transition",
+        help: "Compare declaration authority with a replacement source that is never published\n\nUsage: wzi authority-transition [OPTIONS] --before-line <BEFORE_LINE> --before-column <BEFORE_COLUMN> --after-line <AFTER_LINE> --after-column <AFTER_COLUMN> <FILE> <REPLACEMENT>\n\nArguments:\n  <FILE>         \n  <REPLACEMENT>  \n\nOptions:\n      --before-line <BEFORE_LINE>      One-based declaration-name line\n      --before-column <BEFORE_COLUMN>  One-based UTF-16 declaration-name column\n      --after-line <AFTER_LINE>        One-based candidate declaration-name line\n      --after-column <AFTER_COLUMN>    One-based UTF-16 candidate declaration-name column\n      --json                           Emit the complete report as JSON\n      --offline                        Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                           Print help\n",
+        brief: None,
+        flags: ["--json", "--offline"],
+        options: [
+            Choice(
+                name: "--before-line",
+                shown: "--before-line <BEFORE_LINE>",
+                values: [],
+            ),
+            Choice(
+                name: "--before-column",
+                shown: "--before-column <BEFORE_COLUMN>",
+                values: [],
+            ),
+            Choice(name: "--after-line", shown: "--after-line <AFTER_LINE>", values: []),
+            Choice(
+                name: "--after-column",
+                shown: "--after-column <AFTER_COLUMN>",
+                values: [],
+            ),
+        ],
+        required: ["<FILE>", "<REPLACEMENT>"],
+        tail: tool_args.Tail.End,
+        usage: "[OPTIONS] --before-line <BEFORE_LINE> --before-column <BEFORE_COLUMN> --after-line <AFTER_LINE> --after-column <AFTER_COLUMN> <FILE> <REPLACEMENT>",
+        conflicts: [],
+    )
+
+pub fn parse(words: tool_args.Invocation) -> tool_args.Parsed? uses io, proc {
+    var modes = Map<String, tool_args.ValueMode>()
+    var required = List<tool_args.Requirement>()
+    for option in accepted.options {
+        modes[option.name] = tool_args.ValueMode.Positive(32)
+        required.push(tool_args.Requirement.Named(option.name))
+    }
+    tool_args.parse_with(accepted, words, modes, required)
+}
 
 struct Options {
     file: String
     replacement: String
     before: Position
     after: Position
-    machine: Bool
+    offline: Bool
 }
 
-fn position(at: Map<String, Int>, name: String) -> Result<Position, String> {
-    let line = at["--{name}-line"] ?? return Err("--{name}-line is required")
-    let column = at["--{name}-column"] ?? return Err("--{name}-column is required")
-    Ok(Position(line, column))
+fn position(parsed: tool_args.Parsed, name: String) -> Position {
+    let line = parsed.numbers["--{name}-line"] ?? panic("required line")
+    let column = parsed.numbers["--{name}-column"] ?? panic("required column")
+    Position(line: Int(line) - 1, column: Int(column) - 1)
 }
 
-fn options(args: List<String>) -> Result<Options, String> {
-    var paths = List<String>()
-    var machine = false
-    var index = 0
-    var coordinates = Map<String, Int>()
-    while index < args.len() {
-        let word = args[index]
-        index += 1
-        match word {
-            "--offline" => {}
-            "--json" => {
-                machine = true
-            }
-            "--before-line" | "--before-column" | "--after-line" | "--after-column" => {
-                if coordinates.contains_key(word) {
-                    return Err("duplicate authority transition option `{word}`")
-                }
-                let number = args.get(index) ?? return Err("`{word}` needs a value")
-                let value =
-                    tool_json.decimal(number)
-                        ?? return Err("`{word}` needs a positive integer")
-                if value == 0 || value > 4294967295 {
-                    return Err("`{word}` is outside the one-based coordinate range")
-                }
-                coordinates[word] = value - 1
-                index += 1
-            }
-            _ if word.starts_with("-") =>
-                return Err("unknown authority transition option `{word}`")
-            _ => paths.push(word)
-        }
-    }
-    if paths.len() != 2 {
-        return Err("authority-transition needs a source file and a replacement file")
-    }
-    Ok(
-        Options(
-            file: paths[0],
-            replacement: paths[1],
-            before: try position(coordinates, "before"),
-            after: try position(coordinates, "after"),
-            machine,
-        ),
-    )
-}
-
-fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenError>
-    uses env, fs.read
+fn assess(
+    caps: Caps,
+    tree: toolchain.Tree,
+    input: Input,
+    wanted: Options,
+) -> Result<Comparison, OpenError>
+    uses env, fs.read, process
 {
     if let Ok(_) = fs.read_only(caps, wanted.file) {
         return Err(
@@ -90,11 +90,11 @@ fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenE
         )
     }
     let buffers = Map<String, String>()
-    let snapshot = try query_inputs.open_checked(
+    let snapshot = try tool_package.checked(
         caps,
-        input,
+        tree,
         Target.File(wanted.file),
-        buffers,
+        wanted.offline,
         false,
     )
     let index =
@@ -118,26 +118,38 @@ fn assess(caps: Caps, input: Input, wanted: Options) -> Result<Comparison, OpenE
     }
 }
 
-pub fn run(caps: Caps, input: Input, args: List<String>) -> Result<Bool, String>
-    uses env, fs.read, io
+pub fn run(
+    caps: Caps,
+    tree: toolchain.Tree,
+    input: Input,
+    parsed: tool_args.Parsed,
+) -> Bool
+    uses env, fs.read, io, process
 {
-    let wanted = try options(args)
-    let found = match assess(caps, input, wanted) {
+    let machine = parsed.flags.contains("--json")
+    let wanted = Options(
+        file: parsed.positionals[0],
+        replacement: parsed.positionals[1],
+        before: position(parsed, "before"),
+        after: position(parsed, "after"),
+        offline: parsed.flags.contains("--offline"),
+    )
+    let found = match assess(caps, tree, input, wanted) {
         Ok(transition) => transition
         Err(error) => {
             let (code, message) = query_inputs.error_detail(error)
-            tool_authority.failure(wanted.machine, code, message)
-            return Ok(false)
+            tool_cli.fail(machine, code, message)
+            return false
         }
     }
-    let answer = if wanted.machine {
+    let answer = if machine {
         "{tool_json.pretty(query_transition.structured(found))}\n"
     } else {
         render(found)
     }
     io.write(answer)
     io.flush()
-    Ok(true)
+    true
 }
 
 fn render(found: Comparison) -> String {

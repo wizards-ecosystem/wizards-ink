@@ -4,6 +4,7 @@ import std.process
 import image
 import portable_domains
 import query_authority
+import tool_args
 import tool_cli
 import tool_json
 import tool_launch_args
@@ -11,7 +12,7 @@ import tool_launch_args.Options
 import tool_program
 import tool_stage
 
-pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
+pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
     uses env, fs, io, proc, process, random
 {
     let options = tool_launch_args.parse(command, words) ?? return

@@ -25,7 +25,7 @@ struct Change {
     source: String
 }
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
@@ -529,7 +529,7 @@ let accepted =
         flags: ["--check", "--json"],
         options: [tool_limits.option],
         required: [],
-        optional: None,
+        tail: tool_args.Tail.Many,
         usage: "[OPTIONS] [PATHS]...",
         conflicts: [],
     )

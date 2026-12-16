@@ -1,7 +1,8 @@
 import std.env
 import std.io
-import diagnostics
 import internal
+import tool_args
+import tool_args.Invocation
 import tool_audit
 import tool_check
 import tool_cli
@@ -35,18 +36,10 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
         }
         _ => (None, all)
     }
-    let command = args.get(0) ?? ""
-    let words = if args.len() == 0 { args } else { args[1..args.len()] }
+    let (command, words) =
+        tool_args.subcommand(Invocation.Arguments(args), "wzi", usage) ?? return
     match command {
-        "" => {
-            io.eprint(usage)
-            exit(2)
-        }
-        "-h" | "--help" | "help" if words.len() == 0 => {
-            io.write(usage)
-            io.flush()
-        }
-        "-V" | "--version" if words.len() == 0 => {
+        "-V" | "--version" if words == Invocation.Arguments([]) => {
             match toolchain.locate(caps, named) {
                 Ok(tree) => {
                     let label = if tree.running.levels.contains("rehearsal") {
@@ -63,7 +56,10 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
                 }
             }
         }
-        "internal" => internal.run(caps, named, words)
+        "internal" => match words {
+            Arguments(args) => internal.run(caps, named, args)
+            Help(_) => tool_args.unknown("wzi <COMMAND>", command)
+        }
         "check" => tool_check.run(caps, named, words)
         "run" | "test" | "build" => tool_launch.run(caps, named, command, words)
         "add" => tool_package.add(caps, named, words)
@@ -78,24 +74,9 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
         "fmt" => tool_format.run(caps, named, words)
         "skill" => tool_skill.run(caps, named, words)
         "levels" => tool_levels.run(caps, named, words)
-        "interface" | "interface-diff" | "diff-certificate" =>
+        "interface" | "interface-diff" | "diff-certificate" | "def-hash" =>
             tool_interface.run(caps, named, command, words)
-        "query" |
-            "new" |
-            "serve" |
-            "doc" |
-            "mcp" |
-            "lsp" |
-            "def-hash" |
-            "effects" |
-            "capabilities" |
-            "authority-transition" |
-            "explain" => tool_cli.launch(caps, named, command, words)
-        _ => {
-            let shown = diagnostics.visible(command)
-            refuse("unrecognized subcommand '{shown}'")
-            exit(2)
-        }
+        _ => tool_cli.launch(caps, named, command, words)
     }
 }
 

@@ -1,24 +1,23 @@
 import std.io
 import std.json
+import def_hash
 import interface_diff
 import query_inputs
-import query_accounting
-import query_inputs.Input
 import query_inputs.Snapshot
 import query_interface
 import tool_args
 import tool_args.Spec
 import tool_cli
 import tool_json
+import tool_package
 import toolchain
 
-/// `wzi interface [FILE]`, `wzi interface-diff BASE FILE` and `wzi diff-certificate BASE FILE`,
-/// answered as stage 0 answers them.
-pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
-    uses env, fs.read, io, proc
+pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
+    uses env, fs.read, io, proc, process
 {
     let accepted = match command {
         "interface" => public_items
+        "def-hash" => hashes
         "interface-diff" => moved_clauses
         _ => change_bound
     }
@@ -31,13 +30,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
             exit(1)
         }
     }
-    let input = Input(
-        limits: query_accounting.v1,
-        standard: tree.standard,
-        skill: tree.skill,
-        root: None,
-        toolchain: tree.running,
-    )
+    let offline = parsed.flags.contains("--offline")
     let paths = if parsed.positionals.len() == 0 {
         [None]
     } else {
@@ -46,13 +39,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
     var programs = List<Snapshot>()
     for path in paths {
         let target = query_inputs.target_of(caps, path)
-        match query_inputs.open_checked(
-            caps,
-            input,
-            target,
-            Map<String, String>(),
-            false,
-        ) {
+        match tool_package.checked(caps, tree, target, offline, false) {
             Ok(snapshot) => programs.push(snapshot)
             Err(error) => {
                 let (code, message) = query_inputs.error_detail(error)
@@ -62,6 +49,15 @@ pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
         }
     }
     let answered = match command {
+        "def-hash" => match def_hash.collect(programs[0]) {
+            Ok(items) => {
+                let lines = items.map(
+                    fn(entry) { "{entry.module}.{entry.name} fmt-1:{entry.sha256}\n" },
+                )
+                Ok((json.Value.Array(items.map(def_hash.structured)), lines.join("")))
+            }
+            Err(why) => Err(why)
+        }
         "interface" => match query_interface.collect(programs[0]) {
             Ok(items) => Ok((query_interface.structured(items), listing(items)))
             Err(why) => Err(why)
@@ -171,9 +167,16 @@ let public_items =
         flags: ["--json", "--offline"],
         options: [],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("FILE"),
         usage: "[OPTIONS] [FILE]",
         conflicts: [],
+    )
+
+let hashes =
+    Spec(
+        ..public_items,
+        command: "def-hash",
+        help: "Show the content hash of every declaration\n\nUsage: wzi def-hash [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --json     Emit the hashes as JSON\n      --offline  Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help     Print help\n",
     )
 
 let moved_clauses =
@@ -184,7 +187,7 @@ let moved_clauses =
         flags: ["--json", "--offline"],
         options: [],
         required: ["<BASE>", "<FILE>"],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS] <BASE> <FILE>",
         conflicts: [],
     )
@@ -197,7 +200,7 @@ let change_bound =
         flags: ["--json", "--offline"],
         options: [],
         required: ["<BASE>", "<FILE>"],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS] <BASE> <FILE>",
         conflicts: [],
     )

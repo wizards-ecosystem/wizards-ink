@@ -38,7 +38,7 @@ pub fn publish(
     path: String,
     source: String,
     expected: String?,
-) -> Result<(), String>
+) -> Result<(), Failure>
     uses process
 {
     let original = match expected {
@@ -58,7 +58,7 @@ pub fn publish(
             tool_json.member("publish", file),
         ],
     )
-    transact(caps, tree, request)
+    commit(caps, tree, request)
 }
 
 fn sized(path: String, length: Int) -> json.Value {

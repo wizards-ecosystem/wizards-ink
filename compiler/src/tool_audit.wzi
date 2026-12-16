@@ -6,14 +6,15 @@ import tool_json
 import tool_package
 import tool_trust
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs, io, proc, process, random
 {
     let parsed =
-        tool_args.parse_many(
+        tool_args.parse_with(
             accepted,
             words,
-            ["--acknowledge": tool_args.Multiplicity.Group(3)],
+            ["--acknowledge": tool_args.ValueMode.Group(3)],
+            [],
         )
             ?? return
     let machine = parsed.flags.contains("--json")
@@ -125,7 +126,7 @@ let accepted =
             ),
         ],
         required: [],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS]",
         conflicts: [("--acknowledge", "--trust")],
     )

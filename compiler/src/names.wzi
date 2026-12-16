@@ -9,6 +9,44 @@ pub enum NameClass {
     UpperCamel
 }
 
+/// Twice the edit distance, the smaller of exact and case-folded, plus one where only folding
+/// brings it near; none past 4 or for a name of two bytes or fewer.
+pub fn nearness(candidate: String, written: String) -> Int? {
+    if candidate == written || written.encode_utf8().len() <= 2 {
+        return None
+    }
+    let folded =
+        2 * edit_distance(candidate.to_lower().chars(), written.to_lower().chars())
+    let exact = 2 * edit_distance(candidate.chars(), written.chars())
+    let distance = if folded < exact { folded + 1 } else { exact }
+    if distance <= 4 { Some(distance) } else { None }
+}
+
+fn edit_distance(left: List<String>, right: List<String>) -> Int {
+    var row = List<Int>()
+    for at in 0..right.len() + 1 {
+        row.push(at)
+    }
+    for i in 0..left.len() {
+        var diagonal = row[0]
+        row[0] = i + 1
+        for j in 1..right.len() + 1 {
+            let above = row[j]
+            let cost = if left[i] == right[j - 1] { 0 } else { 1 }
+            var best = above + 1
+            if row[j - 1] + 1 < best {
+                best = row[j - 1] + 1
+            }
+            if diagonal + cost < best {
+                best = diagonal + cost
+            }
+            row[j] = best
+            diagonal = above
+        }
+    }
+    row[right.len()]
+}
+
 pub fn is_canonical(name: String, class: NameClass) -> Bool {
     let bytes = name.encode_utf8()
     match class {

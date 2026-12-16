@@ -6,7 +6,9 @@ import tool_json
 import toolchain
 
 /// `wzi levels [--json]`: the levels this toolchain reads, the current one first.
-pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
+    uses env, fs.read, io, proc
+{
     let parsed = tool_args.parse(accepted, words) ?? return
     let machine = parsed.flags.contains("--json")
     let tree = match toolchain.locate(caps, named) {
@@ -45,7 +47,7 @@ let accepted =
         flags: ["--json"],
         options: [],
         required: [],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS]",
         conflicts: [],
     )

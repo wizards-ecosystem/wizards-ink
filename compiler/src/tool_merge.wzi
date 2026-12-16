@@ -10,7 +10,7 @@ import tool_paths
 import tool_source
 import toolchain
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
@@ -59,8 +59,8 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             (fallback.text, fallback.clean, reason, fallback.note)
         }
     }
-    if let Err(why) = tool_files.publish(caps, tree, target, text, expected) {
-        io.eprint("error: {why}\n")
+    if let Err(failure) = tool_files.publish(caps, tree, target, text, expected) {
+        io.eprint("error: {failure.message}\n")
         exit(1)
     }
     if note != "" {
@@ -93,12 +93,14 @@ fn same_file(caps: Caps, first: String, second: String) -> Bool uses fs.read {
 let accepted =
     Spec(
         command: "merge",
-        help: "Resolve a merge conflict that is only about `uses` clauses\n\nUsage: wzi merge <BASE> <OURS> <THEIRS> [OUT]\n\nArguments:\n  <BASE>    The common ancestor\n  <OURS>    This side, and the default output\n  <THEIRS>  The other side\n  [OUT]     Where to write the result\n\nOptions:\n  -h, --help  Print help\n",
-        brief: None,
+        help: "Resolve a merge conflict that is only about `uses` clauses\n\nInstall it with: git config merge.wzi.driver \"wzi merge %O %A %B %A\" echo \"*.wzi merge=wzi\" >> .gitattributes\n\nUsage: wzi merge <BASE> <OURS> <THEIRS> [OUT]\n\nArguments:\n  <BASE>\n          The common ancestor\n\n  <OURS>\n          This side, and where the result is written unless `out` says otherwise\n\n  <THEIRS>\n          The other side\n\n  [OUT]\n          Where to write the merged file\n\nOptions:\n  -h, --help\n          Print help (see a summary with '-h')\n",
+        brief: Some(
+            "Resolve a merge conflict that is only about `uses` clauses\n\nUsage: wzi merge <BASE> <OURS> <THEIRS> [OUT]\n\nArguments:\n  <BASE>    The common ancestor\n  <OURS>    This side, and where the result is written unless `out` says otherwise\n  <THEIRS>  The other side\n  [OUT]     Where to write the merged file\n\nOptions:\n  -h, --help  Print help (see more with '--help')\n",
+        ),
         flags: [],
         options: [],
         required: ["<BASE>", "<OURS>", "<THEIRS>"],
-        optional: Some(1),
+        tail: tool_args.Tail.One("OUT"),
         usage: "<BASE> <OURS> <THEIRS> [OUT]",
         conflicts: [],
     )

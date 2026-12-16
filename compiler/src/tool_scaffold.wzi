@@ -46,13 +46,9 @@ fn request(
     )
 }
 
-pub fn run(caps: Caps, tree: toolchain.Tree, words: List<String>) -> Result<Bool, String>
+pub fn run(caps: Caps, tree: toolchain.Tree, name: String) -> Result<Bool, String>
     uses env, io, process
 {
-    if words.len() != 1 {
-        return Err("new needs one project name")
-    }
-    let name = words[0]
     let levels = tree.running.levels
     let release = manifest.shown(tree.running.release)
     let payload = try request(name, release, levels)

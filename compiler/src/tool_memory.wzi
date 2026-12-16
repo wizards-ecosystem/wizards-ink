@@ -12,7 +12,7 @@ import tool_program
 import wirm
 import wirm.Definition
 
-pub fn run(caps: Caps, named: String?, words: List<String>)
+pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
     let parsed = tool_args.parse(accepted, words) ?? return
@@ -84,7 +84,7 @@ let accepted =
         flags: ["--json", "--offline"],
         options: [],
         required: [],
-        optional: Some(1),
+        tail: tool_args.Tail.One("FILE"),
         usage: "[OPTIONS] [FILE]",
         conflicts: [],
     )

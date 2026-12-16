@@ -6,40 +6,37 @@ import manifest
 import tool_args
 import tool_args.Choice
 import tool_args.Parsed
+import tool_args.Requirement
 import tool_args.Spec
 import tool_cli
 import tool_files
 import tool_json
 import toolchain
 
-pub fn run(caps: Caps, named: String?, command: String, words: List<String>)
+pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
-    let accepted = match command {
-        "key" => key_spec
-        "publish" => publish_spec
-        _ => yank_spec
+    let supplied = match command {
+        "key" => tool_args.parse(key_spec, words)
+        "publish" =>
+            tool_args.parse_with(
+                publish_spec,
+                words,
+                Map<String, tool_args.ValueMode>(),
+                [
+                    Requirement.Named("--registry"),
+                    Requirement.Needs("--registry-key", "--key"),
+                ],
+            )
+        _ =>
+            tool_args.parse_with(
+                yank_spec,
+                words,
+                Map<String, tool_args.ValueMode>(),
+                [Requirement.Named("--registry")],
+            )
     }
-    let parsed = tool_args.parse(accepted, words) ?? return
-    if command != "key" && parsed.values["--registry"].is_none() {
-        let usage = if command == "publish" {
-            "--registry <REGISTRY>"
-        } else {
-            "--registry <REGISTRY> <NAME> <VERSION>"
-        }
-        tool_args.refuse(
-            accepted,
-            "the following required arguments were not provided:\n  --registry <REGISTRY>\n",
-            usage,
-        )
-    }
-    if parsed.values["--registry-key"].is_some() && parsed.values["--key"].is_none() {
-        tool_args.refuse(
-            accepted,
-            "the following required arguments were not provided:\n  --key <KEY>\n",
-            "--registry <REGISTRY> --key <KEY> --registry-key <REGISTRY_KEY>",
-        )
-    }
+    let parsed = supplied ?? return
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {
@@ -185,7 +182,7 @@ let key_spec =
         flags: [],
         options: [],
         required: ["<FILE>"],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "<FILE>",
         conflicts: [],
     )
@@ -208,7 +205,7 @@ let publish_spec =
             ),
         ],
         required: [],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS] --registry <REGISTRY>",
         conflicts: [],
     )
@@ -221,7 +218,7 @@ let yank_spec =
         flags: ["--undo"],
         options: [registry],
         required: ["<NAME>", "<VERSION>"],
-        optional: Some(0),
+        tail: tool_args.Tail.End,
         usage: "[OPTIONS] --registry <REGISTRY> <NAME> <VERSION>",
         conflicts: [],
     )
