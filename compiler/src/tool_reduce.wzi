@@ -10,6 +10,7 @@ import reduce_search.Summary
 import reduce_trial
 import tool_args
 import tool_args.Choice
+import tool_args.Integer
 import tool_args.Spec
 import tool_files
 import tool_paths
@@ -25,8 +26,8 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
             accepted,
             options,
             [
-                "--timeout": tool_args.ValueMode.Positive(64),
-                "--max-runs": tool_args.ValueMode.Positive(32),
+                "--timeout": tool_args.ValueMode.Number(Integer.Positive64),
+                "--max-runs": tool_args.ValueMode.Number(Integer.Positive32),
             ],
             [tool_args.Requirement.Trailing("<TEST>...", test_command.len() > 0)],
         )

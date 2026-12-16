@@ -8,24 +8,20 @@ import tool_args
 import tool_cli
 import tool_json
 import tool_launch_args
-import tool_launch_args.Options
+import tool_launch_args.Action
 import tool_program
 import tool_stage
 
 pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
     uses env, fs, io, proc, process, random
 {
-    let options = tool_launch_args.parse(command, words) ?? return
-    if options.emit != "exe"
-        && options
-            .host
-            .any(
-                fn(flag) {
-                    flag == "--deny-all" || flag.starts_with("--allow=")
-                        || flag.starts_with("--max-call-depth=")
-                },
-            ) {
-        let artifact = if options.emit == "image" {
+    let (action, options) = tool_launch_args.parse(command, words) ?? return
+    if portable(action)
+        && (
+            options.flags.contains("--deny-all") || options.groups["--allow"].is_some()
+                || options.numbers["--max-call-depth"].is_some()
+        ) {
+        let artifact = if action == Action.Image {
             "portable image"
         } else {
             "WebAssembly module"
@@ -37,20 +33,25 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
         )
         exit(1)
     }
+    let file = options.positionals.get(0)
+    let machine = options.flags.contains("--json")
     let source = tool_program.open(
         caps,
         named,
-        options.file,
-        options.offline,
-        options.machine,
+        file,
+        options.flags.contains("--offline"),
+        machine,
     )
-    let entry = options.file ?? "."
-    if command != "test" && source.checked.analysis.program.world.main.is_none() {
-        if options.emit != "exe" {
+    if action == Action.Executable {
+        tool_launch_args.check_depth(options)
+    }
+    if action != Action.Test && source.checked.analysis.program.world.main.is_none() {
+        if portable(action) {
             tool_cli.fail(false, "missing-main", "program has no `fn main()`")
             exit(1)
         }
-        let reason = if command == "run" {
+        let entry = file ?? "."
+        let reason = if let Run(_) = action {
             "`wzi test` runs a file's test blocks"
         } else {
             "an executable starts at `main`"
@@ -58,41 +59,45 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
         tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
         exit(1)
     }
-    match execute(caps, source, command, options) {
+    match execute(caps, source, action, options) {
         Ok(0) => {}
         Ok(code) => exit(code)
         Err(why) => {
-            tool_cli.fail(options.machine, "execution-preparation", why)
+            tool_cli.fail(machine, "execution-preparation", why)
             exit(1)
         }
     }
 }
 
+fn portable(action: Action) -> Bool {
+    action == Action.Image || action == Action.Wasm
+}
+
 fn execute(
     caps: Caps,
     source: tool_program.Source,
-    command: String,
-    options: Options,
+    action: Action,
+    options: tool_args.Parsed,
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
     let every =
-        options.host.contains("--coverage") || options.host.contains("--fault-matrix")
+        options.flags.contains("--coverage") || options.flags.contains("--fault-matrix")
     let program = try tool_program.lower(caps, source, every)
     let checked = source.checked
-    if options.emit != "exe" {
+    if portable(action) {
         if let Some(why) = portable_domains.refusal(program, checked) {
             return Err(why)
         }
     }
     let tree = source.tree
     let host = tool_stage.host(tree)
-    var flags = options.host
-    if options.emit == "wasm" {
+    var flags = tool_launch_args.host_options(options)
+    if action == Action.Wasm {
         flags.push("--wasm")
     }
     flags.push("--project={source.root}")
-    var bytes = if options.audit.is_some() {
+    var bytes = if options.values["--audit"].is_some() {
         let facts = query_authority.manifest_fields(query_authority.capabilities(checked))
         let report = json.write(tool_json.object(facts)).encode_utf8()
         flags.push("--manifest-bytes={report.len()}")
@@ -101,22 +106,27 @@ fn execute(
         Bytes()
     }
     bytes.extend(image.encode(program))
-    if command == "run" {
-        let entry = options.file ?? "."
-        flags.push("--entry={entry}")
-        if tree.running.target != "windows" {
-            flags.push("--foreground")
+    let operation = match action {
+        Run(args) => {
+            let entry = options.positionals.get(0) ?? "."
+            flags.push("--entry={entry}")
+            if tree.running.target != "windows" {
+                flags.push("--foreground")
+            }
+            flags.push("--")
+            flags.extend(args)
+            "run"
         }
-        flags.push("--")
-        flags.extend(options.args)
+        Test => "test"
+        Executable => "build"
+        Image | Wasm => "portable"
     }
-    let action = if options.emit != "exe" { "portable" } else { command }
     let environment = tool_stage.environment(caps)
     tool_stage.staged(
         caps,
         bytes,
         fn(path, digest) {
-            var argv = [host, action, path, "--sha256={digest}"]
+            var argv = [host, operation, path, "--sha256={digest}"]
             argv.extend(flags)
             invoke(caps, host, argv, environment)
         },

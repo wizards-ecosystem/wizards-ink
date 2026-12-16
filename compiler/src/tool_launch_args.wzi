@@ -1,139 +1,144 @@
-import std.io
-import diagnostics
 import tool_args
 import tool_args.Choice
+import tool_args.Integer
+import tool_args.Parsed
 import tool_args.Requirement
 import tool_args.Spec
+import tool_args.ValueMode
+import tool_cli
 
-pub struct Options {
-    file: String?
-    offline: Bool
-    host: List<String>
-    args: List<String>
-    emit: String
-    machine: Bool
-    audit: String?
+pub enum Action {
+    Run(List<String>)
+    Test
+    Executable
+    Image
+    Wasm
 }
 
-pub fn parse(command: String, words: tool_args.Invocation) -> Options? uses io, proc {
-    let accepted = match command {
-        "repl" => repl_spec()
-        "run" => run_spec()
-        "build" => build_spec()
-        "test" => test_spec()
+pub fn parse(command: String, words: tool_args.Invocation) -> (Action, Parsed)?
+    uses io, proc
+{
+    match command {
+        "run" => {
+            let (source, args) = tool_args.separate(words)
+            let parsed = options(run_spec(), source) ?? return None
+            Some((Action.Run(args), parsed))
+        }
+        "test" => {
+            let parsed = options(test_spec(), words) ?? return None
+            Some((Action.Test, parsed))
+        }
+        "build" => {
+            let source = tool_args.output_alias(words, "--output")
+            let parsed = options(build_spec(), source) ?? return None
+            let action = match parsed.values["--emit"] {
+                Some("image") => Action.Image
+                Some("wasm") => Action.Wasm
+                _ => Action.Executable
+            }
+            Some((action, parsed))
+        }
         _ => {
-            io.eprint("error: unsupported command '{diagnostics.visible(command)}'\n")
-            exit(2)
+            tool_args.unknown("wzi <COMMAND>", command)
+            None
         }
     }
-    let (source, args) = if command == "run" {
-        tool_args.separate(words)
-    } else {
-        (words, [])
-    }
-    let normalized = if command == "build" {
-        tool_args.output_alias(source, "--output")
-    } else {
-        source
-    }
-    let required = if command == "build" { [Requirement.Named("--output")] } else { [] }
-    let parsed =
-        tool_args.parse_with(
-            accepted,
-            normalized,
-            ["--allow": tool_args.ValueMode.Repeat],
-            required,
-        )
-            ?? return None
-    if command == "test" {
-        for name in [
-            "--simulation",
-            "--matrix-steps-per-phase",
-            "--matrix-max-cases",
-            "--matrix-total-steps-per-phase",
-            "--matrix-report-bytes",
-        ] {
-            if parsed.values[name].is_some() && !parsed.flags.contains("--fault-matrix") {
-                tool_args.refuse(
-                    accepted,
-                    "the argument '{name}' requires '--fault-matrix'\n",
-                    accepted.usage,
-                )
-            }
+}
+
+pub fn repl(words: tool_args.Invocation) -> Parsed? uses io, proc {
+    options(repl_spec(), words)
+}
+
+let matrix_limits =
+    [
+        ("--matrix-steps-per-phase", "per-phase step", 1, 100000000),
+        ("--matrix-max-cases", "case", 0, 4096),
+        ("--matrix-total-steps-per-phase", "aggregate per-phase step", 1, 1000000000),
+        ("--matrix-report-bytes", "retained report byte", 1, 268435456),
+    ]
+
+fn options(accepted: Spec, words: tool_args.Invocation) -> Parsed? uses io, proc {
+    var required = List<Requirement>()
+    var modes = Map<String, ValueMode>()
+    modes["--allow"] = ValueMode.Repeat
+    modes["--max-call-depth"] = ValueMode.Number(
+        Integer.Decimal(
+            Uint64(4294967295),
+            "max-call-depth must be a nonnegative decimal u32",
+        ),
+    )
+    modes["--max-memory"] = ValueMode.Number(
+        Integer.Decimal(
+            Uint64(2147483648),
+            "max-memory must be a nonnegative decimal u64 from 0 through 2147483648",
+        ),
+    )
+    modes["--seed"] = ValueMode.Number(Integer.Unsigned)
+    if accepted.command == "build" {
+        required.push(Requirement.Named("--output"))
+    } else if accepted.command == "test" {
+        required.push(Requirement.Needs("--simulation", "--fault-matrix"))
+        for (name, _, _, _) in matrix_limits {
+            modes[name] = ValueMode.Number(Integer.Unsigned)
+            required.push(Requirement.Needs(name, "--fault-matrix"))
         }
     }
-    for name in [
-        "--seed",
-        "--max-call-depth",
-        "--max-memory",
-        "--matrix-steps-per-phase",
-        "--matrix-max-cases",
-        "--matrix-total-steps-per-phase",
-        "--matrix-report-bytes",
-    ] {
-        if let Some(value) = parsed.values[name] {
-            let number = tool_args.unsigned(
-                value,
-                if name == "--max-call-depth" { 32 } else { 64 },
-            )
-            if name == "--max-memory" {
-                if let Some(bytes) = number {
-                    if bytes <= Uint64(2147483648) {
-                        continue
-                    }
+    let parsed = tool_args.parse_with(accepted, words, modes, required) ?? return None
+    if parsed.flags.contains("--fault-matrix") {
+        for (name, label, minimum, maximum) in matrix_limits {
+            let n = parsed.numbers[name] ?? continue
+            if n < Uint64(minimum) || n > Uint64(maximum) {
+                let range = if minimum == 0 {
+                    "at most {maximum}"
+                } else {
+                    "between {minimum} and {maximum}"
                 }
-                let shown = diagnostics.visible(value)
-                tool_args.invalid(
-                    choice(name, "--max-memory <MAX_MEMORY>", []),
-                    "invalid value '{shown}' for '--max-memory <MAX_MEMORY>': max-memory must be a nonnegative decimal u64 from 0 through 2147483648",
+                tool_cli.fail(
+                    parsed.flags.contains("--json"),
+                    "matrix-configuration",
+                    "matrix {label} quota must be {range}",
                 )
-            } else if number.is_none() {
-                let shown = diagnostics.visible(value)
-                tool_args.invalid(
-                    choice(name, "{name} <VALUE>", []),
-                    "invalid value '{shown}' for '{name}': expected a nonnegative decimal integer",
-                )
+                exit(1)
             }
         }
     }
+    if accepted.command != "build" {
+        check_depth(parsed)
+    }
+    Some(parsed)
+}
+
+pub fn check_depth(parsed: Parsed) uses io, proc {
+    let depth = parsed.numbers["--max-call-depth"] ?? return
+    if depth > Uint64(65536) {
+        tool_cli.fail(
+            parsed.flags.contains("--json"),
+            "execution-configuration",
+            "unsupported max-call-depth {depth}: supported range is 0 through 65536",
+        )
+        exit(1)
+    }
+}
+
+pub fn host_options(parsed: Parsed) -> List<String> {
     var host = List<String>()
-    for name in [
-        "--seed",
-        "--observations",
-        "--max-call-depth",
-        "--max-memory",
-        "--filter",
-        "--audit",
-        "--simulation",
-        "--matrix-steps-per-phase",
-        "--matrix-max-cases",
-        "--matrix-total-steps-per-phase",
-        "--matrix-report-bytes",
-        "--output",
-    ] {
-        if let Some(value) = parsed.values[name] {
+    for (name, value) in parsed.values {
+        if name != "--emit" {
             host.push("{name}={value}")
         }
+    }
+    for (name, value) in parsed.numbers {
+        host.push("{name}={value}")
     }
     for grant in parsed.groups["--allow"] ?? [] {
         host.push("--allow={grant}")
     }
-    for name in ["--deny-all", "--nocapture", "--json", "--coverage", "--fault-matrix"] {
-        if parsed.flags.contains(name) {
+    for name in parsed.flags {
+        if name != "--offline" {
             host.push(name)
         }
     }
-    Some(
-        Options(
-            file: parsed.positionals.get(0),
-            offline: parsed.flags.contains("--offline"),
-            host: host,
-            args: args,
-            emit: parsed.values["--emit"] ?? "exe",
-            machine: parsed.flags.contains("--json"),
-            audit: parsed.values["--audit"],
-        ),
-    )
+    host
 }
 
 fn choice(name: String, shown: String, values: List<String>) -> Choice {

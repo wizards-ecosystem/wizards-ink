@@ -1626,6 +1626,12 @@ description. Neither opens a project or starts an installation. The parser
 reports missing options and positional arguments together, including options
 required by another argument.
 
+The driver keeps the operation and its options separate until it invokes
+`wizhost`. Only `run` carries program arguments past `--`. A portable build
+rejects executable launch settings before reading the project. The driver
+checks test quotas and execution limits before preparing a run or test.
+The host checks the limits again when it admits the image.
+
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.

@@ -26,7 +26,7 @@ struct Reply {
 pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     uses env, fs.read, io, proc, process
 {
-    let options = tool_launch_args.parse("repl", words) ?? return
+    let options = tool_launch_args.repl(words) ?? return
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {
@@ -47,7 +47,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
 fn start(
     caps: Caps,
     tree: toolchain.Tree,
-    options: tool_launch_args.Options,
+    options: tool_args.Parsed,
 ) -> Result<Int, String>
     uses env, fs.read, io, process
 {
@@ -66,7 +66,7 @@ fn start(
     }
     let host = tool_stage.host(tree)
     var argv = [host, "repl"]
-    argv.extend(options.host)
+    argv.extend(tool_launch_args.host_options(options))
     let command = process.Command(
         exe: host,
         argv,
@@ -88,7 +88,7 @@ fn start(
         language,
         table,
         tree.running.named,
-        options.audit.is_some(),
+        options.values["--audit"].is_some(),
         sent,
         received,
     )
