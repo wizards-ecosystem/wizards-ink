@@ -47,6 +47,7 @@ pub struct Linear {
 pub struct Frame {
     row: Int
     types: List<Int>
+    closed_parameters: List<Int>
 }
 
 pub enum Ownership {
@@ -345,7 +346,7 @@ fn walk_body(w: inout Walk) -> List<Frame> {
     expr(&w, block, Value)
     close_scope(&w, block)
     var frames = List<Frame>()
-    record_frame(&frames, -1, w.abandoned)
+    record_frame(&frames, -1, w)
     var pending = w.pending.reversed()
     w.pending = []
     while let Some(next) = pending.pop() {
@@ -357,17 +358,29 @@ fn walk_body(w: inout Walk) -> List<Frame> {
         w.found.types = child.found.types
         w.send_reads = child.send_reads
         w.unbounded = child.unbounded
-        record_frame(&frames, row(w, next.node), child.abandoned)
+        record_frame(&frames, row(w, next.node), child)
         pending.extend(child.pending.reversed())
         w.diagnostics.extend(child.diagnostics)
     }
     frames
 }
 
-fn record_frame(frames: inout List<Frame>, at: Int, abandoned: Set<Int>) {
-    if abandoned.len() > 0 {
-        frames.push(Frame(row: at, types: abandoned.to_list().sorted()))
+fn record_frame(frames: inout List<Frame>, at: Int, w: Walk) {
+    if w.abandoned.len() == 0 {
+        return
     }
+    var closed_parameters = List<Int>()
+    if at == -1 {
+        if let OfFunction(id) = w.body.owner {
+            for slot in 0..w.found.fns[id].signature.params.len() {
+                let place = place_of(w, slot) ?? continue
+                if w.unwound_whole.contains(place) {
+                    closed_parameters.push(slot)
+                }
+            }
+        }
+    }
+    frames.push(Frame(row: at, types: w.abandoned.to_list().sorted(), closed_parameters))
 }
 
 fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {

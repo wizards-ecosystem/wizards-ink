@@ -1876,6 +1876,13 @@ the verified graph. The command driver resolves them through the same host
 search as `process.spawn` and supplies their digests. A read-only query
 without that authority refuses the load.
 
+When a function lacks an effect, both compilers check whether the function can
+close a resource parameter on exit. The diagnostic names the first such parameter
+whose `close` needs an undeclared effect. It gives the parameter position and
+resource type. An `inout` parameter returns to its caller on success, so the
+message identifies failure as the path that closes it. A `read` parameter
+remains with its caller throughout the call.
+
 The Wizzy compiler computes the block boundaries once before placing cleanup plans.
 Calls that may borrow a value during an `inout` writeback and temporaries that need
 cleanup share an index of register reads, writes and control flow. The compiler builds

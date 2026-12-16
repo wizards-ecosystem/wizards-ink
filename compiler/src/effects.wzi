@@ -1569,13 +1569,61 @@ fn clauses(
             private_clause(p.found, declared, found.ground, carried, erased, at)
         }
         if let Some(diagnostic) = checked {
-            emit(&diagnostics, p.found, declared.module, diagnostic)
+            let issue = if diagnostic.code == "missing-effect" {
+                explain_cleanup(p, analysis, function, diagnostic)
+            } else {
+                diagnostic
+            }
+            emit(&diagnostics, p.found, declared.module, issue)
         } else if declared.public && found.ambient.len() > 0 {
             if let Some(crossing) = ambient_crossing(p, declared, found.ambient, at) {
                 emit(&diagnostics, p.found, declared.module, crossing)
             }
         }
     }
+}
+
+fn explain_cleanup(
+    p: Program,
+    analysis: Analysis,
+    function: Int,
+    diagnostic: Diagnostic,
+) -> Diagnostic {
+    let body = p.bodies[p.functions[function] ?? return diagnostic]
+    let frame = plans(p, body).get(0) ?? return diagnostic
+    let signature = p.found.fns[function].signature
+    for slot in frame.closed_parameters {
+        let param = signature.params[slot]
+        if param.passing == world.Passing.Read {
+            continue
+        }
+        let def = match p.found.types.kind(param.ty) {
+            Nominal(def, _) => p.found.defs[def]
+            _ => continue
+        }
+        let ground = match def.close {
+            Some(ClosedBy(close)) if close != function => analysis.functions[close].ground
+            Some(ClosedByBuiltin(id)) => builtin_summary(p.found, id).ground
+            _ => continue
+        }
+        let missing = effect_rows.outside(
+            p.found.effect_forest,
+            signature.effects,
+            ground,
+        )
+        if let Some(id) = missing.get(0) {
+            let name = p.found.effects[id].path
+            let when = if param.passing == world.Passing.Inout {
+                " on failure"
+            } else {
+                ""
+            }
+            let message =
+                "{diagnostic.message}. Closing parameter {slot + 1} (`{def.name}`){when} uses `{name}`"
+            return Diagnostic(..diagnostic, message)
+        }
+    }
+    diagnostic
 }
 
 fn ambient_crossing(

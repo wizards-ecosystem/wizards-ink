@@ -1,8 +1,9 @@
 use crate::ast;
-use crate::check::effects::EffectSet;
+use crate::check::components::sequence;
+use crate::check::effects::{EffectId, EffectSet};
 use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::{
-    Transferred, prepare_diagnostic, prepare_optional_diagnostic,
+    self, Transferred, admit, prepare_diagnostic, prepare_optional_diagnostic,
 };
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
@@ -12,7 +13,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use wizir::ids::ModuleId;
+use wizir::ids::{Close, ModuleId};
 use wizir::span::Span;
 
 use super::report::{join_names, retire_names, retire_text};
@@ -23,6 +24,9 @@ struct Clause<'clause> {
     budget: &'clause dyn Budget,
     world: &'clause World,
     info: &'clause world::FnInfo,
+    function: usize,
+    analysis: &'clause EffectAnalysis,
+    tables: &'clause ModuleTables,
     actual: &'clause EffectSet,
     canonical_declared: &'clause EffectSet,
 }
@@ -68,6 +72,9 @@ pub(super) fn clauses(
                 budget,
                 world,
                 info,
+                function: index,
+                analysis,
+                tables: tables_of(tables, info.module),
                 actual: &actual,
                 canonical_declared: &declared_set,
             },
@@ -240,13 +247,14 @@ fn verify_function(
         info,
         actual,
         canonical_declared: declared_set,
+        ..
     } = clause;
     let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
     producer.try_create(|| {
         let diagnostic = if info.public {
             if declared.equal_in(budget, declared_set)? {
-                public_missing(budget, world, info, ground)?
+                public_missing(clause, ground)?
             } else {
                 Some(public_canonical(budget, world, info, declared_set)?)
             }
@@ -279,23 +287,27 @@ pub(super) fn outside_ceiling(
     loop {
         budget.work(1)?;
         let Some(actual) = actuals.next() else { break };
-        let mut covered = false;
-        let mut ceilings = ceiling.iter();
-        loop {
-            budget.work(1)?;
-            let Some(ceiling) = ceilings.next() else {
-                break;
-            };
-            if world.effects.covers_in(budget, ceiling, actual)? {
-                covered = true;
-                break;
-            }
-        }
-        if !covered {
+        if !covered_by(budget, world, ceiling, actual)? {
             missing.insert_in(budget, actual)?;
         }
     }
     Ok(missing)
+}
+
+fn covered_by(
+    budget: &dyn Budget,
+    world: &World,
+    ceiling: &EffectSet,
+    actual: EffectId,
+) -> Result<bool, CompilerError> {
+    for allowed in ceiling.iter() {
+        budget.work(1)?;
+        if world.effects.covers_in(budget, allowed, actual)? {
+            return Ok(true);
+        }
+    }
+    budget.work(1)?;
+    Ok(false)
 }
 
 fn ceiling_diagnostic(
@@ -338,11 +350,15 @@ fn ceiling_diagnostic(
 }
 
 fn public_missing(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
+    clause: Clause<'_>,
     ground: &EffectSet,
 ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+    let Clause {
+        budget,
+        world,
+        info,
+        ..
+    } = clause;
     let missing = outside_ceiling(budget, world, &info.declared_effects, ground)?;
     budget.work(1)?;
     if missing.is_empty() {
@@ -363,13 +379,7 @@ fn public_missing(
     )?
     .try_create(|| {
         let names = world.effects.render_in(budget, &canonical_missing)?;
-        let message = format_text(
-            budget,
-            format_args!(
-                "`{}` uses {names} outside its declared public authority ceiling",
-                info.name
-            ),
-        )?;
+        let message = missing_message(clause, &names)?;
         retire_text(budget, names)?;
         Ok(message)
     })?;
@@ -616,6 +626,125 @@ fn edit_span(info: &world::FnInfo) -> Span {
     )
 }
 
+fn missing_message(clause: Clause<'_>, names: &str) -> Result<String, CompilerError> {
+    let Clause {
+        budget,
+        info,
+        world,
+        ..
+    } = clause;
+    let function = &info.name;
+    let reason = if info.public {
+        "outside its declared public authority ceiling"
+    } else {
+        "but its signature does not say so"
+    };
+    let mut closed = None;
+    let cause = (|| {
+        for (slot, param) in info.params.iter().enumerate() {
+            budget.work(1)?;
+            let Some(resource) = world.resource_of(&param.ty) else {
+                continue;
+            };
+            let resource = world.struct_info(resource);
+            if param.read {
+                continue;
+            }
+            let Some(effect) = missing_close_effect(clause, resource)? else {
+                continue;
+            };
+            let slots = match &mut closed {
+                Some(slots) => slots,
+                empty => empty.insert(closed_parameters(clause)?),
+            };
+            if slots[slot] {
+                return Ok(Some((slot, &resource.name, effect)));
+            }
+        }
+        Ok(None)
+    })();
+    let Some((slot, ty, effect)) = retire::finish(budget, closed, cause)? else {
+        return format_text(budget, format_args!("`{function}` uses {names} {reason}"));
+    };
+    let path = world.effects.path(effect);
+    let when = if info.params[slot].inout {
+        " on failure"
+    } else {
+        ""
+    };
+    format_text(
+        budget,
+        format_args!(
+            "`{function}` uses {names} {reason}. Closing parameter {} (`{ty}`){when} uses `{path}`",
+            slot + 1
+        ),
+    )
+}
+
+fn missing_close_effect(
+    clause: Clause<'_>,
+    resource: &world::StructInfo,
+) -> Result<Option<EffectId>, CompilerError> {
+    let Clause {
+        budget,
+        world,
+        info,
+        analysis,
+        ..
+    } = clause;
+    let covered = |id| covered_by(budget, world, &info.declared_effects, id);
+    match resource.close {
+        Some(Close::Fn(close)) if close.0 as usize != clause.function => {
+            for effect in analysis.fns[close.0 as usize].ground.iter() {
+                budget.work(1)?;
+                if !covered(effect)? {
+                    return Ok(Some(effect));
+                }
+            }
+        }
+        Some(Close::Builtin(close)) => {
+            let mut first = None;
+            for path in &world.builtin(close).written.effects {
+                budget.work(1)?;
+                if let Some(id) = world.effects.lookup_in(budget, path)?
+                    && !covered(id)?
+                {
+                    first = Some(first.map_or(id, |other: EffectId| other.min(id)));
+                }
+            }
+            return Ok(first);
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
+fn closed_parameters(clause: Clause<'_>) -> Result<Vec<bool>, CompilerError> {
+    let Clause {
+        budget,
+        info,
+        tables,
+        ..
+    } = clause;
+    let mut closed = sequence(budget, info.params.len())?;
+    for _ in &info.params {
+        budget.nodes(1)?;
+        closed.push(admit(budget, 1, || false)?);
+    }
+    for ((owner, _), drops) in tables.drops.iter().chain(&tables.unwind_drops) {
+        budget.work(1)?;
+        if *owner == info.body {
+            for drop in drops {
+                budget.work(1)?;
+                if let Some(found) = closed.get_mut(drop.slot as usize) {
+                    *found = true;
+                }
+            }
+        }
+    }
+    Ok(closed)
+}
+
 fn private_message(
     clause: Clause<'_>,
     missing: &[&str],
@@ -645,13 +774,7 @@ fn private_message(
         }
         Mismatch::Missing => {
             let names = join_names(budget, missing, ", ")?;
-            let message = format_text(
-                budget,
-                format_args!(
-                    "`{}` uses {names} but its signature does not say so",
-                    info.name
-                ),
-            )?;
+            let message = missing_message(clause, &names)?;
             retire_text(budget, names)?;
             Ok(message)
         }

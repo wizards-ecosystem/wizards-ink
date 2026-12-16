@@ -610,7 +610,8 @@ fn check(o: inout Outliner, name: Word, class: NameClass, role: String) {
     let expected = match class {
         Snake => "snake_case: lowercase words joined by `_`, each starting with a letter"
         Binder => "snake_case with at most one leading underscore"
-        UpperCamel => "UpperCamel"
+        UpperCamel =>
+            "UpperCamel starts with a capital and uses only letters and digits, with no adjacent capitals"
     }
     let message = match names.canonicalize(name.text, class) {
         Some(canonical) =>

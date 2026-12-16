@@ -159,7 +159,9 @@ impl Names<'_> {
                 "snake_case: lowercase words joined by `_`, each starting with a letter"
             }
             NameClass::Binder => "snake_case with at most one leading underscore",
-            NameClass::UpperCamel => "UpperCamel",
+            NameClass::UpperCamel => {
+                "UpperCamel starts with a capital and uses only letters and digits, with no adjacent capitals"
+            }
         };
         let canonical = canonicalize_in(self.budget, &name.text, class)?;
         let text = &name.text;
