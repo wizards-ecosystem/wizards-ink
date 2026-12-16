@@ -3,9 +3,11 @@ import std.json
 import std.process
 import image
 import portable_domains
+import program_image
 import query_authority
 import tool_args
 import tool_cli
+import tool_files
 import tool_json
 import tool_launch_args
 import tool_launch_args.Action
@@ -35,9 +37,23 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
     }
     let file = options.positionals.get(0)
     let machine = options.flags.contains("--json")
+    let tree = tool_program.locate(caps, named, machine)
+    let simulation = if let Some(path) = options.values["--simulation"] {
+        let accepted = match prepare_simulation(caps, tool_stage.host(tree), path) {
+            Ok(bytes) => bytes
+            Err(why) => {
+                tool_cli.fail(machine, "simulation-configuration", why)
+                exit(1)
+            }
+        }
+        tool_launch_args.check_depth(options)
+        Some(accepted)
+    } else {
+        None
+    }
     let source = tool_program.open(
         caps,
-        named,
+        tree,
         file,
         options.flags.contains("--offline"),
         machine,
@@ -59,7 +75,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
         tool_cli.fail(false, "missing-main", "`{entry}` has no `fn main()`: {reason}")
         exit(1)
     }
-    match execute(caps, source, action, options) {
+    match execute(caps, source, action, options, simulation) {
         Ok(0) => {}
         Ok(code) => exit(code)
         Err(why) => {
@@ -73,17 +89,44 @@ fn portable(action: Action) -> Bool {
     action == Action.Image || action == Action.Wasm
 }
 
+fn prepare_simulation(caps: Caps, host: String, path: String) -> Result<Bytes, String>
+    uses process
+{
+    let reply = try tool_files.exchange_with(
+        caps,
+        host,
+        ["simulation", "--", path],
+        Bytes(),
+        [],
+        2147483648,
+    )
+    if reply.len() >= 3 && reply[0..3] == "ok\n".encode_utf8() {
+        return Ok(reply[3..reply.len()])
+    }
+    if reply.len() >= 6 && reply[0..6] == "error\n".encode_utf8() {
+        if let Ok(why) = reply[6..reply.len()].decode_utf8() {
+            return Err(why)
+        }
+    }
+    Err("invalid simulation reply from the program host")
+}
+
 fn execute(
     caps: Caps,
     source: tool_program.Source,
     action: Action,
     options: tool_args.Parsed,
+    simulation: Bytes?,
 ) -> Result<Int, String>
     uses env, fs, io, process, random
 {
-    let every =
-        options.flags.contains("--coverage") || options.flags.contains("--fault-matrix")
-    let program = try tool_program.lower(caps, source, every)
+    let purpose = if options.flags.contains("--coverage")
+        || options.flags.contains("--fault-matrix") {
+        program_image.Purpose.Coverage
+    } else {
+        program_image.Purpose.Execution
+    }
+    let program = try tool_program.lower(caps, source, purpose)
     let checked = source.checked
     if portable(action) {
         if let Some(why) = portable_domains.refusal(program, checked) {
@@ -128,6 +171,18 @@ fn execute(
         fn(path, digest) {
             var argv = [host, operation, path, "--sha256={digest}"]
             argv.extend(flags)
+            if let Some(world) = simulation {
+                return tool_stage.staged(
+                    caps,
+                    world,
+                    fn(file, sha) {
+                        var request = argv
+                        request.push("--simulation={file}")
+                        request.push("--simulation-sha256={sha}")
+                        invoke(caps, host, request, environment)
+                    },
+                )
+            }
             invoke(caps, host, argv, environment)
         },
     )

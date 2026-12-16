@@ -797,7 +797,7 @@ fn image_of(
         d.declared.solved,
         table,
         root,
-        false,
+        program_image.Purpose.Execution,
     ) {
         Ok(program) => Encoded(image.encode(program))
         Err(Broken(why)) => Refused("defect {why}")

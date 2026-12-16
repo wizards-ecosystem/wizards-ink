@@ -8,6 +8,7 @@ import loader.Build
 import loader.TreeFile
 import manifest
 import manifest.LoadError
+import program_image
 import query_accounting
 import query_inputs
 import tool_files
@@ -169,7 +170,7 @@ pub fn compile(
         }
     }
     let source = tool_program.Source(tree, root: ".", checked)
-    match tool_program.lower(caps, source, false) {
+    match tool_program.lower(caps, source, program_image.Purpose.Execution) {
         Ok(program) => Ok(image.encode(program))
         Err(why) => Err(refuse(why))
     }

@@ -273,12 +273,14 @@ fn candidate(
     let session = checked.session
     var modules = snapshot.modules
     modules[0] = loader.Module(..modules[0], path: "repl.wzi")
-    let program = match program_image.session(
+    let program = match program_image.prepare(
         snapshot.analysis,
         modules,
         snapshot.declarations,
         snapshot.solved,
         table,
+        None,
+        program_image.Purpose.Session,
     ) {
         Ok(program) => program
         Err(Unlowered.Broken(why)) => return Err(rejected("defect {why}"))

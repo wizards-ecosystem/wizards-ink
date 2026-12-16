@@ -1,6 +1,7 @@
 // Calls: every callee kind, arguments in written order into a window, defaults, `inout`
 // writebacks, and the plans a call holds while it runs.
 
+import failures
 import holds
 import lower
 import lower.Lowering
@@ -337,6 +338,7 @@ fn optional_call(
         member,
         at,
         function,
+        lent_receiver: param.is_some() && reads && linear,
     ) {
         return lower.stop(&l, what)
     }
@@ -564,6 +566,7 @@ fn finish(
         ty,
         at,
         called.value,
+        lent_receiver: false,
     ) {
         return lower.stop(&l, what)
     }
@@ -588,12 +591,16 @@ fn invoke(
     ty: TypeId,
     at: wirm.Span,
     value: Register?,
+    lent_receiver: Bool,
 ) -> Result<(), String> {
-    lend(&l, items, places, window, at)
+    let lent = lend(&l, items, places, window, at)
     let writebacks = writebacks_of(&l, found, places)
     let owners = fill_defaults(&l, found, window, at)
     let (target, count) = try callee_of(&l, found, value, window, at)
     let pc = l.b.call(dst, target, window, count, writebacks, at)
+    if l.observed && (lent || lent_receiver || owners.len() > 0) {
+        l.lent_calls.add(pc)
+    }
     lower.writes(&l, pc, ty)
     lower_cleanup.release(&l, owners, at)
     Ok(())
@@ -655,10 +662,13 @@ fn lend(
     places: List<(wirm.Place, NodeId)?>,
     window: Register,
     at: wirm.Span,
-) {
+) -> Bool {
+    var lent = false
     for item in items {
         match item.seat {
-            Lent | LentTemporary(_) => {}
+            Lent | LentTemporary(_) => {
+                lent = true
+            }
             _ => continue
         }
         let (place, _) =
@@ -669,6 +679,7 @@ fn lend(
             lower.lends(&l, pc, ty)
         }
     }
+    lent
 }
 
 /// The writebacks of a call's `inout` arguments in parameter order: each place copied or moved
@@ -835,7 +846,7 @@ pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let is_err = l.b.temp()
     let _ = l.b.is_variant(is_err, value, result, 1, at)
     let ok = l.b.label()
-    let _ = l.b.branch("JumpIfFalse", is_err, ok, at)
+    let branch = l.b.branch("JumpIfFalse", is_err, ok, at)
     let conversion = l.typed.calls[row]
     let returned = if conversion.is_none() && lower.shape(&l, operand_ty) == l.b.result {
         value
@@ -846,7 +857,10 @@ pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
         }
     }
     lower_cleanup.unwind_to(&l, 0, node)
-    let _ = l.b.ret(returned, at)
+    let signal = l.b.ret(returned, at)
+    if l.observed {
+        failures.outcome(&l.b, wirm.FailureKind.TryPropagation, at, branch, signal)
+    }
     l.b.bind(ok)
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `try`")
     let mode = if l.typed.linear[row] { Mode.Moved } else { Mode.Copied }

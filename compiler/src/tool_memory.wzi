@@ -3,6 +3,7 @@ import memory_layout
 import memory_output
 import memory_report.Function
 import memory_scan
+import program_image
 import query_inputs
 import query_inputs.Snapshot
 import tool_args
@@ -19,12 +20,16 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     let machine = parsed.flags.contains("--json")
     let source = tool_program.open(
         caps,
-        named,
+        tool_program.locate(caps, named, machine),
         parsed.positionals.get(0),
         parsed.flags.contains("--offline"),
         machine,
     )
-    let program = match tool_program.lower(caps, source, true) {
+    let program = match tool_program.lower(
+        caps,
+        source,
+        program_image.Purpose.Inspection,
+    ) {
         Ok(program) => program
         Err(why) => {
             tool_cli.fail(machine, "execution-preparation", why)

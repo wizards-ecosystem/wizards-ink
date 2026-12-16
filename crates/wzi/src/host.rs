@@ -41,6 +41,9 @@ enum Command {
     Tools {
         names: Vec<String>,
     },
+    Simulation {
+        path: PathBuf,
+    },
     Run(Run),
     Test {
         #[command(flatten)]
@@ -49,6 +52,8 @@ enum Command {
         options: TestOptions,
         #[command(flatten)]
         observation: ObservationArgs,
+        #[arg(long, requires = "simulation")]
+        simulation_sha256: Option<String>,
         #[command(flatten)]
         report: Report,
     },
@@ -200,12 +205,19 @@ pub fn host() -> ExitCode {
         Command::Repl(args) => return repl::run(args),
         Command::Plugin { image, sha256 } => return plugin::run(image, sha256),
         Command::Tools { names } => return plugin::tools(names),
+        Command::Simulation { path } => {
+            let reply = match crate::testing::read_simulation(path, None) {
+                Ok((text, _)) => crate::console::out!("ok\n{text}"),
+                Err(why) => crate::console::out!("error\n{why}"),
+            };
+            return crate::console::exit(reply, ExitCode::SUCCESS);
+        }
         Command::Run(run) => (&run.launch.image, Format::Human, Some(&run.report)),
         Command::Test {
             image,
             options,
-            observation: _,
             report,
+            ..
         } => (image, options.format(), Some(report)),
         Command::Build { launch, .. } => (&launch.image, Format::Human, None),
         Command::Portable { image, .. } => (image, Format::Human, None),
@@ -236,11 +248,13 @@ pub fn host() -> ExitCode {
         Command::Levels { .. }
         | Command::Repl(_)
         | Command::Plugin { .. }
+        | Command::Simulation { .. }
         | Command::Tools { .. } => unreachable!(),
         Command::Test {
             image,
             options,
             observation,
+            simulation_sha256,
             report,
         } => options
             .image(
@@ -249,6 +263,7 @@ pub fn host() -> ExitCode {
                 || image.sources(&program),
                 report.audit.as_deref().zip(manifest),
                 &observation,
+                simulation_sha256.as_deref(),
             )
             .unwrap_or_else(|error| fail(format, error)),
         Command::Run(run) => run.execute(&program, &sources, manifest),

@@ -102,7 +102,7 @@ fn options(accepted: Spec, words: tool_args.Invocation) -> Parsed? uses io, proc
             }
         }
     }
-    if accepted.command != "build" {
+    if accepted.command != "build" && parsed.values["--simulation"].is_none() {
         check_depth(parsed)
     }
     Some(parsed)
@@ -123,7 +123,7 @@ pub fn check_depth(parsed: Parsed) uses io, proc {
 pub fn host_options(parsed: Parsed) -> List<String> {
     var host = List<String>()
     for (name, value) in parsed.values {
-        if name != "--emit" {
+        if name != "--emit" && name != "--simulation" {
             host.push("{name}={value}")
         }
     }

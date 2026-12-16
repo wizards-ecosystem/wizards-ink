@@ -1,0 +1,191 @@
+import disposition
+import wirm
+import wirm.Body
+import wirm.Callee
+import wirm.FailureKind
+import wirm.FailureSite
+import wirm.Failures
+import wirm.Origin
+import wirm.Phase
+import wirm.Probe
+import wirm.Program
+import world
+
+pub fn host_io(found: world.World) -> Set<String> {
+    var names = Set<String>()
+    for builtin in found.builtins {
+        if builtin.operation == world.CheckedOperation.HostIo {
+            names.add(builtin.identity)
+        }
+    }
+    names
+}
+
+fn take(b: inout Body) -> Failures {
+    let probes = b.failures ?? Failures(sites: [], entry: [], instructions: [])
+    b.failures = None
+    probes
+}
+
+fn bind(probes: inout Failures, pc: Int, probe: Probe) {
+    while probes.instructions.len() <= pc {
+        probes.instructions.push([])
+    }
+    probes.instructions[pc].push(probe)
+}
+
+pub fn outcome(
+    b: inout Body,
+    kind: FailureKind,
+    at: wirm.Span,
+    branch: Int,
+    signal: Int,
+) {
+    var probes = take(&b)
+    let choice = declare(
+        &probes.sites,
+        kind,
+        FromSource(b.module, at),
+        OutcomeBranch(false),
+    )
+    bind(&probes, branch, choice)
+    bind(&probes, signal, Probe(site: choice.site, phase: Signal))
+    b.failures = Some(probes)
+}
+
+fn declare(
+    sites: inout List<FailureSite>,
+    kind: FailureKind,
+    origin: Origin,
+    phase: Phase,
+) -> Probe {
+    let site = sites.len()
+    sites.push(FailureSite(kind, origin))
+    Probe(site, phase)
+}
+
+pub fn complete(
+    program: Program,
+    b: inout Body,
+    host_io: Set<String>,
+    lent_calls: Set<Int>,
+) {
+    var probes = take(&b)
+    var entry = [declare(&probes.sites, ResourceLimit, HostEntry, Boundary)]
+    if b
+        .params
+        .any(
+            fn(param) {
+                param.mode != wirm.ParamMode.ByRead && disposition.is_linear(param.class)
+            },
+        ) {
+        entry.push(declare(&probes.sites, Cleanup, HostEntry, Boundary))
+    }
+    probes.entry = entry
+    for pc in 0..b.ops.len() {
+        let op = b.table.rows[b.ops[pc]].name
+        let at = b.starts[pc]
+        let origin = Origin.FromSource(
+            b.module,
+            wirm.Span(start: b.span_starts[pc], end: b.span_ends[pc]),
+        )
+        var list = probes.instructions.get(pc) ?? []
+        let assertion =
+            op == "Panic"
+                && list.any(fn(probe) { probes.sites[probe.site].kind == Assertion })
+        list.push(declare(&probes.sites, Cancellation, origin, Boundary))
+        list.push(declare(&probes.sites, ChildTaskFailure, origin, Boundary))
+        if lent_calls.contains(pc) || cleanup(program, b, pc, op, at) {
+            list.push(declare(&probes.sites, Cleanup, origin, Boundary))
+        }
+        if op == "Call" {
+            let callee = wirm.callee_at(b.words, at + 1)
+            match callee {
+                ToFunction(_) | ToDictionary(_) | ToValue(_) | ToBound(_, _) => {
+                    list.push(declare(&probes.sites, ResourceLimit, origin, Boundary))
+                }
+                _ => {}
+            }
+            let external = match callee {
+                ToValue(_) => true
+                ToBuiltin(id) => host_io.contains(program.builtins.items[id.index])
+                _ => false
+            }
+            if external {
+                list.push(declare(&probes.sites, HostError, origin, Boundary))
+            }
+        } else if op == "Spawn" || op == "Supervise" {
+            list.push(declare(&probes.sites, ResourceLimit, origin, Boundary))
+        }
+        if !assertion && can_panic(op, b, at) {
+            let phase = if op == "Panic" { Phase.Signal } else { Phase.Boundary }
+            list.push(declare(&probes.sites, Panic, origin, phase))
+        }
+        if pc < probes.instructions.len() {
+            probes.instructions[pc] = list
+        } else {
+            probes.instructions.push(list)
+        }
+    }
+    b.failures = Some(probes)
+}
+
+fn nonempty(plan: wirm.Plan) -> Bool {
+    plan.entries.len() > 0 || plan.vacancies.len() > 0 || plan.retiring.is_some()
+}
+
+fn cleanup(program: Program, b: Body, pc: Int, op: String, at: Int) -> Bool {
+    if nonempty(program.plans.items[b.unwind[pc]]) {
+        return true
+    }
+    match op {
+        "Cleanup" => nonempty(program.plans.items[b.words[at + 1]])
+        "MapLit" => b.words[at + 3] != 0
+        "Call" => {
+            let id = b.words[disposition.word_of(b, pc, 4)]
+            disposition.is_linear(wirm.class_of(b.classes[pc]))
+                || program
+                    .writebacks
+                    .items[id]
+                    .any(
+                        fn(back) {
+                            disposition.is_linear(back.class)
+                                || nonempty(program.plans.items[back.return_plan.index])
+                        },
+                    )
+        }
+        _ => false
+    }
+}
+
+fn can_panic(op: String, b: Body, at: Int) -> Bool {
+    match op {
+        "Panic" |
+            "Call" |
+            "CallDefault" |
+            "AddInt" |
+            "SubInt" |
+            "MulInt" |
+            "DivInt" |
+            "RemInt" |
+            "AddIntImm" |
+            "SubIntImm" |
+            "MulIntImm" |
+            "DivIntImm" |
+            "RemIntImm" |
+            "NegInt" |
+            "AddFloat" |
+            "SubFloat" |
+            "MulFloat" |
+            "DivFloat" |
+            "RemFloat" |
+            "IncrementInt" |
+            "ScopeExit" |
+            "ReadPath" |
+            "WritePath" |
+            "CheckPlace" |
+            "TupleWrite" => true
+        "Load" => wirm.operand_at(b.words, at + 1).place.path.index != 0
+        _ => false
+    }
+}

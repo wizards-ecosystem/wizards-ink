@@ -1,5 +1,10 @@
 [
 {
+  "name": "a verified simulation image reaches test selection",
+  "args": ["test", "{dir}/sample.wzi", "--offline", "--json", "--fault-matrix", "--simulation", "{dir}/world.json", "--filter", "absent"],
+  "files": {"sample.wzi": "test \"hello\" { assert 1 + 1 == 2 }\n", "world.json": "{\"args\":[\"hello\"]}\n"}
+},
+{
   "name": "reduce tests a copy and publishes only a smaller accepted program",
   "args": ["reduce", "{dir}/sample.wzi", "--timeout", "18446744073709551615", "--", "{python}", "-c", "import pathlib, sys\np = pathlib.Path(sys.argv[1])\nsys.exit(p.parent != pathlib.Path.cwd() or 'keep' not in p.read_text(encoding='utf-8'))", "{}"],
   "files": {"sample.wzi": "// A report\nfn drop() {}\n\nfn main() {\n    let unused = keep()\n}\n"},

@@ -7,6 +7,7 @@
 import declare.Unit
 import disposition
 import entail
+import failures
 import holds
 import holds.Holds
 import instructions
@@ -80,6 +81,8 @@ pub enum Value {
 pub struct Lowering {
     program: wirm.Program
     world: World
+    observed: Bool
+    host_io: Set<String>
     session_main: Int?
     domains: lower_world.DomainAccess?
     held: Holds
@@ -103,6 +106,7 @@ pub struct Lowering {
     copies: traits.Table
     pattern_selectors: Map<Int, Register>
     pattern_cleanups: Set<Int>
+    lent_calls: Set<Int>
     /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
     steady: List<Bool>
     /// Cell slots' loan registers while their match guard is evaluated.
@@ -133,6 +137,7 @@ pub fn lower(
     units: List<Unit>,
     checked: List<typed.Body>,
     session_main: Int?,
+    observed: Bool,
 ) -> Result<wirm.Program, Unlowered> {
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
@@ -156,6 +161,8 @@ pub fn lower(
     var l = Lowering(
         program,
         world: found,
+        observed,
+        host_io: if observed { failures.host_io(found) } else { Set<String>() },
         session_main,
         domains: lower_world.access(found),
         held,
@@ -175,6 +182,7 @@ pub fn lower(
         copies: traits.table(solved, Copy, found.hosts),
         pattern_selectors: Map<Int, Register>(),
         pattern_cleanups: Set<Int>(),
+        lent_calls: Set<Int>(),
         steady: [],
         guard_cells: [],
         scopes: [],
@@ -548,6 +556,9 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
         return
     }
     plan_cleanup(&l)
+    if l.observed {
+        failures.complete(l.program, &l.b, l.host_io, l.lent_calls)
+    }
     let movable = movable_inputs(&l)
     releases.last_uses(l.program, &l.b, movable)
     wirm.complete(&l.program, id, l.b)
@@ -587,6 +598,7 @@ fn begin(
     l.copies = traits.table(l.solved, Copy, module)
     l.pattern_selectors = Map<Int, Register>()
     l.pattern_cleanups = Set<Int>()
+    l.lent_calls = Set<Int>()
     l.steady = t.slots.map(fn(_) { false })
     l.guard_cells = []
     l.scopes = []

@@ -24,7 +24,7 @@ import wirm.ScopeBinding
 struct Owner {
     reg: Int
     stamp: Int
-    holds_resource: Bool
+    class: Ownership
     temporary: Bool
     /// The field paths moved out of it, each ascending.
     moved: List<List<Int>>
@@ -124,13 +124,7 @@ fn initial(b: Body, pass: Pass) -> State {
         if owned && state.retiring != Some(reg) {
             acquire(
                 &state,
-                Owner(
-                    reg,
-                    stamp: reg,
-                    holds_resource: param.class == Resource,
-                    temporary: false,
-                    moved: [],
-                ),
+                Owner(reg, stamp: reg, class: param.class, temporary: false, moved: []),
             )
         }
     }
@@ -467,12 +461,7 @@ fn transfer(
                 match place.root {
                     Local(reg) if program.paths.items[place.path.index].len() == 0 => {
                         let moved = match carried {
-                            Some(owner) =>
-                                if owner.holds_resource {
-                                    Ownership.Resource
-                                } else {
-                                    Ownership.Linear
-                                }
+                            Some(owner) => owner.class
                             None => Ownership.Plain
                         }
                         wrote(&state, pass, pc, reg.index, moved, carried, false)
@@ -501,7 +490,7 @@ fn transfer(
                     Owner(
                         reg: slot,
                         stamp: pass.stamp_base + pc,
-                        holds_resource: false,
+                        class: Counted,
                         temporary: true,
                         moved: [],
                     ),
@@ -572,17 +561,14 @@ fn wrote(
                     ..found,
                     reg,
                     stamp: fresh,
-                    holds_resource: found.holds_resource && class == Resource,
+                    class: if found.class == Resource && class == Resource {
+                        Ownership.Resource
+                    } else {
+                        Ownership.Linear
+                    },
                     temporary: false,
                 )
-            None =>
-                Owner(
-                    reg,
-                    stamp: fresh,
-                    holds_resource: class == Resource,
-                    temporary: false,
-                    moved: [],
-                )
+            None => Owner(reg, stamp: fresh, class, temporary: false, moved: [])
         }
         acquire(&state, owner)
     } else if pass.held[reg] && !borrows {
@@ -590,15 +576,12 @@ fn wrote(
             Some(found) => found.stamp
             None => fresh
         }
-        acquire(
-            &state,
-            Owner(reg, stamp, holds_resource: false, temporary: false, moved: []),
-        )
+        acquire(&state, Owner(reg, stamp, class: Counted, temporary: false, moved: []))
     }
 }
 
 /// The owner a moving operand takes whole, when it names a register; a part moved out is noted
-/// on its root, and a list element moved out leaves a vacancy.
+/// on its root, and a list element moved out of a linear root leaves a vacancy.
 fn move_operand(
     program: wirm.Program,
     state: inout State,
@@ -619,7 +602,8 @@ fn move_operand(
         return take(&state, reg)
     }
     if let Some(AtIndex(_)) = path.last() {
-        if owner_of(state, reg).is_some() && !state.vacancies.contains(operand.place) {
+        let root = owner_of(state, reg) ?? return None
+        if is_linear(root.class) && !state.vacancies.contains(operand.place) {
             state.vacancies.push(operand.place)
             state.plan = -1
         }
@@ -783,7 +767,12 @@ fn join(one: State, other: State) -> State {
                     Owner(
                         ..found,
                         stamp,
-                        holds_resource: found.holds_resource || incoming.holds_resource,
+                        class: wirm.class_of(
+                            max(
+                                wirm.class_code(found.class),
+                                wirm.class_code(incoming.class),
+                            ),
+                        ),
                         moved,
                     ),
                 )
@@ -816,7 +805,7 @@ fn entry_of(owner: Owner) -> PlanEntry {
     PlanEntry(
         slot: Register(index: owner.reg),
         moved: owner.moved.sorted(),
-        holds_resource: owner.holds_resource,
+        holds_resource: owner.class == Resource,
     )
 }
 
@@ -847,7 +836,7 @@ fn intern(program: inout wirm.Program, plan: Plan) -> Int {
     wirm.plan(&program, plan).index
 }
 
-fn is_linear(class: Ownership) -> Bool {
+pub fn is_linear(class: Ownership) -> Bool {
     class == Linear || class == Resource
 }
 

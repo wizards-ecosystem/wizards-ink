@@ -1,6 +1,7 @@
 // Expressions and statements: literals, names, strings, operators, blocks, `if`, `return` and the
 // rest of what no other piece owns.
 
+import failures
 import lower
 import lower.Lowering
 import lower.Value
@@ -26,7 +27,6 @@ import wirm.Align
 import wirm.FloatKind
 import wirm.FmtKind
 import wirm.IntKind
-import wirm.Label
 import wirm.Mode
 import wirm.NumKind
 import wirm.Nominal
@@ -1072,7 +1072,7 @@ fn assertion(l: inout Lowering, node: NodeId) -> Value? {
     let at = lower.span(l, node)
     let mark = l.b.mark()
     let compared = if parts.len() == 1 { comparison_in(l, condition) } else { None }
-    if let Some(compare) = compared {
+    let (test_value, sides) = if let Some(compare) = compared {
         let operands = view.children(l.s, compare)
         let lhs = operands.get(0) ?? return lower.stop(&l, "a comparison")
         let ty = lower.type_of(l, lhs) ?? return lower.stop(&l, "an untyped operand")
@@ -1090,24 +1090,31 @@ fn assertion(l: inout Lowering, node: NodeId) -> Value? {
         let _ = lower.expr(&l, rhs, Into(right)) ?? return None
         let held = l.b.temp()
         let _ = l.b.binary(name, held, left, right, at)
-        let pass = l.b.label()
-        let _ = l.b.branch("JumpIfTrue", held, pass, at)
-        let message = l.b.temp()
-        let pc = l.b.gather("Concat", message, start, 4, at)
-        l.b.set_class(pc, Counted)
-        return fail(&l, message, pass, mark, at)
+        (held, Some(start))
+    } else {
+        let found = lower.expr(&l, condition, Anywhere) ?? return None
+        (lower.read(l, found), None)
     }
-    let found = lower.expr(&l, condition, Anywhere) ?? return None
     let pass = l.b.label()
-    let _ = l.b.branch("JumpIfTrue", lower.read(l, found), pass, at)
+    let branch = l.b.branch("JumpIfTrue", test_value, pass, at)
     let message = l.b.temp()
-    match parts.get(1) {
-        Some(written) => {
+    match (parts.get(1), sides) {
+        (Some(written), _) => {
             let _ = lower.expr(&l, written, Into(message)) ?? return None
         }
-        None => text(&l, message, "assertion failed", at)
+        (None, Some(start)) => {
+            let pc = l.b.gather("Concat", message, start, 4, at)
+            l.b.set_class(pc, Counted)
+        }
+        (None, None) => text(&l, message, "assertion failed", at)
     }
-    fail(&l, message, pass, mark, at)
+    let signal = l.b.panic(message, at)
+    if l.observed {
+        failures.outcome(&l.b, wirm.FailureKind.Assertion, at, branch, signal)
+    }
+    l.b.bind(pass)
+    l.b.free_to(mark)
+    Some(Unwanted)
 }
 
 /// The comparison an `assert` condition is, through parentheses, unless it chains.
@@ -1126,21 +1133,6 @@ fn comparison_in(l: Lowering, condition: NodeId) -> NodeId? {
 fn text(l: inout Lowering, dst: Register, written: String, at: wirm.Span) {
     let pc = l.b.str(dst, wirm.string(&l.program, written), at)
     l.b.set_class(pc, Counted)
-}
-
-/// The failure's `Panic` with `message`, the passing branch's landing after it, and the
-/// statement's temporaries freed to `mark`.
-fn fail(
-    l: inout Lowering,
-    message: Register,
-    pass: Label,
-    mark: Int,
-    at: wirm.Span,
-) -> Value? {
-    let _ = l.b.panic(message, at)
-    l.b.bind(pass)
-    l.b.free_to(mark)
-    Some(Unwanted)
 }
 
 /// `return`: its value into a temporary, the scopes it leaves cleaned, then `Return`; it never

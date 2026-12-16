@@ -498,6 +498,27 @@ fn function(
         "list-new" => world.CheckedOperation.ListNew
         "map-new" => world.CheckedOperation.MapNew
         "set-new" => world.CheckedOperation.SetNew
+        "print" |
+            "fs-read-text" |
+            "fs-write-text" |
+            "fs-read-bytes" |
+            "fs-write-bytes" |
+            "fs-list-dir" |
+            "io-read-line" |
+            "io-eprint" |
+            "io-write" |
+            "io-write-bytes" |
+            "io-flush" |
+            "io-read-bytes" |
+            "io-read-until" |
+            "cap io-print" |
+            "cap io-eprint" |
+            "cap io-read-line" |
+            "cap io-write" |
+            "cap io-write-bytes" |
+            "cap io-flush" |
+            "cap io-read-bytes" |
+            "cap io-read-until" => world.CheckedOperation.HostIo
         _ => world.CheckedOperation.Ordinary
     }
     let refuse = fn(why: String) { "`{name}`: {why}" }

@@ -98,7 +98,7 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
 
 fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let matrix_options = matrix_options(&run.observation)?;
-    let world = simulation_world(&run.observation)?;
+    let world = simulation_world(&run.observation, None)?;
     let profile = run.options.execution.profile()?;
     let filter = run.options.filter.as_deref();
     let seed = run
@@ -176,9 +176,10 @@ impl TestOptions {
         sources: impl FnOnce() -> Result<wizc::package::Launched, wizc::compiler_control::CompilerError>,
         report: Option<(&std::path::Path, serde_json::Value)>,
         observation: &ObservationArgs,
+        simulation_sha256: Option<&str>,
     ) -> Result<ExitCode, Failure> {
         let matrix_options = matrix_options(observation)?;
-        let world = simulation_world(observation)?;
+        let world = simulation_world(observation, simulation_sha256)?;
         let profile = self.execution.profile()?;
         let seed = self.seed.unwrap_or_else(wizexec::runtime::fresh_seed);
         let tests = selected_tests(program, self.filter.as_deref())?;
@@ -301,14 +302,29 @@ fn matrix_options(observation: &ObservationArgs) -> Result<MatrixOptions, Failur
     Ok(options)
 }
 
-fn simulation_world(observation: &ObservationArgs) -> Result<SimulationWorld, Failure> {
+pub(super) fn read_simulation(
+    path: &std::path::Path,
+    digest: Option<&str>,
+) -> Result<(String, SimulationWorld), String> {
+    let text = std::fs::read(path)
+        .and_then(wizexec::io::utf8)
+        .map_err(|error| format!("{}: {}", path.display(), wizexec::io::io_reason(&error)))?;
+    if digest.is_some_and(|expected| wizexec::sha256::sha256_hex(text.as_bytes()) != expected) {
+        return Err("the staged simulation changed before launch".to_string());
+    }
+    let world = SimulationWorld::from_json(&text)?;
+    Ok((text, world))
+}
+
+fn simulation_world(
+    observation: &ObservationArgs,
+    digest: Option<&str>,
+) -> Result<SimulationWorld, Failure> {
     let Some(path) = observation.simulation.as_ref() else {
         return Ok(SimulationWorld::default());
     };
-    std::fs::read(path)
-        .and_then(wizexec::io::utf8)
-        .map_err(|error| format!("{}: {}", path.display(), wizexec::io::io_reason(&error)))
-        .and_then(|text| SimulationWorld::from_json(&text))
+    read_simulation(path, digest)
+        .map(|(_, world)| world)
         .map_err(|message| Failure::Message {
             code: "simulation-configuration",
             message,

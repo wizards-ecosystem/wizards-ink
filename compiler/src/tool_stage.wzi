@@ -53,9 +53,9 @@ pub fn host(tree: toolchain.Tree) -> String {
 pub fn staged<T>(
     caps: Caps,
     bytes: Bytes,
-    run: fn(String, String) -> Result<T, String> uses process,
+    run: fn(String, String) -> Result<T, String>,
 ) -> Result<T, String>
-    uses env, fs, io, process, random
+    uses env, fs, io, random
 {
     let directory = temporary()
     let dir = match fs.read_write(caps, directory) {

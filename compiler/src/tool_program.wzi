@@ -21,22 +21,27 @@ pub struct Source {
     checked: Snapshot
 }
 
-pub fn open(
-    caps: Caps,
-    named: String?,
-    file: String?,
-    offline: Bool,
-    machine: Bool,
-) -> Source
-    uses env, fs.read, io, proc, process
+pub fn locate(caps: Caps, named: String?, machine: Bool) -> toolchain.Tree
+    uses env, fs.read, io, proc
 {
-    let tree = match toolchain.locate(caps, named) {
+    match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {
             tool_cli.fail(machine, "invalid-toolchain", why)
             exit(1)
         }
     }
+}
+
+pub fn open(
+    caps: Caps,
+    tree: toolchain.Tree,
+    file: String?,
+    offline: Bool,
+    machine: Bool,
+) -> Source
+    uses env, fs.read, io, proc, process
+{
     let target = query_inputs.target_of(caps, file)
     let root = query_inputs.project_directory(target)
     let checked = match tool_package.checked(caps, tree, target, offline, true) {
@@ -77,7 +82,11 @@ fn accept(checked: Snapshot, machine: Bool) -> Bool uses io {
     clean
 }
 
-pub fn lower(caps: Caps, source: Source, every: Bool) -> Result<wirm.Program, String>
+pub fn lower(
+    caps: Caps,
+    source: Source,
+    purpose: program_image.Purpose,
+) -> Result<wirm.Program, String>
     uses fs.read
 {
     let folder = match fs.read_only(caps, source.tree.standard) {
@@ -98,7 +107,7 @@ pub fn lower(caps: Caps, source: Source, every: Bool) -> Result<wirm.Program, St
         checked.solved,
         table,
         if loader.absolute_path(root) { Some(root) } else { None },
-        every,
+        purpose,
     ) {
         Ok(program) => Ok(program)
         Err(Broken(why)) => Err("defect {why}")

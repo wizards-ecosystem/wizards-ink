@@ -1632,6 +1632,21 @@ rejects executable launch settings before reading the project. The driver
 checks test quotas and execution limits before preparing a run or test.
 The host checks the limits again when it admits the image.
 
+With `test --fault-matrix --simulation PATH`, the driver checks the matrix
+quotas first. The host then reads `PATH` and validates its contents using
+the same decoder as stage 0. Only after that does the driver check the call
+depth and load the project. It stages the accepted bytes alongside the
+program. The host verifies both digests before running the tests. An edit
+to `PATH` during compilation takes effect on the next invocation.
+
+Both `--coverage` and `--fault-matrix` include every body and its failure
+sites. Each `try` and `assert` has one source site shared by its branch and
+the instruction that propagates the failure. A call that borrows a linear
+argument can need cleanup even when its caller owns no values. The compiler
+records that fact as it places the arguments. A release or jump inserted
+later inherits the destination's cancellation, child failure and cleanup
+checks. Ordinary execution omits these sites.
+
 The `new NAME` command checks the package name against the toolchain's levels, writes the
 manifest and sources and creates the project only at an unused path, through the tree's
 `bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
@@ -1917,6 +1932,11 @@ A temporary that can reach a channel
 joins the acquisition order when an instruction writes it. Its ordinary reads and explicit
 exits determine how long it remains live. Inferred unwind plans participate only in
 the subsequent liveness analysis, so a plan cannot prolong its own temporary.
+
+The plan keeps the ownership class of each root. Moving an element out of a
+linear root leaves a vacancy until the element is replaced. A copyable root
+held for channel cleanup keeps its place in the acquisition order without
+creating such a vacancy.
 
 After cleanup planning narrows the candidate releases, last-use moves and branch
 releases share a fresh liveness calculation. It counts reads

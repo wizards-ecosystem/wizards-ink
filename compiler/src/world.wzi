@@ -208,6 +208,7 @@ pub struct Scope {
 /// Built-in operations the checker recognizes independently of their source names.
 pub enum CheckedOperation {
     Ordinary
+    HostIo
     Delegates
     MakesRevocable
     ChannelSend

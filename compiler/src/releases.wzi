@@ -5,8 +5,11 @@ import ownership_flow.Flow
 import strengthen
 import wirm
 import wirm.Body
+import wirm.FailureKind
+import wirm.Failures
 import wirm.Mode
 import wirm.Ownership
+import wirm.Probe
 import wirm.Register
 import wirm.Root
 import wirm.Span
@@ -227,11 +230,40 @@ fn rewrite(b: inout Body, fallthrough: List<List<Int>>, taken: List<List<Int>>) 
         b.unwind[jump] = plan
     }
     if let Some(failures) = original.failures {
-        var probes = b.ops.map(fn(_) { List<wirm.Probe>() })
+        var probes = List<List<Probe>>()
         for pc in 0..count {
-            probes[remap[pc]] = failures.instructions[pc]
+            probes.push(failures.instructions[pc])
+            continuation(&probes, failures, pc + 1, fallthrough[pc].len())
         }
-        b.failures = Some(wirm.Failures(..failures, instructions: probes))
+        for (pc, target) in destinations {
+            continuation(&probes, failures, target, taken[pc].len() + 1)
+        }
+        b.failures = Some(Failures(..failures, instructions: probes))
+    }
+}
+
+fn continuation(
+    probes: inout List<List<Probe>>,
+    failures: Failures,
+    target: Int,
+    count: Int,
+) {
+    if count == 0 {
+        return
+    }
+    let inherited = failures
+        .instructions[target]
+        .filter(
+            fn(probe) {
+                match failures.sites[probe.site].kind {
+                    Cancellation | ChildTaskFailure | Cleanup =>
+                        probe.phase == wirm.Phase.Boundary
+                    _ => false
+                }
+            },
+        )
+    for _ in 0..count {
+        probes.push(inherited)
     }
 }
 
