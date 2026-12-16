@@ -1447,6 +1447,13 @@ compiler and standard sources to the new input digest and the rebuilt artifacts.
 Replay refuses skipped, reordered or repeated revisions. It never takes a
 retained executable as the starting compiler. The run's `replay.json` records
 host tool hashes separately. A new candidate has no comparison reference yet.
+
+Before publishing the directory, the runner checks the seed and every hop
+again. It compares the rebuilt seed with the original reference and checks
+the host tools against this run's hashes. For each hop it checks A's inputs
+against the predecessor's standard sources and B's and C's against the new
+ones. A later build that changes an earlier compiler, image, input or record
+invalidates the run.
 Only a successful run publishes the output directory. Holding G-113 and G-114
 also requires the reference host, permanent retention and the other checks in
 [ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).

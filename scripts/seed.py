@@ -19,7 +19,7 @@ import tarfile
 import tempfile
 import tomllib
 
-from bootstrap_artifacts import read_manifest
+import bootstrap_artifacts
 import seed_hop
 
 
@@ -160,7 +160,7 @@ class Hop:
 
 
 def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, Path]], record: Inputs | None) -> list[Hop]:
-    previous = read_manifest(reference)
+    previous = bootstrap_artifacts.read_manifest(reference)
     if previous.get("source") != seed.identity:
         raise ValueError("seed source differs from the clean bootstrap reference")
     parent_hash = digest(reference)
@@ -195,6 +195,27 @@ def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, Path]], r
         parent_inputs = bundle.sha256
         plan.append(Hop(bundle, header, previous["artifacts"], parent_hash))
     return plan
+
+
+def verify_replay(root: Path, receipt: dict) -> None:
+    def retained(path: Path, expected: str) -> Path:
+        if bootstrap_artifacts.fingerprint(path)["sha256"] != expected:
+            raise ValueError(f"record changed during replay: {path}")
+        return path
+
+    reference = retained(root / "reference.json", receipt["reference_sha256"])
+    seed = root / "bootstrap"
+    manifest = bootstrap_artifacts.read_manifest(retained(seed / "manifest.json", receipt["bootstrap_sha256"]))
+    if manifest["artifacts"] != bootstrap_artifacts.expected(reference):
+        raise ValueError("the rebuilt seed differs from the bootstrap reference")
+    bootstrap_artifacts.verify_products(seed, manifest)
+    bootstrap_artifacts.verify_sources(root / "source", manifest["artifacts"])
+    if bootstrap_artifacts.standard_fingerprint(seed / "toolchain") != manifest["artifacts"]["toolchain"]:
+        raise ValueError("the installed standard sources differ from the bootstrap manifest")
+    for index, entry in enumerate(receipt["hops"], 1):
+        directory = root / f"hop-{index}"
+        record = retained(directory / "hop.json", entry["rebuilt_sha256"])
+        seed_hop.verify_products(directory, json.loads(record.read_bytes()), entry)
 
 
 def replay(manifest_path: Path, out: Path, reference: Path, *,
@@ -252,6 +273,7 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
         for (_, retained), hop in zip(hops, plan):
             if digest(retained) != hop.reference_sha256:
                 raise ValueError("a hop reference changed during replay")
+        verify_replay(root, receipt)
         (root / "replay.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         configure_cargo(root / "cargo-home", out / "vendor")
         root.rename(out)

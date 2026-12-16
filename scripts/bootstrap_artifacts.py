@@ -12,6 +12,8 @@ from toolchain import EXE, IMAGE_HOST, ROOT, RUNTIME_ARCHIVES, TARGETS
 
 
 def fingerprint(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"expected a regular bootstrap file: {path}")
     with path.open("rb") as source:
         return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
 
@@ -43,9 +45,22 @@ def provenance():
 def tree_fingerprint(root, *, exclude_file=None):
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"expected a source directory: {root}")
+    return files_fingerprint(root, root.rglob("*"), exclude_file=exclude_file)
+
+
+def standard_fingerprint(toolchain: Path):
+    library = toolchain / "lib" / "wizzy"
+    standard = library / "std"
+    metadata = library / "toolchain.toml"
+    if not standard.is_dir() or not metadata.is_file():
+        raise ValueError(f"incomplete compiler inputs: {toolchain}")
+    return files_fingerprint(toolchain, [standard, *standard.rglob("*"), metadata])
+
+
+def files_fingerprint(root, paths, *, exclude_file=None):
     digest = hashlib.sha256()
     count = 0
-    for path in sorted(root.rglob("*")):
+    for path in sorted(paths):
         if path.is_symlink():
             raise ValueError(f"symlink in bootstrap inputs: {path}")
         if path.is_file():
@@ -114,13 +129,17 @@ def capture_inputs(out: Path):
         shutil.copyfile(ROOT / name, inputs / name)
 
 
+def verify_sources(root: Path, items: dict):
+    for name in INPUTS:
+        if fingerprint(root / name) != items[name]:
+            raise ValueError(f"the source differs from the bootstrap input: {name}")
+    if tree_fingerprint(root / "compiler") != items["compiler"]:
+        raise ValueError("the current compiler package differs from the bootstrap input")
+
+
 def verify_checkout(source, items):
     """The generation comparison uses the current checkout as well as retained artifacts."""
-    for name in INPUTS:
-        if fingerprint(ROOT / name) != items[name]:
-            raise ValueError(f"the current checkout differs from the bootstrap input: {name}")
-    if tree_fingerprint(ROOT / "compiler") != items["compiler"]:
-        raise ValueError("the current compiler package differs from the bootstrap input")
+    verify_sources(ROOT, items)
     if source != provenance():
         raise ValueError("the checkout differs from the bootstrap source revision or working tree state")
 
@@ -147,16 +166,20 @@ def verify_retained(out: Path, original: dict | None = None):
     source = manifest.get("source")
     if not isinstance(source, dict) or source.get("dirty") is not False:
         raise ValueError("the generation comparison requires a bootstrap from a clean Git checkout")
+    verify_products(out, manifest)
+    verify_checkout(source, manifest["artifacts"])
+    return manifest
+
+
+def verify_products(out: Path, manifest: dict):
     if artifacts(out) != manifest["artifacts"]:
         raise ValueError("the retained artifacts differ from the bootstrap manifest")
-    verify_checkout(source, manifest["artifacts"])
     if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
         raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
     if tree_fingerprint(out / "toolchain" / "bin") != manifest.get("host_tools"):
         raise ValueError("the retained host tools differ from the bootstrap manifest")
     if fingerprint(out / "toolchain" / IMAGE_HOST) != manifest.get("image_host"):
         raise ValueError("the retained image host differs from the bootstrap manifest")
-    return manifest
 
 
 def record(out, source, reference):
