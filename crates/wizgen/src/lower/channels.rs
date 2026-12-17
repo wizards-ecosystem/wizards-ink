@@ -39,7 +39,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .layouts
                     .option(&self.compiler.program.world, element)?;
                 let element_layout = self.compiler.layout(element)?;
-                let (packet, payload) = self.some_storage(option);
+                let (packet, payload) = self.some_storage(option)?;
                 let values = self.read(start + 1)?;
                 let counted = self.counted_layout(element_layout);
                 let lent = matches!(self.typing.before(self.pc, start + 1), Some(Type::Lent(_)));

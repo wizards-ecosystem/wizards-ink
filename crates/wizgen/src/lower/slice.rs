@@ -51,6 +51,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 layout
                     .variants
                     .iter()
+                    .flatten()
                     .flat_map(|variant| variant.fields.iter().map(|field| field.ty)),
             );
         }

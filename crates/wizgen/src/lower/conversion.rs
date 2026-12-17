@@ -9,14 +9,8 @@ use super::body::Emit;
 use super::layouts::Form;
 
 impl<M: Module> Emit<'_, '_, '_, M> {
-    fn variant_layout(&mut self, id: LayoutId, tag: usize) -> Result<LayoutId, String> {
-        let variant = self
-            .compiler
-            .layouts
-            .layout(id)
-            .variants
-            .get(tag)
-            .ok_or("missing conversion result variant")?;
+    fn variant_layout(&mut self, id: LayoutId, tag: u32) -> Result<LayoutId, String> {
+        let variant = self.compiler.layouts.layout(id).variant(tag)?;
         let [field] = variant.fields.as_slice() else {
             return Err("a conversion variant needs one field".to_owned());
         };

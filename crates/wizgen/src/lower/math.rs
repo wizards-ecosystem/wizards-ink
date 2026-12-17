@@ -52,12 +52,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 i64::from(wizexec::compiled::math::NONE),
             );
             return self.option_if(dst, inside, |emit, option| {
-                let payload = emit.compiler.layouts.layout(option).variants[0].fields[0].ty;
+                let payload = emit.compiler.layouts.layout(option).variant_field(0, 0)?.ty;
                 let payload = emit.compiler.layout(payload)?;
                 if !matches!(emit.compiler.layouts.layout(payload).form, Form::Scalar(_)) {
                     return Err("checked math needs a scalar Option payload".to_owned());
                 }
-                let (some, storage) = emit.some_storage(option);
+                let (some, storage) = emit.some_storage(option)?;
                 let values = emit.math_result(out, payload)?;
                 emit.store_element(storage, payload, &values)?;
                 Ok(some)

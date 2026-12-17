@@ -228,7 +228,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let row = emit.store_row(store, index);
             let value = emit.row_slot(target.layout, row, 1)?;
             let values = emit.load_target(value)?;
-            let (some, payload) = emit.some_storage(option);
+            let (some, payload) = emit.some_storage(option)?;
             if remove {
                 emit.remove_position(target.layout, store, index, row)?;
             } else if emit.counted_layout(value.layout) {
@@ -335,12 +335,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             let zero = emit.b.ins().iconst(types::I64, 0);
             let cursor = emit.advance(store, zero);
             let row = emit.store_row(store, cursor);
-            let ty = emit.compiler.layouts.layout(option).variants[0].fields[0].ty;
+            let ty = emit.compiler.layouts.layout(option).variant_field(0, 0)?.ty;
             let tuple = emit.compiler.layout(ty)?;
             let pair = emit.pair(layout, row, tuple, false)?;
             let pending = super::body::TEMPORARY;
             emit.own(pending, pair);
-            let (some, payload) = emit.some_storage(option);
+            let (some, payload) = emit.some_storage(option)?;
             emit.take(pending);
             emit.store_element(payload, tuple, &[pair])?;
             Ok(some)

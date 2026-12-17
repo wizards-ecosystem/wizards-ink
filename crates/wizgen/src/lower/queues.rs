@@ -52,7 +52,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let front = self.front(kind);
                 self.option_if(dst, inside, |emit, option| {
                     let store = emit.unique_store(target, false)?;
-                    let (some, payload) = emit.some_storage(option);
+                    let (some, payload) = emit.some_storage(option)?;
                     let site = emit.site();
                     let call = emit.b.ins().call(
                         emit.runtime.queue_pop,
@@ -75,9 +75,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 let inside = self.b.ins().icmp_imm_s(IntCC::NotEqual, len, 0);
                 let front = self.front(kind);
                 self.option_if(dst, inside, |emit, option| {
-                    let element_ty = emit.compiler.layouts.layout(option).variants[0].fields[0].ty;
+                    let element_ty = emit.compiler.layouts.layout(option).variant_field(0, 0)?.ty;
                     let element = emit.compiler.layout(element_ty)?;
-                    let (some, payload) = emit.some_storage(option);
+                    let (some, payload) = emit.some_storage(option)?;
                     let call = emit
                         .b
                         .ins()

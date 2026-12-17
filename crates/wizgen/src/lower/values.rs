@@ -209,7 +209,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let row = self.compiler.layouts.layout(layout);
         let (size, fields) = match row.form {
             Form::Enum { .. } => {
-                let variant = &row.variants[tag as usize];
+                let variant = row.variant(tag)?;
                 (variant.size, variant.fields.clone())
             }
             Form::Struct { .. } | Form::Tuple => (row.object_size, row.fields.clone()),
@@ -290,13 +290,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let input = self.read_layout(source)?;
         let output = self.result_layout()?;
         let object = self.single(source)?;
-        let first = self
-            .compiler
-            .layouts
-            .layout(input)
-            .variants
-            .first()
-            .ok_or("unwrap requires an enum")?;
+        let first = self.compiler.layouts.layout(input).variant(0)?;
         let [field] = first.fields.as_slice() else {
             return Err("unwrap requires one payload".to_owned());
         };

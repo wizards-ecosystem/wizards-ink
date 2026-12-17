@@ -271,7 +271,9 @@ impl Objects<'_> {
                         | Kind::Graph => {
                             let from = src.cast::<*const Header>().read_unaligned();
                             let tag = (*from).tag;
-                            let (_, bytes, _) = table.payload(target, tag);
+                            let (_, bytes, _) = table
+                                .inhabited_payload(target, tag)
+                                .ok_or(Cause::Trap(TrapKind::InvalidVariant))?;
                             let to = self.empty(target, bytes)?;
                             (*to).tag = tag;
                             dst.cast::<*mut Header>().write_unaligned(to);

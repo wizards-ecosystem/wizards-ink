@@ -90,8 +90,26 @@ pub struct Layout {
     pub object_size: u32,
     pub object_align: u32,
     pub fields: Vec<Field>,
-    pub variants: Vec<Variant>,
+    pub variants: Vec<Option<Variant>>,
     pub counted: Vec<u32>,
+}
+
+impl Layout {
+    pub(super) fn variant(&self, tag: u32) -> Result<&Variant, String> {
+        self.variants
+            .get(tag as usize)
+            .ok_or_else(|| format!("native layout has no variant {tag}"))?
+            .as_ref()
+            .ok_or_else(|| format!("native layout variant {tag} is uninhabited"))
+    }
+
+    pub(super) fn variant_field(&self, tag: u32, index: u32) -> Result<Field, String> {
+        self.variant(tag)?
+            .fields
+            .get(index as usize)
+            .copied()
+            .ok_or_else(|| format!("native layout variant {tag} has no field {index}"))
+    }
 }
 
 /// Lazy, first-request-ordered layouts for one checked type table.
@@ -341,7 +359,7 @@ impl Layouts {
                 | Form::Text => {}
                 _ => {
                     children.extend(layout.fields.iter().map(|field| field.ty));
-                    for variant in &layout.variants {
+                    for variant in layout.variants.iter().flatten() {
                         children.extend(variant.fields.iter().map(|field| field.ty));
                     }
                 }
@@ -708,15 +726,19 @@ impl Layouts {
                 let mut variants = Vec::with_capacity(info.payloads.len());
                 for payload in &info.payloads {
                     let payload = self.instantiate_all(payload, &binding, &info.name)?;
+                    if payload.iter().any(|&ty| self.types.is_never(ty)) {
+                        variants.push(None);
+                        continue;
+                    }
                     let (fields, size, align, counted) = self.fields(payload)?;
                     object_size = object_size.max(size);
                     object_align = object_align.max(align);
-                    variants.push(Variant {
+                    variants.push(Some(Variant {
                         size,
                         align,
                         fields,
                         counted,
-                    });
+                    }));
                 }
                 Ok(Layout {
                     ty,

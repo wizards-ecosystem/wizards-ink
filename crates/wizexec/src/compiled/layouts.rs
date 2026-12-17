@@ -85,6 +85,10 @@ pub struct Payload {
     pub name: Name,
 }
 
+impl Payload {
+    pub const UNINHABITED_BYTES: u32 = 0;
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Table<'data> {
     pub layouts: &'data [Layout],
@@ -96,10 +100,23 @@ pub struct Table<'data> {
 }
 
 impl<'data> Table<'data> {
-    pub(super) fn variant(self, id: LayoutId, tag: u32) -> (Kind, Payload) {
+    fn inhabited_variant(self, id: LayoutId, tag: u32) -> Option<(Kind, Payload)> {
         let row = self.layouts[id.0 as usize];
-        assert!(tag < row.variants);
-        (row.kind, self.payloads[row.first as usize + tag as usize])
+        if tag >= row.variants {
+            return None;
+        }
+        let payload = self.payloads[row.first as usize + tag as usize];
+        if matches!(row.kind, Kind::Variant | Kind::Desc)
+            && payload.bytes == Payload::UNINHABITED_BYTES
+        {
+            return None;
+        }
+        Some((row.kind, payload))
+    }
+
+    pub(super) fn variant(self, id: LayoutId, tag: u32) -> (Kind, Payload) {
+        self.inhabited_variant(id, tag)
+            .expect("a live object has an inhabited tag")
     }
 
     pub(super) fn slots(self, id: LayoutId, tag: u32) -> &'data [Slot] {
@@ -109,10 +126,19 @@ impl<'data> Table<'data> {
     }
 
     pub(super) fn payload(self, id: LayoutId, tag: u32) -> (Kind, usize, &'data [u32]) {
-        let (kind, payload) = self.variant(id, tag);
+        self.inhabited_payload(id, tag)
+            .expect("a live object has an inhabited tag")
+    }
+
+    pub(super) fn inhabited_payload(
+        self,
+        id: LayoutId,
+        tag: u32,
+    ) -> Option<(Kind, usize, &'data [u32])> {
+        let (kind, payload) = self.inhabited_variant(id, tag)?;
         let first = payload.first as usize;
         let offsets = &self.offsets[first..first + payload.pointers as usize];
-        (kind, payload.bytes as usize, offsets)
+        Some((kind, payload.bytes as usize, offsets))
     }
 }
 

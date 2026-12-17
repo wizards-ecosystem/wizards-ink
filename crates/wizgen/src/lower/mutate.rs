@@ -372,7 +372,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             } else {
                 sequence
             };
-            let (some, payload) = emit.some_storage(option);
+            let (some, payload) = emit.some_storage(option)?;
             let address = emit.unchecked_element(&sequence, element, index)?;
             let values = emit.load_element(address, element);
             if let Some(target) = pop {
@@ -408,15 +408,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.write(dst, &[result])
     }
 
-    pub(super) fn some_storage(&mut self, option: LayoutId) -> (Value, Value) {
-        let some = &self.compiler.layouts.layout(option).variants[0];
-        let (size, offset) = (some.size, some.fields[0].offset);
+    pub(super) fn some_storage(&mut self, option: LayoutId) -> Result<(Value, Value), String> {
+        let layout = self.compiler.layouts.layout(option);
+        let variant = layout.variant(0)?;
+        let [field] = variant.fields.as_slice() else {
+            return Err("native Some needs one field".to_owned());
+        };
+        let (size, offset) = (variant.size, field.offset);
         let id = self.b.ins().iconst(types::I32, i64::from(option.0));
         let size = self.b.ins().iconst(types::I64, i64::from(size));
         let call = self.b.ins().call(self.runtime.alloc, &[self.ctx, id, size]);
         let some = self.b.inst_results(call)[0];
         self.allocated(some);
         let payload = self.b.ins().iadd_imm_s(some, i64::from(offset));
-        (some, payload)
+        Ok((some, payload))
     }
 }

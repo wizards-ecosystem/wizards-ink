@@ -223,6 +223,10 @@ impl Metadata {
                     data.intern_name(&info.name)?;
                     for (index, variant) in entry.variants.iter().enumerate() {
                         let name = data.intern_name(&info.variants[index])?;
+                        let Some(variant) = variant else {
+                            data.payload(Payload::UNINHABITED_BYTES, &[], &[], name)?;
+                            continue;
+                        };
                         let slots = data.fields(
                             layouts,
                             &variant.fields,

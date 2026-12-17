@@ -369,7 +369,12 @@ impl<M: Module> Compiler<'_, M> {
             return Ok(data);
         }
         let tag = match value {
-            Static::Variant(tag) => tag,
+            Static::Variant(tag) => {
+                if !self.layouts.layout(layout).variant(tag)?.fields.is_empty() {
+                    return Err("native static variant must be fieldless".to_owned());
+                }
+                tag
+            }
             _ => 0,
         };
         let mut bytes = Vec::new();

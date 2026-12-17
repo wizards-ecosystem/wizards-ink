@@ -24,9 +24,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.option_if(dst, inside, move |emit, option| {
             let address = emit.byte_address(sequence, offset);
             let values = emit.load_number(address, number, endian);
-            let ty = emit.compiler.layouts.layout(option).variants[0].fields[0].ty;
+            let ty = emit.compiler.layouts.layout(option).variant_field(0, 0)?.ty;
             let element = emit.compiler.layout(ty)?;
-            let (some, payload) = emit.some_storage(option);
+            let (some, payload) = emit.some_storage(option)?;
             emit.store_element(payload, element, &values)?;
             Ok(some)
         })

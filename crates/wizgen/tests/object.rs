@@ -13,6 +13,62 @@ fn launch(program: &wizir::code::Program) -> LaunchRecord {
 }
 
 #[test]
+fn an_uninhabited_payload_preserves_the_enum_tag() {
+    use wizexec::compiled::abi::Header;
+    use wizexec::compiled::layouts::{Payload, Repr};
+    use wizgen::lower::{layouts::Layouts, metadata::Metadata};
+    use wizir::code::{Shape, Types};
+    use wizir::ids::EnumId;
+    use wizir::run_world::{RunEnum, RunWorld};
+
+    let mut types = Types::default();
+    let param = types.intern(Shape::Param(0));
+    let never = types.never();
+    let unit = types.intern(Shape::Unit);
+    let int = types.intern(Shape::Int);
+    let world = RunWorld {
+        option: EnumId(0),
+        enums: vec![RunEnum {
+            name: "Option".to_owned(),
+            generics: 1,
+            variants: vec!["Some".to_owned(), "None".to_owned()],
+            payloads: vec![vec![param], vec![]],
+            labels: vec![],
+        }],
+        ..RunWorld::default()
+    };
+    let mut layouts = Layouts::new(types);
+    let absent = layouts.option(&world, never).unwrap();
+    let unit = layouts.option(&world, unit).unwrap();
+    let int = layouts.option(&world, int).unwrap();
+    assert!(layouts.define(&world, never).is_err());
+
+    let data = Metadata::new(&layouts, &world, |_| unreachable!()).unwrap();
+    let table = data.table();
+    let tags = |id: wizexec::compiled::abi::LayoutId| {
+        let row = table.layouts[id.0 as usize];
+        assert_eq!(row.variants, 2);
+        let first = row.first as usize;
+        [table.payloads[first], table.payloads[first + 1]]
+    };
+    let header = size_of::<Header>() as u32;
+    let [impossible, empty] = tags(absent);
+    assert_eq!(impossible.bytes, Payload::UNINHABITED_BYTES);
+    assert_eq!((impossible.pointers, impossible.slot_count), (0, 0));
+    assert_eq!(empty.bytes, header);
+    assert_eq!(empty.slot_count, 0);
+    assert_eq!(layouts.layout(absent).object_size, header);
+
+    for (id, size, repr) in [(unit, header, Repr::Unit), (int, header + 8, Repr::I64)] {
+        let [present, empty] = tags(id);
+        assert_eq!((present.bytes, present.slot_count), (size, 1));
+        let slot = table.slots[present.slot_start as usize];
+        assert_eq!((slot.repr, slot.offset), (repr, header));
+        assert_eq!((empty.bytes, empty.slot_count), (header, 0));
+    }
+}
+
+#[test]
 fn a_scheduled_program_must_fit_the_verifier_budget() {
     let mut program = mono("concurrency/a_task_list_uses_ordinary_list_storage");
     let target = wizgen::Target::LinuxMusl;

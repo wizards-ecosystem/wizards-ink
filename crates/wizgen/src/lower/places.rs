@@ -80,7 +80,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         match projection {
             Proj::Field(index) => Ok(layout.fields[index as usize]),
             Proj::Payload(tag, index) => {
-                let field = layout.variants[tag as usize].fields[index as usize];
+                let field = layout.variant_field(tag, index)?;
                 let actual =
                     self.b
                         .ins()

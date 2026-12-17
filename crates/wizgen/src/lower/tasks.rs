@@ -179,7 +179,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         .layout(layout)
                         .variants
                         .iter()
-                        .any(|v| !v.fields.is_empty())
+                        .any(|v| v.as_ref().is_none_or(|v| !v.fields.is_empty()))
                 {
                     return Err("FaultKind needs fieldless variants".to_owned());
                 }
