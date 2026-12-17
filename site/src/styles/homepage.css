@@ -165,11 +165,17 @@ select:focus-visible {
   text-transform: uppercase;
 }
 
+.hero-copy {
+  container-type: inline-size;
+}
+
 .hero h1 {
+  max-inline-size: 10.5em;
   margin: 0;
-  font-size: clamp(3.4rem, 7.1vw, 6.8rem);
+  font-size: clamp(1.65rem, 4vw, 3.4rem);
+  font-size: clamp(1.65rem, 10.3cqi, 4.5rem);
   font-weight: 540;
-  line-height: 0.91;
+  line-height: 0.99;
   letter-spacing: -0.05em;
 }
 
@@ -379,10 +385,6 @@ select:focus-visible {
 
   .hero-grid {
     gap: 1.5rem;
-  }
-
-  .hero h1 {
-    font-size: clamp(3.4rem, 10.4vw, 5.5rem);
   }
 
   .hero-lede,
