@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -148,6 +149,35 @@ class RetainedPackaging(TestCase):
         elsewhere.mkdir()
         _, repeated = self.build(output=elsewhere / out.name)
         self.assertEqual(repeated, checksum)
+
+    def test_rehearses_the_packaged_stage_b_before_writing_output(self):
+        def inspect(extracted):
+            self.assertEqual(extracted.parent.name, "installed")
+            self.assertEqual((extracted / "bin" / "wzi").read_bytes(), STAGE_B)
+            self.assertEqual((extracted / "bin" / "wizrun").read_bytes(), b"musl wizrun")
+            self.assertFalse(self.out.exists())
+
+        with patch.object(producer, "rehearse", side_effect=inspect) as run:
+            self.build(rehearse_install=True)
+        run.assert_called_once()
+        self.assertTrue(self.out.exists())
+
+    def test_unrunnable_packaged_stage_b_does_not_write_output(self):
+        with self.assertRaises(OSError) as error:
+            self.build(rehearse_install=True)
+        self.assertEqual(error.exception.errno, errno.ENOEXEC)
+        self.assertFalse(self.out.exists())
+
+    def test_successor_receipt_does_not_run_the_rehearsal(self):
+        receipt = self.replay / "replay.json"
+        replay = json.loads(receipt.read_bytes())
+        replay["hops"] = [{"revision": "d" * 40}]
+        self.replay_sha = sha(record(receipt, replay))
+        with patch.object(producer, "rehearse") as run:
+            with self.assertRaisesRegex(ValueError, "root seed replay"):
+                self.build(rehearse_install=True)
+        run.assert_not_called()
+        self.assertFalse(self.out.exists())
 
     def test_rejects_other_revision(self):
         with self.assertRaisesRegex(ValueError, "release checkout"):

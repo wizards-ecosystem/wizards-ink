@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -18,6 +19,7 @@ import tomllib
 from agent_rehearsal_evidence import unique_object
 from bootstrap_artifacts import fingerprint, link_inputs, standard_fingerprint, tree_fingerprint, verify_checkout, verify_products
 from package_release import package
+from rehearse_install import rehearse
 from release_artifacts import checksums, workflow_identity
 from release_version import parse_version
 from toolchain import ROOT, RUNTIME_ARCHIVES
@@ -106,7 +108,7 @@ def check_toolchain(stage: Path, artifacts: dict, version: str) -> None:
 
 def build_archive(commit: str, version: str, reference: Path, seed: Path, replay: Path,
                   replay_receipt_sha256: str, bundle: Path, provenance_sha256: str,
-                  repository: str, output: Path) -> tuple[Path, str]:
+                  repository: str, output: Path, *, rehearse_install: bool = False) -> tuple[Path, str]:
     parse_version(version)
     stem = f"wzi-{version}-{TARGET}"
     if output.name != f"{stem}.tar.gz":
@@ -162,6 +164,12 @@ def build_archive(commit: str, version: str, reference: Path, seed: Path, replay
         verify(archive, stem, stage, ("bin/wzi", "bin/wizrun"))
         with archive.open("rb") as stream:
             verify_archive(stream, stem, expected)
+            if rehearse_install:
+                stream.seek(0)
+                extracted = scratch / "installed"
+                with checked_archive(stream, stem) as (tar, members):
+                    tar.extractall(extracted, members.values(), filter="data")
+                rehearse(extracted / stem)
         checksum = fingerprint(archive)["sha256"]
         verify_checkout(source, artifacts)
         archive.chmod(0o600)
@@ -181,13 +189,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provenance-sha256", required=True, help="trusted digest of the bundle candidate-build.json")
     parser.add_argument("--repository", required=True, help="owner/repo from trusted release metadata")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--rehearse-install", action="store_true",
+                        help="on Linux x86-64, run the extracted Stage B first project before writing the output")
     args = parser.parse_args(argv)
     try:
         archive, checksum = build_archive(args.commit, args.version, args.reference, args.seed,
                                           args.replay, args.replay_receipt_sha256, args.bundle,
                                           args.provenance_sha256, args.repository,
-                                          args.output)
-    except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError, VerificationError) as error:
+                                          args.output, rehearse_install=args.rehearse_install)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError, VerificationError, subprocess.CalledProcessError) as error:
         print(f"retained compiler packaging failed: {error}", file=sys.stderr)
         return 1
     print(f"{checksum}  {archive.name}")
