@@ -47,15 +47,42 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     self.retain(values[0]);
                 }
                 self.store_element(payload, element_layout, &values)?;
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    1,
+                    0,
+                ));
+                let out = self.b.ins().stack_addr(types::I64, slot, 0);
                 let call = self
                     .b
                     .ins()
-                    .call(self.runtime.channel_send, &[self.ctx, channel, packet]);
+                    .call(self.runtime.channel_send, &[self.ctx, channel, packet, out]);
                 let status = self.b.inst_results(call)[0];
-                self.channel_status(status, Some((packet, payload, counted && !lent)));
+                let transferred = self
+                    .b
+                    .ins()
+                    .load(types::I8, MemFlagsData::trusted(), out, 0);
+                let sent = self.b.create_block();
+                let rejected = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(transferred, sent, &[], rejected, &[]);
+                self.b.switch_to_block(sent);
                 if counted && !lent {
                     self.take(start + 1);
                 }
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(rejected);
+                self.b.set_cold_block(rejected);
+                if counted && !lent {
+                    let empty = self.b.ins().iconst(types::I64, 0);
+                    self.b
+                        .ins()
+                        .store(MemFlagsData::trusted(), empty, payload, 0);
+                }
+                self.release_pointer(packet);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
+                self.channel_status(status);
                 self.write(dst, &[])
             }
             B::ChanReceive => {
@@ -72,7 +99,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .ins()
                     .call(self.runtime.channel_receive, &[self.ctx, channel, out]);
                 let status = self.b.inst_results(call)[0];
-                self.channel_status(status, None);
+                self.channel_status(status);
                 let packet = self
                     .b
                     .ins()
@@ -98,28 +125,19 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .ins()
                     .call(self.runtime.channel_close, &[self.ctx, channel]);
                 let status = self.b.inst_results(call)[0];
-                self.channel_status(status, None);
+                self.channel_status(status);
                 self.write(dst, &[])
             }
             _ => Err(format!("unsupported native channel builtin {kind:?}")),
         }
     }
 
-    fn channel_status(&mut self, status: Value, packet: Option<(Value, Value, bool)>) {
+    fn channel_status(&mut self, status: Value) {
         let failed = self.b.create_block();
         let ready = self.b.create_block();
         self.b.ins().brif(status, failed, &[], ready, &[]);
         self.b.switch_to_block(failed);
         self.b.set_cold_block(failed);
-        if let Some((packet, payload, borrowed)) = packet {
-            if borrowed {
-                let empty = self.b.ins().iconst(types::I64, 0);
-                self.b
-                    .ins()
-                    .store(MemFlagsData::trusted(), empty, payload, 0);
-            }
-            self.release_pointer(packet);
-        }
         let site = self.site();
         self.b.ins().call(self.runtime.trace, &[self.ctx, site]);
         self.propagate();

@@ -8,7 +8,10 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     bridge::{wizzy_host_call, wizzy_outcome, wizzy_root},
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
-    channel::{wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive, wizzy_channel_send},
+    channel::{
+        wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive,
+        wizzy_channel_send_with_transfer,
+    },
     characters::{wizzy_character, wizzy_class, wizzy_code_point, wizzy_parse, wizzy_replace},
     columns::{wizzy_column, wizzy_set_combine},
     fault::{
@@ -95,7 +98,7 @@ runtime! {
     replay: wizzy_replay(I64, I64);
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     channel_open: wizzy_channel_open(I64, I32, I64) -> I64;
-    channel_send: wizzy_channel_send(I64, I64, I64) -> I32;
+    channel_send: wizzy_channel_send_with_transfer(I64, I64, I64, I64) -> I32;
     channel_receive: wizzy_channel_receive(I64, I64, I64) -> I32;
     channel_close: wizzy_channel_close(I64, I64) -> I32;
     supervise: wizzy_supervise(I64, I64, I64, I32, I32, I64, I32) -> I64;

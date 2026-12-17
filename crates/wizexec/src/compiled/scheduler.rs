@@ -53,7 +53,8 @@ pub(super) enum Request {
 pub(super) enum Reply {
     Ready,
     Completed(Completion),
-    Received(Option<super::channel::Packet>),
+    Sent(Option<Failure>),
+    Received(Option<super::channel::Packet>, Option<Failure>),
     Spawned(Handle),
     Domain(Vec<Handle>, Option<Failure>),
     Retired(Vec<Handle>, Option<Failure>),
@@ -459,9 +460,6 @@ impl Scheduler<'_, '_> {
     }
 
     fn schedule(&mut self, task: &mut Runnable) -> Progress {
-        if let Some(reply) = task.committed.take() {
-            return Progress::Resume(reply);
-        }
         let request = task.request;
         if matches!(request, Request::Start) {
             return Progress::Resume(Reply::Ready);
@@ -508,6 +506,13 @@ impl Scheduler<'_, '_> {
             for child in task.children() {
                 self.cancel(child);
             }
+            if let Some(reply) = task.committed.take() {
+                return Progress::Resume(match reply {
+                    Reply::Sent(_) => Reply::Sent(Some(error)),
+                    Reply::Received(packet, _) => Reply::Received(packet, Some(error)),
+                    _ => Reply::Failed(error),
+                });
+            }
             if !leaving && !waiting {
                 return Progress::Resume(Reply::Failed(error));
             }
@@ -520,6 +525,9 @@ impl Scheduler<'_, '_> {
             } else if scope.failure.is_none() || stalled {
                 scope.record(error);
             }
+        }
+        if let Some(reply) = task.committed.take() {
+            return Progress::Resume(reply);
         }
         if waiting || leaving {
             return self.leave_scope(task, stalled);

@@ -49,7 +49,7 @@ impl Scheduler<'_, '_> {
                         return Progress::Resume(closed());
                     }
                     if let Some(receiver) = channel.receivers.pop_front() {
-                        self.complete(receiver, Reply::Received(Some(packet)));
+                        self.complete(receiver, Reply::Received(Some(packet), None));
                     } else if channel.queue.len() < channel.capacity {
                         if channel.queue.try_reserve(1).is_err() {
                             return exhausted();
@@ -62,7 +62,7 @@ impl Scheduler<'_, '_> {
                         channel.senders.push_back(key);
                         return Progress::Park;
                     }
-                    Reply::Ready
+                    Reply::Sent(None)
                 }
                 Operation::Receive(mut channel) => {
                     let id = channel;
@@ -83,7 +83,7 @@ impl Scheduler<'_, '_> {
                         } else {
                             received = Some(packet);
                         }
-                        self.complete(sender, Reply::Ready);
+                        self.complete(sender, Reply::Sent(None));
                     }
                     if received.is_none() && !queue.closed {
                         if queue.receivers.try_reserve(1).is_err() {
@@ -92,13 +92,13 @@ impl Scheduler<'_, '_> {
                         queue.receivers.push_back(key);
                         return Progress::Park;
                     }
-                    Reply::Received(received)
+                    Reply::Received(received, None)
                 }
                 Operation::Close(mut channel) => {
                     let channel = channel.as_mut();
                     channel.closed = true;
                     while let Some(receiver) = channel.receivers.pop_front() {
-                        self.complete(receiver, Reply::Received(channel.queue.pop_front()));
+                        self.complete(receiver, Reply::Received(channel.queue.pop_front(), None));
                     }
                     for sender in channel.senders.drain(..) {
                         self.complete(sender, closed());

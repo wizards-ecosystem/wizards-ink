@@ -59,15 +59,30 @@ pub unsafe extern "C" fn wizzy_channel_open(
 }
 
 /// # Safety
-/// The caller owns the typed Some packet until a successful send transfers it.
-#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_send))]
-pub unsafe extern "C" fn wizzy_channel_send(
+/// The caller owns the typed Some packet until the send transfers it. The writable transfer
+/// flag independently records whether the packet moved, including when the request unwinds.
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_send_with_transfer))]
+pub unsafe extern "C" fn wizzy_channel_send_with_transfer(
     context: *mut Context,
     channel: NonNull<Channel>,
     packet: Packet,
+    transferred: *mut u8,
 ) -> Status {
-    // SAFETY: The suspended sender retains the channel and payload until acceptance.
-    unsafe { super::tasks::perform(context, Request::Channel(Operation::Send(channel, packet))) }
+    // SAFETY: The suspended sender retains the channel and payload until acceptance and
+    // the transfer flag lives in the suspended frame.
+    unsafe {
+        match scheduler::switch(context, Request::Channel(Operation::Send(channel, packet))) {
+            Reply::Sent(interruption) => {
+                transferred.write(1);
+                interruption.map_or(abi::RETURNED, |error| start::deliver(context, error))
+            }
+            Reply::Failed(error) => {
+                transferred.write(0);
+                start::deliver(context, error)
+            }
+            _ => unreachable!("invalid send reply"),
+        }
+    }
 }
 
 /// # Safety
@@ -81,9 +96,16 @@ pub unsafe extern "C" fn wizzy_channel_receive(
     // SAFETY: The scheduler transfers one packet or marks the closed channel with null.
     unsafe {
         match scheduler::switch(context, Request::Channel(Operation::Receive(channel))) {
-            Reply::Received(message) => {
-                out.write(message.map_or(ptr::null_mut(), NonNull::as_ptr));
-                abi::RETURNED
+            Reply::Received(message, interruption) => {
+                let packet = message.map_or(ptr::null_mut(), NonNull::as_ptr);
+                if let Some(error) = interruption {
+                    let status = start::deliver(context, error);
+                    let released = start::wizzy_cleanup(context, packet);
+                    start::merge(context, status, released)
+                } else {
+                    out.write(packet);
+                    abi::RETURNED
+                }
             }
             Reply::Failed(error) => start::deliver(context, error),
             _ => unreachable!("invalid receive reply"),

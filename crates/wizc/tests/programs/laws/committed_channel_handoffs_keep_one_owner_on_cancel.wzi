@@ -1,0 +1,45 @@
+// run
+resource Ticket {
+    label: String
+}
+
+fn close(Ticket(label: label): Ticket) uses io {
+    print("closed {label}")
+}
+
+fn cancel_sender() uses io {
+    let ready: Channel<()> = channel(0)
+    let data: Channel<Ticket> = channel(0)
+    scope {
+        let sender = spawn {
+            ready.send(())
+            data.send(Ticket(label: "sent ticket"))
+            print("sender continued")
+        }
+        let _: ()? = ready.receive()
+        let received = data.receive()
+        sender.cancel()
+        let _ = received
+    }
+}
+
+fn cancel_receiver() uses io {
+    let ready: Channel<()> = channel(0)
+    let data: Channel<Ticket> = channel(0)
+    scope {
+        let receiver = spawn {
+            ready.send(())
+            let received = data.receive()
+            print("receiver continued")
+            let _ = received
+        }
+        let _: ()? = ready.receive()
+        data.send(Ticket(label: "received ticket"))
+        receiver.cancel()
+    }
+}
+
+fn main() uses io {
+    cancel_sender()
+    cancel_receiver()
+}
