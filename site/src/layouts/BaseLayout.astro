@@ -3,6 +3,8 @@ import SiteHeader from "../components/SiteHeader.astro";
 import { sitePath } from "../lib/urls";
 import {
   siteName,
+  sitePrelaunch,
+  sitePublicDocs,
   sitePublic,
   socialCard,
   socialImageAlt,
@@ -24,6 +26,8 @@ const canonical = Astro.site
   ? new URL(Astro.url.pathname, Astro.site)
   : undefined;
 const indexable = sitePublic();
+const prelaunch = sitePrelaunch();
+const publicDocs = sitePublicDocs();
 const card = socialCard(indexable);
 const socialImage = Astro.site
   ? new URL(sitePath(card.file), Astro.site).href
@@ -63,9 +67,9 @@ const jsonLd = structuredData
     <meta property="og:image:type" content={card.type} />
     <meta property="og:image:width" content={String(socialImageWidth)} />
     <meta property="og:image:height" content={String(socialImageHeight)} />
-    <meta property="og:image:alt" content={socialImageAlt} />
+    <meta property="og:image:alt" content={socialImageAlt()} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image:alt" content={socialImageAlt} />
+    <meta name="twitter:image:alt" content={socialImageAlt()} />
     {canonical && <link rel="canonical" href={canonical} />}
     <link rel="icon" href={sitePath("favicon.svg")} type="image/svg+xml" />
     <title>{title}</title>
@@ -91,17 +95,25 @@ const jsonLd = structuredData
     <footer class="site-footer">
       <div class="shell">
         <span>Wizzy is the language. The Wizard's Ink is the project.</span>
-        <span>
-          Dual-licensed under{" "}
-          <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT">
-            MIT
-          </a>{" "}
-          or{" "}
-          <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE">
-            Apache-2.0
+        {publicDocs ? (
+          <a href={sitePath("project/license/")}>MIT or Apache 2.0</a>
+        ) : prelaunch ? (
+          <a href={sitePath("canonical-assets/example-license.txt")}>
+            Example license (MIT)
           </a>
-          .
-        </span>
+        ) : (
+          <span>
+            Dual-licensed under{" "}
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT">
+              MIT
+            </a>{" "}
+            or{" "}
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE">
+              Apache-2.0
+            </a>
+            .
+          </span>
+        )}
       </div>
     </footer>
   </body>

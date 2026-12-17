@@ -28,8 +28,9 @@ test "count words" {
 }
 ```
 
-Save this as `main.wzi` in an empty directory. `wzi run main.wzi` prints `2`, and
-`wzi test main.wzi` reports one passing test.
+Save this as `main.wzi` in an empty directory. `wzi run --allow io main.wzi`
+prints `2`; `wzi test --deny-all main.wzi` reports one passing test. The program
+gets console access, but its test needs no authority.
 
 - Use `let` for fixed bindings and `var` for assignments. The last expression of a
   block supplies its value. Dot calls put the receiver in the first argument slot.

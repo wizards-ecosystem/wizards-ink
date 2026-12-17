@@ -15,5 +15,12 @@ function runNode(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+runNode([
+  "--test",
+  "scripts/check-links.test.mjs",
+  "scripts/site-preview.test.mjs",
+  "scripts/public-docs.test.mjs",
+  "scripts/probe-site-preview.test.mjs",
+]);
 runNode(["scripts/stage-docs.mjs"]);
 runNode([astroCli, "check", "--minimumFailingSeverity", "warning"]);

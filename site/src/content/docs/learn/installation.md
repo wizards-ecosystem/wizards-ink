@@ -1,13 +1,22 @@
 ---
 title: Installation
-description: Build the wzi toolchain from the repository with the pinned Rust toolchain. There are no released binaries yet.
+description: Install the Wizzy toolchain from a platform archive or build it from source.
 sidebar:
   order: 3
 ---
 
-Install `wzi` from a source checkout using the Rust version pinned in `rust-toolchain.toml`.
-Installation requires access to the repository. The crates.io entries are placeholders
-([release readiness](../../project/status/#release-readiness)).
+## Install a release archive
+
+Choose a platform archive on [Downloads](../../downloads/). Extract the whole
+folder and add its `bin` directory to your `PATH`. Keep any bundled libraries
+with the executables. On Windows, the files are `wzi.exe` and `wizrun.exe`.
+Run `wzi --version` in a new terminal, then follow [Your first project](../first-project/).
+
+## Build from source
+
+Use the Rust toolchain pinned in `rust-toolchain.toml`. The distribution
+locations are [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
+and [wzi on crates.io](https://crates.io/crates/wzi).
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
    installer, because it asks about the linker. Choose a shallow checkout path on Windows.
@@ -22,7 +31,7 @@ Installation requires access to the repository. The crates.io entries are placeh
      host's toolchain ships its own linker, so nothing else is needed. The MSVC host needs the
      build tools the rustup installer offers, and it has not been run.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
-     build. macOS has never been exercised.
+     build.
 3. Clone the repository and install the toolchain.
 
    ```sh
@@ -32,8 +41,8 @@ Installation requires access to the repository. The crates.io entries are placeh
    wzi --version
    ```
 
-   Cargo installs the binary in its install root, usually `~/.cargo/bin`. The last
-   command prints `wzi 0.3.0` at this revision. If your shell cannot find `wzi`, open a
+   Cargo installs the binary in its install root, usually `~/.cargo/bin`. If your
+   shell cannot find `wzi`, open a
    new terminal or add Cargo's binary directory to `PATH`. Rerun the install from
    the checkout after pulling a revision you want to use.
 

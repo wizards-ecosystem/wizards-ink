@@ -1,0 +1,17 @@
+---
+title: A short tour of Wizzy
+description: Read one checked Wizzy program that starts two tasks and collects their results.
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Two tasks square two numbers. Each `spawn` starts a task inside the same `scope`.
+Each `join` gets its result. The scope cannot finish while its tasks are still running.
+
+<WizzyExample name="concurrency" title="concurrency.wzi" />
+
+The checked VM example prints `[36, 49]`. The `uses io` declaration says that `main`
+prints to the console.
+
+This is a walkthrough, not an in-browser runner. See the
+[preview status](../../project/status/) for what is available today.

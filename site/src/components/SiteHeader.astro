@@ -2,6 +2,10 @@
 import ThemeControl from "./ThemeControl.astro";
 import BrandLogo from "./BrandLogo.astro";
 import { sitePath } from "../lib/urls";
+import { sitePrelaunch, sitePublicDocs } from "../../scripts/site-metadata.mjs";
+
+const prelaunch = sitePrelaunch();
+const publicDocs = sitePublicDocs();
 ---
 
 <header class="site-header">
@@ -14,11 +18,21 @@ import { sitePath } from "../lib/urls";
       <BrandLogo />
     </a>
     <nav class="primary-nav" aria-label="Primary">
-      <a href={sitePath("learn/")}>Learn</a>
-      <a href={sitePath("reference/")}>Docs</a>
-      <a href={sitePath("project/status/")}>Status</a>
-      <a href={sitePath("community/")}>Community</a>
-      <a href="https://github.com/wizards-ecosystem/wizards-ink">GitHub</a>
+      <a href={sitePath(prelaunch ? "learn/writing-wizzy/" : "learn/")}>
+        {prelaunch ? "Tour" : "Learn"}
+      </a>
+      {!prelaunch && <a href={sitePath("reference/")}>Docs</a>}
+      {publicDocs && (
+        <>
+          <a href={sitePath("guides/agents/")}>AI</a>
+          <a href={sitePath("downloads/")}>Downloads</a>
+        </>
+      )}
+    <a href={sitePath("project/status/")}>Status</a>
+      {!prelaunch && <a href={sitePath("community/")}>Community</a>}
+      {!prelaunch && (
+        <a href="https://github.com/wizards-ecosystem/wizards-ink">GitHub</a>
+      )}
     </nav>
     <ThemeControl />
   </div>

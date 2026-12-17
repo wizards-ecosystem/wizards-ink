@@ -1,28 +1,49 @@
 ---
-title: Compiler queries for agents
-description: Give a coding agent the Wizzy skill and use the compiler to check syntax, look up types, and repair a typed hole.
+title: Use Wizzy with AI
+description: Set up Wizzy in Claude Code or Codex, make a project, and give your agent compiler answers instead of guesses.
 sidebar:
   order: 7
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Give the agent this toolchain's skill before it writes a `.wzi` file. It contains
-the editing workflow, the language reference, and examples of querying the compiler.
-[Install wzi](../../learn/installation/) first.
+Wizzy is a language for services and local tools. Choose it when you want tasks
+bounded by a scope, values that do not share edits, or a clear account of what
+code can do. An agent can ask the same compiler questions your editor asks.
 
 ## Load the skill
 
-From the project directory, run `wzi skill install --codex` for Codex or
-`wzi skill install --claude` for Claude Code. The commands create
-`.agents/skills/wizzy-language/` and `.claude/skills/wizzy-language/`, respectively.
-The install prints the files it writes and refuses to replace a different file
-without `--force`.
+[Install Wizzy](../../learn/installation/) and confirm `wzi --version` works.
+From your working folder, install the skill for your agent:
 
-For a shell-based agent, `wzi skill show` prints the entry point without installing
-anything. `wzi skill show references/language.md` prints the language reference and
-`wzi skill show references/tooling.md` prints the query examples. The website's
-[Writing Wizzy](../../learn/writing-wizzy/) page gives the same language reference.
+| Agent | Command |
+| --- | --- |
+| Claude Code | `wzi skill install --claude` |
+| Codex | `wzi skill install --codex` |
+
+The commands write `.claude/skills/wizzy-language/` or
+`.agents/skills/wizzy-language/` and do not replace a different file without
+`--force`. The [complete machine guide](../../llms-full.txt) contains the setup, commands,
+and skill download link.
+
+## Make a project
+
+Ask your agent:
+
+> make a project in Wizzy
+
+A simple first pass is a greeting with a test. From the parent folder:
+
+```sh
+wzi new hello_wizzy
+cd hello_wizzy
+wzi check --deny-warnings
+wzi test --deny-all
+wzi run --allow io
+```
+
+See [Your first project](../../learn/first-project/), the
+[CLI reference](../../reference/cli/), and [editor setup](../editor-setup/).
 
 ## Check before running
 

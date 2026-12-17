@@ -11,6 +11,7 @@ import {
   optionalIds,
   writerSections,
 } from "../src/lib/agent-docs.ts";
+import { sitePublicDocs } from "./site-metadata.mjs";
 import { normalizedBase } from "./route-manifest.mjs";
 import {
   validateSnapshotIndex,
@@ -56,7 +57,7 @@ export async function checkMachineDocs(root = dist) {
   const names = new Set(files);
   for (const htmlName of files.filter((name) => name.endsWith("/index.html"))) {
     const first = htmlName.split("/")[0];
-    if (!documentationRoots.has(first)) continue;
+    if (!sitePublicDocs() && !documentationRoots.has(first)) continue;
     const markdownName = `${htmlName.slice(0, -"/index.html".length)}.md`;
     assert.ok(names.has(markdownName), `missing Markdown twin for ${htmlName}`);
     const html = await readFile(
@@ -115,6 +116,26 @@ export async function checkMachineDocs(root = dist) {
     /<!-- wizzy-doc:[^>]*; route=project\/launch(?:\/| )/,
     "llms-full.txt includes internal launch operations",
   );
+
+  if (sitePublicDocs()) {
+    const expected = files
+      .filter((file) => file.endsWith("/index.html"))
+      .map((file) => file.slice(0, -"/index.html".length))
+      .filter((id) => writerSections.some(({ prefix }) => firstSegment(id) === prefix) ||
+        ["downloads", "design/tooling", "design/authority", "design/concurrency"].includes(id))
+      .sort();
+    const exported = [...full.matchAll(/<!-- wizzy-doc: route=([^ ]+) -->/g)]
+      .map(([, id]) => id.replace(/\/index$/, ""))
+      .sort();
+    assert.deepEqual(exported, expected, "full export differs from public documentation");
+    assert.match(full, /"make a project in Wizzy"/);
+    assert.match(full, /wzi skill install --claude.*wzi skill install --codex/);
+    assert.match(full, /wzi new hello_wizzy[\s\S]+wzi run --allow io/);
+    assert.match(full, /skills\/wizzy-language\.zip/);
+    assert.ok(names.has("skills/wizzy-language.zip"), "missing standalone skill ZIP");
+    assert.ok(files.every((file) => !file.startsWith("versions/")),
+      "public docs cannot emit release versions");
+  }
 
   const indexName = "versions/index.json";
   if (!names.has(indexName)) return;

@@ -1,6 +1,9 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/urls";
+import { sitePrelaunch } from "../../scripts/site-metadata.mjs";
+
+const prelaunch = sitePrelaunch();
 ---
 
 <BaseLayout
@@ -19,8 +22,11 @@ import { sitePath } from "../lib/urls";
         <a class="button primary" href={sitePath("")}>
           Return home
         </a>
-        <a class="button secondary" href={sitePath("reference/")}>
-          Browse the reference
+        <a
+          class="button secondary"
+          href={sitePath(prelaunch ? "learn/writing-wizzy/" : "reference/")}
+        >
+          {prelaunch ? "Take the language tour" : "Browse the reference"}
         </a>
       </div>
     </div>
