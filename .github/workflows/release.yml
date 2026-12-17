@@ -338,9 +338,7 @@ jobs:
               toolchain="${scratch}/extracted/${stem}"
               test -s "${toolchain}/lib/wizzy/COPYRIGHT.html"
               test -s "${toolchain}/lib/wizzy/COPYRIGHT-library.html"
-              env -i "${toolchain}/bin/wzi" build examples/v0.1/hello.wzi -o "${scratch}/hello"
-              env -i "${scratch}/hello" > "${scratch}/actual"
-              cmp examples/v0.1/hello.stdout "${scratch}/actual"
+              python scripts/rehearse_install.py "$toolchain"
               ;;
           esac
 
