@@ -38,6 +38,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
+#[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
 
 use crate::runtime::observations::Crossing;
@@ -306,21 +307,24 @@ const _: () = assert!(VALUE_SIZE == 32);
 #[cfg(not(target_family = "wasm"))]
 const _: () = assert!(std::mem::align_of::<Value>() == VALUE_PAYLOAD);
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug)]
 pub struct Callback(Rc<()>);
 
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Debug)]
+pub enum Callback {}
+
+#[cfg(not(target_family = "wasm"))]
 impl Callback {
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn new() -> Self {
         Self(Rc::new(()))
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn retained(&self) -> bool {
         Rc::strong_count(&self.0) > 1
     }
