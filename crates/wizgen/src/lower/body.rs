@@ -189,7 +189,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                         let next = self.b.ins().iadd_imm_s(index, 1);
                         self.set(reg, &[next]);
                     }
-                    if target as usize <= pc {
+                    if matches!(op, Op::BackEdge(_) | Op::IncrementInt(..)) {
+                        self.charge_iteration();
+                    } else if target as usize <= pc {
                         self.checkpoint();
                     }
                     self.b.ins().jump(blocks[&target], &[]);

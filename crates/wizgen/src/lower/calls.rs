@@ -216,6 +216,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     }
 
     pub(super) fn checkpoint(&mut self) {
+        let zero = self.b.ins().iconst(types::I32, 0);
+        self.consume_fuel(zero);
+    }
+
+    pub(super) fn charge_iteration(&mut self) {
         let one = self.b.ins().iconst(types::I32, 1);
         self.consume_fuel(one);
     }
