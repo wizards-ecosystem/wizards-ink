@@ -451,7 +451,7 @@ impl Scheduler<'_, '_> {
                 continue;
             }
             pending.extend(task.children());
-            if !task.state.shielded() {
+            if !task.state.shielded() || matches!(task.request, Request::Channel(_)) {
                 task.unlink();
                 self.ready.enqueue(key.slot as usize);
             }

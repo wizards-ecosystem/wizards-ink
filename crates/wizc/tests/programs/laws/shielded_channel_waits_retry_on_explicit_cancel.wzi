@@ -1,0 +1,41 @@
+// run
+resource Partner {
+    ready: Channel<()>
+    packets: Channel<Int>
+    sends: Bool
+}
+
+fn close(Partner(ready: ready, packets: packets, sends: sends): Partner) uses io {
+    ready.send(())
+    if sends {
+        packets.send(42)
+        print("close sent")
+    } else if let Some(value) = packets.receive() {
+        print("close received {value}")
+    }
+}
+
+fn exercise(sends: Bool) uses io {
+    let ready: Channel<()> = channel(0)
+    let packets: Channel<Int> = channel(0)
+    scope {
+        let partner = spawn {
+            let _ = Partner(ready: ready, packets: packets, sends: sends)
+        }
+        let _: ()? = ready.receive()
+        partner.cancel()
+        if sends {
+            if let Some(value) = packets.receive() {
+                print("receive resumed {value}")
+            }
+        } else {
+            packets.send(42)
+            print("send resumed")
+        }
+    }
+}
+
+fn main() uses io {
+    exercise(false)
+    exercise(true)
+}
