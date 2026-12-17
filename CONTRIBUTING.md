@@ -35,7 +35,7 @@ You need five things:
     build. macOS has never been exercised. Without the Command Line Tools, expect
     ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
     install dialog.
-- Python 3.13, which CI pins at 3.13.7, for `scripts/verify.py` and `scripts/check.py`.
+- Python 3.13, which CI pins at 3.13.7, for `scripts/verify.py`.
 - Node 24.20.0 and pnpm 11.25.0 for the agent reference and the site build that
   CI runs; [site/README.md](site/README.md#local-development) has the setup.
 - For CI's other jobs, also `actionlint` 1.7.12 and `cargo-audit` 0.22.2, the versions
@@ -71,17 +71,15 @@ with `unsafe` code also takes the sanitizers. `verify.py land` is the landing ch
 `verify.py night` runs on Linux at a clean `HEAD`, skips a revision that already passed, and writes
 `<out>/<revision>/manifest.json`, with the digest of every retained report, and `findings.md`,
 one short page compared with the previous night. Each takes `--dry` to print its plan. The
-sanitizer and Miri jobs use the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
-`verify.py`; moving it is a change of its own. `scripts/check.py --job <name>` runs one CI job,
-which is how every [CI](.github/workflows/ci.yml) and [site](.github/workflows/site.yml) job
-runs its checks.
+sanitizer and Miri jobs use `nightly-2026-09-01`, pinned in `verify.py`.
+Run `python scripts/verify.py ci --job <name>` to reproduce one CI job.
 
 | Trigger | What runs | Budget | Blocks |
 | --- | --- | --- | --- |
 | A lane's change | `cargo check`, Clippy, and the named tests and corpus programs the change touches | Minutes | The lane's hand-back |
-| A batch landing on `main` | `verify.py land`: formatting, workspace and `wasm32-unknown-unknown` Clippy with warnings fatal, and the workspace tests under the `fuzz` profile, which replay every fuzz target's seeds and regressions (the commit-tier tests) | About 20 minutes | Moving `main` |
+| A batch landing on `main` | `verify.py land`: formatting, instruction generation check, workspace and `wasm32-unknown-unknown` Clippy with warnings fatal, agent reference check and workspace tests under the `fuzz` profile, including seed and regression replay | About 20 minutes | Moving `main` |
 | What the change touched | `verify.py changed`: unsafe or native code takes AddressSanitizer and Miri; the image, verifier and lowering take the malformed-image tests and the image sweeps; the scheduler, channels and tasks take the PCT schedule sweeps; `wizcore` takes the oracle sweeps; the lexer, parser, formatter, checker or `compiler/` take the every-input differential of that stage against stage 0, and the checker the rule-violation sweep; packages take the package tests | 10 to 60 minutes, overnight if larger | Nothing: findings come back as fixes |
-| Every night, unattended on the laptop | `verify.py night`: the fuzz campaign, every ignored sweep (the soak), AddressSanitizer, Miri, the compiler-memory gate, and the [benchmark](benchmarks/README.md) counters compared with the previous night (wall time only when the host is quiet) | Overnight | Nothing: one short findings file a morning |
+| Overnight on a clean Linux checkout | `verify.py night`: the fuzz campaign, ignored sweeps, compiler bootstrap and comparison across generations, AddressSanitizer, Miri, the compiler-memory gate and [benchmark](benchmarks/README.md) counters compared with the previous night (wall time only on a quiet host) | Overnight | Nothing: one findings file per run |
 | A milestone | Nothing new: the last night's results are the evidence, with the fixed point's comparison once it exists ([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)) | None | Nothing |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
@@ -111,15 +109,15 @@ cover the CLI, the language server, capabilities and each host boundary. No test
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;
 delete a test that restates the implementation.
 
-A pull request runs [pr.yml](.github/workflows/pr.yml) on GitHub-hosted runners with a read-only token and no
-secrets: `verify.py land` and the sign-off check. [CI](.github/workflows/ci.yml) runs `check.py`'s jobs on request and
-from the release workflow, so a pull request never reaches the self-hosted runner. Its ordinary Linux jobs select
-`[self-hosted, Linux, X64, wizzy-ci]`, the laptop reference machine on Debian 12, which the test matrix names
-`linux-x64`; its `test` and `standalone` jobs also run on Windows and macOS on GitHub-hosted runners, and a job then
-compares the program identity the hosts printed. The [site build](.github/workflows/site.yml) runs on GitHub-hosted
-runners. The nightly jobs in `ci.yml` run `verify.py night --job <name>` on request, and the laptop
-runs the whole night for each new `main`. No hosted runner has executed them, so they supply no evidence
-([M1 declaration](docs/declarations/m1.md)).
+[Pull request checks](.github/workflows/pr.yml) run only for a public repository.
+GitHub-hosted runners run `verify.py land` and check sign-offs on contributions from
+outside the project. Pull requests never use a self-hosted runner.
+
+[CI](.github/workflows/ci.yml) runs on request or from the release workflow.
+Linux jobs select `[self-hosted, Linux, X64, wizzy-ci]`. In a public repository,
+the test and standalone matrices also cover Windows and macOS on GitHub-hosted runners.
+The [site build](.github/workflows/site.yml) uses the self-hosted Linux runner on
+relevant pushes to `main` or on request. Run `verify.py night` separately from Actions.
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A landing-check failure blocks moving `main`. A night's or a deep check's finding is fixed by the lane whose

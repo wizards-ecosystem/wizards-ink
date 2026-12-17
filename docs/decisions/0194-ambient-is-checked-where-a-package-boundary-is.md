@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): `wzi fix` reports the `uses ambient` fix in a dependency with its owner and does not write it
+- Amended on 2026-12-12 by [ADR-0237](0237-a-launch-is-derived-from-the-verified-image-it-runs.md):
+  `ambient` remains a package-boundary declaration. A launch checks the ambient uses in the image, not the marker.
 - Date: 2026-11-09
 - Extends: [ADR-0039](0039-ambient-boundary.md)
 - Amends: [spec/13-effects.md](../spec/13-effects.md) (the sentence at lines 320 to 321 that calls the
