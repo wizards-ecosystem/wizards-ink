@@ -130,6 +130,14 @@ def expected(path: Path):
 def verify_retained(out: Path):
     """Check the staged executables and every compared input against this run's manifest."""
     manifest = read_manifest(out / "manifest.json")
+    try:
+        source = provenance()
+    except subprocess.CalledProcessError as error:
+        raise ValueError("could not identify the Git checkout for retained generations") from error
+    if source is None or source["dirty"]:
+        raise ValueError("retained generations require a clean Git checkout")
+    if manifest.get("source") != source:
+        raise ValueError("the retained bootstrap source does not match this checkout")
     if artifacts(out) != manifest["artifacts"]:
         raise ValueError("the retained artifacts differ from the bootstrap manifest")
     if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
