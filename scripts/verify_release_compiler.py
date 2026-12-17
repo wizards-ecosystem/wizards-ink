@@ -24,6 +24,7 @@ from seed import RUST, manifest_bytes
 TARGET = "x86_64-unknown-linux-musl"
 MAX_TAR_BYTES = 8 << 30
 MAX_MEMBERS = 4096
+EXECUTABLES = ("bin/wzi", "bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld")
 BOOTSTRAP_FIELDS = {"kind", "source", "artifacts", "host", "host_tools", "image_host"}
 
 
@@ -126,11 +127,16 @@ def checked_archive(stream: BinaryIO, stem: str):
 def verify_archive(stream: BinaryIO, stem: str, expected: tuple[int, str]) -> str:
     compiler = f"{stem}/bin/wzi"
     with checked_archive(stream, stem) as (archive, members):
-        member = members.get(compiler)
-        if member is None:
-            raise ValueError(f"release archive lacks {compiler}")
-        if not member.isfile() or not member.mode & 0o111:
-            raise ValueError(f"release archive member is not executable: {compiler}")
+        for relative in EXECUTABLES:
+            name = f"{stem}/{relative}"
+            entry = members.get(name)
+            if entry is None:
+                raise ValueError(f"release archive lacks {name}")
+            if not entry.isfile() or entry.mode != 0o755:
+                raise ValueError(f"release archive member is not executable: {name}")
+            if entry.size == 0:
+                raise ValueError(f"release archive executable is empty: {name}")
+        member = members[compiler]
         with archive.extractfile(member) as executable:
             actual = member.size, hashlib.file_digest(executable, "sha256").hexdigest()
         if actual != expected:

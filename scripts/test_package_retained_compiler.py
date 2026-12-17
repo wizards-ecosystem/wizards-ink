@@ -229,6 +229,18 @@ class RetainedPackaging(TestCase):
             self.build()
         self.assertFalse(self.out.exists())
 
+    def test_rejects_unrunnable_helpers_before_publishing_the_archive(self):
+        for name in ("bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld"):
+            helper = self.stock / name
+            helper.chmod(0o644)
+            self.substrate()
+            with self.subTest(name=name), tempfile.TemporaryDirectory(dir=self.dist) as output:
+                out = Path(output) / self.out.name
+                with self.assertRaisesRegex(ValueError, f"not executable: .*/{name}$"):
+                    self.build(output=out)
+                self.assertFalse(out.exists())
+            helper.chmod(0o755)
+
     def test_never_replaces_a_previous_archive(self):
         put(self.out, b"existing")
         with self.assertRaisesRegex(ValueError, "output already exists"):

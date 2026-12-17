@@ -66,7 +66,7 @@ def evidence(*, target=TARGET, omit=(), change=(), dirty=False, mutate="", hops=
     )
 
 
-def packed(binaries):
+def packed(binaries, helper_mode=0o755):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
         for binary in binaries:
@@ -74,6 +74,11 @@ def packed(binaries):
             entry.size = len(binary)
             entry.mode = 0o755
             archive.addfile(entry, io.BytesIO(binary))
+        for path in ("bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld"):
+            entry = tarfile.TarInfo(f"{STEM}/{path}")
+            entry.size = 1
+            entry.mode = helper_mode
+            archive.addfile(entry, io.BytesIO(b"x"))
     stream.seek(0)
     return stream
 
@@ -114,6 +119,11 @@ class ReleaseCompilerTest(unittest.TestCase):
         ):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, error):
                 stage_b(COMMIT, TREE, *evidence(**options))
+
+    def test_installed_helpers_must_be_executable_by_nonowners(self):
+        expected = stage_b(COMMIT, TREE, *evidence())
+        with self.assertRaisesRegex(ValueError, "not executable: .*/bin/wizrun"):
+            verify_archive(packed([COMPILER], helper_mode=0o700), STEM, expected)
 
     def test_archive_rejects_trailing_payload(self):
         expected = stage_b(COMMIT, TREE, *evidence())

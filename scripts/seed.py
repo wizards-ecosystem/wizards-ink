@@ -108,7 +108,7 @@ class Inputs:
         configure_cargo(home, root / "vendor")
 
 
-def inputs(manifest_path: Path, *, expected_sha256: str | None = None) -> Inputs:
+def inputs(manifest_path: Path, *, expected_sha256: str) -> Inputs:
     manifest_path = manifest_path.resolve(strict=True)
     raw, sha256 = manifest_bytes(manifest_path, expected_sha256)
     manifest = json.loads(raw)
@@ -161,6 +161,15 @@ def install_rust(root: Path, rust: tuple[Path, ...]) -> dict[str, str]:
 
 
 @dataclass(frozen=True)
+class PinnedManifest:
+    path: Path
+    sha256: str
+
+    def inputs(self) -> Inputs:
+        return inputs(self.path, expected_sha256=self.sha256)
+
+
+@dataclass(frozen=True)
 class Hop:
     inputs: Inputs
     header: dict
@@ -168,7 +177,7 @@ class Hop:
     reference_sha256: str | None
 
 
-def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, Path]], record: Inputs | None) -> list[Hop]:
+def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, PinnedManifest]], record: Inputs | None) -> list[Hop]:
     previous = bootstrap_artifacts.read_manifest(reference)
     if previous.get("source") != seed.identity:
         raise ValueError("seed source differs from the clean bootstrap reference")
@@ -194,13 +203,12 @@ def successors(seed: Inputs, reference: Path, hops: list[tuple[Inputs, Path]], r
         if baseline is None:
             plan.append(Hop(bundle, header, None, None))
             break
-        raw = baseline.read_bytes()
+        raw, parent_hash = manifest_bytes(baseline.path, baseline.sha256)
         previous = json.loads(raw)
         if not isinstance(previous, dict) or not isinstance(previous.get("artifacts"), dict):
-            raise ValueError(f"missing hop artifacts: {baseline}")
+            raise ValueError(f"missing hop artifacts: {baseline.path}")
         if previous != {**header, "artifacts": previous["artifacts"]}:
-            raise ValueError(f"hop does not match its inputs and predecessor: {baseline}")
-        parent_hash = hashlib.sha256(raw).hexdigest()
+            raise ValueError(f"hop does not match its inputs and predecessor: {baseline.path}")
         parent_inputs = bundle.sha256
         plan.append(Hop(bundle, header, previous["artifacts"], parent_hash))
     return plan
@@ -229,7 +237,7 @@ def verify_replay(root: Path, receipt: dict) -> None:
 
 def replay(manifest_path: Path, out: Path, reference: Path, *,
            manifest_sha256: str, reference_sha256: str,
-           hops: list[tuple[Path, Path]], record: Path | None) -> None:
+           hops: list[tuple[PinnedManifest, PinnedManifest]], record: PinnedManifest | None) -> None:
     reference = reference.resolve(strict=True)
     reference_raw, reference_digest = manifest_bytes(reference, reference_sha256)
     seed = inputs(manifest_path, expected_sha256=manifest_sha256)
@@ -242,8 +250,8 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
         root.mkdir()
         baseline = root / "reference.json"
         baseline.write_bytes(reference_raw)
-        plan = successors(seed, baseline, [(inputs(path), ref) for path, ref in hops],
-                          inputs(record) if record else None)
+        plan = successors(seed, baseline, [(bundle.inputs(), ref) for bundle, ref in hops],
+                          record.inputs() if record else None)
         seed.materialize(root)
         env = install_rust(root, seed.rust)
         previous = root / "bootstrap"
@@ -279,8 +287,8 @@ def replay(manifest_path: Path, out: Path, reference: Path, *,
         if any(digest(hop.inputs.path) != hop.inputs.sha256 for hop in plan):
             raise ValueError("a successor manifest changed during replay")
         for (_, retained), hop in zip(hops, plan):
-            if digest(retained) != hop.reference_sha256:
-                raise ValueError("a hop reference changed during replay")
+            if digest(retained.path) != hop.reference_sha256:
+                raise ValueError(f"a hop reference changed during replay: {retained.path}")
         verify_replay(root, receipt)
         (root / "replay.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         configure_cargo(root / "cargo-home", out / "vendor")
@@ -296,15 +304,19 @@ def main() -> int:
     parser.add_argument("--manifest-sha256", required=True, help="independently retained SHA-256 of --manifest")
     parser.add_argument("--against", type=Path, required=True, help="reference bootstrap manifest")
     parser.add_argument("--against-sha256", required=True, help="independently retained SHA-256 of --against")
-    parser.add_argument("--hop", nargs=2, type=Path, action="append", default=[], metavar=("INPUTS", "REFERENCE"),
-                        help="rebuild a verified successor in order, using its inputs and reference record")
-    parser.add_argument("--record-hop", type=Path, metavar="INPUTS",
-                        help="after replay, build one new successor and write its candidate reference")
+    parser.add_argument("--hop", nargs=4, action="append", default=[],
+                        metavar=("INPUTS", "INPUTS_SHA256", "REFERENCE", "REFERENCE_SHA256"),
+                        help="rebuild a successor using independently retained input and reference hashes")
+    parser.add_argument("--record-hop", nargs=2, metavar=("INPUTS", "INPUTS_SHA256"),
+                        help="record a new successor using its independently retained input hash")
     parser.add_argument("--out", type=Path, required=True, help="new replay directory")
     args = parser.parse_args()
+    hops = [(PinnedManifest(Path(path), pin), PinnedManifest(Path(ref), ref_pin))
+            for path, pin, ref, ref_pin in args.hop]
+    record = PinnedManifest(Path(args.record_hop[0]), args.record_hop[1]) if args.record_hop else None
     try:
         replay(args.manifest, args.out, args.against, manifest_sha256=args.manifest_sha256,
-               reference_sha256=args.against_sha256, hops=args.hop, record=args.record_hop)
+               reference_sha256=args.against_sha256, hops=hops, record=record)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"seed replay failed: {error}", file=sys.stderr)
         return 1
