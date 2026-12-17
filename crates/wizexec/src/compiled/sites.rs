@@ -21,6 +21,12 @@ pub struct Site {
     pub declaration: Name,
 }
 
+impl Site {
+    pub fn has_function(self) -> bool {
+        self.function.len != 0
+    }
+}
+
 impl Name {
     pub(super) fn text(self, names: &str) -> &str {
         let start = self.offset as usize;
@@ -53,13 +59,19 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
         writeln!(rendered, "  --> {}", location(failure, sites, names))
             .expect("a String accepts every write");
 
-        let frames = failure.trace.len() + failure.supervisors.len();
+        let supervisors = failure.supervisors.len();
+        let visible = (0..supervisors + failure.trace.len()).filter(|&index| {
+            index
+                .checked_sub(supervisors)
+                .is_none_or(|at| site_at(sites, failure.frame(at)).has_function())
+        });
+        let frames = visible.clone().count();
         if frames <= TRACE_ENDS * 2 + 1 {
-            for index in 0..frames {
+            for index in visible {
                 frame(&mut rendered, failure, index, sites, names);
             }
         } else {
-            for index in 0..TRACE_ENDS {
+            for index in visible.clone().take(TRACE_ENDS) {
                 frame(&mut rendered, failure, index, sites, names);
             }
             writeln!(
@@ -68,7 +80,7 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
                 frames - TRACE_ENDS * 2
             )
             .expect("a String accepts every write");
-            for index in frames - TRACE_ENDS..frames {
+            for index in visible.skip(frames - TRACE_ENDS) {
                 frame(&mut rendered, failure, index, sites, names);
             }
         }

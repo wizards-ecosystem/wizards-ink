@@ -210,7 +210,11 @@ fn stack(program: &Program, executable: &Executable, failure: &Failure) -> Vec<S
         });
     }
     for index in 0..failure.trace.len() {
-        let (id, _) = executable.site(failure.frame(index));
+        let site = failure.frame(index);
+        if !executable.has_function(site) {
+            continue;
+        }
+        let (id, _) = executable.site(site);
         let body = program.body(id);
         let span = failure.trace.get(index + 1).map_or(body.span, |&site| {
             site_location(program, executable, site).1

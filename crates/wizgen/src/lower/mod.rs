@@ -93,6 +93,10 @@ impl Executable {
         self.sites[id.0 as usize]
     }
 
+    pub(super) fn has_function(&self, id: SiteId) -> bool {
+        self.metadata.table().sites[id.0 as usize].has_function()
+    }
+
     pub fn run(
         &self,
         profile: ExecutionProfile,

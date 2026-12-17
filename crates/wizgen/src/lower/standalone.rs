@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::offset_of;
 use wizexec::authority::record::{ForeignPolicy, LaunchRecord, VerifiedLaunch};
 use wizexec::compiled::abi::Launch;
-use wizexec::compiled::sites::Site;
-use wizir::code::{BodyId, Program};
+use wizexec::compiled::sites::{Name, Site};
+use wizir::code::{BodyId, Op, Program};
 use wizir::ids::ModuleId;
 
 use super::{Metadata, lower, static_data};
@@ -118,6 +118,15 @@ pub(super) fn locations(
             previous = offset;
         }
     }
+    let defaults: BTreeSet<_> = program
+        .bodies
+        .iter()
+        .flat_map(|body| &body.code)
+        .filter_map(|op| match *op {
+            Op::CallDefault(_, body) => Some(body.0),
+            _ => None,
+        })
+        .collect();
     let mut result = Vec::new();
     result
         .try_reserve_exact(sites.len())
@@ -126,7 +135,11 @@ pub(super) fn locations(
         let body = program.body(id);
         let location = |offset| locations[&(body.module.0, offset)];
         result.push(Site {
-            function: metadata.intern_name(&body.name)?,
+            function: if defaults.contains(&id.0) {
+                Name::default()
+            } else {
+                metadata.intern_name(&body.name)?
+            },
             location: location(body.spans[pc as usize].start as usize),
             declaration: location(body.span.start as usize),
         });
