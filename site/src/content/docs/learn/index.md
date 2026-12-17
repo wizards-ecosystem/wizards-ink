@@ -12,4 +12,5 @@ type error, then run the program and its test. [Build and install
 - [Writing Wizzy](./writing-wizzy/): read the syntax, types, and library through examples.
 - [Editor setup](../guides/editor-setup/): see errors while you type.
 - [Compiler queries for agents](../guides/agents/): install the Wizzy skill and let an agent ask the compiler what fits.
+- [Compare Wizzy with Go and Rust](../compare/): run the same two jobs and see how each language handles copies.
 - [Language specification](../reference/spec/): look up the exact rules.

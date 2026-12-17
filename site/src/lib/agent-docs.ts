@@ -10,6 +10,7 @@ export const referenceId = "learn/writing-wizzy";
 
 export const writerSections = [
   { title: "Learn", prefix: "learn" },
+  { title: "Compare", prefix: "compare" },
   { title: "Guides", prefix: "guides" },
   { title: "Reference", prefix: "reference" },
   { title: "Concepts", prefix: "concepts" },

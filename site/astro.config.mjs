@@ -188,6 +188,14 @@ export default defineConfig({
               ],
             },
             {
+              label: "Compare",
+              items: [
+                { slug: "compare" },
+                { slug: "compare/go" },
+                { slug: "compare/rust" },
+              ],
+            },
+            {
               label: "Guides",
               items: [
                 { autogenerate: { directory: "guides", collapsed: false } },
