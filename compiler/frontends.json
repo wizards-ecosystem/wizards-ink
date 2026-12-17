@@ -371,6 +371,16 @@
   ]
 },
 {
+  "name": "mcp tool errors respect the reply budget without masking earlier refusals",
+  "args": ["mcp", "--root", "{dir}", "--compiler-limits", "{\"answer_bytes\":0,\"source_bytes\":0}"],
+  "files": {"main.wzi": "fn main() {}\n"},
+  "steps": [
+    {"send": {"method": "tools/call", "params": {"name": "closeWorkspace", "arguments": {"workspace": "absent"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "answer", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "main.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "source", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "missing", "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "protocol", "jsonrpc": "2.0"}}
+  ]
+},
+{
   "name": "mcp modern",
   "args": ["mcp", "--root", "{dir}/work"],
   "files": {

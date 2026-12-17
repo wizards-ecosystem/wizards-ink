@@ -131,6 +131,19 @@ pub fn call(
                     "no query `{name}`"
                 },
             )
+    call_entry(caps, input, &service, entry, params, &request)
+}
+
+pub fn call_entry(
+    caps: Caps,
+    input: Input,
+    service: inout Service,
+    entry: query_catalogue.Entry,
+    params: json.Value,
+    request: inout Request,
+) -> Result<json.Value, String>
+    uses env, fs.read
+{
     try query_catalogue.validate(entry, params)
     match entry.question {
         Question.Open => {

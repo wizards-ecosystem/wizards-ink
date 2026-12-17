@@ -251,7 +251,11 @@ fn answer(caps: Caps, connection: inout Connection, message: Message) -> String?
             return failure(message.id, -32600, "initialized is a notification")
         }
     }
-    if attempt && (connection.phase == Phase.AwaitingInitialized || connection.phase == Phase.Legacy) {
+    if attempt
+        && (
+            connection.phase == Phase.AwaitingInitialized
+                || connection.phase == Phase.Legacy
+        ) {
         return failure(message.id, -32600, "the stdio process uses the legacy MCP era")
     }
     if connection.phase == Phase.Modern || attempt {
@@ -879,13 +883,16 @@ fn tool(entry: Entry, newer: Bool) -> json.Value {
 }
 
 enum Tool {
-    Implicit(String)
-    Open
+    Implicit(Entry)
+    Open(Entry)
     Close
-    Workspace(String)
+    Workspace(Entry)
 }
 
-fn invocation(phase: Phase, params: json.Value) -> Result<(Tool, List<json.Member>), String> {
+fn invocation(
+    phase: Phase,
+    params: json.Value,
+) -> Result<(Tool, List<json.Member>), String> {
     if !tool_rpc.object(params) {
         return Err("tools/call needs parameters")
     }
@@ -910,13 +917,13 @@ fn invocation(phase: Phase, params: json.Value) -> Result<(Tool, List<json.Membe
     }
     let entry = query_catalogue.lookup(name) ?? return Err("unknown tool `{name}`")
     let tool = if phase == Phase.Legacy {
-        Tool.Implicit(name)
+        Tool.Implicit(entry)
     } else if entry.question == query_catalogue.Question.Open {
-        Tool.Open
+        Tool.Open(entry)
     } else if query_catalogue.needs_program(entry.question) {
-        Tool.Workspace(name)
+        Tool.Workspace(entry)
     } else {
-        Tool.Implicit(name)
+        Tool.Implicit(entry)
     }
     Ok((tool, fields))
 }
@@ -1012,64 +1019,70 @@ fn dispatch(
 {
     let args = tool_json.object(fields)
     match tool {
-        Tool.Implicit(name) =>
-            query_service.call(caps, connection.input, &connection.implicit, name, args, &request)
-        Tool.Open => {
-        if connection.workspaces.len() >= workspace_limit {
-            return Err(
-                "at most {workspace_limit} workspaces may be open; call `{close_tool}`",
+        Tool.Implicit(entry) =>
+            query_service.call_entry(
+                caps,
+                connection.input,
+                &connection.implicit,
+                entry,
+                args,
+                &request,
             )
+        Tool.Open(entry) => {
+            if connection.workspaces.len() >= workspace_limit {
+                return Err(
+                    "at most {workspace_limit} workspaces may be open; call `{close_tool}`",
+                )
+            }
+            var service = query_service.new()
+            let answer = try query_service.call_entry(
+                caps,
+                connection.input,
+                &service,
+                entry,
+                args,
+                &request,
+            )
+            var result = match answer {
+                json.Value.Object(members) => members
+                _ => return Err("the compiler returned an invalid open result")
+            }
+            let handle = try workspace_handle(caps, connection.workspaces)
+            connection.workspaces[handle] = service
+            result.push(tool_json.member("workspace", json.Value.Text(handle)))
+            Ok(tool_json.object(result))
         }
-        var service = query_service.new()
-        let answer = try query_service.call(
-            caps,
-            connection.input,
-            &service,
-            "open",
-            args,
-            &request,
-        )
-        let fields = match answer {
-            json.Value.Object(fields) => fields
-            _ => return Err("the compiler returned an invalid open result")
+        Tool.Close => {
+            if fields.len() != 1 {
+                return Err("`{close_tool}` accepts only `workspace`")
+            }
+            let handle =
+                tool_json.text(args, "workspace")
+                    ?? return Err("`{close_tool}` needs a string `workspace`")
+            if connection.workspaces.remove(handle).is_none() {
+                return Err("unknown or closed workspace `{handle}`")
+            }
+            Ok(tool_json.object([tool_json.member("closed", json.Value.Bool(true))]))
         }
-        let handle = try workspace_handle(caps, connection.workspaces)
-        connection.workspaces[handle] = service
-        var result = fields
-        result.push(tool_json.member("workspace", json.Value.Text(handle)))
-        Ok(tool_json.object(result))
-    }
-    Tool.Close => {
-        if fields.len() != 1 {
-            return Err("`{close_tool}` accepts only `workspace`")
+        Tool.Workspace(entry) => {
+            let handle =
+                tool_json.text(args, "workspace")
+                    ?? return Err("`{entry.name}` needs a string `workspace`")
+            var service =
+                connection.workspaces[handle]
+                    ?? return Err("unknown or closed workspace `{handle}`")
+            let without = fields.filter(fn(field) { field.key != "workspace" })
+            let result = try query_service.call_entry(
+                caps,
+                connection.input,
+                &service,
+                entry,
+                tool_json.object(without),
+                &request,
+            )
+            connection.workspaces[handle] = service
+            Ok(result)
         }
-        let handle =
-            tool_json.text(args, "workspace")
-                ?? return Err("`{close_tool}` needs a string `workspace`")
-        if connection.workspaces.remove(handle).is_none() {
-            return Err("unknown or closed workspace `{handle}`")
-        }
-        Ok(tool_json.object([tool_json.member("closed", json.Value.Bool(true))]))
-    }
-    Tool.Workspace(name) => {
-    let handle =
-        tool_json.text(args, "workspace")
-            ?? return Err("`{name}` needs a string `workspace`")
-    var service =
-        connection.workspaces[handle]
-            ?? return Err("unknown or closed workspace `{handle}`")
-    let without = fields.filter(fn(field) { field.key != "workspace" })
-    let result = try query_service.call(
-        caps,
-        connection.input,
-        &service,
-        name,
-        tool_json.object(without),
-        &request,
-    )
-    connection.workspaces[handle] = service
-    Ok(result)
-    }
     }
 }
 
