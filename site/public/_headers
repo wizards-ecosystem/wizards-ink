@@ -12,3 +12,6 @@
 
 /versions/*.json
   Content-Type: application/json; charset=utf-8
+
+/examples/concurrency.wzi
+  Content-Type: text/plain; charset=utf-8

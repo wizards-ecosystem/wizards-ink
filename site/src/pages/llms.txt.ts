@@ -42,7 +42,7 @@ export async function buildLlmsIndex(
   };
   const identity = documentationIdentity();
   const scope = sitePublicDocs()
-    ? "Documentation for Wizzy: the language, compiler, tools, and specification."
+    ? "Documentation for the Wizzy programming language (Wizzylang) at wizzylang.org."
     : sitePrelaunch()
     ? "Public website preview. The compiler, extension, and agent skill are not available to install."
     : identity.released
@@ -62,6 +62,10 @@ export async function buildLlmsIndex(
     "",
     "## Start here",
     "",
+    ...(sitePublicDocs() ? [
+      `- [Checked Wizzy source: concurrency.wzi](${absolute("examples/concurrency.wzi")}): a complete program that prints [36, 49]. Run it with wzi run --allow io concurrency.wzi if the toolchain is installed.`,
+      `- [First project](${absolute("learn/first-project.md")}): create, check, and run a project.`,
+    ] : []),
     link(reference),
     `- [The same page as one file](${absolute("llms-small.txt")}): ${sitePrelaunch() ? "the language tour in Markdown" : "the reference alone, sized to read in one go"}`,
     "",

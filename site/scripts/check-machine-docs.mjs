@@ -13,6 +13,7 @@ import {
 } from "../src/lib/agent-docs.ts";
 import { sitePublicDocs } from "./site-metadata.mjs";
 import { normalizedBase } from "./route-manifest.mjs";
+import { exampleSources } from "../src/generated/examples.mjs";
 import {
   validateSnapshotIndex,
   validateSnapshotManifest,
@@ -133,6 +134,12 @@ export async function checkMachineDocs(root = dist) {
     assert.match(full, /wzi new hello_wizzy[\s\S]+wzi run --allow io/);
     assert.match(full, /skills\/wizzy-language\.zip/);
     assert.ok(names.has("skills/wizzy-language.zip"), "missing standalone skill ZIP");
+    const example = "examples/concurrency.wzi";
+    assert.equal(await readFile(path.join(root, example), "utf8"), exampleSources.concurrency,
+      "the public example must reproduce its checked source exactly");
+    const start = llms.split("## Coding agents", 1)[0];
+    assert.ok(start.includes(`${routePrefix}${example}`) && start.includes(`${routePrefix}learn/first-project.md`),
+      "the agent index must link the example and first project in its opening section");
     assert.ok(files.every((file) => !file.startsWith("versions/")),
       "public docs cannot emit release versions");
   }

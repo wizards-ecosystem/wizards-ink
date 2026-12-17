@@ -34,7 +34,7 @@ const structuredData = {
   "@context": "https://schema.org",
   "@type": prelaunch ? "WebSite" : "SoftwareSourceCode",
   name: "Wizzy",
-  alternateName: "The Wizard's Ink",
+  alternateName: publicDocs ? ["Wizzylang", "The Wizard's Ink"] : "The Wizard's Ink",
   description: publicDocs
     ? "The Wizzy programming language. Read the language guide, specification, and toolchain documentation."
     : prelaunch
@@ -55,7 +55,9 @@ const structuredData = {
 ---
 
 <BaseLayout
-  title="Wizzy | An experimental language whose compiler checks values, tasks, and authority"
+  title={publicDocs
+    ? "Wizzy Programming Language | Docs and Examples"
+    : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"}
   description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >

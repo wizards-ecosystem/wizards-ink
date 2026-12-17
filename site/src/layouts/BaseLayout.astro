@@ -94,9 +94,17 @@ const jsonLd = structuredData
     </main>
     <footer class="site-footer">
       <div class="shell">
-        <span>Wizzy is the language. The Wizard's Ink is the project.</span>
+        <span>{publicDocs ? "Wizzy programming language · The Wizard's Ink" : "Wizzy is the language. The Wizard's Ink is the project."}</span>
         {publicDocs ? (
-          <a href={sitePath("project/license/")}>MIT or Apache 2.0</a>
+          <span>
+            <a href={sitePath("learn/first-project/")}>First project</a>
+            {" · "}
+            <a href={sitePath("examples/concurrency.wzi")}>Example source</a>
+            {" · "}
+            <a href={sitePath("llms.txt")}>Agent docs (llms.txt)</a>
+            {" · "}
+            <a href={sitePath("project/license/")}>MIT or Apache 2.0</a>
+          </span>
         ) : prelaunch ? (
           <a href={sitePath("canonical-assets/example-license.txt")}>
             Example license (MIT)
