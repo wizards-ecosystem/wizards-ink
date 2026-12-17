@@ -162,6 +162,24 @@ class RetainedPackaging(TestCase):
         run.assert_called_once()
         self.assertTrue(self.out.exists())
 
+    def test_changed_archive_identity_is_not_kept(self):
+        def complete(_):
+            self.enterContext(patch.object(producer, "samestat", return_value=False))
+
+        with patch.object(producer, "rehearse", side_effect=complete):
+            with self.assertRaisesRegex(ValueError, "archive changed during the install rehearsal"):
+                self.build(rehearse_install=True)
+        self.assertFalse(self.out.exists())
+
+    def test_changed_archive_digest_is_not_kept(self):
+        def complete(_):
+            self.enterContext(patch.object(producer, "archive_digest", return_value="0" * 64))
+
+        with patch.object(producer, "rehearse", side_effect=complete):
+            with self.assertRaisesRegex(ValueError, "archive changed during the install rehearsal"):
+                self.build(rehearse_install=True)
+        self.assertFalse(self.out.exists())
+
     def test_unrunnable_packaged_stage_b_does_not_write_output(self):
         with self.assertRaises(OSError) as error:
             self.build(rehearse_install=True)

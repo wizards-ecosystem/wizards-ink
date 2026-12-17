@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+from os.path import samestat
 from pathlib import Path
 import re
 import shutil
@@ -15,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+from typing import BinaryIO
 
 from agent_rehearsal_evidence import unique_object
 from bootstrap_artifacts import fingerprint, link_inputs, standard_fingerprint, tree_fingerprint, verify_checkout, verify_products
@@ -106,6 +108,11 @@ def check_toolchain(stage: Path, artifacts: dict, version: str) -> None:
         raise ValueError("the retained toolchain lacks a required host, runtime, or notice")
 
 
+def archive_digest(stream: BinaryIO) -> str:
+    stream.seek(0)
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def build_archive(commit: str, version: str, reference: Path, seed: Path, replay: Path,
                   replay_receipt_sha256: str, bundle: Path, provenance_sha256: str,
                   repository: str, output: Path, *, rehearse_install: bool = False) -> tuple[Path, str]:
@@ -164,16 +171,20 @@ def build_archive(commit: str, version: str, reference: Path, seed: Path, replay
         verify(archive, stem, stage, ("bin/wzi", "bin/wizrun"))
         with archive.open("rb") as stream:
             verify_archive(stream, stem, expected)
+            checksum = archive_digest(stream)
             if rehearse_install:
                 stream.seek(0)
                 extracted = scratch / "installed"
                 with checked_archive(stream, stem) as (tar, members):
                     tar.extractall(extracted, members.values(), filter="data")
                 rehearse(extracted / stem)
-        checksum = fingerprint(archive)["sha256"]
-        verify_checkout(source, artifacts)
-        archive.chmod(0o600)
-        os.link(archive, output)
+            verify_checkout(source, artifacts)
+            if rehearse_install and (
+                not samestat(os.fstat(stream.fileno()), archive.lstat()) or archive_digest(stream) != checksum
+            ):
+                raise ValueError("release archive changed during the install rehearsal")
+            os.fchmod(stream.fileno(), 0o600)
+            os.link(archive, output, follow_symlinks=False)
     return output, checksum
 
 
