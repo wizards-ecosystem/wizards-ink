@@ -1755,6 +1755,12 @@ keeps every workspace under its selected root. The query service, LSP and MCP
 encode typed replies with `std.json`. An error with no request ID omits the
 field. A reply to an explicit null ID keeps the field and its null value.
 
+Both MCP versions apply `answer_bytes` to the entire encoded tool reply,
+including the text and structured copies of a tool error. A compiler limit
+already reached keeps its own refusal. Only a successful reply that fits
+can publish an edit, open a workspace or close one. A malformed call or an
+unknown tool receives a JSON-RPC error before the compiler starts.
+
 The LSP input loop admits messages while a worker prepares one at a time.
 The worker starts from the last published state and checks the combined
 size as it encodes the replies. The input loop accepts the state and

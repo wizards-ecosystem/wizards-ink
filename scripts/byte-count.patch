@@ -423,15 +423,15 @@
              return Err("{code}: {message}")
 --- a/src/tool_mcp.wzi
 +++ b/src/tool_mcp.wzi
-@@ -999,7 +999,7 @@
- }
-
- fn fits(limits: Limits, reply: String) -> Bool {
--    reply.byte_count() <= limits.answer_bytes
-+    reply.encode_utf8().len() <= limits.answer_bytes
- }
-
- fn refusal(limits: Limits, field: String) -> ToolResult {
+@@ -936,7 +936,7 @@
+     }
+     let result = tool_result(connection.phase, outcome)
+     let reply = tool_reply(connection, id, result)
+-    if reply.byte_count() > limits.answer_bytes {
++    if reply.encode_utf8().len() > limits.answer_bytes {
+         return tool_reply(connection, id, refusal(limits, "answer_bytes"))
+     }
+     if let Ok(_) = outcome {
 --- a/src/tool_sarif.wzi
 +++ b/src/tool_sarif.wzi
 @@ -90,7 +90,7 @@
