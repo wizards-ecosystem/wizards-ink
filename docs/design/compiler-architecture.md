@@ -1417,14 +1417,14 @@ that revision's archives. The current replay accepts the same pinned Rust
 release throughout the chain.
 
 To create the first successor's candidate record, supply the new inputs
-with `--record-hop`. The predecessor must be able to compile the successor's
+and the digest recorded when you collected them with `--record-hop`. The predecessor must be able to compile the successor's
 source. If a feature changes, first record a compiler that implements it
 while still using the previous language.
 
 ```sh
 python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_SHA256" \
   --against ../reference/manifest.json --against-sha256 "$REFERENCE_SHA256" \
-  --record-hop ../next/seed.json --out ../candidate
+  --record-hop ../next/seed.json "$NEXT_INPUTS_SHA256" --out ../candidate
 ```
 
 The runner rebuilds the seed first. Its freshly built B compiles the new
@@ -1444,7 +1444,8 @@ the verified steps, add `--record-hop` with its new inputs.
 ```sh
 python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_SHA256" \
   --against ../reference/manifest.json --against-sha256 "$REFERENCE_SHA256" \
-  --hop ../next/seed.json ../candidate/hop-1/hop.json --out ../reproduced
+  --hop ../next/seed.json "$NEXT_INPUTS_SHA256" ../candidate/hop-1/hop.json "$HOP_SHA256" \
+  --out ../reproduced
 ```
 
 Each record binds the predecessor's revision, reference digest, input digest,
