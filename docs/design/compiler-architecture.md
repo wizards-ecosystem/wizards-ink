@@ -1383,14 +1383,17 @@ filename and digest. All files sit beside the manifest. The source archive has
 the checkout contents at its root. The vendor archive contains the output of
 `cargo vendor --locked --versioned-dirs` with each crate's checksum file.
 
-On a clean, disconnected Linux host, check the manifest digest against the
-independently retained value. Use the manifest from a separate successful
-bootstrap as the reference. Replay requires that reference to name the same
-clean commit, tree and source archive. Collect new inputs and a new reference
-for runs that predate those fields.
+Keep the seed manifest hash that collection prints. On the separate reference
+host, record `sha256sum ../reference/manifest.json` after the reference checks pass.
+Transfer both hashes separately from the files. On a clean, disconnected Linux
+host, set `SEED_SHA256` and `REFERENCE_SHA256` from those records, not from copies
+you are about to check. Replay validates both manifests before opening archives
+and requires the same clean commit, tree and source archive. Collect new inputs
+and a new reference for runs that predate those fields.
 
 ```sh
-python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json --out ../seed-replay
+python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_SHA256" \
+  --against ../reference/manifest.json --against-sha256 "$REFERENCE_SHA256" --out ../seed-replay
 ```
 
 The script checks the exact set of Rust pins. It hashes a private copy of each
@@ -1419,7 +1422,8 @@ source. If a feature changes, first record a compiler that implements it
 while still using the previous language.
 
 ```sh
-python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json \
+python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_SHA256" \
+  --against ../reference/manifest.json --against-sha256 "$REFERENCE_SHA256" \
   --record-hop ../next/seed.json --out ../candidate
 ```
 
@@ -1438,7 +1442,8 @@ the record on another machine, supply it with the same inputs. Repeat
 the verified steps, add `--record-hop` with its new inputs.
 
 ```sh
-python3 scripts/seed.py --manifest ../inputs/seed.json --against ../reference/manifest.json \
+python3 scripts/seed.py --manifest ../inputs/seed.json --manifest-sha256 "$SEED_SHA256" \
+  --against ../reference/manifest.json --against-sha256 "$REFERENCE_SHA256" \
   --hop ../next/seed.json ../candidate/hop-1/hop.json --out ../reproduced
 ```
 
