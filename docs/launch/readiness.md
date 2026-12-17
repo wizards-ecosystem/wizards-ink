@@ -179,6 +179,9 @@ evidence in a separate later commit; the evidence commit does not replace the re
 source. A waiver requires a written, publicly visible limitation and cannot waive
 correctness, artifact integrity, licensing, or a false core claim.
 
+[The Bedrock binding and compatibility run (G-138)](../../ROADMAP.md#bedrock-integration)
+are separate from M0–M5 and do not gate this release.
+
 - [ ] The production compiler and the first-party tools are written in Wizzy
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
 - [ ] Stage 0 builds A, A builds B, B builds C, and B and C match after only explicitly
