@@ -5,13 +5,15 @@ The archive a binary user downloads is the only copy of Wizzy some of them will
 ever hold, so both licence texts, the NOTICE, the trademark policy the NOTICE
 points at, the third-party inventory and notices, and the README must be inside
 it and identical to the repository copies. This reads the final archive, not the
-directory it was packaged from.
+directory it was packaged from. macOS executables must also match the CPU
+architecture named by the download.
 """
 
 from __future__ import annotations
 
 import argparse
 import stat
+import struct
 import sys
 import tarfile
 import zipfile
@@ -26,6 +28,14 @@ REQUIRED = (
     "THIRD-PARTY.md",
     "third-party-notices.txt",
 )
+
+DARWIN_CPU_TYPES = {
+    "x86_64-apple-darwin": 0x01000007,
+    "aarch64-apple-darwin": 0x0100000C,
+}
+MACH_O_HEADER64 = struct.Struct("<8I")
+MH_MAGIC_64 = 0xFEEDFACF
+MH_EXECUTE = 2
 
 
 class VerificationError(Exception):
@@ -67,8 +77,32 @@ class Archive:
         self.opened.close()
 
 
+def darwin_target(archive_name: str) -> str | None:
+    if not archive_name.startswith("wzi-"):
+        return None
+    return next(
+        (target for target in DARWIN_CPU_TYPES if archive_name.endswith(f"-{target}.tar.gz")),
+        None,
+    )
+
+
+def verify_darwin_binary(label: str, data: bytes, target: str) -> None:
+    if len(data) < MACH_O_HEADER64.size:
+        raise VerificationError(f"{label} has a truncated Mach-O header")
+    magic, cpu, _, kind, commands, command_bytes, _, _ = MACH_O_HEADER64.unpack_from(data)
+    if magic != MH_MAGIC_64 or kind != MH_EXECUTE:
+        raise VerificationError(f"{label} is not a thin 64-bit Mach-O executable for {target}")
+    if cpu != DARWIN_CPU_TYPES[target]:
+        raise VerificationError(f"{label} has Mach-O CPU 0x{cpu:08x}, expected {target}")
+    if not commands or not 8 * commands <= command_bytes <= len(data) - MACH_O_HEADER64.size:
+        raise VerificationError(f"{label} has an invalid Mach-O load-command table")
+
+
 def verify(archive_path: Path, stem: str, source: Path, binaries: tuple[str, ...]) -> list[str]:
     """Returns the members verified; raises VerificationError at the first defect."""
+    target = darwin_target(archive_path.name)
+    if target and archive_path.name != f"{stem}.tar.gz":
+        raise VerificationError(f"{archive_path.name} does not match archive stem {stem}")
     archive = Archive(archive_path)
     try:
         found = set(archive.names)
@@ -87,8 +121,12 @@ def verify(archive_path: Path, stem: str, source: Path, binaries: tuple[str, ...
             if member not in found:
                 raise VerificationError(f"{archive_path.name} lacks the binary {member}")
             archive.verify_executable(member)
-            if not archive.read(member):
-                raise VerificationError(f"{archive_path.name}: {member} is empty")
+            data = archive.read(member)
+            label = f"{archive_path.name}: {member}"
+            if not data:
+                raise VerificationError(f"{label} is empty")
+            if target:
+                verify_darwin_binary(label, data, target)
             verified.append(member)
         outside = sorted(name for name in found if not name.startswith(f"{stem}/"))
         if outside:
