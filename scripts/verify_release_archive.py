@@ -11,6 +11,7 @@ directory it was packaged from.
 from __future__ import annotations
 
 import argparse
+import stat
 import sys
 import tarfile
 import zipfile
@@ -56,6 +57,12 @@ class Archive:
         with self.opened.extractfile(name) as source:
             return source.read()
 
+    def verify_executable(self, name: str) -> None:
+        if isinstance(self.opened, tarfile.TarFile) and not (
+            self.opened.getmember(name).mode & stat.S_IXUSR
+        ):
+            raise VerificationError(f"{self.path.name}: {name} is not executable by its owner")
+
     def close(self) -> None:
         self.opened.close()
 
@@ -79,6 +86,7 @@ def verify(archive_path: Path, stem: str, source: Path, binaries: tuple[str, ...
             member = f"{stem}/{binary}"
             if member not in found:
                 raise VerificationError(f"{archive_path.name} lacks the binary {member}")
+            archive.verify_executable(member)
             if not archive.read(member):
                 raise VerificationError(f"{archive_path.name}: {member} is empty")
             verified.append(member)
