@@ -11,7 +11,7 @@ description = "The Wizzy compiler library: every tool is a thin client of its qu
 readme = "README.md"
 keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
-exclude = ["/tests/*.rs", "/examples/memory_bench.rs", "/examples/runtime_bench.rs"]
+exclude = ["/tests/*.rs", "/examples/memory_bench.rs", "/examples/runtime_bench.rs", "/examples/unicode_tables.rs"]
 
 [lints]
 workspace = true
