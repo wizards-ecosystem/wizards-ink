@@ -882,6 +882,13 @@ whether the registry accepted the intended bytes. For each approved publish atte
    Stop on a mismatch, yank, or missing original receipt. If the version stays absent
    or the lookup is inconclusive, stop for review rather than publishing again.
 
+For an offline comparison of a retained publish archive and a complete sparse-index
+response from the trusted registry, use the recorded HTTP status (not a guessed 200):
+`python3 scripts/verify_registry_capture.py NAME VERSION ARCHIVE --status STATUS < index.jsonl`.
+Exit 0 means the bytes match an unyanked entry in the capture; 1 means not listed in
+that capture, 2 unresolved, 3 conflicting. This cannot establish capture provenance
+or freshness, and never decides whether to republish.
+
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
 C and retains its prompts, transcripts, project snapshots, and graders in a separate
 later evidence commit E. The public-tag workflow pins E through `WIZZY_AGENT_EVIDENCE_COMMIT`
