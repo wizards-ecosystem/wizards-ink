@@ -817,7 +817,7 @@ Today the commands above run only from a clone.
 
 crates.io is a *source* registry rather than a binary one: publishing to it publishes the
 compiler itself, permanently and publicly, because compiling on the user's machine is how it
-distributes. No channel here has run yet.
+distributes. A build rehearsal does not publish that source.
 
 crates.io has one global namespace, first-come and permanent, and claiming a name requires
 publishing something, which is why the names were claimed before any release. The four names are claimed as `0.0.0`
@@ -829,7 +829,7 @@ publications are that bootstrap and not a separate errand.
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`; `wizc` also depends on `wizir`, `wizexec` and `wizgen`, which have no reservation. **Gated on the first release.** |
+| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
@@ -839,8 +839,10 @@ v0.3 exit gate holds, and so on. The workspace is at `0.3.0` as the Foundation B
 candidate, the first version a project can name in a toolchain pin. A published version can
 never be renumbered or withdrawn, so nothing is published until its gate is declared held.
 
-The first publication follows dependency order: `wizrt`, `wizir`, `wizexec`, `wizgen`, `wizc`, `wizrun`, then `wzi`;
-`release.yml` publishes in that order.
+The [release workflow](../../.github/workflows/release.yml) publishes `wizrt`, `wizir`,
+`wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizc`, `wizwasm`, `wizrun`, then `wzi`.
+It runs `cargo package -p wzi --locked` immediately before the last publish.
+
 The registry resolves path dependencies by their versions, which are written literally in
 the workspace dependency table because Cargo cannot inherit the workspace version into a
 dependency requirement. A version bump therefore touches the workspace version and every
@@ -859,6 +861,26 @@ prerelease; a hyphen in build metadata alone does not. A manual
 `workflow_dispatch` run retains the build rehearsal as a workflow artifact and creates no
 GitHub Release, crates.io publication, or public attestation. The artifact has the
 repository's access controls. This exercises the build without spending a version.
+
+On a public tag, the GitHub Release assets are published **before** the `crates-io` job.
+Only after both succeed can `approve-site` attest and retain the site archive in the
+`production` environment. That step does not deploy the site. A private tag skips both
+`crates-io` and `approve-site`; a manual rehearsal never tests registry publication.
+
+**Interrupted crate publication.** Do not rerun the registry job on the strength of
+`cargo info` alone. The workflow currently checks whether `name@version` resolves, not
+whether the registry accepted the intended bytes. For each approved publish attempt:
+
+1. Use a fresh build directory and retain the completed archive from that invocation,
+   its SHA-256, crate name/version, source commit, and workflow run/attempt. In
+   [Cargo 1.97.1](https://github.com/rust-lang/cargo/blob/c980f4866141969fab6254a680546a277789d6f0/src/cargo/ops/cargo_package/mod.rs#L163-L246),
+   publish uses `<build-dir>/package/tmp-crate/<name>-<version>.crate`. A prior
+   `cargo package` file under `target/package/` is not a substitute. The completed
+   publish archive identifies the intended bytes, not registry acceptance.
+2. After an ambiguous response, recheck the index read-only for a bounded period.
+   Accept only the exact crate name and `vers` with matching `cksum` and `yanked: false`.
+   Stop on a mismatch, yank, or missing original receipt. If the version stays absent
+   or the lookup is inconclusive, stop for review rather than publishing again.
 
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
 C and retains its prompts, transcripts, project snapshots, and graders in a separate

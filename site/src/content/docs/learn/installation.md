@@ -10,9 +10,7 @@ sidebar:
 Choose a platform archive on [Downloads](../../downloads/). Extract the whole
 folder and add its `bin` directory to your `PATH`. Keep any bundled libraries
 with the executables. On Windows, the files are `wzi.exe` and `wizrun.exe`.
-If you set `PATH` in your current terminal, run `wzi --version` there. If you
-changed `PATH` permanently, open a new terminal and run `wzi --version`.
-Then follow [Your first project](../first-project/).
+Run `wzi --version` in a new terminal, then follow [Your first project](../first-project/).
 
 ## Build from source
 
