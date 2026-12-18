@@ -13,8 +13,8 @@ code can do. An agent can ask the same compiler questions your editor asks.
 
 ## Load the skill
 
-[Install Wizzy](../../learn/installation/) and confirm `wzi --version` works.
-From your working folder, install the skill for your agent:
+With [Wizzy installed](../../learn/installation/), confirm `wzi --version` works.
+From your working folder, install the bundled skill for your agent:
 
 | Agent | Command |
 | --- | --- |
@@ -22,9 +22,11 @@ From your working folder, install the skill for your agent:
 | Codex | `wzi skill install --codex` |
 
 The commands write `.claude/skills/wizzy-language/` or
-`.agents/skills/wizzy-language/` and do not replace a different file without
-`--force`. The [complete machine guide](../../llms-full.txt) contains the setup, commands,
-and skill download link.
+`.agents/skills/wizzy-language/`, respectively. Without `wzi`, unpack the
+[website skill ZIP](/skills/wizzy-language.zip) into your agent’s skills directory instead.
+The ZIP has a web-adapted language reference. You only need one copy; if the
+installer reports `skill-differs`, compare the files before replacing anything.
+See the [complete machine guide](../../llms-full.txt) for setup and commands.
 
 ## Make a project
 
