@@ -3,6 +3,8 @@ title: Downloads
 description: Wizzy release targets, platform archives, and the installation guide.
 ---
 
+No release has been published yet. This page lists the targets and archive names the first preview release will use.
+
 [Release archives](https://github.com/wizards-ecosystem/wizards-ink/releases) ·
 [wzi on crates.io](https://crates.io/crates/wzi) ·
 [Installation](../learn/installation/)

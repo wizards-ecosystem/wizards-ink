@@ -43,8 +43,9 @@ node scripts/generate_agent_reference.mjs --check
 On Windows, pass `../target/release/wzi.exe` to the example verifier. It checks
 formatting, diagnostics, test results, stdout,
 and stored authority and typed-hole output. Finish with the unpublished build below.
-No build checks links; at a release, run `pnpm --dir site links:internal` by hand after a
-build and fix what it reports.
+`pnpm build` does not check links. Run `pnpm --dir site links:internal` after a build and fix
+what it reports; the Cloudflare Workers build runs it after every build, and a release runs it
+by hand.
 
 ## Production build
 
