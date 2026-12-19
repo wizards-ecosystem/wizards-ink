@@ -534,7 +534,14 @@ impl Vm<'_> {
             writebacks,
             ..
         } = call;
-        let outcome = if let Some(completion) = self.take_completion() {
+        let outcome = if let Some(panic) = self.pending_failure(site) {
+            self.drop_host_wait();
+            Err(panic)
+        } else if let Some(scope) = self.orphaned_wait_scope() {
+            self.retry();
+            self.park(Some(WaitReason::Scope(scope)), site)
+                .map(|()| None)
+        } else if let Some(completion) = self.take_completion() {
             let host: &mut dyn Host = self;
             Ok(Some(host.end_wait(
                 wait,
@@ -544,12 +551,6 @@ impl Vm<'_> {
                 site.module,
                 site.span,
             )))
-        } else if let Some(panic) = self.pending_failure(site) {
-            Err(panic)
-        } else if let Some(scope) = self.orphaned_wait_scope() {
-            self.retry();
-            self.park(Some(WaitReason::Scope(scope)), site)
-                .map(|()| None)
         } else {
             self.host_wait(wait, args, retain, site)
         };

@@ -1,0 +1,24 @@
+// run
+// stdin: a\nb\n
+// rules: P-DRIVER, R-CANCEL-TASK, R-CANCEL
+import std.io
+import std.time
+
+fn line(read: Result<String?, Utf8Error>) -> String {
+    match read {
+        Ok(Some(text)) => text
+        Ok(None) => "ended"
+        Err(_) => "?"
+    }
+}
+
+fn main() uses io, time {
+    scope {
+        let reader = spawn {
+            let _ = io.read_line()
+        }
+        time.sleep_ms(0)
+        reader.cancel()
+    }
+    print(line(io.read_line()))
+}
