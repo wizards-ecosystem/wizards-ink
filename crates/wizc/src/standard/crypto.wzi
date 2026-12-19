@@ -3,7 +3,7 @@
 // makes a timing promise: compare a MAC with `secrets.equal`, which reads both operands in full.
 // Signing does the same point additions for every seed and message, a fixed 4-bit window, but its
 // table reads, carries and reductions depend on secret values, and the seed's bytes, once read out
-// of their `Secret`, are ordinary values that are not zeroed.
+// of their `Secret`, and the key material derived from them are ordinary values that are not zeroed.
 import std.bytes
 import std.num
 import std.secrets

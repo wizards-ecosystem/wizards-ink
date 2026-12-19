@@ -482,7 +482,8 @@ one occurs. Text that never passed through `wrap` or `expose` is not known to be
 32-byte `Secret`, such as `secrets.bytes(32)`, and `ed25519_verify(key, message, signature)`
 checks a signature. It carries no effect and makes no timing promise, so compare a MAC with
 `secrets.equal(secrets.wrap_bytes(mac), secrets.wrap_bytes(expected))`; signing is not
-constant-time, and the seed's bytes, once read out of the `Secret`, are not zeroed. The FIPS
+constant-time, and the seed's bytes, once read out of the `Secret`, and the key material
+derived from them are not zeroed. The FIPS
 180-4, RFC 6234, RFC 4231 and RFC 8032 vectors are corpus programs run on the virtual machine
 and in native code, and SHA-256's are checked whole and in pieces.
 

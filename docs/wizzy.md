@@ -450,7 +450,9 @@ Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
 | `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `round` (a tie away from zero), `trunc`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
 | `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256, SHA-512, HMAC-SHA256 and Ed25519 signing and verification, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
-Every signature, with its effect, is in the [prelude inventory](spec/prelude-inventory.md).
+The [prelude inventory](spec/prelude-inventory.md) lists every signature of the prelude and of
+the modules the compiler provides, with its effect. `std.crypto`, `std.date`, `std.http`,
+`std.json`, `std.math` and `std.unicode` are written in Wizzy and are not in it.
 
 `http.serve(listener, handler)` answers each connection on its own task and runs the handler
 under `supervise`, so a handler that panics answers 500 on its own connection and the service

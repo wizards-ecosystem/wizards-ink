@@ -52,7 +52,8 @@ and compiled with the program that imports them.
   `crypto.ed25519_sign(seed, message)` its 64-byte signature, as RFC 8032 defines them, with no
   context or prehash; `ed25519_verify(key, message, signature)` checks one. The first two panic on a
   seed of any other length. `std.crypto` makes no timing promise: signing is not constant-time, and
-  the seed's bytes, once read out of the `Secret` to sign, are not zeroed.
+  the seed's bytes, once read out of the `Secret` to sign, and the key material derived from
+  them are not zeroed.
 - **Network.** `net.host(caps, name)` names a host and never resolves it. A name never
   reaches a loopback, private or link-local address; write the address as the host to
   reach one. `net.read(&socket, max)` returns at most `max` bytes, and an empty read is the
