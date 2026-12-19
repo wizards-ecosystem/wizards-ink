@@ -371,10 +371,9 @@ and to issues and security reports.
 - **Run it.** Run the checks the change needs, a task card's check or the lane checks in
   [Checks run in tiers](#checks-run-in-tiers), and quote their real output under "How it was
   checked" in the pull request.
-- **Say so.** If a tool wrote or rewrote code, tests, documentation or a report you submit,
-  say in one line of the pull request or issue which tool and what it did. Disclosure does not
-  change the review: every change is reviewed as [handing work to main](#handing-work-to-main)
-  describes.
+- **No disclosure is asked.** Every change gets the same review, whatever wrote it, as
+  [handing work to main](#handing-work-to-main) describes. Your sign-off is the statement that
+  counts.
 - **Reproduce reports.** A bug or security report states what you ran and what you saw. A
   report a tool produced that nobody ran against Wizzy is not a report.
 
