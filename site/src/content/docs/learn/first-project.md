@@ -1,11 +1,11 @@
 ---
 title: Your first project
-description: Scaffold a project, run it with an explicit grant, and use a diagnostic to repair a type error.
+description: Create a project, change what it prints, and test it before running with a console grant.
 sidebar:
   order: 4
 ---
 
-Create a greeting program and use `wzi check` to fix your first type error.
+Create a project that prints a greeting, then change the greeting and its test.
 You need `wzi` on your `PATH`. [Build and install wzi](../installation/).
 
 ## Create the project
@@ -19,8 +19,6 @@ cd hello_wizzy
 
 `wzi new` prints `created hello_wizzy/`. Open `src/main.wzi` to see the greeting
 and `tests/main_test.wzi` to see its test. The package manifest is `wzi.toml`.
-If you use a coding agent, give it the project's `AGENTS.md` and the
-[agent skill](../../guides/agents/).
 
 ## Check, test and run
 
@@ -57,8 +55,26 @@ error[type-mismatch]: this function's body has type Int, but String is required 
 ```
 
 The `greeting` function declares a `String` result. Its last expression is now an
-`Int`. Run `wzi explain type-mismatch` for the rule. Restore `"Hello, Wizzy!"`,
-save, then rerun the formatter check, compiler check and test.
+`Int`. Run `wzi explain type-mismatch` for the rule.
 
-The [editor extension](../../guides/editor-setup/) shows the same error as you type.
+Replace `42` with `"Hello from Wizzy!"`, then change the expected string in
+`tests/main_test.wzi` to match. Save both files and run:
+
+```sh
+wzi fmt --check
+wzi check --deny-warnings
+wzi test --deny-all
+wzi run --allow io
+```
+
+One test passes and the program prints `Hello from Wizzy!`.
+
+## Set up your editor or coding agent
+
+The [editor extension](../../guides/editor-setup/) shows the type error as you type.
+If you use a coding agent, give it the project's `AGENTS.md`. From the project root,
+run `wzi skill install --codex` or `wzi skill install --claude` to add the bundled
+skill for your client. `wzi skill show` prints the instructions without installing.
+The [agent guide](../../guides/agents/) shows how to ask the compiler for help.
+
 [Writing Wizzy](../writing-wizzy/) covers the syntax and the standard library.

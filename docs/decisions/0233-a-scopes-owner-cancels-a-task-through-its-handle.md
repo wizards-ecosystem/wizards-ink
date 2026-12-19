@@ -27,7 +27,7 @@ are undecided.
 - [examples/v0.2/concurrency.wzi](../../examples/v0.2/concurrency.wzi): `produce` stops only because it
   knows its count in advance and closes the channel itself; a consumer that decides when to stop has no
   form.
-- [examples/future/cancellation.wzi](../../examples/future/cancellation.wzi): the three programs this
+- [examples/v0.2/cancellation.wzi](../../examples/v0.2/cancellation.wzi): the three programs this
   record makes ordinary: a consumer that stops an endless producer, an answer within a deadline, and a
   scope that cancels its other searches once one has answered.
 

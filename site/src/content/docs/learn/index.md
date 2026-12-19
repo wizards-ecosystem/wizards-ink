@@ -5,12 +5,12 @@ sidebar:
   order: 1
 ---
 
-Start with [Your first project](./first-project/) to see a program run and repair a
-type error. Use the [installation guide](./installation/) to put `wzi` on your `PATH`.
+Start with [Your first project](./first-project/). Make a small change, fix a
+type error, then run the program and its test. [Build and install
+`wzi`](./installation/) if you don't have it yet.
 
-| What you want to do                                         | Where to start                                   |
-| ----------------------------------------------------------- | ------------------------------------------------ |
-| Look up syntax, types, or the standard library              | [Writing Wizzy](./writing-wizzy/)                |
-| See errors while typing                                     | [Editor setup](../guides/editor-setup/)          |
-| Give a coding agent the language and the compiler's answers | [Compiler queries for agents](../guides/agents/) |
-| Read the exact language rules                               | [Language specification](../reference/spec/)     |
+- [Writing Wizzy](./writing-wizzy/): read the syntax, types, and library through examples.
+- [Editor setup](../guides/editor-setup/): see errors while you type.
+- [Compiler queries for agents](../guides/agents/): install the Wizzy skill and let an agent ask the compiler what fits.
+- [Compare Wizzy with Go and Rust](../compare/): run the same two jobs and see how each language handles copies.
+- [Language specification](../reference/spec/): look up the exact rules.

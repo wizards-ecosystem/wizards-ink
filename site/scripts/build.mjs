@@ -3,7 +3,9 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  documentationIdentity,
   sitePublic,
+  sitePublicDocs,
   socialCard,
   socialImageHeight,
   socialImageWidth,
@@ -42,8 +44,8 @@ async function assertSocialCard() {
   }
 }
 
-function runNode(args) {
-  const result = spawnSync(process.execPath, args, {
+function run(command, args) {
+  const result = spawnSync(command, args, {
     cwd: root,
     env: process.env,
     stdio: "inherit",
@@ -53,9 +55,20 @@ function runNode(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+const runNode = (args) => run(process.execPath, args);
+
+documentationIdentity();
 await assertSocialCard();
 runNode(["scripts/check.mjs"]);
 runNode([astroCli, "build"]);
+if (sitePublicDocs()) {
+  run(process.env.WIZZY_SITE_PYTHON || "python3", [
+    "-B",
+    "scripts/package-website-skill.py",
+    "--output",
+    "dist/skills/wizzy-language.zip",
+  ]);
+}
 const pagefindNoticeVersion = "1.6.0";
 const output = path.join(root, "dist");
 const pagefind = JSON.parse(
@@ -71,3 +84,4 @@ if (!(await stat(path.join(output, "pagefind-licenses.txt"))).size) {
 }
 runNode(["scripts/finalize-machine-docs.mjs"]);
 runNode(["scripts/check-machine-docs.mjs"]);
+runNode(["scripts/check-indexing.mjs"]);

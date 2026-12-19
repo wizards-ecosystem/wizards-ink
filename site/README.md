@@ -67,7 +67,7 @@ pnpm --dir site build
 leaving it unset, emits `noindex, nofollow`, a crawler-denying `robots.txt`, and an SVG
 social card. This controls indexing; it does not restrict access to a deployed site.
 
-A promoted build sets `SITE_PUBLIC=1` and requires all of:
+A versioned compiler release sets `SITE_PUBLIC=1` and requires all of:
 
 - `public/social-card.png` at exactly 1200 by 630;
 - `WIZZY_DOCS_VERSION`, a semantic toolchain version;
@@ -82,6 +82,15 @@ The skill-installation test runs the locked `skills` CLI on this checkout with
 `DO_NOT_TRACK=1`, disabling telemetry and audit requests. Probe third-party links
 separately with `pnpm --dir site links:external`; network failures are warnings.
 Preview `site/dist/` with `pnpm --dir site preview`.
+
+## Website-only preview candidate
+
+For an isolated, indexable website preview before a toolchain release, build with
+`SITE_PUBLIC=preview` and no `WIZZY_DOCS_VERSION` or `WIZZY_LANGUAGE_LEVEL`.
+This mode includes only the homepage, the language tour, preview status, and their
+machine exports. It ships no toolchain, private source links, or version snapshots.
+This local build does not authorize a public deployment or replace the release process. See the
+[website-only operations checklist](SITE-PREVIEW.md) for protected review and promotion.
 
 ## Canonical documentation
 
@@ -118,22 +127,22 @@ existing version.
 
 ## Cloudflare Workers Static Assets
 
-Cloudflare Workers Builds uploads a noindex version of the asset-only Worker
-`wizzylang-site` on pushes to `main`. Its version URLs require Cloudflare Access.
-GitHub Actions builds the release artifacts and attests the site archive after the
-tag, native and crate publication, agent rehearsal, and `production` approval pass.
-The release operator verifies that archive, uploads it to Cloudflare, checks its
-protected version URL, and promotes the same version. Cloudflare credentials stay
-with Cloudflare and the release operator.
+Workers Builds publishes the site from the repository's `main` branch. Set its
+root to `site/` and build with `SITE_PUBLIC=docs`,
+`SITE_URL=https://wizzylang.org`, and `BASE_PATH=/`, without release identity
+variables. Run `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
+and `corepack pnpm links:internal`. The standalone skill generator requires
+Python 3.13 or newer; set `WIZZY_SITE_PYTHON` if `python3` points to an older version.
 
-The [website operations runbook](../docs/launch/site-operations.md) owns account setup,
-credentials, protected previews, domain attachment, publication, rollback, and removal.
-Follow it for external changes and update its inventory when those resources change.
-The checked site artifact and retained Worker versions are the rollback units.
+This build publishes the full documentation catalog and the website skill,
+without claiming a compiler release or minting a version snapshot. Keep Worker
+version URLs behind Cloudflare Access. For a private noindex build use
+`SITE_PUBLIC=0`; the separately approved signed release still uses
+`SITE_PUBLIC=1` and the [release runbook](../docs/launch/site-operations.md).
 
 ## Publication timing and remaining manual work
 
-Keep the site unpublished until
+Keep the versioned release site unpublished until
 [Gate 2](../docs/launch/readiness.md#gate-2-public-preview), after the Foundation and
 Bootstrap Baseline and the self-hosting fixed point. The
 [launch procedure](../docs/launch/site-operations.md#finish-the-launch) records the

@@ -1,341 +1,271 @@
 ---
 import { Code } from "@astrojs/starlight/components";
-import WizzyExample from "../components/WizzyExample.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { exampleArtifacts } from "../generated/examples.mjs";
+import { exampleArtifacts, exampleSources } from "../generated/examples.mjs";
+import concurrencyOutput from "../generated/examples/expected/concurrency.stdout?raw";
 import { sitePath } from "../lib/urls";
-const { denied, typedHole } = exampleArtifacts;
-const denialTranscript = `$ wzi run examples/site/authority.wzi --allow io\n${denied.trimEnd()}`;
-const typedHoleCommand =
-  "$ wzi check --format json examples/site/diagnostics/typed_hole.wzi";
+import { sitePrelaunch, sitePublicDocs } from "../../scripts/site-metadata.mjs";
+
+const prelaunch = sitePrelaunch();
+const publicDocs = sitePublicDocs();
+
+const concurrencyProgram = exampleSources.concurrency
+  .split(/\r?\n\r?\ntest "/, 1)[0]
+  .trimEnd();
+const diagnostic = Reflect.get(exampleArtifacts, "typedHole");
+const typedHole = Reflect.get(exampleSources, "typed_hole");
+if (
+  !prelaunch &&
+  (typeof diagnostic !== "string" || typeof typedHole !== "string")
+) {
+  throw new Error("Missing checked typed-hole fixture");
+}
+const [hole] = prelaunch ? [] : JSON.parse(diagnostic);
+const holeLine = hole ? typedHole.split(/\r?\n/)[hole.start.line].trim() : "";
+const holeWarning = hole
+  ? `${hole.severity}[${hole.code}]: ${hole.message}`
+  : "";
 
 const canonical = Astro.site
   ? new URL(Astro.url.pathname, Astro.site).href
   : undefined;
 
-// Wizzy is source-only, so the repository is the thing being described.
 const structuredData = {
   "@context": "https://schema.org",
-  "@type": "SoftwareSourceCode",
+  "@type": prelaunch ? "WebSite" : "SoftwareSourceCode",
   name: "Wizzy",
-  alternateName: "The Wizard's Ink",
-  description:
-    "An experimental, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
+  alternateName: publicDocs ? ["Wizzylang", "The Wizard's Ink"] : "The Wizard's Ink",
+  description: publicDocs
+    ? "The Wizzy programming language. Read the language guide, specification, and toolchain documentation."
+    : prelaunch
+      ? "A website preview of the Wizzy programming language."
+      : "An experimental, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
   ...(canonical ? { url: canonical } : {}),
-  codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
-  runtimePlatform: "Wizzy bytecode VM",
-  license: [
-    "https://spdx.org/licenses/MIT.html",
-    "https://spdx.org/licenses/Apache-2.0.html",
-  ],
+  ...(prelaunch
+    ? {}
+    : {
+        codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
+        runtimePlatform: "Wizzy bytecode VM",
+        license: [
+          "https://spdx.org/licenses/MIT.html",
+          "https://spdx.org/licenses/Apache-2.0.html",
+        ],
+      }),
 };
 ---
 
 <BaseLayout
-  title="Wizzy | An experimental language whose compiler checks values, tasks, and authority"
+  title={publicDocs
+    ? "Wizzy Programming Language | Docs and Examples"
+    : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"}
   description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
-      <div>
-        <p class="eyebrow">Wizzy · The Wizard's Ink</p>
+      <div class="hero-copy">
+        {!publicDocs && <p class="eyebrow">
+          Wizzy <span>{prelaunch ? "Website preview" : "Source preview"}</span>
+        </p>}
         <h1 id="hero-title">
-          Six known ideas, <span>designed as one system.</span>
+          Systems programming <em>without the ceremony.</em>
         </h1>
         <p class="hero-lede">
-          Wizzy is an experimental language for long-lived backend and userland
-          software. It tests one thesis: value semantics with no ownership
-          syntax, compiler-optimized reuse, effects that follow what code
-          captures, capabilities as values, structured concurrency and a
-          queryable compiler, designed together, give a language that is safe by
-          construction, simple to read and fast enough. In the program beside
-          this, two tasks read through a read-only view of one directory, the
-          one that reaches outside it is refused, and the audit closes when{" "}
-          <code>main</code> ends, with no cleanup code at any exit.
-        </p>
-        <p class="status-line">
-          Experimental · source-only · not for production · repository not
-          public yet
+          Wizzy gives you memory safety without lifetime annotations. Tasks stay
+          inside their scope, and code declares what it needs to do.
         </p>
         <div class="actions">
-          <a class="button primary" href={sitePath("learn/first-project/")}>
-            Write your first project
+          <a
+            class="button primary"
+            href={sitePath(
+              (prelaunch || publicDocs) ? "learn/writing-wizzy/" : "learn/first-project/",
+            )}
+          >
+            {publicDocs ? "Learn Wizzy" : prelaunch ? "Take the language tour" : "Start a project"}
           </a>
-          <a class="button secondary" href={sitePath("learn/writing-wizzy/")}>
-            Read the language guide
+          <a
+            class="action-link"
+            href={sitePath(
+              publicDocs ? "reference/" : prelaunch ? "project/status/" : "learn/writing-wizzy/",
+            )}
+          >
+            {publicDocs ? "Read the docs" : prelaunch ? "What’s available" : "Language guide"}
           </a>
         </div>
       </div>
-      <WizzyExample name="audit" />
+      <figure class="hero-program">
+        <Code
+          code={concurrencyProgram}
+          lang="wzi"
+          title="concurrency.wzi"
+          wrap
+        />
+        <figcaption class="example-caption">
+          <div class="example-result">
+            <span>VM output</span>
+            <code>{concurrencyOutput.trimEnd()}</code>
+          </div>
+          <p>
+            Each task squares a number. <code>join</code> gets its result.
+            {!prelaunch && !publicDocs && " Run from the Wizzy checkout:"}
+          </p>
+          {publicDocs ? (
+            <>
+              <code class="example-command">
+                wzi run --allow io examples/site/concurrency.wzi
+              </code>
+              <a href={sitePath("guides/structured-concurrency/")}>Read about scopes</a>
+            </>
+          ) : prelaunch ? (
+            <p>
+              Output from the checked example. The toolchain is not available to
+              install yet.
+            </p>
+          ) : (
+            <>
+              <code class="example-command">
+                wzi run --allow io examples/site/concurrency.wzi
+              </code>
+              <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/concurrency.wzi">
+                Full example and test
+              </a>
+            </>
+          )}
+        </figcaption>
+      </figure>
     </div>
   </section>
 
   <section class="section" aria-labelledby="pillars-title">
     <div class="shell">
-      <p class="section-kicker">What works today</p>
-      <h2 id="pillars-title">Three differences the compiler carries</h2>
-      <p class="section-intro">
-        Each runs today in the source build, at the evidence class named beside
-        it; <code>tested</code> does not mean proved. The{" "}
-        <a href={sitePath("project/status/")}>status page</a> says where each
-        one stops.
-      </p>
-      <div class="pillars">
-        <article class="pillar">
-          <h3>Values, not references</h3>
+      <h2 id="pillars-title">What the compiler tracks</h2>
+      <div class="tour-grid">
+        <article>
+          <h3>Copies don’t share edits</h3>
           <p>
-            Assigning or passing a value gives the receiver its own copy, so no
-            change is visible through another name. A function that changes its
-            caller's variable declares the parameter <code>inout</code> and the
-            caller writes <code>&amp;place</code>. There is no lifetime syntax:
-            a copy is shared until one side writes, and a value with one owner
-            is updated in place. The aliasing and exclusivity refusals are{" "}
-            <code>tested</code>.
+            Copy a list, then change the copy. The original stays the same. Use{" "}
+            <code>inout</code> and <code>&amp;</code> when a call should write
+            back. Storage can be shared until one side writes.
           </p>
-          <span class="road-ahead">Where it stops</span>
-          <p>
-            Reference counts and copy-on-write cost something, and on peak speed
-            and memory Wizzy expects to lose to Rust and C++.
-          </p>
+          {!prelaunch && (
+            <a href={sitePath("concepts/value-semantics/")}>How values copy</a>
+          )}
         </article>
-        <article class="pillar">
-          <h3>Cleanup and tasks have a place in the text</h3>
+        <article>
+          <h3>Tasks and cleanup stay scoped</h3>
           <p>
-            A <code>resource</code> declares one <code>close</code>, and
-            whatever is still live when its block ends is closed there, newest
-            first, on a return, a failing <code>try</code>, a panic or
-            cancellation. A task starts inside a <code>scope</code> and ends
-            before it, capturing copies and moving its resources in, with no{" "}
-            <code>async</code> coloring. Both are <code>tested</code> on the VM.
+            Leaving a <code>scope</code> joins or cancels its tasks on the
+            current VM. Resources still open at the end of a block close there.
           </p>
-          <span class="road-ahead">Where it stops</span>
-          <p>
-            Tasks run on one host thread, and deadlock is a runtime error, not a
-            compile error.
-          </p>
+          {!prelaunch && (
+            <a href={sitePath("guides/structured-concurrency/")}>
+              How tasks finish
+            </a>
+          )}
         </article>
-        <article class="pillar">
-          <h3>Authority is inferred and narrowed</h3>
+        <article>
+          <h3 id="demo-title">
+            Grants are checked before <code>main</code>
+          </h3>
           <p>
-            An effect is a kind of authority a function may exercise, such as{" "}
-            <code>fs.read</code> or <code>io</code>. The compiler infers effects
-            across calls and captures, <code>wzi fix</code> writes the{" "}
-            <code>uses</code> clauses, and a launch that grants less is refused
-            before <code>main</code>. A permitted launch hands <code>main</code>{" "}
-            a root capability no program can construct, and the standard library
-            narrows it into values that carry less; <code>tested</code> on one
-            Linux host.
+            If a program needs to read a file and you grant only console output,{" "}
+            <code>wzi run</code> refuses to start it. This checks launch grants;
+            it is not an operating-system sandbox.
           </p>
-          <span class="road-ahead">Where it stops</span>
-          <p>
-            The ambient forms of the operations remain, so a program that takes
-            no <code>Caps</code> is still ambient. A child process and a build
-            tool run with host authority, opaque native code runs only when the
-            launch names its binding, and none of this is an operating-system
-            sandbox.
-          </p>
+          {!prelaunch && (
+            <a href={sitePath("reference/authority/")}>See a refused launch</a>
+          )}
         </article>
       </div>
-      <div class="compiler-demo" id="typed-hole-demo">
+    </div>
+  </section>
+
+  {!prelaunch && (
+    <section
+      class="section soft"
+      id="typed-hole-demo"
+      aria-labelledby="compiler-title"
+    >
+      <div class="shell detail-grid">
         <div>
-          <p class="section-kicker">A queryable compiler</p>
-          <h3>The compiler names the type a hole needs.</h3>
-          <p>
-            Simple source means the compiler knows more than the text says, so
-            one query engine answers for the command line, the language server
-            and MCP. Here the source leaves an intentional <code>???</code>: the
-            compiler reports the expected <code>Int</code> as a warning, keeps
-            checking the rest, and points tools to the <code>fits</code> query.
-            The language server's core requests are <code>tested</code>;{" "}
-            <code>fits</code> and the other queries are <code>implemented</code>
-            .
+          <h2 id="compiler-title">What type goes here?</h2>
+          <p class="section-intro">
+            Leave <code>???</code> where you need an expression. The compiler
+            reports what type belongs there and keeps checking the rest of the
+            file.
           </p>
-          <a href={sitePath("guides/agents/")}>
-            Query the compiler from a shell or agent
-          </a>
+          <div class="actions detail-links">
+            <a href={sitePath("guides/editor-setup/")}>Set up your editor</a>
+            <a href={sitePath("guides/agents/")}>{publicDocs ? "Use Wizzy with AI" : "Set up a coding agent"}</a>
+          </div>
         </div>
-        <div class="code-card">
-          <Code code={typedHoleCommand} lang="sh" title="query" />
+        <figure class="compiler-example">
           <Code
-            code={typedHole.trimEnd()}
-            lang="json"
-            title="typed-hole diagnostic, stored from the CLI"
+            code={holeLine}
+            lang="wzi"
+            title="typed_hole.wzi · one line"
+            wrap
           />
-          <p class="terminal-note">
-            Stored from the real CLI and checked for exact drift by the site's
-            example check.
-          </p>
-        </div>
+          <figcaption class="example-caption">
+            <pre class="diagnostic"><code>{holeWarning}</code></pre>
+            {!publicDocs && <p>From the Wizzy checkout:</p>}
+            <code class="example-command">
+              wzi check examples/site/diagnostics/typed_hole.wzi
+            </code>
+          </figcaption>
+        </figure>
       </div>
-    </div>
-  </section>
+    </section>
+  )}
 
-  <section class="section soft" aria-labelledby="demo-title">
-    <div class="shell">
-      <p class="section-kicker">Authority</p>
-      <h2 id="demo-title">The compiler reports what a program can reach</h2>
-      <p class="section-intro">
-        This checked program asks the filesystem whether a cache file exists and
-        prints the answer. The authority it needs is derived from its call
-        graph, not from a manifest anyone wrote. Granting only <code>io</code>{" "}
-        refuses the missing <code>fs.read</code> authority before the program
-        runs.
-      </p>
-      <div class="demo-grid">
-        <WizzyExample name="authority" title="authority.wzi" />
-        <div class="code-card">
-          <Code code={denialTranscript} lang="text" title="refused launch" />
-          <p class="terminal-note">
-            The transcript is captured from the current CLI and checked for
-            drift by the site's example check. This is a whole-program check
-            before launch, not an operating-system sandbox.
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="proof-title">
-    <div class="shell">
-      <p class="section-kicker">Evidence</p>
-      <h2 id="proof-title">Where each claim's evidence lives</h2>
-      <p class="section-intro">
-        Every number and status claim below points back to retained source,
-        tests, or records. Passing a project gate is evidence about that gate,
-        not a production-readiness claim.
-      </p>
-      <div class="proof-grid">
-        <article class="proof">
-          <h3>Checked corpus</h3>
-          <p>
-            CI defines the test suite for Linux, macOS, and Windows, plus a
-            Linux job that runs every accepted example through <code>wzi</code>{" "}
-            for formatting and warnings; the platforms that have actually run
-            them are recorded on the status page. Site examples add output and
-            backend checks.
-            <a href={sitePath("learn/writing-wizzy/")}>Read the examples</a> and
-            the{" "}
-            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml">
-              cross-platform workflow
-            </a>
-            .
-          </p>
-        </article>
-        <article class="proof">
-          <h3>Differential and adversarial gates</h3>
-          <p>
-            The test suite runs every corpus program on the VM and the native
-            tier, which must agree, and checks the VM against a reference
-            machine for Core wherever it covers the program. Formatter
-            idempotence, generated programs, deep stacks, and nightly soak cases
-            are retained in the{" "}
-            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs">
-              differential harness
-            </a>
-            ,{" "}
-            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/properties.rs">
-              property tests
-            </a>
-            , and the{" "}
-            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/scripts/verify.py">
-              nightly gate
-            </a>
-            .
-          </p>
-        </article>
-        <article class="proof">
-          <h3>Measured, scoped performance</h3>
-          <p>
-            Seven native-tier workloads are timed against paired Go programs on
-            named machines and reported as comparisons, with no pass mark. These
-            native-tier results are not a general speed claim, and they do not
-            describe <code>wzi run</code>, which executes on the bytecode VM.{" "}
-            <a href={sitePath("design/evidence/memory-results/")}>
-              Read every row
-            </a>
-            .
-          </p>
-        </article>
-        <article class="proof">
-          <h3>Self-hosting, begun</h3>
-          <p>
-            The compiler written in Wizzy lexes, parses, formats, resolves
-            declarations and types function bodies, and its dumps equal stage
-            0's on the corpus inputs it covers. It does not yet build a program.{" "}
-            <a href={sitePath("design/architecture/#stage-0-and-self-hosting")}>
-              Read the bootstrap contract
-            </a>
-            .
-          </p>
-        </article>
-        <article class="proof">
-          <h3>Portable contract</h3>
-          <p>
-            Versioned bytecode has a verified, budgeted scalar-v1 contract and a
-            detached runner. Its closed subset excludes aggregates, resources,
-            concurrency, and other unsupported forms.{" "}
-            <a href={sitePath("design/portable-bytecode/")}>See the boundary</a>
-            .
-          </p>
-        </article>
-        <article class="proof">
-          <h3>Decisions on the record</h3>
-          <p>
-            Language law lives in accepted decision records and the spec. The
-            site stages those files without changing their canonical source, and
-            every generated page links back to edit the original.{" "}
-            <a href={sitePath("design/decisions/")}>Read the decisions</a>.
-          </p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section class="section soft" aria-labelledby="status-title">
-    <div class="shell">
-      <h2 id="status-title">Toolchain status</h2>
-      <p class="section-intro">
-        Build the experimental toolchain from source. <code>wzi run</code>{" "}
-        executes on the bytecode VM. The status page lists supported targets,
-        verified behavior, and known limitations.
-      </p>
-      <div class="actions">
-        <a class="button primary" href={sitePath("project/status/")}>
-          Read the full status
-        </a>
-        <a class="button secondary" href={sitePath("project/roadmap/")}>
-          View the roadmap
-        </a>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="invitation-title">
-    <div class="shell invitation">
+  <section class="section" aria-labelledby="status-title">
+    <div class="shell detail-grid project-links">
       <div>
-        <p class="section-kicker">Contribute</p>
-        <h2 id="invitation-title">Where a contribution helps most</h2>
-        <p class="section-intro">
-          Read the decisions, report compiler defects, add an executable example
-          that exposes a problem, find a contradiction in the spec, or make the
-          documentation clearer. Contributions are licensed under MIT or
-          Apache-2.0.
+        <h2 id="status-title">
+          {publicDocs ? "Project status" : prelaunch ? "Preview status" : "Status and evidence"}
+        </h2>
+        <p>
+          {publicDocs
+            ? "Follow the language, compiler, and tools."
+            : prelaunch
+            ? "The website is open to read. The source and toolchain have not been released."
+            : "Source-only and not for production. See supported platforms, tests, and current limits."}
         </p>
+        <div class="actions detail-links">
+          <a href={sitePath("project/status/")}>Read the current status</a>
+          {!prelaunch && !publicDocs && (
+            <a href={sitePath("project/roadmap/")}>See the roadmap</a>
+          )}
+        </div>
       </div>
-      <nav class="invitation-links" aria-label="Contribute to Wizzy">
-        <a href={sitePath("design/decisions/")}>
-          Read the architecture decisions
-        </a>
-        <a href={sitePath("reference/spec/")}>Read the specification</a>
-        <a href={sitePath("project/contributing/")}>
-          Follow the contribution guide
-        </a>
-        <a href={sitePath("project/support/")}>
-          Ask a question or report a problem
-        </a>
-        <a href={sitePath("community/")}>Find the current community routes</a>
-      </nav>
+      {publicDocs ? (
+        <div>
+          <h2 id="invitation-title">Downloads</h2>
+          <p>Platform archives, the crate, and installation instructions.</p>
+          <div class="actions detail-links">
+            <a href={sitePath("downloads/")}>Find the toolchain</a>
+            <a href={sitePath("guides/agents/")}>Use Wizzy with AI</a>
+            <a href={sitePath("skills/wizzy-language.zip")}>Agent skill ZIP</a>
+          </div>
+        </div>
+      ) : prelaunch ? (
+        <div>
+          <h2 id="invitation-title">Read it with an AI</h2>
+          <p>The same checked example, in plain text.</p>
+          <div class="actions detail-links">
+            <a href={sitePath("llms-small.txt")}>Read the Markdown tour</a>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <h2 id="invitation-title">Contribute</h2>
+          <p>Report a compiler bug, add a test case, or improve the docs.</p>
+          <div class="actions detail-links">
+            <a href={sitePath("project/contributing/")}>Contribution guide</a>
+            <a href={sitePath("project/support/")}>Ask a question</a>
+          </div>
+        </div>
+      )}
     </div>
   </section>
 </BaseLayout>

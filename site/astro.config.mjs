@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { defineConfig } from "astro/config";
 import { satteri } from "@astrojs/markdown-satteri";
 import mdx from "@astrojs/mdx";
+import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import canonicalDocsIntegration from "./scripts/docs-integration.mjs";
 import { normalizedBase } from "./scripts/route-manifest.mjs";
@@ -12,6 +13,10 @@ import {
   socialImageAlt,
   socialImageHeight,
   socialImageWidth,
+  sitePrelaunch,
+  sitePublicDocs,
+  siteWithoutSource,
+  sitePreviewDocs,
   sitePublic,
   themeColor,
 } from "./scripts/site-metadata.mjs";
@@ -28,6 +33,9 @@ const wziGrammar = JSON.parse(
 const base = normalizedBase(process.env.BASE_PATH);
 const site = process.env.SITE_URL;
 const indexable = sitePublic();
+const prelaunch = sitePrelaunch();
+const publicDocs = sitePublicDocs();
+const withoutSource = siteWithoutSource();
 const asset = (name) => `${base === "/" ? "" : base}/${name}`;
 
 const card = socialCard(indexable);
@@ -39,6 +47,9 @@ export default defineConfig({
   site,
   base,
   output: "static",
+  ...(withoutSource ? {
+    cacheDir: publicDocs ? "./node_modules/.astro-public-docs" : "./node_modules/.astro-site-preview",
+  } : {}),
   trailingSlash: "always",
   markdown: {
     processor: satteri({
@@ -65,26 +76,33 @@ export default defineConfig({
         },
       },
     },
+    sitemap({ filter: () => indexable }),
     starlight({
       title: "Wizzy",
       description: siteDescription,
       favicon: "favicon.svg",
       disable404Route: true,
       credits: false,
-      editLink: {
-        baseUrl:
-          "https://github.com/wizards-ecosystem/wizards-ink/edit/main/site/",
-      },
+      ...(prelaunch
+        ? {}
+        : {
+            editLink: {
+              baseUrl:
+                "https://github.com/wizards-ecosystem/wizards-ink/edit/main/site/",
+            },
+          }),
       pagefind: {
         ranking: { pageLength: 0.35, termFrequency: 0.8, termSaturation: 1.2 },
       },
-      social: [
-        {
-          icon: "github",
-          label: "Wizzy on GitHub",
-          href: "https://github.com/wizards-ecosystem/wizards-ink",
-        },
-      ],
+      social: prelaunch
+        ? []
+        : [
+            {
+              icon: "github",
+              label: "Wizzy on GitHub",
+              href: "https://github.com/wizards-ecosystem/wizards-ink",
+            },
+          ],
       customCss: ["./src/styles/tokens.css", "./src/styles/docs.css"],
       components: {
         SiteTitle: "./src/components/docs/SiteTitle.astro",
@@ -137,11 +155,11 @@ export default defineConfig({
         },
         {
           tag: "meta",
-          attrs: { property: "og:image:alt", content: socialImageAlt },
+          attrs: { property: "og:image:alt", content: socialImageAlt() },
         },
         {
           tag: "meta",
-          attrs: { name: "twitter:image:alt", content: socialImageAlt },
+          attrs: { name: "twitter:image:alt", content: socialImageAlt() },
         },
         ...(indexable
           ? []
@@ -152,72 +170,88 @@ export default defineConfig({
               },
             ]),
       ],
-      sidebar: [
-        { label: "Home", link: "/" },
-        {
-          label: "Learn",
-          items: [
-            { slug: "learn" },
-            { slug: "learn/writing-wizzy" },
-            { slug: "learn/installation" },
-            { slug: "learn/first-project" },
+      sidebar: prelaunch
+        ? [
+            { label: "Home", link: "/" },
+            ...sitePreviewDocs.map(({ id }) => ({ slug: id })),
+          ]
+        : [
+            { label: "Home", link: "/" },
+            {
+              label: "Learn",
+              items: [
+                { slug: "learn" },
+                { slug: "learn/writing-wizzy" },
+                { slug: "learn/installation" },
+                ...(publicDocs ? [{ slug: "downloads" }] : []),
+                { slug: "learn/first-project" },
+              ],
+            },
+            {
+              label: "Compare",
+              items: [
+                { slug: "compare" },
+                { slug: "compare/go" },
+                { slug: "compare/rust" },
+              ],
+            },
+            {
+              label: "Guides",
+              items: [
+                { autogenerate: { directory: "guides", collapsed: false } },
+              ],
+            },
+            {
+              label: "Reference",
+              items: [
+                { slug: "reference" },
+                { slug: "reference/cli" },
+                { slug: "reference/diagnostics" },
+                { slug: "reference/standard-library" },
+                { slug: "reference/authority" },
+                { slug: "reference/spec" },
+              ],
+            },
+            {
+              label: "Concepts",
+              items: [
+                { slug: "concepts" },
+                { slug: "concepts/value-semantics" },
+                { slug: "concepts/compiler-as-service" },
+              ],
+            },
+            {
+              label: "Design",
+              collapsed: true,
+              items: [
+                { slug: "design" },
+                { slug: "design/vision" },
+                { slug: "design/architecture" },
+                { slug: "design/authority" },
+                { slug: "design/effects" },
+                { slug: "design/resources" },
+                { slug: "design/concurrency" },
+                { slug: "design/memory" },
+                { slug: "design/tooling" },
+                { slug: "design/host-semantics" },
+                { slug: "design/portable-bytecode" },
+                { slug: "design/decisions" },
+                { slug: "design/formal" },
+              ],
+            },
+            {
+              label: "Project",
+              items: [
+                { slug: "project/documentation" },
+                { slug: "project/status" },
+                { slug: "project/roadmap" },
+                { slug: "project/contributing" },
+                { slug: "project/writing" },
+                { slug: "project/license" },
+                { slug: "community" },
+              ],
+            },
           ],
-        },
-        {
-          label: "Guides",
-          items: [{ autogenerate: { directory: "guides", collapsed: false } }],
-        },
-        {
-          label: "Reference",
-          items: [
-            { slug: "reference" },
-            { slug: "reference/cli" },
-            { slug: "reference/diagnostics" },
-            { slug: "reference/standard-library" },
-            { slug: "reference/authority" },
-            { slug: "reference/spec" },
-          ],
-        },
-        {
-          label: "Concepts",
-          items: [
-            { slug: "concepts" },
-            { slug: "concepts/value-semantics" },
-            { slug: "concepts/compiler-as-service" },
-          ],
-        },
-        {
-          label: "Design",
-          collapsed: true,
-          items: [
-            { slug: "design" },
-            { slug: "design/vision" },
-            { slug: "design/architecture" },
-            { slug: "design/authority" },
-            { slug: "design/effects" },
-            { slug: "design/resources" },
-            { slug: "design/concurrency" },
-            { slug: "design/memory" },
-            { slug: "design/tooling" },
-            { slug: "design/host-semantics" },
-            { slug: "design/portable-bytecode" },
-            { slug: "design/decisions" },
-            { slug: "design/formal" },
-          ],
-        },
-        {
-          label: "Project",
-          items: [
-            { slug: "project/documentation" },
-            { slug: "project/status" },
-            { slug: "project/roadmap" },
-            { slug: "project/contributing" },
-            { slug: "project/writing" },
-            { slug: "project/license" },
-            { slug: "community" },
-          ],
-        },
-      ],
     }),
     mdx({ optimize: true }),
   ],

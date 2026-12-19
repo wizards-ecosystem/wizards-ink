@@ -1,0 +1,21 @@
+---
+title: Compare Wizzy with Go and Rust
+description: Read the same scoped-task example in Wizzy, Go, and Rust, and see how each handles task lifetime and copying data.
+---
+
+import WizzyExample from '../../../components/WizzyExample.astro';
+
+Go, Rust, and Wizzy can all start two jobs and collect the results. The useful difference is what each one makes you spell out: when the work ends, whether an edit changes another value, and which effects show up in the code.
+
+- [Wizzy vs Go](./go/). Compare a language scope with `sync.WaitGroup`, then see what happens when you copy and edit a list or slice.
+- [Wizzy vs Rust](./rust/). Rust already has scoped threads. Compare borrowing and explicit cloning with Wizzy's default value copies.
+
+## The shared task
+
+Square 6 and 7 in two tasks. Return the results in input order, even if either task finishes first.
+
+<WizzyExample name="concurrency" />
+
+The program prints `[36, 49]`. The [concurrency guide](../guides/structured-concurrency/) explains what the scope does if a child fails. This is a comparison of how the code works, not a speed test.
+
+Choose Go if you need its HTTP stack today, or Rust if you need precise control of native APIs and borrows. Try Wizzy for a small tool or service if you want independent value copies, scoped tasks, and explicit host access in the same language. See [project status](../project/status/) for what the current toolchain covers.

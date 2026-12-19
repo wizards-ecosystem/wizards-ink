@@ -1,34 +1,37 @@
 ---
 import { Code } from "@astrojs/starlight/components";
 import { exampleSources } from "../generated/examples.mjs";
-
-const examples = {
-  audit: exampleSources.audit,
-  authority: exampleSources.authority,
-  concurrency: exampleSources.concurrency,
-  query_target: exampleSources.query_target,
-  resources: exampleSources.resources,
-  typed_hole: exampleSources.typed_hole,
-};
+import { siteWithoutSource } from "../../scripts/site-metadata.mjs";
 
 interface Props {
-  name: keyof typeof examples;
+  name:
+    | "audit"
+    | "authority"
+    | "concurrency"
+    | "query_target"
+    | "resources"
+    | "typed_hole";
   title?: string;
 }
 
 const { name, title = `${name}.wzi` } = Astro.props;
+const source = Reflect.get(exampleSources, name);
+if (typeof source !== "string")
+  throw new Error(`No checked example for ${name}`);
 const sourcePath =
   name === "typed_hole" ? "diagnostics/typed_hole.wzi" : `${name}.wzi`;
 ---
 
 <div class="code-card">
-  <Code code={examples[name]} lang="wzi" title={title} />
+  <Code code={source} lang="wzi" title={title} />
   <div class="code-source">
     <span>Checked source</span>
-    <a
-      href={`https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/${sourcePath}`}
-    >
-      View the source on GitHub
-    </a>
+    {!siteWithoutSource() && (
+      <a
+        href={`https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/${sourcePath}`}
+      >
+        View the source on GitHub
+      </a>
+    )}
   </div>
 </div>

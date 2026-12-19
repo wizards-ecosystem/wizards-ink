@@ -3,6 +3,8 @@ import {
   documentationIdentity,
   siteDescription,
   siteName,
+  sitePrelaunch,
+  sitePublicDocs,
 } from "../../scripts/site-metadata.mjs";
 import { workspaceVersion } from "../generated/toolchain.mjs";
 import {
@@ -16,6 +18,7 @@ import {
   type AgentDoc,
 } from "../lib/agent-docs";
 import { sitePath } from "../lib/urls";
+import { skillArchive } from "../lib/agent-quickstart";
 
 export const prerender = true;
 
@@ -38,9 +41,13 @@ export async function buildLlmsIndex(
     return `- [${page.title}](${absolute(markdownPath(page.id))})${suffix}`;
   };
   const identity = documentationIdentity();
-  const scope = identity.released
-    ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
-    : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
+  const scope = sitePublicDocs()
+    ? "Documentation for the Wizzy programming language (Wizzylang) at wizzylang.org."
+    : sitePrelaunch()
+    ? "Public website preview. The compiler, extension, and agent skill are not available to install."
+    : identity.released
+      ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
+      : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
   const find = (id: string) =>
     all.find((page) => page.id === id || page.id === `${id}/index`);
   const reference = find(referenceId);
@@ -55,10 +62,22 @@ export async function buildLlmsIndex(
     "",
     "## Start here",
     "",
+    ...(sitePublicDocs() ? [
+      `- [Checked Wizzy source: concurrency.wzi](${absolute("examples/concurrency.wzi")}): a complete program that prints [36, 49]. Run it with wzi run --allow io concurrency.wzi if the toolchain is installed.`,
+      `- [First project](${absolute("learn/first-project.md")}): create, check, and run a project.`,
+    ] : []),
     link(reference),
-    `- [The same page as one file](${absolute("llms-small.txt")}): the reference alone, sized to read in one go`,
+    `- [The same page as one file](${absolute("llms-small.txt")}): ${sitePrelaunch() ? "the language tour in Markdown" : "the reference alone, sized to read in one go"}`,
     "",
   ];
+  if (sitePublicDocs()) {
+    lines.push(
+      "## Coding agents", "",
+      `- [Complete agent bundle](${absolute("llms-full.txt")}): when to use Wizzy, setup, one project, compiler queries, and the reference.`,
+      `- [Standalone skill ZIP](${absolute(skillArchive)}) or install from the local toolchain with wzi skill install --claude or --codex.`,
+      "",
+    );
+  }
   const writer = writerDocs(all).filter((page) => page.id !== referenceId);
   for (const section of writerSections) {
     const members = writer.filter(
@@ -67,7 +86,7 @@ export async function buildLlmsIndex(
     if (members.length === 0) continue;
     lines.push(`## ${section.title}`, "", ...members.map(link), "");
   }
-  lines.push("## Optional", "");
+  lines.push(sitePublicDocs() ? "## Design and project" : "## Optional", "");
   for (const id of optionalIds) {
     const page = find(id);
     if (!page) throw new Error(`llms.txt names a missing page: ${id}`);

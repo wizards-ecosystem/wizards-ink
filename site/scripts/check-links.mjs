@@ -1,9 +1,13 @@
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "parse5";
 import { normalizedBase } from "./route-manifest.mjs";
-import { sitePublic } from "./site-metadata.mjs";
+import {
+  sitePrelaunch,
+  sitePreviewDocs,
+  sitePublic,
+} from "./site-metadata.mjs";
 
 const siteRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -13,6 +17,7 @@ const outputRoot = path.join(siteRoot, "dist");
 const externalMode = process.argv.includes("--external");
 const base = normalizedBase(process.env.BASE_PATH);
 const indexable = sitePublic();
+const prelaunch = sitePrelaunch();
 const rasterSocialImage = /\.(?:png|jpe?g)$/i;
 const basePrefix = base === "/" ? "" : base;
 const origin = new URL(process.env.SITE_URL ?? "https://wizzy.invalid");
@@ -203,9 +208,12 @@ function checkPageStructure(file, facts) {
     if (attribute(image, "alt") === undefined)
       throw new Error(`${label}: image is missing alt`);
   }
-  for (const link of facts.elements.filter(
-    (element) => element.tagName === "a",
-  )) {
+  checkLinkNames(facts.elements, label);
+}
+
+export function checkLinkNames(elements, label) {
+  for (const link of elements) {
+    if (link.tagName !== "a" || attribute(link, "href") === undefined) continue;
     const name =
       `${textOf(link)} ${attribute(link, "aria-label") ?? ""}`.trim();
     if (!name) throw new Error(`${label}: link has no accessible name`);
@@ -268,18 +276,22 @@ async function checkInternal(pages) {
 
   for (const route of [
     "index.html",
-    "learn/index.html",
-    "reference/index.html",
-    "concepts/index.html",
-    "design/index.html",
-    "project/status/index.html",
-    "project/roadmap/index.html",
-    "project/contributing/index.html",
-    "community/index.html",
+    ...(prelaunch
+      ? sitePreviewDocs.map(({ id }) => `${id}/index.html`)
+      : [
+          "learn/index.html",
+          "reference/index.html",
+          "concepts/index.html",
+          "design/index.html",
+          "project/status/index.html",
+          "project/roadmap/index.html",
+          "project/contributing/index.html",
+          "community/index.html",
+        ]),
     "404.html",
     "robots.txt",
     "llms.txt",
-    "sitemap-index.xml",
+    ...(indexable ? ["sitemap-index.xml"] : []),
   ]) {
     try {
       await access(path.join(outputRoot, ...route.split("/")));
@@ -342,30 +354,32 @@ async function checkInternal(pages) {
       "homepage does not contain emitted wzi syntax-highlighting spans",
     );
   }
-  if (!homepage.includes("--allow io") || homepage.includes("—allow io")) {
-    failures.push(
-      "representative CLI source bytes were changed during Markdown rendering",
+  if (!prelaunch) {
+    if (!homepage.includes("--allow io") || homepage.includes("—allow io")) {
+      failures.push(
+        "representative CLI source bytes were changed during Markdown rendering",
+      );
+    }
+    const installation = await readFile(
+      path.join(outputRoot, "learn", "installation", "index.html"),
+      "utf8",
     );
-  }
-  const installation = await readFile(
-    path.join(outputRoot, "learn", "installation", "index.html"),
-    "utf8",
-  );
-  if (
-    !installation.includes(
-      "/edit/main/site/src/content/docs/learn/installation.md",
-    )
-  ) {
-    failures.push(
-      "site-authored edit link does not point at its canonical source",
+    if (
+      !installation.includes(
+        "/edit/main/site/src/content/docs/learn/installation.md",
+      )
+    ) {
+      failures.push(
+        "site-authored edit link does not point at its canonical source",
+      );
+    }
+    const roadmap = await readFile(
+      path.join(outputRoot, "project", "roadmap", "index.html"),
+      "utf8",
     );
-  }
-  const roadmap = await readFile(
-    path.join(outputRoot, "project", "roadmap", "index.html"),
-    "utf8",
-  );
-  if (!roadmap.includes("/edit/main/ROADMAP.md")) {
-    failures.push("staged edit link does not point at ROADMAP.md");
+    if (!roadmap.includes("/edit/main/ROADMAP.md")) {
+      failures.push("staged edit link does not point at ROADMAP.md");
+    }
   }
   const publicPrefix = `${origin.origin}${basePrefix}/`;
   for (const file of outputFiles.filter((candidate) =>
@@ -462,9 +476,13 @@ async function checkExternal(pages) {
   );
 }
 
-await access(outputRoot).catch(() => {
-  throw new Error("site/dist does not exist; run the production build first");
-});
-const pages = await buildInventory();
-if (externalMode) await checkExternal(pages);
-else await checkInternal(pages);
+const isMain =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  await access(outputRoot).catch(() => {
+    throw new Error("site/dist does not exist; run the production build first");
+  });
+  const pages = await buildInventory();
+  if (externalMode) await checkExternal(pages);
+  else await checkInternal(pages);
+}

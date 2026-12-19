@@ -38,6 +38,8 @@ import {
   toPosix,
 } from "./route-manifest.mjs";
 
+import { sitePrelaunch } from "./site-metadata.mjs";
+
 const generatedDocs = path.join(
   siteRoot,
   "src",
@@ -343,15 +345,16 @@ async function copyTree(source, destination) {
   }
 }
 
-async function generatedExamplesModule() {
+async function generatedExamplesModule(prelaunch) {
   const exampleSources = {};
-  for (const example of runnableExamples) {
+  const displayed = prelaunch ? [{ name: "concurrency" }] : runnableExamples;
+  for (const example of displayed) {
     exampleSources[example.name] = await readFile(
       path.join(repoRoot, "examples", "site", `${example.name}.wzi`),
       "utf8",
     );
   }
-  for (const example of diagnosticExamples) {
+  for (const example of prelaunch ? [] : diagnosticExamples) {
     exampleSources[example.name] = await readFile(
       path.join(repoRoot, "examples", "site", ...example.path.split("/")),
       "utf8",
@@ -364,7 +367,9 @@ async function generatedExamplesModule() {
     )?.artifact,
   };
   const artifacts = {};
-  for (const [name, relative] of Object.entries(artifactPaths)) {
+  for (const [name, relative] of prelaunch
+    ? []
+    : Object.entries(artifactPaths)) {
     if (!relative) throw new Error(`missing example artifact path: ${name}`);
     artifacts[name] = await readFile(
       path.join(repoRoot, "examples", "site", ...relative.split("/")),
@@ -389,8 +394,9 @@ async function workspaceVersion() {
 }
 
 export async function stageDocs() {
-  const routes = await buildRouteManifest();
-  await warnUnmappedMarkdown(routes);
+  const prelaunch = sitePrelaunch();
+  const routes = prelaunch ? [] : await buildRouteManifest();
+  if (!prelaunch) await warnUnmappedMarkdown(routes);
   await Promise.all([
     replaceDirectory(generatedDocs),
     replaceDirectory(generatedAssets),
@@ -413,10 +419,31 @@ export async function stageDocs() {
     await writeFile(outputPath, transformed.replace(/\r\n/g, "\n"), "utf8");
   }
 
-  await copyTree(
-    path.join(repoRoot, "examples", "site"),
-    path.join(generatedData, "examples"),
-  );
+  if (prelaunch) {
+    const expected = path.join(generatedData, "examples", "expected");
+    await mkdir(expected, { recursive: true });
+    await Promise.all([
+      copyFile(
+        path.join(
+          repoRoot,
+          "examples",
+          "site",
+          "expected",
+          "concurrency.stdout",
+        ),
+        path.join(expected, "concurrency.stdout"),
+      ),
+      copyFile(
+        path.join(repoRoot, "LICENSE-MIT"),
+        path.join(generatedAssets, "example-license.txt"),
+      ),
+    ]);
+  } else {
+    await copyTree(
+      path.join(repoRoot, "examples", "site"),
+      path.join(generatedData, "examples"),
+    );
+  }
   await writeFile(
     path.join(generatedData, "routes.json"),
     `${JSON.stringify(routes, null, 2)}\n`,
@@ -424,7 +451,7 @@ export async function stageDocs() {
   );
   await writeFile(
     path.join(generatedData, "examples.mjs"),
-    await generatedExamplesModule(),
+    await generatedExamplesModule(prelaunch),
     "utf8",
   );
   await writeFile(
