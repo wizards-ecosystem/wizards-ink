@@ -12,5 +12,7 @@ sidebar:
   [prelude inventory](./spec/prelude-inventory/) of every signature.
 - [Authority and launch grants](./authority/): `wzi capabilities`, `--allow`, the root
   capability and native grants.
+- [Security model](./security-model/): what is reported, checked and enforced, and what
+  is not, including any operating-system sandbox.
 
 Where a page and an [accepted decision](../design/decisions/) differ, the decision wins.

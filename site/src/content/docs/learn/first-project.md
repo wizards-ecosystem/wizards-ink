@@ -77,4 +77,4 @@ run `wzi skill install --codex` or `wzi skill install --claude` to add the bundl
 skill for your client. `wzi skill show` prints the instructions without installing.
 The [agent guide](../../guides/agents/) shows how to ask the compiler for help.
 
-[Writing Wizzy](../writing-wizzy/) covers the syntax and the standard library.
+The [language tour](../writing-wizzy/) covers the syntax and the standard library.

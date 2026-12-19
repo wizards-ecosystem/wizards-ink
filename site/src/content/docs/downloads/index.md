@@ -7,7 +7,8 @@ No release has been published yet. This page lists the targets and archive names
 
 [Release archives](https://github.com/wizards-ecosystem/wizards-ink/releases) ·
 [wzi on crates.io](https://crates.io/crates/wzi) ·
-[Installation](../learn/installation/)
+[Installation](../learn/installation/) ·
+[Verify a download](../project/release-integrity/)
 
 | System  | Architecture      | Release target              | Archive   |
 | ------- | ----------------- | --------------------------- | --------- |
