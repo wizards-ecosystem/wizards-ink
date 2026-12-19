@@ -42,8 +42,8 @@ pub(super) struct State {
 
 /// Whether a listener bound at `bound` hears a connection to `address`: the same address, or a loopback one when it is bound to its family's unspecified address.
 fn hears(bound: IpAddr, address: IpAddr) -> bool {
-    bound == address
-        || (bound.is_unspecified() && address.is_loopback() && bound.is_ipv4() == address.is_ipv4())
+    let any = bound.is_unspecified() && bound.is_ipv4() == address.is_ipv4();
+    bound == address || (any && address.is_loopback())
 }
 
 fn broken(message: &str) -> io::Error {

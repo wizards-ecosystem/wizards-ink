@@ -120,6 +120,10 @@ impl State {
     }
 }
 
+fn due_after(now_ms: i64, delay: u64) -> i64 {
+    now_ms.saturating_add(i64::try_from(delay).unwrap_or(i64::MAX))
+}
+
 fn held(fault: &Fault) -> u64 {
     match fault {
         Fault::Delay(ms) => *ms,
@@ -157,7 +161,7 @@ impl SimulationDriver {
         let due = if never {
             NEVER
         } else {
-            self.due_after(delay.saturating_add(held(&fault)))
+            due_after(self.now_ms, delay.saturating_add(held(&fault)))
         };
         self.scripted.outstanding.insert(
             id,
@@ -169,11 +173,6 @@ impl SimulationDriver {
             },
         );
         id
-    }
-
-    fn due_after(&self, delay: u64) -> i64 {
-        self.now_ms
-            .saturating_add(i64::try_from(delay).unwrap_or(i64::MAX))
     }
 
     /// Gives a due time to each operation parked on the program's own peer that no longer waits.
@@ -188,9 +187,8 @@ impl SimulationDriver {
             .map(|(id, _)| *id)
             .collect();
         for id in woken {
-            let due = self.due_after(held(&self.scripted.outstanding[&id].fault));
             if let Some(parked) = self.scripted.outstanding.get_mut(&id) {
-                parked.due = due;
+                parked.due = due_after(self.now_ms, held(&parked.fault));
             }
         }
     }
