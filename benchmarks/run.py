@@ -40,8 +40,8 @@ WORKLOADS = {
     "interfaces": (["interfaces.wzi"], "interfaces", False),
     "channels": (["channels.wzi"], "channels", False),
     "graph": (["graph.wzi"], "graph", False),
-    "http": (["host/http.wzi"], None, False),
-    "crawl": (["host/crawl.wzi"], None, False),
+    "http": (["http.wzi"], None, False),
+    "crawl": (["crawl.wzi"], None, False),
     "zstd_control": (["zstd_control.wzi"], "zstd_control", False),
     "zstd_pure": (["zstd_pure.wzi"], "zstd_pure", False),
     "zstd_binding": (["host/zstd_binding.wzi", "host/zstd_errors.wzi"], None, True),
@@ -190,7 +190,8 @@ def runtime(args: argparse.Namespace) -> list[dict]:
             if "std.http" not in (HERE / "runtime" / files[0]).read_text(encoding="utf-8"):
                 row.update(counted(arguments))
             if args.timing:
-                row["time"] = {"vm": timed_vm(arguments, args)}
+                timed = arguments + ["--", "latency"] if name == "http" else arguments
+                row["time"] = {"vm": timed_vm(timed, args)}
                 if baseline:
                     row["time"]["rust"] = timed_rust(baseline, args)
                     if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:

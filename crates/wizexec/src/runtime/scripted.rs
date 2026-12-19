@@ -120,6 +120,13 @@ impl State {
     }
 }
 
+fn held(fault: &Fault) -> u64 {
+    match fault {
+        Fault::Delay(ms) => *ms,
+        _ => 0,
+    }
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
 }
@@ -129,7 +136,7 @@ impl SimulationDriver {
         self.scripted.next_op += 1;
         let id = OpId(self.scripted.next_op);
         let (net_delay, claim) = self.net_timing(&op);
-        let never = matches!(op, HostOp::Accept { .. }) && claim.is_none();
+        let never = self.net_waits(&op, claim, &fault);
         let delay = match &op {
             HostOp::Sleep { ms } => *ms,
             HostOp::Stdin { .. } => 0,
@@ -147,15 +154,10 @@ impl SimulationDriver {
             | HostOp::Recv { .. }
             | HostOp::Send { .. } => net_delay,
         };
-        let held = match fault {
-            Fault::Delay(ms) => ms,
-            _ => 0,
-        };
         let due = if never {
             NEVER
         } else {
-            self.now_ms
-                .saturating_add(i64::try_from(delay.saturating_add(held)).unwrap_or(i64::MAX))
+            self.due_after(delay.saturating_add(held(&fault)))
         };
         self.scripted.outstanding.insert(
             id,
@@ -167,6 +169,30 @@ impl SimulationDriver {
             },
         );
         id
+    }
+
+    fn due_after(&self, delay: u64) -> i64 {
+        self.now_ms
+            .saturating_add(i64::try_from(delay).unwrap_or(i64::MAX))
+    }
+
+    /// Gives a due time to each operation parked on the program's own peer that no longer waits.
+    pub(super) fn wake_parked(&mut self) {
+        let woken: Vec<OpId> = self
+            .scripted
+            .outstanding
+            .iter()
+            .filter(|(_, parked)| {
+                parked.due == NEVER && !self.net_waits(&parked.op, parked.claim, &parked.fault)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in woken {
+            let due = self.due_after(held(&self.scripted.outstanding[&id].fault));
+            if let Some(parked) = self.scripted.outstanding.get_mut(&id) {
+                parked.due = due;
+            }
+        }
     }
 
     pub(super) fn sim_abandon(&mut self, op: OpId) {

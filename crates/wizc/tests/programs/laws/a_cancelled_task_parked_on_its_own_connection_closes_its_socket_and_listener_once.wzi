@@ -1,0 +1,64 @@
+// run
+// rules: R-CANCEL, P-NET
+// A task that accepted a connection the program made to its own listener is cancelled while its read
+// is parked: its socket and listener close once each, and the connector then reads the end of stream.
+import std.net
+
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print(name)
+    }
+}
+
+struct Bound {
+    marker: Marker
+    listener: net.Listener
+}
+
+struct Connection {
+    marker: Marker
+    socket: net.Socket
+}
+
+fn serve(listener: net.Listener, ready: Channel<()>) uses io, net.listen {
+    var bound = Bound(marker: Marker(name: "listener closed"), listener: listener)
+    let socket = net.accept(&bound.listener).unwrap()
+    var held = Connection(marker: Marker(name: "accepted socket closed"), socket: socket)
+    ready.send(())
+    let _ = net.read(&held.socket, 16)
+    print("unexpected read")
+}
+
+fn stop(ready: Channel<()>) {
+    let _ = ready.receive()
+    panic("cancel the server")
+}
+
+fn main(caps: Caps) uses io, net {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(host, 0).unwrap()
+    let port = net.local_port(listener)
+    var client = Connection(
+        marker: Marker(name: "connecting socket closed"),
+        socket: net.connect(host, port).unwrap(),
+    )
+    let ready: Channel<()> = channel(0)
+    let result = supervise {
+        scope {
+            let _ = spawn stop(ready)
+            let _ = spawn serve(listener, ready)
+        }
+    }
+    match result {
+        Ok(_) => print("unexpected return")
+        Err(fault) => print("supervised: {fault.message()}")
+    }
+    match net.read(&client.socket, 16) {
+        Ok(bytes) => print("the connector read {bytes.len()} bytes: the stream ended")
+        Err(error) => print("the connector's read failed: {error}")
+    }
+}

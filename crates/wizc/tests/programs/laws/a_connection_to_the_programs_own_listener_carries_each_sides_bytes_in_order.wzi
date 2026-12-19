@@ -1,0 +1,48 @@
+// run
+// rules: P-NET
+// One task listens and accepts, another connects to it: each reads what the other wrote, in the
+// order written, up to the end the other's shutdown or close marks, and each closes its own end.
+import std.net
+
+fn read_to_end(socket: inout net.Socket) -> String {
+    var received = Bytes()
+    loop {
+        let chunk = net.read(&socket, 64).unwrap()
+        if chunk.len() == 0 {
+            break
+        }
+        received.extend(chunk)
+    }
+    received.decode_utf8().unwrap()
+}
+
+fn serve(listener: net.Listener) uses io, net.listen {
+    var bound = listener
+    var socket = net.accept(&bound).unwrap()
+    close(bound)
+    print("the listener read: {read_to_end(&socket)}")
+    for word in ["one", " two", " three"] {
+        let _ = net.write(&socket, word.encode_utf8()).unwrap()
+    }
+    close(socket)
+}
+
+fn call(handed: Delegated<net.Host>, port: Int) uses io, net.connect {
+    var socket = net.connect(receive(handed), port).unwrap()
+    let _ = net.write(&socket, "ping".encode_utf8()).unwrap()
+    let _ = net.write(&socket, " pong".encode_utf8()).unwrap()
+    net.shutdown_write(&socket).unwrap()
+    print("the connector read: {read_to_end(&socket)}")
+    close(socket)
+}
+
+fn main(caps: Caps) uses io, net {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(host, 0).unwrap()
+    let port = net.local_port(listener)
+    scope {
+        let _ = spawn serve(listener)
+        let _ = spawn call(delegate(host), port)
+    }
+    print("both ends closed")
+}
