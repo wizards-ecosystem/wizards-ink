@@ -1139,7 +1139,7 @@ fn execute(
         failures.push(format!("counters do not balance: {:?}", vm.counted));
     }
     if oracle_sampled(case) {
-        failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
+        failures.extend(oracle_check(case, built, &vm, &driver));
     }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let mono = vm::compile_mono(&built.checked, &units);

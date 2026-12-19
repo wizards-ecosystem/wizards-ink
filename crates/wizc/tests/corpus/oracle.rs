@@ -374,15 +374,15 @@ pub(super) fn oracle_check(
     case: &Case,
     built: &Built,
     vm: &Observed,
-    requests: &[HostOccurrence],
+    driver: &SimulationDriver,
 ) -> Option<String> {
     let judgement = judge(
         built,
         case,
         vm,
-        requests,
+        driver.host_occurrences(),
         wizcore::Schedule::Fifo,
-        None,
+        Some(driver.decisions()),
         false,
     );
     ORACLE.lock().unwrap().record(case, judgement)
@@ -534,7 +534,7 @@ fn main() uses io {
             &vm,
             driver.host_occurrences(),
             wizcore::Schedule::Fifo,
-            None,
+            Some(driver.decisions()),
             true,
         ) {
             Judgement::Agree(rules) => {
