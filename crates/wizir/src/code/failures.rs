@@ -166,6 +166,8 @@ pub fn can_raise_host_error(program: &Program, op: Op) -> bool {
             | Builtin::FsReadBytes
             | Builtin::FsWriteBytes
             | Builtin::FsListDir
+            | Builtin::FsCanonical
+            | Builtin::FsCanonicalEntry
             | Builtin::Print
             | Builtin::IoEprint
             | Builtin::IoReadLine

@@ -61,6 +61,8 @@ fn operation(op: Op) -> (&'static str, Access) {
         Op::ListDir => ("fs.list_dir", Read),
         Op::Stat => ("fs.stat", Read),
         Op::Lstat => ("fs.lstat", Read),
+        Op::Canonical => ("fs.canonical", Read),
+        Op::CanonicalEntry => ("fs.canonical_entry", Read),
         Op::OpenRead => ("fs.open_read", Read),
         Op::OpenEntry => ("fs.open_entry", Read),
         Op::WriteText => ("fs.write_text", Write),
@@ -253,6 +255,11 @@ fn request(op: Op, dir: u64, path: &str, rest: &[Value]) -> Option<Request> {
             dir,
             path,
             follow: op != Op::Lstat,
+        },
+        (Op::Canonical | Op::CanonicalEntry, []) => Request::Canonical {
+            dir: Some(dir),
+            path,
+            follow: op == Op::Canonical,
         },
         (Op::Mkdir | Op::MkdirAll, []) => Request::Mkdir {
             dir,
@@ -554,6 +561,7 @@ impl Machine<'_> {
             }
             (Op::Exists, Reply::Metadata(_)) => Value::Bool(true),
             (Op::Stat | Op::Lstat, Reply::Metadata(found)) => metadata(self.program.files, &found),
+            (Op::Canonical | Op::CanonicalEntry, Reply::Path(found)) => Value::str(&found),
             (
                 Op::OpenRead
                 | Op::OpenEntry

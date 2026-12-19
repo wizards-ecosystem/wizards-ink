@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
-use super::bound_remainder;
+use super::{bound_remainder, split_leaf};
 use super::{
     ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
     OpenMode, Removal,
@@ -148,6 +148,13 @@ impl HostFiles {
                 let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
+            FsRequest::Canonical { dir, path, follow } => {
+                let path = path.to_str()?;
+                Ok(FsReply::Path(match dir {
+                    Some(dir) => canonical_beneath(self.dir(*dir)?, path, *follow)?,
+                    None => canonical_ambient(path, *follow)?,
+                }))
+            }
             FsRequest::Mkdir { dir, path, all } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
@@ -263,6 +270,106 @@ impl HostFiles {
             root.open_dir(rest)?
         })
     }
+}
+
+/// `path` resolved beneath `dir` as the names below it joined by `/`, `.` for `dir` itself; a resolution that
+/// leaves `dir` is refused by cap-std's beneath-resolution, never answered with an outside path.
+fn canonical_beneath(dir: &Dir, path: &str, follow: bool) -> Result<String, FsFailure> {
+    let (path, name) = match split_leaf(path).filter(|_| !follow) {
+        Some((parent, name)) => (parent, Some(name)),
+        None => (path, None),
+    };
+    let path = if path.is_empty() { "." } else { path };
+    // cap-std's component-wise canonicalize answers a partial path for a missing name, so the name is found first.
+    if !dir.metadata(path)?.is_dir() && name.is_some() {
+        return Err(io::Error::from(io::ErrorKind::NotADirectory).into());
+    }
+    let base = beneath_text(&dir.canonicalize(path)?)?;
+    Ok(match name {
+        Some(name) if base == "." => name.to_string(),
+        Some(name) => format!("{base}/{name}"),
+        None => base,
+    })
+}
+
+fn beneath_text(path: &Path) -> Result<String, FsFailure> {
+    let mut names = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => names.push(utf8(Path::new(name))?),
+            Component::CurDir => {}
+            _ => {
+                return Err(FsFailure::Escape(format!(
+                    "{} leads outside the directory",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(if names.is_empty() {
+        ".".to_string()
+    } else {
+        names.join("/")
+    })
+}
+
+fn canonical_ambient(path: &str, follow: bool) -> io::Result<String> {
+    let resolved = match split_leaf(path).filter(|_| !follow) {
+        Some((parent, name)) => {
+            let parent = if parent.is_empty() { "." } else { parent };
+            if !std::fs::metadata(parent)?.is_dir() {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+            std::fs::canonicalize(parent)?.join(name)
+        }
+        None => std::fs::canonicalize(path)?,
+    };
+    utf8(&ordinary(resolved)).map(str::to_string)
+}
+
+fn utf8(path: &Path) -> io::Result<&str> {
+    path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{} is not valid UTF-8 on this host", path.display()),
+        )
+    })
+}
+
+#[cfg(not(windows))]
+fn ordinary(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Windows canonicalizes to a verbatim `\\?\` path. A drive path drops that prefix when its ordinary form names
+/// the same file, as the `dunce` crate decides: under 260 characters, with no reserved device name and no name
+/// that ordinary parsing would change. A share or any other verbatim path keeps it.
+#[cfg(windows)]
+fn ordinary(path: PathBuf) -> PathBuf {
+    use std::path::Prefix;
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return path;
+    };
+    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
+        return path;
+    };
+    let rest = parts.as_path();
+    let plain_name = |part: Component<'_>| match part {
+        Component::RootDir => true,
+        Component::Normal(name) => name.to_str().is_some_and(|name| {
+            !name.is_empty()
+                && name.len() <= 255
+                && !name.ends_with(['.', ' '])
+                && !name.contains(|c: char| c < ' ' || "<>:\"/\\|?*".contains(c))
+                && !super::is_device_name(name)
+        }),
+        _ => false,
+    };
+    if path.as_os_str().len() >= 260 || !rest.components().all(plain_name) {
+        return path;
+    }
+    PathBuf::from(format!("{}:", char::from(drive))).join(rest)
 }
 
 fn replace(

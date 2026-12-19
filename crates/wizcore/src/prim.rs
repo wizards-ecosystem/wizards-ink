@@ -91,6 +91,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::FsWriteBytes
         | Prim::FsExists
         | Prim::FsList
+        | Prim::FsCanonical(_)
+        | Prim::IsTerminal
         | Prim::ReadLine
         | Prim::ReadBytes
         | Prim::ReadUntil
@@ -367,6 +369,18 @@ pub(crate) fn fs_result(program: &Program, path: &str, reply: Result<Value, Host
     }
 }
 
+/// A file request made with no capability fails as the host error of its kind: a path that left a directory is `PermissionDenied`.
+fn ambient_failure(failure: crate::files::Failure) -> HostError {
+    use crate::files::Failure;
+    let (kind, message) = match failure {
+        Failure::Io(error) => return error,
+        Failure::Escape(message) => (HostErrorKind::PermissionDenied, message),
+        Failure::Unsupported(what) => (HostErrorKind::Unsupported, what),
+        Failure::Changed(message) | Failure::Unsynced(message) => (HostErrorKind::Other, message),
+    };
+    HostError { kind, message }
+}
+
 /// The constructor index and payload of an `Option` or `Result` value.
 fn variant(value: Value) -> (u32, Option<Value>) {
     match value {
@@ -490,6 +504,29 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 Value::List(names.iter().map(|name| Value::str(name)).collect())
             });
             fs_result(program, path, reply)
+        }
+        Prim::FsCanonical(follow) => {
+            let path = next();
+            let path = text(&path);
+            let reply = match host.driver().fs(crate::files::Request::Canonical {
+                dir: None,
+                path: path.to_owned(),
+                follow,
+            }) {
+                Ok(crate::files::Reply::Path(found)) => Ok(Value::str(&found)),
+                Ok(_) => return Outcome::Undefined("a canonical path request answered no path"),
+                Err(failure) => Err(ambient_failure(failure)),
+            };
+            fs_result(program, path, reply)
+        }
+        Prim::IsTerminal => {
+            let stream = match next() {
+                Value::Datum(datum) if datum.ctor == 0 => crate::Stream::Input,
+                Value::Datum(datum) if datum.ctor == 1 => crate::Stream::Output,
+                Value::Datum(datum) if datum.ctor == 2 => crate::Stream::Error,
+                _ => return Outcome::Undefined("is_terminal of no io.Stream"),
+            };
+            done(Value::Bool(host.driver().is_terminal(stream)))
         }
 
         Prim::Show(format) => done(Value::str(&show(program, &next(), format))),

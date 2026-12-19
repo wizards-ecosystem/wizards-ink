@@ -10,7 +10,9 @@ use wizexec::runtime::files::{
     FsFailure, FsReply, FsRequest, Kind as HostKind, Metadata as HostMetadata,
     OpenMode as HostOpenMode, Removal as HostRemoval,
 };
-use wizexec::runtime::host::{self as runtime_host, HostOp, HostSignal, OpId, ProcRequest, Reply};
+use wizexec::runtime::host::{
+    self as runtime_host, HostOp, HostSignal, OpId, ProcRequest, Reply, Stream,
+};
 use wizexec::runtime::network::AddressDenied;
 use wizexec::runtime::{NativeAnswer, NetRequest, RuntimeDriver, SimulationDriver};
 use wizir::foreign::evidence::EvidenceClass;
@@ -313,6 +315,11 @@ impl Files for World {
                 path: path.into(),
                 follow,
             },
+            Request::Canonical { dir, path, follow } => FsRequest::Canonical {
+                dir,
+                path: path.into(),
+                follow,
+            },
             Request::Mkdir { dir, path, all } => FsRequest::Mkdir {
                 dir,
                 path: path.into(),
@@ -355,6 +362,7 @@ impl Files for World {
                 FsReply::Count(count) => wizcore::files::Reply::Count(count),
                 FsReply::Flag(flag) => wizcore::files::Reply::Flag(flag),
                 FsReply::Metadata(found) => wizcore::files::Reply::Metadata(core_metadata(found)),
+                FsReply::Path(path) => wizcore::files::Reply::Path(path),
                 FsReply::Done => wizcore::files::Reply::Done,
             })
             .map_err(|failure| match failure {
@@ -487,5 +495,13 @@ impl wizcore::Driver for World {
         self.host
             .fs_list_dir(&path.into())
             .map_err(|error| failed(&error))
+    }
+
+    fn is_terminal(&mut self, stream: wizcore::Stream) -> bool {
+        self.host.is_terminal(match stream {
+            wizcore::Stream::Input => Stream::Input,
+            wizcore::Stream::Output => Stream::Output,
+            wizcore::Stream::Error => Stream::Error,
+        })
     }
 }

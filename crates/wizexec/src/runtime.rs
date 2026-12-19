@@ -17,7 +17,8 @@ use wizir::foreign::evidence::EvidenceClass;
 
 use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
-    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, render_proc, signals,
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, Stream, render_proc,
+    signals,
 };
 use network::render_net;
 pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
@@ -329,6 +330,8 @@ pub trait RuntimeDriver {
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
     /// `count` bytes of standard input, or through the first `until` among them, fewer only where it ends; `None` once it has ended.
     fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>>;
+    /// Whether the standard stream the host passed is a terminal.
+    fn is_terminal(&mut self, stream: Stream) -> bool;
     fn args(&mut self) -> &[String];
     /// The path of the executable this process runs; a simulated host has none.
     fn executable(&mut self) -> Option<String>;
@@ -579,6 +582,12 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result.map(|line| line.map(|StdinLine(octets)| octets))
     }
 
+    fn is_terminal(&mut self, stream: Stream) -> bool {
+        let terminal = !(self.closed_stdin && stream == Stream::Input) && stream.is_terminal();
+        trace!(self, format!("io.is_terminal:{}=>{terminal}", stream.name()));
+        terminal
+    }
+
     fn args(&mut self) -> &[String] {
         trace!(self, format!("env.args=>{:?}", self.args));
         &self.args
@@ -824,6 +833,8 @@ pub struct SimulationDriver {
     /// Files whose permissions refuse a write.
     pub read_only: BTreeSet<String>,
     pub roots: BTreeSet<String>,
+    /// The standard streams that answer as a terminal; none does unless the world says so.
+    pub terminals: BTreeSet<Stream>,
     /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
     pub stdin: VecDeque<u8>,
     pub scripts: Vec<ScriptedProcess>,
@@ -881,6 +892,7 @@ impl SimulationDriver {
             others: BTreeSet::new(),
             read_only: BTreeSet::new(),
             roots: BTreeSet::new(),
+            terminals: BTreeSet::new(),
             stdin: VecDeque::new(),
             scripts: Vec::new(),
             network: ScriptedNetwork::default(),
@@ -1371,6 +1383,12 @@ impl RuntimeDriver for SimulationDriver {
         };
         self.finish_host(&operation, result)
             .map(|line| line.map(|StdinLine(octets)| octets))
+    }
+
+    fn is_terminal(&mut self, stream: Stream) -> bool {
+        let terminal = self.terminals.contains(&stream);
+        self.event(format!("io.is_terminal:{}=>{terminal}", stream.name()));
+        terminal
     }
 
     fn args(&mut self) -> &[String] {

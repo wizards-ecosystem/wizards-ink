@@ -18,6 +18,6 @@ pub mod value;
 
 pub use machine::{
     Budget, Driver, HostError, HostErrorKind, HostSignal, Input, Monitor, Run, SLICE, Schedule,
-    Stop, Stuck, run,
+    Stop, Stream, Stuck, run,
 };
 pub use rule::{IMPLEMENTED, Rule};

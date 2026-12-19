@@ -3,7 +3,7 @@ use std::io;
 
 use super::files::{
     ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
-    OpenMode, Removal, bound_remainder, parts,
+    OpenMode, Removal, bound_remainder, parts, split_leaf,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
 
@@ -261,6 +261,37 @@ impl SimulationDriver {
                     self.entry(*dir, path)?
                 };
                 self.describe(target)
+            }
+            FsRequest::Canonical { dir, path, follow } => {
+                let root = match dir {
+                    Some(dir) => self.dir_path(*dir)?,
+                    None => "/".to_string(),
+                };
+                let text = path.to_str()?;
+                let target = match split_leaf(text).filter(|_| !follow) {
+                    Some((above, name)) => {
+                        let target = join(&self.resolve(&root, above)?, name);
+                        if !self.is_directory(parent(&target)) {
+                            return Err(self.not_a_directory(parent(&target)));
+                        }
+                        target
+                    }
+                    None => {
+                        let target = self.resolve(&root, text)?;
+                        if !self.files.contains_key(&target)
+                            && !self.others.contains(&target)
+                            && !self.is_directory(&target)
+                        {
+                            return Err(failure(io::ErrorKind::NotFound, target));
+                        }
+                        target
+                    }
+                };
+                Ok(FsReply::Path(match dir {
+                    Some(_) if target == root => ".".to_string(),
+                    Some(_) => target[root.len()..].trim_start_matches('/').to_string(),
+                    None => target,
+                }))
             }
             FsRequest::Mkdir {
                 dir,

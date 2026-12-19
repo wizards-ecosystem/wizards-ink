@@ -201,6 +201,12 @@ pub enum FsRequest {
         path: HostPath,
         follow: bool,
     },
+    /// The path a name resolves to, relative to `dir`, or absolute without one; with `follow` false a last name is kept as written.
+    Canonical {
+        dir: Option<Handle>,
+        path: HostPath,
+        follow: bool,
+    },
     /// With `all` false, exactly one directory, refused when the name is taken.
     Mkdir {
         dir: Handle,
@@ -262,6 +268,17 @@ impl FsRequest {
                 "fs.{}:#{dir}:{path:?}",
                 if *follow { "stat" } else { "lstat" }
             ),
+            Self::Canonical { dir, path, follow } => {
+                let name = if *follow {
+                    "canonical"
+                } else {
+                    "canonical_entry"
+                };
+                match dir {
+                    Some(dir) => format!("fs.{name}:#{dir}:{path:?}"),
+                    None => format!("fs.{name}:{path:?}"),
+                }
+            }
             Self::Mkdir { dir, path, all } => {
                 format!("fs.mkdir:#{dir}:{path:?}{}", if *all { "" } else { ":one" })
             }
@@ -337,6 +354,7 @@ pub enum FsReply {
     Count(u64),
     Flag(bool),
     Metadata(Metadata),
+    Path(String),
     Done,
 }
 
@@ -408,6 +426,7 @@ pub fn render(outcome: &FsOutcome) -> String {
             found.identity,
             if found.read_only { ":read-only" } else { "" }
         ),
+        Ok(FsReply::Path(path)) => format!("Ok({path:?})"),
         Ok(FsReply::Done) => "Ok".to_string(),
         Err(FsFailure::Io(error)) => format!("Err({:?})", error.kind()),
         Err(FsFailure::Escape(message)) => format!("Err(Escape: {message})"),
@@ -488,13 +507,23 @@ fn write_private(
     result.map_err(failure_error)
 }
 
-fn failure_error(failure: FsFailure) -> io::Error {
+pub(crate) fn failure_error(failure: FsFailure) -> io::Error {
     match failure {
         FsFailure::Io(error) => error,
         FsFailure::Escape(message) => io::Error::new(io::ErrorKind::PermissionDenied, message),
         FsFailure::Unsupported(what) => io::Error::new(io::ErrorKind::Unsupported, what),
         FsFailure::Changed(message) | FsFailure::Unsynced(message) => io::Error::other(message),
     }
+}
+
+/// The parent, through its last separator, and the last name of a path that ends in a name; `None` when it ends
+/// in a separator, `.` or `..`, which resolve whole.
+pub(super) fn split_leaf(text: &str) -> Option<(&str, &str)> {
+    let (parent, name) = match text.rfind(is_separator) {
+        Some(at) => text.split_at(at + 1),
+        None => ("", text),
+    };
+    (!matches!(name, "" | "." | "..")).then_some((parent, name))
 }
 
 /// A path text a directory capability may name: relative, with no `..`.

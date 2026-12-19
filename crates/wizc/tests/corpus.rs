@@ -15,7 +15,7 @@
 //! `// file: <path> <contents>`, `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order,
 //! with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`.
 //! `// allow: <grant>, ...` narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
-//! the `processes`, `network`, `links` and `readOnly` of a `wzi test --simulation` world. Standard output is compared as bytes.
+//! the `processes`, `network`, `links`, `readOnly` and `terminals` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
@@ -271,12 +271,13 @@ fn simulated(json: &str, files: &BTreeMap<String, Vec<u8>>) -> SimulationWorld {
         network: wizexec::runtime::ScriptedNetwork::default(),
         links: BTreeMap::new(),
         read_only: BTreeSet::new(),
+        terminals: BTreeSet::new(),
         ..world.clone()
     };
     assert_eq!(
         rest,
         SimulationWorld::default(),
-        "`// world:` holds `processes`, `network`, `links` and `readOnly` only"
+        "`// world:` holds `processes`, `network`, `links`, `readOnly` and `terminals` only"
     );
     world.files = files
         .keys()

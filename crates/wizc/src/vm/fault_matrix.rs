@@ -24,6 +24,8 @@ pub struct SimulationWorld {
     pub read_only: BTreeSet<String>,
     #[serde(deserialize_with = "unique_directories")]
     pub roots: BTreeSet<String>,
+    /// The standard streams that answer as a terminal.
+    pub terminals: BTreeSet<wizexec::runtime::host::Stream>,
     pub stdin: Vec<String>,
     #[serde(deserialize_with = "unique_text_map")]
     pub env: BTreeMap<String, String>,
@@ -243,6 +245,7 @@ impl SimulationWorld {
             .collect();
         driver.read_only = self.read_only.iter().map(rooted).collect();
         driver.roots = self.roots.iter().map(rooted).collect();
+        driver.terminals.clone_from(&self.terminals);
         driver.stdin = self
             .stdin
             .iter()
