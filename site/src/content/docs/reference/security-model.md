@@ -115,8 +115,10 @@ the failed body. `std.http`'s `serve` runs each request's handler under `supervi
 answers 500 on that connection when the handler fails, so one request's bug ends that
 request and not the service. `supervise` is `tested` on the VM; the 500 answer is
 `implemented`. A `supervise` does not contain cancellation, process termination, a deadlock,
-a capability denial or a native crash, and a supervised body can still exhaust process
-memory, which aborts the process.
+a capability denial or a native crash. A guest memory limit reached inside the body comes
+back as a fault (`implemented`; no test exceeds the budget inside `supervise`), but memory
+the budget does not count, such as a native library's, and a failed host allocation still
+end the process.
 
 ## Report a vulnerability privately
 
