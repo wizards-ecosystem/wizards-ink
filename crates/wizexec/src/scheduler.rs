@@ -179,6 +179,13 @@ impl Ready {
         true
     }
 
+    /// The oldest ready task, taken without a scheduling decision.
+    pub fn pop(&mut self) -> Option<usize> {
+        let slot = self.queue.pop_front()?;
+        self.queued[slot] = false;
+        Some(slot)
+    }
+
     pub fn next(&mut self, driver: &mut dyn RuntimeDriver) -> Option<usize> {
         let last = self.queue.len().checked_sub(1)?;
         let choice = driver.choose_queued_task(&self.queue, self.event);

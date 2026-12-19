@@ -249,6 +249,8 @@ struct Scheduler<'run, 'data> {
     ready: Ready,
     host_ops: BTreeMap<OpId, TaskKey>,
     exit: Option<Termination>,
+    /// No guest work can run, so the blocked stacks unwind with no scheduling decision.
+    discarding: bool,
     profile: ExecutionProfile,
     frame: usize,
     constants: *mut abi::Constant,
@@ -288,6 +290,7 @@ pub(super) unsafe fn run<'data>(
         ready: Ready::default(),
         host_ops: BTreeMap::new(),
         exit: None,
+        discarding: false,
         profile,
         frame,
         constants,

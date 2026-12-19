@@ -4,6 +4,9 @@ use super::{Cause, Failure, Request, Scheduler, TaskKey, Termination};
 
 impl Scheduler<'_, '_> {
     pub(super) fn next_ready(&mut self) -> usize {
+        if self.discarding {
+            return self.ready.pop().expect("a discarded stack is ready");
+        }
         loop {
             self.signal();
             if !self.host_ops.is_empty() {
