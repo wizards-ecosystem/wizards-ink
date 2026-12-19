@@ -166,6 +166,7 @@ fn install(caps: Caps, named: String?, words: tool_args.Invocation)
         }
         if unchanged {
             io.write("{target} is up to date\n")
+            io.flush()
         }
     }
     if differing.len() > 0 && !parsed.flags.contains("--force") {
