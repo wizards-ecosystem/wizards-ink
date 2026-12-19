@@ -674,7 +674,7 @@ fn stale_cell(program: &mut Program) {
             .expect("the binding");
         i64::from(site.item)
     };
-    let (first, second) = (item(program, "lib"), item(program, "other"));
+    let (first, second) = (item(program, "lib"), item(program, "spare"));
     for body in &mut program.bodies {
         for op in &mut body.code {
             match op {
@@ -746,11 +746,11 @@ const HOSTS: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
      pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
      binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
      fn count(text: read String) -> Int\n symbol \"lib_count\"\n returns value\n callbacks none\n reentrancy none\n}\n\
-     binding other from \"liby\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
-     fn ready(text: read String) -> Bool\n symbol \"other_ready\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     binding spare from \"liby\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn ready(text: read String) -> Bool\n symbol \"spare_ready\"\n returns value\n callbacks none\n reentrancy none\n}\n\
      fn call_now(f: fn()) {\n f()\n}\n\
      fn main() uses io {\n var t = (1001, 0, \"hi\")\n call_now(fn() { t = (1002, 0, \"hi\") })\n\
-     print(\"{t.0} {lib.count(\"hi\")} {other.ready(\"hi\")}\")\n}\n";
+     let (item, _, _) = t\n print(\"{item} {lib.count(\"hi\")} {spare.ready(\"hi\")}\")\n}\n";
 const TWICE: &str = "resource Token {\n name: String\n}\n\
      fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
      fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
