@@ -9,6 +9,8 @@ import tool_fix
 import tool_format
 import tool_interface
 import tool_launch
+import tool_launch_args
+import tool_args
 import tool_levels
 import tool_memory
 import tool_merge
@@ -37,6 +39,20 @@ fn main(caps: Caps) uses env, fs, io, proc, process, random, time {
     }
     let command = args.get(0) ?? ""
     let words = if args.len() == 0 { args } else { args[1..args.len()] }
+    if command == "help" && words.len() > 0 {
+        if let Some(accepted) = tool_launch_args.command_spec(words[0]) {
+            if let Some(extra) = words.get(1) {
+                tool_args.refuse(
+                    accepted,
+                    "unrecognized subcommand '{diagnostics.visible(extra)}'\n",
+                    accepted.usage,
+                )
+            }
+            io.write(accepted.help)
+            io.flush()
+            return
+        }
+    }
     match command {
         "" => {
             io.eprint(usage)

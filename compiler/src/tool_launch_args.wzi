@@ -14,16 +14,20 @@ pub struct Options {
     audit: String?
 }
 
+pub fn command_spec(command: String) -> Spec? {
+    match command {
+        "run" => Some(run_spec())
+        "build" => Some(build_spec())
+        "test" => Some(test_spec())
+        "repl" => Some(repl_spec())
+        _ => None
+    }
+}
+
 pub fn parse(command: String, words: List<String>) -> Options? uses io, proc {
-    let accepted = match command {
-        "repl" => repl_spec()
-        "run" => run_spec()
-        "build" => build_spec()
-        "test" => test_spec()
-        _ => {
-            io.eprint("error: unsupported command '{diagnostics.visible(command)}'\n")
-            exit(2)
-        }
+    let accepted = command_spec(command) ?? {
+        io.eprint("error: unsupported command '{diagnostics.visible(command)}'\n")
+        exit(2)
     }
     let (source, args) = if command == "run" {
         tool_args.separate(words)
