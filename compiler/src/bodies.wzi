@@ -4630,6 +4630,14 @@ fn index_into(
             let _ = infer_expr(&c, position, None)
             found
         }
+        Unsolved(_) if through_hole(&c, found) => {
+            let message = "the type here isn't known yet: annotate it"
+            c
+                .deferred
+                .push(Deferred(site: node, selector: found, check: CallChoice(message)))
+            let _ = infer_expr(&c, position, None)
+            hole_root(&c)
+        }
         Scalar("String") => {
             let ty = infer_expr(&c, position, None)
             if write {
@@ -6630,15 +6638,15 @@ fn map_place(c: inout Checker, base: NodeId) -> MapPlace {
         }
     }
     let (_, ty) = path[path.len() - 1]
-    if maps.len() == 0 {
-        record(&c, base, false, ty)
-        return Plain(ty)
-    }
     let found = infer.resolved(c.infer, &c.world.types, ty)
     let clean = c.failures == before.failures && c.diagnostics.len() == before.diagnostics
     if !clean || infer.unsolved(c.infer, &c.world.types, found) || is_failed(&c, found) {
         undo(&c, before)
         return Unmapped
+    }
+    if maps.len() == 0 {
+        record(&c, base, false, ty)
+        return Plain(ty)
     }
     if maps == [path.len() - 1] {
         let read = option_of(&c, ty)
