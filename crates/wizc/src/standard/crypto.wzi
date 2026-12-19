@@ -821,7 +821,8 @@ fn times_base(scalar: List<Int>) -> Point {
         for _ in 0..4 {
             point = add_points(point, point)
         }
-        point = add_points(point, multiples[(scalar[nibble / 2] >> (4 * (nibble % 2))) & 15])
+        let window = (scalar[nibble / 2] >> (4 * (nibble % 2))) & 15
+        point = add_points(point, multiples[window])
     }
     point
 }
