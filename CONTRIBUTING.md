@@ -5,11 +5,26 @@ on an accepted [roadmap](ROADMAP.md#program-map) item. For anything larger than 
 fix, agree on the approach before implementing it. A useful design report includes a
 Wizzy program that exposes the ambiguity or contradiction.
 
+To start, take one of the [starter tasks](docs/contributing/tasks.md): each names its files,
+its check and when it is done, and you claim it with the task issue form.
+
 The roadmap tables are the work record under
 [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md). For help, see
 [SUPPORT.md](SUPPORT.md); for vulnerabilities, follow [SECURITY.md](SECURITY.md).
 
 ## Getting set up
+
+### Build hosts
+
+x86-64 Linux is the reference host: M2 was held on it, and it is the only host where
+`wzi build` links native executables and where AddressSanitizer, Miri, fuzzing and
+`verify.py night` run. Windows 11 builds the workspace on the `x86_64-pc-windows-gnu` Rust host
+below, and M1's evidence includes a test run there; M2's Windows runs wait on
+[G-139](ROADMAP.md#v05-first-public-preview-m5). On Windows, run
+the Linux-only checks inside WSL. macOS has never been exercised.
+[STATUS.md](STATUS.md#implemented-and-tested) records what has run where.
+
+### Tools and the first build
 
 You need five things:
 
@@ -52,7 +67,8 @@ cargo build --locked
 cargo test --locked
 ```
 
-[AGENTS.md](AGENTS.md) contains the working standards for every contributor.
+[AGENTS.md](AGENTS.md) contains the working standards for every contributor; where it names
+the core team's own machines, the [build hosts](#build-hosts) above apply to you instead.
 For documentation, read [docs/writing.md](docs/writing.md) and follow
 [how to change a fact](docs/README.md#changing-a-fact); docs are reviewed against the code
 after a milestone or release, not checked per change.
@@ -342,3 +358,28 @@ question for it to answer
 ([ADR-0142](docs/decisions/0142-sign-off-certifies-what-the-owner-did-not-write.md)).
 
 [TRADEMARK.md](TRADEMARK.md) governs use of the names and logo separately.
+
+## Contributions made with AI tools
+
+You may use any tool to write a contribution, AI assistants and code generators included.
+Whatever you used, you are the author: your sign-off certifies the change as yours to submit,
+and you answer for every line. This applies to every contribution the sign-off rule covers,
+and to issues and security reports.
+
+- **Understand it.** Read every line before you submit it, and answer review questions about
+  it yourself. "The tool wrote it" does not answer why a line is there.
+- **Run it.** Run the checks the change needs, a task card's check or the lane checks in
+  [Checks run in tiers](#checks-run-in-tiers), and quote their real output under "How it was
+  checked" in the pull request.
+- **No disclosure is asked.** Every change gets the same review, whatever wrote it, as
+  [handing work to main](#handing-work-to-main) describes. Your sign-off is the statement that
+  counts.
+- **Reproduce reports.** A bug or security report states what you ran and what you saw. A
+  report a tool produced that nobody ran against Wizzy is not a report.
+
+A pull request or report that shows it was generated and not checked is closed without a
+detailed review, with a link to this section: code that does not build, a check it claims and
+did not run, output that no run produced, a description that does not match the diff, or a
+file, function, rule or decision record that does not exist. After a second such closure, that
+contributor's pull requests and reports are reviewed after everyone else's. A pull request
+whose review is answered by an unattended agent instead of its author is closed.

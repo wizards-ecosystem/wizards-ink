@@ -1,0 +1,25 @@
+name: Starter task claim
+description: Take one of the starter tasks in docs/contributing/tasks.md
+labels: [task]
+body:
+  - type: input
+    id: card
+    attributes:
+      label: Task
+      description: The card's name as its heading gives it, such as `fuzzing-1`.
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: Your plan
+      description: In a few lines, what you will change and how you will check it.
+    validations:
+      required: true
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read CONTRIBUTING.md, including its policy for AI-assisted work.
+          required: true
