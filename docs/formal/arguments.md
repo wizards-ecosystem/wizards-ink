@@ -182,7 +182,8 @@ authority origins and facets, so `auth(b) ⊆ proj(σ_φ(S(residual)))`, and J2 
   the operation needs, which is `auth(b)`. A narrowing from the root carries the effect of the
   rights it asks for. `fs-close` and the release of a directory handle carry none.
 - *Environment, clock, random, console, secrets*: each issues its one request (`env(name)`,
-  `now`, `monotonic`, `sleep`, `entropy`, `stdout`, `stderr`, `stdin`, `secret-bytes`), and its
+  `now`, `monotonic`, `sleep`, `entropy`, `stdout`, `stderr`, `stdin` for a line or `stdin-read` for
+  `read_bytes` and `read_until`, `secret-bytes`), and its
   descriptor carries `env`, `time`, `random`, `io` or `secrets`. The narrowings (`env.vars`,
   `env.only`, `time.clock`, `random.source`, `io.console`, `secrets.source`) issue no request and
   carry nothing.

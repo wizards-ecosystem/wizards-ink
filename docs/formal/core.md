@@ -944,8 +944,12 @@ does not serve is refused by name, never answered with a default.
   offset of the line's first byte that is not. Either read
   whose operation fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
   with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md))
-  before it submits, returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
-  `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
+  before it submits `stdin-read(n)`, returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and
+  otherwise returns `Some(take(k, σ))` and leaves `drop(k, σ)`, where `k` is `n`, or the smaller count, at least
+  one, of a scripted fault that shortens the operation; so it returns fewer than `n` octets only when `σ` ends or
+  a fault shortens it. `io.read_until(b, n)` submits `stdin-read(n, b)` and is `io.read_bytes(n)` that also stops
+  after the first `b` it takes: its `k` is the smaller of that count and one past the offset of the first `b` in
+  `σ`, and a negative `n` panics with spec/03's `read_until` message. No fault shortens a `stdin` line;
 - each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
   (`[P-CAP]`);
 - filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
