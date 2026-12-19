@@ -11,9 +11,8 @@ The project has no outside readers. Under
 [ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md),
 the six readers are fresh agent sessions. Each session works in a clean environment with only
 the snippets and the reader sheet. Its result shows whether agents predict Wizzy, not whether
-programmers do. The reader, independence and timing rules below are written for people. Before
-the first counted session, Gate 2 decides how they read for an agent and how many distinct
-models make the six independent.
+programmers do. The reader, independence and timing rules below are written for people;
+[Agent readers](#agent-readers) says how each reads for a session.
 
 The row cannot start until G-030 holds
 ([ADR-0149](../../docs/decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
@@ -58,6 +57,38 @@ may replace one slot if no candidate is available; record it.
 A candidate is excluded if they have contributed to Wizzy, read its specification, design
 records or source, used `wzi` before, or seen these snippets. A pilot reader (below) is
 excluded from the counted six.
+
+## Agent readers
+
+Decided on 2026-12-19, before any counted session
+([ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+item 8). Where a rule below is written for a person, it reads as this section says.
+
+- **Readers and models.** R1 to R6 are six sessions over at least three distinct models, at most
+  two readers a model. The record names each reader's model and its provider. Readers that share
+  a model share its blind spots, so every table is also reported per model, and the report says
+  how many models and how many providers the six came from.
+- **Experience and primary language.** The three experience rules and the Go, Rust and Python
+  split do not apply. A session is not told to answer as a programmer of any language, and the
+  background table of the analysis is split by model.
+- **Exclusion.** A session starts with no project context. It receives its packet and nothing
+  else, and it has no access to the repository, the specification or the answer keys. While the
+  repository is private no model has read it. Once it is public, a model trained after that date
+  may have, and the record says which readers that touches.
+- **Sittings.** A reader's two sittings are two sessions of its model that share nothing.
+- **Phases.** Phase 1 allows no tool call: the session answers from the sheet and the source in
+  its prompt, and a session that calls a tool is discarded and recorded. Its answers are collected
+  before phase 2, which continues the same session with fresh sheets and a directory that holds
+  only its eight snippets and a `wzi` built at the study commit.
+- **Timing.** The per-snippet caps do not apply. A session answers each snippet once, in its
+  rotated order.
+- **Facilitator.** Nothing reaches a session after its packet and the sheet's instructions. The
+  retained transcript stands for the consent statement, the independence statement and the screen
+  recording.
+- **Scoring.** The two scorers are two further sessions that read nothing as readers. The
+  integrator reconciles their grades and keeps both originals.
+- **Wording.** A result is reported as counts for the named models. It supports no sentence about
+  programmers and none about agents in general.
 
 ## Independence
 
