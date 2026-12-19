@@ -37,7 +37,7 @@ fn main(caps: Caps) uses env, io, net, proc, time {
         } else {
             requests = match argument.parse_int() {
                 Ok(size) => size
-                Err(_) => panic("the argument `{argument}` is neither a size nor `latency`")
+                Err(_) => panic("`{argument}` is not a size or `latency`")
             }
         }
     }
