@@ -331,18 +331,31 @@ jobs:
           python scripts/package_release.py --format "$format" "$stage" "$archive"
           python scripts/verify_release_archive.py --archive "$archive" --stem "$stem" \
             --source . --binary "bin/${binaries[0]}" --binary "bin/${binaries[1]}"
-          case "$TARGET" in
-            x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl)
-              mkdir "${scratch}/extracted"
+          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          if [ "$TARGET" = "$host" ] || [ "$host:$TARGET" = x86_64-unknown-linux-gnu:x86_64-unknown-linux-musl ]; then
+            mkdir "${scratch}/extracted"
+            if [ "$format" = zip ]; then
+              python -m zipfile -e "$archive" "${scratch}/extracted"
+            else
               tar -xzf "$archive" -C "${scratch}/extracted"
-              toolchain="${scratch}/extracted/${stem}"
-              test -s "${toolchain}/lib/wizzy/COPYRIGHT.html"
-              test -s "${toolchain}/lib/wizzy/COPYRIGHT-library.html"
-              env -i "${toolchain}/bin/wzi" build examples/v0.1/hello.wzi -o "${scratch}/hello"
-              env -i "${scratch}/hello" > "${scratch}/actual"
-              cmp examples/v0.1/hello.stdout "${scratch}/actual"
-              ;;
-          esac
+            fi
+            toolchain="${scratch}/extracted/${stem}"
+            case "$TARGET" in
+              x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl)
+                test -s "${toolchain}/lib/wizzy/COPYRIGHT.html"
+                test -s "${toolchain}/lib/wizzy/COPYRIGHT-library.html"
+                python scripts/rehearse_install.py "$toolchain"
+                ;;
+              *)
+                python scripts/rehearse_install.py "$toolchain" --cli-only
+                ;;
+            esac
+          elif [[ "$host" == *-apple-darwin && "$TARGET" == *-apple-darwin ]]; then
+            echo "Archive checked, first-project rehearsal skipped: $host cannot be assumed to run $TARGET."
+          else
+            echo "Unexpected release host $host for target $TARGET." >&2
+            exit 1
+          fi
 
       - name: download the checked rehearsal identity
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
