@@ -19,6 +19,7 @@ REPOSITORY = COMPILER.parent
 sys.path.insert(0, str(REPOSITORY / "scripts"))
 from toolchain import stage_library  # noqa: E402
 HANDLE = re.compile(r"ws_[0-9a-f]{32}")
+KEY = re.compile(r"ed25519(?:-seed)?:[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])")
 TIMEOUT = 150
 
 
@@ -142,6 +143,8 @@ def canonical(answer):
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, indent=1)
     for number, handle in enumerate(dict.fromkeys(HANDLE.findall(text))):
         text = text.replace(handle, f"ws_{number}")
+    for number, key in enumerate(dict.fromkeys(KEY.findall(text))):
+        text = text.replace(key, f"ed25519_{number}")
     return text
 
 
