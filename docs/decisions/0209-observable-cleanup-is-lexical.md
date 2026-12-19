@@ -15,6 +15,9 @@
 - Amended on 2026-11-21 by its note at the end: a lent parameter holds nothing, every exit releases
   one sequence, a loop holds its iterable until it ends, a pattern copies a binding and consumes a
   temporary, and the costs and the measurement are stated
+- Amended on 2026-12-19 by its second note at the end: native code holds a tested binding whose
+  type can hold a channel to its block's end and decides that from the type
+  ([ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md))
 
 ## Problem
 
@@ -242,3 +245,19 @@ fixed at the root and the corpus programs below pin each case. Eight changes.
   `every_exit_releases_one_sequence.wzi`, `a_loop_holds_its_iterable_until_it_ends.wzi`,
   `a_pattern_copies_a_binding_and_consumes_a_temporary.wzi` and
   `an_evaluated_temporary_is_the_newest_owner_on_unwind.wzi` beside it, run the same way.
+
+**Amended 2026-12-19 by this note.** [ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md)
+replaced the native tier this record's Interactions describe: native code now runs channel
+programs itself and never returns to the VM. Its lowering released a tested binding at its last
+use and never filled the shadow, so a function value that held a channel closed the buffered
+resources early in five of this record's acceptance programs. One change.
+
+- The Interactions' sentences from "a body with a channel-typed binding is not compiled natively"
+  through "the native early release is unobservable" read: native code keeps the same shadows the
+  image names. It decides "may reach a channel" from the type alone, which is concrete in the
+  instance it compiles: a tested binding whose type has a channel, a function value or a type
+  parameter as a part moves into its shadow at its last use and is released by the block's
+  cleanup, on every exit, and a store into the binding releases what the shadow kept. Any other
+  tested binding keeps the last-use release. A program with no channel type compiles as before.
+  Holding a value that turns out to reach no channel is the lexical rule itself, so no program
+  observes the difference from the VM's run-time test.

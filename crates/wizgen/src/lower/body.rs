@@ -312,9 +312,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             }
             Op::ReadPath(dst, operand) => self.read_path(dst, operand),
             Op::Assign(dst, operand) | Op::Load(dst, operand) => self.assign(dst, operand),
-            Op::Store(target, operand) | Op::WritePath(target, operand) => {
+            Op::Store(target, operand) => {
+                if let Root::Local(reg) = target.root {
+                    self.forget_shadow(reg);
+                }
                 self.replace(target, operand)
             }
+            Op::WritePath(target, operand) => self.replace(target, operand),
             Op::TupleWrite(root, path, tuple, selected, _) => self.replace(
                 Place { root, path },
                 Operand::at(Root::Local(tuple), selected, Mode::Move),
@@ -356,10 +360,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 writes,
             ) => self.call_value(dst, callee, start, count, writes),
             Op::Release(reg) => {
-                if !self.cells.contains_key(&reg) {
-                    self.release(reg);
+                if self.cells.contains_key(&reg) {
+                    Ok(())
+                } else {
+                    self.release_binding(reg)
                 }
-                Ok(())
             }
             Op::Call(dst, Callee::Builtin(id), start, count, writes) => {
                 self.builtin(dst, id, start, count, writes)

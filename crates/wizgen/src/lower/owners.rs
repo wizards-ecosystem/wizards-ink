@@ -4,7 +4,7 @@ use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind};
 use cranelift::module::Module;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 use wizexec::compiled::abi;
-use wizir::code::Reg;
+use wizir::code::{Reg, Type};
 
 use super::body::Emit;
 
@@ -69,6 +69,63 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             .ins()
             .store(MemFlagsData::trusted(), empty, base, offset);
         Some(pointer)
+    }
+
+    fn shadow(&self, reg: Reg) -> Option<Reg> {
+        if !self.compiler.channels {
+            return None;
+        }
+        self.guest().body.shadow_of(reg)
+    }
+
+    fn kept(&mut self, reg: Reg) -> Result<Option<Reg>, String> {
+        let Some(shadow) = self.shadow(reg) else {
+            return Ok(None);
+        };
+        let Some(ty) = self.typing.before(self.pc, reg).and_then(Type::id) else {
+            return Ok(None);
+        };
+        Ok(self.compiler.may_hold_channel(ty)?.then_some(shadow))
+    }
+
+    pub(super) fn reserve_shadows(&mut self) {
+        let body = self.guest().body;
+        if self.compiler.channels {
+            for shadow in body.shadow_start..body.shadow_end {
+                self.owners.reserve(shadow);
+            }
+        }
+    }
+
+    // ADR-0209: the last use of a tested binding that can hold a channel leaves its value to its
+    // block's cleanup. An empty register leaves what the shadow already keeps.
+    pub(super) fn release_binding(&mut self, reg: Reg) -> Result<(), String> {
+        let Some(shadow) = self.kept(reg)? else {
+            self.release(reg);
+            return Ok(());
+        };
+        if let Some(owner) = self.take(reg) {
+            let offset = self.owners.reserve(shadow);
+            let base = self.owners.base;
+            let earlier = self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), base, offset);
+            let empty = self.b.ins().iconst(types::I64, 0);
+            let kept = self.b.ins().select(owner, owner, earlier);
+            let replaced = self.b.ins().select(owner, earlier, empty);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), kept, base, offset);
+            self.release_pointer(replaced);
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_shadow(&mut self, reg: Reg) {
+        if let Some(shadow) = self.shadow(reg) {
+            self.release(shadow);
+        }
     }
 
     pub(super) fn leave(&mut self, results: &[Value]) {

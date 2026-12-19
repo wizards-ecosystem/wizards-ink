@@ -39,7 +39,7 @@ mod vacancy;
 mod values;
 mod writebacks;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::{self, ManuallyDrop};
 
 use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -230,6 +230,7 @@ struct Compiler<'module, M> {
     task_entries: BTreeMap<TypeId, FuncId>,
     callbacks: BTreeMap<TypeId, FuncId>,
     channels: bool,
+    holders: BTreeMap<TypeId, bool>,
     tasks: bool,
     adapter_frame: usize,
 }
@@ -265,6 +266,7 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
         dispatch: BTreeMap::new(),
         task_entries: BTreeMap::new(),
         callbacks: BTreeMap::new(),
+        holders: BTreeMap::new(),
         adapter_frame: 0,
     };
     let target = compiler.declare(id)?;
@@ -361,6 +363,52 @@ impl<M: Module> Compiler<'_, M> {
 
     fn layout(&mut self, ty: TypeId) -> Result<LayoutId, String> {
         self.layouts.define(&self.program.world, ty)
+    }
+
+    /// Whether a value of `ty` can hold a channel: one is a part of it, or a part is a function
+    /// value or a type parameter, whose contents the type does not name (ADR-0209).
+    fn may_hold_channel(&mut self, ty: TypeId) -> Result<bool, String> {
+        if !self.channels {
+            return Ok(false);
+        }
+        if let Some(&known) = self.holders.get(&ty) {
+            return Ok(known);
+        }
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![ty];
+        let mut holds = false;
+        while let Some(part) = pending.pop() {
+            if !seen.insert(part) {
+                continue;
+            }
+            match self.layouts.types().get(part).cloned() {
+                Some(
+                    Shape::Chan(_) | Shape::Closure(..) | Shape::Callable(..) | Shape::Param(_),
+                ) => {
+                    holds = true;
+                    break;
+                }
+                Some(Shape::List(element) | Shape::Deque(element) | Shape::Heap(element)) => {
+                    pending.push(element);
+                }
+                Some(Shape::Map(_, value)) => pending.push(value),
+                Some(Shape::Tuple(parts)) => pending.extend(parts),
+                Some(Shape::Struct(..) | Shape::Enum(..)) => {
+                    let layout = self.layout(part)?;
+                    let row = self.layouts.layout(layout);
+                    pending.extend(row.fields.iter().map(|field| field.ty));
+                    pending.extend(
+                        row.variants
+                            .iter()
+                            .flatten()
+                            .flat_map(|variant| variant.fields.iter().map(|field| field.ty)),
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.holders.insert(ty, holds);
+        Ok(holds)
     }
 
     fn data(&mut self, layout: LayoutId, value: Static) -> Result<DataId, String> {

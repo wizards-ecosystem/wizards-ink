@@ -128,6 +128,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         for &reg in &self.guest().body.cells {
             self.owners.reserve(reg);
         }
+        self.reserve_shadows();
         let params = self.b.block_params(entry).to_vec();
         let mut next = 1 + usize::from(self.closure.is_some());
         for i in 0..self.guest().body.params.len() {
