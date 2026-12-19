@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use super::files::{
-    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
-    bound_remainder, parts,
+    ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
+    OpenMode, Removal, bound_remainder, parts,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
 
@@ -131,10 +131,7 @@ impl SimulationDriver {
                         self.load(&target)?;
                     }
                     OpenMode::Entry if self.links.contains_key(&target) => {
-                        return Err(failure(
-                            io::ErrorKind::Other,
-                            "too many levels of symbolic links",
-                        ));
+                        return Err(failure(io::ErrorKind::Other, ENTRY_IS_LINK));
                     }
                     OpenMode::Entry => {
                         if !exists && !self.others.contains(&target) && !self.is_directory(&target)

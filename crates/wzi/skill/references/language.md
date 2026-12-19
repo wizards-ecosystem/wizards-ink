@@ -863,7 +863,7 @@ carry less, and a function handed one holds exactly that. `fs.read_only(caps, pa
 `read_bytes`, `write_bytes`, `exists` (a `Result<Bool, fs.Error>`), `list_dir`, `stat`,
 `mkdir_all`, `remove_file`, `open_read` and `open_write`, each refused with
 `fs.Error.Denied` outside it or beyond its grant. `stat` follows a link and describes what it leads
-to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside its `size`. `lstat`
+to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside its `size`, which is 0 for a directory. `lstat`
 describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
 (a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
 refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an

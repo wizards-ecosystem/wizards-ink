@@ -340,6 +340,9 @@ pub enum FsReply {
     Done,
 }
 
+/// What every host answers when the entry `open_entry` names is a link.
+pub(super) const ENTRY_IS_LINK: &str = "the entry is a link";
+
 #[derive(Debug)]
 pub enum FsFailure {
     Io(io::Error),

@@ -7,7 +7,8 @@ use cap_std::fs::{Dir, OpenOptions};
 
 use super::bound_remainder;
 use super::{
-    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
+    ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
+    OpenMode, Removal,
 };
 use crate::runtime::{READ_CHUNK, gone};
 
@@ -437,7 +438,13 @@ fn open_entry(dir: &Dir, path: &Path) -> Result<std::fs::File, FsFailure> {
     } else {
         openat(&dir.open_dir(parent)?, leaf, flags, Mode::empty())
     };
-    Ok(std::fs::File::from(opened.map_err(io::Error::from)?))
+    Ok(std::fs::File::from(opened.map_err(|refused| {
+        if refused == rustix::io::Errno::LOOP {
+            io::Error::other(ENTRY_IS_LINK)
+        } else {
+            io::Error::from(refused)
+        }
+    })?))
 }
 
 /// Windows opens a link's own reparse point under `FILE_FLAG_OPEN_REPARSE_POINT`, so a link is refused after
@@ -454,7 +461,7 @@ fn open_entry(dir: &Dir, path: &Path) -> Result<std::fs::File, FsFailure> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     let opened = dir.open_with(path, &options)?.into_std();
     if opened.metadata()?.file_type().is_symlink() {
-        return Err(io::Error::other(format!("{} is a link", path.display())).into());
+        return Err(io::Error::other(ENTRY_IS_LINK).into());
     }
     Ok(opened)
 }
@@ -482,7 +489,7 @@ fn kind(found: &cap_std::fs::Metadata) -> Kind {
 fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
     Metadata {
         kind: kind(found),
-        size: found.len(),
+        size: if found.is_dir() { 0 } else { found.len() },
         modified_ms: found
             .modified()
             .ok()
