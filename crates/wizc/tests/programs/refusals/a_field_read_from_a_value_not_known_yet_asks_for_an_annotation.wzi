@@ -1,0 +1,10 @@
+// check-fail
+fn first() -> Int {
+    let held = ??? //~ WARNING hole
+    held[0]
+}
+
+fn main() uses io {
+    let allowed = fn(options) { options.groups["--allow"].is_some() } //~ ERROR cannot-infer
+    print("{allowed(1)} {first()}")
+}
