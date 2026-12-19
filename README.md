@@ -64,7 +64,9 @@ error: this program uses fs.read, which you did not allow
   = help: add --allow fs.read, or drop the flags for an open launch
 ```
 
-Run from another directory, `try` returns `NotFound("examples/site")` and the audit still closes.
+The program's first line is a comment the corpus test runner reads: it seeds the run with
+`examples/site/stock.txt` holding that text, and the checkout holds the same file. Run from
+another directory, `try` returns `NotFound("examples/site")` and the audit still closes.
 
 ## What the compiler carries
 
@@ -82,13 +84,8 @@ Run from another directory, `try` returns `NotFound("examples/site")` and the au
 
 ## Status
 
-Wizzy is experimental and distributed as source. `wzi run` uses a single-threaded bytecode
-VM. On x86-64 Linux, `wzi build` can link a standalone executable for programs the native
-backend supports. The [compiler written in Wizzy](compiler/) can compile its own source.
-The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
-compares two generations of images and native executables. Rust still supplies the
-production frontend and tools.
-[STATUS.md](STATUS.md) states each fact with its evidence; [ROADMAP.md](ROADMAP.md#program-map)
+Wizzy is experimental, source-only and not for production use. [STATUS.md](STATUS.md) states
+what works today, where it stops and the evidence for each; [ROADMAP.md](ROADMAP.md#program-map)
 says what comes next.
 
 ## Install and run
@@ -104,8 +101,7 @@ cargo install --path crates/wzi --locked
 wzi run examples/site/audit.wzi
 ```
 
-A release archive holds the same toolchain under `bin/`. Keep the extracted folder intact, put
-its `bin` directory on your `PATH`, and start in the directory where you keep your projects:
+Then start a project from the directory where you keep your projects:
 
 ```sh
 wzi new hello_wizzy
@@ -121,10 +117,9 @@ One test passes and the program prints `Hello, Wizzy!`.
 
 - [Writing Wizzy](docs/wizzy.md) teaches the language on one page. The
   [specification](docs/spec/README.md) gives the exact rules.
-- Working with an agent? Start with `wzi skill show`. Try
-  `wzi query expectedType --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21`
-  to ask the compiler what belongs in the blank. The [agent guide](site/src/content/docs/guides/agents.mdx)
-  walks through the repair.
+- Working with an agent? Start with `wzi skill show`. The
+  [agent guide](site/src/content/docs/guides/agents.mdx) shows how to ask the compiler what
+  belongs in a typed hole and walks through the repair.
 - The [documentation map](docs/README.md) points to each subsystem.
   Read [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md) to contribute.
   [SUPPORT.md](SUPPORT.md) and [SECURITY.md](SECURITY.md) explain how to ask for help or report an issue.

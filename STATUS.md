@@ -17,7 +17,7 @@ Wizzy is **experimental, source-only, and not for production use.** The workspac
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee, and a program cannot ask for the same result under a different schedule ([ADR-0182](docs/decisions/0182-scope-deterministic-leaves-the-language.md)) | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Built at M6 (G-096 in progress): `Arena`, `Handle`, `Graph` and `Link` are prelude types written in Wizzy, with `a[h]`, `g[n]` and `g[l]` as checked index places and `for` over an arena, on the VM and the native tier; the tree-walker refuses a domain place. A domain shows its tag and slots, and persists through `snapshot`/`restore` and the plain records std.json encodes rather than ADR-0206 item 11's direct encodings; a handle has no plain form yet. `domains_retired` and `domain_slots_reclaimed` count at an arena's final release, not as a drain cursor advances, because a slot list drains wholesale. Not built: the `arena full` panic names no place. The ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md), [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) |
 | Proofs | T2 authority soundness, T8 capability safety and T9 manifest soundness (law 1), T3 and T4 value semantics and exclusivity (law 2), T10 and T11 transfer and cleanup (law 3), T7 scope and termination quiescence and T12 fault containment (law 4), T13 simulation adequacy (law 6) and T1 type soundness, on which laws 2 and 3 rest, are `argued` on paper in [the argued cases](docs/formal/arguments.md), each with its premises and an adversarial matrix of corpus programs; T5 data-race freedom (law 5) and T6 production preemption are `specified`, T5 until the multicore runtime exists; none is `mechanized`. An ignored sweep runs every schedule of each concurrent law program on the oracle, counting owners at every step, for a program of at most 256 schedules of at most 100,000 steps; a larger one is named, not explored | [formal design](docs/design/formal.md) |
-| Release | [Progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations and `wizir`, `wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizbin` have none | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | [Progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations; `wizir`, `wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm`, which the release workflow also publishes, have none | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 Versions name gates, not maturity. Gate versions start at `v0.3`, to which M0 to M3 belong;
@@ -249,12 +249,12 @@ plugins, `supervise` and graph domains.
   an image from another producer is confined by effect, not by scope.
 - **The compiler written in Wizzy is partial.** Its offline loader reads path dependencies and
   cached registry trees, verifies signed releases and selects dependencies for an explicit
-  target. It checks trust records for tool-free build steps, including native library digests.
-  Steps that pin external executables still report `not-yet`.
+  target. It checks trust records for build steps, including native library digests; the digests of
+  the external executables a step pins come from the Rust host.
   The migration rehearsal exercises both directions
-  of an import across levels. It checks and lowers a `???` with a settled type.
-  A hole without an inferred type, a move from a linear field and effectful cleanup that needs a drop
-  plan can still return `not-yet`.
+  of an import across levels. It checks and lowers a `???` whether or not its type is inferred.
+  Its effect analysis can still return `not-yet` for effects through an inferred function row, a
+  body the checker did not type or a generated function with no body.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
@@ -269,9 +269,12 @@ plugins, `supervise` and graph domains.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - `wzi reduce` stops a test run that passes its timeout by killing the run's process group on Unix; on
   Windows it kills only the test's own process, so a child the test started can outlive the run.
-- The WIR-M verifier derives register representations and uses compiler-declared narrowings where an
-  instruction's result is `Any`. G-113 requires verification of everything the engines rely on and a
-  passing mutate-then-run check on images the Wizzy compiler emits
+- The WIR-M verifier, for image format 12, derives every register's type from the image's type table,
+  each body's entry and the frames and annotations the compiler declares. It checks that each operand
+  has the representation its instruction needs and that the types reaching a frame are within it.
+  Which facts of an image native code relies on has not been traced against these checks. G-113
+  requires verification of everything the engines rely on and a passing mutate-then-run check on
+  images the Wizzy compiler emits
   ([ADR-0225](docs/decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)).
 - No check ties `G-EVIDENCE` and `R-DIRTY` to a test. Only a native library's callbacks reach them, no corpus
   program loads a native library, and the VM records no rule firings, so the corpus's Core gate exempts both.
@@ -313,8 +316,10 @@ Go, and it says nothing about variance across machines. Every retained run is at
 ## Release readiness
 
 The crate names `wzi`, `wizc`, `wizrt` and `wizrun` are reserved on crates.io as `0.0.0`
-placeholders, which are not released toolchains; `wizir`, `wizexec`, `wizcomp`, `wizgen` and `wizvm`, which `wizc` depends on, and
-`wizbin`, the executable runtime, have no reservation.
+placeholders, which are not released toolchains. The [release workflow](.github/workflows/release.yml)
+also publishes `wizir`, `wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm`, which `wizc` and `wzi`
+depend on; those names have no reservation. `wizbin` and `wizbin-component`, the static process
+entries a standalone executable links, ship inside the x86-64 Linux archives and are not published to crates.io.
 There is no supported toolchain release or released editor integration.
 The [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under

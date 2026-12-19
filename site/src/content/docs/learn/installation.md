@@ -15,7 +15,7 @@ Run `wzi --version` in a new terminal, then follow [Your first project](../first
 
 ## Build from source
 
-The source repository opens to the public with the first preview release. Until then these steps are for contributors who already have access.
+The source repository is not public yet. Until it is, these steps are for contributors who already have access.
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`. The distribution
 locations are [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
@@ -34,7 +34,10 @@ and [wzi on crates.io](https://crates.io/crates/wzi).
      host's toolchain ships its own linker, so nothing else is needed. The MSVC host needs the
      build tools the rustup installer offers, and it has not been run.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
-     build.
+     build. macOS has never been exercised.
+
+   `wzi build` links a standalone executable on x86-64 Linux only.
+
 3. Clone the repository and install the toolchain.
 
    ```sh
