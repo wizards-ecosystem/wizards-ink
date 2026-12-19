@@ -19,6 +19,16 @@ remain authoritative, and a snippet that disagrees with them is evidence for the
 | `answer-key.md` | Each question's answer with its evidence in `expected/`; never shown to readers |
 | `protocol.md` | Recruitment, independence, timing, scoring, the repair rule and the analysis |
 
+## Prepare a reader packet
+
+From the repository, run
+`python3 evals/predictability/packet.py <full-study-commit> R1 1 /outside/study/R1-1.zip`.
+Choose R1 to R6 and sitting 1 or 2. Retain the printed revision and packet SHA-256
+with the facilitator, not the reader. Give the fresh reader only the extracted
+packet: the unmodified sheet and eight source files in numbered reading order.
+Keep the repository, answer keys and tools out of phase 1. Preparing a packet
+neither runs nor qualifies a session; the [protocol](protocol.md) still applies.
+
 ## Checking the keys
 
 No test runs the snippets at the moment; the keys in `expected/` were last compared with
