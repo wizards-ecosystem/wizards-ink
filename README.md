@@ -93,6 +93,23 @@ says what comes next.
 
 ## Install and run
 
+### From a Linux x86-64 toolchain archive
+
+Extract the entire archive, keeping `bin/` and `lib/` together, and add the extracted
+`bin/` directory to your PATH. From a directory where you want a new project:
+
+```sh
+wzi new hello_wizzy
+cd hello_wizzy
+wzi check
+wzi test --deny-all
+wzi run --allow io
+```
+
+This path does not require the source checkout or its examples.
+
+### From source
+
 You need Git, [rustup](https://rustup.rs/) and a system linker
 ([installation](site/src/content/docs/learn/installation.md)). The crates.io `wzi` is an empty
 placeholder, so build from the checkout:
@@ -105,6 +122,8 @@ wzi run examples/site/audit.wzi
 ```
 
 ## Where to go next
+
+In a source checkout:
 
 - [Writing Wizzy](docs/wizzy.md) teaches the language on one page. The
   [specification](docs/spec/README.md) gives the exact rules.
