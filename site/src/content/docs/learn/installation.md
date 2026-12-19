@@ -33,7 +33,9 @@ and [wzi on crates.io](https://crates.io/crates/wzi).
      host's toolchain ships its own linker, so nothing else is needed. The MSVC host needs the
      build tools the rustup installer offers, and it has not been run.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
-     build.
+     build. macOS has never been exercised.
+
+   `wzi build` links a standalone executable on x86-64 Linux only.
 3. Clone the repository and install the toolchain.
 
    ```sh
