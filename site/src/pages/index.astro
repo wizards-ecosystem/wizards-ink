@@ -58,17 +58,28 @@ const structuredData = {
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
       <div class="hero-copy">
-        {!publicDocs && (
-          <p class="eyebrow">
-            Wizzy <span>Source preview</span>
-          </p>
-        )}
+        <p class="eyebrow">
+          Wizzy{" "}
+          <span>
+            {publicDocs
+              ? "Experimental, not for production use"
+              : "Source preview"}
+          </span>
+        </p>
         <h1 id="hero-title">
-          Systems programming <em>without the ceremony.</em>
+          Simple source. <em>Sophisticated compiler.</em>
         </h1>
         <p class="hero-lede">
-          Wizzy gives you memory safety without lifetime annotations. Tasks stay
-          inside their scope, and code declares what it needs to do.
+          Wizzy is an experimental language for durable backend and userland
+          software, built on{" "}
+          <a href={sitePath("design/vision/#the-thesis")}>one thesis</a>. It is
+          designed and checked for memory safety at its language boundary,
+          without lifetime syntax. The checks are implemented and tested, with
+          no independent audit or machine-checked proof;{" "}
+          <a href={sitePath("project/status/#known-defects-and-limitations")}>
+            the known limitations
+          </a>{" "}
+          list what is open.
         </p>
         <div class="actions">
           <a
@@ -211,7 +222,7 @@ const structuredData = {
         </h2>
         <p>
           {publicDocs
-            ? "Follow the language, compiler, and tools."
+            ? "Experimental and not for production use. No release has been published. See what works today and where it stops."
             : "Source-only and not for production. See supported platforms, tests, and current limits."}
         </p>
         <div class="actions detail-links">
@@ -224,7 +235,10 @@ const structuredData = {
       {publicDocs ? (
         <div>
           <h2 id="invitation-title">Downloads</h2>
-          <p>Platform archives, the crate, and installation instructions.</p>
+          <p>
+            No release archive exists yet. See the planned release targets and
+            how to build the toolchain from source.
+          </p>
           <div class="actions detail-links">
             <a href={sitePath("downloads/")}>Find the toolchain</a>
             <a href={sitePath("guides/agents/")}>Use Wizzy with AI</a>
