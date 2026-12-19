@@ -452,6 +452,17 @@ Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
 
 Every signature, with its effect, is in the [prelude inventory](spec/prelude-inventory.md).
 
+`http.serve(listener, handler)` answers each connection on its own task and runs the handler
+under `supervise`, so a handler that panics answers 500 on its own connection and the service
+keeps serving. This service narrows its root into a listener and a secrets source:
+
+[examples/v0.3/http_service.wzi](../examples/v0.3/http_service.wzi)
+
+Started with the command in its header, it prints `listening on :8080` and the preview token.
+`GET /greet?name=Ada%20L` answers 200 with `content-type: application/json` and the body
+`{"name":"Ada L","message":"Hello, Ada L!"}`, `/health` answers `up`, an unknown path 404, and
+`/preview` 401 unless the request's `x-preview-token` header carries the printed token.
+
 ## The command line
 
 | Command | What it does |

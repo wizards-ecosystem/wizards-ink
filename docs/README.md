@@ -56,7 +56,7 @@ or teaches around it without restating it.
 | --- | --- | --- |
 | The thesis, why its parts belong together, the bet, identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The README quotes the thesis sentence byte for byte; positioning and the site link it |
 | What a program means | [spec/](spec/README.md) | Design pages give rationale and yield to the chapter where they differ |
-| How to write Wizzy correctly and idiomatically | [wizzy.md](wizzy.md) | It yields to the spec where they differ, and includes its samples from corpus files by path; the skill's `language.md`, the site's Writing Wizzy page, its Markdown twin and `llms-small.txt` are generated from it |
+| How to write Wizzy correctly and idiomatically | [wizzy.md](wizzy.md) | It yields to the spec where they differ, and includes its samples from corpus files by path; the skill's `language.md`, the site's language tour page, its Markdown twin and `llms-small.txt` are generated from it |
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
 | The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
