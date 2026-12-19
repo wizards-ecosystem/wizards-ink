@@ -1492,10 +1492,11 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
-To rehearse a language transition on a disposable compiler copy, build stage 0
-with `rehearsal-level`. The [reviewed resolutions](../../scripts/byte-count.patch)
-keep byte offsets and wire lengths in UTF-8 bytes. When a call changes, review
-the unit it needs and update the patch with paths relative to `compiler/`.
+To rehearse a language transition on a disposable copy of every package in the
+repository, build stage 0 with `rehearsal-level`. The
+[reviewed resolutions](../../scripts/byte-count.patch) keep byte offsets and
+wire lengths in UTF-8 bytes. When a call changes, review the unit it needs and
+update the patch with paths relative to the repository root.
 
 ```sh
 cargo build --release --locked -p wzi --bin wzi --features rehearsal-level
@@ -1512,11 +1513,16 @@ python3 scripts/rehearse_migration.py --wzi ../rehearsal/bin/wzi \
     --resolutions scripts/byte-count.patch --out ../migration-wizzy
 ```
 
-The [rehearsal](../../scripts/rehearse_migration.py) verifies that refusal
-and preview leave the copy unchanged, applies the preview, then checks the
-migrated compiler. It compares the syntax and formatting of the same Unicode
-program before and after migration. The output directory retains the reports,
-source and toolchain fingerprints, and the migrated package. With an installed
+The [rehearsal](../../scripts/rehearse_migration.py) copies the tracked tree
+and takes each directory with a `wzi.toml` in turn. A package that does not
+check at the current level is recorded with its first diagnostic code and left
+alone. For every other package it verifies that refusal and preview leave the
+copy unchanged, applies the preview, then checks the migrated package. The
+compiler must show the refusal, and the rehearsal compares the syntax and
+formatting of the same Unicode program before and after its migration. Sources
+with no package file have no level to migrate and are not rehearsed. The output
+directory retains the reports, source and toolchain fingerprints, and each
+migrated package. With an installed
 Wizzy compiler, the rehearsal also checks that `toolchain.toml`, the standard
 sources, `wizfiles` and `wizhost` stay unchanged.
 

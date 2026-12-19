@@ -143,11 +143,12 @@ polls a night.
 ### Compiler migration rehearsal
 
 The `rehearsal-level` CI job checks the compatibility fixtures. To exercise the synthetic
-transition on the compiler package, use the reviewed [byte-count decisions](scripts/byte-count.patch).
+transition on every package of the repository, use the reviewed
+[byte-count decisions](scripts/byte-count.patch).
 When a call changes, check whether it measures a byte length or indexes a string.
 Wire lengths, byte spans and storage limits use UTF-8 bytes. Slices that remove
 known text can use character positions at both ends. Keep patch paths relative to
-`compiler/` and use a fresh evidence directory outside the checkout.
+the repository root and use a fresh evidence directory outside the checkout.
 
 ```sh
 cargo build --locked --release -p wzi --features rehearsal-level
@@ -155,11 +156,16 @@ python3 scripts/rehearse_migration.py --wzi target/release/wzi \
   --resolutions scripts/byte-count.patch --out ../compiler-migration
 ```
 
-The runner checks a disposable copy, verifies that the original migration refusal preserves
-every file, and applies the reviewed patch before calling `wzi fix --to rehearsal` again.
-It checks the migrated package and compares the two compiler builds' syntax and formatting
-dump for a UTF-8 program. The evidence directory holds the source copy, command results,
-and hashes for the toolchain, patch, source trees and probe output.
+The runner copies the tracked tree and rehearses each directory with a `wzi.toml` from that
+copy. A package that does not check at the current level is recorded with its first
+diagnostic code and not migrated. For every other package it previews `wzi fix --to rehearsal`;
+where the preview is refused, it verifies that the refused migration preserves every file and
+applies the package's reviewed resolutions before previewing again. It then migrates and
+checks the package, and fails if any package stops along the way. The compiler must show the
+refusal, and its syntax and formatting dump for a UTF-8 program must not change. Sources with
+no package file have no level to migrate and are not rehearsed. The evidence directory holds
+the source copy, each package's command results and migrated tree, and a manifest with every
+package's outcome and hashes for the toolchain, patch, source trees and probe output.
 
 ## Handing work to main
 

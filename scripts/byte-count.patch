@@ -1,5 +1,5 @@
---- a/src/foreign.wzi
-+++ b/src/foreign.wzi
+--- a/compiler/src/foreign.wzi
++++ b/compiler/src/foreign.wzi
 @@ -1395,7 +1395,7 @@
  pub fn integer(text: String, signed: Bool) -> Int? {
      let negative = signed && text.starts_with("-")
@@ -9,8 +9,8 @@
      } else {
          text
      }
---- a/src/interface_model.wzi
-+++ b/src/interface_model.wzi
+--- a/compiler/src/interface_model.wzi
++++ b/compiler/src/interface_model.wzi
 @@ -21,7 +21,7 @@
  }
 
@@ -20,8 +20,8 @@
      "{tag}({payload})"
  }
 
---- a/src/layout.wzi
-+++ b/src/layout.wzi
+--- a/compiler/src/layout.wzi
++++ b/compiler/src/layout.wzi
 @@ -407,7 +407,7 @@
 
  /// The columns `text` takes: for ASCII with no carriage return, one a byte.
@@ -31,8 +31,8 @@
      if bytes == text.len() && !text.contains("\r") { bytes } else { unicode.width(text) }
  }
 
---- a/src/loader.wzi
-+++ b/src/loader.wzi
+--- a/compiler/src/loader.wzi
++++ b/compiler/src/loader.wzi
 @@ -589,7 +589,7 @@
  }
 
@@ -51,8 +51,8 @@
          if !name.ends_with(".wzi") || name.contains("/") {
              continue
          }
---- a/src/lock.wzi
-+++ b/src/lock.wzi
+--- a/compiler/src/lock.wzi
++++ b/compiler/src/lock.wzi
 @@ -246,9 +246,9 @@
      let version = try version_of(row)
      let (written, source_at) = try manifest.required(row, "source")
@@ -65,8 +65,8 @@
      } else {
          return Err(manifest.invalid(row, source_at, "`{written}` is not a source"))
      }
---- a/src/lower_world.wzi
-+++ b/src/lower_world.wzi
+--- a/compiler/src/lower_world.wzi
++++ b/compiler/src/lower_world.wzi
 @@ -117,7 +117,7 @@
      }
      module
@@ -76,8 +76,8 @@
          .split("/")
          .filter(fn(part) { part != "" && part != "." })
          .join("/")
---- a/src/lsp_wire.wzi
-+++ b/src/lsp_wire.wzi
+--- a/compiler/src/lsp_wire.wzi
++++ b/compiler/src/lsp_wire.wzi
 @@ -231,6 +231,6 @@
  }
 
@@ -86,8 +86,8 @@
 +    io.write("Content-Length: {text.encode_utf8().len()}\r\n\r\n{text}")
      io.flush()
  }
---- a/src/manifest.wzi
-+++ b/src/manifest.wzi
+--- a/compiler/src/manifest.wzi
++++ b/compiler/src/manifest.wzi
 @@ -278,7 +278,7 @@
      }
      var built = List<Step>()
@@ -136,8 +136,8 @@
      let last = parts.len() - 1
      if last == 0 {
          return rest == ""
---- a/src/merge_clauses.wzi
-+++ b/src/merge_clauses.wzi
+--- a/compiler/src/merge_clauses.wzi
++++ b/compiler/src/merge_clauses.wzi
 @@ -137,7 +137,7 @@
          Some(clause) => clause
          None => {
@@ -187,8 +187,8 @@
 -}
 +    "{text.byte_slice(0..start)}{replacement}{text.byte_slice(end..text.encode_utf8().len())}"
 +}
---- a/src/parser.wzi
-+++ b/src/parser.wzi
+--- a/compiler/src/parser.wzi
++++ b/compiler/src/parser.wzi
 @@ -193,7 +193,7 @@
  /// Whether the token `ahead` is spelled `word`, decided by length before any byte is compared.
  pub fn spelled(p: Parser, ahead: Int, word: String) -> Bool {
@@ -198,8 +198,8 @@
  }
 
  fn is_gap(kind: TokenKind) -> Bool {
---- a/src/prefix_plan.wzi
-+++ b/src/prefix_plan.wzi
+--- a/compiler/src/prefix_plan.wzi
++++ b/compiler/src/prefix_plan.wzi
 @@ -263,7 +263,7 @@
                      found.fills[at] = Some("")
                      removed = true
@@ -209,8 +209,8 @@
                      == starts[at] => {
                      found.fills[at] = None
                      removed = true
---- a/src/prefix_shape.wzi
-+++ b/src/prefix_shape.wzi
+--- a/compiler/src/prefix_shape.wzi
++++ b/compiler/src/prefix_shape.wzi
 @@ -156,7 +156,7 @@
 
  fn write(w: inout Writer, part: String) {
@@ -220,8 +220,8 @@
  }
 
  fn fill(w: inout Writer) {
---- a/src/query_accounting.wzi
-+++ b/src/query_accounting.wzi
+--- a/compiler/src/query_accounting.wzi
++++ b/compiler/src/query_accounting.wzi
 @@ -111,7 +111,7 @@
      if let Some(field) = request.stopped {
          return Err(failure(request.limits, field))
@@ -231,8 +231,8 @@
      let source_limit = request.limits.source_bytes
      if bytes > source_limit {
          return Err(stop(&request, "source_bytes"))
---- a/src/query_explanations.wzi
-+++ b/src/query_explanations.wzi
+--- a/compiler/src/query_explanations.wzi
++++ b/compiler/src/query_explanations.wzi
 @@ -22,7 +22,7 @@
      if !text.starts_with("# ") || !text.ends_with("\n") {
          return Err("{filename}: expected a heading and a final newline")
@@ -242,8 +242,8 @@
      var found = Map<String, String>()
      for section in sections {
          let parts = section.split("\n\n")
---- a/src/query_service.wzi
-+++ b/src/query_service.wzi
+--- a/compiler/src/query_service.wzi
++++ b/compiler/src/query_service.wzi
 @@ -765,17 +765,17 @@
          let target = match program.target {
              Target.File(path) | Target.Project(path) | Target.Virtual(path) => path
@@ -267,8 +267,8 @@
      }
      let limits = [
          ("program targets", programs.len(), 128),
---- a/src/query_stdio.wzi
-+++ b/src/query_stdio.wzi
+--- a/compiler/src/query_stdio.wzi
++++ b/compiler/src/query_stdio.wzi
 @@ -78,7 +78,7 @@
              Ok(result) => json.write(Success(id, ok: true, result))
              Err(why) => json.write(failure(id, tool_json.query_failure(why)))
@@ -278,8 +278,8 @@
              tool_wire.write_line(
                  failure(id, tool_limits.detail(input.limits, "answer_bytes")),
              )
---- a/src/reduce_edits.wzi
-+++ b/src/reduce_edits.wzi
+--- a/compiler/src/reduce_edits.wzi
++++ b/compiler/src/reduce_edits.wzi
 @@ -70,6 +70,6 @@
          parts.push(edit.replacement)
          cursor = max(cursor, edit.end)
@@ -288,8 +288,8 @@
 +    parts.push(text.byte_slice(cursor..text.encode_utf8().len()))
      parts.join("")
  }
---- a/src/reduce_search.wzi
-+++ b/src/reduce_search.wzi
+--- a/compiler/src/reduce_search.wzi
++++ b/compiler/src/reduce_search.wzi
 @@ -80,7 +80,7 @@
          Ok((text, _)) => text
          Err(_) => return Ok(false)
@@ -317,8 +317,8 @@
              return Ok(())
          }
      }
---- a/src/reduce_tree.wzi
-+++ b/src/reduce_tree.wzi
+--- a/compiler/src/reduce_tree.wzi
++++ b/compiler/src/reduce_tree.wzi
 @@ -101,7 +101,7 @@
              candidates.push(replaced(program.text, start, end, view.text(syntax, sub)))
          }
@@ -328,8 +328,8 @@
                  candidates.push(replaced(program.text, start, end, literal))
              }
          }
---- a/src/repl_compile.wzi
-+++ b/src/repl_compile.wzi
+--- a/compiler/src/repl_compile.wzi
++++ b/compiler/src/repl_compile.wzi
 @@ -284,7 +284,7 @@
          json.Value.Null
      } else {
@@ -339,8 +339,8 @@
          )
      }
      var fields = [
---- a/src/repl_names.wzi
-+++ b/src/repl_names.wzi
+--- a/compiler/src/repl_names.wzi
++++ b/compiler/src/repl_names.wzi
 @@ -278,14 +278,14 @@
          let (text, count) = edited(item, at, edits) ?? return None
          changed_items.push(text)
@@ -377,8 +377,8 @@
      }
      at
  }
---- a/src/toml.wzi
-+++ b/src/toml.wzi
+--- a/compiler/src/toml.wzi
++++ b/compiler/src/toml.wzi
 @@ -348,7 +348,7 @@
      }
      let found = c.text.byte_slice(from..c.at)
@@ -397,8 +397,8 @@
              parts.push(decoded)
              run = c.at
          } else if control_at(c) {
---- a/src/tool_limits.wzi
-+++ b/src/tool_limits.wzi
+--- a/compiler/src/tool_limits.wzi
++++ b/compiler/src/tool_limits.wzi
 @@ -48,8 +48,8 @@
  pub fn answer(machine: Bool, limits: Limits, output: String, errors: String)
      uses io, proc
@@ -410,8 +410,8 @@
          refuse(machine, limits, "answer_bytes")
      }
  }
---- a/src/tool_lsp.wzi
-+++ b/src/tool_lsp.wzi
+--- a/compiler/src/tool_lsp.wzi
++++ b/compiler/src/tool_lsp.wzi
 @@ -342,7 +342,7 @@
      var encoded = List<String>()
      for reply in replies {
@@ -421,8 +421,8 @@
          if bytes > remaining {
              let (code, message) = query_accounting.failure(limits, "answer_bytes")
              return Err("{code}: {message}")
---- a/src/tool_mcp.wzi
-+++ b/src/tool_mcp.wzi
+--- a/compiler/src/tool_mcp.wzi
++++ b/compiler/src/tool_mcp.wzi
 @@ -936,7 +936,7 @@
      }
      let result = tool_result(connection.phase, outcome)
@@ -432,8 +432,8 @@
          return tool_reply(connection, id, refusal(limits, "answer_bytes"))
      }
      if let Ok(_) = outcome {
---- a/src/tool_sarif.wzi
-+++ b/src/tool_sarif.wzi
+--- a/compiler/src/tool_sarif.wzi
++++ b/compiler/src/tool_sarif.wzi
 @@ -90,7 +90,7 @@
      match report(rows, explanations, release) {
          Ok(found) => {
@@ -456,8 +456,8 @@
          } else {
              path
          }
---- a/src/tool_transition.wzi
-+++ b/src/tool_transition.wzi
+--- a/compiler/src/tool_transition.wzi
++++ b/compiler/src/tool_transition.wzi
 @@ -148,11 +148,11 @@
          "Authority transition for {sources.file} at base revision {sources.revision} (candidate not published)",
          "Assessment: {found.overall}; public authority-bound compatibility: {found.public_compatibility}",
@@ -472,8 +472,8 @@
          )
      }
      if let Some(reason) = found.reason {
---- a/src/wirm.wzi
-+++ b/src/wirm.wzi
+--- a/compiler/src/wirm.wzi
++++ b/compiler/src/wirm.wzi
 @@ -2116,7 +2116,7 @@
      lines.push("domains {program.domains}")
      lines.push("conformances {program.conformances}")
@@ -483,3 +483,12 @@
      }
      for site in program.components {
          lines.push("component {site.module} {site.item} {site.declaration}")
+--- a/crates/wizc/tests/programs/levels/rehearsal/byte_count_needs_a_decision/src/main.wzi
++++ b/crates/wizc/tests/programs/levels/rehearsal/byte_count_needs_a_decision/src/main.wzi
+@@ -2,5 +2,5 @@
+ // to: rehearsal
+ fn main() uses io {
+     let word = "déf"
+-    print("{word.byte_count()}")
++    print("{word.encode_utf8().len()}")
+ }
