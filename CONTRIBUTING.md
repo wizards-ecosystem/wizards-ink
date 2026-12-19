@@ -117,7 +117,7 @@ outside the project. Pull requests never use a self-hosted runner.
 Linux jobs select `[self-hosted, Linux, X64, wizzy-ci]`. In a public repository,
 the test and standalone matrices also cover Windows and macOS on GitHub-hosted runners.
 The [site build](.github/workflows/site.yml) uses the self-hosted Linux runner on
-relevant pushes to `main` or on request. Run `verify.py night` separately from Actions.
+request. Run `verify.py night` separately from Actions.
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A landing-check failure blocks moving `main`. A night's or a deep check's finding is fixed by the lane whose

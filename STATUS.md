@@ -49,8 +49,9 @@ toolchain runs. A crate version names the gate it corresponds to
 [CI](.github/workflows/ci.yml) runs on request or at release. Its test and standalone
 jobs run on self-hosted Linux and add GitHub-hosted Windows and macOS only in a public
 repository. [Pull request checks](.github/workflows/pr.yml) run only in a public repository.
-The [site build](.github/workflows/site.yml) runs on self-hosted Linux on relevant pushes
-to `main` or on request. These definitions do not qualify a host.
+The [site build](.github/workflows/site.yml) runs on self-hosted Linux on request. No
+self-hosted runner has been online since 2026-12-14, so the Linux jobs do not start.
+These definitions do not qualify a host.
 
 The [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and
 the Linux reference host's retained compiler-memory, AddressSanitizer, soak, coverage,

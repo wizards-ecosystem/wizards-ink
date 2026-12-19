@@ -1,40 +1,6 @@
 name: site
 
-# Pushes to main come only from the integrator, so the build runs on the self-hosted runner.
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/site.yml"
-      - ".github/workflows/ci.yml"
-      - "site/**"
-      - "editors/**"
-      - "scripts/generate_agent_reference.mjs"
-      - "scripts/verify.py"
-      - "docs/**"
-      - "examples/**"
-      - "benchmarks/memory/**"
-      - "crates/wizc/**"
-      - "crates/wizexec/**"
-      - "crates/wizgen/**"
-      - "crates/wizwasm/**"
-      - "crates/wizir/**"
-      - "crates/wizrt/**"
-      - "crates/wizrun/**"
-      - "crates/wzi/**"
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "AGENTS.md"
-      - "CONTRIBUTING.md"
-      - "GOVERNANCE.md"
-      - "LICENSE-APACHE"
-      - "LICENSE-MIT"
-      - "README.md"
-      - "ROADMAP.md"
-      - "SECURITY.md"
-      - "STATUS.md"
-      - "SUPPORT.md"
-      - "rust-toolchain.toml"
   workflow_dispatch:
 
 permissions:
