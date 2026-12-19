@@ -31,7 +31,7 @@ toolchain runs. A crate version names the gate it corresponds to
 | --- | --- | --- |
 | Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision and an accepted program |
 | Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the VM, the native tier and the test-only tree walker | Native code lowers 128-bit arithmetic, raw `%` and byte operations directly; portable bytecode v1 refuses the domains |
-| Bytecode VM | The engine behind `wzi run`, `wzi test` and the REPL | Structured concurrency runs on the VM. [ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md) |
+| Bytecode VM | The engine behind `wzi run`, `wzi test` and the REPL | Structured concurrency runs on the VM and as native code. [ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md) |
 | Tree walker | A test-only reference, in-process; no command reaches it | Shared non-concurrent subset only; it refuses concurrency explicitly, and it goes once an independent Core reference covers what it checks |
 | Independent semantic checks | Mathematical integer expectations check integer arithmetic; the bounded Core references that covered calls, control, snapshot captures, owner delivery, cleanup and suspension are not in the tree. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source and memory-rewrite inspections are implemented and tested | [Selected conformance and sensitivity evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `80cf76c`, on which G-023 is held ([declaration](docs/declarations/m1.md)); the current checks include the WIR-M verifier on every compiled program, the corpus on both engines and the [generated differential and metamorphic samples](crates/wizc/tests/differential.rs). The reference oracle in `crates/wizcore` runs Core's sequential, cleanup and concurrent rules (tasks, scopes, channels, cancellation, `supervise` and the fuel scheduler), and the corpus requires the VM's output from every program inside its coverage and replays every distinct PCT schedule of the concurrent ones ([ADR-0224](docs/decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)): the commit tier judges every program that claims a Core rule and a fixed third of the rest, and the full sweep in the nightly soak fails if it judges fewer than 375 corpus `run` programs. Both engines charge scheduling fuel at a loop's back-edge, at a counted loop's increment and at each call or task entry, as Core charges one unit an iteration under `[R-SCHEDULE]` and one an entry, and the WIR-M verifier refuses a body with a cycle that passes neither a back-edge nor an increment |
 | Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface acceptance programs run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/declarations/m1.md)). All eight run as native code in the corpus comparison |
@@ -238,9 +238,12 @@ plugins, `supervise` and graph domains.
   a local directory its user writes; a signed snapshot is a
   [decision point](ROADMAP.md#decision-points) due before any public registry exists
   ([ADR-0223](docs/decisions/0223-eight-corrections-close-the-security-audit.md)).
-- **Supervision bounds call depth and component fuel only.** A supervised child can exhaust process
-  memory, which aborts the process, or hold its parent open through a `close` that blocks; a
-  `supervise` contains panics, resource limits and component traps, not memory or time.
+- **Supervision does not bound time or memory the guest budget leaves out.** A `supervise` contains
+  panics, resource limits (call depth, the guest memory budget and component fuel) and component
+  traps. A supervised child can still hold its parent open through a `close` that blocks, and memory
+  the budget does not count, such as a native library's, or a failed host allocation still ends the
+  process. Containing a guest memory limit is `implemented`: no test exceeds the budget inside a
+  `supervise`.
 - **WIR-M images run inside the toolchain.** A launch is derived from the verified image's own code:
   the effects of the host operations and the native bindings it can reach from its entry
   ([ADR-0237](docs/decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)); no command
@@ -279,12 +282,16 @@ plugins, `supervise` and graph domains.
 - No check ties `G-EVIDENCE` and `R-DIRTY` to a test. Only a native library's callbacks reach them, no corpus
   program loads a native library, and the VM records no rule firings, so the corpus's Core gate exempts both.
   `crates/wizc/tests/native_binding.rs` runs those callbacks; weakening it leaves the gate green.
-- A running program has no memory budget. The guest call-depth budget stops explicit
-  recursion near its 65,536 default, but implicit cleanup is exempt and depth bounds neither
-  total live frames, task creation, memory nor steps
-  ([spec 07](docs/spec/07-errors.md#guest-call-depth-budget)), so a `close` that creates a
-  resource in its own cleanup grows memory until the host aborts the process. A memory budget
-  is future work, not an M1 repair.
+- The guest memory budget does not count everything. Every execution has one budget its tasks share,
+  2 GiB by default and at most, which `wzi run`, `wzi test` and `wzi repl` set with `--max-memory`;
+  reaching it stops the allocating task with the typed `guest-memory` resource limit on the VM and as
+  native code ([spec 07](docs/spec/07-errors.md#guest-memory-budget)). That is `implemented`, and
+  `tested` only for a limit of zero. The budget leaves out implicit cleanup frames, values with no
+  fields, the runtime's own task and scope records, native libraries, components and the compiler,
+  and `wzi build` takes no such option, so an executable carries the default. The guest call-depth
+  budget stops explicit recursion near its 65,536 default and exempts implicit cleanup
+  ([spec 07](docs/spec/07-errors.md#guest-call-depth-budget)), so a `close` that creates a resource
+  with no fields in its own cleanup is not known to be bounded by either budget.
 - The closed scalar v1 contract's [qualification procedure](docs/os-userland.md#scalar-compiler-handoff)
   requires a source-bound two-clean-build comparison, which remains pending. A passing
   measurement would not establish reproducible compiler binaries, package builds, other
