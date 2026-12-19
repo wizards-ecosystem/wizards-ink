@@ -1,0 +1,25 @@
+// run
+// rules: P-CAP, P-DRIVER, P-HOST
+// file: data/notes.txt hello
+// directories: data/sub/deep
+// world: {"links": {"/data/sub/up": "../notes.txt", "/data/latest": "sub/deep"}}
+import std.fs
+
+fn shown(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(path) => path
+        Err(error) => "{error}"
+    }
+}
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
+    let data = try fs.read_only(caps, "data")
+    for name in ["notes.txt", "sub/up", "latest", "latest/new.txt", "."] {
+        let canonical = shown(fs.canonical(data, name))
+        let entry = shown(fs.canonical_entry(data, name))
+        print("{name}: {canonical}, as an entry {entry}")
+    }
+    print("data/latest/..: {shown(fs.canonical("data/latest/.."))}")
+    print("data/sub/up as an entry: {shown(fs.canonical_entry("data/sub/up"))}")
+    Ok(())
+}

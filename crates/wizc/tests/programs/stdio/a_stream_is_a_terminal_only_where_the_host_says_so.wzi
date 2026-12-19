@@ -1,0 +1,11 @@
+// run
+// rules: P-HOST
+// world: {"terminals": ["output"]}
+import std.io
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    for stream in [io.Stream.Input, io.Stream.Output, io.Stream.Error] {
+        print("{stream}: {io.is_terminal(stream)}, through a console {io.is_terminal(console, stream)}")
+    }
+}

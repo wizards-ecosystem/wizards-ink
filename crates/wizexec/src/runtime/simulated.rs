@@ -268,24 +268,21 @@ impl SimulationDriver {
                     None => "/".to_string(),
                 };
                 let text = path.to_str()?;
-                let target = match split_leaf(text).filter(|_| !follow) {
-                    Some((above, name)) => {
-                        let target = join(&self.resolve(&root, above)?, name);
-                        if !self.is_directory(parent(&target)) {
-                            return Err(self.not_a_directory(parent(&target)));
-                        }
-                        target
+                let target = if let Some((above, name)) = split_leaf(text).filter(|_| !follow) {
+                    let target = join(&self.resolve(&root, above)?, name);
+                    if !self.is_directory(parent(&target)) {
+                        return Err(self.not_a_directory(parent(&target)));
                     }
-                    None => {
-                        let target = self.resolve(&root, text)?;
-                        if !self.files.contains_key(&target)
-                            && !self.others.contains(&target)
-                            && !self.is_directory(&target)
-                        {
-                            return Err(failure(io::ErrorKind::NotFound, target));
-                        }
-                        target
+                    target
+                } else {
+                    let target = self.resolve(&root, text)?;
+                    if !self.files.contains_key(&target)
+                        && !self.others.contains(&target)
+                        && !self.is_directory(&target)
+                    {
+                        return Err(failure(io::ErrorKind::NotFound, target));
                     }
+                    target
                 };
                 Ok(FsReply::Path(match dir {
                     Some(_) if target == root => ".".to_string(),
