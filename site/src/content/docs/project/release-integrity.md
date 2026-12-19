@@ -13,12 +13,12 @@ is written to produce, and no tag has run it yet.
 
 ## What a release contains
 
-| File                                 | What it is                                                                                     |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `wzi-VERSION-TARGET.tar.gz`          | The toolchain for a Linux or macOS target, described in [release archives](../../learn/release-archive/) |
-| `wzi-VERSION-x86_64-pc-windows-msvc.zip` | The toolchain for Windows                                                                   |
-| `wizzy-language-skill-VERSION.zip`   | The agent skill                                                                                |
-| `SHA256SUMS`                         | One line per other file: its SHA-256 digest in lowercase hexadecimal, two spaces, its name    |
+| File                                     | What it is                                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `wzi-VERSION-TARGET.tar.gz`              | The toolchain for a Linux or macOS target, described in [release archives](../../learn/release-archive/) |
+| `wzi-VERSION-x86_64-pc-windows-msvc.zip` | The toolchain for Windows                                                                                |
+| `wizzy-language-skill-VERSION.zip`       | The agent skill                                                                                          |
+| `SHA256SUMS`                             | One line per other file: its SHA-256 digest in lowercase hexadecimal, two spaces, its name               |
 
 `VERSION` is the toolchain's version without the tag's `v`, and `TARGET` is one of the
 targets on [Downloads](../../downloads/). The release workflow attests every file in the

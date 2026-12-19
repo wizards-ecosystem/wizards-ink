@@ -20,8 +20,8 @@ Sections, by the line of this file each starts on:
 - 1201: Tests
 - 1242: Modules and packages
 - 1303: The standard library
-- 1370: The command line
-- 1386: Habits from other languages
+- 1459: The command line
+- 1475: Habits from other languages
 
 # Writing Wizzy
 
@@ -1366,6 +1366,95 @@ sat 1
 | `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256, SHA-512, HMAC-SHA256 and Ed25519 verification, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/prelude-inventory.md).
+
+`http.serve(listener, handler)` answers each connection on its own task and runs the handler
+under `supervise`, so a handler that panics answers 500 on its own connection and the service
+keeps serving. This service narrows its root into a listener and a secrets source:
+
+```wzi title="examples/v0.3/http_service.wzi"
+// A preview service. `std.http` runs every request under `supervise`, so a handler that
+// panics answers 500 for its connection and nothing else. The session token is minted once,
+// inside a supervised domain, from the one `secrets.Source` this program narrows from its root.
+// A listener is net.listen authority and nothing else, so the manifest says so.
+//
+//   wzi run examples/v0.3/http_service.wzi --allow io --allow secrets --allow net.listen:127.0.0.1:8080
+//   curl 'http://127.0.0.1:8080/greet?name=Ada'
+//   curl -H 'x-preview-token: <the token printed at start>' http://127.0.0.1:8080/preview
+
+import std.http
+import std.json
+import std.net
+import std.secrets
+
+struct Greeting {
+    name: String
+    message: String
+}
+
+struct Session {
+    id: String
+    token: Secret
+}
+
+fn open_session(handed: Delegated<secrets.Source>, id: String) -> Session uses secrets {
+    Session(id: id, token: secrets.token(receive(handed), 32))
+}
+
+fn verify(session: Session, presented: String) -> Bool {
+    secrets.equal(session.token, secrets.wrap(presented))
+}
+
+fn greet(req: http.Request) -> http.Response {
+    let name = req.param("name") ?? "stranger"
+    let body = Greeting(name: name, message: "Hello, {name}!")
+    http.ok(json.write(body)).with_header("content-type", "application/json")
+}
+
+fn health(_req: http.Request) -> http.Response {
+    http.ok("up")
+}
+
+fn preview(req: http.Request, session: Session) -> http.Response {
+    match req.header("x-preview-token") {
+        Some(presented) =>
+            if verify(session, presented) {
+                http.ok("preview {session.id}")
+            } else {
+                http.respond(401, "the token does not match")
+            }
+        None => http.respond(401, "a preview token is required")
+    }
+}
+
+fn route(req: http.Request, session: Session) -> http.Response {
+    match req.path() {
+        "/greet" => greet(req)
+        "/health" => health(req)
+        "/preview" => preview(req, session)
+        _ => http.not_found()
+    }
+}
+
+fn main(caps: Caps) uses io, net.listen, secrets {
+    let source = secrets.source(caps)
+    let session = match supervise {
+        open_session(delegate(source), "preview")
+    } {
+        Ok(opened) => opened
+        Err(fault) => panic("minting the session failed: {fault.summary()}")
+    }
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(host, 8080).unwrap()
+    print("listening on :{net.local_port(listener)}")
+    print("preview token {secrets.expose(session.token).unwrap()}")
+    http.serve(listener, fn(req) { route(req, session) })
+}
+```
+
+Started with the command in its header, it prints `listening on :8080` and the preview token.
+`GET /greet?name=Ada%20L` answers 200 with `content-type: application/json` and the body
+`{"name":"Ada L","message":"Hello, Ada L!"}`, `/health` answers `up`, an unknown path 404, and
+`/preview` 401 unless the request's `x-preview-token` header carries the printed token.
 
 ## The command line
 

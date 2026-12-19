@@ -12,12 +12,12 @@ The promises below grow in stages, and each stage starts only when its gate is d
 
 ## Stability is earned in stages
 
-| Stage                       | Starts when                                                         | What it promises                                                                                                                   |
-| --------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Greenfield incubation (now) | Already in effect                                                   | Nothing between development commits                                                                                               |
-| Foundation baseline         | Gate 1 declares the first language level                            | A pinned project stays buildable; later changes come with a supported migration and never silently change what a program means     |
-| Public preview              | Gate 2, the first promoted release                                  | Patch releases keep valid source valid; a breaking change comes only with a named language-level transition and a migration or a targeted error |
-| 1.0                         | The language has held up under outside backend, package, interop, multicore, library and tooling use | Long-term source compatibility; an incompatible change needs an opt-in language level or a major release                   |
+| Stage                       | Starts when                                                                                          | What it promises                                                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Greenfield incubation (now) | Already in effect                                                                                    | Nothing between development commits                                                                                                             |
+| Foundation baseline         | Gate 1 declares the first language level                                                             | A pinned project stays buildable; later changes come with a supported migration and never silently change what a program means                  |
+| Public preview              | Gate 2, the first promoted release                                                                   | Patch releases keep valid source valid; a breaking change comes only with a named language-level transition and a migration or a targeted error |
+| 1.0                         | The language has held up under outside backend, package, interop, multicore, library and tooling use | Long-term source compatibility; an incompatible change needs an opt-in language level or a major release                                        |
 
 Neither gate has been declared ([project status](../status/)). Until 1.0, nothing beyond
 the current stage's row is promised.

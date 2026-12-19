@@ -17,14 +17,14 @@ print, `fs.read` to read files, `net.listen` to accept connections. The
 
 ## What is and is not provided
 
-| Layer               | Provided today                                                                                               | Where it stops                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Effect reporting    | `wzi capabilities` and `wzi effects` report the effects the compiler infers for every function               | A report changes nothing at run time                                                                                   |
-| Declared authority  | A function's `uses` clause is checked against what its body reaches                                          | A check on source; a native binding's written `uses` row is trusted, not checked                                       |
-| Runtime enforcement | `--allow` and `--deny-all` are checked before `main` runs, and scoped grants bound the capability values     | One grant covers the whole program, dependencies included; ambient operations remain; children and native code escape |
-| Package approval    | Installing or updating a dependency shows what its authority, native code, build steps and source changed    | A reviewed record in `wzi.lock`, not a limit at run time; directory registries only                                    |
-| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; releases are designed to carry checksums      | Registry metadata has no freshness; no release has been published                                                      |
-| OS sandboxing       | Not provided                                                                                                 | Specified and not built                                                                                                |
+| Layer               | Provided today                                                                                            | Where it stops                                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Effect reporting    | `wzi capabilities` and `wzi effects` report the effects the compiler infers for every function            | A report changes nothing at run time                                                                                  |
+| Declared authority  | A function's `uses` clause is checked against what its body reaches                                       | A check on source; a native binding's written `uses` row is trusted, not checked                                      |
+| Runtime enforcement | `--allow` and `--deny-all` are checked before `main` runs, and scoped grants bound the capability values  | One grant covers the whole program, dependencies included; ambient operations remain; children and native code escape |
+| Package approval    | Installing or updating a dependency shows what its authority, native code, build steps and source changed | A reviewed record in `wzi.lock`, not a limit at run time; directory registries only                                   |
+| Artifact integrity  | Packages are pinned by SHA-256 tree digests and can be signed; releases are designed to carry checksums   | Registry metadata has no freshness; no release has been published                                                     |
+| OS sandboxing       | Not provided                                                                                              | Specified and not built                                                                                               |
 
 ## Effects are reported and declared
 
