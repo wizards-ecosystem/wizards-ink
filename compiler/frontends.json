@@ -1,4 +1,7 @@
 [
+{"name": "help for a launch command", "args": ["help", "run"]},
+{"name": "help for a build command", "args": ["help", "build"]},
+{"name": "help never runs an extra launch argument", "args": ["help", "run", "sample.wzi"], "tree": true},
 {
   "name": "a verified simulation image reaches test selection",
   "args": ["test", "{dir}/sample.wzi", "--offline", "--json", "--fault-matrix", "--simulation", "{dir}/world.json", "--filter", "absent"],
@@ -535,6 +538,8 @@
 {"name": "diff certificate help", "args": ["diff-certificate", "--help"]},
 {"name": "levels", "args": ["levels"]},
 {"name": "levels json", "args": ["levels", "--json"]},
+{"name": "new help does not scaffold", "cwd": "{dir}", "tree": true, "args": ["new", "--help"]},
+{"name": "new after options end", "cwd": "{dir}", "tree": true, "args": ["new", "--", "project_two"]},
 {"name": "new over a taken path", "files": {"taken/keep.txt": "mine\n"}, "cwd": "{dir}", "tree": true, "args": ["new", "taken"]},
 {"name": "new bad name", "cwd": "{dir}", "tree": true, "args": ["new", "9lives"]},
 {

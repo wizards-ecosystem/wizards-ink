@@ -11,28 +11,14 @@ Wizzy is a language for services and local tools. Choose it when you want tasks
 bounded by a scope, values that do not share edits, or a clear account of what
 code can do. An agent can ask the same compiler questions your editor asks.
 
-## Load the skill
-
-[Install Wizzy](../../learn/installation/) and confirm `wzi --version` works.
-From your working folder, install the skill for your agent:
-
-| Agent | Command |
-| --- | --- |
-| Claude Code | `wzi skill install --claude` |
-| Codex | `wzi skill install --codex` |
-
-The commands write `.claude/skills/wizzy-language/` or
-`.agents/skills/wizzy-language/` and do not replace a different file without
-`--force`. The [complete machine guide](../../llms-full.txt) contains the setup, commands,
-and skill download link.
-
 ## Make a project
 
 Ask your agent:
 
 > make a project in Wizzy
 
-A simple first pass is a greeting with a test. From the parent folder:
+[Install Wizzy](../../learn/installation/) and confirm `wzi --version` works.
+From the parent folder, create a greeting with a test:
 
 ```sh
 wzi new hello_wizzy
@@ -44,6 +30,23 @@ wzi run --allow io
 
 See [Your first project](../../learn/first-project/), the
 [CLI reference](../../reference/cli/), and [editor setup](../editor-setup/).
+
+## Load the skill
+
+From the project root (the directory with `wzi.toml`), choose the command for your agent:
+
+| Agent | Command |
+| --- | --- |
+| Claude Code | `wzi skill install --claude` |
+| Codex | `wzi skill install --codex` |
+
+Without `wzi`, you can unpack the [website skill ZIP](https://wizzylang.org/skills/wizzy-language.zip)
+into `.claude/skills/` or `.agents/skills/` inside your project. The ZIP already
+contains `wizzy-language/`. It supplies instructions, not a compiler.
+
+Use one copy per agent. If `wzi skill install` reports `skill-differs`, it hasn't
+written anything. Compare the existing file with `wzi skill show FILE` before
+replacing it. See the [complete machine guide](../../llms-full.txt) for the full setup.
 
 ## Check before running
 

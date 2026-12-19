@@ -10,11 +10,13 @@ const documentSelector = [
 const explain = promisify(execFile);
 const serverSetting = "wizzy.server.path";
 let server: { client: LanguageClient; command: string; cwd: string } | undefined;
+let extensionVersion: string;
 let transition = Promise.resolve();
 let output: vscode.LogOutputChannel;
 let status: vscode.LanguageStatusItem;
 
 export function activate(context: vscode.ExtensionContext): void {
+  extensionVersion = context.extension.packageJSON.version;
   output = vscode.window.createOutputChannel("Wizzy", { log: true });
   status = vscode.languages.createLanguageStatusItem(
     "wizzy.server",
@@ -109,10 +111,21 @@ function showState(state: State): void {
       status.text = "Starting Wizzy";
       status.detail = undefined;
       break;
-    case State.Running:
-      status.text = "Wizzy language server";
-      status.detail = "Checking Wizzy documents as you edit.";
+    case State.Running: {
+      const info = server?.client.initializeResult?.serverInfo;
+      status.text = info
+        ? [info.name, info.version].filter(Boolean).join(" ")
+        : "Wizzy language server";
+      if (!info?.version) {
+        status.detail = "The server did not report a version.";
+      } else if (info.version.split("+")[0] !== extensionVersion.split("+")[0]) {
+        status.severity = vscode.LanguageStatusSeverity.Warning;
+        status.detail = `Extension ${extensionVersion} and server ${info.version} differ. Check ${serverSetting}.`;
+      } else {
+        status.detail = "Checking Wizzy documents as you edit.";
+      }
       break;
+    }
     case State.Stopped:
       status.text = "Wizzy language server stopped";
       status.detail =

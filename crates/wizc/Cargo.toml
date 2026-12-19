@@ -11,6 +11,7 @@ description = "The Wizzy compiler library: every tool is a thin client of its qu
 readme = "README.md"
 keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
+exclude = ["/tests", "/examples"]
 
 [lints]
 workspace = true

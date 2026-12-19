@@ -17,7 +17,8 @@ code --install-extension wizzy.vsix
 ```
 
 Packaging prints `DONE  Packaged: wizzy.vsix`. Reload VS Code and open a `.wzi` file.
-The language status menu shows the server's state.
+The language status menu shows the name and version reported by the running server.
+If its release differs from the extension’s, check `wizzy.server.path`.
 
 ## Explain a diagnostic
 

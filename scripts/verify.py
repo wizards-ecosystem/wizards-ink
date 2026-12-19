@@ -40,7 +40,8 @@ SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang
 OUT = ROOT / "target" / "check"
 IDENTITIES = OUT / "identities"
 EXE = ".exe" if os.name == "nt" else ""
-WZI = ROOT / "target" / "release" / f"wzi{EXE}"
+CARGO_TARGET_DIR = os.environ.get("CARGO_TARGET_DIR", os.environ.get("CARGO_BUILD_TARGET_DIR", "target"))
+WZI = ROOT / CARGO_TARGET_DIR / "release" / f"wzi{EXE}"
 EXAMPLES = ("examples/v0.1", "examples/v0.2", "examples/v0.3")
 PORTABLE = (
     "crates/wizc/tests/fixtures/embedded/programs/artifact/"
@@ -673,6 +674,8 @@ def ci(args: argparse.Namespace) -> int:
         for step in plan:
             print(shown(step))
         return 0
+    if any(runs_tests(step) for step in plan):
+        require_unfiltered()
     return execute(",".join(args.job), plan)
 
 
