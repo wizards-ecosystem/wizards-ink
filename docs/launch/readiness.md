@@ -89,10 +89,12 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 - [x] Independent semantic-preservation checks cover every active lowering boundary
   under the pass contracts G-023 names: G-023 is held at `80cf76c`
   ([declaration](../declarations/m1.md)). Its small-step Core reference and oracle tests left the
-  tree on 2026-11-14 ([ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md)).
-  Current checks include the WIR-M verifier on every compiled program, the corpus on both
-  engines and the [generated differential and metamorphic samples](../../crates/wizc/tests/differential.rs).
-  A small-step Core reference returned on 2026-11-21: the oracle in
+  tree on 2026-11-14, and at the candidate the checks are the narrower set
+  [ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md) names: the WIR-M
+  verifier on every compiled program, the corpus on both engines and the
+  [generated differential and metamorphic samples](../../crates/wizc/tests/differential.rs).
+  The `backend_differential` fuzz target it also names left the tree on 2026-12-12. The Gate 1
+  record lists this reading for the owner. A small-step Core reference returned on 2026-11-21: the oracle in
   `crates/wizcore` runs Core's rules and the corpus requires the VM's output from every program
   inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 375
   corpus `run` programs, the floor the oracle's full sweep holds, and on every distinct PCT schedule of at least 48 concurrent programs; native regions stay checked by the VM-versus-native differential and the

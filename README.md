@@ -15,30 +15,9 @@ Wizzy is an experimental programming language built on one thesis:
 [The vision](docs/vision.md) explains why those parts belong together, what would prove the
 thesis wrong and where Wizzy expects to lose.
 
-## Start with an extracted toolchain
-
-If this folder contains `bin/wzi` (Windows: `bin\wzi.exe`), the compiler is already here.
-Keep the folder intact. From its root, add `bin` to this terminal's path:
-
-- Linux or macOS: `export PATH="$PWD/bin:$PATH"`
-- PowerShell: `$env:Path = (Resolve-Path .\bin).Path + ';' + $env:Path`
-
-In the directory where you keep your projects:
-
-```sh
-wzi new hello_wizzy
-cd hello_wizzy
-wzi test --deny-all
-wzi run --allow io
-```
-
-One test passes. The program prints `Hello, Wizzy!`. Continue with
-[Your first project](https://wizzylang.org/learn/first-project/), or run
-`wzi skill install --claude` or `wzi skill install --codex` in the project.
-
 ## A program
 
-In the source checkout, two tasks read through a read-only view of one directory; the one that reaches outside it is
+Two tasks read through a read-only view of one directory; the one that reaches outside it is
 refused, and the audit closes when `main` ends with no cleanup code at any exit.
 
 ```wzi
@@ -103,7 +82,7 @@ Run from another directory, `try` returns `NotFound("examples/site")` and the au
 
 ## Status
 
-Wizzy is experimental. `wzi run` uses a single-threaded bytecode
+Wizzy is experimental and distributed as source. `wzi run` uses a single-threaded bytecode
 VM. On x86-64 Linux, `wzi build` can link a standalone executable for programs the native
 backend supports. The [compiler written in Wizzy](compiler/) can compile its own source.
 The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
@@ -114,9 +93,9 @@ says what comes next.
 
 ## Install and run
 
-For a source checkout, you need Git, [rustup](https://rustup.rs/) and a system linker
-([installation](site/src/content/docs/learn/installation.md)). The crates.io `wzi` is an empty
-placeholder, so build from the checkout:
+No release has been published yet and the crates.io `wzi` is an empty placeholder, so build
+from the checkout. You need Git, [rustup](https://rustup.rs/) and a system linker
+([installation](site/src/content/docs/learn/installation.md)):
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
@@ -124,6 +103,19 @@ cd wizards-ink
 cargo install --path crates/wzi --locked
 wzi run examples/site/audit.wzi
 ```
+
+A release archive holds the same toolchain under `bin/`. Keep the extracted folder intact, put
+its `bin` directory on your `PATH`, and start in the directory where you keep your projects:
+
+```sh
+wzi new hello_wizzy
+cd hello_wizzy
+wzi test --deny-all
+wzi run --allow io
+```
+
+One test passes and the program prints `Hello, Wizzy!`.
+[Your first project](site/src/content/docs/learn/first-project.md) continues from there.
 
 ## Where to go next
 

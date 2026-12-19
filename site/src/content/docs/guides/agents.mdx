@@ -45,8 +45,9 @@ into `.claude/skills/` or `.agents/skills/` inside your project. The ZIP already
 contains `wizzy-language/`. It supplies instructions, not a compiler.
 
 Use one copy per agent. If `wzi skill install` reports `skill-differs`, it hasn't
-written anything. Compare the existing file with `wzi skill show FILE` before
-replacing it. See the [complete machine guide](../../llms-full.txt) for the full setup.
+written anything. Compare each file it names with the toolchain's copy, which
+`wzi skill show references/language.md` prints by its path inside the skill
+(`SKILL.md` when omitted), then rerun with `--force` to replace them. See the [complete machine guide](../../llms-full.txt) for the full setup.
 
 ## Check before running
 
