@@ -5,11 +5,11 @@ use std::path::{Component, Path, PathBuf};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
-use super::{bound_remainder, split_leaf};
 use super::{
     ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
     OpenMode, Removal,
 };
+use super::{bound_remainder, split_leaf};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
