@@ -6,7 +6,7 @@ use wizir::code::{
     FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
     Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
-use wizir::ids::{Close, ModuleId};
+use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::image::{Field, ImageError, Site};
 use wizir::span::Span;
 
@@ -450,12 +450,10 @@ fn fresh(body: &mut Body) -> Reg {
     reg
 }
 
-/// `call` runs just before instruction `pc` of `main`, under `plan`, declaring the failure
-/// boundaries a value call's continuation has.
-fn insert_call(program: &mut Program, pc: usize, call: Op, plan: u32) {
-    let index = (0..program.bodies.len())
-        .find(|&index| program.bodies[index].name == "main")
-        .unwrap();
+/// `op` runs just before instruction `pc` of `main`, under `plan`, with `annotation`, declaring the
+/// failure boundaries it has.
+fn insert(program: &mut Program, pc: usize, op: Op, plan: u32, annotation: Option<TypeId>) {
+    let index = main_index(program);
     let body = &mut program.bodies[index];
     for op in &mut body.code {
         if let Op::Jump(target)
@@ -474,36 +472,269 @@ fn insert_call(program: &mut Program, pc: usize, call: Op, plan: u32) {
             frame.pc += 1;
         }
     }
-    body.code.insert(pc, call);
+    body.code.insert(pc, op);
     body.spans.insert(pc, body.spans[pc]);
-    body.annotations.insert(pc, None);
+    body.annotations.insert(pc, annotation);
     body.result_ownership.insert(pc, OwnershipClass::None);
     body.unwind.insert(pc, plan);
+    body.failure_metadata
+        .as_mut()
+        .expect("source failure metadata")
+        .instructions
+        .insert(pc, Vec::new());
+    declare_boundaries(program, index, pc);
+}
+
+/// Instruction `pc` of `main` becomes `op`, with the failure boundaries `op` has.
+fn replace(program: &mut Program, pc: usize, op: Op) {
+    let index = main_index(program);
+    let body = &mut program.bodies[index];
+    body.code[pc] = op;
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
+    let mut gone: Vec<u32> = metadata.instructions[pc]
+        .drain(..)
+        .map(|probe| probe.site.0)
+        .collect();
+    gone.sort_unstable();
+    for &site in gone.iter().rev() {
+        metadata.sites.remove(site as usize);
+    }
+    let renumber = |probe: &mut FailureProbe| {
+        probe.site.0 -= gone.iter().filter(|&&site| site < probe.site.0).count() as u32;
+    };
+    metadata.entry_probes.iter_mut().for_each(renumber);
+    metadata
+        .instructions
+        .iter_mut()
+        .flatten()
+        .for_each(renumber);
+    declare_boundaries(program, index, pc);
+}
+
+fn main_index(program: &Program) -> usize {
+    (0..program.bodies.len())
+        .find(|&index| program.bodies[index].name == "main")
+        .unwrap()
+}
+
+fn declare_boundaries(program: &mut Program, index: usize, pc: usize) {
+    let op = program.bodies[index].code[pc];
     let cleanup = wizir::code::cleanup_boundaries(program, &program.bodies[index]);
+    let kinds = [
+        (FailureSiteKind::Cancellation, true),
+        (FailureSiteKind::ChildTaskFailure, true),
+        (FailureSiteKind::Cleanup, cleanup[pc]),
+        (
+            FailureSiteKind::ResourceLimit,
+            wizir::code::can_reach_resource_limit(program, op),
+        ),
+        (
+            FailureSiteKind::HostError,
+            wizir::code::can_raise_host_error(program, op),
+        ),
+        (FailureSiteKind::Panic, wizir::code::is_panic_boundary(op)),
+    ];
     let body = &mut program.bodies[index];
     let (module, span) = (body.module, body.spans[pc]);
     let metadata = body
         .failure_metadata
         .as_mut()
         .expect("source failure metadata");
-    metadata.instructions.insert(pc, Vec::new());
-    let kinds = [
-        FailureSiteKind::Cancellation,
-        FailureSiteKind::ChildTaskFailure,
-        FailureSiteKind::ResourceLimit,
-        FailureSiteKind::HostError,
-        FailureSiteKind::Panic,
-    ];
-    for kind in kinds
-        .into_iter()
-        .chain(cleanup[pc].then_some(FailureSiteKind::Cleanup))
-    {
-        let site = metadata.source(kind, module, span);
-        metadata.instructions[pc].push(FailureProbe {
-            site,
-            phase: FailureProbePhase::Boundary,
-        });
+    for (kind, declared) in kinds {
+        if declared {
+            let site = metadata.source(kind, module, span);
+            metadata.instructions[pc].push(FailureProbe {
+                site,
+                phase: FailureProbePhase::Boundary,
+            });
+        }
     }
+}
+
+/// The task body a `supervise` would run once is passed instead to a function that calls it twice,
+/// through a function value whose parameter the image declares counted.
+fn run_twice(program: &mut Program) {
+    let twice = FnId(
+        program
+            .fns
+            .iter()
+            .position(|&body| program.bodies[body.0 as usize].name == "twice")
+            .expect("twice") as u32,
+    );
+    let main = body_named(program, "main");
+    let at = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(result, closure, None) = main.code[at] else {
+        unreachable!()
+    };
+    let unwind = main.unwind[at];
+    let value = fresh(main);
+    main.result_ownership[at] = OwnershipClass::None;
+    let plan = CleanupPlan {
+        kind: PlanKind::Scope,
+        ..program.cleanups[unwind as usize].clone()
+    };
+    program.cleanups.push(plan);
+    let plan = program.cleanups.len() as u32 - 1;
+    insert(program, at, Op::FnRef(value, twice), plan, None);
+    replace(
+        program,
+        at + 1,
+        Op::Call(result, Callee::Value(value), closure, 1, 0),
+    );
+}
+
+/// The wrapper that makes a native call first jumps from each instruction to the next, filling the
+/// body to the format's instruction limit.
+fn padded(program: &mut Program) {
+    let native = builtin_of(program, Builtin::NativeCall);
+    let body = program
+        .bodies
+        .iter_mut()
+        .find(|body| {
+            body.code
+                .iter()
+                .any(|op| matches!(op, Op::Call(_, Callee::Builtin(id), ..) if *id == native))
+        })
+        .expect("the wrapper");
+    let pad = wizir::image::MAX_BODY_INSTRUCTIONS - body.code.len() as u32;
+    for op in &mut body.code {
+        if let Op::Jump(target)
+        | Op::BackEdge(target)
+        | Op::IncrementInt(_, target)
+        | Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target) = op
+        {
+            *target += pad;
+        }
+    }
+    let entry: Vec<(Reg, Type)> = (0..).zip(body.entry.iter().copied()).collect();
+    let mut frames: Vec<Frame> = (1..=pad)
+        .map(|pc| Frame {
+            pc,
+            registers: Some(entry.clone()),
+        })
+        .collect();
+    for mut frame in std::mem::take(&mut body.frames) {
+        frame.pc += pad;
+        if frame.pc != pad {
+            frames.push(frame);
+        }
+    }
+    body.frames = frames;
+    let pad = pad as usize;
+    body.code.splice(0..0, (1..=pad as u32).map(Op::Jump));
+    body.spans.splice(0..0, std::iter::repeat_n(body.span, pad));
+    body.annotations.splice(0..0, std::iter::repeat_n(None, pad));
+    body.result_ownership
+        .splice(0..0, std::iter::repeat_n(OwnershipClass::None, pad));
+    body.unwind.splice(0..0, std::iter::repeat_n(0, pad));
+    let (module, span) = (body.module, body.span);
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
+    let probes = [FailureSiteKind::Cancellation, FailureSiteKind::ChildTaskFailure].map(|kind| {
+        FailureProbe {
+            site: metadata.source(kind, module, span),
+            phase: FailureProbePhase::Boundary,
+        }
+    });
+    metadata
+        .instructions
+        .splice(0..0, std::iter::repeat_n(probes.to_vec(), pad));
+}
+
+/// The builtin an image's code names for `kind`.
+fn builtin_of(program: &Program, kind: Builtin) -> BuiltinId {
+    let index = program
+        .world
+        .builtins
+        .iter()
+        .position(|builtin| builtin.row.kind == kind)
+        .expect("the builtin");
+    BuiltinId(index as u32)
+}
+
+/// A host call's operand tuple built straight into a cell, rewritten by a closure the next call
+/// runs, then read and passed to `native_call` as if it still named the first binding.
+fn stale_cell(program: &mut Program) {
+    let item = |program: &Program, name: &str| {
+        let site = program
+            .bindings
+            .iter()
+            .find(|site| site.binding.name == name)
+            .expect("the binding");
+        i64::from(site.item)
+    };
+    let (first, second) = (item(program, "lib"), item(program, "other"));
+    for body in &mut program.bodies {
+        for op in &mut body.code {
+            match op {
+                Op::Int(_, value @ 1001) => *value = first,
+                Op::Int(_, value @ 1002) => *value = second,
+                _ => {}
+            }
+        }
+    }
+    let native = builtin_of(program, Builtin::NativeCall);
+    let int = program.types.intern(Shape::Int);
+    let main = body_named(program, "main");
+    let cell = main.cells[0];
+    let store = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Store(local_place!(slot), _) if *slot == cell))
+        .expect("the cell's first write");
+    let Op::Store(_, local_operand!(tuple, _)) = main.code[store] else {
+        unreachable!()
+    };
+    let built = main.code[..store]
+        .iter()
+        .rposition(|op| matches!(op, Op::Tuple(dst, ..) if *dst == tuple))
+        .expect("the operand tuple");
+    let Op::Tuple(_, start, count) = main.code[built] else {
+        unreachable!()
+    };
+    let (read, answer) = (fresh(main), fresh(main));
+    main.code[built] = Op::Tuple(cell, start, count);
+    main.code[store] = Op::Unit(read);
+    let end = main
+        .code
+        .iter()
+        .rposition(|op| matches!(op, Op::Return(_)))
+        .expect("main returns");
+    let plan = main.unwind[end];
+    insert(
+        program,
+        end,
+        Op::Call(answer, Callee::Builtin(native), read, 1, 0),
+        plan,
+        Some(int),
+    );
+    insert(
+        program,
+        end,
+        Op::Load(
+            read,
+            Operand {
+                place: Place {
+                    root: Root::Local(cell),
+                    path: 0,
+                },
+                mode: wizir::code::Mode::Copy,
+            },
+        ),
+        plan,
+        None,
+    );
 }
 
 const HOST: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
@@ -511,6 +742,21 @@ const HOST: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
      binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
      fn count(text: read String) -> Int\n symbol \"lib_count\"\n returns value\n callbacks none\n reentrancy none\n}\n\
      fn main() uses io {\n print(\"{lib.count(\"hi\")}\")\n}\n";
+const HOSTS: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
+     pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
+     binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn count(text: read String) -> Int\n symbol \"lib_count\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     binding other from \"liby\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn ready(text: read String) -> Bool\n symbol \"other_ready\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     fn call_now(f: fn()) {\n f()\n}\n\
+     fn main() uses io {\n var t = (1001, 0, \"hi\")\n call_now(fn() { t = (1002, 0, \"hi\") })\n\
+     print(\"{t.0} {lib.count(\"hi\")} {other.ready(\"hi\")}\")\n}\n";
+const TWICE: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn twice(f: fn() uses io) uses io {\n f()\n f()\n}\n\
+     fn main() uses io {\n twice(fn() { print(\"warm\") })\n let t = Token(name: \"a\")\n\
+     let _ = supervise { hold(t) }\n print(\"after\")\n}\n";
 const LAMBDA: &str = "fn apply(f: fn(Int) -> Int, x: Int) -> Int {\n f(x)\n}\n\
      fn main() uses io {\n print(\"{apply(fn(n: Int) -> Int { n + 1 }, 3)}\")\n}\n";
 const SPAWNED: &str = "resource Token {\n name: String\n}\n\
@@ -557,6 +803,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
+    const RUNS_ONCE: &str = "a closure that holds a linear capture only moves between registers until it is spawned or supervised once";
     let rows: &[(&str, &str, Change, Outcome)] = &[
         (
             "A: a function value's parameter fixes its type variable",
@@ -998,11 +1245,29 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 program.cleanups.push(plan);
                 let plan = program.cleanups.len() as u32 - 1;
                 let call = Op::Call(result, Callee::Value(closure), result, 0, 0);
-                insert_call(program, at, call, plan);
+                insert(program, at, call, plan, None);
             }),
             Refused(
-                "a closure that holds a linear capture runs once, as a spawned or unrestarted body",
+                RUNS_ONCE,
             ),
+        ),
+        (
+            "a function value's call of a task body twice, through a parameter declared counted",
+            TWICE,
+            Changes(run_twice),
+            Refused(RUNS_ONCE),
+        ),
+        (
+            "a host call's operands read from a cell a closure rewrote",
+            HOSTS,
+            Changes(stale_cell),
+            Refused("a host call names a member of its declaration by constants"),
+        ),
+        (
+            "a native wrapper behind a million jumps, which verifies in linear time",
+            HOST,
+            Changes(padded),
+            Traps("native"),
         ),
         (
             "a spawn outside the scope its body entered",

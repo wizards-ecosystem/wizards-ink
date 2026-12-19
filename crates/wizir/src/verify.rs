@@ -10,7 +10,6 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use crate::builtin::Builtin;
 use crate::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
@@ -20,6 +19,9 @@ use crate::code::{
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 use crate::types::{branch_target, falls_through};
+
+/// A function value's type has no parameter modes, so a call through one writes nothing back.
+const INOUT_VALUE: &str = "a function value names no function with an inout parameter";
 
 /// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -611,12 +613,19 @@ impl BodyVerifier<'_> {
                 string,
                 "a string index names an existing string",
             )?,
-            Op::FnRef(dst, id) => self.reg_and_entry(
-                dst,
-                &self.program.fns,
-                id.0,
-                "a function index names an existing function",
-            )?,
+            Op::FnRef(dst, id) => {
+                self.reg_and_entry(
+                    dst,
+                    &self.program.fns,
+                    id.0,
+                    "a function index names an existing function",
+                )?;
+                self.site.require(
+                    inout_parameters(&self.body(self.program.fns[id.0 as usize])?.params)
+                        .is_empty(),
+                    INOUT_VALUE,
+                )?;
+            }
             Op::BuiltinRef(dst, id) => {
                 self.reg_and_entry(
                     dst,
@@ -624,13 +633,12 @@ impl BodyVerifier<'_> {
                     id.0,
                     "a builtin index names an existing builtin",
                 )?;
+                let row = self.program.world.builtins[id.0 as usize].row;
                 self.site.require(
-                    !matches!(
-                        self.program.world.builtins[id.0 as usize].row.kind,
-                        Builtin::NativeCall | Builtin::ComponentCall
-                    ),
-                    "a host call is made directly, never through a function value",
+                    !row.wrapper_only,
+                    "a wrapper's primitive is called directly, never through a function value",
                 )?;
+                self.site.require(!row.first_inout, INOUT_VALUE)?;
             }
             Op::ConstRef(dst, id) => self.reg_and_entry(
                 dst,
