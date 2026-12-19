@@ -139,27 +139,32 @@ itself.
   [`compiler/`](../../compiler/) match stage 0 on every corpus input, and the corpus runner checks,
   formats and tests it.
 - [ ] Fresh agents complete install and use tasks without maintainer rescue
-  ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
-  On the laptop, in a clean home directory, an agent session given only the candidate's
-  published setup instructions makes a clean checkout of the candidate SHA and builds `wzi` from
-  source as CONTRIBUTING.md says. In WSL on the desktop, in a clean distribution or as a clean
-  user, a second session installs the release `wzi` binary the laptop reference host built at the
-  candidate revision, checks it against its recorded SHA-256, and builds nothing. Each session
-  then creates, checks, tests and runs a project, installs a package from a local directory
-  registry, reads its authority diff, and runs the program with an ungranted operation denied.
-  Nothing reaches a session after its prompt, a task it cannot finish is a recorded failure, and
-  the prompts, transcripts, exit codes and final projects are retained at the evidence tag. The
-  WSL session shows that the artifact runs away from the machine that built it; it does not show
-  a build from source on a second machine. This is weaker than independent people: an agent
-  shares its model's blind spots, and it does not show that people can install or learn Wizzy.
+  ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md),
+  [ADR-0239](../decisions/0239-seven-corrections-close-the-gate-1-audit.md)).
+  In a clean home directory on a Linux build host, an agent session given only the candidate's
+  published setup instructions makes a clean checkout of the candidate SHA, from a bundle while
+  the repository is private, and builds `wzi` from source as CONTRIBUTING.md says. On a machine
+  that built nothing at the candidate revision, a second session installs the release `wzi`
+  binary the first host built, checks it against its recorded SHA-256, and builds nothing. Each
+  session then creates, checks, tests and runs a project, installs a package from a local
+  directory registry, reads its authority diff, and runs the program with an ungranted operation
+  denied. Nothing reaches a session after its prompt, a task it cannot finish is a recorded
+  failure, and the prompts, transcripts, exit codes and final projects are retained at the
+  evidence tag. The second session shows that the artifact runs away from the machine that built
+  it; it does not show a build from source on a second machine. This is weaker than independent
+  people: an agent shares its model's blind spots, and it does not show that people can install
+  or learn Wizzy.
 
 ### Stability
 
 - [ ] A language level and a pinned toolchain are recorded.
-- [ ] A real migration rehearsal on a disposable copy of the candidate corpus succeeds
-  transactionally, with before/after checks and rollback evidence.
+- [ ] A real migration rehearsal on a disposable copy of every package of the candidate that
+  checks at the current level succeeds transactionally, with before/after checks and rollback
+  evidence ([ADR-0239](../decisions/0239-seven-corrections-close-the-gate-1-audit.md)).
 - [ ] The baseline gate record names every known limitation and evidence class.
-- [ ] Serious first-party Wizzy code begins only after this record lands.
+- [ ] First-party Wizzy code is owed supported migration from this record on. `compiler/`,
+  written before it as the compiler crucible, is pinned to level `2026` and is owed migration
+  like any other project ([ADR-0239](../decisions/0239-seven-corrections-close-the-gate-1-audit.md)).
 
 The artifact is the immutable gate record G-111 names: commit, toolchain, language
 level, corpus, evidence status, known limitations, and migration policy. It is retained

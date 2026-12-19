@@ -200,12 +200,14 @@ which Gate 1 names, was:
 
 ### M3: Foundation and Bootstrap Baseline
 
-M3 declares the Foundation and Bootstrap Baseline: a tested internal language level after
-which serious first-party Wizzy code, the production self-hosted compiler, durable
-libraries, and Wizard's OS userland work intended to survive may begin
+M3 declares the Foundation and Bootstrap Baseline: a tested internal language level from
+which first-party Wizzy code intended to survive, the production self-hosted compiler,
+durable libraries and Wizard's OS userland work among it, is owed supported migration
 ([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)). A pinned project
 remains reproducibly buildable from that point, and later changes receive supported
-migration; nothing before it owes anyone a migration.
+migration; nothing before it owes anyone a migration. G-121 is a standing row: the Gate 1
+record cites its `argued` cases, and its later stages follow M4 and G-093
+([ADR-0239](docs/decisions/0239-seven-corrections-close-the-gate-1-audit.md)).
 
 **Gate:** [Gate 1: Foundation and Bootstrap Baseline](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline).
 The former v0.3 exit gate enters it as one checkbox: the M2 package slice held. The

@@ -129,3 +129,5 @@ it. One migration command that reuses `wzi fix`'s commit keeps one transaction m
 A level change needs Core or a backend to see a level, two rules of one transition overlap, or a
 dependency at an older level exports a name the newer level reserves often enough to need an escape
 spelling.
+
+**Amended 2026-12-19 by [ADR-0239](0239-seven-corrections-close-the-gate-1-audit.md).** The rehearsal the Acceptance names runs over every package of the repository that checks at the current level. A source with no package file has no level to migrate, and the targeted error covers it.

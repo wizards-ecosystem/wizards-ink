@@ -24,7 +24,9 @@ The owner may overturn any holding by a record.
   arrives with the row the [later-stages table](../ROADMAP.md#later-stages-of-m1-obligations)
   names.
 - G-120: extending Core before a construct ships is a standing duty of the row that ships it.
-- G-121: the theory track starts when Core stops moving at M4 (ADR-0234).
+- G-121 is a standing row ([ADR-0239](decisions/0239-seven-corrections-close-the-gate-1-audit.md)):
+  the Gate 1 record cites its `argued` cases, and the theory track starts when Core stops moving at
+  M4 (ADR-0234).
 - G-136: the study's readers are six fresh agent sessions, and Gate 2 first decides how the
   protocol's reader rules read for an agent
   ([ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md), ADR-0218).
