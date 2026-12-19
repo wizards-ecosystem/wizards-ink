@@ -3,10 +3,8 @@
 This corpus compares the Cranelift tier, after parsing, checking, and WIR-M compilation, with
 paired Go programs on a named machine. The results are information, and no ratio is a pass mark
 ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
-Operations not yet lowered natively cross the generic VM boundary described by ADR-0086;
-the package gate also requires every committed workload's hot path to be natively
-lowered. The Wizzy runner verifies that requirement over reachable control-flow and
-recursive call cycles before it warms the workload. Each runner then repeats it until at
+Every operation is lowered natively; a program the lowering refuses fails the run.
+Each runner then repeats the workload until at
 least 250 ms has elapsed and reports time per iteration. The Wizzy runner times with
 counters disabled, repeats once outside the timed region with counters enabled, and
 refuses an instrumentation-dependent output change.
@@ -19,9 +17,8 @@ fails the checksum comparison by construction, so it is a tamper check, not a pa
 
 The seven committed workloads cover recursive allocation churn, unique and shared COW,
 100k joined and 100k unjoined green-thread fan-out, a one-million-node iterative drop,
-same-frame reuse, and mixed list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
-allocation/free totals, deferred queue peaks and drain batches are evidence from the
-untimed run.
+same-frame reuse, and mixed list/map churn. Every pair must print the same checksum. Allocation, free, reuse
+and system-allocation totals and the peak are evidence from the untimed run.
 
 `python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
 it counts each workload on native code, then, on a quiet host, builds the Go reference and times both,

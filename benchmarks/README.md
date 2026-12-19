@@ -15,7 +15,7 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 | Suite | Programs | Counters | Information (`--time`) |
 | --- | --- | --- | --- |
 | `runtime` | [Are We Fast Yet](are-we-fast-yet/README.md) and [Benchmarks Game](benchmarks-game/README.md) programs at their verified size, each checked against its `.stdout`, and the [runtime workloads](runtime/README.md) | On the VM: instructions dispatched, allocations, retains, releases, copy-on-write clones, image bytes | VM time beside the Rust baseline where one exists (their checksums must agree), peak RSS |
-| `memory` | The [memory-engine workloads](memory/README.md) | The same, on native code | Native time beside the [Go reference](memory/reference.go), which must print the same output |
+| `memory` | The [memory-engine workloads](memory/README.md) | Native allocations, frees, reuses and peak live objects, and image bytes | Native time beside the [Go reference](memory/reference.go), which must print the same output |
 | `compiler` | The Wizzy compiler (`compiler/`) checking its own project and typing the bodies of every example; stage 0 opening the generated [scale](scale/README.md) projects | The Wizzy compiler's VM counters; stage 0's work and storage units for a cold open; `perf stat` user instructions for `wzi check compiler` when `perf` can count them, otherwise the record says why it could not | Cold open and the editor operations at `--lines` (100,000 by default) |
 
 Counters do not depend on the machine or its load, so they are the regression signal: `compare`

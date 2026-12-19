@@ -24,7 +24,7 @@ AST (concrete enough for wzi fmt; loses nothing)
    ↓ name resolution, type + effect checking
 WIR-H   high-level typed IR: generics, effects, capabilities, ownership facts,
         pattern matches, structured concurrency, nothing semantic erased
-   ↓ lowering: monomorphization (ahead-of-time backends only; none is built),
+   ↓ lowering: monomorphization (ahead-of-time native only),
      match compilation, RC insertion + elision + reuse, explicit suspension points
 WIR-M   mid-level: explicit control flow, resolved memory decisions
    ↓
@@ -1135,15 +1135,6 @@ both VM paths. The suspension adapter also records actual runnable queues and th
 task while cleanup parks at receive and join, and requires helper completion before close
 returns, `tested`. This certifies the named protocols through observable projections;
 it does not inspect every private task slot or prove general scheduler quiescence.
-
-The separate translation domain requires complete native admission for 2,521 finite
-arithmetic and control cases, plus three declared-depth profiles. Int answers use wider
-integer arithmetic; Float answers reject non-finite results and compare result bits.
-Incomplete native exits fail the comparison, and floating remainder is explicitly outside
-the lowering domain. These checks are `tested` validation of that named domain, not a
-proof for arbitrary native code. Isolated wrong source, WIR, ownership, native-transfer,
-Core, depth and arithmetic transformations are detected by unchanged expectations;
-the corrected suspension observation separately detects a deliberately omitted join.
 
 ### Failure declarations
 

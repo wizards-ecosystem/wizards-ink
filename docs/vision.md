@@ -158,7 +158,7 @@ Design goals: statically typed · aggressively inferred · memory-safe at the la
 boundary · no shared mutable aliases in the current task model · pleasant to read · fast
 enough for serious applications · capable of self-hosting its compiler · explicit about
 dangerous effects and authority · easy to tool · portable (the bytecode VM, ahead-of-time native
-via Cranelift, which is planned, and WebAssembly, which is designed and not built).
+via Cranelift, and WebAssembly for a scalar subset).
 
 The language favors **simple source + sophisticated compiler** over sophisticated source +
 simple compiler.

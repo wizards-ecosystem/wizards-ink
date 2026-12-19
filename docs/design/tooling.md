@@ -432,23 +432,18 @@ use the end event's site.
 | Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
 | Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
-| Copy-on-write separation | Shared storage was copied: by a write that found it shared, or by the VM reading a native-tier list or map that another value still shares, which converts it to the VM's representation. `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`); the site is the instruction that copied ([memory.md](memory.md#cost-model)) |
+| Copy-on-write separation | Shared storage was copied by a write that found it shared. `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`); the site is the instruction that copied ([memory.md](memory.md#cost-model)) |
 | Host callback begin and end | A guest-facing I/O, filesystem, clock, process, entropy or secret-draw operation returned, returned an I/O error, or unwound with a panic |
-| Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
 Host events identify the operation without retaining its arguments or results.
 Driver setup, finish, scheduler choices and passive effect-trace queries do not
 create host-operation intervals; actual scheduling transitions have their own events.
 
-The VM and native execution paths expose these current-runtime categories. The CLI
-runs the VM; native continuation observations use the library's
-existing native execution entry. Native code does not track its program point per write,
-so a separation inside a native chunk is marked `native` and carries the site of the
-native continuation event that ends that chunk, not the writing instruction. Separations
-are recorded only while the observed machine executes an instruction or a native chunk;
-another VM or tree walker on the same thread, even one running inside an observed host
-callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
-native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
+The VM exposes these categories, and the CLI runs the VM. Native code reports only
+foreign calls. Separations are recorded only while the observed machine executes an
+instruction; another VM or tree walker on the same thread, even one running inside an observed host
+callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation and copy-on-write separations as
+unsupported. Its ordinary refusal of concurrent programs remains.
 A native or component call is recorded as `foreignBegin` and `foreignEnd` with its boundary
 (`native`, `component`, or `dirty` for each entry a callback makes under it), and the driver's
 answer to a native call is a `native` host interval. The tree walker reports them unsupported.
@@ -456,8 +451,7 @@ answer to a native call is a `native` host interval. The tree walker reports the
 CLI reports use a monotonic observation clock independent of the guest clock and
 effect trace. Their durations include instrumentation overhead and describe this run.
 Library simulations can instead report logical event order, which is not elapsed
-time. A host callback interval does not establish guest parking. A native
-continuation event does not establish a foreign call or host blocking.
+time. A host callback interval does not establish guest parking.
 
 The collector admits at most 1,048,576 source bytes, 1,024 sources, 65,536 events,
 1,024 task records and 4,096 aggregate rows. Each serialized output is limited
@@ -663,7 +657,7 @@ value to that declaration.
 
 | Command | Does |
 | --- | --- |
-| `wzi build` | A standalone native executable ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), with the launch `--allow`, `--deny-all` and `--max-call-depth` give it as for `wzi run`. A program with an instruction the object backend cannot compile yet is refused, naming each body and instruction class. On x86-64 Linux, the release archive puts `wzi` in `bin/` and its linker and runtime archive in `lib/wizzy/`. Keep those directories together. From a checkout, `python3 scripts/toolchain.py <root>` stages that same layout. `--emit image` writes the portable bytecode image of the closed v1 subset instead. |
+| `wzi build` | A standalone native executable ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), with the launch `--allow`, `--deny-all` and `--max-call-depth` give it as for `wzi run`. A program the object backend cannot compile is refused, naming the first failing body and instruction. On x86-64 Linux, the release archive puts `wzi` in `bin/` and its linker and runtime archive in `lib/wizzy/`. Keep those directories together. From a checkout, `python3 scripts/toolchain.py <root>` stages that same layout. `--emit image` writes the portable bytecode image of the closed v1 subset instead. |
 | `wzi build --emit wasm --output app.wasm` | A [core WebAssembly module](../../crates/wizwasm/) for the same scalar subset as `--emit image`. Its only possible imports are the `TargetDriver` console writers. The host calls `main` and reads its exit status. The [OS compatibility run](../os-userland.md) is separate. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)), and one that reaches a binding prints `trusted-native (binding zstd.compress)`. `wzi doc` prints the same class beside every function that reaches foreign code. |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
