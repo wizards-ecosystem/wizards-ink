@@ -1,21 +1,27 @@
 # Wizzy website operations
 
-Cloudflare Workers Builds uploads protected versions of `wizzylang-site` from `main`.
-The release operator promotes the attested site archive for a reviewed release tag.
+Cloudflare Workers Builds publishes the documentation site of `wizzylang-site` from `main`,
+built in `SITE_PUBLIC=docs` mode. The apex `wizzylang.org` was attached on 2026-12-17 and has
+served the documentation site built from `main` since then. The release operator promotes
+the attested site archive for a reviewed release tag.
 The [release checklist](readiness.md#gate-2-public-preview) governs public launch.
 
 ## Worker configuration
 
-Open **Builds** under **Settings** for **wizzylang-site** in Cloudflare. Connect
-`wizards-ecosystem/wizards-ink` on `main` with the repository root `site` and branch
-preview builds disabled. Select the **Wizzy Workers Builds** token, which has Workers
-Scripts Write on the account.
+Open **Builds** under **Settings** for **wizzylang-site** in Cloudflare. It builds
+`wizards-ecosystem/wizards-ink` on `main` with the repository root `site`.
 
 | Setting | Value |
 | --- | --- |
-| Build command | `corepack pnpm install --frozen-lockfile && WIZZY_SOURCE_COMMIT="$WORKERS_CI_COMMIT_SHA" corepack pnpm build` |
-| Deploy command | `npx --yes wrangler@4.129.0 versions upload` |
-| Build variables | `NODE_VERSION=24.20.0`, `SKIP_DEPENDENCY_INSTALL=1`, `SITE_URL=https://wizzylang.org`, `BASE_PATH=/`, `SITE_PUBLIC=0` |
+| Build steps | `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`, then `corepack pnpm links:internal` |
+| Build variables | `SITE_PUBLIC=docs`, `SITE_URL=https://wizzylang.org`, `BASE_PATH=/` |
+
+The build sets no release identity variables (`WIZZY_DOCS_VERSION`, `WIZZY_LANGUAGE_LEVEL`,
+`WIZZY_SOURCE_COMMIT`), and a `docs` build refuses them. It publishes the full documentation
+catalog and the website skill without claiming a compiler release or minting a version
+snapshot. The [site README](../../site/README.md#cloudflare-workers-static-assets) owns the
+build details. A signed release is not built here: the release procedure below uploads the
+attested archive built with `SITE_PUBLIC=1`.
 
 Keep the production `workers.dev` route disabled and version URLs behind the existing
 Cloudflare Access application. `site/wrangler.jsonc` defines the Worker. For operator
@@ -29,12 +35,12 @@ Use one reviewed candidate source commit C. Retain agent evidence in a separate 
 E. [Rehearsal instructions](../../evals/agents/README.md)
 
 Release rehearsals read the live snapshot index. At the first launch, verify the
-current bootstrap through its protected version URL before approving public routes.
-Attach `wizzylang.org` as a Worker Custom Domain and add a proxied `www` record with a
-301 or 308 to the apex for both schemes, preserving path and query. The apex should
-serve the noindex bootstrap and return 404 at `/versions/index.json`. Route attachment
-is the first public exposure. Wait until you have approved that exposure before making
-these Cloudflare changes.
+current documentation build through its protected version URL before approving public
+routes. The apex `wizzylang.org` is already attached as a Worker Custom Domain (2026-12-17).
+Add a proxied `www` record with a 301 or 308 to the apex for both schemes, preserving path
+and query. The apex should serve the documentation site and return 404 at
+`/versions/index.json`. Attaching the apex was the first public exposure. Approve any
+further routing change, including the `www` redirect, before making it.
 
 ### 1. Rehearse the candidate
 

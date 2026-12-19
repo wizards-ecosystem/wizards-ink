@@ -43,8 +43,9 @@ node scripts/generate_agent_reference.mjs --check
 On Windows, pass `../target/release/wzi.exe` to the example verifier. It checks
 formatting, diagnostics, test results, stdout,
 and stored authority and typed-hole output. Finish with the unpublished build below.
-No build checks links; at a release, run `pnpm --dir site links:internal` by hand after a
-build and fix what it reports.
+`pnpm build` does not check links. Run `pnpm --dir site links:internal` after a build and fix
+what it reports; the Cloudflare Workers build runs it after every build, and a release runs it
+by hand.
 
 ## Production build
 
@@ -82,15 +83,6 @@ The skill-installation test runs the locked `skills` CLI on this checkout with
 `DO_NOT_TRACK=1`, disabling telemetry and audit requests. Probe third-party links
 separately with `pnpm --dir site links:external`; network failures are warnings.
 Preview `site/dist/` with `pnpm --dir site preview`.
-
-## Website-only preview candidate
-
-For an isolated, indexable website preview before a toolchain release, build with
-`SITE_PUBLIC=preview` and no `WIZZY_DOCS_VERSION` or `WIZZY_LANGUAGE_LEVEL`.
-This mode includes only the homepage, the language tour, preview status, and their
-machine exports. It ships no toolchain, private source links, or version snapshots.
-This local build does not authorize a public deployment or replace the release process. See the
-[website-only operations checklist](SITE-PREVIEW.md) for protected review and promotion.
 
 ## Canonical documentation
 

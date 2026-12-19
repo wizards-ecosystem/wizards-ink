@@ -5,7 +5,12 @@ export const prerender = true;
 
 export function getStaticPaths() {
   return sitePublicDocs()
-    ? [{ params: { example: "concurrency" }, props: { source: exampleSources.concurrency } }]
+    ? [
+        {
+          params: { example: "concurrency" },
+          props: { source: exampleSources.concurrency },
+        },
+      ]
     : [];
 }
 

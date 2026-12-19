@@ -18,9 +18,7 @@ function runNode(args) {
 runNode([
   "--test",
   "scripts/check-links.test.mjs",
-  "scripts/site-preview.test.mjs",
   "scripts/public-docs.test.mjs",
-  "scripts/probe-site-preview.test.mjs",
 ]);
 runNode(["scripts/stage-docs.mjs"]);
 runNode([astroCli, "check", "--minimumFailingSeverity", "warning"]);

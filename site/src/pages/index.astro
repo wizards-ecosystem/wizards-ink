@@ -4,9 +4,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { exampleArtifacts, exampleSources } from "../generated/examples.mjs";
 import concurrencyOutput from "../generated/examples/expected/concurrency.stdout?raw";
 import { sitePath } from "../lib/urls";
-import { sitePrelaunch, sitePublicDocs } from "../../scripts/site-metadata.mjs";
+import { sitePublicDocs } from "../../scripts/site-metadata.mjs";
 
-const prelaunch = sitePrelaunch();
 const publicDocs = sitePublicDocs();
 
 const concurrencyProgram = exampleSources.concurrency
@@ -14,13 +13,10 @@ const concurrencyProgram = exampleSources.concurrency
   .trimEnd();
 const diagnostic = Reflect.get(exampleArtifacts, "typedHole");
 const typedHole = Reflect.get(exampleSources, "typed_hole");
-if (
-  !prelaunch &&
-  (typeof diagnostic !== "string" || typeof typedHole !== "string")
-) {
+if (typeof diagnostic !== "string" || typeof typedHole !== "string") {
   throw new Error("Missing checked typed-hole fixture");
 }
-const [hole] = prelaunch ? [] : JSON.parse(diagnostic);
+const [hole] = JSON.parse(diagnostic);
 const holeLine = hole ? typedHole.split(/\r?\n/)[hole.start.line].trim() : "";
 const holeWarning = hole
   ? `${hole.severity}[${hole.code}]: ${hole.message}`
@@ -32,41 +28,41 @@ const canonical = Astro.site
 
 const structuredData = {
   "@context": "https://schema.org",
-  "@type": prelaunch ? "WebSite" : "SoftwareSourceCode",
+  "@type": "SoftwareSourceCode",
   name: "Wizzy",
-  alternateName: publicDocs ? ["Wizzylang", "The Wizard's Ink"] : "The Wizard's Ink",
+  alternateName: publicDocs
+    ? ["Wizzylang", "The Wizard's Ink"]
+    : "The Wizard's Ink",
   description: publicDocs
     ? "The Wizzy programming language. Read the language guide, specification, and toolchain documentation."
-    : prelaunch
-      ? "A website preview of the Wizzy programming language."
-      : "An experimental, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
+    : "An experimental, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
   ...(canonical ? { url: canonical } : {}),
-  ...(prelaunch
-    ? {}
-    : {
-        codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
-        runtimePlatform: "Wizzy bytecode VM",
-        license: [
-          "https://spdx.org/licenses/MIT.html",
-          "https://spdx.org/licenses/Apache-2.0.html",
-        ],
-      }),
+  codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
+  runtimePlatform: "Wizzy bytecode VM",
+  license: [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html",
+  ],
 };
 ---
 
 <BaseLayout
-  title={publicDocs
-    ? "Wizzy Programming Language | Docs and Examples"
-    : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"}
+  title={
+    publicDocs
+      ? "Wizzy Programming Language | Docs and Examples"
+      : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"
+  }
   description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
       <div class="hero-copy">
-        {!publicDocs && <p class="eyebrow">
-          Wizzy <span>{prelaunch ? "Website preview" : "Source preview"}</span>
-        </p>}
+        {!publicDocs && (
+          <p class="eyebrow">
+            Wizzy <span>Source preview</span>
+          </p>
+        )}
         <h1 id="hero-title">
           Systems programming <em>without the ceremony.</em>
         </h1>
@@ -78,18 +74,16 @@ const structuredData = {
           <a
             class="button primary"
             href={sitePath(
-              (prelaunch || publicDocs) ? "learn/writing-wizzy/" : "learn/first-project/",
+              publicDocs ? "learn/writing-wizzy/" : "learn/first-project/",
             )}
           >
-            {publicDocs ? "Learn Wizzy" : prelaunch ? "Take the language tour" : "Start a project"}
+            {publicDocs ? "Learn Wizzy" : "Start a project"}
           </a>
           <a
             class="action-link"
-            href={sitePath(
-              publicDocs ? "reference/" : prelaunch ? "project/status/" : "learn/writing-wizzy/",
-            )}
+            href={sitePath(publicDocs ? "reference/" : "learn/writing-wizzy/")}
           >
-            {publicDocs ? "Read the docs" : prelaunch ? "What’s available" : "Language guide"}
+            {publicDocs ? "Read the docs" : "Language guide"}
           </a>
         </div>
       </div>
@@ -107,20 +101,17 @@ const structuredData = {
           </div>
           <p>
             Each task squares a number. <code>join</code> gets its result.
-            {!prelaunch && !publicDocs && " Run from the Wizzy checkout:"}
+            {!publicDocs && " Run from the Wizzy checkout:"}
           </p>
           {publicDocs ? (
             <>
               <code class="example-command">
                 wzi run --allow io examples/site/concurrency.wzi
               </code>
-              <a href={sitePath("guides/structured-concurrency/")}>Read about scopes</a>
+              <a href={sitePath("guides/structured-concurrency/")}>
+                Read about scopes
+              </a>
             </>
-          ) : prelaunch ? (
-            <p>
-              Output from the checked example. The toolchain is not available to
-              install yet.
-            </p>
           ) : (
             <>
               <code class="example-command">
@@ -147,9 +138,7 @@ const structuredData = {
             <code>inout</code> and <code>&amp;</code> when a call should write
             back. Storage can be shared until one side writes.
           </p>
-          {!prelaunch && (
-            <a href={sitePath("concepts/value-semantics/")}>How values copy</a>
-          )}
+          <a href={sitePath("concepts/value-semantics/")}>How values copy</a>
         </article>
         <article>
           <h3>Tasks and cleanup stay scoped</h3>
@@ -157,11 +146,9 @@ const structuredData = {
             Leaving a <code>scope</code> joins or cancels its tasks on the
             current VM. Resources still open at the end of a block close there.
           </p>
-          {!prelaunch && (
-            <a href={sitePath("guides/structured-concurrency/")}>
-              How tasks finish
-            </a>
-          )}
+          <a href={sitePath("guides/structured-concurrency/")}>
+            How tasks finish
+          </a>
         </article>
         <article>
           <h3 id="demo-title">
@@ -172,68 +159,64 @@ const structuredData = {
             <code>wzi run</code> refuses to start it. This checks launch grants;
             it is not an operating-system sandbox.
           </p>
-          {!prelaunch && (
-            <a href={sitePath("reference/authority/")}>See a refused launch</a>
-          )}
+          <a href={sitePath("reference/authority/")}>See a refused launch</a>
         </article>
       </div>
     </div>
   </section>
 
-  {!prelaunch && (
-    <section
-      class="section soft"
-      id="typed-hole-demo"
-      aria-labelledby="compiler-title"
-    >
-      <div class="shell detail-grid">
-        <div>
-          <h2 id="compiler-title">What type goes here?</h2>
-          <p class="section-intro">
-            Leave <code>???</code> where you need an expression. The compiler
-            reports what type belongs there and keeps checking the rest of the
-            file.
-          </p>
-          <div class="actions detail-links">
-            <a href={sitePath("guides/editor-setup/")}>Set up your editor</a>
-            <a href={sitePath("guides/agents/")}>{publicDocs ? "Use Wizzy with AI" : "Set up a coding agent"}</a>
-          </div>
+  <section
+    class="section soft"
+    id="typed-hole-demo"
+    aria-labelledby="compiler-title"
+  >
+    <div class="shell detail-grid">
+      <div>
+        <h2 id="compiler-title">What type goes here?</h2>
+        <p class="section-intro">
+          Leave <code>???</code> where you need an expression. The compiler
+          reports what type belongs there and keeps checking the rest of the
+          file.
+        </p>
+        <div class="actions detail-links">
+          <a href={sitePath("guides/editor-setup/")}>Set up your editor</a>
+          <a href={sitePath("guides/agents/")}>
+            {publicDocs ? "Use Wizzy with AI" : "Set up a coding agent"}
+          </a>
         </div>
-        <figure class="compiler-example">
-          <Code
-            code={holeLine}
-            lang="wzi"
-            title="typed_hole.wzi · one line"
-            wrap
-          />
-          <figcaption class="example-caption">
-            <pre class="diagnostic"><code>{holeWarning}</code></pre>
-            {!publicDocs && <p>From the Wizzy checkout:</p>}
-            <code class="example-command">
-              wzi check examples/site/diagnostics/typed_hole.wzi
-            </code>
-          </figcaption>
-        </figure>
       </div>
-    </section>
-  )}
+      <figure class="compiler-example">
+        <Code
+          code={holeLine}
+          lang="wzi"
+          title="typed_hole.wzi · one line"
+          wrap
+        />
+        <figcaption class="example-caption">
+          <pre class="diagnostic"><code>{holeWarning}</code></pre>
+          {!publicDocs && <p>From the Wizzy checkout:</p>}
+          <code class="example-command">
+            wzi check examples/site/diagnostics/typed_hole.wzi
+          </code>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
 
   <section class="section" aria-labelledby="status-title">
     <div class="shell detail-grid project-links">
       <div>
         <h2 id="status-title">
-          {publicDocs ? "Project status" : prelaunch ? "Preview status" : "Status and evidence"}
+          {publicDocs ? "Project status" : "Status and evidence"}
         </h2>
         <p>
           {publicDocs
             ? "Follow the language, compiler, and tools."
-            : prelaunch
-            ? "The website is open to read. The source and toolchain have not been released."
             : "Source-only and not for production. See supported platforms, tests, and current limits."}
         </p>
         <div class="actions detail-links">
           <a href={sitePath("project/status/")}>Read the current status</a>
-          {!prelaunch && !publicDocs && (
+          {!publicDocs && (
             <a href={sitePath("project/roadmap/")}>See the roadmap</a>
           )}
         </div>
@@ -246,14 +229,6 @@ const structuredData = {
             <a href={sitePath("downloads/")}>Find the toolchain</a>
             <a href={sitePath("guides/agents/")}>Use Wizzy with AI</a>
             <a href={sitePath("skills/wizzy-language.zip")}>Agent skill ZIP</a>
-          </div>
-        </div>
-      ) : prelaunch ? (
-        <div>
-          <h2 id="invitation-title">Read it with an AI</h2>
-          <p>The same checked example, in plain text.</p>
-          <div class="actions detail-links">
-            <a href={sitePath("llms-small.txt")}>Read the Markdown tour</a>
           </div>
         </div>
       ) : (

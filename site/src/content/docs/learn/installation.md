@@ -7,12 +7,14 @@ sidebar:
 
 ## Install a release archive
 
-Choose a platform archive on [Downloads](../../downloads/). Extract the whole
+Once a release is published, choose a platform archive on [Downloads](../../downloads/). Extract the whole
 folder and add its `bin` directory to your `PATH`. Keep any bundled libraries
 with the executables. On Windows, the files are `wzi.exe` and `wizrun.exe`.
 Run `wzi --version` in a new terminal, then follow [Your first project](../first-project/).
 
 ## Build from source
+
+The source repository opens to the public with the first preview release. Until then these steps are for contributors who already have access.
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`. The distribution
 locations are [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)

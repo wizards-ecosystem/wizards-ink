@@ -4,13 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
 import { normalizedBase } from "./route-manifest.mjs";
-import {
-  sitePrelaunch,
-  sitePreviewDocs,
-  sitePublic,
-  sitePublicDocs,
-  socialCard,
-} from "./site-metadata.mjs";
+import { sitePublic, sitePublicDocs, socialCard } from "./site-metadata.mjs";
 
 import { assertPublicWebArtifact } from "./public-web-artifact.mjs";
 
@@ -117,72 +111,30 @@ if (indexable) {
     "canonical pages are missing from the sitemap",
   );
 }
-if (sitePrelaunch()) {
-  assert.deepEqual(
-    htmlFiles.sort(),
-    [
-      "index.html",
-      "404.html",
-      ...sitePreviewDocs.map(({ id }) => `${id}/index.html`),
-    ].sort(),
-    "website preview emitted an unreviewed page",
-  );
-  const markdown = sitePreviewDocs.map(({ id }) => `${id}.md`);
-  assert.deepEqual(
-    files.filter((name) => name.endsWith(".md")).sort(),
-    [...markdown, "client-licenses.md"].sort(),
-    "website preview emitted unreviewed Markdown",
-  );
-  const staticFiles = new Set([
-    ...htmlFiles,
-    ...markdown,
-    "_headers",
-    "brand/ink-header-dark.svg",
-    "brand/ink-header.svg",
-    "brand/instrument-sans.woff2",
-    "brand/newsreader-italic.woff2",
-    "brand/newsreader-normal.woff2",
-    "canonical-assets/example-license.txt",
-    "client-licenses.md",
-    "favicon.svg",
-    "llms.txt",
-    "llms-small.txt",
-    "llms-full.txt",
-    "pagefind-licenses.txt",
-    "robots.txt",
-    "social-card.png",
-    "social-card.svg",
-    ...sitemaps,
-  ]);
-  const generatedFiles = [
-    /^_astro\/[\w.-]+\.(?:css|js)$/,
-    /^pagefind\/(?:[\w.-]+\.(?:css|js|json|pagefind|pf_meta)|(?:index|fragment)\/[\w.-]+\.pf_(?:index|fragment))$/,
-  ];
-  for (const file of files) {
-    assert.ok(
-      staticFiles.has(file) ||
-        generatedFiles.some((pattern) => pattern.test(file)),
-      `unreviewed website preview artifact: ${file}`,
-    );
-    if (!/\.(?:html|md|txt|json|xml|js)$/i.test(file)) continue;
-    const outputText = await readFile(path.join(output, file), "utf8");
-    assert.ok(
-      !/wizards-ecosystem(?:\/|%2f)wizards-ink/i.test(outputText),
-      `private source reference: ${file}`,
-    );
-  }
-}
 if (sitePublicDocs()) {
-  assert.ok(entries.every((entry) => entry.isDirectory() || entry.isFile()), "public artifacts must not contain symlinks");
+  assert.ok(
+    entries.every((entry) => entry.isDirectory() || entry.isFile()),
+    "public artifacts must not contain symlinks",
+  );
   for (const name of files) {
     const content = /\.(?:html|md|txt|json|xml|js|css|svg)$/i.test(name)
       ? await readFile(path.join(output, name), "utf8")
       : "";
     assertPublicWebArtifact(name, content);
   }
-  for (const name of ["index.html", "downloads/index.html", "learn/installation/index.html", "llms.txt"]) {
+  for (const name of [
+    "index.html",
+    "downloads/index.html",
+    "learn/installation/index.html",
+    "llms.txt",
+  ]) {
     const content = await readFile(path.join(output, name), "utf8");
-    assert.ok(!/website preview|source preview|coming soon|not ready yet/i.test(content), `preview branding: ${name}`);
+    assert.ok(
+      !/website preview|source preview|coming soon|not ready yet/i.test(
+        content,
+      ),
+      `preview branding: ${name}`,
+    );
   }
 }
 console.log(

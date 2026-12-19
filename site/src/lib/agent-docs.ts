@@ -1,4 +1,4 @@
-import { sitePrelaunch, sitePublicDocs } from "../../scripts/site-metadata.mjs";
+import { sitePublicDocs } from "../../scripts/site-metadata.mjs";
 
 export type AgentDoc = {
   id: string;
@@ -16,12 +16,13 @@ export const writerSections = [
   { title: "Concepts", prefix: "concepts" },
 ] as const;
 
-export const optionalIds = sitePrelaunch()
-  ? ["project/status"]
-  : [
-      ...(sitePublicDocs() ? ["downloads", "community", "project/license"] : []),
-      "design", "design/decisions", "project/status", "project/roadmap",
-    ];
+export const optionalIds = [
+  ...(sitePublicDocs() ? ["downloads", "community", "project/license"] : []),
+  "design",
+  "design/decisions",
+  "project/status",
+  "project/roadmap",
+];
 
 export function firstSegment(id: string): string {
   return id.split("/")[0] ?? id;

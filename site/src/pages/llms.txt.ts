@@ -3,7 +3,6 @@ import {
   documentationIdentity,
   siteDescription,
   siteName,
-  sitePrelaunch,
   sitePublicDocs,
 } from "../../scripts/site-metadata.mjs";
 import { workspaceVersion } from "../generated/toolchain.mjs";
@@ -43,8 +42,6 @@ export async function buildLlmsIndex(
   const identity = documentationIdentity();
   const scope = sitePublicDocs()
     ? "Documentation for the Wizzy programming language (Wizzylang) at wizzylang.org."
-    : sitePrelaunch()
-    ? "Public website preview. The compiler, extension, and agent skill are not available to install."
     : identity.released
       ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
       : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
@@ -62,17 +59,20 @@ export async function buildLlmsIndex(
     "",
     "## Start here",
     "",
-    ...(sitePublicDocs() ? [
-      `- [Checked Wizzy source: concurrency.wzi](${absolute("examples/concurrency.wzi")}): a complete program that prints [36, 49]. Run it with wzi run --allow io concurrency.wzi if the toolchain is installed.`,
-      `- [First project](${absolute("learn/first-project.md")}): create, check, and run a project.`,
-    ] : []),
+    ...(sitePublicDocs()
+      ? [
+          `- [Checked Wizzy source: concurrency.wzi](${absolute("examples/concurrency.wzi")}): a complete program that prints [36, 49]. Run it with wzi run --allow io concurrency.wzi if the toolchain is installed.`,
+          `- [First project](${absolute("learn/first-project.md")}): create, check, and run a project.`,
+        ]
+      : []),
     link(reference),
-    `- [The same page as one file](${absolute("llms-small.txt")}): ${sitePrelaunch() ? "the language tour in Markdown" : "the reference alone, sized to read in one go"}`,
+    `- [The same page as one file](${absolute("llms-small.txt")}): the reference alone, sized to read in one go`,
     "",
   ];
   if (sitePublicDocs()) {
     lines.push(
-      "## Coding agents", "",
+      "## Coding agents",
+      "",
       `- [Complete agent bundle](${absolute("llms-full.txt")}): when to use Wizzy, setup, one project, compiler queries, and the reference.`,
       `- [Standalone skill ZIP](${absolute(skillArchive)}) or install from the local toolchain with wzi skill install --claude or --codex.`,
       "",

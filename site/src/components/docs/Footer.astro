@@ -1,9 +1,8 @@
 ---
 import Default from "@astrojs/starlight/components/Footer.astro";
 import { sitePath } from "../../lib/urls";
-import { sitePrelaunch, sitePublicDocs } from "../../../scripts/site-metadata.mjs";
+import { sitePublicDocs } from "../../../scripts/site-metadata.mjs";
 
-const prelaunch = sitePrelaunch();
 const publicDocs = sitePublicDocs();
 ---
 
@@ -11,7 +10,7 @@ const publicDocs = sitePublicDocs();
   <slot />
 </Default>
 <aside class="wiz-doc-footer" aria-label="Documentation feedback">
-  {!prelaunch && !publicDocs && (
+  {!publicDocs && (
     <>
       <a href={sitePath("project/support/")}>Report a documentation issue</a>
       <span aria-hidden="true">·</span>
@@ -22,12 +21,8 @@ const publicDocs = sitePublicDocs();
   <a href={sitePath("llms-small.txt")}>Reference as one file</a>
   <span aria-hidden="true">&middot;</span>
   <a href={sitePath("llms-full.txt")}>Full Markdown export</a>
-  {!prelaunch && (
-    <>
-      <span aria-hidden="true">&middot;</span>
-      <a href={sitePath("guides/agents/")}>Agent skill</a>
-    </>
-  )}
+  <span aria-hidden="true">&middot;</span>
+  <a href={sitePath("guides/agents/")}>Agent skill</a>
   {import.meta.env.PROD && (
     <>
       <span aria-hidden="true">&middot;</span>
@@ -39,10 +34,6 @@ const publicDocs = sitePublicDocs();
   <span aria-hidden="true">&middot;</span>
   {publicDocs ? (
     <a href={sitePath("project/license/")}>License</a>
-  ) : prelaunch ? (
-    <a href={sitePath("canonical-assets/example-license.txt")}>
-      Example license (MIT)
-    </a>
   ) : (
     <>
       <a href="https://github.com/wizards-ecosystem/wizards-ink">Source</a>

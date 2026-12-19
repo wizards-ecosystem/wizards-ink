@@ -3,11 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "parse5";
 import { normalizedBase } from "./route-manifest.mjs";
-import {
-  sitePrelaunch,
-  sitePreviewDocs,
-  sitePublic,
-} from "./site-metadata.mjs";
+import { sitePublic } from "./site-metadata.mjs";
 
 const siteRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -17,7 +13,6 @@ const outputRoot = path.join(siteRoot, "dist");
 const externalMode = process.argv.includes("--external");
 const base = normalizedBase(process.env.BASE_PATH);
 const indexable = sitePublic();
-const prelaunch = sitePrelaunch();
 const rasterSocialImage = /\.(?:png|jpe?g)$/i;
 const basePrefix = base === "/" ? "" : base;
 const origin = new URL(process.env.SITE_URL ?? "https://wizzy.invalid");
@@ -276,18 +271,14 @@ async function checkInternal(pages) {
 
   for (const route of [
     "index.html",
-    ...(prelaunch
-      ? sitePreviewDocs.map(({ id }) => `${id}/index.html`)
-      : [
-          "learn/index.html",
-          "reference/index.html",
-          "concepts/index.html",
-          "design/index.html",
-          "project/status/index.html",
-          "project/roadmap/index.html",
-          "project/contributing/index.html",
-          "community/index.html",
-        ]),
+    "learn/index.html",
+    "reference/index.html",
+    "concepts/index.html",
+    "design/index.html",
+    "project/status/index.html",
+    "project/roadmap/index.html",
+    "project/contributing/index.html",
+    "community/index.html",
     "404.html",
     "robots.txt",
     "llms.txt",
@@ -354,32 +345,30 @@ async function checkInternal(pages) {
       "homepage does not contain emitted wzi syntax-highlighting spans",
     );
   }
-  if (!prelaunch) {
-    if (!homepage.includes("--allow io") || homepage.includes("—allow io")) {
-      failures.push(
-        "representative CLI source bytes were changed during Markdown rendering",
-      );
-    }
-    const installation = await readFile(
-      path.join(outputRoot, "learn", "installation", "index.html"),
-      "utf8",
+  if (!homepage.includes("--allow io") || homepage.includes("—allow io")) {
+    failures.push(
+      "representative CLI source bytes were changed during Markdown rendering",
     );
-    if (
-      !installation.includes(
-        "/edit/main/site/src/content/docs/learn/installation.md",
-      )
-    ) {
-      failures.push(
-        "site-authored edit link does not point at its canonical source",
-      );
-    }
-    const roadmap = await readFile(
-      path.join(outputRoot, "project", "roadmap", "index.html"),
-      "utf8",
+  }
+  const installation = await readFile(
+    path.join(outputRoot, "learn", "installation", "index.html"),
+    "utf8",
+  );
+  if (
+    !installation.includes(
+      "/edit/main/site/src/content/docs/learn/installation.md",
+    )
+  ) {
+    failures.push(
+      "site-authored edit link does not point at its canonical source",
     );
-    if (!roadmap.includes("/edit/main/ROADMAP.md")) {
-      failures.push("staged edit link does not point at ROADMAP.md");
-    }
+  }
+  const roadmap = await readFile(
+    path.join(outputRoot, "project", "roadmap", "index.html"),
+    "utf8",
+  );
+  if (!roadmap.includes("/edit/main/ROADMAP.md")) {
+    failures.push("staged edit link does not point at ROADMAP.md");
   }
   const publicPrefix = `${origin.origin}${basePrefix}/`;
   for (const file of outputFiles.filter((candidate) =>

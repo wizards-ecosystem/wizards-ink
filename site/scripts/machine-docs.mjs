@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { visit } from "unist-util-visit";
 import { exampleSources } from "../src/generated/examples.mjs";
-import { siteWithoutSource } from "./site-metadata.mjs";
+import { sitePublicDocs } from "./site-metadata.mjs";
 
 const processor = unified()
   .use(remarkParse)
@@ -48,7 +48,7 @@ function expandExamples(body, id) {
         "```wzi",
         source.trimEnd(),
         "```",
-        ...(siteWithoutSource()
+        ...(sitePublicDocs()
           ? []
           : [
               "",
@@ -112,7 +112,8 @@ async function rewriteAuthoredLinks(id, source, allIds, options) {
 }
 
 function header(identity, route) {
-  if (identity.sourceCommit === "public-docs") return `<!-- wizzy-doc: route=${route} -->\n\n`;
+  if (identity.sourceCommit === "public-docs")
+    return `<!-- wizzy-doc: route=${route} -->\n\n`;
   return (
     `<!-- wizzy-doc: toolchain=${identity.version}; ` +
     `language-level=${identity.languageLevel}; source=${identity.sourceCommit}; ` +
