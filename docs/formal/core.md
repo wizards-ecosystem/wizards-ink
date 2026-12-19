@@ -874,13 +874,15 @@ choose(runnable-task-ids, event)
 
 `submit(op)` answers a fresh operation id and `complete(block)` answers the completions of
 submitted, unabandoned operations, each exactly once; with `block`, it answers at least one
-when an operation is outstanding. Every wait on the host is an `op`: the task submits it and
-parks (`WaitReason::Host`), and no host request parks a task any other way. The scheduler calls
-`complete(false)` once per scheduling turn while `ready` is nonempty and `complete(true)` when
-`ready` is empty and an operation is outstanding, and a task whose operation completes is
+when an outstanding operation can still complete, and simulation answers none only when none
+can, as for an accept no scripted peer will claim. Every wait on the host is an `op`: the task
+submits it and parks (`WaitReason::Host`), and no host request parks a task any other way. The
+scheduler calls `complete(false)` once per scheduling turn while `ready` is nonempty and
+`complete(true)` when `ready` is empty and an operation is outstanding, and a task whose operation completes is
 appended to `ready` and resumes only when `[R-SCHEDULE]` chooses it, so each completion that
 wakes a task is followed by one `choose` decision, also when that task is the only one; with
-`ready` empty and none outstanding, the stuck-machine rules of section 6 apply. A task that
+`ready` empty and none outstanding, or a `complete(true)` that answers nothing followed by a
+`signal` that answers none, the stuck-machine rules of section 6 apply. A task that
 retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
 operation is dropped; so is the completion of a task cancelled where it resumes, and a dropped
 `stdin` or `stdin-read` completion puts its octets back at the front of standard input.

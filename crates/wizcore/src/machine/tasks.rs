@@ -390,10 +390,7 @@ impl Machine<'_> {
                 }
             }
             if block && !completed && !self.host_signal() {
-                return Err(self.no_rule(
-                    Rule::PDriver,
-                    "a blocked host wait returned without a completion or signal",
-                ));
+                return self.deadlock();
             }
         }
         if self.ready.is_empty() {
@@ -1749,6 +1746,9 @@ impl Machine<'_> {
         if let Some(root) = self.tasks[0].as_ref()
             && matches!(root.state, State::Blocked(_) | State::Waiting(_))
         {
+            if let State::Blocked(wait @ Wait::Host(_)) = root.state {
+                self.unlink(0, wait);
+            }
             self.fire(Rule::RDeadlock);
             self.task_mut(0).deadlocked = true;
             self.wake(0);
