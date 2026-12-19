@@ -636,6 +636,11 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             file: *file,
             bytes: bytes(data)?,
         },
+        FsRequest::Canonical { dir, path, follow } => FsRequest::Canonical {
+            dir: *dir,
+            path: host_path(path)?,
+            follow: *follow,
+        },
         FsRequest::Stat { dir, path, follow } => FsRequest::Stat {
             dir: *dir,
             path: host_path(path)?,
