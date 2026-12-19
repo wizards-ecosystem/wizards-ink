@@ -3,8 +3,8 @@ use wizir::verify::{InvalidBytecode, verify};
 use wizir::builtin::Builtin;
 use wizir::code::{
     Body, BodyId, Callee, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
-    FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program,
-    Proj, Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
+    FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
+    Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
 use wizir::ids::{Close, ModuleId};
 use wizir::image::{Field, ImageError, Site};
@@ -482,7 +482,10 @@ fn insert_call(program: &mut Program, pc: usize, call: Op, plan: u32) {
     let cleanup = wizir::code::cleanup_boundaries(program, &program.bodies[index]);
     let body = &mut program.bodies[index];
     let (module, span) = (body.module, body.spans[pc]);
-    let metadata = body.failure_metadata.as_mut().expect("source failure metadata");
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
     metadata.instructions.insert(pc, Vec::new());
     let kinds = [
         FailureSiteKind::Cancellation,
@@ -491,7 +494,10 @@ fn insert_call(program: &mut Program, pc: usize, call: Op, plan: u32) {
         FailureSiteKind::HostError,
         FailureSiteKind::Panic,
     ];
-    for kind in kinds.into_iter().chain(cleanup[pc].then_some(FailureSiteKind::Cleanup)) {
+    for kind in kinds
+        .into_iter()
+        .chain(cleanup[pc].then_some(FailureSiteKind::Cleanup))
+    {
         let site = metadata.source(kind, module, span);
         metadata.instructions[pc].push(FailureProbe {
             site,
@@ -944,8 +950,10 @@ fn every_route_to_a_mistyped_register_is_refused() {
                     .find_map(|(index, body)| {
                         body.code
                             .iter()
-                            .position(|op| matches!(op, Op::Call(_, Callee::Builtin(id), ..)
-                                if builtins[id.0 as usize].row.kind == Builtin::NativeCall))
+                            .position(|op| {
+                                matches!(op, Op::Call(_, Callee::Builtin(id), ..)
+                                if builtins[id.0 as usize].row.kind == Builtin::NativeCall)
+                            })
                             .map(|pc| (index, pc))
                     })
                     .expect("the wrapper's native call");
