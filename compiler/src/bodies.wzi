@@ -4665,13 +4665,13 @@ fn index_into(
             c.world.types.failed()
         }
         _ => {
-            let _ = infer_expr(&c, position, None)
             if infer.unsolved(c.infer, &c.world.types, found) {
                 cannot_infer(&c, node, "the type here isn't known yet: annotate it")
             } else {
                 let shown = shown_resolved(&c, found)
                 error_at(&c, "bad-index", node, "{shown} is not indexable")
             }
+            let _ = infer_expr(&c, position, None)
             c.world.types.failed()
         }
     }
