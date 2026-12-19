@@ -46,7 +46,9 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 ## Absolutes
 
 - **No hacks, no shortcuts, no workarounds, ever.** Fix root causes. If something can't
-  be done properly yet, it isn't done: fail clearly and say which phase delivers it.
+  be done properly yet, it isn't done: fail clearly and say which phase delivers it. No
+  special case keyed on a name or a test, no allow-list of known failures, no retry or
+  sleep in place of a fix, no silenced lint.
 - **Code comments are rare, sparse, and short.** Only for a needed distinction, an
   unclear function, or a decision directly affecting that code that intuition can't
   recover from the code itself. Never restate what the code says, what git history
@@ -76,6 +78,11 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
   `python scripts/verify.py land` once per batch landing on `main`; `verify.py changed` for the
   deep checks what changed needs; `verify.py night` unattended on the laptop.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
+- Prefer corpus programs with expected output or diagnostics, differential VM-against-native
+  runs and fuzzing over hand-written Rust tests. A new check names the published method it
+  follows.
+- Take the dependencies the work needs. A licence list or naming guard that only slows work
+  is removed, not worked around. Keep non-Rust tooling small.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
 
@@ -86,6 +93,9 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
   the deep checks and the night are evidence.
 - Never run, wait on, or poll a nightly job (compiler-memory, fuzz, ASan, Miri, soak)
   inside a task. They run unattended; read their retained results.
+- A lane runs only `cargo check`, Clippy and the named tests or corpus programs its change
+  touches: never `cargo test --workspace`, a whole-corpus or ignored sweep, or `verify.py`.
+  Never rerun a check at a tree where it passed.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.
 - From M3 on the integrator holds rows and milestones, many per record, from retained runs
@@ -102,6 +112,10 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
   look compliant.
 - Review the cumulative diff from the task base, not only the latest patch. The workflow
   is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
+- When work lands, delete its branch, worktree and backup refs, local and remote, in the
+  same step. GitHub keeps only `main`, with no bot pull requests.
+- Commits use the owner's GitHub no-reply address: set it as `user.email` in any new clone
+  before committing. History is never rewritten.
 
 ## Tests
 
@@ -122,3 +136,6 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, canonical
   `for`/`while`/`loop`, UFCS, `{}` interpolation, no string `+`, no `++`.
+- The compiler in Wizzy is designed for Wizzy from prior art, not ported: matching the Rust
+  compiler's output constrains behavior, not structure. Where natural Wizzy is slow or
+  impossible, fix the language.
