@@ -244,7 +244,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
     pub(super) fn panic(&mut self, reg: Reg) -> Result<(), String> {
         let layout = self.read_layout(reg)?;
         if self.compiler.layouts.layout(layout).form != Form::Text {
-            return Err("panic requires a String".to_owned());
+            let kind = self
+                .b
+                .ins()
+                .iconst(types::I32, abi::TrapKind::InvalidPanicMessage as i64);
+            self.raise(kind);
+            return Ok(());
         }
         let message = self.single(reg)?;
         let site = self.site();
