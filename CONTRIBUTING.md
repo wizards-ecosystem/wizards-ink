@@ -11,6 +11,18 @@ The roadmap tables are the work record under
 
 ## Getting set up
 
+### Build hosts
+
+x86-64 Linux is the reference host: M2 was held on it, and it is the only host where
+`wzi build` links native executables and where AddressSanitizer, Miri, fuzzing and
+`verify.py night` run. Windows 11 builds the workspace on the `x86_64-pc-windows-gnu` Rust host
+below, and M1's evidence includes a test run there; M2's Windows runs wait on
+[G-139](ROADMAP.md#v05-first-public-preview-m5). On Windows, run
+the Linux-only checks inside WSL. macOS has never been exercised.
+[STATUS.md](STATUS.md#implemented-and-tested) records what has run where.
+
+### Tools and the first build
+
 You need five things:
 
 - Git.
@@ -52,7 +64,8 @@ cargo build --locked
 cargo test --locked
 ```
 
-[AGENTS.md](AGENTS.md) contains the working standards for every contributor.
+[AGENTS.md](AGENTS.md) contains the working standards for every contributor; where it names
+the core team's own machines, the [build hosts](#build-hosts) above apply to you instead.
 For documentation, read [docs/writing.md](docs/writing.md) and follow
 [how to change a fact](docs/README.md#changing-a-fact); docs are reviewed against the code
 after a milestone or release, not checked per change.
