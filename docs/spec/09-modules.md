@@ -329,8 +329,8 @@ path that starts with `std.` never names one. Its interface and codecs are descr
 [chapter 10](10-traits.md#derived-json).
 
 `std.secrets` is built into the compiler and declares `secrets`; `std.crypto` is a standard
-module written in Wizzy the way `std.json` is, with no effect: `sha256`, `hmac_sha256` and an
-incremental `Sha256`, whose published vectors are `test` blocks in the module
+module written in Wizzy the way `std.json` is, with no effect: SHA-256, SHA-512, HMAC-SHA256
+and Ed25519 signing and verification, whose published vectors are corpus programs
 ([chapter 13](13-effects.md#secrets)).
 
 `std.net` is built into the compiler and declares `net.connect` and `net.listen`
