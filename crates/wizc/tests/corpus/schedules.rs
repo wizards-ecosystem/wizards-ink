@@ -129,12 +129,12 @@ impl Sweep {
     /// A concurrent program, one whose FIFO run chooses two tasks, under that schedule and `seeds` PCT schedules
     /// (Burckhardt et al., ASPLOS 2010) on the simulated host: every run keeps `laws_broken`'s laws and replays exactly from its
     /// recording. The language promises no output under another schedule, so the judge of a schedule's output is the
-    /// oracle given the same decisions, once per distinct decision sequence.
-    pub(super) fn check(
+    /// oracle given the same decisions, once per distinct decision sequence, and native code replays each.
+    pub(super) fn check<'program>(
         &self,
         case: &Case,
         built: &Built,
-        native: Option<&wizgen::Loaded<'_>>,
+        native: impl FnOnce() -> Result<wizgen::Loaded<'program>, String>,
     ) -> Vec<String> {
         let vm = |driver| {
             scheduled(case, driver, |host| {
@@ -155,6 +155,13 @@ impl Sweep {
             .into_iter()
             .map(|law| format!("FIFO: {law}"))
             .collect();
+        let loaded = match native() {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                failures.push(format!("native code does not load: {error}"));
+                return failures;
+            }
+        };
         self.explored.fetch_add(1, Ordering::Relaxed);
         let steps = decisions.len().saturating_sub(1) as u64;
         let mut replayed_on_oracle = BTreeSet::new();
@@ -178,14 +185,12 @@ impl Sweep {
                     .map(|law| format!("{schedule}: {law}")),
             );
             if replayed_on_oracle.insert(decisions.to_vec()) {
-                if let Some(loaded) = native {
-                    let replay = scheduled(
-                        case,
-                        SimulationDriver::replay(run.driver.recording()),
-                        |driver| loaded.run_with::<wizcomp::compiled::Runtime>(driver),
-                    );
-                    failures.extend(replay_failures(&run, &replay, "native", &schedule));
-                }
+                let replay = scheduled(
+                    case,
+                    SimulationDriver::replay(run.driver.recording()),
+                    |driver| loaded.run_with::<wizcomp::compiled::Runtime>(driver),
+                );
+                failures.extend(replay_failures(&run, &replay, "native", &schedule));
                 match oracle_replays(
                     case,
                     built,
@@ -247,7 +252,13 @@ fn schedules_explored(sample: usize, sweep: Sweep) {
         if built.checked.main_entry().is_none() {
             return Vec::new();
         }
-        sweep.check(case, &built, None)
+        let mut mono = None;
+        sweep.check(case, &built, || {
+            let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+            let program =
+                vm::compile_mono(&built.checked, &units).map_err(|error| error.to_string())?;
+            load_native(&built, mono.insert(program), true)
+        })
     });
     sweep.finish(&mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));

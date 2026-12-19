@@ -1979,7 +1979,7 @@ fn compare_image_on(
                 &native,
             ));
             if let Some(sweep) = sweep {
-                failures.extend(sweep.check(case, built, Some(&loaded)));
+                failures.extend(sweep.check(case, built, || Ok(loaded)));
             }
         }
         Err(error) => failures.push(format!(
