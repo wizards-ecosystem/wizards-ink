@@ -12,8 +12,6 @@ HOST_BUDGET = {
         "wizir",
         "wizexec",
         "wizvm",
-        "wizgen",
-        "wizcomp",
         "wizrt",
         "serde",
         "serde_json",

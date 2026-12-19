@@ -48,6 +48,8 @@ wit-parser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 wizcomp.workspace = true
 wizgen.workspace = true
 
