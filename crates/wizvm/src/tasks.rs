@@ -185,6 +185,8 @@ pub(super) struct Scope {
     pub(super) results: ScopeResults,
     /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
     pub(super) domain: Option<Domain>,
+    /// Where it opened, which is where an unwind waits for its children.
+    pub(super) site: Site,
 }
 
 impl Scope {
@@ -348,7 +350,7 @@ impl Vm<'_> {
         self.push_owned_frame(body, Vec::new(), captures, ret, site, permit)
     }
 
-    pub(super) fn open_scope(&mut self) {
+    pub(super) fn open_scope(&mut self, site: Site) {
         let frame = self.frames.len() - 1;
         let scope = Scope {
             owner: self.current_key(),
@@ -364,6 +366,7 @@ impl Vm<'_> {
             failure: None,
             results: ScopeResults::default(),
             domain: None,
+            site,
         };
         let id = if let Some(id) = self.free_scopes.pop_first() {
             self.scopes[id] = Some(scope);

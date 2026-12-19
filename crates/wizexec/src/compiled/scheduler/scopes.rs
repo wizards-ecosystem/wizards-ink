@@ -16,6 +16,17 @@ impl Runnable {
         }
     }
 
+    /// An unwinding owner parked for its own children, which `[R-DEADLOCK]` wakes before the root.
+    fn unwinding_for_children(&self) -> bool {
+        match self.request {
+            Request::Finish | Request::Scope(ScopeAction::Unwind, _) => true,
+            Request::Scope(ScopeAction::Exit, _) | Request::Supervise(_) => {
+                self.scopes.last().is_some_and(|scope| scope.unwinding)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn deadlock(&self) -> Failure {
         let mut failure = Failure::new(Cause::Deadlock);
         if self.waiting_on_children() {
@@ -50,46 +61,52 @@ impl Scope {
 }
 
 impl Scheduler<'_, '_> {
-    /// A task is ready, a host operation is outstanding, or `stall` would wake another unwinding owner.
-    fn can_run(&self) -> bool {
+    /// A task is ready, a host operation is outstanding, or `stall` would wake an unwinding owner other than `current`.
+    fn can_run(&self, current: &Runnable) -> bool {
         !self.ready.is_empty()
             || !self.host_ops.is_empty()
             || self
-                .tasks
-                .iter()
-                .skip(1)
-                .flatten()
-                .any(Runnable::waiting_on_children)
+                .innermost_owner(Some(current))
+                .is_some_and(|slot| slot != current.key.slot as usize)
+    }
+
+    /// The unwinding owner parked for its own children, `current` among them, none of whose descendants is one.
+    fn innermost_owner(&self, current: Option<&Runnable>) -> Option<usize> {
+        let mut owners: Vec<&Runnable> = self
+            .tasks
+            .iter()
+            .flatten()
+            .chain(current)
+            .filter(|task| task.key != TaskKey::ROOT && task.unwinding_for_children())
+            .collect();
+        owners.sort_by_key(|task| task.key.slot);
+        let mut ancestors = vec![false; self.tasks.len()];
+        for task in &owners {
+            let mut parent = task.parent.as_ref();
+            while let Some(owner) = parent {
+                if std::mem::replace(&mut ancestors[owner.owner.slot as usize], true) {
+                    break;
+                }
+                parent = self
+                    .tasks
+                    .get_task(owner.owner)
+                    .or(current.filter(|task| task.key == owner.owner))
+                    .expect("a live scope owner")
+                    .parent
+                    .as_ref();
+            }
+        }
+        owners
+            .into_iter()
+            .map(|task| task.key.slot as usize)
+            .find(|&slot| !ancestors[slot])
     }
 
     /// Nothing can run: `[R-DEADLOCK]` makes the innermost unwinding owner, or else the root, ready to take it.
     pub(super) fn stall(&mut self) {
-        let mut ancestors = vec![false; self.tasks.len()];
-        let mut owners = Vec::new();
-        for task in self
-            .tasks
-            .iter()
-            .skip(1)
-            .flatten()
-            .filter(|t| t.waiting_on_children())
-        {
-            owners.push(task.key.slot as usize);
-            let mut at = task;
-            while let Some(parent) = &at.parent {
-                if std::mem::replace(&mut ancestors[parent.owner.slot as usize], true) {
-                    break;
-                }
-                at = self
-                    .tasks
-                    .get_task(parent.owner)
-                    .expect("a live scope owner");
-            }
-        }
-        let slot = owners
-            .into_iter()
-            .find(|&slot| !ancestors[slot])
-            .unwrap_or(0);
+        let slot = self.innermost_owner(None).unwrap_or(0);
         let task = self.tasks[slot].as_mut().expect("a live task");
+        task.unlink();
         task.stalled = true;
         task.held = None;
         self.ready.enqueue(slot);
@@ -152,7 +169,7 @@ impl Scheduler<'_, '_> {
             }
             return Progress::Resume(Reply::Retired(scope.handles, scope.failure));
         }
-        if !stalled && self.can_run() {
+        if !stalled && self.can_run(task) {
             return Progress::Park;
         }
         if let Some(parent) = &task.parent {

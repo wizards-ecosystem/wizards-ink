@@ -1,0 +1,39 @@
+// run
+// rules: R-DEADLOCK, R-SCOPE, R-CANCEL
+resource Stuck {
+    gate: Channel<Int>
+}
+
+fn close(stuck: Stuck) uses io {
+    match stuck {
+        Stuck(gate: gate) => {
+            print("closing")
+            let _: Int? = gate.receive()
+            print("never closed")
+        }
+    }
+}
+
+fn innermost(gate: Channel<Int>) uses io {
+    let stuck = Stuck(gate: gate)
+    let _ = stuck
+}
+
+fn middle(gate: Channel<Int>) uses io {
+    scope {
+        let _ = spawn innermost(gate)
+    }
+}
+
+fn outer(gate: Channel<Int>) uses io {
+    scope {
+        let _ = spawn middle(gate)
+    }
+}
+
+fn main() uses io {
+    let never: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn outer(never)
+    }
+}

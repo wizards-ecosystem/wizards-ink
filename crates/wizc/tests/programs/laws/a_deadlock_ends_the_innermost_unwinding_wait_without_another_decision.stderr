@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_deadlock_ends_the_innermost_unwinding_wait_without_another_decision.wzi:36:5
+  in main at a_deadlock_ends_the_innermost_unwinding_wait_without_another_decision.wzi:34:1
+

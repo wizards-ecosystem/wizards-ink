@@ -198,13 +198,12 @@ impl Vm<'_> {
             }
             if let Some(scope) = self.unwinding_scope() {
                 let cursor = self.active_cursor();
-                let site = cursor.site;
                 if cursor
                     .drops
                     .get(cursor.next)
                     .is_none_or(|drop| self.scope(scope).entry.contains(&drop.slot))
                 {
-                    if !self.retire_unwound_scope(scope, site) {
+                    if !self.retire_unwound_scope(scope) {
                         return Ok(None);
                     }
                     continue;
@@ -519,8 +518,9 @@ impl Vm<'_> {
 
     /// Waits for every child to retire, then closes the results no join took before the frame's
     /// older owners. `false` means the task parked.
-    fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
+    fn retire_unwound_scope(&mut self, scope: usize) -> bool {
         if self.scope(scope).live > 0 {
+            let site = self.scope(scope).site;
             match self.park(Some(WaitReason::Scope(scope)), site) {
                 Ok(()) => return false,
                 // Every task is blocked, so no child retires.

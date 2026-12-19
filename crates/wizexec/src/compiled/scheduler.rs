@@ -165,6 +165,8 @@ struct Scope {
     handles: Vec<Handle>,
     failure: Option<Failure>,
     opened: (bool, u32),
+    /// Its owner leaves it unwinding a failure of its own rather than waiting out this scope's failure.
+    unwinding: bool,
 }
 
 impl Scope {
@@ -197,8 +199,9 @@ struct Runnable {
     detached: Scope,
     cancelling: bool,
     stalled: bool,
-    /// The scope whose child failed, which holds this owner out of `ready` until its last child retires.
-    held: Option<usize>,
+    /// The scope whose child failed, `None` for its detached children, which holds this owner out of `ready` until
+    /// its last child retires.
+    held: Option<Option<usize>>,
 }
 
 impl Runnable {
@@ -515,6 +518,7 @@ impl Scheduler<'_, '_> {
         let shielded = task.state.shielded();
         let stalled = std::mem::take(&mut task.stalled);
         let mut interrupted = None;
+        let mut held_here = false;
         if task.state.discarding {
             interrupted = Some(Failure::new(Cause::Interrupted));
         } else if stalled {
@@ -526,6 +530,7 @@ impl Scheduler<'_, '_> {
             scope.boundary == Boundary::Guest && scope.failure.is_some() && task.delivers(index)
         }) {
             interrupted = task.scopes[index].failure.take();
+            held_here = index + 1 == task.scopes.len();
         }
         if let Some(error) = interrupted {
             task.leave_wait(&mut self.host_ops, self.driver);
@@ -546,6 +551,7 @@ impl Scheduler<'_, '_> {
                 return Progress::Resume(Reply::Failed(error));
             }
             let scope = task.scopes.last_mut().expect("closing a task scope");
+            scope.unwinding |= !held_here;
             if scope.boundary == Boundary::Domain {
                 scope.boundary = Boundary::Aborting;
                 if let Some(inner) = scope.failure.replace(error) {
@@ -705,17 +711,17 @@ impl Scheduler<'_, '_> {
             .get_task_mut(parent.owner)
             .expect("a child has a live scope owner");
         if failed
-            && let Some(index) = parent.scope
-            && (owner.delivers(index) || !owner.keeps_host_wait())
+            && (parent.scope.is_some_and(|index| owner.delivers(index))
+                || !owner.keeps_host_wait())
         {
             owner.leave_wait(&mut self.host_ops, self.driver);
-            owner.held = parent.scope;
+            owner.held = Some(parent.scope);
             self.ready.remove(parent.owner.slot as usize);
         }
         let wake = match owner.held {
-            Some(_) => owner.held == parent.scope && quiescent,
+            Some(held) => held == parent.scope && quiescent,
             None => match owner.request {
-                Request::Finish => parent.scope.is_none(),
+                Request::Finish => parent.scope.is_none() && quiescent,
                 Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _)
                 | Request::Supervise(_) => top && quiescent,
                 Request::Join(handle) => handle == parent.handle,

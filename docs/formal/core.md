@@ -1768,10 +1768,11 @@ one cleanup.
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
 `every task is blocked: the program cannot make progress`. When nothing can run, each
-unwinding owner parked for its own children at a scope its unwind is leaving is woken in
-turn, innermost first, and its wait ends under `[R-SCOPE]`; an owner blocked inside a
-cleanup `close` stays blocked like any task. Then a root parked in a wait is woken and
-receives the panic at the operation
+unwinding owner parked for its own children at a scope its unwind is leaving, or held there
+under `[R-CHILD-FAIL]`, is woken in turn, innermost first, and its wait ends under `[R-SCOPE]`;
+an owner held at an ordinary scope exit is not unwinding and waits like any blocked task, and an
+owner blocked inside a cleanup `close` stays blocked like any task. Then a root parked in a wait
+is woken and receives the panic at the operation
 it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
 before the machine reports. Its unwind may itself unblock cleanup work; the machine
 reports only after that unwind reaches quiescence. A task in an actor's line or

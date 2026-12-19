@@ -73,7 +73,7 @@ impl Vm<'_> {
             self.memory.reserve(self.current_key(), bytes).map(Some)
         })
         .map_err(|limit| self.allocation_failure(limit, site))?;
-        self.open_scope();
+        self.open_scope(site);
         let scope = *self
             .task(self.current)
             .open
