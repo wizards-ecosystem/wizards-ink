@@ -148,8 +148,8 @@ def rehearse(wzi, resolutions, out):
         place = work / package
         name = package.as_posix()
 
-        def check(label, status=0):
-            return run(logs, place, label, wzi, "check", "--offline", "--deny-warnings", "--format", "json",
+        def check(label, *flags, status=0):
+            return run(logs, place, label, wzi, "check", *flags, "--deny-warnings", "--format", "json",
                        status=status)
 
         def migrate(label, *flags, status):
@@ -166,10 +166,11 @@ def rehearse(wzi, resolutions, out):
             )
             return result.stdout
 
-        before = tree_fingerprint(place)
+        # Every registry is a directory, so the one check that may fill `.wzi/cache` from the copy reaches no network.
         checked = check("check-before", status=None)
         if checked.returncode != 0:
             return {"outcome": "does not check at the current level", "code": first_code(checked.stdout)}
+        before = tree_fingerprint(place)
         first = migrate("migration-planned", "--check", status=1)
         require(before == tree_fingerprint(place), f"{name}: a migration preview changed the package")
         report = {"trees": {"before": before}}
@@ -197,7 +198,7 @@ def rehearse(wzi, resolutions, out):
             resolved = tree_fingerprint(place)
             require(resolved != before, f"{name}: the reviewed resolutions changed nothing")
             report["trees"]["resolved"] = resolved
-            check("check-resolved")
+            check("check-resolved", "--offline")
             planned = migrate("migration-preview", "--check", status=1)
             if "error" in planned:
                 raise ValueError(f'{name}: migration preview refused: {planned["error"]["message"]}')
@@ -217,7 +218,7 @@ def rehearse(wzi, resolutions, out):
         after = tree_fingerprint(place)
         require(after != resolved, f"{name}: the migration did not change the package")
         report["trees"]["after"] = after
-        check("check-after")
+        check("check-after", "--offline")
         if reference is not None:
             require(probe("probe-after") == reference, f"{name}: the migrated compiler's output changed")
             report["probe"] = fingerprint(logs / "probe-before.stdout")
