@@ -14,7 +14,7 @@ Run `wzi --version` in a new terminal, then follow [Your first project](../first
 
 ## Build from source
 
-The source repository opens to the public with the first preview release. Until then these steps are for contributors who already have access.
+The source repository is not public yet. Until it is, these steps are for contributors who already have access.
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`. The distribution
 locations are [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
