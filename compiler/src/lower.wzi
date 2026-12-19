@@ -651,7 +651,10 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let body = if spawned { first_child(l, root) } else { view.child(l.s, root, Block) }
     let block = body ?? return broken(&l, "a body without a block")
     if task {
-        let ty = type_of(l, block) ?? return broken(&l, "an untyped task body")
+        let made = type_of(l, root) ?? return broken(&l, "an untyped task")
+        let ty =
+            entail.arguments_of(l.world, made).get(0)
+                ?? return broken(&l, "a task of no result type")
         l.b.result = shape(&l, ty)
     }
     let result = l.b.temp()
