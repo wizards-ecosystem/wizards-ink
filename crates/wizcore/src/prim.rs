@@ -286,7 +286,7 @@ pub(crate) fn stdin_operation(prim: Prim, arguments: &[Value]) -> Result<HostOp,
 /// UTF-8 and a `Utf8Error` otherwise.
 pub(crate) fn stdin_read(program: &Program, prim: Prim, reply: std::io::Result<Reply>) -> Outcome {
     let read = match reply {
-        Ok(Reply::Stdin(read)) => read,
+        Ok(Reply::Stdin { octets, .. }) => octets,
         Ok(_) => return Outcome::Undefined("a standard-input read received another reply"),
         Err(_) => return panic(STDIN_FAILED.to_string()),
     };

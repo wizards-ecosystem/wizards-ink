@@ -1326,7 +1326,10 @@ impl Machine<'_> {
                 self.fire(Rule::PDriver);
                 let _ = self.driver.network(NetRequest::Close { handle });
             }
-            Ok(Reply::Stdin(Some(octets))) => self.driver.restore_stdin(octets),
+            Ok(Reply::Stdin {
+                octets: Some(octets),
+                at,
+            }) => self.driver.restore_stdin(at, octets),
             _ => {}
         }
     }

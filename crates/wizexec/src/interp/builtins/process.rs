@@ -512,14 +512,14 @@ impl dyn Host + '_ {
             (WaitKind::Sleep { .. }, Err(error)) => {
                 return Err(self.panic_at(module, span, format!("sleep failed: {error}")));
             }
-            (WaitKind::Stdin { count_at: None, .. }, Ok(Reply::Stdin(bytes))) => {
+            (WaitKind::Stdin { count_at: None, .. }, Ok(Reply::Stdin { octets: bytes, .. })) => {
                 return self.line_read(Ok(bytes), module, span);
             }
             (
                 WaitKind::Stdin {
                     count_at: Some(_), ..
                 },
-                Ok(Reply::Stdin(bytes)),
+                Ok(Reply::Stdin { octets: bytes, .. }),
             ) => {
                 let value = bytes.map(|bytes| Value::Bytes(WzBytes::new(bytes)));
                 (self.option_value(value), None)

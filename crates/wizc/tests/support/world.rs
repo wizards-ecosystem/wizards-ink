@@ -132,7 +132,7 @@ fn core_reply(reply: Reply) -> host::Reply {
         }),
         Reply::Socket { handle, peer } => host::Reply::Socket { handle, peer },
         Reply::Listening { handle, port } => host::Reply::Listening { handle, port },
-        Reply::Stdin(octets) => host::Reply::Stdin(octets),
+        Reply::Stdin { octets, at } => host::Reply::Stdin { octets, at },
     }
 }
 
@@ -248,8 +248,8 @@ impl Host for World {
         self.host.abandon(OpId(operation));
     }
 
-    fn restore_stdin(&mut self, octets: Vec<u8>) {
-        self.host.restore_stdin(octets);
+    fn restore_stdin(&mut self, at: u64, octets: Vec<u8>) {
+        self.host.restore_stdin(at, octets);
     }
 
     fn process(&mut self, request: host::ProcRequest) -> io::Result<host::ProcReply> {
