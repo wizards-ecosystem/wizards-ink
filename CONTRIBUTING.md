@@ -358,3 +358,29 @@ question for it to answer
 ([ADR-0142](docs/decisions/0142-sign-off-certifies-what-the-owner-did-not-write.md)).
 
 [TRADEMARK.md](TRADEMARK.md) governs use of the names and logo separately.
+
+## Contributions made with AI tools
+
+You may use any tool to write a contribution, AI assistants and code generators included.
+Whatever you used, you are the author: your sign-off certifies the change as yours to submit,
+and you answer for every line. This applies to every contribution the sign-off rule covers,
+and to issues and security reports.
+
+- **Understand it.** Read every line before you submit it, and answer review questions about
+  it yourself. "The tool wrote it" does not answer why a line is there.
+- **Run it.** Run the checks the change needs, a task card's check or the lane checks in
+  [Checks run in tiers](#checks-run-in-tiers), and quote their real output under "How it was
+  checked" in the pull request.
+- **Say so.** If a tool wrote or rewrote code, tests, documentation or a report you submit,
+  say in one line of the pull request or issue which tool and what it did. Disclosure does not
+  change the review: every change is reviewed as [handing work to main](#handing-work-to-main)
+  describes.
+- **Reproduce reports.** A bug or security report states what you ran and what you saw. A
+  report a tool produced that nobody ran against Wizzy is not a report.
+
+A pull request or report that shows it was generated and not checked is closed without a
+detailed review, with a link to this section: code that does not build, a check it claims and
+did not run, output that no run produced, a description that does not match the diff, or a
+file, function, rule or decision record that does not exist. After a second such closure, that
+contributor's pull requests and reports are reviewed after everyone else's. A pull request
+whose review is answered by an unattended agent instead of its author is closed.
