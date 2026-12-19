@@ -50,6 +50,10 @@ sample is one run minus parse and check: it includes compiling the program to by
 sample has no such step. `zstd_binding` builds `libzstd` from the vendored sources in
 `crates/wizc/tests/fixtures/native/zstd` with `cc`, on Linux only. Actors wait on M6.
 
+Each workload but `http`, `crawl` and `zstd_binding` takes its size as an optional argument and runs
+the full workload without one. The corpus runs each once at the small size its `// args:` line names,
+on the VM, as native code and as a linked executable, against the `.stdout` beside it.
+
 `runtime_bench count <main.wzi> [<module.wzi>...]|<project> [-- <argument>...]` runs one program once
 on the VM and prints its output, its image size and the runtime counters, the instructions dispatched
 in total and by kind among them.

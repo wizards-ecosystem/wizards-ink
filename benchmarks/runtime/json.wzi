@@ -23,7 +23,9 @@ struct Record {
 fn document(count: Int) -> String {
     var parts: List<String> = []
     for i in 0..count {
-        parts.push("{{\"id\":{i},\"name\":\"user{i}\",\"score\":{i * 7 % 1000},\"tags\":[\"a{i % 5}\",\"b{i % 3}\"]}}")
+        parts.push(
+            "{{\"id\":{i},\"name\":\"user{i}\",\"score\":{i * 7 % 1000},\"tags\":[\"a{i % 5}\",\"b{i % 3}\"]}}",
+        )
     }
     "[{parts.join(",")}]"
 }

@@ -13,8 +13,8 @@
 //! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
 //! The comment lines that open a program may seed its run, `// args: <argument>, ...` after its name,
 //! `// file: <path> <contents>`, `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order,
-//! with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
-//! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
+//! with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`.
+//! `// allow: <grant>, ...` narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
 //! the `processes`, `network`, `links` and `readOnly` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level

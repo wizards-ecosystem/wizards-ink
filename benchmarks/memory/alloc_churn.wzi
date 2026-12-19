@@ -22,11 +22,13 @@ fn build(depth: Int, seed: Int) -> Node? {
     if depth == 0 {
         None
     } else {
-        Some(Node(
-            value: seed,
-            left: build(depth - 1, seed * 2),
-            right: build(depth - 1, seed * 2 + 1),
-        ))
+        Some(
+            Node(
+                value: seed,
+                left: build(depth - 1, seed * 2),
+                right: build(depth - 1, seed * 2 + 1),
+            ),
+        )
     }
 }
 
