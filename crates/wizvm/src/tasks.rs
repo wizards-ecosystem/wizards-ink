@@ -26,6 +26,8 @@ pub(super) struct Saved {
     pub(super) stack: Rc<Vec<StackEntry>>,
     pub(super) fuel: u32,
     pub(super) unwind: Option<Unwind>,
+    /// It gave up its slice in no operation, so a scope failure reaches it where it resumes.
+    pub(super) yielded: bool,
 }
 
 pub(super) struct PendingTask {
@@ -431,6 +433,18 @@ impl Vm<'_> {
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
         if self.cancellation_checkpoint(site, anchor) {
             return Some(self.cancellation(site));
+        }
+        self.scope_failure(site, anchor)
+    }
+
+    /// The failure of a scope the current task owns outside any cleanup that shields it from it.
+    pub(super) fn scope_failure(
+        &mut self,
+        site: Site,
+        anchor: Option<crate::coverage::CodeAnchor>,
+    ) -> Option<Box<Panic>> {
+        if !self.dirty.is_empty() {
+            return None;
         }
         let open = &self.task(self.current).open;
         let floor = self.cleanup_floor().min(open.len());

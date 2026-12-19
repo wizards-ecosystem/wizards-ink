@@ -262,7 +262,8 @@ impl Vm<'_> {
         };
         self.observe_transition(self.current_key(), kind, Some(site));
         drain_deferred(DEFERRED_DROP_BUDGET);
-        let saved = self.take_state();
+        let mut saved = self.take_state();
+        saved.yielded = reason.is_none();
         let current = self.current;
         self.task_mut(current).state = if let Some(reason) = reason {
             TaskState::Blocked(saved, reason)
@@ -359,6 +360,7 @@ impl Vm<'_> {
             };
             let (cancelling, deadlocked) = (task.cancelling, task.deadlocked);
             let task_state = std::mem::replace(&mut task.state, TaskState::Running);
+            let yielded = matches!(&task_state, TaskState::Ready(saved) if saved.yielded);
             self.current = id;
             let key = self.current_key();
             let resumed = match &task_state {
@@ -412,6 +414,8 @@ impl Vm<'_> {
             } else if self.cancellation_checkpoint(site, anchor) {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
+            } else if yielded && let Some(failure) = self.scope_failure(site, anchor) {
+                self.begin_unwind(failure);
             }
             return Ok(());
         }
@@ -648,6 +652,7 @@ impl Vm<'_> {
             stack: std::mem::take(&mut self.stack),
             fuel: self.fuel,
             unwind: self.unwind.take(),
+            yielded: false,
         }
     }
 
