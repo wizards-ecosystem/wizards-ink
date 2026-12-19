@@ -36,6 +36,7 @@ and [wzi on crates.io](https://crates.io/crates/wzi).
      build. macOS has never been exercised.
 
    `wzi build` links a standalone executable on x86-64 Linux only.
+
 3. Clone the repository and install the toolchain.
 
    ```sh
