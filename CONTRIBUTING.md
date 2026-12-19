@@ -5,6 +5,9 @@ on an accepted [roadmap](ROADMAP.md#program-map) item. For anything larger than 
 fix, agree on the approach before implementing it. A useful design report includes a
 Wizzy program that exposes the ambiguity or contradiction.
 
+To start, take one of the [starter tasks](docs/contributing/tasks.md): each names its files,
+its check and when it is done, and you claim it with the task issue form.
+
 The roadmap tables are the work record under
 [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md). For help, see
 [SUPPORT.md](SUPPORT.md); for vulnerabilities, follow [SECURITY.md](SECURITY.md).
