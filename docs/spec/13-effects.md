@@ -475,12 +475,16 @@ least 12 bytes that were wrapped into a `Secret` or exposed from one, and every 
 message, `Fault.message()`, `summary()`, `report()` and `site()` shows `<redacted>` where
 one occurs. Text that never passed through `wrap` or `expose` is not known to be secret.
 
-`std.crypto` is ordinary Wizzy on `Uint32` wrapping arithmetic: `sha256(data)`,
-`hmac_sha256(key, data)` and an incremental `Sha256` from `sha256_start()` with
-`update(&hash, data)` and `finish(hash)`. It carries no effect and makes no timing
-promise, so compare a MAC with `secrets.equal(secrets.wrap_bytes(mac), secrets.wrap_bytes(expected))`.
-The FIPS 180-4, RFC 6234 and RFC 4231 vectors are `test` blocks in the module and are
-checked whole and in pieces.
+`std.crypto` is ordinary Wizzy on wrapping arithmetic: `sha256(data)`, `sha512(data)`,
+`hmac_sha256(key, data)`, an incremental `Sha256` from `sha256_start()` with
+`update(&hash, data)` and `finish(hash)`, and Ed25519 as RFC 8032 defines it:
+`ed25519_public_key(seed)` and `ed25519_sign(seed, message)` take the private key as a
+32-byte `Secret`, such as `secrets.bytes(32)`, and `ed25519_verify(key, message, signature)`
+checks a signature. It carries no effect and makes no timing promise, so compare a MAC with
+`secrets.equal(secrets.wrap_bytes(mac), secrets.wrap_bytes(expected))`; signing is not
+constant-time, and the seed's bytes, once read out of the `Secret`, are not zeroed. The FIPS
+180-4, RFC 6234, RFC 4231 and RFC 8032 vectors are corpus programs run on the virtual machine
+and in native code, and SHA-256's are checked whole and in pieces.
 
 ## What is not here yet
 

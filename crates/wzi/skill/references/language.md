@@ -1363,7 +1363,7 @@ sat 1
 | `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key, and a field that is `None` is left out | none |
 | `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
 | `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `round` (a tie away from zero), `trunc`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
-| `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256, SHA-512, HMAC-SHA256 and Ed25519 verification, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
+| `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256, SHA-512, HMAC-SHA256 and Ed25519 signing and verification, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/prelude-inventory.md).
 

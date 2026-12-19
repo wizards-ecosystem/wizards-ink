@@ -27,7 +27,7 @@ tables.
 | `std.bytes`   | Endian reads and writes on `Bytes`, such as `bytes.read_uint32_be(data, 0)`                                                                                                                              | none                                                |
 | `std.json`    | `json.parse<T>`, `json.write<T>`, `json.message`, `json.Value`; encodings derived from declarations                                                                                                      | none                                                |
 | `std.http`    | `http.serve(listener, handler)`, `http.get`, `http.post_text` through an `http.Endpoint`                                                                                                                 | `net.connect`, `net.listen`                         |
-| `std.crypto`  | `sha256`, `sha512`, `hmac_sha256`, `ed25519_verify` and an incremental `Sha256`                                                                                                                          | none                                                |
+| `std.crypto`  | `sha256`, `sha512`, `hmac_sha256`, `ed25519_sign`, `ed25519_verify`, `ed25519_public_key` and an incremental `Sha256`                                                                                    | none                                                |
 | `std.date`    | Civil UTC dates: `from_unix`, `to_unix`, `format` and `parse` (RFC 3339), `weekday`, `is_leap`                                                                                                           | none                                                |
 | `std.unicode` | `width(text)`, the display width                                                                                                                                                                         | none                                                |
 | `std.math`    | `sin`, `cos`, `tan`, `exp`, `ln`, `pow`, `floor`, `ceil`, `pi`, `e` and more, with `checked_` forms                                                                                                      | none                                                |
@@ -47,6 +47,12 @@ and compiled with the program that imports them.
   [chapter 10](../spec/10-traits/#derived-json).
 - **Secrets.** A `Secret` shows as `<redacted>`, has no `==` and is zeroed when freed.
   `secrets.equal` compares two in full; `secrets.expose` is the way to its text.
+- **Signing.** An Ed25519 private key is a 32-byte seed held as a `Secret`, and a new one is
+  `secrets.bytes(32)`. `crypto.ed25519_public_key(seed)` is its 32-byte public key and
+  `crypto.ed25519_sign(seed, message)` its 64-byte signature, as RFC 8032 defines them, with no
+  context or prehash; `ed25519_verify(key, message, signature)` checks one. The first two panic on a
+  seed of any other length. `std.crypto` makes no timing promise: signing is not constant-time, and
+  the seed's bytes, once read out of the `Secret` to sign, are not zeroed.
 - **Network.** `net.host(caps, name)` names a host and never resolves it. A name never
   reaches a loopback, private or link-local address; write the address as the host to
   reach one. `net.read(&socket, max)` returns at most `max` bytes, and an empty read is the
