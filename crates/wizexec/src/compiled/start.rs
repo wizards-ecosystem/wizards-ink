@@ -33,6 +33,11 @@ impl State {
     pub(super) fn shielded(&self) -> bool {
         self.unwind.active() || self.closes != 0
     }
+
+    /// Whether the task unwinds and how many closes it is inside, which a scope records when it opens.
+    pub(super) fn cleanup_depth(&self) -> (bool, u32) {
+        (self.unwind.active(), self.closes)
+    }
 }
 
 pub(super) struct Task<'run, 'data> {
