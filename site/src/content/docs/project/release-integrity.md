@@ -55,8 +55,9 @@ A matching checksum shows the file is the one the checksum file names. The attes
 shows that the file was attested by this repository's release workflow on GitHub Actions.
 Neither says the code is free of defects.
 
-Adding a signing key beside the attestation would be a release-policy decision, and that
-decision has not been made. `cargo install wzi` builds from the crates the same workflow
-publishes to crates.io through Trusted Publishing; `SHA256SUMS` and the attestation cover
-the GitHub release files, not crates.io. Packages you depend on have their own digests and
+No signing key is kept beside the attestation: the attestation already ties each file to
+this repository's release workflow, and a second mechanism would add a key to guard without
+adding a check. After a release, `cargo install wzi` builds from the crates the same workflow
+publishes to crates.io through Trusted Publishing; today the crate name holds an empty
+placeholder. `SHA256SUMS` and the attestation cover the GitHub release files, not crates.io. Packages you depend on have their own digests and
 signatures, described in the [packages guide](../../guides/packages/#sign-releases-and-pin-the-registry).

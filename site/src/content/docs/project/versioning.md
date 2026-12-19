@@ -90,5 +90,5 @@ ceiling needs a major one. Nothing yet refuses a mislabelled version bump at pub
 
 A security fix lands on `main` and is disclosed through a GitHub security advisory once the
 fix exists. Only `main` and the latest release are fixed, and the project makes no promise
-about timing. Whether a fix ships as a patch release of its own has not been decided.
+about timing. Once a release exists, a fix to it ships as a patch release.
 [Security reporting](../security/) gives the private route for a report.
