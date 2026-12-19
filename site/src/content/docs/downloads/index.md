@@ -20,7 +20,7 @@ No release has been published yet. This page lists the targets and archive names
 
 The release workflow builds every archive, extracts it and runs the [first project](../learn/first-project/) with it where the build machine can run it. "Build" means the check also links a standalone executable with `wzi build`, which works on x86-64 Linux only. The workflow does not run the Intel macOS archive. No release tag has run it yet.
 
-Outside the workflow, the toolchain has run on x86-64 Linux, and on Windows through the `x86_64-pc-windows-gnu` host. The MSVC host the Windows archive uses has not been run, and macOS has never been exercised.
+Outside the workflow, the toolchain has run on x86-64 Linux, and on Windows through Rust's GNU host. The MSVC host the Windows archive uses has not been run, and macOS has never been exercised.
 
 Archive names follow `wzi-VERSION-TARGET`. The language skill archive is named
 `wizzy-language-skill-VERSION.zip`.
