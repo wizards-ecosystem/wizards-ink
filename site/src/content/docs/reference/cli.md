@@ -83,7 +83,10 @@ command results.
 `run`, `test`, and `repl` also take `--max-call-depth N`, the maximum number of
 simultaneous guest calls per task (default 65,536); reaching it stops the task with a
 typed resource-limit outcome described under
-[Declared execution profile](../../design/tooling/#declared-execution-profile).
+[Declared execution profile](../../design/tooling/#declared-execution-profile). They also
+take `--max-memory N`, the limit in bytes on live guest memory that all tasks of a run share
+(default and maximum 2,147,483,648); reaching it stops the allocating task with the
+`guest-memory` resource limit of the [errors chapter](../spec/07-errors/#guest-memory-budget).
 
 Every command that loads a project, and `add`, `update` and `audit`, takes `--offline`: it
 never reaches a registry, so a locked dependency that is not in `.wzi/cache` is `not-cached`. Without it, a command that loads a project first puts

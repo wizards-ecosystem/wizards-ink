@@ -196,9 +196,10 @@ nesting check as the library, and its call is traced as a native `foreignBegin` 
 A twin whose signatures differ is an ordinary type error at the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
 binding.
 
-**Backends.** A body that calls native code is VM-only: the native tier's eligibility does not admit
-the primitives, the portable image refuses them as builtins outside its runtime, and the tree walker
-panics with "a native binding runs only on the bytecode VM".
+**Backends.** A body that calls native code runs on the bytecode VM and as native code. A standalone
+executable opens a locked library on the GNU Linux runtime, and the static musl linker refuses a
+launch that opens one. The portable image refuses the primitives as builtins outside its runtime, and
+the tree walker panics with "a native binding runs only on the bytecode VM".
 
 **Callers.** "C calling a Wizzy export" is this: a C library invoking a Wizzy callable through a
 thunk during a binding call, the only form that exists before G-109; `cb_export` is its acceptance
