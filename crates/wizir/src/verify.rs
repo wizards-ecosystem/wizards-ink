@@ -1,6 +1,7 @@
 //! Structural and slot dataflow checks at the lowering and ownership boundaries.
 
 mod borrows;
+pub(crate) mod hosts;
 mod initialization;
 mod ownership;
 mod places;
@@ -9,6 +10,7 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use crate::builtin::Builtin;
 use crate::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
@@ -172,6 +174,13 @@ impl BodyVerifier<'_> {
                         .get(&(module.0, closure, instance))
                         == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
+            )?;
+            // A function value's type has no parameter modes: a call through one passes by value.
+            self.site.require(
+                body.params
+                    .iter()
+                    .all(|param| param.mode == ParamMode::ByValue),
+                "a closure body takes each parameter by value",
             )?;
         }
         Ok(())
@@ -608,12 +617,21 @@ impl BodyVerifier<'_> {
                 id.0,
                 "a function index names an existing function",
             )?,
-            Op::BuiltinRef(dst, id) => self.reg_and_entry(
-                dst,
-                &self.program.world.builtins,
-                id.0,
-                "a builtin index names an existing builtin",
-            )?,
+            Op::BuiltinRef(dst, id) => {
+                self.reg_and_entry(
+                    dst,
+                    &self.program.world.builtins,
+                    id.0,
+                    "a builtin index names an existing builtin",
+                )?;
+                self.site.require(
+                    !matches!(
+                        self.program.world.builtins[id.0 as usize].row.kind,
+                        Builtin::NativeCall | Builtin::ComponentCall
+                    ),
+                    "a host call is made directly, never through a function value",
+                )?;
+            }
             Op::ConstRef(dst, id) => self.reg_and_entry(
                 dst,
                 &self.program.consts,
@@ -1071,6 +1089,55 @@ fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
             cycles_pass_back_edges(body),
             "every cycle of a body passes a loop back-edge",
         )?;
+        scopes_nest(body, CodeLocation::in_body(index))?;
+    }
+    Ok(())
+}
+
+/// A spawn runs inside a scope its own body entered, every path leaves each scope it entered before
+/// it returns, and paths that join agree on the scopes they are in ([R-SCOPE]).
+fn scopes_nest(body: &Body, site: CodeLocation) -> Result<(), InvalidBytecode> {
+    let mut depths: Vec<Option<usize>> = vec![None; body.code.len()];
+    let mut pending = Vec::new();
+    if let Some(entry) = depths.first_mut() {
+        *entry = Some(0);
+        pending.push(0);
+    }
+    while let Some(pc) = pending.pop() {
+        let site = site.at(pc);
+        let op = body.code[pc];
+        let depth = depths[pc].expect("a pending instruction has its depth");
+        let after = match op {
+            Op::ScopeEnter => depth + 1,
+            Op::ScopeExit => site.present(
+                depth.checked_sub(1),
+                "a scope exit closes a scope its body entered",
+            )?,
+            _ => depth,
+        };
+        site.require(
+            depth > 0 || !matches!(op, Op::Spawn(..)),
+            "a spawn runs inside a scope its body entered",
+        )?;
+        site.require(
+            depth == 0 || !matches!(op, Op::Return(_)),
+            "a return leaves every scope its body entered",
+        )?;
+        for next in successors(op, pc + 1).into_iter().flatten() {
+            let Some(known) = depths.get_mut(next) else {
+                continue;
+            };
+            match *known {
+                None => {
+                    *known = Some(after);
+                    pending.push(next);
+                }
+                Some(joined) => site.require(
+                    joined == after,
+                    "paths that join are inside the same scopes",
+                )?,
+            }
+        }
     }
     Ok(())
 }

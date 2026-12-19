@@ -19,7 +19,13 @@ pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidB
         .bodies
         .iter()
         .enumerate()
-        .map(|(id, body)| body_types(&context, body, CodeLocation::in_body(id)))
+        .map(|(id, body)| {
+            let site = CodeLocation::in_body(id);
+            let typing = body_types(&context, body, site)?;
+            #[cfg(not(target_family = "wasm"))]
+            super::hosts::answers(program, &context, body, &typing, site)?;
+            Ok::<_, InvalidBytecode>(typing)
+        })
         .collect::<Result<_, _>>()?;
     Ok((typings, context.types.into_inner()))
 }

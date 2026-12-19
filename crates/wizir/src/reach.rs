@@ -2,12 +2,12 @@
 //! native bindings of every body an operand of a reached body names, as a WebAssembly module's imports are its
 //! authority.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::builtin::Builtin;
-use crate::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root};
+use crate::code::{Body, BodyId, Callee, Op, Program};
 use crate::ids::{BuiltinId, Close, FnId};
-use crate::verify::{block_starts, successors};
+use crate::verify::hosts::leads;
 
 /// Where a launch starts: `fn main()` or one `test` block, by its place among the program's tests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,10 +144,7 @@ impl Walk<'_> {
                     self.callee(callee);
                 }
                 Op::FnRef(_, function) => self.function(function),
-                Op::BuiltinRef(_, builtin) => {
-                    native |= native_call(program, builtin);
-                    self.builtin(builtin);
-                }
+                Op::BuiltinRef(_, builtin) => self.builtin(builtin),
                 Op::StructCtorRef(_, id) => self.construct(id),
                 Op::ConstRef(_, constant) => self.body(program.consts[constant.0 as usize]),
                 Op::Closure(_, closure, _) => {
@@ -242,121 +239,15 @@ fn native_call(program: &Program, id: BuiltinId) -> bool {
     program.world.builtins[id.0 as usize].row.kind == Builtin::NativeCall
 }
 
-/// A native call's operand tuple begins with its binding's item, a constant in every wrapper; a call whose item is no
-/// constant here is charged with every binding its module declares, as the runtime resolves it in that module.
+/// The bindings a body's native calls name: each wrapper writes its binding's item as the first constant of the call's
+/// operands, which the verifier requires.
 fn bindings_called(program: &Program, body: &Body) -> BTreeSet<(u32, u32)> {
-    let module = body.module.0;
-    let every = || declared_in(program, module);
-    let mut called = BTreeSet::new();
-    let starts = block_starts(body);
-    let mut entering: BTreeMap<usize, Facts> = BTreeMap::from([(0, Facts::new())]);
-    let mut work = vec![0];
-    while let Some(start) = work.pop() {
-        let Some(mut facts) = entering.get(&start).cloned() else {
-            continue;
-        };
-        let end = starts
-            .iter()
-            .copied()
-            .find(|&next| next > start)
-            .unwrap_or(body.code.len());
-        for pc in start..end {
-            let op = body.code[pc];
-            if let Op::Call(_, Callee::Builtin(builtin), window, _, _) = op
-                && native_call(program, builtin)
-            {
-                match facts.get(&window) {
-                    Some(&Fact::Head(item)) => match u32::try_from(item) {
-                        Ok(item) => {
-                            called.insert((module, item));
-                        }
-                        Err(_) => called.extend(every()),
-                    },
-                    _ => called.extend(every()),
-                }
-            } else if let Op::BuiltinRef(_, builtin) = op
-                && native_call(program, builtin)
-            {
-                called.extend(every());
-            }
-            step(program, op, &mut facts);
-            if pc + 1 == end {
-                for next in successors(op, pc + 1).into_iter().flatten() {
-                    if next >= body.code.len() {
-                        continue;
-                    }
-                    let joined = match entering.get(&next) {
-                        None => facts.clone(),
-                        Some(known) => meet(known, &facts),
-                    };
-                    if entering.get(&next) != Some(&joined) {
-                        entering.insert(next, joined);
-                        work.push(next);
-                    }
-                }
-            }
-        }
-    }
-    called
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn declared_in(program: &Program, module: u32) -> Vec<(u32, u32)> {
-    program
-        .bindings
-        .iter()
-        .filter(|site| site.module.0 == module)
-        .map(|site| (module, site.item))
+    leads(program, body)
+        .into_iter()
+        .filter(|&(pc, _)| {
+            matches!(body.code[pc], Op::Call(_, Callee::Builtin(builtin), ..) if native_call(program, builtin))
+        })
+        .filter_map(|(_, [item, ..])| item.and_then(|item| u32::try_from(item).ok()))
+        .map(|item| (body.module.0, item))
         .collect()
-}
-
-#[cfg(target_family = "wasm")]
-fn declared_in(_: &Program, _: u32) -> Vec<(u32, u32)> {
-    Vec::new()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Fact {
-    Int(i64),
-    /// A tuple whose first field is this integer.
-    Head(i64),
-}
-
-type Facts = BTreeMap<Reg, Fact>;
-
-fn meet(left: &Facts, right: &Facts) -> Facts {
-    left.iter()
-        .filter(|(reg, fact)| right.get(reg) == Some(fact))
-        .map(|(&reg, &fact)| (reg, fact))
-        .collect()
-}
-
-fn step(program: &Program, op: Op, facts: &mut Facts) {
-    let made = match op {
-        Op::Int(_, value) => Some(Fact::Int(value)),
-        Op::Assign(_, source) | Op::Load(_, source)
-            if program.paths[source.place.path as usize].is_empty()
-                && matches!(source.mode, Mode::Copy | Mode::Move) =>
-        {
-            match source.place.root {
-                Root::Local(reg) => facts.get(&reg).copied(),
-                Root::Capture(_) => None,
-            }
-        }
-        Op::Tuple(_, start, count) if count > 0 => match facts.get(&start) {
-            Some(&Fact::Int(value)) => Some(Fact::Head(value)),
-            _ => None,
-        },
-        _ => None,
-    };
-    for reg in op.effects(program.tables()).changes() {
-        facts.remove(&reg);
-    }
-    let dst = match op {
-        Op::Int(dst, _) | Op::Assign(dst, _) | Op::Load(dst, _) | Op::Tuple(dst, _, _) => Some(dst),
-        _ => None,
-    };
-    if let (Some(dst), Some(fact)) = (dst, made) {
-        facts.insert(dst, fact);
-    }
 }

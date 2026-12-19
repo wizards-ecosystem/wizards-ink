@@ -24,6 +24,8 @@ const ORDER: &str = "every exit releases its block's owners in the one declared 
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
 const LOOK: &str = "a cleanup searches no owner whose type cannot hold a resource";
+const RUNS_ONCE: &str =
+    "a closure that holds a linear capture runs once, as a spawned or unrestarted body";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -876,6 +878,9 @@ fn step(
             LEAVES,
         )?;
     }
+    if let Op::Supervise(_, closure, Some(_)) = op {
+        site.require(!state.local(closure, site)?.class.is_linear(), RUNS_ONCE)?;
+    }
     match op {
         Op::Assign(_, source)
             if source.mode == Mode::Move
@@ -1190,7 +1195,7 @@ fn call(
         unreachable!("a call ownership transition")
     };
     if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
-        state.local(reg, site)?;
+        site.require(!state.local(reg, site)?.class.is_linear(), RUNS_ONCE)?;
     }
     let writebacks = &program.writebacks[writebacks as usize];
     let mut seated = state.clone();
