@@ -151,3 +151,5 @@ there were commercial leverage to protect.
   when mark ownership transfers and this record is superseded rather than amended.
 
 **Amended 2026-11-10.** The owner withdrew decision 5: while Wizzy is unreleased the dependency licence set is not a gated contract, so no `deny.toml` exists and CI runs no licence check.
+
+**Amended 2026-12-19 by [ADR-0240](0240-a-built-program-carries-the-runtimes-notices-and-every-crate-carries-the-trademark-policy.md).** Three statements are corrected: an executable that contains the runtime is a copy under `MIT OR Apache-2.0` and its distributor ships the notices; relicensing needs every contributor's consent only when it drops the permissive notices; the readiness boxes for a licence and an inventory are met by the licence texts and the generated inventory, not by decisions 3 and 5.
