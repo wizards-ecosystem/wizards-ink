@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -40,8 +41,6 @@ SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang
 OUT = ROOT / "target" / "check"
 IDENTITIES = OUT / "identities"
 EXE = ".exe" if os.name == "nt" else ""
-CARGO_TARGET_DIR = os.environ.get("CARGO_TARGET_DIR", os.environ.get("CARGO_BUILD_TARGET_DIR", "target"))
-WZI = ROOT / CARGO_TARGET_DIR / "release" / f"wzi{EXE}"
 EXAMPLES = ("examples/v0.1", "examples/v0.2", "examples/v0.3")
 PORTABLE = (
     "crates/wizc/tests/fixtures/embedded/programs/artifact/"
@@ -64,6 +63,25 @@ def run(argv: list[str], cwd: Path, env: dict[str, str] | None = None, **kwargs)
     return subprocess.run([resolved, *argv[1:]], cwd=cwd, env=env, **kwargs)
 
 
+@functools.cache
+def cargo_metadata() -> dict:
+    answer = run(
+        ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+        ROOT, capture_output=True, text=True,
+    )
+    if answer.returncode:
+        raise VerifyError(f"cargo metadata failed: {answer.stderr.strip()}")
+    return json.loads(answer.stdout)
+
+
+def target_directory() -> Path:
+    return Path(cargo_metadata()["target_directory"])
+
+
+def release_wzi() -> Path:
+    return target_directory() / "release" / f"wzi{EXE}"
+
+
 def examples_check(root: Path) -> str | None:
     files = []
     for directory in EXAMPLES:
@@ -72,9 +90,9 @@ def examples_check(root: Path) -> str | None:
             return f"{directory} holds no example"
         files.extend(found)
     for file in files:
-        if run([str(WZI), "check", "--deny-warnings", str(file)], root).returncode:
+        if run([str(release_wzi()), "check", "--deny-warnings", str(file)], root).returncode:
             return f"{file.relative_to(root).as_posix()} does not check clean"
-    if run([str(WZI), "fmt", "--check", *EXAMPLES], root).returncode:
+    if run([str(release_wzi()), "fmt", "--check", *EXAMPLES], root).returncode:
         return "an example is not in canonical form"
     return None
 
@@ -86,7 +104,7 @@ def reproducible_artifact(root: Path) -> str | None:
             source = Path(directory) / "main.wzi"
             output = Path(directory) / "program.wzb"
             shutil.copy(root / PORTABLE, source)
-            if run([str(WZI), "build", str(source), "--emit", "image", "--output", str(output)], root).returncode:
+            if run([str(release_wzi()), "build", str(source), "--emit", "image", "--output", str(output)], root).returncode:
                 return "the portable artifact does not build"
             built.append(output.read_bytes())
     return None if built[0] == built[1] else "the portable artifact differs between clean directories"
@@ -99,7 +117,7 @@ def said(what: str, answer: subprocess.CompletedProcess) -> str:
 def standalone(root: Path) -> str | None:
     """A pinned package runs with only the `wzi` binary, from the registry and then from its cache alone."""
     with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as scratch:
-        shutil.copy(WZI, Path(tools) / WZI.name)
+        shutil.copy(release_wzi(), Path(tools) / release_wzi().name)
         work = Path(scratch)
         shutil.copytree(root / "crates/wizc/tests/fixtures/packages", work, dirs_exist_ok=True)
         app = work / "app"
@@ -149,18 +167,10 @@ def identity(root: Path) -> str | None:
 
 def licence_texts(root: Path) -> str | None:
     """Each published crate's archive carries the licence texts; an absent NOTICE is a weaker licence under Apache-2.0 4(d)."""
-    metadata = run(
-        ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
-        root,
-        capture_output=True,
-        text=True,
-    )
-    if metadata.returncode:
-        return "cargo metadata failed"
-    versions = {package["name"]: package["version"] for package in json.loads(metadata.stdout)["packages"]}
+    versions = {package["name"]: package["version"] for package in cargo_metadata()["packages"]}
     for crate in PUBLISHED:
         name = f"{crate}-{versions[crate]}"
-        with tarfile.open(root / "target" / "package" / f"{name}.crate") as archive:
+        with tarfile.open(target_directory() / "package" / f"{name}.crate") as archive:
             for text in LICENCE_FILES:
                 member = archive.extractfile(f"{name}/{text}")
                 if member is None or member.read() != (root / text).read_bytes():
@@ -239,6 +249,12 @@ BENCH_OUT = Path.home() / "wizzy-bench"
 SUITES = ("runtime", "memory", "compiler")
 
 
+def tool_frontends(root: Path) -> str | None:
+    if run([PY, "compiler/test_tool_frontends.py", str(release_wzi())], root).returncode:
+        return "a tool frontend session differs"
+    return None
+
+
 def sweep(*names: str) -> Command:
     return (*TEST, "-p", "wizc", "--test", "corpus", "--", "--ignored", *names)
 
@@ -273,7 +289,7 @@ MIRI: tuple[Command, ...] = (
     ("env", "MIRIFLAGS=-Zmiri-tree-borrows", *MIRI_TEST),
 )
 
-DEEP: dict[str, tuple[Command, ...]] = {
+DEEP: dict[str, tuple[Step, ...]] = {
     "sanitizers": (ASAN, *MIRI),
     "images": (
         (*TEST, "-p", "wizc", "--lib", "--", "vm::verify::"),
@@ -289,7 +305,7 @@ DEEP: dict[str, tuple[Command, ...]] = {
     "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
     "frontends": (
         (*RELEASE_WZI, "--features", "wzi/image-host"),
-        (PY, "compiler/test_tool_frontends.py", str(WZI)),
+        tool_frontends,
     ),
     "seam": ((PY, "scripts/os_handoff_gate.py"),),
     "packages": (
