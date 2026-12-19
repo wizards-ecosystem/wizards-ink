@@ -273,7 +273,6 @@ impl Kind {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum Backend {
     Vm,
-    Native,
     TreeWalk,
 }
 
@@ -580,7 +579,6 @@ impl Collector {
                     "cancellation",
                     "crossings",
                     "copyOnWrite",
-                    "nativeContinuations",
                 ]
             },
             unsupported: if backend == Backend::TreeWalk {
@@ -591,7 +589,6 @@ impl Collector {
                     "cancellation",
                     "crossings",
                     "copyOnWrite",
-                    "nativeContinuations",
                     "foreignCalls",
                     "componentCalls",
                 ]
