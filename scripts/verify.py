@@ -657,6 +657,8 @@ def ci(args: argparse.Namespace) -> int:
         for step in plan:
             print(shown(step))
         return 0
+    if any(runs_tests(step) for step in plan):
+        require_unfiltered()
     return execute(",".join(args.job), plan)
 
 
