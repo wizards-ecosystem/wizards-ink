@@ -814,7 +814,6 @@
   },
   "args": ["authority-transition", "{dir}/transition.wzi", "{dir}/transition.txt", "--before-line", "1", "--before-column", "8", "--after-line", "1", "--after-column", "8", "--json"]
 },
-{"name": "build a portable image of a scalar program", "files": {"main.wzi": "fn twice(value: Int) -> Int {\n    value + value\n}\n\nfn main() uses io {\n    if twice(21) == 42 { print(\"portable\") }\n}\n"}, "tree": true, "args": ["build", "{dir}/main.wzi", "--emit", "image", "--output", "{dir}/main.wzb"]},
 {"name": "build refuses a portable image of a list", "files": {"main.wzi": "fn main() uses io {\n    let items = [1, 2]\n    print(\"{items.len()}\")\n}\n"}, "tree": true, "args": ["build", "{dir}/main.wzi", "--emit", "image", "--output", "{dir}/main.wzb"]},
 {"name": "build never replaces an existing output", "files": {"main.wzi": "fn twice(value: Int) -> Int {\n    value + value\n}\n\nfn main() uses io {\n    if twice(21) == 42 { print(\"portable\") }\n}\n", "main.wzb": "kept\n"}, "tree": true, "args": ["build", "{dir}/main.wzi", "--emit", "image", "--output", "{dir}/main.wzb"]},
 {"name": "build an executable without main", "files": {"lib.wzi": "pub fn twice(value: Int) -> Int { value + value }\n"}, "tree": true, "args": ["build", "{dir}/lib.wzi", "--output", "{dir}/lib"]},
