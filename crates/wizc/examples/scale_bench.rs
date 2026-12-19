@@ -164,9 +164,27 @@ fn run(options: &Options) -> Value {
         Ok(value) => value,
         Err(error) => return json!({"status":"harness-io-error","message":error.to_string()}),
     };
-    let report = measure_project(&project, options);
+    let mut report = measure_project(&project, options);
     retire_project(&project);
+    report["peak_rss_bytes"] = json!(peak_rss());
     report
+}
+
+#[cfg(unix)]
+fn peak_rss() -> Option<u64> {
+    // SAFETY: an all-zero `rusage` is a valid value for getrusage to fill in.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: `usage` is a live, writable `rusage`.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) } != 0 {
+        return None;
+    }
+    let units = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    u64::try_from(usage.ru_maxrss).ok().map(|peak| peak * units)
+}
+
+#[cfg(not(unix))]
+fn peak_rss() -> Option<u64> {
+    None
 }
 
 fn write_project(options: &Options) -> std::io::Result<Project> {
@@ -1004,7 +1022,7 @@ fn identity_comparison(before: &[InferenceResult], after: &[InferenceResult]) ->
         "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
     );
     report["retention"] = json!(
-        "all explicit identity snapshots and comparison groups released before later resident-memory samples"
+        "all explicit identity snapshots and comparison groups released once the comparison is made"
     );
     report
 }

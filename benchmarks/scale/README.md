@@ -29,13 +29,13 @@ which is history and no reference value.
 | A | 100K lines | 5 s | 10 ms | 1 s | 10 ms | 5 s | 5 s | answered in 5 ms |
 | B | 1M lines | 60 s | 10 ms | 1 s | 10 ms | 2 s | 5 s | answered in 5 ms |
 
-A Tier B record also retains peak resident memory and a concurrent-client measurement; no
+Every record also carries `peak_rss_bytes` and a `concurrent_clients` measurement; no
 reference value is published for either.
 
 ## What runs
 
 `crates/wizc/examples/scale_bench.rs` writes a scratch project and opens it through the
-public `Session` API. Four shapes keep their outcomes separate:
+public `Session` API. Three shapes keep their outcomes separate:
 
 | Shape | Source |
 | --- | --- |
@@ -85,14 +85,8 @@ compares opaque immutable result identities around edits, matching each owner at
 once within its module, name and declaration kind; overloaded declarations cannot reuse
 one match twice. Optional absent owners are counted separately from changed owners.
 Identity snapshots have their own request usage and elapsed
-times, outside the edit latency, and are released before resident-memory observations.
-`evidence_gaps` names missing phase
-evidence. For each body-analysis phase, the known
-implementation edit must execute real work, reuse unchanged
-results, retain at least one actual owner and replace at least one body owner. Effect component solves must be positive and cannot exceed actual
-iterations for the changed function. No synthetic body count
-substitutes for actual result ownership. Snapshot collection and comparison finish before
-later resident-memory observations; their retained Arcs are released there.
+times, outside the edit latency. Snapshot collection and comparison finish, and their
+retained Arcs are released, before the next measured operation.
 
 Editor projections retain private source-coordinate and expression/pattern interval
 indices. Before reading semantic facts they validate every public module's full source,
@@ -118,13 +112,17 @@ are explicit outcomes. The submission-completed handshake separates channel back
 from the subsequent queue interval. No shared-state lock spans a compiler query.
 
 A refused cold open, diagnostic error, missing answer, process failure or timeout never
-becomes a latency. Later operations are absent when opening does not admit the
-project. Edit-class diagnostics remain beside their cost. A regular record at 100K or 1M lines
-carries `evidence_gaps`, which names any operation without a successful actual answer and a
-cancellation that did not return `compiler-cancelled`; it is about the measurement and
-compares no latency with any value. At 1M lines it also names a missing resident-memory
-sample or an incomplete, duplicated or unsuccessful client response set. The known completion site must return the expected
-type and candidates; the known rename target must return actual edits.
+becomes a latency: each operation records its own `status`, and the run reports `status`
+`measured` only when the project opens with no diagnostic errors; `benchmarks/run.py` stops on any
+other status. Later operations are absent when
+opening does not admit the project. Edit-class diagnostics remain beside their cost. The
+report compares no latency with any value.
+
+`peak_rss_bytes` is the benchmark process's peak resident set size in bytes, read with
+`getrusage` after the last operation and after the scratch project is removed. It covers the
+whole run, including the generated sources, every session and the client threads, and is `null`
+on a host that is not Unix. `benchmarks/run.py` keeps it in each record's `report`, at 10,000
+lines and at `--lines` alike.
 
 ## Running
 
