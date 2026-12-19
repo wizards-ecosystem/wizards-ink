@@ -83,15 +83,6 @@ The skill-installation test runs the locked `skills` CLI on this checkout with
 separately with `pnpm --dir site links:external`; network failures are warnings.
 Preview `site/dist/` with `pnpm --dir site preview`.
 
-## Website-only preview candidate
-
-For an isolated, indexable website preview before a toolchain release, build with
-`SITE_PUBLIC=preview` and no `WIZZY_DOCS_VERSION` or `WIZZY_LANGUAGE_LEVEL`.
-This mode includes only the homepage, the language tour, preview status, and their
-machine exports. It ships no toolchain, private source links, or version snapshots.
-This local build does not authorize a public deployment or replace the release process. See the
-[website-only operations checklist](SITE-PREVIEW.md) for protected review and promotion.
-
 ## Canonical documentation
 
 [route-manifest.mjs](scripts/route-manifest.mjs) maps public repository documents to

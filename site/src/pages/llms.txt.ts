@@ -3,7 +3,6 @@ import {
   documentationIdentity,
   siteDescription,
   siteName,
-  sitePrelaunch,
   sitePublicDocs,
 } from "../../scripts/site-metadata.mjs";
 import { workspaceVersion } from "../generated/toolchain.mjs";
@@ -43,8 +42,6 @@ export async function buildLlmsIndex(
   const identity = documentationIdentity();
   const scope = sitePublicDocs()
     ? "Documentation for the Wizzy programming language (Wizzylang) at wizzylang.org."
-    : sitePrelaunch()
-    ? "Public website preview. The compiler, extension, and agent skill are not available to install."
     : identity.released
       ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
       : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
@@ -67,7 +64,7 @@ export async function buildLlmsIndex(
       `- [First project](${absolute("learn/first-project.md")}): create, check, and run a project.`,
     ] : []),
     link(reference),
-    `- [The same page as one file](${absolute("llms-small.txt")}): ${sitePrelaunch() ? "the language tour in Markdown" : "the reference alone, sized to read in one go"}`,
+    `- [The same page as one file](${absolute("llms-small.txt")}): the reference alone, sized to read in one go`,
     "",
   ];
   if (sitePublicDocs()) {

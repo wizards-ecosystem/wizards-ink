@@ -3,7 +3,6 @@ import SiteHeader from "../components/SiteHeader.astro";
 import { sitePath } from "../lib/urls";
 import {
   siteName,
-  sitePrelaunch,
   sitePublicDocs,
   sitePublic,
   socialCard,
@@ -26,7 +25,6 @@ const canonical = Astro.site
   ? new URL(Astro.url.pathname, Astro.site)
   : undefined;
 const indexable = sitePublic();
-const prelaunch = sitePrelaunch();
 const publicDocs = sitePublicDocs();
 const card = socialCard(indexable);
 const socialImage = Astro.site
@@ -105,10 +103,6 @@ const jsonLd = structuredData
             {" · "}
             <a href={sitePath("project/license/")}>MIT or Apache 2.0</a>
           </span>
-        ) : prelaunch ? (
-          <a href={sitePath("canonical-assets/example-license.txt")}>
-            Example license (MIT)
-          </a>
         ) : (
           <span>
             Dual-licensed under{" "}

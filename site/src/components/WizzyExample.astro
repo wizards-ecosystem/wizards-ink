@@ -1,7 +1,7 @@
 ---
 import { Code } from "@astrojs/starlight/components";
 import { exampleSources } from "../generated/examples.mjs";
-import { siteWithoutSource } from "../../scripts/site-metadata.mjs";
+import { sitePublicDocs } from "../../scripts/site-metadata.mjs";
 
 interface Props {
   name:
@@ -26,7 +26,7 @@ const sourcePath =
   <Code code={source} lang="wzi" title={title} />
   <div class="code-source">
     <span>Checked source</span>
-    {!siteWithoutSource() && (
+    {!sitePublicDocs() && (
       <a
         href={`https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/site/${sourcePath}`}
       >
