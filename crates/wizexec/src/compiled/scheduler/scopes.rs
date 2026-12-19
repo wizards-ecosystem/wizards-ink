@@ -50,7 +50,8 @@ impl Scope {
 }
 
 impl Scheduler<'_, '_> {
-    pub(super) fn stalled(&mut self) -> usize {
+    /// Nothing can run: `[R-DEADLOCK]` makes the innermost unwinding owner, or else the root, ready to take it.
+    pub(super) fn stall(&mut self) {
         let mut ancestors = vec![false; self.tasks.len()];
         let mut owners = Vec::new();
         for task in self
@@ -76,8 +77,10 @@ impl Scheduler<'_, '_> {
             .into_iter()
             .find(|&slot| !ancestors[slot])
             .unwrap_or(0);
-        self.tasks[slot].as_mut().expect("a live task").stalled = true;
-        slot
+        let task = self.tasks[slot].as_mut().expect("a live task");
+        task.stalled = true;
+        task.held = None;
+        self.ready.enqueue(slot);
     }
 
     fn attach(&mut self, children: &[(usize, TaskKey)], owner: TaskKey, scope: Option<usize>) {

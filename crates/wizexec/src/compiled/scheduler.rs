@@ -196,6 +196,8 @@ struct Runnable {
     detached: Scope,
     cancelling: bool,
     stalled: bool,
+    /// The scope whose child failed, which holds this owner out of `ready` until its last child retires.
+    held: Option<usize>,
 }
 
 impl Runnable {
@@ -212,8 +214,28 @@ impl Runnable {
             detached: Scope::default(),
             cancelling: false,
             stalled: false,
+            held: None,
         }
     }
+    /// Leaves the channel or host operation this task is parked on; an arrived completion stays to be discarded.
+    fn leave_wait(
+        &self,
+        host_ops: &mut BTreeMap<OpId, TaskKey>,
+        driver: &mut dyn RuntimeDriver,
+    ) {
+        self.unlink();
+        if let Request::Wait(op) = self.request
+            && host_ops.remove(&op).is_some()
+        {
+            driver.abandon(op);
+        }
+    }
+
+    /// A host operation stays outstanding while cleanup runs.
+    fn keeps_host_wait(&self) -> bool {
+        matches!(self.request, Request::Wait(_)) && self.completion.is_none() && self.state.shielded()
+    }
+
     fn children(&self) -> impl Iterator<Item = TaskKey> + '_ {
         self.scopes
             .iter()
@@ -451,9 +473,11 @@ impl Scheduler<'_, '_> {
             if std::mem::replace(&mut task.cancelling, true) {
                 continue;
             }
-            pending.extend(task.children());
-            if !task.state.shielded() || matches!(task.request, Request::Channel(_)) {
-                task.unlink();
+            let children: Vec<_> = task.children().collect();
+            pending.extend(children.into_iter().rev());
+            if !task.keeps_host_wait() {
+                task.leave_wait(&mut self.host_ops, self.driver);
+                task.held = None;
                 self.ready.enqueue(key.slot as usize);
             }
         }
@@ -494,14 +518,9 @@ impl Scheduler<'_, '_> {
             }
         }
         if let Some(error) = interrupted {
-            task.unlink();
-            if let Request::Wait(op) = request {
-                if let Some(completion) = task.completion.take() {
-                    completion.discard(self.driver);
-                } else {
-                    self.host_ops.remove(&op);
-                    self.driver.abandon(op);
-                }
+            task.leave_wait(&mut self.host_ops, self.driver);
+            if let Some(completion) = task.completion.take() {
+                completion.discard(self.driver);
             }
             for child in task.children() {
                 self.cancel(child);
@@ -626,6 +645,7 @@ impl Scheduler<'_, '_> {
             .tasks
             .get_task_mut(parent.owner)
             .expect("a child has a live scope owner");
+        let top = parent.scope.is_some() && parent.scope == owner.scopes.len().checked_sub(1);
         let scope = match parent.scope {
             Some(index) => &mut owner.scopes[index],
             None => &mut owner.detached,
@@ -639,34 +659,54 @@ impl Scheduler<'_, '_> {
                 TaskState::Cancelled
             };
         }
-        if let Err(error) = outcome {
-            if let Some(exit) = &mut self.exit {
-                exit.retire(key, error);
-            } else if matches!(error.cause, Cause::Interrupted) {
-                for cleanup in error.suppressed {
-                    scope.record(cleanup);
+        let failed = match outcome {
+            Err(error) => {
+                if let Some(exit) = &mut self.exit {
+                    exit.retire(key, error);
+                    false
+                } else if matches!(error.cause, Cause::Interrupted) {
+                    let failed = !error.suppressed.is_empty();
+                    for cleanup in error.suppressed {
+                        scope.record(cleanup);
+                    }
+                    failed
+                } else {
+                    scope.record(error);
+                    true
                 }
-            } else {
-                scope.record(error);
             }
+            Ok(()) => false,
+        };
+        let quiescent = scope.children.is_empty();
+        let siblings: Vec<_> = if failed {
+            scope.children.values().copied().collect()
+        } else {
+            Vec::new()
+        };
+        for sibling in siblings {
+            self.cancel(sibling);
         }
-        let wake = (parent.scope.is_some() && scope.failure.is_some() && !owner.state.shielded())
-            || match owner.request {
+        let owner = self
+            .tasks
+            .get_task_mut(parent.owner)
+            .expect("a child has a live scope owner");
+        if failed && parent.scope.is_some() && !owner.keeps_host_wait() {
+            owner.leave_wait(&mut self.host_ops, self.driver);
+            owner.held = parent.scope;
+            self.ready.remove(parent.owner.slot as usize);
+        }
+        let wake = match owner.held {
+            Some(_) => owner.held == parent.scope && quiescent,
+            None => match owner.request {
                 Request::Finish => parent.scope.is_none(),
-                Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _) => {
-                    scope.children.is_empty()
-                }
-                Request::Supervise(_) => scope.boundary != Boundary::Guest,
+                Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _)
+                | Request::Supervise(_) => top && quiescent,
                 Request::Join(handle) => handle == parent.handle,
                 _ => false,
-            };
-        if scope.failure.is_some() {
-            let siblings = scope.children.values().copied().collect::<Vec<_>>();
-            for sibling in siblings {
-                self.cancel(sibling);
-            }
-        }
+            },
+        };
         if wake {
+            owner.held = None;
             self.ready.enqueue(parent.owner.slot as usize);
         }
         self.tasks.retire(key.slot as usize);

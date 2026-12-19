@@ -27,7 +27,7 @@ impl Scheduler<'_, '_> {
                 return slot;
             }
             if self.host_ops.is_empty() {
-                return self.stalled();
+                self.stall();
             }
         }
     }
