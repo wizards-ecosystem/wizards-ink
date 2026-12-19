@@ -1,6 +1,7 @@
 import std.io
 import std.json
 import manifest
+import tool_args
 import tool_files
 import tool_json
 import toolchain
@@ -46,13 +47,23 @@ fn request(
     )
 }
 
-pub fn run(caps: Caps, tree: toolchain.Tree, words: List<String>) -> Result<Bool, String>
-    uses env, io, process
+pub fn run(caps: Caps, named: String?, words: List<String>) -> Result<Bool, String>
+    uses env, fs.read, io, proc, process
 {
-    if words.len() != 1 {
-        return Err("new needs one project name")
-    }
-    let name = words[0]
+    let command_spec = tool_args.Spec(
+        command: "new",
+        help: "Scaffold a new Wizzy project\n\nUsage: wzi new <NAME>\n\nArguments:\n  <NAME>  \n\nOptions:\n  -h, --help  Print help\n",
+        brief: None,
+        flags: [],
+        options: [],
+        required: ["<NAME>"],
+        optional: Some(0),
+        usage: "<NAME>",
+        conflicts: [],
+    )
+    let parsed = tool_args.parse(command_spec, words) ?? return Ok(true)
+    let name = parsed.positionals[0]
+    let tree = try toolchain.locate(caps, named)
     let levels = tree.running.levels
     let release = manifest.shown(tree.running.release)
     let payload = try request(name, release, levels)

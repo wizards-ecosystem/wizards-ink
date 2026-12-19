@@ -167,10 +167,10 @@ fn run(
     command: String,
     args: List<String>,
 ) -> Result<Bool, String>
-    uses env, fs.read, io, process
+    uses env, fs.read, io, proc, process
 {
     if command == "new" {
-        return tool_scaffold.run(caps, try toolchain.locate(caps, named), args)
+        return tool_scaffold.run(caps, named, args)
     }
     if command == "authority-transition" && ["-h", "--help"].contains(args.get(0) ?? "") {
         io.write("{tool_transition.usage}\n")
