@@ -92,7 +92,11 @@ const jsonLd = structuredData
     </main>
     <footer class="site-footer">
       <div class="shell">
-        <span>{publicDocs ? "Wizzy programming language · The Wizard's Ink" : "Wizzy is the language. The Wizard's Ink is the project."}</span>
+        <span>
+          {publicDocs
+            ? "Wizzy programming language · The Wizard's Ink"
+            : "Wizzy is the language. The Wizard's Ink is the project."}
+        </span>
         {publicDocs ? (
           <span>
             <a href={sitePath("learn/first-project/")}>First project</a>

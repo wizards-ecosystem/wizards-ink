@@ -122,26 +122,49 @@ export async function checkMachineDocs(root = dist) {
     const expected = files
       .filter((file) => file.endsWith("/index.html"))
       .map((file) => file.slice(0, -"/index.html".length))
-      .filter((id) => writerSections.some(({ prefix }) => firstSegment(id) === prefix) ||
-        ["downloads", "design/tooling", "design/authority", "design/concurrency"].includes(id))
+      .filter(
+        (id) =>
+          writerSections.some(({ prefix }) => firstSegment(id) === prefix) ||
+          [
+            "downloads",
+            "design/tooling",
+            "design/authority",
+            "design/concurrency",
+          ].includes(id),
+      )
       .sort();
     const exported = [...full.matchAll(/<!-- wizzy-doc: route=([^ ]+) -->/g)]
       .map(([, id]) => id.replace(/\/index$/, ""))
       .sort();
-    assert.deepEqual(exported, expected, "full export differs from public documentation");
+    assert.deepEqual(
+      exported,
+      expected,
+      "full export differs from public documentation",
+    );
     assert.match(full, /"make a project in Wizzy"/);
     assert.match(full, /wzi skill install --claude.*wzi skill install --codex/);
     assert.match(full, /wzi new hello_wizzy[\s\S]+wzi run --allow io/);
     assert.match(full, /skills\/wizzy-language\.zip/);
-    assert.ok(names.has("skills/wizzy-language.zip"), "missing standalone skill ZIP");
+    assert.ok(
+      names.has("skills/wizzy-language.zip"),
+      "missing standalone skill ZIP",
+    );
     const example = "examples/concurrency.wzi";
-    assert.equal(await readFile(path.join(root, example), "utf8"), exampleSources.concurrency,
-      "the public example must reproduce its checked source exactly");
+    assert.equal(
+      await readFile(path.join(root, example), "utf8"),
+      exampleSources.concurrency,
+      "the public example must reproduce its checked source exactly",
+    );
     const start = llms.split("## Coding agents", 1)[0];
-    assert.ok(start.includes(`${routePrefix}${example}`) && start.includes(`${routePrefix}learn/first-project.md`),
-      "the agent index must link the example and first project in its opening section");
-    assert.ok(files.every((file) => !file.startsWith("versions/")),
-      "public docs cannot emit release versions");
+    assert.ok(
+      start.includes(`${routePrefix}${example}`) &&
+        start.includes(`${routePrefix}learn/first-project.md`),
+      "the agent index must link the example and first project in its opening section",
+    );
+    assert.ok(
+      files.every((file) => !file.startsWith("versions/")),
+      "public docs cannot emit release versions",
+    );
   }
 
   const indexName = "versions/index.json";

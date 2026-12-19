@@ -112,7 +112,8 @@ async function rewriteAuthoredLinks(id, source, allIds, options) {
 }
 
 function header(identity, route) {
-  if (identity.sourceCommit === "public-docs") return `<!-- wizzy-doc: route=${route} -->\n\n`;
+  if (identity.sourceCommit === "public-docs")
+    return `<!-- wizzy-doc: route=${route} -->\n\n`;
   return (
     `<!-- wizzy-doc: toolchain=${identity.version}; ` +
     `language-level=${identity.languageLevel}; source=${identity.sourceCommit}; ` +

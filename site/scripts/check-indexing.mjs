@@ -4,11 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
 import { normalizedBase } from "./route-manifest.mjs";
-import {
-  sitePublic,
-  sitePublicDocs,
-  socialCard,
-} from "./site-metadata.mjs";
+import { sitePublic, sitePublicDocs, socialCard } from "./site-metadata.mjs";
 
 import { assertPublicWebArtifact } from "./public-web-artifact.mjs";
 
@@ -116,16 +112,29 @@ if (indexable) {
   );
 }
 if (sitePublicDocs()) {
-  assert.ok(entries.every((entry) => entry.isDirectory() || entry.isFile()), "public artifacts must not contain symlinks");
+  assert.ok(
+    entries.every((entry) => entry.isDirectory() || entry.isFile()),
+    "public artifacts must not contain symlinks",
+  );
   for (const name of files) {
     const content = /\.(?:html|md|txt|json|xml|js|css|svg)$/i.test(name)
       ? await readFile(path.join(output, name), "utf8")
       : "";
     assertPublicWebArtifact(name, content);
   }
-  for (const name of ["index.html", "downloads/index.html", "learn/installation/index.html", "llms.txt"]) {
+  for (const name of [
+    "index.html",
+    "downloads/index.html",
+    "learn/installation/index.html",
+    "llms.txt",
+  ]) {
     const content = await readFile(path.join(output, name), "utf8");
-    assert.ok(!/website preview|source preview|coming soon|not ready yet/i.test(content), `preview branding: ${name}`);
+    assert.ok(
+      !/website preview|source preview|coming soon|not ready yet/i.test(
+        content,
+      ),
+      `preview branding: ${name}`,
+    );
   }
 }
 console.log(

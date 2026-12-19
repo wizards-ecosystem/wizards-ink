@@ -9,14 +9,14 @@ No release has been published yet. This page lists the targets and archive names
 [wzi on crates.io](https://crates.io/crates/wzi) ·
 [Installation](../learn/installation/)
 
-| System | Architecture | Release target | Archive |
-| --- | --- | --- | --- |
-| Linux | x86-64, GNU libc | `x86_64-unknown-linux-gnu` | `.tar.gz` |
-| Linux | x86-64, musl libc | `x86_64-unknown-linux-musl` | `.tar.gz` |
-| Linux | Arm64, GNU libc | `aarch64-unknown-linux-gnu` | `.tar.gz` |
-| macOS | Intel | `x86_64-apple-darwin` | `.tar.gz` |
-| macOS | Apple silicon | `aarch64-apple-darwin` | `.tar.gz` |
-| Windows | x86-64 | `x86_64-pc-windows-msvc` | `.zip` |
+| System  | Architecture      | Release target              | Archive   |
+| ------- | ----------------- | --------------------------- | --------- |
+| Linux   | x86-64, GNU libc  | `x86_64-unknown-linux-gnu`  | `.tar.gz` |
+| Linux   | x86-64, musl libc | `x86_64-unknown-linux-musl` | `.tar.gz` |
+| Linux   | Arm64, GNU libc   | `aarch64-unknown-linux-gnu` | `.tar.gz` |
+| macOS   | Intel             | `x86_64-apple-darwin`       | `.tar.gz` |
+| macOS   | Apple silicon     | `aarch64-apple-darwin`      | `.tar.gz` |
+| Windows | x86-64            | `x86_64-pc-windows-msvc`    | `.zip`    |
 
 Archive names follow `wzi-VERSION-TARGET`. The language skill archive is named
 `wizzy-language-skill-VERSION.zip`.

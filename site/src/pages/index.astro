@@ -30,7 +30,9 @@ const structuredData = {
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
   name: "Wizzy",
-  alternateName: publicDocs ? ["Wizzylang", "The Wizard's Ink"] : "The Wizard's Ink",
+  alternateName: publicDocs
+    ? ["Wizzylang", "The Wizard's Ink"]
+    : "The Wizard's Ink",
   description: publicDocs
     ? "The Wizzy programming language. Read the language guide, specification, and toolchain documentation."
     : "An experimental, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
@@ -45,18 +47,22 @@ const structuredData = {
 ---
 
 <BaseLayout
-  title={publicDocs
-    ? "Wizzy Programming Language | Docs and Examples"
-    : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"}
+  title={
+    publicDocs
+      ? "Wizzy Programming Language | Docs and Examples"
+      : "Wizzy | An experimental language whose compiler checks values, tasks, and authority"
+  }
   description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
       <div class="hero-copy">
-        {!publicDocs && <p class="eyebrow">
-          Wizzy <span>Source preview</span>
-        </p>}
+        {!publicDocs && (
+          <p class="eyebrow">
+            Wizzy <span>Source preview</span>
+          </p>
+        )}
         <h1 id="hero-title">
           Systems programming <em>without the ceremony.</em>
         </h1>
@@ -102,7 +108,9 @@ const structuredData = {
               <code class="example-command">
                 wzi run --allow io examples/site/concurrency.wzi
               </code>
-              <a href={sitePath("guides/structured-concurrency/")}>Read about scopes</a>
+              <a href={sitePath("guides/structured-concurrency/")}>
+                Read about scopes
+              </a>
             </>
           ) : (
             <>
@@ -172,7 +180,9 @@ const structuredData = {
         </p>
         <div class="actions detail-links">
           <a href={sitePath("guides/editor-setup/")}>Set up your editor</a>
-          <a href={sitePath("guides/agents/")}>{publicDocs ? "Use Wizzy with AI" : "Set up a coding agent"}</a>
+          <a href={sitePath("guides/agents/")}>
+            {publicDocs ? "Use Wizzy with AI" : "Set up a coding agent"}
+          </a>
         </div>
       </div>
       <figure class="compiler-example">

@@ -19,8 +19,18 @@ export async function buildLlmsFull(version?: string) {
     title: entry.data.title,
     description: oneLine(entry.data.description ?? ""),
   }));
-  const supporting = new Set(["downloads", "design/tooling", "design/authority", "design/concurrency"]);
-  const selected = [...writerDocs(pages), ...(sitePublicDocs() ? pages.filter((page) => supporting.has(page.id)) : [])].sort(
+  const supporting = new Set([
+    "downloads",
+    "design/tooling",
+    "design/authority",
+    "design/concurrency",
+  ]);
+  const selected = [
+    ...writerDocs(pages),
+    ...(sitePublicDocs()
+      ? pages.filter((page) => supporting.has(page.id))
+      : []),
+  ].sort(
     (left, right) =>
       Number(right.id === referenceId) - Number(left.id === referenceId) ||
       (sitePublicDocs() ? left.id.localeCompare(right.id) : 0),
