@@ -218,11 +218,7 @@ impl Runnable {
         }
     }
     /// Leaves the channel or host operation this task is parked on; an arrived completion stays to be discarded.
-    fn leave_wait(
-        &self,
-        host_ops: &mut BTreeMap<OpId, TaskKey>,
-        driver: &mut dyn RuntimeDriver,
-    ) {
+    fn leave_wait(&self, host_ops: &mut BTreeMap<OpId, TaskKey>, driver: &mut dyn RuntimeDriver) {
         self.unlink();
         if let Request::Wait(op) = self.request
             && host_ops.remove(&op).is_some()
@@ -233,7 +229,9 @@ impl Runnable {
 
     /// A host operation stays outstanding while cleanup runs.
     fn keeps_host_wait(&self) -> bool {
-        matches!(self.request, Request::Wait(_)) && self.completion.is_none() && self.state.shielded()
+        matches!(self.request, Request::Wait(_))
+            && self.completion.is_none()
+            && self.state.shielded()
     }
 
     fn children(&self) -> impl Iterator<Item = TaskKey> + '_ {
