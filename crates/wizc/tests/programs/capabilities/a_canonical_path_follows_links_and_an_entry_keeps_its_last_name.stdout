@@ -1,0 +1,7 @@
+notes.txt: notes.txt, as an entry notes.txt
+sub/up: notes.txt, as an entry sub/up
+latest: sub/deep, as an entry latest
+latest/new.txt: NotFound("latest/new.txt"), as an entry sub/deep/new.txt
+.: ., as an entry .
+data/latest/..: /data/sub
+data/sub/up as an entry: /data/sub/up
