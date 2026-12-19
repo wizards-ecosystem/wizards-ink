@@ -115,7 +115,7 @@ fn callables(
                 resolved: targets[id] ?? [],
                 ground: interface_model.authority(found, summary.ground),
                 inferred: canonical.map(fn(authority) { found.effects[authority].path }),
-                unknown: summary.incomplete || summary.pending.is_some(),
+                unknown: summary.incomplete,
                 forwards: summary.forwarded.len() > 0,
             )
         }
