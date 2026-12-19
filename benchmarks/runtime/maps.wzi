@@ -1,15 +1,30 @@
-fn main() uses io {
+// args: 1000
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() uses env, io {
+    let count = size(100000)
     var table = Map<Int, Int>()
-    for i in 0..100000 {
+    for i in 0..count {
         table[i * 7919 % 100003] = i
     }
     var total = 0
-    for i in 0..100000 {
+    for i in 0..count {
         total += table[i] ?? 0
     }
     var names = Map<String, Int>()
-    for i in 0..50000 {
-        let key = "key{i % 5000}"
+    for i in 0..count / 2 {
+        let key = "key{i % (count / 20)}"
         names[key] = (names[key] ?? 0) + i
     }
     for (key, value) in names {

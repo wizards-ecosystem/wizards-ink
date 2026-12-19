@@ -20,6 +20,10 @@ The seven committed workloads cover recursive allocation churn, unique and share
 same-frame reuse, and mixed list/map churn. Every pair must print the same checksum. Allocation, free, reuse
 and system-allocation totals and the peak are evidence from the untimed run.
 
+Each workload takes its size as an optional argument and runs the full workload without one. The
+corpus runs each once at the small size its `// args:` line names, on the VM, as native code and as
+a linked executable, against the `.stdout` beside it.
+
 `python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
 it counts each workload on native code, then, on a quiet host, builds the Go reference and times both,
 refusing a pair that prints different output. A slow row is a result rather than something to

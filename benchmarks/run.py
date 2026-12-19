@@ -40,11 +40,11 @@ WORKLOADS = {
     "interfaces": (["interfaces.wzi"], "interfaces", False),
     "channels": (["channels.wzi"], "channels", False),
     "graph": (["graph.wzi"], "graph", False),
-    "http": (["http.wzi"], None, False),
-    "crawl": (["crawl.wzi"], None, False),
+    "http": (["host/http.wzi"], None, False),
+    "crawl": (["host/crawl.wzi"], None, False),
     "zstd_control": (["zstd_control.wzi"], "zstd_control", False),
     "zstd_pure": (["zstd_pure.wzi"], "zstd_pure", False),
-    "zstd_binding": (["zstd_binding.wzi", "zstd_errors.wzi"], None, True),
+    "zstd_binding": (["host/zstd_binding.wzi", "host/zstd_errors.wzi"], None, True),
 }
 MEMORY = ("alloc_churn", "cow_unique", "cow_shared", "green_fanout", "deep_drop", "frame_reuse", "list_map_churn")
 SHAPES = ("regular", "irregular", "holes")

@@ -19,6 +19,11 @@ describes the machine, revision and run that produced it.
 | `zstd_pure` | the same bytes through a greedy LZ compressor written in Wizzy | the same algorithm in Rust |
 | `zstd_control` | only the data generation and checksum the two `zstd` workloads share | the same in Rust |
 
+`http`, `crawl` and `zstd_binding` (with its `zstd_errors` module) are in `host/`: they need a real
+network peer or a real native library, so they run only under the benchmark driver, not in the corpus.
+They can join it once the simulated host routes a program's own connects to its own listeners and a
+corpus case can lock a real native library.
+
 `zstd_binding` and `zstd_pure` do different compressors, so their checksum is that of the restored
 bytes, which must equal the input's; the compressed sizes are printed as `detail` lines. Subtract
 `zstd_control` from both to compare the compression itself. No Rust zstd is in the workspace, so
@@ -49,6 +54,10 @@ suite ([benchmarks/README.md](../README.md)). A row where Wizzy loses is publish
 sample is one run minus parse and check: it includes compiling the program to bytecode, and the Rust
 sample has no such step. `zstd_binding` builds `libzstd` from the vendored sources in
 `crates/wizc/tests/fixtures/native/zstd` with `cc`, on Linux only. Actors wait on M6.
+
+Each workload outside `host/` takes its size as an optional argument and runs the full workload
+without one. The corpus runs each once at the small size its `// args:` line names,
+on the VM, as native code and as a linked executable, against the `.stdout` beside it.
 
 `runtime_bench count <main.wzi> [<module.wzi>...]|<project> [-- <argument>...]` runs one program once
 on the VM and prints its output, its image size and the runtime counters, the instructions dispatched

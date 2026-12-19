@@ -1,3 +1,17 @@
+// args: 200
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 fn sample(rows: Int) -> Bytes {
     var parts: List<String> = []
     for at in 0..rows {
@@ -15,7 +29,11 @@ fn fnv(data: Bytes) -> Int {
 }
 
 fn slot(data: Bytes, at: Int) -> Int {
-    (Int(data[at]) * 506832829 + Int(data[at + 1]) * 65599 + Int(data[at + 2]) * 257 + Int(data[at + 3])) % 4096
+    (
+        Int(data[at]) * 506832829 + Int(data[at + 1]) * 65599 + Int(data[at + 2]) * 257
+            + Int(data[at + 3])
+    )
+        % 4096
 }
 
 fn compress(data: Bytes) -> Bytes {
@@ -35,7 +53,8 @@ fn compress(data: Bytes) -> Bytes {
             table[h] = at
             if candidate >= 0 && at - candidate < 65536 {
                 var length = 0
-                while at + length < size && length < 255 && data[candidate + length] == data[at + length] {
+                while at + length < size && length < 255
+                    && data[candidate + length] == data[at + length] {
                     length += 1
                 }
                 if length >= 4 {
@@ -81,8 +100,8 @@ fn decompress(packed: Bytes) -> Bytes {
     out
 }
 
-fn main() uses io {
-    let body = sample(12000)
+fn main() uses env, io {
+    let body = sample(size(12000))
     let packed = compress(body)
     let back = decompress(packed)
     if back != body {

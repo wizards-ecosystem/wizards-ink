@@ -1,3 +1,17 @@
+// args: 10000
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 struct Node {
     next: Node?
 }
@@ -10,15 +24,16 @@ fn build(count: Int) -> Node {
     node
 }
 
-fn discard() {
-    let node = build(1000000)
+fn discard(count: Int) {
+    let node = build(count)
     assert node.next != None
 }
 
-fn main() uses io {
-    discard()
+fn main() uses env, io {
+    let count = size(1000000)
+    discard(count)
     var total = 0
-    for i in 0..100000 {
+    for i in 0..count / 10 {
         total += i
     }
     print("{total}")
