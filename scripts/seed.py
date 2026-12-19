@@ -38,12 +38,12 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def manifest_bytes(path: Path, expected_sha256: str | None) -> tuple[bytes, str]:
-    if expected_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+def manifest_bytes(path: Path, expected_sha256: str) -> tuple[bytes, str]:
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise ValueError(f"expected a lowercase SHA-256 for {path}")
     raw = path.read_bytes()
     sha256 = hashlib.sha256(raw).hexdigest()
-    if expected_sha256 is not None and sha256 != expected_sha256:
+    if sha256 != expected_sha256:
         raise ValueError(f"manifest SHA-256 mismatch: {path}")
     return raw, sha256
 

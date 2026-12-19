@@ -26,7 +26,7 @@ def rehearse(toolchain: Path, build_native: bool = True) -> None:
         run(project, wzi, "fmt", "--check")
         run(project, wzi, "check", "--deny-warnings")
         tests = run(project, wzi, "test", "--deny-all")
-        if b"1 passed; 0 failed" not in tests:
+        if b"test result: ok. 1 passed; 0 failed" not in tests:
             raise ValueError("the generated project's test did not pass")
 
         run(project, wzi, "skill", "install", "--claude")
