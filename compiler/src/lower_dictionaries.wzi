@@ -39,7 +39,7 @@ pub fn named(
 
 enum Build {
     Evidence(Register, TypeId, Int, List<TypeId>)
-    Pack(Register, Register, Int, Int, Int)
+    Pack(Register, Register, Int, wirm.ConformanceId, Int)
 }
 
 fn emit(
@@ -84,7 +84,9 @@ fn emit(
                     let size = witnesses.len()
                     let mark = l.b.mark()
                     let tuple = l.b.window(size)
-                    pending.push(Build.Pack(dst, tuple, size, id, mark))
+                    pending.push(
+                        Build.Pack(dst, tuple, size, wirm.ConformanceId(index: id), mark),
+                    )
                     var position = witnesses.len()
                     while position > 0 {
                         position -= 1

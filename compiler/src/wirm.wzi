@@ -79,6 +79,10 @@ pub struct EnumId {
     index: Int
 }
 
+pub struct ConformanceId {
+    index: Int
+}
+
 /// A branch target in one body, bound to an instruction once that instruction is reached.
 pub struct Label {
     index: Int
@@ -1447,6 +1451,11 @@ pub fn put_body(b: inout Body, id: BodyId) {
     b.words.push(id.index)
 }
 
+pub fn put_conformance(b: inout Body, id: ConformanceId) {
+    expect(&b, ConformanceArg)
+    b.words.push(id.index)
+}
+
 pub fn put_root(b: inout Body, root: Root) {
     expect(&b, RootArg)
     root_words(&b, root)
@@ -2080,14 +2089,14 @@ pub fn back_edge(b: inout Body, target: Label, span: Span) -> Int {
 pub fn dictionary(
     b: inout Body,
     dst: Register,
-    conformance: Int,
+    conformance: ConformanceId,
     start: Register,
     count: Int,
     span: Span,
 ) -> Int {
     let pc = instruction(&b, "Dictionary", span)
     put_register(&b, dst)
-    put_int(&b, conformance)
+    put_conformance(&b, conformance)
     put_register(&b, start)
     put_count(&b, count)
     pc
