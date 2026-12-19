@@ -492,14 +492,3 @@
 -    print("{word.byte_count()}")
 +    print("{word.encode_utf8().len()}")
  }
---- a/evals/package-interop/notes/src/main.wzi
-+++ b/evals/package-interop/notes/src/main.wzi
-@@ -32,7 +32,7 @@
- }
- 
- fn after(request: String, prefix: String) -> String {
--    request.byte_slice(prefix.byte_count()..request.byte_count())
-+    request.byte_slice(prefix.encode_utf8().len()..request.encode_utf8().len())
- }
- 
- fn say(line: String) uses io {
