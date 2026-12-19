@@ -249,12 +249,12 @@ plugins, `supervise` and graph domains.
   an image from another producer is confined by effect, not by scope.
 - **The compiler written in Wizzy is partial.** Its offline loader reads path dependencies and
   cached registry trees, verifies signed releases and selects dependencies for an explicit
-  target. It checks trust records for tool-free build steps, including native library digests.
-  Steps that pin external executables still report `not-yet`.
+  target. It checks trust records for build steps, including native library digests; the digests of
+  the external executables a step pins come from the Rust host.
   The migration rehearsal exercises both directions
-  of an import across levels. It checks and lowers a `???` with a settled type.
-  A hole without an inferred type, a move from a linear field and effectful cleanup that needs a drop
-  plan can still return `not-yet`.
+  of an import across levels. It checks and lowers a `???` whether or not its type is inferred.
+  Its effect analysis can still return `not-yet` for effects through an inferred function row, a
+  body the checker did not type or a generated function with no body.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
@@ -269,9 +269,12 @@ plugins, `supervise` and graph domains.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - `wzi reduce` stops a test run that passes its timeout by killing the run's process group on Unix; on
   Windows it kills only the test's own process, so a child the test started can outlive the run.
-- The WIR-M verifier derives register representations and uses compiler-declared narrowings where an
-  instruction's result is `Any`. G-113 requires verification of everything the engines rely on and a
-  passing mutate-then-run check on images the Wizzy compiler emits
+- The WIR-M verifier, for image format 12, derives every register's type from the image's type table,
+  each body's entry and the frames and annotations the compiler declares. It checks that each operand
+  has the representation its instruction needs and that the types reaching a frame are within it.
+  Which facts of an image native code relies on has not been traced against these checks. G-113
+  requires verification of everything the engines rely on and a passing mutate-then-run check on
+  images the Wizzy compiler emits
   ([ADR-0225](docs/decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)).
 - No check ties `G-EVIDENCE` and `R-DIRTY` to a test. Only a native library's callbacks reach them, no corpus
   program loads a native library, and the VM records no rule firings, so the corpus's Core gate exempts both.
