@@ -4,6 +4,8 @@ pub trait Host {
     fn submit(&mut self, operation: HostOp) -> u64;
     fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<Reply>)>;
     fn abandon(&mut self, operation: u64);
+    /// Puts the octets of a standard-input completion no task took back at the front of standard input.
+    fn restore_stdin(&mut self, octets: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> io::Result<ProcReply>;
     fn network(&mut self, request: NetRequest) -> io::Result<()>;
 }
@@ -11,6 +13,8 @@ pub trait Host {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum HostOp {
     Sleep { ms: u64 },
+    StdinLine,
+    StdinRead { count: u64, until: Option<u8> },
     Read { pipe: u64, max: u64 },
     Write { pipe: u64, bytes: Vec<u8> },
     Wait { child: u64 },
@@ -31,6 +35,8 @@ pub enum ExitStatus {
 pub enum Reply {
     Done,
     Bytes(Vec<u8>),
+    /// Standard input's octets, `None` once it has ended.
+    Stdin(Option<Vec<u8>>),
     Count(u64),
     Exit(ExitStatus),
     Socket {

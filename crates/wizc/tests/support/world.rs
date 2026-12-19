@@ -87,6 +87,16 @@ fn core_metadata(found: HostMetadata) -> Metadata {
 fn host_op(operation: host::HostOp) -> HostOp {
     match operation {
         host::HostOp::Sleep { ms } => HostOp::Sleep { ms },
+        host::HostOp::StdinLine => HostOp::Stdin {
+            count: 0,
+            until: None,
+            line: true,
+        },
+        host::HostOp::StdinRead { count, until } => HostOp::Stdin {
+            count,
+            until,
+            line: false,
+        },
         host::HostOp::Read { pipe, max } => HostOp::Read { pipe, max },
         host::HostOp::Write { pipe, bytes } => HostOp::Write { pipe, bytes },
         host::HostOp::Wait { child } => HostOp::Wait { child },
@@ -122,7 +132,7 @@ fn core_reply(reply: Reply) -> host::Reply {
         }),
         Reply::Socket { handle, peer } => host::Reply::Socket { handle, peer },
         Reply::Listening { handle, port } => host::Reply::Listening { handle, port },
-        Reply::Stdin(_) => unreachable!("Core submits no stdin operation"),
+        Reply::Stdin(octets) => host::Reply::Stdin(octets),
     }
 }
 
@@ -236,6 +246,10 @@ impl Host for World {
 
     fn abandon(&mut self, operation: u64) {
         self.host.abandon(OpId(operation));
+    }
+
+    fn restore_stdin(&mut self, octets: Vec<u8>) {
+        self.host.restore_stdin(octets);
     }
 
     fn process(&mut self, request: host::ProcRequest) -> io::Result<host::ProcReply> {
@@ -426,20 +440,6 @@ impl wizcore::Driver for World {
 
     fn fs_exists(&mut self, path: &str) -> bool {
         self.host.fs_exists(&path.into())
-    }
-
-    fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, wizcore::HostError> {
-        self.host.read_line().map_err(|error| failed(&error))
-    }
-
-    fn stdin_read(
-        &mut self,
-        count: usize,
-        until: Option<u8>,
-    ) -> Result<Option<Vec<u8>>, wizcore::HostError> {
-        self.host
-            .read_bytes(count, until)
-            .map_err(|error| failed(&error))
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {

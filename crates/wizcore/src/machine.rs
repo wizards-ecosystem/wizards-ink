@@ -57,12 +57,6 @@ pub trait Driver: crate::files::Files + crate::host::Host {
         trust: crate::foreign::Trust,
         arguments: &[Value],
     ) -> std::io::Result<crate::foreign::Answer>;
-    /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
-    fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
-    /// `stdin-read(count, until)`: at most `count` octets of standard input, through the first `until`
-    /// among them when given; `None` once it has ended.
-    fn stdin_read(&mut self, count: usize, until: Option<u8>)
-    -> Result<Option<Vec<u8>>, HostError>;
     /// `env(name)`.
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
@@ -2277,10 +2271,7 @@ impl<'program> Machine<'program> {
         if tasks::concurrent(prim) {
             return self.concurrent(prim, values, temps, site);
         }
-        if matches!(
-            prim,
-            Prim::Net(_) | Prim::Process(_) | Prim::Sleep | Prim::Through(crate::term::Held::Sleep)
-        ) {
+        if tasks::waits(prim) {
             return self.start_host(HostCall {
                 prim,
                 values,
