@@ -50,6 +50,18 @@ impl Scope {
 }
 
 impl Scheduler<'_, '_> {
+    /// A task is ready, a host operation is outstanding, or `stall` would wake another unwinding owner.
+    fn can_run(&self) -> bool {
+        !self.ready.is_empty()
+            || !self.host_ops.is_empty()
+            || self
+                .tasks
+                .iter()
+                .skip(1)
+                .flatten()
+                .any(Runnable::waiting_on_children)
+    }
+
     /// Nothing can run: `[R-DEADLOCK]` makes the innermost unwinding owner, or else the root, ready to take it.
     pub(super) fn stall(&mut self) {
         let mut ancestors = vec![false; self.tasks.len()];
@@ -140,7 +152,7 @@ impl Scheduler<'_, '_> {
             }
             return Progress::Resume(Reply::Retired(scope.handles, scope.failure));
         }
-        if !stalled {
+        if !stalled && self.can_run() {
             return Progress::Park;
         }
         if let Some(parent) = &task.parent {
