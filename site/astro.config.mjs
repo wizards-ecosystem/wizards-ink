@@ -231,6 +231,7 @@ export default defineConfig({
             { slug: "project/versioning" },
             { slug: "project/release-integrity" },
             { slug: "project/contributing" },
+            { slug: "project/starter-tasks" },
             { slug: "project/writing" },
             { slug: "project/license" },
             { slug: "community" },
