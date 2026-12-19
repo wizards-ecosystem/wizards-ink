@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use crate::host::{HostOp, Reply};
 use crate::machine::{Driver, HostError, HostErrorKind};
 use crate::rule::Rule;
 use crate::seq::Seq;
@@ -260,12 +261,43 @@ fn emitted(delivered: bool, failed: &str, extend: impl FnOnce()) -> Outcome {
 const STDOUT_FAILED: &str = "write to standard output failed";
 const STDIN_FAILED: &str = "read from standard input failed";
 
-/// `[P-HOST]`'s `stdin`: one line's octets lose one CR/LF ending, and are text if they are UTF-8 and a `Utf8Error` otherwise.
-fn line(program: &Program, read: Result<Option<Vec<u8>>, HostError>) -> Outcome {
-    let mut octets = match read {
-        Ok(None) => return done(Value::datum(program.result, 0, vec![option(program, None)])),
-        Ok(Some(octets)) => octets,
+/// The operation a standard-input read parks on, or the panic of a negative count, which reads nothing.
+pub(crate) fn stdin_operation(prim: Prim, arguments: &[Value]) -> Result<HostOp, Outcome> {
+    let (until, count) = match (prim, arguments) {
+        (Prim::ReadLine, []) => return Ok(HostOp::StdinLine),
+        (Prim::ReadBytes, [Value::Int(count)]) => (None, *count),
+        (Prim::ReadUntil, [until, Value::Int(count)]) if byte(until).is_some() => {
+            (byte(until), *count)
+        }
+        _ => return Err(Outcome::Undefined("a malformed standard-input read")),
+    };
+    let Ok(count) = u64::try_from(count) else {
+        let call = if until.is_some() {
+            "read_until"
+        } else {
+            "read_bytes"
+        };
+        return Err(panic(format!("{call} count {count} is negative")));
+    };
+    Ok(HostOp::StdinRead { count, until })
+}
+
+/// `[P-HOST]`'s standard-input reads from their completion. A line loses one CR/LF ending, and is text if it is
+/// UTF-8 and a `Utf8Error` otherwise.
+pub(crate) fn stdin_read(program: &Program, prim: Prim, reply: std::io::Result<Reply>) -> Outcome {
+    let read = match reply {
+        Ok(Reply::Stdin(read)) => read,
+        Ok(_) => return Outcome::Undefined("a standard-input read received another reply"),
         Err(_) => return panic(STDIN_FAILED.to_string()),
+    };
+    if prim != Prim::ReadLine {
+        return done(option(
+            program,
+            read.map(|octets| Value::Bytes(Rc::new(octets))),
+        ));
+    }
+    let Some(mut octets) = read else {
+        return done(Value::datum(program.result, 0, vec![option(program, None)]));
     };
     if octets.last() == Some(&b'\n') {
         octets.pop();
@@ -748,7 +780,6 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 done(sorted)
             }
         }
-        Prim::ReadLine => line(program, host.driver().stdin_line()),
         Prim::WriteBytes => {
             let value = next();
             let written = octets(&value);
@@ -902,25 +933,6 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
         }
         Prim::BytesNew => done(Value::Bytes(Rc::new(Vec::new()))),
-        Prim::ReadBytes | Prim::ReadUntil => {
-            let until = (prim == Prim::ReadUntil).then(|| byte(&next()).unwrap_or_default());
-            let count = int(&next());
-            let Ok(count) = usize::try_from(count) else {
-                let call = if until.is_some() {
-                    "read_until"
-                } else {
-                    "read_bytes"
-                };
-                return panic(format!("{call} count {count} is negative"));
-            };
-            match host.driver().stdin_read(count, until) {
-                Ok(read) => done(option(
-                    program,
-                    read.map(|octets| Value::Bytes(Rc::new(octets))),
-                )),
-                Err(_) => panic(STDIN_FAILED.to_string()),
-            }
-        }
         Prim::BytesLen => done(Value::Int(octets(&next()).len() as i64)),
         Prim::BytesGet => {
             let (data, at) = (next(), int(&next()));
@@ -1281,8 +1293,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::Component(..) => {
             unreachable!("resource calls run on the machine")
         }
-        Prim::Sleep
-        | Prim::ChanNew
+        Prim::Sleep | Prim::ReadLine | Prim::ReadBytes | Prim::ReadUntil => {
+            unreachable!("host waits run on the machine")
+        }
+        Prim::ChanNew
         | Prim::ChanSend
         | Prim::ChanReceive
         | Prim::ChanClose

@@ -850,7 +850,7 @@ retains and how many octets a separating write copies are cost observations
 `[P-DRIVER]` A driver request is one of:
 
 ```text
-stdout(octets) | flush | stderr(text) | stdin | stdin-read(count)
+stdout(octets) | flush | stderr(text)
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
@@ -866,20 +866,26 @@ submit(op) | complete(block) | abandon(op) | signal
 process-spawn(spec) | process-close(handle) | process-identity(child)
 process-liveness(id) | process-terminate(id)
 net-shutdown(socket) | net-close(handle)
-op ::= sleep(milliseconds) | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
+op ::= sleep(milliseconds) | stdin | stdin-read(count, until?)
+     | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
      | net-connect(host, port) | net-listen(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
 choose(runnable-task-ids, event)
 ```
 
 `submit(op)` answers a fresh operation id and `complete(block)` answers the completions of
 submitted, unabandoned operations, each exactly once; with `block`, it answers at least one
-when an operation is outstanding. The scheduler calls `complete(false)` once per scheduling turn
-while `ready` is nonempty and `complete(true)` when `ready` is empty and an operation is
-outstanding, and a task whose operation completes is appended to `ready` (`WaitReason::Host`);
-with `ready` empty and none outstanding, the stuck-machine rules of section 6 apply. A task that
+when an operation is outstanding. Every wait on the host is an `op`: the task submits it and
+parks (`WaitReason::Host`), and no host request parks a task any other way. The scheduler calls
+`complete(false)` once per scheduling turn while `ready` is nonempty and `complete(true)` when
+`ready` is empty and an operation is outstanding, and a task whose operation completes is
+appended to `ready` and resumes only when `[R-SCHEDULE]` chooses it, so each completion that
+wakes a task is followed by one `choose` decision, also when that task is the only one; with
+`ready` empty and none outstanding, the stuck-machine rules of section 6 apply. A task that
 retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
-operation is dropped. Simulation scripts completions per operation id from its world, records
-`submit` and each completion as trace events, and a scripted fault may shorten, fail or delay one.
+operation is dropped; so is the completion of a task cancelled where it resumes, and a dropped
+`stdin` or `stdin-read` completion puts its octets back at the front of standard input.
+Simulation scripts completions per operation id from its world, records `submit` and each
+completion as trace events, and a scripted fault may shorten, fail or delay one.
 
 A path in a request is a sequence of octets. `now` answers the wall clock, which a host may adjust;
 `monotonic` answers the milliseconds since the run began, which never decrease, and a completed
@@ -927,13 +933,14 @@ does not serve is refused by name, never answered with a default.
   leaves `ω` as it is, and the end of a run flushes: when that flush fails, a run that had
   succeeded fails with spec/03's standard-output message
   ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md));
-- standard input is one octet stream `σ` that both reads consume. `stdin` takes `σ` up to and
+- standard input is one octet stream `σ` that both reads consume, each parked on its `op` and
+  taking from `σ` when it completes. `stdin` takes `σ` up to and
   including its first LF, or to its end, removes one CR/LF line ending, returns `Ok(None)` when `σ`
   is empty, `Ok(Some(line))` for a line that is UTF-8, and `Err(Utf8Error(at))` otherwise, `at` the
   offset of the line's first byte that is not. Either read
-  whose request fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
-  with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md)),
-  returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
+  whose operation fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
+  with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md))
+  before it submits, returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
   `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
 - each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
   (`[P-CAP]`);
@@ -1543,7 +1550,9 @@ value reaching a channel, the queue's plan follows it in this sequence.
 
 `[R-SCHEDULE]` If no task is current, the machine sends the ordered runnable ids and
 `event` to `D.choose`. The reply must name a listed id; it becomes current, is removed
-from `ready`, and `event` increments. Production FIFO chooses index zero. Seeded/replay
+from `ready`, and `event` increments. A task woken from any wait, a host completion included,
+runs again only through this rule, so choosing a lone runnable task is still a decision.
+Production FIFO chooses index zero. Seeded/replay
 simulation follows `[P-DRIVER]`. A slice is 4,000 units of fuel: a task starts with one, and
 a task whose fuel reaches zero is appended to `ready`, refuelled to a full slice, and
 descheduled at its next step, except inside a constant's root frame (`[R-CONST]`) or an

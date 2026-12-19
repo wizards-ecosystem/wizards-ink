@@ -203,6 +203,27 @@ pub(super) fn concurrent(prim: Prim) -> bool {
     )
 }
 
+/// The primitives that may wait on the host, parking their task on a submitted `op` until its completion.
+pub(super) fn waits(prim: Prim) -> bool {
+    matches!(
+        prim,
+        Prim::Net(_)
+            | Prim::Process(_)
+            | Prim::Sleep
+            | Prim::ReadLine
+            | Prim::ReadBytes
+            | Prim::ReadUntil
+            | Prim::Through(Held::Sleep | Held::ReadLine | Held::ReadBytes | Held::ReadUntil)
+    )
+}
+
+fn stdin_action(read: Prim, arguments: &[Value]) -> HostAction {
+    match crate::prim::stdin_operation(read, arguments) {
+        Ok(operation) => HostAction::Pending(operation),
+        Err(outcome) => HostAction::Ready(outcome),
+    }
+}
+
 /// Machine identifiers are the least unused natural number.
 fn least<V>(slots: &[Option<V>]) -> u32 {
     slots
@@ -342,7 +363,7 @@ impl Machine<'_> {
                     self.task_mut(task).resume = Some(Resume::Host(result));
                     self.wake(task);
                 } else {
-                    self.discard(&result);
+                    self.discard(result);
                 }
             }
             if block && !completed && !self.host_signal() {
@@ -1234,6 +1255,19 @@ impl Machine<'_> {
                     })
                 }
             }
+            Prim::ReadLine | Prim::ReadBytes | Prim::ReadUntil => {
+                stdin_action(call.prim, &call.values)
+            }
+            Prim::Through(held @ (Held::ReadLine | Held::ReadBytes | Held::ReadUntil)) => {
+                match call.values.split_first() {
+                    Some((Value::Capability(Capability::Console), arguments)) => {
+                        stdin_action(held.ambient(), arguments)
+                    }
+                    _ => HostAction::Ready(Outcome::Undefined(
+                        "a call through a capability that does not hold its effect",
+                    )),
+                }
+            }
             _ => return Err(self.no_rule(Rule::PDriver, "a primitive without a host request")),
         };
         match action {
@@ -1266,10 +1300,14 @@ impl Machine<'_> {
         self.raise_holding(call.temps, failure, call.site);
     }
 
-    fn discard(&mut self, reply: &std::io::Result<Reply>) {
-        if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) = reply {
-            self.fire(Rule::PDriver);
-            let _ = self.driver.network(NetRequest::Close { handle: *handle });
+    fn discard(&mut self, reply: std::io::Result<Reply>) {
+        match reply {
+            Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
+                self.fire(Rule::PDriver);
+                let _ = self.driver.network(NetRequest::Close { handle });
+            }
+            Ok(Reply::Stdin(Some(octets))) => self.driver.restore_stdin(octets),
+            _ => {}
         }
     }
 
@@ -1278,7 +1316,7 @@ impl Machine<'_> {
         let resume = self.task_mut(me).resume.take();
         if let Some(failure) = self.checkpoint(call.site) {
             if let Some(Resume::Host(reply)) = resume {
-                self.discard(&reply);
+                self.discard(reply);
             }
             self.abort_host(call, failure);
             return Ok(());
@@ -1301,6 +1339,12 @@ impl Machine<'_> {
                 },
                 Ok(_) => Outcome::Undefined("a timer received a non-timer reply"),
             },
+            Prim::ReadLine | Prim::ReadBytes | Prim::ReadUntil => {
+                crate::prim::stdin_read(self.program, call.prim, reply)
+            }
+            Prim::Through(held @ (Held::ReadLine | Held::ReadBytes | Held::ReadUntil)) => {
+                crate::prim::stdin_read(self.program, held.ambient(), reply)
+            }
             _ => return Err(self.no_rule(Rule::PDriver, "a host reply for a non-host primitive")),
         };
         self.finish_primitive(call.prim, call.writeback, call.temps, call.site, outcome)
