@@ -1,10 +1,24 @@
-fn main() uses io {
+// args: 20
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() uses env, io {
     var values: List<Int> = []
     for i in 0..2048 {
         values.push(i)
     }
     var total = 0
-    for i in 0..5000 {
+    for i in 0..size(5000) {
         let snapshot = values
         let at = i % 2048
         values[at] = snapshot[at] + i + 1

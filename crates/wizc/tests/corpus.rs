@@ -11,9 +11,9 @@
 //! A directory with a `wzi.toml` is a project: every module must check clean and be canonical, and the project runs
 //! as a `run` program does, with its expected output beside the manifest. A fix project's fixed modules must check
 //! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
-//! The comment lines that open a program may seed its run, `// file: <path> <contents>`,
-//! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
-//! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
+//! The comment lines that open a program may seed its run, `// args: <argument>, ...` after its name,
+//! `// file: <path> <contents>`, `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order,
+//! with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
 //! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
 //! the `processes`, `network`, `links` and `readOnly` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
@@ -252,6 +252,7 @@ fn mode_header(source: &str) -> Option<Mode> {
 
 #[derive(Default)]
 struct Header {
+    args: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
     directories: BTreeSet<String>,
     stdin: Vec<u8>,
@@ -345,6 +346,8 @@ fn header(source: &str) -> Header {
             );
         } else if let Some(stdin) = line.strip_prefix("// stdin: ") {
             header.stdin.extend(unescaped(stdin));
+        } else if let Some(arguments) = comment.strip_prefix("args:") {
+            header.args.extend(listed(arguments));
         } else if let Some(directories) = comment.strip_prefix("directories:") {
             header.directories.extend(listed(directories));
         } else if let Some(file) = comment.strip_prefix("file:") {
@@ -371,10 +374,11 @@ fn label_of(path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<String>) -> Case {
+fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, mut args: Vec<String>) -> Case {
     let stem = path.file_stem().unwrap().to_string_lossy().to_string();
     let source = read(path);
     let Header {
+        args: arguments,
         files,
         directories,
         stdin,
@@ -383,6 +387,7 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         world,
         to,
     } = header(&source);
+    args.extend(arguments);
     Case {
         label: label_of(path),
         name: stem.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"),
@@ -436,6 +441,7 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
         .map(|root| {
             let main = std::fs::read_to_string(root.join("src/main.wzi")).unwrap_or_default();
             let Header {
+                args,
                 files,
                 directories,
                 stdin,
@@ -444,6 +450,7 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
                 world,
                 to,
             } = header(&main);
+            assert!(args.is_empty(), "a project takes no `// args:`");
             Case {
                 label: label_of(&root),
                 name: "main".to_string(),
@@ -473,7 +480,7 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// The programs directly in `dir`, each run with no arguments against the output beside it.
+/// The programs directly in `dir`, each run with only its `// args:` against the output beside it.
 fn run_cases(dir: &str) -> Vec<Case> {
     wzi_files(&repo().join(dir), false)
         .iter()
@@ -482,7 +489,7 @@ fn run_cases(dir: &str) -> Vec<Case> {
                 path,
                 Some(Mode::Run),
                 Golden::Beside(path.with_extension("")),
-                Vec::new(),
+                vec![path.file_name().unwrap().to_string_lossy().to_string()],
             )
         })
         .collect()
@@ -538,6 +545,8 @@ fn cases() -> Vec<Case> {
     cases.extend(run_cases("generated/problems"));
     cases.extend(run_cases("benchmarks/are-we-fast-yet"));
     cases.extend(run_cases("benchmarks/benchmarks-game"));
+    cases.extend(run_cases("benchmarks/memory"));
+    cases.extend(run_cases("benchmarks/runtime"));
     cases.extend(run_cases("evals/exercism"));
     for level in Level::SUPPORTED {
         let dir = levels.join(level.name());

@@ -1,4 +1,17 @@
+// args: 20
+
+import std.env
 import std.json
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
 
 struct Record {
     id: Int
@@ -15,8 +28,8 @@ fn document(count: Int) -> String {
     "[{parts.join(",")}]"
 }
 
-fn main() uses io {
-    let text = document(1500)
+fn main() uses env, io {
+    let text = document(size(1500))
     let parsed: Result<List<Record>, json.Error> = json.parse(text)
     match parsed {
         Ok(records) => {

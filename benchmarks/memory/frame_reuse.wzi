@@ -1,12 +1,26 @@
+// args: 1000
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 struct Cell {
     first: Int
     second: Int
     third: Int
 }
 
-fn main() uses io {
+fn main() uses env, io {
     var total = 0
-    for i in 0..1000000 {
+    for i in 0..size(1000000) {
         let cell = Cell(first: i, second: i + 1, third: i + 2)
         total += cell.second
     }

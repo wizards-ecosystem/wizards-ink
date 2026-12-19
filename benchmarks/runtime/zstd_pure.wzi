@@ -1,3 +1,17 @@
+// args: 200
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 fn sample(rows: Int) -> Bytes {
     var parts: List<String> = []
     for at in 0..rows {
@@ -81,8 +95,8 @@ fn decompress(packed: Bytes) -> Bytes {
     out
 }
 
-fn main() uses io {
-    let body = sample(12000)
+fn main() uses env, io {
+    let body = sample(size(12000))
     let packed = compress(body)
     let back = decompress(packed)
     if back != body {

@@ -1,14 +1,29 @@
-fn main() uses io {
+// args: 100
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() uses env, io {
+    let count = size(100000)
     var total = 0
     scope {
         var tasks: List<Task<Int>> = []
-        for i in 0..100000 {
+        for i in 0..count {
             tasks.push(spawn i + 1)
         }
         for task in tasks {
             total += task.join()
         }
-        for i in 0..100000 {
+        for i in 0..count {
             let _ = spawn i + 1
         }
     }

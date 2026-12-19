@@ -1,5 +1,19 @@
-fn main() uses io {
-    let count = 20000
+// args: 200
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() uses env, io {
+    let count = size(20000)
     var intern = Map<String, Int>()
     for i in 0..count {
         intern["mod{i}"] = i

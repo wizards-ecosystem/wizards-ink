@@ -1,18 +1,33 @@
+// args: 50
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 fn produce(out: Channel<Int>, from: Int, count: Int) {
     for n in from..from + count {
         out.send(n)
     }
 }
 
-fn main() uses io {
+fn main() uses env, io {
     let ch: Channel<Int> = channel(64)
+    let count = size(20000)
     var total = 0
     scope {
-        let a = spawn produce(ch, 0, 20000)
-        let b = spawn produce(ch, 20000, 20000)
-        let c = spawn produce(ch, 40000, 20000)
-        let d = spawn produce(ch, 60000, 20000)
-        for _ in 0..80000 {
+        let a = spawn produce(ch, 0, count)
+        let b = spawn produce(ch, count, count)
+        let c = spawn produce(ch, count * 2, count)
+        let d = spawn produce(ch, count * 3, count)
+        for _ in 0..count * 4 {
             match ch.receive() {
                 Some(n) => {
                     total += n

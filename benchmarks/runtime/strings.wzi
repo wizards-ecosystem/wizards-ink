@@ -1,7 +1,21 @@
-fn main() uses io {
+// args: 300
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() uses env, io {
     var total = 0
     var parts: List<String> = []
-    for i in 0..30000 {
+    for i in 0..size(30000) {
         let raw = "  Item{i % 97} Of THE Quick Brown fox {i}  "
         let clean = raw.trim().to_lower()
         total += clean.split(" ").len()

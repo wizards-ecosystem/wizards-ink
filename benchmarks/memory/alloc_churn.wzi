@@ -1,3 +1,17 @@
+// args: 4
+
+import std.env
+
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
 struct Node {
     value: Int
     left: Node?
@@ -23,9 +37,9 @@ fn sum(node: Node?) -> Int {
     }
 }
 
-fn main() uses io {
+fn main() uses env, io {
     var total = 0
-    for round in 0..200 {
+    for round in 0..size(200) {
         total += sum(build(10, round + 1))
     }
     print("{total}")
