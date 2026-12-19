@@ -1,0 +1,4 @@
+panic: division by zero
+  --> a_constant_that_panics_names_only_real_frames.wzi:4:15
+  in main at a_constant_that_panics_names_only_real_frames.wzi:6:1
+

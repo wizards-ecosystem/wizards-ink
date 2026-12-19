@@ -118,7 +118,7 @@ pub(super) fn locations(
             previous = offset;
         }
     }
-    let defaults: BTreeSet<_> = program
+    let synthetic: BTreeSet<_> = program
         .bodies
         .iter()
         .flat_map(|body| &body.code)
@@ -126,6 +126,7 @@ pub(super) fn locations(
             Op::CallDefault(_, body) => Some(body.0),
             _ => None,
         })
+        .chain(program.consts.iter().map(|body| body.0))
         .collect();
     let mut result = Vec::new();
     result
@@ -135,7 +136,7 @@ pub(super) fn locations(
         let body = program.body(id);
         let location = |offset| locations[&(body.module.0, offset)];
         result.push(Site {
-            function: if defaults.contains(&id.0) {
+            function: if synthetic.contains(&id.0) {
                 Name::default()
             } else {
                 metadata.intern_name(&body.name)?
