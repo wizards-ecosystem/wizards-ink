@@ -250,8 +250,8 @@ def compiler(args: argparse.Namespace) -> list[dict]:
     rows = []
     with tempfile.TemporaryDirectory() as scratch:
         tree = ["--toolchain", str(toolchain(Path(scratch), binary("wzi"))), "internal"]
-        root = str(ROOT / "compiler").lstrip("/")
-        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", *tree, "project-bodies", root])}
+        # Relative to the guest's working directory, the checkout, so the dump and its counts do not depend on where it is.
+        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", *tree, "project-bodies", "compiler"])}
         if not row["output"] or row["output"].startswith(("not-yet", "error ")):
             raise BenchError(f"the Wizzy compiler did not check itself: {row['output'][:300]}")
         rows.append(row)
@@ -277,7 +277,7 @@ def compiler(args: argparse.Namespace) -> list[dict]:
         rows.append(row)
         print(describe(row), flush=True)
     why = perf_usable()
-    check = [str(wzi), "check", "compiler"]
+    check = [str(binary("wzi")), "check", "compiler"]
     row = {"name": "stage0/wzi check compiler", "user_instructions": user_instructions(check) if why is None else f"unavailable: {why}"}
     rows.append(row)
     print(describe(row), flush=True)
