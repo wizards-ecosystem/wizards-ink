@@ -199,9 +199,20 @@ struct Runnable {
     detached: Scope,
     cancelling: bool,
     stalled: bool,
-    /// The scope whose child failed, `None` for its detached children, which holds this owner out of `ready` until
-    /// its last child retires.
-    held: Option<Option<usize>>,
+    /// The scope whose child failed, which holds this owner out of `ready` until its last child retires.
+    held: Option<Held>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Scope(usize),
+    Detached,
+}
+
+impl Held {
+    fn of(scope: Option<usize>) -> Self {
+        scope.map_or(Self::Detached, Self::Scope)
+    }
 }
 
 impl Runnable {
@@ -715,11 +726,11 @@ impl Scheduler<'_, '_> {
                 || !owner.keeps_host_wait())
         {
             owner.leave_wait(&mut self.host_ops, self.driver);
-            owner.held = Some(parent.scope);
+            owner.held = Some(Held::of(parent.scope));
             self.ready.remove(parent.owner.slot as usize);
         }
         let wake = match owner.held {
-            Some(held) => held == parent.scope && quiescent,
+            Some(held) => held == Held::of(parent.scope) && quiescent,
             None => match owner.request {
                 Request::Finish => parent.scope.is_none() && quiescent,
                 Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _)
