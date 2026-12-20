@@ -1,7 +1,9 @@
 #[cfg(not(target_family = "wasm"))]
 use crate::code::Program;
-use crate::code::{Body, Effects, Op, ParamMode, Reg, Root, Tables};
+use crate::code::{Access, Body, Effects, Op, ParamMode, Reg, Root, Tables};
 use crate::verify;
+
+use super::{block_heads, block_range, forward_blocks};
 
 /// The registers an instruction reads, and those whose value it may change.
 pub(super) struct Flow {
@@ -36,6 +38,131 @@ pub(super) fn plan_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
             flow
         })
         .collect()
+}
+
+/// Per instruction, the registers its unwind plan names and, for a call, the plans it runs when a
+/// write back fails.
+pub(super) fn plan_named(body: &Body, tables: Tables<'_>) -> Vec<Vec<Reg>> {
+    body.code
+        .iter()
+        .zip(&body.unwind)
+        .map(|(&op, &unwind)| {
+            let returns = match op {
+                Op::Call(_, _, _, _, writebacks) => tables.writebacks[writebacks as usize]
+                    .iter()
+                    .map(|entry| entry.return_plan)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut named: Vec<Reg> = std::iter::once(unwind)
+                .chain(returns)
+                .flat_map(|plan| Effects::of_plan(tables, plan).uses().collect::<Vec<_>>())
+                .collect();
+            named.sort_unstable();
+            named.dedup();
+            named
+        })
+        .collect()
+}
+
+/// Per instruction, before and after it, the registers holding a value that one of `named` names
+/// at some point between the write that gives the value and the instruction that ends it. A
+/// trapping instruction hands that value to its plan, however dead normal flow makes it look; an
+/// earlier or later value of the same register is an ordinary one.
+pub(super) struct PlanOwned {
+    registers: Vec<Reg>,
+    before: Vec<Vec<bool>>,
+    after: Vec<Vec<bool>>,
+}
+
+impl PlanOwned {
+    pub(super) fn of(body: &Body, tables: Tables<'_>, named: &[Vec<Reg>]) -> Self {
+        let mut registers: Vec<Reg> = named.iter().flatten().copied().collect();
+        registers.sort_unstable();
+        registers.dedup();
+        if registers.is_empty() {
+            return Self {
+                registers,
+                before: Vec::new(),
+                after: Vec::new(),
+            };
+        }
+        let index = |reg: Reg| registers.binary_search(&reg).ok().map(|at| at as Reg);
+        let flows: Vec<Flow> = body
+            .code
+            .iter()
+            .zip(named)
+            .map(|(&op, named)| Flow {
+                uses: named.iter().filter_map(|&reg| index(reg)).collect(),
+                defs: op
+                    .effects(tables)
+                    .accesses
+                    .into_iter()
+                    .filter(|&(_, access)| access.changes() && !matches!(access, Access::Update(_)))
+                    .filter_map(|(reg, _)| index(reg))
+                    .collect(),
+            })
+            .collect();
+        let (mut before, mut after) = solve_liveness(&body.code, &flows, registers.len());
+        let step = |flow: &Flow, named: &mut Vec<bool>| {
+            for &at in &flow.uses {
+                named[at as usize] = true;
+            }
+            for &at in &flow.defs {
+                named[at as usize] = false;
+            }
+        };
+        let starts = block_heads(body);
+        let entries = forward_blocks(
+            &body.code,
+            &starts,
+            vec![false; registers.len()],
+            |_, pcs, named: &mut Vec<bool>| {
+                for pc in pcs {
+                    step(&flows[pc], named);
+                }
+            },
+            |previous, incoming| {
+                let mut changed = false;
+                for (held, &arriving) in previous.iter_mut().zip(incoming) {
+                    changed |= arriving && !*held;
+                    *held |= arriving;
+                }
+                changed
+            },
+        );
+        for (block, entry) in entries.into_iter().enumerate() {
+            let Some(mut named) = entry else { continue };
+            for pc in block_range(&starts, block, body.code.len()) {
+                union(&mut before[pc], &named);
+                step(&flows[pc], &mut named);
+                union(&mut after[pc], &named);
+            }
+        }
+        Self {
+            registers,
+            before,
+            after,
+        }
+    }
+
+    pub(super) fn names(&self, reg: Reg) -> bool {
+        self.registers.binary_search(&reg).is_ok()
+    }
+
+    pub(super) fn before(&self, pc: usize, reg: Reg) -> bool {
+        self.held(&self.before, pc, reg)
+    }
+
+    pub(super) fn after(&self, pc: usize, reg: Reg) -> bool {
+        self.held(&self.after, pc, reg)
+    }
+
+    fn held(&self, states: &[Vec<bool>], pc: usize, reg: Reg) -> bool {
+        self.registers
+            .binary_search(&reg)
+            .is_ok_and(|at| states[pc][at])
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

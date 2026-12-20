@@ -6,7 +6,7 @@ use crate::code::{
 use crate::memory::invariants;
 use crate::span::Span;
 
-use super::liveness::{Flow, body_flows, solve_liveness};
+use super::liveness::{Flow, PlanOwned, body_flows, plan_named, solve_liveness};
 use super::{OwnershipFlow, block_heads, block_range, forward_blocks};
 
 struct ReleasePlan {
@@ -51,18 +51,18 @@ impl Layout {
     }
 }
 
-pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>, unwound: &[Reg]) {
+pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>) {
     if body.code.is_empty() {
         return;
     }
     let mut flows = body_flows(body, tables);
     use_borrowed_roots(body, tables, &mut flows);
-    let temporaries = use_planned_temporaries(body, tables, &mut flows);
+    let held = use_planned_temporaries(body, tables, &mut flows);
     let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-    let mut pinned = pinned_registers(body, unwound);
-    for (pinned, temporary) in pinned.iter_mut().zip(&temporaries) {
-        *pinned &= !temporary;
-    }
+    let pinned = Pinned {
+        always: pinned_registers(body),
+        owned: PlanOwned::of(body, tables, &held),
+    };
     let plan = plan_releases(body, tables, &flows, (&live_in, &live_out), &pinned);
     let layout = Layout::of(&plan);
     splice_releases(body, &plan, &layout);
@@ -72,7 +72,24 @@ pub(super) fn in_range(reg: Reg, start: Reg, count: u32) -> bool {
     reg >= start && reg < start + count
 }
 
-fn pinned_registers(body: &Body, unwound: &[Reg]) -> Vec<bool> {
+/// The registers the pass never releases: some always, others while they hold a value a plan
+/// keeps.
+struct Pinned {
+    always: Vec<bool>,
+    owned: PlanOwned,
+}
+
+impl Pinned {
+    fn before(&self, pc: usize, reg: Reg) -> bool {
+        self.always[reg as usize] || self.owned.before(pc, reg)
+    }
+
+    fn after(&self, pc: usize, reg: Reg) -> bool {
+        self.always[reg as usize] || self.owned.after(pc, reg)
+    }
+}
+
+fn pinned_registers(body: &Body) -> Vec<bool> {
     let mut pinned = vec![false; body.registers as usize];
     for reg in 0..body.param_count() {
         pinned[reg as usize] = true;
@@ -85,43 +102,26 @@ fn pinned_registers(body: &Body, unwound: &[Reg]) -> Vec<bool> {
             pinned[reg] = true;
         }
     }
-    for &reg in unwound {
-        pinned[reg as usize] = true;
-    }
     pinned
 }
 
 /// A copyable temporary an unwind plan names is read by that plan's instruction, so it lives
 /// exactly as long as a plan may release it, and is not pinned as a linear owner is ([ADR-0209]).
-fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) -> Vec<bool> {
-    let mut temporaries = vec![false; body.registers as usize];
-    let mut linear = vec![false; body.registers as usize];
-    let mut named = vec![Vec::new(); body.code.len()];
+/// Answers, per instruction, the registers its plans name that stay pinned.
+fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) -> Vec<Vec<Reg>> {
+    let mut held = plan_named(body, tables);
     OwnershipFlow::of_tables(tables, body).walk_in(tables, body, |pc, classes| {
         let plan = Effects::of_plan(tables, body.unwind[pc]);
         for reg in plan.uses() {
-            if reg < body.shadow_end || !plan.empties(reg) {
-                continue;
-            }
-            if classes[reg as usize].is_linear() {
-                linear[reg as usize] = true;
-            } else {
-                temporaries[reg as usize] = true;
-                named[pc].push(reg);
+            if reg >= body.shadow_end && plan.empties(reg) && !classes[reg as usize].is_linear() {
+                held[pc].retain(|&named| named != reg);
+                if !flows[pc].uses.contains(&reg) {
+                    flows[pc].uses.push(reg);
+                }
             }
         }
     });
-    for (flow, named) in flows.iter_mut().zip(named) {
-        for reg in named {
-            if !linear[reg as usize] && !flow.uses.contains(&reg) {
-                flow.uses.push(reg);
-            }
-        }
-    }
-    for (temporary, linear) in temporaries.iter_mut().zip(linear) {
-        *temporary &= !linear;
-    }
-    temporaries
+    held
 }
 
 /// A register that holds a borrow reads its root wherever it is read, so the root lives exactly as
@@ -207,7 +207,7 @@ fn plan_releases(
     tables: Tables<'_>,
     flows: &[Flow],
     (live_in, live_out): (&[Vec<bool>], &[Vec<bool>]),
-    pinned: &[bool],
+    pinned: &Pinned,
 ) -> ReleasePlan {
     let mut after = vec![Vec::new(); body.code.len()];
     let mut target_edges = vec![Vec::new(); body.code.len()];
@@ -217,13 +217,13 @@ fn plan_releases(
                 conditions,
                 &live_out[pc],
                 live_in.get(pc + 1).map(Vec::as_slice),
-                pinned,
+                |reg| pinned.after(pc, reg),
             );
             target_edges[pc] = edge_releases(
                 conditions,
                 &live_out[pc],
                 live_in.get(target as usize).map(Vec::as_slice),
-                pinned,
+                |reg| pinned.after(pc, reg),
             );
         };
         match body.code[pc] {
@@ -240,8 +240,9 @@ fn plan_releases(
             | Op::Release(_)
             | Op::Cleanup(..) => {}
             op => {
-                after[pc] =
-                    residue_releases(&op.effects(tables), &flows[pc], &live_out[pc], pinned);
+                after[pc] = residue_releases(&op.effects(tables), &flows[pc], &live_out[pc], |reg| {
+                    (pinned.before(pc, reg), pinned.after(pc, reg))
+                });
             }
         }
     }
@@ -351,12 +352,13 @@ fn edge_releases(
     conditions: &[Reg],
     live_out: &[bool],
     successor: Option<&[bool]>,
-    pinned: &[bool],
+    pinned: impl Fn(Reg) -> bool,
 ) -> Vec<Reg> {
     let mut releases = Vec::new();
     for reg in 0..live_out.len() {
         let needed = successor.is_some_and(|live| live[reg]);
-        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned[reg] {
+        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned(reg as Reg)
+        {
             releases.push(reg as Reg);
         }
     }
@@ -367,12 +369,12 @@ fn residue_releases(
     effects: &Effects,
     flow: &Flow,
     live_out: &[bool],
-    pinned: &[bool],
+    pinned: impl Fn(Reg) -> (bool, bool),
 ) -> Vec<Reg> {
     let mut releases = Vec::new();
     for &reg in &flow.uses {
         if !live_out[reg as usize]
-            && !pinned[reg as usize]
+            && !pinned(reg).0
             && !flow.defs.contains(&reg)
             && !releases.contains(&reg)
         {
@@ -381,7 +383,7 @@ fn residue_releases(
     }
     for &reg in &flow.defs {
         if !live_out[reg as usize]
-            && !pinned[reg as usize]
+            && !pinned(reg).1
             && !effects.empties(reg)
             && !releases.contains(&reg)
         {

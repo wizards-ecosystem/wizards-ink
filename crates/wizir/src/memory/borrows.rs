@@ -1,11 +1,11 @@
 use crate::code::{
-    Body, BodyId, Callee, DictionaryCallDecl, Effects, Mode as OperandMode, Op, Operand,
-    OwnershipClass, Reg, Tables, Writeback, local_operand,
+    Body, BodyId, Callee, DictionaryCallDecl, Mode as OperandMode, Op, Operand, OwnershipClass,
+    Reg, Tables, Writeback, local_operand,
 };
 #[cfg(debug_assertions)]
 use crate::memory::invariants;
 
-use super::liveness::{Flow, body_flows};
+use super::liveness::{Flow, PlanOwned, body_flows};
 use super::releases::in_range;
 
 pub(super) struct CallBorrows<'pass> {
@@ -15,8 +15,8 @@ pub(super) struct CallBorrows<'pass> {
     pub(super) fns: &'pass [BodyId],
     pub(super) dictionary_calls: &'pass [DictionaryCallDecl],
     pub(super) borrowable: &'pass [Vec<bool>],
-    /// Registers a plan names own their value, so none of them is made a borrow.
-    pub(super) owned: &'pass [Reg],
+    /// A value a plan names is owned, so it is never made a borrow.
+    pub(super) owned: &'pass PlanOwned,
 }
 
 impl CallBorrows<'_> {
@@ -126,32 +126,6 @@ impl CallBorrows<'_> {
     }
 }
 
-/// A trapping instruction hands these to its plan, however dead normal flow makes them look.
-pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> {
-    let returns = body
-        .code
-        .iter()
-        .filter_map(|op| match *op {
-            Op::Call(_, _, _, _, writebacks) => Some(writebacks),
-            _ => None,
-        })
-        .flat_map(|index| {
-            tables.writebacks[index as usize]
-                .iter()
-                .map(|entry| entry.return_plan)
-        });
-    let mut owned: Vec<Reg> = body
-        .unwind
-        .iter()
-        .copied()
-        .chain(returns)
-        .flat_map(|plan| Effects::of_plan(tables, plan).uses().collect::<Vec<_>>())
-        .collect();
-    owned.sort_unstable();
-    owned.dedup();
-    owned
-}
-
 pub(super) fn borrow_call_arguments(
     body: &mut Body,
     load_classes: &[OwnershipClass],
@@ -165,7 +139,7 @@ pub(super) fn borrow_call_arguments(
         if value == owner
             || body.cells.contains(&owner)
             || class.is_linear()
-            || borrows.owned.contains(&value)
+            || borrows.owned.after(load, value)
         {
             continue;
         }
@@ -186,7 +160,7 @@ pub(super) fn borrow_projection_bases(
     body: &mut Body,
     tables: Tables<'_>,
     live_out: &[Vec<bool>],
-    owned: &[Reg],
+    owned: &PlanOwned,
 ) {
     let flows = body_flows(body, tables);
     let entries = branch_entries(&body.code);
@@ -194,7 +168,7 @@ pub(super) fn borrow_projection_bases(
         let Some((value, owner)) = copy_of_whole_local(body.code[load]) else {
             continue;
         };
-        if value == owner || body.cells.contains(&owner) || owned.contains(&value) {
+        if value == owner || body.cells.contains(&owner) || owned.after(load, value) {
             continue;
         }
         for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {
