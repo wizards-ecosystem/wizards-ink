@@ -985,7 +985,7 @@ impl Machine<'_> {
         };
         self.task_mut(me).deadlocked = false;
         let live = self.scope(detached).live;
-        if live > 0 && self.can_run() {
+        if live > 0 && self.can_run(me) {
             let pending = pending
                 .take()
                 .expect("a finishing task carries its outcome");
@@ -1048,9 +1048,12 @@ impl Machine<'_> {
         }
     }
 
-    /// A task is ready, or an outstanding host operation may still complete.
-    fn can_run(&self) -> bool {
-        !self.ready.is_empty() || !self.host_waits.is_empty() && self.driver.can_complete()
+    /// A task is ready, an outstanding host operation may still complete, or `[R-DEADLOCK]` would wake an
+    /// unwinding owner other than `me`.
+    fn can_run(&self, me: u32) -> bool {
+        !self.ready.is_empty()
+            || !self.host_waits.is_empty() && self.driver.can_complete()
+            || self.innermost_owner(Some(me)).is_some_and(|owner| owner != me)
     }
 
     /// `[R-SUPERVISE]`: a domain scope with the thunk as its one child, and the owner waits for it.
@@ -1852,15 +1855,7 @@ impl Machine<'_> {
     /// `[R-DEADLOCK]`: nothing can run. An unwinding owner parked for its own children is woken first,
     /// innermost first; then a root parked in a wait takes the deadlock there.
     fn deadlock(&mut self) -> Stepped {
-        let owners: Vec<u32> = (0..self.tasks.len() as u32)
-            .filter(|id| self.unwinding_owner(*id))
-            .collect();
-        let innermost = owners.iter().copied().find(|owner| {
-            !owners
-                .iter()
-                .any(|other| other != owner && self.descends(*other, *owner))
-        });
-        if let Some(owner) = innermost {
+        if let Some(owner) = self.innermost_owner(None) {
             self.fire(Rule::RDeadlock);
             self.task_mut(owner).deadlocked = true;
             self.wake(owner);
@@ -1878,6 +1873,18 @@ impl Machine<'_> {
             return Ok(());
         }
         Err(self.no_rule(Rule::RDeadlock, "nothing can run and no root waits"))
+    }
+
+    /// The unwinding owner, `also` among them, none of whose descendants is one.
+    fn innermost_owner(&self, also: Option<u32>) -> Option<u32> {
+        let owners: Vec<u32> = (0..self.tasks.len() as u32)
+            .filter(|id| Some(*id) == also || self.unwinding_owner(*id))
+            .collect();
+        owners.iter().copied().find(|owner| {
+            !owners
+                .iter()
+                .any(|other| other != owner && self.descends(*other, *owner))
+        })
     }
 
     /// Parked, or held under `[R-CHILD-FAIL]`, at a scope its unwind is leaving.

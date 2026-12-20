@@ -1669,10 +1669,12 @@ list once per failure: a failure that is or already carries the deadlock gains n
 copy, and a child's failure attached to it brings none; the results already delivered are
 still abandoned at this point before the older owners are cleaned. Once the owner's last
 frame has cleaned its own owners, and before it finishes unwinding, it waits for those
-children again while any task can run: one is ready, or an outstanding operation can still
-complete, which a driver answers without waiting (`[P-DRIVER]`). Children that still cannot run pass, with
+children again while any task can run: one is ready, an outstanding operation can still
+complete, which a driver answers without waiting (`[P-DRIVER]`), or `[R-DEADLOCK]` would wake
+another unwinding owner before it. Children that still cannot run pass, with
 their results, to the scope whose child the owner is; that scope's owner waits for them
-like its own children and receives their failures, and the detached scope is freed. At
+like its own children and receives their failures. The detached scope is freed, and a
+failure it stored reaches the owner's primary as that of any scope the unwind retires does. At
 the root the owner first closes the results delivered to the scope while it still holds
 the scope, then waits again if a close made a child runnable, and leaves the scope, with
 its children, only when nothing can run at all and no delivered result is left to close.
@@ -1687,7 +1689,9 @@ wait when a child of another of its scopes fails.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
 After every child retires, the owner unwinds with the stored failure, unless the scope is a
-domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is an
+domain, whose owner takes it under `[R-DOMAIN-FAIL]`. When more than one of its scopes stores a
+failure, it unwinds with that of the outermost whose children have all retired, and each other
+reaches the primary as `[R-SCOPE]` retires its scope. A child returning `Err` is an
 ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
