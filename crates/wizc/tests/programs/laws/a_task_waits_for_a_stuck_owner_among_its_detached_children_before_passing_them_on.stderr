@@ -1,0 +1,8 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_task_waits_for_a_stuck_owner_among_its_detached_children_before_passing_them_on.wzi:87:5
+  in main at a_task_waits_for_a_stuck_owner_among_its_detached_children_before_passing_them_on.wzi:79:1
+suppressed panic: doomed
+  --> a_task_waits_for_a_stuck_owner_among_its_detached_children_before_passing_them_on.wzi:75:9
+suppressed panic: reader
+  --> a_task_waits_for_a_stuck_owner_among_its_detached_children_before_passing_them_on.wzi:41:17
+
