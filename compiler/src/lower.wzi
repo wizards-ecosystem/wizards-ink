@@ -578,7 +578,8 @@ fn shadow_slots(l: inout Lowering) {
     var next = l.b.slots
     for slot in 0..l.b.slots {
         shadows.push(-1)
-        if slot < l.b.params.len() || slot < l.b.persistent || l.typed.cells.contains(slot) {
+        if slot < l.b.params.len() || slot < l.b.persistent
+            || l.typed.cells.contains(slot) {
             continue
         }
         let ty = l.typed.slots[slot]

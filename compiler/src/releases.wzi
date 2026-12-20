@@ -150,7 +150,8 @@ fn shadowed_slots(program: wirm.Program, b: Body) -> Set<Int> {
 /// Whether instruction `pc` reads or writes `reg` and leaves a value in it.
 fn holds_after(b: Body, flow: Flow, pc: Int, reg: Int) -> Bool {
     let touched =
-        flow.reads.contains(reg) || flow.replaced.contains(reg) || flow.updated.contains(reg)
+        flow.reads.contains(reg) || flow.replaced.contains(reg)
+            || flow.updated.contains(reg)
     touched && (!flow.replaced.contains(reg) || strengthen.writes_whole(b, pc, reg))
 }
 
