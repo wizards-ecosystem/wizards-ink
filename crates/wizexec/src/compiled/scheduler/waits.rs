@@ -9,11 +9,11 @@ impl Scheduler<'_, '_> {
         }
         loop {
             self.signal();
-            let mut signalled = false;
+            let mut stuck = self.host_ops.is_empty();
             if !self.host_ops.is_empty() {
                 let idle = self.ready.is_empty();
                 let completions = self.driver.complete(idle);
-                signalled = idle && completions.is_empty() && self.signal();
+                stuck = idle && completions.is_empty() && !self.signal();
                 for completion in completions {
                     let Some(key) = self.host_ops.remove(&completion.op) else {
                         completion.discard(self.driver);
@@ -31,7 +31,7 @@ impl Scheduler<'_, '_> {
             if let Some(slot) = self.ready.next(self.driver) {
                 return slot;
             }
-            if !signalled && !self.host_waits_can_complete() {
+            if stuck {
                 self.stall();
             }
         }
