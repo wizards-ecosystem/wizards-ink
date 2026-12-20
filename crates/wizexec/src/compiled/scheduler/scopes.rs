@@ -183,6 +183,7 @@ impl Scheduler<'_, '_> {
             return Progress::Park;
         }
         if let Some(parent) = &task.parent {
+            let failure = task.detached.failure.take();
             let owner = self
                 .tasks
                 .get_task_mut(parent.owner)
@@ -193,7 +194,10 @@ impl Scheduler<'_, '_> {
             };
             let moved = append(target, std::mem::take(&mut task.detached));
             self.attach(&moved, parent.owner, parent.scope, Some(parent.group));
-            return Progress::Resume(Reply::Ready);
+            return Progress::Resume(match failure {
+                Some(failure) => Reply::Retired(Vec::new(), Some(failure)),
+                None => Reply::Ready,
+            });
         }
         let finished = task.detached.take_finished();
         let live: Vec<_> = task
