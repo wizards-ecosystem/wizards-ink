@@ -387,12 +387,17 @@ in flight, and none of the other derived traits. Handles may still be kept in or
 structs and collections; the `Transfer` restriction applies when an identity owns a
 payload, not to ordinary value storage.
 
-A program in which every task is blocked cannot make progress, and says so rather than
-hanging:
+A program in which every task waits on another task cannot make progress, and says so
+rather than hanging:
 
 ```text
 panic: every task is blocked: the program cannot make progress
 ```
+
+A task waiting on the host, such as an `accept` no peer has claimed yet, is different: a
+real host cannot know that no peer will act, so the program keeps waiting there. Only a
+simulated host, as in `wzi test --simulation`, knows from its script that the operation will
+never complete, and reports the deadlock.
 
 ## Crossing between tasks
 
