@@ -518,6 +518,46 @@ fn a_failed_final_flush_fails_the_run() {
     );
 }
 
+fn a_world_names_the_streams_that_are_terminals() {
+    let refused = SimulationWorld::from_json(r#"{"terminals": ["screen"]}"#).unwrap_err();
+    assert!(refused.contains("`screen`"), "{refused}");
+    let repeated =
+        SimulationWorld::from_json(r#"{"terminals": ["output", "output"]}"#).unwrap_err();
+    assert!(
+        repeated.contains("duplicate simulated terminal `output`"),
+        "{repeated}"
+    );
+    let source = "import std.io\n\nfn main(caps: Caps) uses io {\n    let console = io.console(caps)\n    for stream in [io.Stream.Input, io.Stream.Output, io.Stream.Error] {\n        print(\"{stream} {io.is_terminal(stream)} {io.is_terminal(console, stream)}\")\n    }\n}\n";
+    let (modules, checked) = checked(source);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
+    let world = SimulationWorld::from_json(r#"{"terminals": ["output"]}"#).unwrap();
+    let mut driver = world.driver(3, ExecutionProfile::default());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    assert_eq!(
+        driver.stdout_text(),
+        "Input false false\nOutput true true\nError false false\n"
+    );
+    let answers: Vec<&str> = driver
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| operation.starts_with("io.is_terminal:"))
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            "io.is_terminal:input=>false",
+            "io.is_terminal:input=>false",
+            "io.is_terminal:output=>true",
+            "io.is_terminal:output=>true",
+            "io.is_terminal:error=>false",
+            "io.is_terminal:error=>false",
+        ]
+    );
+}
+
 const ENV_NAMES: &str = "import std.env\n\nfn main(caps: Caps) uses env, io {\n    let seen = env.names(env.only(env.vars(caps), [\"WZ_SEEN\", \"WZ_UNSEEN\"]))\n    print(\"{seen}\")\n}\n";
 
 /// A name that is not valid Unicode, where the host can hold one in its environment.
@@ -585,6 +625,10 @@ fn main() -> ExitCode {
         (
             "a_failed_final_flush_fails_the_run",
             a_failed_final_flush_fails_the_run,
+        ),
+        (
+            "a_world_names_the_streams_that_are_terminals",
+            a_world_names_the_streams_that_are_terminals,
         ),
         (
             "the_cell_decides_what_the_two_drivers_must_show",

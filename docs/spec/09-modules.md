@@ -234,7 +234,28 @@ a line of bytes of at most `n` is one call. `io.read_line`, `io.read_bytes` and 
 a stated length is two calls. `io.read_line()` is a `Result<String?, Utf8Error>`: `Ok(None)`
 once input has ended, and `Err` for a line that is not UTF-8, whose bytes are consumed and whose
 `at` is the offset in the line of the first byte that is not; the next call reads the next line. Each has a `Console` form that takes the capability first,
-and all carry the `io` effect.
+and all carry the `io` effect. So does `io.is_terminal(stream)`, which answers whether the
+standard stream `io.Stream.Input`, `Output` or `Error` is a terminal. It describes the stream the
+run actually uses: output a tool captures, as `wzi test` captures a test's, is never a terminal,
+and a simulated host answers `false` for every stream its world does not name.
+
+`fs.canonical(dir, path)` answers where `path` leads beneath `dir`: every link followed and every
+`.` and `..` resolved, written as the names below `dir` joined by `/`, and `.` for `dir` itself.
+`fs.canonical_entry(dir, path)` resolves all but a final name the same way and keeps that name as
+written, unfollowed and not required to exist; a path that ends in `/`, `.` or `..` resolves
+whole. Both carry `fs.read`, like `fs.stat`. A link that leads outside `dir` is denied as every
+operation beneath a directory is, never answered with an outside path. The forms that take no
+`Dir` answer an absolute host path. A missing name is `NotFound`, and a loop of links or a file
+where a directory belongs is `Other`. On a Unix host nothing a path names is opened to answer it;
+on Windows the host opens a handle to ask about a name and reads nothing from it.
+
+What holds on every host is the form with a `Dir`: it resolves one name at a time, a `..` after a
+link from where the link leads, and it keeps each name in the case it was written. The forms
+without a `Dir` follow the host's own rules. A host whose names ignore case answers the case on
+disk, and Windows resolves a `..` as text before following the link in front of it, so
+`fs.canonical("a/link/..")` names `a` there and the link's target's parent elsewhere. On Windows
+`fs.canonical_entry(path)` refuses, as `Other`, a last name ending in a dot or a space, holding a
+`:`, or naming a device such as `nul`, verbatim `\\?\` paths included.
 
 An entry point is one of four signatures:
 

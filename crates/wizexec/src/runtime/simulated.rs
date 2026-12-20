@@ -2,12 +2,10 @@ use std::collections::BTreeMap;
 use std::io;
 
 use super::files::{
-    ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
-    OpenMode, Removal, bound_remainder, parts,
+    ENTRY_IS_LINK, Found, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind,
+    Metadata, OpenMode, Removal, bound_remainder, canonical, parts, walk,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
-
-const MAX_LINKS: usize = 40;
 
 #[derive(Debug)]
 enum Open {
@@ -67,6 +65,12 @@ fn join(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
+}
+
+fn below(root: &str, names: &[String]) -> String {
+    names
+        .iter()
+        .fold(root.to_string(), |path, name| join(&path, name))
 }
 
 fn parent(path: &str) -> &str {
@@ -261,6 +265,27 @@ impl SimulationDriver {
                     self.entry(*dir, path)?
                 };
                 self.describe(target)
+            }
+            FsRequest::Canonical { dir, path, follow } => {
+                let root = match dir {
+                    Some(dir) => self.dir_path(*dir)?,
+                    None if path.as_bytes().is_empty() => {
+                        return Err(failure(io::ErrorKind::NotFound, ""));
+                    }
+                    None => "/".to_string(),
+                };
+                let names = canonical(
+                    path.to_str()?,
+                    |c| c == '/',
+                    *follow,
+                    dir.is_some(),
+                    |names| Ok(self.found(&below(&root, names))),
+                )?;
+                Ok(FsReply::Path(match dir {
+                    Some(_) if names.is_empty() => ".".to_string(),
+                    Some(_) => names.join("/"),
+                    None => below("/", &names),
+                }))
             }
             FsRequest::Mkdir {
                 dir,
@@ -720,7 +745,7 @@ impl SimulationDriver {
         let path = path.to_str()?;
         let opened = if bounds.is_empty() {
             let wanted = parts("/", path).ok_or_else(|| FsFailure::Escape(path.to_string()))?;
-            self.resolve("/", &wanted.join("/"))?
+            self.walk("/", &wanted.join("/"), false)?
         } else {
             self.within_bounds(path, bounds)?
         };
@@ -736,7 +761,7 @@ impl SimulationDriver {
             };
             let named = parts("/", bound).ok_or_else(|| FsFailure::Escape(bound.clone()))?;
             let beneath = self
-                .resolve("/", &named.join("/"))
+                .walk("/", &named.join("/"), false)
                 .and_then(|root| self.ambient_root(&root).map(|()| root))
                 .and_then(|root| self.resolve(&root, &rest));
             match beneath {
@@ -767,44 +792,29 @@ impl SimulationDriver {
     }
 
     fn resolve(&self, root: &str, relative: &str) -> Result<String, FsFailure> {
-        let mut pending: Vec<String> = relative.split('/').rev().map(str::to_string).collect();
-        let mut current = root.to_string();
-        let mut hops = 0;
-        while let Some(part) = pending.pop() {
-            match part.as_str() {
-                "" | "." => continue,
-                ".." => {
-                    if current == root {
-                        return Err(FsFailure::Escape(format!("{relative:?} leaves {root}")));
-                    }
-                    current = parent(&current).to_string();
-                    continue;
-                }
-                _ => {}
+        self.walk(root, relative, true)
+    }
+
+    /// `relative` resolved from `root` as a host resolves it (`files::walk`); unconfined, `root` is a host's own root.
+    fn walk(&self, root: &str, relative: &str, confined: bool) -> Result<String, FsFailure> {
+        let parts = relative.split('/').map(str::to_string).collect();
+        let (names, _) = walk(parts, confined, |names| Ok(self.found(&below(root, names))))?;
+        Ok(below(root, &names))
+    }
+
+    fn found(&self, path: &str) -> Found {
+        if let Some(target) = self.links.get(path) {
+            Found::Link {
+                rooted: target.starts_with('/'),
+                parts: target.split('/').map(str::to_string).collect(),
             }
-            let next = join(&current, &part);
-            let Some(target) = self.links.get(&next) else {
-                current = next;
-                continue;
-            };
-            hops += 1;
-            if hops > MAX_LINKS {
-                return Err(failure(
-                    io::ErrorKind::Other,
-                    "too many levels of symbolic links",
-                ));
-            }
-            if target.starts_with('/') {
-                if root != "/" {
-                    return Err(FsFailure::Escape(format!(
-                        "{next} leads outside the directory"
-                    )));
-                }
-                current = "/".to_string();
-            }
-            pending.extend(target.split('/').rev().map(str::to_string));
+        } else if self.is_directory(path) {
+            Found::Dir
+        } else if self.files.contains_key(path) || self.others.contains(path) {
+            Found::Other
+        } else {
+            Found::Missing
         }
-        Ok(current)
     }
 
     /// A file's bytes; a simulated pipe or device has no end to read to, so reading one fails.

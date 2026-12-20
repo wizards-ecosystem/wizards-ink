@@ -220,9 +220,10 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let root = project("test-authority");
     write_main(
         &root,
-        "fn main() {\n}\n\ntest \"touches the terminal\" {\n    print(\"touched\")\n}\n\ntest \"pure\" {\n    assert 1 + 1 == 2\n}\n",
+        "import std.io\n\nfn main() {\n}\n\ntest \"touches the terminal\" {\n    print(\"touched\")\n    assert !io.is_terminal(io.Stream.Output)\n}\n\ntest \"pure\" {\n    assert 1 + 1 == 2\n}\n",
     );
 
+    // A test's output is captured, so it is never a terminal, whatever launched `wzi test`.
     for grant in [vec!["--allow", "io"], vec![]] {
         let mut args = vec!["test"];
         args.extend(grant.iter().copied());

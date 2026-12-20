@@ -17,8 +17,8 @@ use wizir::foreign::evidence::EvidenceClass;
 
 use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
-    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, StdinRuns, render_proc,
-    signals,
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, StdinRuns, Stream,
+    render_proc, signals,
 };
 use network::render_net;
 pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
@@ -330,6 +330,8 @@ pub trait RuntimeDriver {
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
     /// `count` bytes of standard input, or through the first `until` among them, fewer only where it ends; `None` once it has ended.
     fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>>;
+    /// Whether the standard stream the host passed is a terminal.
+    fn is_terminal(&mut self, stream: Stream) -> bool;
     fn args(&mut self) -> &[String];
     /// The path of the executable this process runs; a simulated host has none.
     fn executable(&mut self) -> Option<String>;
@@ -413,10 +415,43 @@ pub fn block_on(driver: &mut dyn RuntimeDriver, op: HostOp) -> io::Result<host::
     }
 }
 
+/// A stream a production driver writes, and whether it reaches a terminal: a buffer, transcript or pipe it was
+/// handed never does, and only the process's own stream, attached, asks the host.
+pub struct Sink<'stream> {
+    writer: &'stream mut dyn Write,
+    terminal: bool,
+}
+
+impl fmt::Debug for Sink<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Sink")
+            .field("terminal", &self.terminal)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'stream> Sink<'stream> {
+    pub fn captured(writer: &'stream mut dyn Write) -> Self {
+        Self {
+            writer,
+            terminal: false,
+        }
+    }
+
+    /// `writer` writes to the process's own `stream`.
+    pub fn attached(writer: &'stream mut dyn Write, stream: &impl std::io::IsTerminal) -> Self {
+        Self {
+            writer,
+            terminal: stream.is_terminal(),
+        }
+    }
+}
+
 pub struct ProductionDriver<'stdout> {
     args: Vec<String>,
-    stdout: &'stdout mut dyn Write,
-    stderr: &'stdout mut dyn Write,
+    stdout: Sink<'stdout>,
+    stderr: Sink<'stdout>,
     rng: u64,
     files: files::HostFiles,
     host: HostIo,
@@ -449,12 +484,17 @@ pub fn fresh_seed() -> u64 {
 }
 
 impl<'stdout> ProductionDriver<'stdout> {
+    /// A driver whose standard output and error are captured where the caller holds them.
     pub fn new(
         args: Vec<String>,
         seed: u64,
         stdout: &'stdout mut dyn Write,
         stderr: &'stdout mut dyn Write,
     ) -> Self {
+        Self::on(args, seed, Sink::captured(stdout), Sink::captured(stderr))
+    }
+
+    pub fn on(args: Vec<String>, seed: u64, stdout: Sink<'stdout>, stderr: Sink<'stdout>) -> Self {
         Self {
             args,
             stdout,
@@ -513,7 +553,7 @@ impl fmt::Debug for ProductionDriver<'_> {
 
 impl RuntimeDriver for ProductionDriver<'_> {
     fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let result = self.stdout.write_all(bytes);
+        let result = self.stdout.writer.write_all(bytes);
         trace!(
             self,
             format!(
@@ -526,7 +566,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let result = self.stdout.flush();
+        let result = self.stdout.writer.flush();
         trace!(self, format!("stdout.flush=>{}", io_result(&result)));
         result
     }
@@ -560,7 +600,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
-        let result = self.stderr.write_all(text.as_bytes());
+        let result = self.stderr.writer.write_all(text.as_bytes());
         trace!(self, format!("stderr:{text:?}=>{}", io_result(&result)));
         result
     }
@@ -578,6 +618,21 @@ impl RuntimeDriver for ProductionDriver<'_> {
             .map(|read| (read > 0).then_some(StdinLine(line)));
         trace!(self, format!("stdin.read_line=>{}", io_result(&result)));
         result.map(|line| line.map(|StdinLine(octets)| octets))
+    }
+
+    fn is_terminal(&mut self, stream: Stream) -> bool {
+        let terminal = match stream {
+            Stream::Input => {
+                !self.closed_stdin && std::io::IsTerminal::is_terminal(&std::io::stdin())
+            }
+            Stream::Output => self.stdout.terminal,
+            Stream::Error => self.stderr.terminal,
+        };
+        trace!(
+            self,
+            format!("io.is_terminal:{}=>{terminal}", stream.name())
+        );
+        terminal
     }
 
     fn args(&mut self) -> &[String] {
@@ -805,7 +860,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn finish(&mut self) -> io::Result<()> {
-        let flushed = self.stdout.flush();
+        let flushed = self.stdout.writer.flush();
         self.leaked_handles = self.host.finish();
         self.files.release_directories();
         flushed
@@ -825,6 +880,8 @@ pub struct SimulationDriver {
     /// Files whose permissions refuse a write.
     pub read_only: BTreeSet<String>,
     pub roots: BTreeSet<String>,
+    /// The standard streams that answer as a terminal; none does unless the world says so.
+    pub terminals: BTreeSet<Stream>,
     /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
     pub stdin: VecDeque<u8>,
     stdin_runs: StdinRuns,
@@ -883,6 +940,7 @@ impl SimulationDriver {
             others: BTreeSet::new(),
             read_only: BTreeSet::new(),
             roots: BTreeSet::new(),
+            terminals: BTreeSet::new(),
             stdin: VecDeque::new(),
             stdin_runs: StdinRuns::default(),
             scripts: Vec::new(),
@@ -1376,6 +1434,12 @@ impl RuntimeDriver for SimulationDriver {
         };
         self.finish_host(&operation, result)
             .map(|line| line.map(|StdinLine(octets)| octets))
+    }
+
+    fn is_terminal(&mut self, stream: Stream) -> bool {
+        let terminal = self.terminals.contains(&stream);
+        self.event(format!("io.is_terminal:{}=>{terminal}", stream.name()));
+        terminal
     }
 
     fn args(&mut self) -> &[String] {

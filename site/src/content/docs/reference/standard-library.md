@@ -15,8 +15,8 @@ tables.
 | Module        | What it holds                                                                                                                                                                                            | Effect                                              |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | prelude       | `print`, `panic`, `exit`, `List`, `Map`, `Set`, `Deque`, `Heap`, `Bytes`, `Option`, `Result`, strings, the numeric types and conversions, ranges, `channel`, `delegate`, `receive`, `revocable`, `Fault` | `io` for `print`, `proc` for `exit`, otherwise none |
-| `std.io`      | Standard output, standard error and input; `console(caps)`                                                                                                                                               | `io`                                                |
-| `std.fs`      | Text and byte reads and writes, existence, listing, the `File` resource; `read_only` and `read_write` narrow to a `Dir`                                                                                  | `fs.read`, `fs.write`                               |
+| `std.io`      | Standard output, standard error and input, and whether each is a terminal; `console(caps)`                                                                                                               | `io`                                                |
+| `std.fs`      | Text and byte reads and writes, existence, listing, metadata, canonical paths, the `File` resource; `read_only` and `read_write` narrow to a `Dir`                                                       | `fs.read`, `fs.write`                               |
 | `std.env`     | Program arguments and environment variables; `vars(caps)`                                                                                                                                                | `env`                                               |
 | `std.time`    | The clock and sleeping; `clock(caps)`                                                                                                                                                                    | `time`                                              |
 | `std.random`  | Random draws, replayed by `wzi run --seed`; `source(caps)`                                                                                                                                               | `random`                                            |
@@ -62,5 +62,22 @@ and compiled with the program that imports them.
   answers 500 for that connection. A client follows a redirect only to the same host and
   port, and never to `https`, since there is no TLS. `http.Error` is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`,
   `Invalid` or `Denied`.
+- **Paths.** `fs.canonical(dir, path)` follows every link along `path` and answers where it
+  leads, as names below `dir` joined by `/`, and `.` for `dir` itself. A link that leads
+  outside `dir` is `Denied`, never an outside path. `fs.canonical_entry(dir, path)` resolves
+  the directory part the same way and keeps the last name as written, unfollowed and
+  possibly not yet existing. Without a `Dir` both answer an absolute host path, which on
+  Windows is an ordinary `C:\` path where that form names the same file and keeps its
+  `\\?\` prefix otherwise. A missing
+  name is `NotFound`; a loop of links or a file where a directory belongs is `Other`; a
+  name that is not UTF-8 is `Unsupported`. The `Dir` form answers alike on every host and
+  keeps the case you wrote; the forms without one follow the host: a host that ignores case
+  answers the case on disk, and Windows resolves `..` as text before a link in front of it.
+  On Windows the entry form without a `Dir` refuses a last name ending in a dot or space,
+  holding a `:`, or naming a device such as `nul`.
+- **Terminals.** `io.is_terminal(stream)` says whether `io.Stream.Input`, `Output` or
+  `Error` is a terminal, under the same `io` effect as reading or writing it. Output that is
+  captured, as `wzi test` captures a test's, is never a terminal. A simulated host answers
+  `false` unless its world lists the stream under `terminals`.
 - **Dates.** There are no time zones, locales or durations
   ([ADR-0201](../../design/decisions/0201-std-date-is-civil-utc-arithmetic/)).

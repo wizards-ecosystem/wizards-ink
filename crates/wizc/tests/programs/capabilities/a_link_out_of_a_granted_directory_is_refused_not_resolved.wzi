@@ -1,0 +1,26 @@
+// run
+// rules: P-CAP, P-DRIVER
+// allow: fs.read:data, io
+// file: data/notes.txt hello
+// file: secret.txt key
+// world: {"links": {"/data/out": "../secret.txt"}}
+import std.fs
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
+    let data = try fs.read_only(caps, "data")
+    for name in ["notes.txt", "out", "../secret.txt"] {
+        match fs.canonical(data, name) {
+            Ok(path) => print("{name}: {path}")
+            Err(error) => print("{name}: {error}")
+        }
+    }
+    match fs.canonical_entry(data, "out") {
+        Ok(path) => print("out as an entry: {path}")
+        Err(error) => print("out as an entry: {error}")
+    }
+    match fs.read_only(caps, ".") {
+        Ok(_) => print(".: opened")
+        Err(error) => print(".: {error}")
+    }
+    Ok(())
+}

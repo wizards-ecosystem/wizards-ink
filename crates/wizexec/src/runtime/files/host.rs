@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
-use super::bound_remainder;
 use super::{
     ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
     OpenMode, Removal,
 };
+use super::{Found, bound_remainder, split_leaf};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -148,6 +148,13 @@ impl HostFiles {
                 let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
+            FsRequest::Canonical { dir, path, follow } => {
+                let path = path.to_str()?;
+                Ok(FsReply::Path(match dir {
+                    Some(dir) => canonical_beneath(self.dir(*dir)?, path, *follow)?,
+                    None => canonical_ambient(path, *follow)?,
+                }))
+            }
             FsRequest::Mkdir { dir, path, all } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
@@ -263,6 +270,117 @@ impl HostFiles {
             root.open_dir(rest)?
         })
     }
+}
+
+/// `path` resolved beneath `dir` as the names below it joined by `/`, `.` for `dir` itself. It is walked one name at
+/// a time through confined, unfollowed metadata and link reads, so nothing it names is opened, and a link that
+/// leaves `dir` is refused, never answered with an outside path.
+fn canonical_beneath(dir: &Dir, path: &str, follow: bool) -> Result<String, FsFailure> {
+    let names = super::canonical(path, std::path::is_separator, follow, true, |names| {
+        look(dir, &names.join("/"))
+    })?;
+    Ok(if names.is_empty() {
+        ".".to_string()
+    } else {
+        names.join("/")
+    })
+}
+
+fn look(dir: &Dir, path: &str) -> Result<Found, FsFailure> {
+    let found = match dir.symlink_metadata(path) {
+        Ok(found) => found,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Missing),
+        Err(error) => return Err(error.into()),
+    };
+    if !found.file_type().is_symlink() {
+        return Ok(if found.is_dir() {
+            Found::Dir
+        } else {
+            Found::Other
+        });
+    }
+    let target = dir.read_link_contents(path)?;
+    let rooted =
+        target.has_root() || matches!(target.components().next(), Some(Component::Prefix(_)));
+    Ok(Found::Link {
+        rooted,
+        parts: utf8(&target)?
+            .split(std::path::is_separator)
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+fn canonical_ambient(path: &str, follow: bool) -> io::Result<String> {
+    let resolved = match split_leaf(path, std::path::is_separator).filter(|_| !follow) {
+        Some((parent, name)) => {
+            if !taken_as_written(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name:?} is not a name this host takes as written"),
+                ));
+            }
+            let parent = if parent.is_empty() { "." } else { parent };
+            if !std::fs::metadata(parent)?.is_dir() {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+            std::fs::canonicalize(parent)?.join(name)
+        }
+        None => std::fs::canonicalize(path)?,
+    };
+    utf8(&ordinary(resolved)).map(str::to_string)
+}
+
+/// Windows rewrites a name that ends in a dot or space, reads a device name as the device and a `:` as a drive or
+/// stream, so such a last name cannot be kept as written.
+fn taken_as_written(name: &str) -> bool {
+    !cfg!(windows)
+        || !(name.ends_with(['.', ' ']) || name.contains(':') || super::is_device_name(name))
+}
+
+fn utf8(path: &Path) -> io::Result<&str> {
+    path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{} is not valid UTF-8 on this host", path.display()),
+        )
+    })
+}
+
+#[cfg(not(windows))]
+fn ordinary(path: PathBuf) -> PathBuf {
+    path
+}
+
+/// Windows canonicalizes to a verbatim `\\?\` path. A drive path drops that prefix when its ordinary form names
+/// the same file, as the `dunce` crate decides: under 260 characters, with no reserved device name and no name
+/// that ordinary parsing would change. A share or any other verbatim path keeps it.
+#[cfg(windows)]
+fn ordinary(path: PathBuf) -> PathBuf {
+    use std::path::Prefix;
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return path;
+    };
+    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
+        return path;
+    };
+    let rest = parts.as_path();
+    let plain_name = |part: Component<'_>| match part {
+        Component::RootDir => true,
+        Component::Normal(name) => name.to_str().is_some_and(|name| {
+            !name.is_empty()
+                && name.len() <= 255
+                && !name.ends_with(['.', ' '])
+                && !name.contains(|c: char| c < ' ' || "<>:\"/\\|?*".contains(c))
+                && !super::is_device_name(name)
+        }),
+        _ => false,
+    };
+    if path.as_os_str().len() >= 260 || !rest.components().all(plain_name) {
+        return path;
+    }
+    PathBuf::from(format!("{}:", char::from(drive))).join(rest)
 }
 
 fn replace(

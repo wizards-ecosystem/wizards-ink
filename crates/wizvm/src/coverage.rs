@@ -733,6 +733,9 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
+    fn is_terminal(&mut self, stream: wizexec::runtime::host::Stream) -> bool {
+        self.inner.is_terminal(stream)
+    }
     fn args(&mut self) -> &[String] {
         self.inner.args()
     }

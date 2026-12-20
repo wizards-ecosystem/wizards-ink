@@ -26,6 +26,8 @@ impl HostFiles {
             FsRequest::FileStat { .. } => "fs.fstat",
             FsRequest::Stat { follow: true, .. } => "fs.stat",
             FsRequest::Stat { .. } => "fs.lstat",
+            FsRequest::Canonical { follow: true, .. } => "fs.canonical",
+            FsRequest::Canonical { .. } => "fs.canonical_entry",
             FsRequest::Mkdir { .. } => "fs.mkdir",
             FsRequest::Remove { .. } => "fs.remove",
             FsRequest::Replace { .. } => "fs.replace",

@@ -7,7 +7,7 @@ use std::io;
 use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::LoadedModule;
 use crate::runtime::files::{FsOutcome, FsRequest, HostPath, OpenMode};
-use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest, Reply};
+use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest, Reply, Stream};
 use crate::runtime::observations::{Observation, SourceSite, Task};
 use crate::runtime::{EffectEvent, NativeAnswer, NetOutcome, NetRequest, RuntimeDriver};
 use wizir::foreign::evidence::EvidenceClass;
@@ -472,6 +472,10 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.exercised("io", "stdin.read_line", None);
         self.inner.read_line()
     }
+    fn is_terminal(&mut self, stream: Stream) -> bool {
+        self.exercised("io", "io.is_terminal", Some(stream.name().to_string()));
+        self.inner.is_terminal(stream)
+    }
     fn args(&mut self) -> &[String] {
         self.exercised("env", "env.args", None);
         self.inner.args()
@@ -493,9 +497,13 @@ impl RuntimeDriver for AuditDriver<'_> {
         let name = operation.split(':').next().unwrap_or_default();
         match &request {
             FsRequest::OpenDir { .. } | FsRequest::Close { .. } => {}
+            FsRequest::Canonical {
+                dir: None, path, ..
+            } => self.exercised("fs.read", name, Some(path.to_string())),
             FsRequest::ReadFile { path, .. }
             | FsRequest::ListDir { path, .. }
-            | FsRequest::Stat { path, .. } => {
+            | FsRequest::Stat { path, .. }
+            | FsRequest::Canonical { path, .. } => {
                 self.through = Some("fs.Dir");
                 self.exercised("fs.read", name, Some(path.to_string()));
             }

@@ -1039,6 +1039,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
         host!(self, ReadLine, self.inner.read_line(), io_outcome)
     }
+    fn is_terminal(&mut self, stream: crate::runtime::host::Stream) -> bool {
+        self.inner.is_terminal(stream)
+    }
     fn args(&mut self) -> &[String] {
         let interval = HostInterval::new(
             &mut self.collector,

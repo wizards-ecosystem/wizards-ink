@@ -10,7 +10,7 @@ use crate::check::types::materialize::Materializer;
 use super::language::{compiler_owned, container_bounds};
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 13;
+pub const PRELUDE_ENUMS: usize = 14;
 
 /// A built-in container, as the checker builds its type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

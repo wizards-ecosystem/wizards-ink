@@ -359,6 +359,7 @@ impl Payload for FsRequest {
             | Self::Open { path, .. }
             | Self::CreatePrivate { path, .. }
             | Self::Stat { path, .. }
+            | Self::Canonical { path, .. }
             | Self::Mkdir { path, .. }
             | Self::Remove { path, .. } => path.extra(weight),
             Self::WriteFile { path, bytes, .. } | Self::Replace { path, bytes, .. } => {
@@ -400,6 +401,7 @@ impl Payload for SimulationWorld {
         self.links.extra(weight)?;
         self.read_only.extra(weight)?;
         self.roots.extra(weight)?;
+        self.terminals.extra(weight)?;
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
         self.args.extra(weight)?;
@@ -573,6 +575,7 @@ plain!(
     u32,
     usize,
     wizvm::coverage::InstructionSite,
+    wizexec::runtime::host::Stream,
     (i64, wizexec::runtime::host::HostSignal)
 );
 
@@ -632,6 +635,11 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
         FsRequest::Write { file, bytes: data } => FsRequest::Write {
             file: *file,
             bytes: bytes(data)?,
+        },
+        FsRequest::Canonical { dir, path, follow } => FsRequest::Canonical {
+            dir: *dir,
+            path: host_path(path)?,
+            follow: *follow,
         },
         FsRequest::Stat { dir, path, follow } => FsRequest::Stat {
             dir: *dir,

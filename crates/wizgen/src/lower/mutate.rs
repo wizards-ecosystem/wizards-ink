@@ -167,6 +167,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 | B::IoReadLine
                 | B::IoReadBytes
                 | B::IoReadUntil
+                | B::IoIsTerminal
                 | B::EnvArgs
                 | B::EnvExecutable
                 | B::EnvVar
@@ -181,6 +182,8 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 | B::FsWriteBytes
                 | B::FsExists
                 | B::FsListDir
+                | B::FsCanonical
+                | B::FsCanonicalEntry
                 | B::NativeTwin
                 | B::NativeCall
                 | B::ComponentInstantiate

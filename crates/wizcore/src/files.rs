@@ -81,6 +81,11 @@ pub enum Request {
         path: String,
         follow: bool,
     },
+    Canonical {
+        dir: Option<u64>,
+        path: String,
+        follow: bool,
+    },
     Mkdir {
         dir: u64,
         path: String,
@@ -118,6 +123,7 @@ pub enum Reply {
     Count(u64),
     Flag(bool),
     Metadata(Metadata),
+    Path(String),
     Done,
 }
 

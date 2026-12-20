@@ -1,0 +1,37 @@
+// run
+// rules: P-CAP, P-DRIVER, P-HOST
+// file: data/notes.txt hello
+// directories: data/sub/deep
+// world: {"links": {"/data/sub/up": "../notes.txt", "/data/latest": "sub/deep"}}
+import std.fs
+
+fn shown(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(path) => path
+        Err(error) => "{error}"
+    }
+}
+
+fn below(root: String, path: String) -> String {
+    let rest = path.byte_slice(root.byte_count()..path.byte_count())
+    if rest.starts_with("/") { rest.byte_slice(1..rest.byte_count()) } else { rest }
+}
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
+    let data = try fs.read_only(caps, "data")
+    for name in ["notes.txt", "sub/up", "latest", "latest/new.txt", "."] {
+        let canonical = shown(fs.canonical(data, name))
+        let entry = shown(fs.canonical_entry(data, name))
+        print("{name}: {canonical}, as an entry {entry}")
+    }
+    let here = try fs.canonical(".")
+    let up = try fs.canonical("data/sub/up")
+    let link = try fs.canonical_entry("data/sub/up")
+    print("data/sub/up: {below(here, up)}")
+    print("data/sub/up as an entry: {below(here, link)}")
+    let root = try fs.canonical("/")
+    let above = try fs.canonical("/..")
+    print("/.. is the root: {above == root}")
+    print("an empty path: {shown(fs.canonical(""))}")
+    Ok(())
+}

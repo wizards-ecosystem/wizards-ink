@@ -850,14 +850,15 @@ retains and how many octets a separating write copies are cost observations
 `[P-DRIVER]` A driver request is one of:
 
 ```text
-stdout(octets) | flush | stderr(text)
+stdout(octets) | flush | stderr(text) | is-terminal(stream)
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
 fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
 fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
 fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
-fs-file-stat(file) | fs-stat(dir, path, follow) | fs-mkdir(dir, path, all)
+fs-file-stat(file) | fs-stat(dir, path, follow) | fs-canonical(dir?, path, follow)
+fs-mkdir(dir, path, all)
 fs-remove(dir, path, file | dir | tree) | fs-replace(dir, path, octets, expected?)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker) | native(call, digest)
@@ -967,6 +968,16 @@ does not serve is refused by name, never answered with a default.
   not be confirmed;
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
+- `fs-canonical(dir, path, follow)` answers where `path` leads beneath `dir`, every link
+  followed and every `.` and `..` resolved, as the names below `dir` joined by `/`, or `.`
+  for `dir` itself; it is `NotFound` when nothing is there. With `follow` false, a path that
+  ends in a name resolves only what precedes it, which must be a directory, and keeps that
+  name as written whether or not it exists. A resolution that leaves `dir` is refused as
+  every request beneath a directory is, with `Denied`. Without `dir` the answer is an
+  absolute host path, a `..` at the root stays at the root, and a resolution the host
+  refuses is `PermissionDenied`;
+- `is-terminal(stream)` answers whether standard input, output or error is a terminal;
+  simulation answers from its world, `false` for a stream the world does not name;
 - sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
   completion's due time; `monotonic` advances with it;
 - a host error maps by its kind: `NotFound` and `PermissionDenied` to the variants of that name,

@@ -49,6 +49,8 @@ pub trait Driver: crate::files::Files + crate::host::Host {
     fn fs_write_bytes(&mut self, path: &str, octets: &[u8]) -> Result<(), HostError>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
+    /// `is-terminal(stream)`.
+    fn is_terminal(&mut self, stream: Stream) -> bool;
     fn revoke(&mut self, id: i64);
     fn components(&self) -> Rc<dyn crate::foreign::Components>;
     fn native(
@@ -91,6 +93,14 @@ pub enum HostErrorKind {
 pub enum HostSignal {
     Interrupt,
     Terminate,
+}
+
+/// A standard stream, in the order of `io.Stream`'s variants.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stream {
+    Input,
+    Output,
+    Error,
 }
 
 /// `[R-SCHEDULE]`'s `D.choose`: production FIFO, a recorded sequence of chosen task ids replayed, or a prefix
