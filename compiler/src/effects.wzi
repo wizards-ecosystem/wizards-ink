@@ -70,7 +70,8 @@ pub struct Checked {
 }
 
 /// The program's summaries, and when `reporting`, the diagnostics of its clauses, ceilings and
-/// function values; a program with another error reports none (ADR-0029).
+/// function values. A program an earlier check refused reports none; one that only fails to parse
+/// still reports, past its marks (ADR-0029).
 pub fn check(
     found: World,
     units: List<Unit>,
