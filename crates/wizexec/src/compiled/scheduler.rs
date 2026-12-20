@@ -578,8 +578,10 @@ impl Scheduler<'_, '_> {
             }
             let scope = task.scopes.last_mut().expect("closing a task scope");
             scope.unwinding |= !held_here;
-            if scope.boundary == Boundary::Domain {
-                scope.boundary = Boundary::Aborting;
+            if scope.boundary == Boundary::Domain || stalled && !unwinding {
+                if scope.boundary == Boundary::Domain {
+                    scope.boundary = Boundary::Aborting;
+                }
                 if let Some(inner) = scope.failure.replace(error) {
                     scope.record(inner);
                 }
