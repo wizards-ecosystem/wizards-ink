@@ -422,6 +422,15 @@ pub struct Sink<'stream> {
     terminal: bool,
 }
 
+impl fmt::Debug for Sink<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Sink")
+            .field("terminal", &self.terminal)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'stream> Sink<'stream> {
     pub fn captured(writer: &'stream mut dyn Write) -> Self {
         Self {
