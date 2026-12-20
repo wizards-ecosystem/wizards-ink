@@ -604,22 +604,38 @@ fn difference(a: List<Int>, b: List<Int>) -> List<Int> {
 }
 
 fn product(a: List<Int>, b: List<Int>) -> List<Int> {
-    // Folding the high terms by 2^255 = 19 bounds each sum by 15 * 19 * 2^34.
-    var digits = zero
+    var wide = zero
+    wide.extend(zero)
     for i in 0..15 {
         let factor = a[i]
-        for j in 0..15 - i {
-            digits[i + j] += factor * b[j]
-        }
-        for j in 15 - i..15 {
-            digits[i + j - 15] += 19 * factor * b[j]
+        for j in 0..15 {
+            wide[i + j] += factor * b[j]
         }
     }
-    reduce(digits)
+    folded(wide)
 }
 
 fn square(a: List<Int>) -> List<Int> {
-    product(a, a)
+    var wide = zero
+    wide.extend(zero)
+    for i in 0..15 {
+        wide[2 * i] += a[i] * a[i]
+        let twice = 2 * a[i]
+        for j in i + 1..15 {
+            wide[i + j] += twice * a[j]
+        }
+    }
+    folded(wide)
+}
+
+fn folded(wide: List<Int>) -> List<Int> {
+    // Each wide digit sums at most 15 limb products below 2^34, and 2^255 = 19 folds the high ones
+    // down, so each digit stays below 20 * 15 * 2^34 < 2^43.
+    var digits = zero
+    for i in 0..15 {
+        digits[i] = wide[i] + 19 * wide[i + 15]
+    }
+    reduce(digits)
 }
 
 fn affine(x: List<Int>, y: List<Int>) -> Point {
