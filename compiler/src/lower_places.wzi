@@ -494,7 +494,7 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
         let right = lower.read(l, lower.expr(&l, value, Anywhere) ?? return None)
         let into = location.place
         let direct = match into.root {
-            Local(reg) if into.path.index == 0 => Some(reg)
+            Local(reg) if into.path.index == 0 && !shadowed(l, reg.index) => Some(reg)
             _ => None
         }
         let dst = direct ?? l.b.temp()
@@ -515,7 +515,7 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
     // A linear binding replaced whole first releases what its moves left of it.
     let residue = if copyable(&l, ty) { None } else { whole }
     if let Some(slot) = whole {
-        if !reaches(l, value, slot) {
+        if !reaches(l, value, slot) && !shadowed(l, slot) {
             if let Some(slot) = residue {
                 lower_cleanup.release(&l, [slot], at)
             }
@@ -533,6 +533,11 @@ fn assign(l: inout Lowering, node: NodeId) -> Value? {
     write(&l, into, found, at)
     l.b.free_to(mark)
     Some(Unwanted)
+}
+
+/// Whether `slot` has a shadow, which only a `Store` empties of the value it kept.
+fn shadowed(l: Lowering, slot: Int) -> Bool {
+    lower_cleanup.owner_of(l, slot) != slot
 }
 
 /// Whether evaluating `value` may read `slot`, so the value cannot be written into the slot as it

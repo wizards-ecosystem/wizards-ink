@@ -96,7 +96,7 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         if shadowed.contains(reg) {
             for pc in 0..b.ops.len() {
                 if next[pc].len() == 1 && next[pc][0] == pc + 1 && !live.contains(pc + 1)
-                    && holds_after(b, indexed.flows[pc], pc, reg) {
+                    && holds_after(program, b, indexed.flows[pc], pc, reg) {
                     fallthrough[pc].push(reg)
                 }
             }
@@ -148,11 +148,23 @@ fn shadowed_slots(program: wirm.Program, b: Body) -> Set<Int> {
 }
 
 /// Whether instruction `pc` reads or writes `reg` and leaves a value in it.
-fn holds_after(b: Body, flow: Flow, pc: Int, reg: Int) -> Bool {
+fn holds_after(program: wirm.Program, b: Body, flow: Flow, pc: Int, reg: Int) -> Bool {
     let touched =
         flow.reads.contains(reg) || flow.replaced.contains(reg)
             || flow.updated.contains(reg)
-    touched && (!flow.replaced.contains(reg) || strengthen.writes_whole(b, pc, reg))
+    touched
+        && (
+            !flow.replaced.contains(reg) || strengthen.writes_whole(b, pc, reg)
+                || assigns_whole(program, b, pc, reg)
+        )
+}
+
+/// Whether `pc` writes `reg` whole through a place, as a tuple assignment does.
+fn assigns_whole(program: wirm.Program, b: Body, pc: Int, reg: Int) -> Bool {
+    let operands = disposition.derived(b, pc, "assign-place") ?? return false
+    let root = wirm.root_at(b.words, disposition.word_of(b, pc, operands[0]))
+    let path = b.words[disposition.word_of(b, pc, operands[1])]
+    root == Local(Register(index: reg)) && program.paths.items[path].len() == 0
 }
 
 /// A field move can leave a shared aggregate holding the projected value. Retire the
