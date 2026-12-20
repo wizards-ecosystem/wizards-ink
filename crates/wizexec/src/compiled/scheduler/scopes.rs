@@ -112,7 +112,13 @@ impl Scheduler<'_, '_> {
         self.ready.enqueue(slot);
     }
 
-    fn attach(&mut self, children: &[(usize, TaskKey)], owner: TaskKey, scope: Option<usize>) {
+    fn attach(
+        &mut self,
+        children: &[(usize, TaskKey)],
+        owner: TaskKey,
+        scope: Option<usize>,
+        group: Option<usize>,
+    ) {
         for &(index, key) in children {
             let parent = self
                 .tasks
@@ -124,13 +130,17 @@ impl Scheduler<'_, '_> {
             parent.owner = owner;
             parent.scope = scope;
             parent.child = index;
+            if let Some(group) = group {
+                parent.group = group;
+            }
         }
     }
 
     fn detach(&mut self, task: &mut Runnable, mut scope: Scope) -> Vec<Handle> {
         let finished = scope.take_finished();
         let moved = append(&mut task.detached, scope);
-        self.attach(&moved, task.key, None);
+        self.attach(&moved, task.key, None, Some(task.groups));
+        task.groups += 1;
         finished
     }
 
@@ -182,7 +192,7 @@ impl Scheduler<'_, '_> {
                 None => &mut owner.detached,
             };
             let moved = append(target, std::mem::take(&mut task.detached));
-            self.attach(&moved, parent.owner, parent.scope);
+            self.attach(&moved, parent.owner, parent.scope, Some(parent.group));
             return Progress::Resume(Reply::Ready);
         }
         let finished = task.detached.take_finished();
@@ -192,7 +202,7 @@ impl Scheduler<'_, '_> {
             .iter()
             .map(|(&i, &key)| (i, key))
             .collect();
-        self.attach(&live, task.key, None);
+        self.attach(&live, task.key, None, None);
         if !finished.is_empty() || task.detached.failure.is_some() {
             return Progress::Resume(Reply::Retired(finished, task.detached.failure.take()));
         }

@@ -182,6 +182,8 @@ impl Scope {
 struct Parent {
     owner: TaskKey,
     scope: Option<usize>,
+    /// Which stalled scope exit of its owner detached it, when `scope` is `None`.
+    group: usize,
     child: usize,
     handle: Handle,
     frames: Vec<SiteId>,
@@ -197,6 +199,8 @@ struct Runnable {
     completion: Option<Completion>,
     scopes: Vec<Scope>,
     detached: Scope,
+    /// How many stalled scope exits have detached children into `detached`.
+    groups: usize,
     cancelling: bool,
     stalled: bool,
     /// The scope whose child failed, which holds this owner out of `ready` until its last child retires.
@@ -206,12 +210,14 @@ struct Runnable {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Held {
     Scope(usize),
-    Detached,
+    Detached(usize),
 }
 
 impl Held {
-    fn of(scope: Option<usize>) -> Self {
-        scope.map_or(Self::Detached, Self::Scope)
+    fn of(parent: &Parent) -> Self {
+        parent
+            .scope
+            .map_or(Self::Detached(parent.group), Self::Scope)
     }
 }
 
@@ -227,6 +233,7 @@ impl Runnable {
             completion: None,
             scopes: Vec::new(),
             detached: Scope::default(),
+            groups: 0,
             cancelling: false,
             stalled: false,
             held: None,
@@ -474,6 +481,7 @@ impl Scheduler<'_, '_> {
         let parent = Parent {
             owner: task.key,
             scope: Some(index),
+            group: 0,
             child: scope.handles.len(),
             handle,
             frames,
@@ -713,14 +721,20 @@ impl Scheduler<'_, '_> {
             }
             Ok(()) => false,
         };
-        let quiescent = scope.children.is_empty();
-        let siblings: Vec<_> = if failed {
-            scope.children.values().copied().collect()
-        } else {
-            Vec::new()
-        };
-        for sibling in siblings {
-            self.cancel(sibling);
+        let mut siblings: Vec<_> = scope.children.values().copied().collect();
+        if parent.scope.is_none() {
+            siblings.retain(|sibling| {
+                self.tasks
+                    .get_task(*sibling)
+                    .and_then(|task| task.parent.as_ref())
+                    .is_some_and(|sibling| sibling.group == parent.group)
+            });
+        }
+        let quiescent = siblings.is_empty();
+        if failed {
+            for sibling in siblings {
+                self.cancel(sibling);
+            }
         }
         let owner = self
             .tasks
@@ -730,13 +744,13 @@ impl Scheduler<'_, '_> {
             && (parent.scope.is_some_and(|index| owner.delivers(index)) || !owner.keeps_host_wait())
         {
             owner.leave_wait(&mut self.host_ops, self.driver);
-            owner.held = Some(Held::of(parent.scope));
+            owner.held = Some(Held::of(parent));
             self.ready.remove(parent.owner.slot as usize);
         }
         let wake = match owner.held {
-            Some(held) => held == Held::of(parent.scope) && quiescent,
+            Some(held) => held == Held::of(parent) && quiescent,
             None => match owner.request {
-                Request::Finish => parent.scope.is_none() && quiescent,
+                Request::Finish => parent.scope.is_none() && owner.detached.children.is_empty(),
                 Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _)
                 | Request::Supervise(_) => top && quiescent,
                 Request::Join(handle) => handle == parent.handle,
