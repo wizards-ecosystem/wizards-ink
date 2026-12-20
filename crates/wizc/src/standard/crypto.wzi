@@ -743,7 +743,11 @@ pub fn ed25519_verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
 fn multiples(point: Point) -> List<Point> {
     var out = [affine(zero, one), point]
     for k in 2..16 {
-        out.push(if k % 2 == 0 { double(out[k / 2]) } else { add_points(out[k - 1], point) })
+        if k % 2 == 0 {
+            out.push(double(out[k / 2]))
+        } else {
+            out.push(add_points(out[k - 1], point))
+        }
     }
     out
 }
