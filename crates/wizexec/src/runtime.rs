@@ -622,7 +622,9 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn is_terminal(&mut self, stream: Stream) -> bool {
         let terminal = match stream {
-            Stream::Input => !self.closed_stdin && std::io::IsTerminal::is_terminal(&std::io::stdin()),
+            Stream::Input => {
+                !self.closed_stdin && std::io::IsTerminal::is_terminal(&std::io::stdin())
+            }
             Stream::Output => self.stdout.terminal,
             Stream::Error => self.stderr.terminal,
         };

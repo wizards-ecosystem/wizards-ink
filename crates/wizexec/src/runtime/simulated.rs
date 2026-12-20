@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use super::files::{
-    ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
-    Found, OpenMode, Removal, bound_remainder, canonical, parts, walk,
+    ENTRY_IS_LINK, Found, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind,
+    Metadata, OpenMode, Removal, bound_remainder, canonical, parts, walk,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
 
@@ -68,7 +68,9 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 fn below(root: &str, names: &[String]) -> String {
-    names.iter().fold(root.to_string(), |path, name| join(&path, name))
+    names
+        .iter()
+        .fold(root.to_string(), |path, name| join(&path, name))
 }
 
 fn parent(path: &str) -> &str {
@@ -269,9 +271,13 @@ impl SimulationDriver {
                     Some(dir) => self.dir_path(*dir)?,
                     None => "/".to_string(),
                 };
-                let names = canonical(path.to_str()?, |c| c == '/', *follow, dir.is_some(), |names| {
-                    Ok(self.found(&below(&root, names)))
-                })?;
+                let names = canonical(
+                    path.to_str()?,
+                    |c| c == '/',
+                    *follow,
+                    dir.is_some(),
+                    |names| Ok(self.found(&below(&root, names))),
+                )?;
                 Ok(FsReply::Path(match dir {
                     Some(_) if names.is_empty() => ".".to_string(),
                     Some(_) => names.join("/"),

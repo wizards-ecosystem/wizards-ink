@@ -300,7 +300,8 @@ fn look(dir: &Dir, path: &str) -> Result<Found, FsFailure> {
         });
     }
     let target = dir.read_link_contents(path)?;
-    let rooted = target.has_root() || matches!(target.components().next(), Some(Component::Prefix(_)));
+    let rooted =
+        target.has_root() || matches!(target.components().next(), Some(Component::Prefix(_)));
     Ok(Found::Link {
         rooted,
         parts: utf8(&target)?
