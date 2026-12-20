@@ -997,7 +997,9 @@ fn finish(c: inout Checker) {
                 rejected.push((at - c.s.tree.size[at], at))
                 incomplete = true
             }
-            FieldExpr if member_word(c, NodeId(index: at)).is_none() => incomplete = true
+            FieldExpr if member_word(c, NodeId(index: at)).is_none() => {
+                incomplete = true
+            }
             _ => {}
         }
     }
