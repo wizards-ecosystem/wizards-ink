@@ -106,7 +106,8 @@ pub struct EffectSource {
 
 impl EffectSource {
     pub(in crate::check) fn rebound(self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
-        let offset = |at: u32| -> Result<u32, CompilerError> { Ok(rebind.span(Span::new(at, at))?.start) };
+        let offset =
+            |at: u32| -> Result<u32, CompilerError> { Ok(rebind.span(Span::new(at, at))?.start) };
         let name = |name: SourceName| -> Result<SourceName, CompilerError> {
             Ok(match name {
                 SourceName::Fn(id) => SourceName::Fn(rebind.function_id(id)?),
@@ -194,9 +195,7 @@ impl FnEffects {
         }
         for source in &self.sources {
             budget.work(1)?;
-            rebound
-                .sources
-                .insert_in(budget, source.rebound(rebind)?)?;
+            rebound.sources.insert_in(budget, source.rebound(rebind)?)?;
         }
         for param in &self.params {
             budget.work(1)?;

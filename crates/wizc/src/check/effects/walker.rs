@@ -832,9 +832,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn written_name(&self, expr: ExprId) -> SourceName {
         let expression = self.ast.expr(expr);
         let span = match &expression.kind {
-            ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => {
-                name.span
-            }
+            ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => name.span,
             ast::ExprKind::Call { callee, .. } => return self.written_name(*callee),
             _ => expression.span,
         };

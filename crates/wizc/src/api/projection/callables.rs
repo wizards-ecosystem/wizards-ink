@@ -253,7 +253,9 @@ impl Projection<'_, '_> {
                 Close::Builtin(id) => world.builtin(id).params.first(),
             };
             match first {
-                Some(crate::check::types::Ty::Struct(id, _)) => world.struct_info(*id).name.as_str(),
+                Some(crate::check::types::Ty::Struct(id, _)) => {
+                    world.struct_info(*id).name.as_str()
+                }
                 _ => "",
             }
         };
@@ -263,7 +265,9 @@ impl Projection<'_, '_> {
         for found in sources {
             meter.work(1)?;
             let (kind, name, reason, via) = match found.kind {
-                SourceKind::Call(callee) => (SourceFactKind::Call, Some(named(callee)?), None, None),
+                SourceKind::Call(callee) => {
+                    (SourceFactKind::Call, Some(named(callee)?), None, None)
+                }
                 SourceKind::Argument(callee) => {
                     (SourceFactKind::Argument, Some(named(callee)?), None, None)
                 }
@@ -275,7 +279,12 @@ impl Projection<'_, '_> {
                             (CloseFactReason::Handoff, Some(named(callee)?))
                         }
                     };
-                    (SourceFactKind::Close, Some(resource(close)), Some(reason), via)
+                    (
+                        SourceFactKind::Close,
+                        Some(resource(close)),
+                        Some(reason),
+                        via,
+                    )
                 }
                 SourceKind::Retained => (SourceFactKind::Retained, None, None, None),
             };
@@ -568,7 +577,9 @@ fn first_lines(
         let fact = EffectSourceFact {
             effect: copy_prepaid_text(budget, effect)?,
             kind,
-            name: name.map(|name| copy_prepaid_text(budget, name)).transpose()?,
+            name: name
+                .map(|name| copy_prepaid_text(budget, name))
+                .transpose()?,
             reason,
             via: via.map(|via| copy_prepaid_text(budget, via)).transpose()?,
             line,
