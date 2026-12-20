@@ -344,13 +344,7 @@ fn join(left: Summary, right: Summary) -> Summary {
 /// What naming or calling a known function adds: its authority, not the parameters it forwards,
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
-    Summary(
-        ..found,
-        forwarded: [],
-        cleanup: [],
-        capture: None,
-        allocating_defaults: [],
-    )
+    Summary(..found, forwarded: [], cleanup: [], capture: None, allocating_defaults: [])
 }
 
 fn merged<T: Hash + Ord>(left: List<T>, right: List<T>) -> List<T> {
