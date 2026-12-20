@@ -443,7 +443,8 @@ fn sources(
         let (authority, kind, name, reason, via, at) = rows[index]
         if index > 0 {
             let (before, was, called, why, through, _) = rows[index - 1]
-            if (before, was, called, why, through) == (authority, kind, name, reason, via) {
+            if (before, was, called, why, through)
+                == (authority, kind, name, reason, via) {
                 continue
             }
         }
@@ -473,7 +474,14 @@ pub fn source_phrase(
 }
 
 pub fn source_json(
-    (authority, line, kind, name, reason, via): (String, Int, String, String, String, String),
+    (authority, line, kind, name, reason, via): (
+        String,
+        Int,
+        String,
+        String,
+        String,
+        String,
+    ),
 ) -> json.Value {
     var fields = [
         tool_json.member("effect", json.Value.Text(authority)),

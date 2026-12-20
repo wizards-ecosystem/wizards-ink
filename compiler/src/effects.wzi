@@ -658,8 +658,12 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                         frame,
                         Summary(..nothing(), origins, evidence: value.evidence),
                     )
-                    let at = view.start(s, node)
-                    note(&w, frame, value, ("retained", "", "", ""), at, false)
+                    for branch in value_branches(s, node) {
+                        if let Some(held) = valued(r, w, Some(branch)) {
+                            let at = view.start(s, branch)
+                            note(&w, frame, held, ("retained", "", "", ""), at, false)
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1454,7 +1458,13 @@ fn dependencies(
 
 /// The cleanup of a `ty` value the frame may run, `why` it may: a reason, the call a handoff goes
 /// through, and where.
-fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId, why: (String, String, Int)) {
+fn abandon(
+    r: Reading,
+    w: inout Walk,
+    frame: Int,
+    ty: TypeId,
+    why: (String, String, Int),
+) {
     let (reason, via, at) = why
     let found = r.p.found
     let reach = holds.cleanup(found, r.p.held, ty)
