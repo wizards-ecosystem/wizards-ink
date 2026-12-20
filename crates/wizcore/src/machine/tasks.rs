@@ -187,7 +187,7 @@ impl Op {
                 }
             }
             Self::Leave { pending, .. } | Self::Rejoin { pending, .. } => {
-                pending_tags(pending, found)
+                pending_tags(pending, found);
             }
             Self::Domain { .. } => {}
         }
