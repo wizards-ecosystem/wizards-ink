@@ -887,9 +887,10 @@ wakes a task is followed by one `choose` decision, also when that task is the on
 `signal` that answers none, the stuck-machine rules of section 6 apply. A task that
 retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
 operation is dropped; so is the completion of a task cancelled where it resumes, and a dropped
-`stdin` or `stdin-read` completion puts its octets back into standard input where they were read:
-after the octets read before them that are back too and ahead of every octet read after them, so
-standard input comes back in the order it was read, whatever order the dropping tasks resume in.
+`stdin` or `stdin-read` completion puts each of its octets back into standard input where it was
+read: after the octets read before it that are back too and ahead of every octet read after it, so
+standard input comes back in the order it was read, whatever order the dropping tasks resume in,
+also when one read took octets a dropped read had put back and octets no read had taken.
 Simulation scripts completions per operation id from its world, records `submit` and each
 completion as trace events, and a scripted fault may shorten, fail or delay one.
 

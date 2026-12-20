@@ -49,7 +49,7 @@ enum Pending {
         until: Option<u8>,
         line: bool,
         bytes: Vec<u8>,
-        at: u64,
+        runs: Vec<(u64, usize)>,
     },
     Read {
         op: OpId,
@@ -213,7 +213,7 @@ impl Os {
                     until: *until,
                     line: *line,
                     bytes: Vec::new(),
-                    at: 0,
+                    runs: Vec::new(),
                 }
             }
             HostOp::Read { pipe, max } => {
@@ -251,8 +251,8 @@ impl Os {
         let mut kept = Vec::new();
         for pending in std::mem::take(&mut self.pending) {
             if pending.op() == op {
-                if let Pending::Stdin { bytes, at, .. } = pending {
-                    self.restore_stdin(at, bytes);
+                if let Pending::Stdin { bytes, runs, .. } = pending {
+                    self.restore_stdin(&runs, bytes);
                 }
             } else {
                 kept.push(pending);
@@ -262,8 +262,21 @@ impl Os {
         self.net.abandon(op);
     }
 
-    pub(super) fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
-        self.stdin_runs.restore(&mut self.stdin_backlog, at, bytes);
+    /// A read still gathering its line gives back what it holds first, so it takes the restored octets in stream order.
+    pub(super) fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
+        for pending in &mut self.pending {
+            if let Pending::Stdin {
+                bytes: held,
+                runs: held_runs,
+                ..
+            } = pending
+            {
+                let held_runs = std::mem::take(held_runs);
+                self.stdin_runs
+                    .restore(&mut self.stdin_backlog, &held_runs, std::mem::take(held));
+            }
+        }
+        self.stdin_runs.restore(&mut self.stdin_backlog, runs, bytes);
     }
 
     pub(super) fn pending(&self) -> usize {
@@ -350,14 +363,14 @@ impl Os {
                     until,
                     line,
                     bytes,
-                    at,
+                    runs,
                     ..
                 } => {
                     if stdin_active {
                         None
                     } else {
                         stdin_active = true;
-                        self.attempt_stdin(*count, *until, *line, bytes, at)
+                        self.attempt_stdin(*count, *until, *line, bytes, runs)
                     }
                 }
                 Pending::Read { pipe, buffer, .. } => match self.pipes.get(pipe) {
@@ -401,7 +414,7 @@ impl Os {
         until: Option<u8>,
         line: bool,
         bytes: &mut Vec<u8>,
-        at: &mut u64,
+        runs: &mut Vec<(u64, usize)>,
     ) -> Option<io::Result<Reply>> {
         let limit = if line {
             usize::MAX
@@ -409,24 +422,21 @@ impl Os {
             usize::try_from(count).unwrap_or(usize::MAX)
         };
         let delimiter = if line { Some(b'\n') } else { until };
-        if bytes.is_empty() {
-            *at = self.stdin_runs.position();
-        }
         if limit == 0 {
             return Some(Ok(Reply::Stdin {
                 octets: Some(Vec::new()),
-                at: *at,
+                runs: Vec::new(),
             }));
         }
         let mut read_once = false;
         loop {
             while let Some(byte) = self.stdin_backlog.pop_front() {
-                self.stdin_runs.take(1);
+                self.stdin_runs.take(1, runs);
                 bytes.push(byte);
                 if bytes.len() == limit || delimiter == Some(byte) {
                     return Some(Ok(Reply::Stdin {
                         octets: Some(std::mem::take(bytes)),
-                        at: *at,
+                        runs: std::mem::take(runs),
                     }));
                 }
             }
@@ -454,7 +464,7 @@ impl Os {
                     let found = (!bytes.is_empty()).then(|| std::mem::take(bytes));
                     return Some(Ok(Reply::Stdin {
                         octets: found,
-                        at: *at,
+                        runs: std::mem::take(runs),
                     }));
                 }
                 Ok(read) => {

@@ -1328,8 +1328,8 @@ impl Machine<'_> {
             }
             Ok(Reply::Stdin {
                 octets: Some(octets),
-                at,
-            }) => self.driver.restore_stdin(at, octets),
+                runs,
+            }) => self.driver.restore_stdin(&runs, octets),
             _ => {}
         }
     }

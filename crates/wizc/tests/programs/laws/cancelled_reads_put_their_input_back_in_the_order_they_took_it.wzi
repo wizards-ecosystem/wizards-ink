@@ -1,6 +1,6 @@
 // run
-// stdin: l1\nl2\nl3\n
-// rules: P-DRIVER, P-HOST, R-CANCEL-TASK, R-CANCEL
+// stdin: l1\nl2\nl3\na\nb\nc\n
+// rules: P-DRIVER, P-HOST, R-CANCEL-TASK, R-CANCEL, R-CHILD-FAIL
 import std.io
 import std.time
 
@@ -9,6 +9,44 @@ fn line(read: Result<String?, Utf8Error>) -> String {
         Ok(Some(text)) => text
         Ok(None) => "ended"
         Err(_) => "?"
+    }
+}
+
+fn three_lines() -> String uses io {
+    let one = line(io.read_line())
+    let two = line(io.read_line())
+    let three = line(io.read_line())
+    "{one} {two} {three}"
+}
+
+resource Gate {
+    gate: Channel<Int>
+}
+
+fn close(g: Gate) {
+    match g {
+        Gate(gate: gate) => {
+            let _: Int? = gate.receive()
+        }
+    }
+}
+
+fn hold_gate(gate: Channel<Int>) {
+    let held = Gate(gate: gate)
+    let _ = held
+}
+
+fn fail() {
+    panic("child")
+}
+
+// Its line arrives, then a child fails while another waits on the gate inside its close, which holds this task
+// with the line still undelivered.
+fn read_held(gate: Channel<Int>) uses io {
+    scope {
+        let _ = spawn hold_gate(gate)
+        let _ = spawn fail()
+        let _ = io.read_line()
     }
 }
 
@@ -24,8 +62,24 @@ fn main() uses io, time {
         first.cancel()
         second.cancel()
     }
-    let one = line(io.read_line())
-    let two = line(io.read_line())
-    let three = line(io.read_line())
-    print("{one} {two} {three}")
+    print(three_lines())
+    let gate: Channel<Int> = channel(0)
+    let _ = supervise {
+        scope {
+            let first = spawn {
+                let _ = io.read_line()
+            }
+            let held = spawn read_held(gate)
+            time.sleep_ms(0)
+            first.cancel()
+            let across = spawn {
+                let _ = io.read_bytes(4)
+            }
+            time.sleep_ms(0)
+            held.cancel()
+            across.cancel()
+            gate.send(1)
+        }
+    }
+    print(three_lines())
 }

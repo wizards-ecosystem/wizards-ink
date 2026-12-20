@@ -376,8 +376,8 @@ pub trait RuntimeDriver {
     fn complete(&mut self, block: bool) -> Vec<Completion>;
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
-    /// Return input a completion read from stream position `at` and no task took.
-    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>);
+    /// Return input a completion read from the stream positions of `runs` and no task took.
+    fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
     fn network(&mut self, request: NetRequest) -> NetOutcome;
     fn entropy(&mut self) -> u64;
@@ -746,8 +746,8 @@ impl RuntimeDriver for ProductionDriver<'_> {
         trace!(self, format!("host.abandon:#{}", op.0));
     }
 
-    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
-        self.host.restore_stdin(at, bytes);
+    fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
+        self.host.restore_stdin(runs, bytes);
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
@@ -935,7 +935,7 @@ impl SimulationDriver {
             .iter()
             .position(|&byte| byte == b'\n')
             .map_or(self.stdin.len(), |at| at + 1);
-        self.stdin_runs.take(end);
+        self.stdin_runs.take(end, &mut Vec::new());
         (end > 0).then(|| self.stdin.drain(..end).collect())
     }
 
@@ -1346,7 +1346,7 @@ impl RuntimeDriver for SimulationDriver {
                 let taken = until
                     .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
                     .map_or(window, |at| at + 1);
-                self.stdin_runs.take(taken);
+                self.stdin_runs.take(taken, &mut Vec::new());
                 Ok(Some(self.stdin.drain(..taken).collect()))
             }
         };
@@ -1586,8 +1586,8 @@ impl RuntimeDriver for SimulationDriver {
         self.event(format!("host.abandon:#{}", op.0));
     }
 
-    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
-        self.stdin_runs.restore(&mut self.stdin, at, bytes);
+    fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
+        self.stdin_runs.restore(&mut self.stdin, runs, bytes);
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {

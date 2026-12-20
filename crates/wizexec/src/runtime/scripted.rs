@@ -244,11 +244,10 @@ impl SimulationDriver {
                 } else {
                     usize::try_from(count.min(limit)).unwrap_or(usize::MAX)
                 };
-                let at = self.stdin_runs.position();
                 if limit == 0 {
                     return Ok(Reply::Stdin {
                         octets: Some(Vec::new()),
-                        at,
+                        runs: Vec::new(),
                     });
                 }
                 let window = limit.min(self.stdin.len());
@@ -256,10 +255,11 @@ impl SimulationDriver {
                 let taken = marker
                     .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
                     .map_or(window, |at| at + 1);
-                self.stdin_runs.take(taken);
+                let mut runs = Vec::new();
+                self.stdin_runs.take(taken, &mut runs);
                 Ok(Reply::Stdin {
                     octets: (taken > 0).then(|| self.stdin.drain(..taken).collect()),
-                    at,
+                    runs,
                 })
             }
             HostOp::Read { pipe, max } => {
