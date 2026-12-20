@@ -1,0 +1,52 @@
+// run
+// rules: R-LOCAL, R-CLEAN, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn reassigned() uses io {
+    var f = keeper(filled("reassigned: old"))
+    print("the old closure holds {f()}")
+    f = keeper(filled("reassigned: new"))
+    print("after the reassignment")
+    print("the new closure holds {f()}")
+    print("reassigned ends")
+}
+
+fn tupled() uses io {
+    {
+        var f = keeper(filled("tupled: first"))
+        var n = 0
+        print("the first closure holds {f()} after {n}")
+        (f, n) = (keeper(filled("tupled: second")), 1)
+        print("after the tuple assignment")
+    }
+    print("the tupled block is left")
+}
+
+fn main() uses io {
+    reassigned()
+    print("after reassigned")
+    tupled()
+    print("after tupled")
+}
