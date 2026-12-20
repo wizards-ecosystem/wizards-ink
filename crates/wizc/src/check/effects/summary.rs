@@ -147,7 +147,7 @@ pub struct FnEffects {
     /// The subset of `ground` reached through an ambient primitive, however its closure was held or passed.
     pub ambient: EffectSet,
     pub origins: OrderedSet<CaptureOrigin>,
-    /// Where each effect of a body's own summary or a function value's enters it; a function's are kept apart from its summary.
+    /// Where each effect enters a body or a function value; a function's own are kept apart from its summary.
     pub sources: OrderedSet<EffectSource>,
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,

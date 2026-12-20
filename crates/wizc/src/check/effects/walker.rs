@@ -801,7 +801,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// Records `kind` at `at` as where each effect `found` exercises enters the walked body; `uncovered` skips an effect `found` already places.
+    /// Notes `kind` at `at` for each effect `found` exercises; `uncovered` skips one `found` already places.
     pub(super) fn note(
         &mut self,
         found: &FnEffects,
@@ -841,7 +841,6 @@ impl<'budget> Walk<'budget> {
         SourceName::Written(span.start, span.end)
     }
 
-    /// What a call names: the function or builtin it resolves to, or its callee as written.
     pub(super) fn call_name(&self, call: ExprId) -> Result<SourceName, CompilerError> {
         self.budget.lookup(4)?;
         Ok(

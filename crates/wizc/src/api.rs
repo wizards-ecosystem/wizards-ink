@@ -735,7 +735,6 @@ pub struct EffectSourceFact {
     /// The call a `handoff` hands the resource to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
-    /// One-based, in the function's own file.
     pub line: u32,
 }
 
@@ -743,22 +742,17 @@ pub struct EffectSourceFact {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceFactKind {
-    /// A function value passed to a parameter the callee calls.
     Argument,
     Call,
     Close,
-    /// Held by a function value it returns or stores, and not exercised.
     Retained,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CloseFactReason {
-    /// An `inout` parameter, which the frame closes if it panics.
     Borrowed,
-    /// Handed to a call that may close it.
     Handoff,
-    /// Owned when a scope ends or the function panics.
     Owned,
 }
 

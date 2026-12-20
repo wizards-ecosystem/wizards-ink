@@ -68,8 +68,8 @@ which is local: which line of this function brings the effect in.
   so a source would have to be split by provenance at every call. The two answer different
   questions and are kept as two fields.
 - **The full chain to the primitive.** Following `close` into `print` repeats what the callee's
-  own entry already says, and a chain through recursive code has no natural end. Rust's trait
-  errors stop at the obligation that names the next item for the same reason.
+  own entry already says, and a chain through recursive code has no natural end. The reader
+  follows the name to the callee's own lines when they need the next step.
 - **A separate query or flag, such as `wzi effects --why`.** It would be a second answer to the
   same question, computed apart and able to disagree.
 - **Recomputing sources from the source text after the fact.** A second walk would have to
