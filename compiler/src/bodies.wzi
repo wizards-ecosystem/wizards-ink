@@ -4527,8 +4527,7 @@ fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
     if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-/// The type of a field read, or of a field written to when `place`, where a base whose type is not
-/// known yet has no fields.
+/// The type of a field read, or of a field written to when `place`.
 fn field_type(
     c: inout Checker,
     node: NodeId,
@@ -4555,14 +4554,14 @@ fn field_type(
             c.world.types.failed()
         }
         Never | Failed => found
-        Unsolved(_) if !place && through_hole(&c, found) => {
+        Unsolved(_) if through_hole(&c, found) => {
             let message = "the type here isn't known yet: annotate it"
             c
                 .deferred
                 .push(Deferred(site: node, selector: found, check: CallChoice(message)))
             hole_root(&c)
         }
-        Unsolved(_) if !place => {
+        Unsolved(_) => {
             cannot_infer(&c, node, "the type here isn't known yet: annotate it")
             c.world.types.failed()
         }

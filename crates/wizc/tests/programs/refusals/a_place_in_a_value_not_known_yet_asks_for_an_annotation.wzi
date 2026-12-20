@@ -1,0 +1,27 @@
+// check-fail
+fn bump(value: inout Int) {
+    value += 1
+}
+
+fn main() {
+    let set = fn(x) {
+        var held = x
+        held.f = 1 //~ ERROR cannot-infer
+    }
+    let add = fn(x) {
+        var held = x
+        held.f += 1 //~ ERROR cannot-infer
+    }
+    let put = fn(x) {
+        var held = x
+        held[0] = 1 //~ ERROR cannot-infer
+    }
+    let pass = fn(x) {
+        var held = x
+        bump(&held.f) //~ ERROR cannot-infer
+    }
+    set(1)
+    add(1)
+    put(1)
+    pass(1)
+}
