@@ -179,8 +179,16 @@ impl SimulationDriver {
         loop {
             let port = self.simulated_net.next_port;
             self.simulated_net.next_port += 1;
-            let listened = self.simulated_net.listeners.values().any(|bound| bound.port == port);
-            let scripted = self.network.servers.iter().any(|server| server.port == port);
+            let listened = self
+                .simulated_net
+                .listeners
+                .values()
+                .any(|bound| bound.port == port);
+            let scripted = self
+                .network
+                .servers
+                .iter()
+                .any(|server| server.port == port);
             if !listened && !scripted {
                 return port;
             }
