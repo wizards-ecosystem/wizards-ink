@@ -24,16 +24,12 @@ fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
     fn() -> Int { count(ch) }
 }
 
-fn held(f: fn() -> Int) -> Int {
-    f()
-}
-
 fn reassigned() uses io {
     var f = keeper(filled("reassigned: old"))
-    print("the old closure holds {held(f)}")
+    print("the old closure holds {f()}")
     f = keeper(filled("reassigned: new"))
     print("after the reassignment")
-    print("the new closure holds {held(f)}")
+    print("the new closure holds {f()}")
     print("reassigned ends")
 }
 
@@ -41,7 +37,7 @@ fn tupled() uses io {
     {
         var f = keeper(filled("tupled: first"))
         var n = 0
-        print("the first closure holds {held(f)} after {n}")
+        print("the first closure holds {f()} after {n}")
         (f, n) = (keeper(filled("tupled: second")), 1)
         print("after the tuple assignment")
     }
