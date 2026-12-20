@@ -60,9 +60,9 @@ pub fn ed25519_sign(seed: Secret, message: Bytes) -> Bytes
 
 ## Interactions
 
-- **Memory:** the arithmetic allocates lists of digits; it is slow on the VM (about a second a
-  signature, measured on the desktop's Linux environment under load) and fast as native code
-  (about 13 ms there).
+- **Memory:** the arithmetic allocates lists of digits; it is slow on the VM (23 million
+  instructions and 1.2 to 1.4 s a signature, measured on the desktop's Linux environment under
+  heavy load) and fast as native code.
 - **Effects and authority:** `std.crypto` carries no effect. Reading the seed out of its `Secret`
   is pure, and making a new seed is a `secrets` operation.
 - **Concurrency, native and component boundaries:** none.
