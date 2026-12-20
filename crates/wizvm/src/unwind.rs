@@ -627,6 +627,8 @@ impl Vm<'_> {
             }
             return Some(false);
         }
+        // The wait a deadlock ended is over, so the next park, a result's close included, waits.
+        self.task_mut(current).stalled = false;
         if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
             let results = self.scope_mut(scope).results.finished_results();
             if !results.is_empty() {
