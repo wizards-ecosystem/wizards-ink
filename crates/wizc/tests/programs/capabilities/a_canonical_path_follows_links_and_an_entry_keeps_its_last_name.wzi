@@ -29,5 +29,8 @@ fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
     let link = try fs.canonical_entry("data/sub/up")
     print("data/latest/..: {below(here, up)}")
     print("data/sub/up as an entry: {below(here, link)}")
+    let root = try fs.canonical("/")
+    let above = try fs.canonical("/..")
+    print("/.. is the root: {above == root}")
     Ok(())
 }

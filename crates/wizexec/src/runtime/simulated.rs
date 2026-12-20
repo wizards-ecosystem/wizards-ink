@@ -269,13 +269,13 @@ impl SimulationDriver {
                 };
                 let text = path.to_str()?;
                 let target = if let Some((above, name)) = split_leaf(text).filter(|_| !follow) {
-                    let target = join(&self.resolve(&root, above)?, name);
+                    let target = join(&self.walk(&root, above, dir.is_some())?, name);
                     if !self.is_directory(parent(&target)) {
                         return Err(self.not_a_directory(parent(&target)));
                     }
                     target
                 } else {
-                    let target = self.resolve(&root, text)?;
+                    let target = self.walk(&root, text, dir.is_some())?;
                     if !self.files.contains_key(&target)
                         && !self.others.contains(&target)
                         && !self.is_directory(&target)
@@ -795,6 +795,12 @@ impl SimulationDriver {
     }
 
     fn resolve(&self, root: &str, relative: &str) -> Result<String, FsFailure> {
+        self.walk(root, relative, true)
+    }
+
+    /// `relative` resolved from `root`; `confined`, a `..` that would leave `root` escapes, and otherwise, as at
+    /// a host's own root, the root is its own parent.
+    fn walk(&self, root: &str, relative: &str, confined: bool) -> Result<String, FsFailure> {
         let mut pending: Vec<String> = relative.split('/').rev().map(str::to_string).collect();
         let mut current = root.to_string();
         let mut hops = 0;
@@ -802,6 +808,9 @@ impl SimulationDriver {
             match part.as_str() {
                 "" | "." => continue,
                 ".." => {
+                    if current == root && !confined {
+                        continue;
+                    }
                     if current == root {
                         return Err(FsFailure::Escape(format!("{relative:?} leaves {root}")));
                     }

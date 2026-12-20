@@ -964,7 +964,8 @@ does not serve is refused by name, never answered with a default.
   ends in a name resolves only what precedes it, which must be a directory, and keeps that
   name as written whether or not it exists. A resolution that leaves `dir` is refused as
   every request beneath a directory is, with `Denied`. Without `dir` the answer is an
-  absolute host path, and a resolution the host refuses is `PermissionDenied`;
+  absolute host path, a `..` at the root stays at the root, and a resolution the host
+  refuses is `PermissionDenied`;
 - `is-terminal(stream)` answers whether standard input, output or error is a terminal;
   simulation answers from its world, `false` for a stream the world does not name;
 - sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
