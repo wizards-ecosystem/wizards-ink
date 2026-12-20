@@ -9,11 +9,14 @@ impl Scheduler<'_, '_> {
         }
         loop {
             self.signal();
-            let mut stuck = self.host_ops.is_empty();
-            if !stuck {
+            if !self.host_ops.is_empty() {
                 let idle = self.ready.is_empty();
                 let completions = self.driver.complete(idle);
-                stuck = idle && completions.is_empty() && !self.signal();
+                if !completions.is_empty() {
+                    self.host_stuck = false;
+                } else if idle && !self.signal() {
+                    self.host_stuck = true;
+                }
                 for completion in completions {
                     let Some(key) = self.host_ops.remove(&completion.op) else {
                         completion.discard(self.driver);
@@ -31,10 +34,15 @@ impl Scheduler<'_, '_> {
             if let Some(slot) = self.ready.next(self.driver) {
                 return slot;
             }
-            if stuck {
+            if !self.host_waits_can_complete() {
                 self.stall();
             }
         }
+    }
+
+    /// A host operation is outstanding that may still complete.
+    pub(super) fn host_waits_can_complete(&self) -> bool {
+        !self.host_ops.is_empty() && !self.host_stuck
     }
 
     fn signal(&mut self) -> bool {

@@ -321,6 +321,7 @@ impl<'program> Vm<'program> {
             next_channel: 0,
             shadows_kept: false,
             host_ops: BTreeMap::new(),
+            host_stuck: false,
             current: 0,
             ready: wizexec::scheduler::Ready::default(),
             next_observation_wait: 0,

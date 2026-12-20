@@ -1,4 +1,0 @@
-panic: every task is blocked: the program cannot make progress
-  --> an_accept_no_peer_will_claim_leaves_the_root_deadlocked.wzi:10:13
-  in main at an_accept_no_peer_will_claim_leaves_the_root_deadlocked.wzi:6:1
-

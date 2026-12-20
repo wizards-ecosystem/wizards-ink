@@ -236,6 +236,8 @@ pub struct Vm<'program> {
     shadows_kept: bool,
     /// The host operations parked tasks wait on, by the task that submitted each.
     host_ops: BTreeMap<wizexec::runtime::host::OpId, TaskKey>,
+    /// The last blocking `complete` answered nothing: no outstanding host operation can complete.
+    host_stuck: bool,
     current: usize,
     ready: wizexec::scheduler::Ready,
     next_observation_wait: u64,

@@ -64,7 +64,7 @@ impl Scheduler<'_, '_> {
     /// A task is ready, a host operation is outstanding, or `stall` would wake an unwinding owner other than `current`.
     fn can_run(&self, current: &Runnable) -> bool {
         !self.ready.is_empty()
-            || !self.host_ops.is_empty()
+            || self.host_waits_can_complete()
             || self
                 .innermost_owner(Some(current))
                 .is_some_and(|slot| slot != current.key.slot as usize)
@@ -144,7 +144,7 @@ impl Scheduler<'_, '_> {
                     self.cancel(child);
                 }
             }
-            if !stalled || !self.ready.is_empty() || !self.host_ops.is_empty() {
+            if !stalled || !self.ready.is_empty() || self.host_waits_can_complete() {
                 return Progress::Park;
             }
             let mut scope = task.scopes.pop().expect("a stalled scope");

@@ -65,6 +65,7 @@ impl Vm<'_> {
             match step {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
+                        self.abandon_left_waits();
                         return Termination::root_outcome(self.global_exit.take(), Ok(value));
                     }
                     if self.task(self.current).cancelling {
@@ -76,10 +77,18 @@ impl Vm<'_> {
                 Ok(_) => {}
                 Err(panic) if self.current == 0 => {
                     debug_assert!(self.task(0).open.is_empty(), "the root unwound its scopes");
+                    self.abandon_left_waits();
                     return Termination::root_outcome(self.global_exit.take(), Err(panic));
                 }
                 Err(panic) => self.fail_task(panic)?,
             }
+        }
+    }
+
+    /// The run ends with tasks a deadlock left blocked in cleanup: their host operations are abandoned.
+    fn abandon_left_waits(&mut self) {
+        for op in std::mem::take(&mut self.host_ops).into_keys() {
+            self.driver.abandon(op);
         }
     }
 
@@ -278,6 +287,7 @@ impl Vm<'_> {
     fn deliver_completions(&mut self, block: bool) -> bool {
         let completions = self.driver.complete(block);
         let reported = !completions.is_empty();
+        self.host_stuck &= !reported;
         for completion in completions {
             let Some(key) = self.host_ops.remove(&completion.op) else {
                 continue;
@@ -347,6 +357,7 @@ impl Vm<'_> {
                 if self.take_signal(site) {
                     continue;
                 }
+                self.host_stuck = true;
                 break;
             } else if self.ready.is_empty() {
                 continue;
@@ -608,7 +619,7 @@ impl Vm<'_> {
     }
 
     fn runnable(&self) -> bool {
-        !self.ready.is_empty() || !self.host_ops.is_empty()
+        !self.ready.is_empty() || !self.host_ops.is_empty() && !self.host_stuck
     }
 
     /// An unwinding task parked in a wait for its own scope (or `joining`,

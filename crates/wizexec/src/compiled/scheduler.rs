@@ -272,6 +272,8 @@ struct Scheduler<'run, 'data> {
     tasks: TaskSlots<Runnable>,
     ready: Ready,
     host_ops: BTreeMap<OpId, TaskKey>,
+    /// The last blocking `complete` answered nothing: no outstanding host operation can complete.
+    host_stuck: bool,
     exit: Option<Termination>,
     /// No guest work can run, so the blocked stacks unwind with no scheduling decision.
     discarding: bool,
@@ -313,6 +315,7 @@ pub(super) unsafe fn run<'data>(
         tasks: TaskSlots::new(root),
         ready: Ready::default(),
         host_ops: BTreeMap::new(),
+        host_stuck: false,
         exit: None,
         discarding: false,
         profile,
@@ -586,7 +589,9 @@ impl Scheduler<'_, '_> {
                     debug_assert_eq!(completion.op, op);
                     Reply::Completed(completion)
                 } else {
-                    self.host_ops.insert(op, task.key);
+                    if self.host_ops.insert(op, task.key).is_none() {
+                        self.host_stuck = false;
+                    }
                     return Progress::Park;
                 }
             }
