@@ -240,9 +240,10 @@ fn plan_releases(
             | Op::Release(_)
             | Op::Cleanup(..) => {}
             op => {
-                after[pc] = residue_releases(&op.effects(tables), &flows[pc], &live_out[pc], |reg| {
-                    (pinned.before(pc, reg), pinned.after(pc, reg))
-                });
+                after[pc] =
+                    residue_releases(&op.effects(tables), &flows[pc], &live_out[pc], |reg| {
+                        (pinned.before(pc, reg), pinned.after(pc, reg))
+                    });
             }
         }
     }
@@ -357,8 +358,7 @@ fn edge_releases(
     let mut releases = Vec::new();
     for reg in 0..live_out.len() {
         let needed = successor.is_some_and(|live| live[reg]);
-        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned(reg as Reg)
-        {
+        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned(reg as Reg) {
             releases.push(reg as Reg);
         }
     }
