@@ -93,16 +93,18 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         } else {
             None
         }
-        let releasable = fn(pc: Int) -> Bool {
-            match counted {
-                Some(found) => found[pc]
-                None => true
+        let releasable =
+            fn(pc: Int) -> Bool {
+                match counted {
+                    Some(found) => found[pc]
+                    None => true
+                }
             }
-        }
         if dies {
             for pc in 0..b.ops.len() {
                 if next[pc].len() == 1 && next[pc][0] == pc + 1 && !live.contains(pc + 1)
-                    && holds_after(program, b, indexed.flows[pc], pc, reg) && releasable(pc) {
+                    && holds_after(program, b, indexed.flows[pc], pc, reg)
+                    && releasable(pc) {
                     fallthrough[pc].push(reg)
                 }
             }
@@ -167,7 +169,8 @@ fn counted_after(
         let flow = indexed.flows[pc]
         let row = b.table.rows[b.ops[pc]]
         if row.operands.len() > 0 && row.operands[0].kind == RegArg
-            && b.words[b.starts[pc]] == reg && strengthen.writes_whole(b, pc, reg) {
+            && b.words[b.starts[pc]] == reg
+            && strengthen.writes_whole(b, pc, reg) {
             held = b.classes[pc]
         } else if flow.replaced.contains(reg) || flow.updated.contains(reg) {
             held = unknown
