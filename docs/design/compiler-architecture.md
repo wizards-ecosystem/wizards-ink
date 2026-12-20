@@ -1137,26 +1137,40 @@ with a refused mutant for each of the last four classes in
 - **Ownership and borrows.** `verify/ownership.rs`, `verify/initialization.rs` and
   `verify/places.rs` check linear ownership, cleanup claims, borrow provenance and holes.
   A counted value also protects itself: its frame owner slot is zeroed when it moves, and
-  release skips a null one. Ownership classes stay facts the image states at each
-  instruction; the verifier checks that they agree with one another, not that each one is
-  the class of its type, so a part read out of a linear aggregate may be declared counted.
+  release skips a null one. A capture that closures share through a cell holds no linear
+  value. Ownership classes stay facts the image states at each instruction; the verifier
+  checks that they agree with one another, not that each one is the class of its type, so
+  a part read out of a linear aggregate may be declared counted.
 - **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
   dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
   arms. A function value's type has no parameter modes, so a closure body takes every
-  parameter by value, and a function value never names a function or builtin with an
-  `inout` parameter (`verify.rs`). A closure that holds a linear capture moves it out when
-  it runs, so from the instruction that makes it to a spawn or a supervise without a
-  restart it only moves between registers: it is never called, passed, stored in a place
-  or an aggregate, captured or returned (`verify/ownership.rs`). That is tracked from the
-  body the closure runs, not from the class an instruction states.
+  parameter by value, a function value names a function that takes every parameter by
+  value and no builtin with an `inout` parameter, and a default body is no closure body
+  (`verify.rs`). A closure whose body holds a linear capture moves it out when it runs, so
+  it runs once, as a task: after the `Closure` that makes it, the next instruction other
+  than a release of another register is the `Spawn`, or the `Supervise` without a
+  restart, that consumes it. No instruction reads, moves, stores or calls it; only the
+  unwind plans of the `Closure`, of those releases and of the consumer name it, to drop it
+  on an abnormal exit (`verify.rs`). That is the
+  shape both compilers emit; the releases between are stage 0's release placement. The
+  rule depends on no class an instruction states. A value call or a restarted supervise of a
+  callee whose class is linear is refused as well (`verify/ownership.rs`).
 - **Host calls.** A reachable `native_call` or `component_call` names its binding or
-  component member with constants written earlier in the call's block and never through a
-  cell, and its result type is what that member returns (`verify/hosts.rs`). No wrapper
+  component member with constants written earlier in the call's block, never through a
+  cell or a register something borrowed, and its result type is what that member returns
+  (`verify/hosts.rs`). The image reader refuses a component declaration that repeats a
+  function or resource member number, so the verifier and the dispatch resolve a member
+  the same way. No wrapper
   primitive is reached through a function value. The dispatch checks the arguments
   against the declaration at run time on both engines.
 - **Task structure.** In each body a spawn sits inside a scope that body entered, every
   path leaves its scopes before it returns, and paths that join are inside the same
   scopes (`scopes_nest` in `verify.rs`).
+
+A plan a body names lists each slot once, checked once per body, and an instruction's
+register effects are listed in linear time, so walking one instruction's slots and effects
+costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
+bounded this way; the slot walks of the passes this page does not trace were not measured.
 
 Native code checks at run time what no image fixes: index bounds, an enum payload's
 variant, integer overflow and division by zero, call depth and memory admission. Not yet

@@ -39,7 +39,8 @@ pub(crate) fn leads(program: &Program, body: &Body) -> BTreeMap<usize, Lead> {
     found
 }
 
-/// A cell register holds no fact: a callee writes it through a capture without naming it.
+/// A cell register holds no fact: a callee writes it through a capture without naming it. Nor does
+/// a register once lent: a write through the loan need not name it.
 fn step(program: &Program, cells: &[Reg], op: Op, facts: &mut Facts) {
     let made = match op {
         Op::Int(_, value) => Some(Fact::Int(value)),
@@ -65,6 +66,12 @@ fn step(program: &Program, cells: &[Reg], op: Op, facts: &mut Facts) {
     };
     for reg in op.effects(program.tables()).changes() {
         facts.remove(&reg);
+    }
+    if let Op::Assign(_, source) | Op::Load(_, source) = op
+        && source.mode == Mode::Borrow
+        && let Root::Local(lender) = source.place.root
+    {
+        facts.remove(&lender);
     }
     let dst = match op {
         Op::Int(dst, _) | Op::Assign(dst, _) | Op::Load(dst, _) | Op::Tuple(dst, _, _) => Some(dst),
@@ -114,14 +121,15 @@ mod declared {
                 let at = |member: usize| i64::try_from(member).unwrap_or(i64::MAX);
                 let (module, item) = (site.module.0, i64::from(site.item));
                 for function in &site.declaration.functions {
-                    exports.insert((module, item, at(function.member), 0), function);
+                    exports
+                        .entry((module, item, at(function.member), 0))
+                        .or_insert(function);
                 }
                 for resource in &site.declaration.resources {
                     for (method, function) in resource.methods.iter().enumerate() {
-                        exports.insert(
-                            (module, item, at(resource.member), at(method + 1)),
-                            function,
-                        );
+                        exports
+                            .entry((module, item, at(resource.member), at(method + 1)))
+                            .or_insert(function);
                     }
                 }
             }

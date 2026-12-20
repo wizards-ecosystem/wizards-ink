@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::code::{
@@ -24,7 +24,7 @@ const ORDER: &str = "every exit releases its block's owners in the one declared 
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
 const LOOK: &str = "a cleanup searches no owner whose type cannot hold a resource";
-const RUNS_ONCE: &str = "a closure that holds a linear capture only moves between registers until it is spawned or supervised once";
+const RUNS_ONCE: &str = "a function value that is called or restarted is of no linear class";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -38,8 +38,6 @@ struct Payload {
     borrowed: bool,
     /// The argument a `close` retires, which only a plan's `retiring` claims.
     retiring: bool,
-    /// A closure whose body moves a linear capture out each time it runs.
-    runs_once: bool,
     holes: Vec<Hole>,
     cursor: Option<Cursor>,
 }
@@ -50,7 +48,6 @@ impl Payload {
             class,
             borrowed: false,
             retiring: false,
-            runs_once: false,
             holes: Vec::new(),
             cursor: None,
         }
@@ -75,7 +72,6 @@ impl Payload {
         let old = self.clone();
         self.class = self.class.max(other.class);
         self.borrowed |= other.borrowed;
-        self.runs_once |= other.runs_once;
         for hole in &other.holes {
             if let Some(existing) = self
                 .holes
@@ -509,10 +505,9 @@ impl State {
         site: CodeLocation,
     ) -> Result<(), InvalidBytecode> {
         let plan = &program.cleanups[plan as usize];
-        let mut named = Vec::new();
+        let mut named = HashSet::new();
         for drop in &plan.entries {
-            site.require(!named.contains(&drop.slot), CLAIM)?;
-            named.push(drop.slot);
+            site.require(named.insert(drop.slot), CLAIM)?;
             let payload = self.locals[drop.slot as usize].as_ref();
             site.require(
                 payload.is_some_and(|value| !value.borrowed && !value.retiring),
@@ -532,8 +527,7 @@ impl State {
             site.require(fields == claimed, CLAIM)?;
         }
         if let Some(reg) = plan.retiring {
-            site.require(!named.contains(&reg), CLAIM)?;
-            named.push(reg);
+            site.require(named.insert(reg), CLAIM)?;
             site.require(
                 self.locals[reg as usize]
                     .as_ref()
@@ -708,8 +702,8 @@ impl State {
                 CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => {
                     let value = self.read(*root, &[], site)?;
                     site.require(
-                        value.class == declaration.ownership && !value.linear(),
-                        CLASS,
+                        value.class == declaration.ownership && !value.class.is_linear(),
+                        "a capture a closure shares holds no linear value",
                     )?;
                 }
             }
@@ -881,34 +875,8 @@ fn step(
             LEAVES,
         )?;
     }
-    if !matches!(
-        op,
-        Op::Assign(..)
-            | Op::Load(..)
-            | Op::Store(
-                Place {
-                    root: Root::Local(_),
-                    path: 0,
-                },
-                _,
-            )
-            | Op::Release(_)
-            | Op::Cleanup(..)
-            | Op::Spawn(..)
-            | Op::Supervise(_, _, None)
-    ) {
-        for (reg, access) in op.effects(program.tables()).accesses {
-            if matches!(access, Access::Take(_) | Access::Update(_))
-                || matches!(op, Op::Closure(..))
-            {
-                site.require(
-                    !state.locals[reg as usize]
-                        .as_ref()
-                        .is_some_and(|payload| payload.runs_once),
-                    RUNS_ONCE,
-                )?;
-            }
-        }
+    if let Op::Supervise(_, closure, Some(_)) = op {
+        site.require(!state.local(closure, site)?.class.is_linear(), RUNS_ONCE)?;
     }
     match op {
         Op::Assign(_, source)
@@ -998,7 +966,6 @@ fn step(
         }
         Op::Closure(_, target, captures) => {
             state.closure(program, target, captures, class, site)?;
-            produced.runs_once = class.is_linear();
         }
         Op::Call(..) => call(program, body, body.unwind[pc], state, op, class, site)?,
         Op::IterElem(_, source, index) => state.iterate(source, index, class, site)?,
@@ -1225,7 +1192,7 @@ fn call(
         unreachable!("a call ownership transition")
     };
     if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
-        site.require(!state.local(reg, site)?.runs_once, RUNS_ONCE)?;
+        site.require(!state.local(reg, site)?.class.is_linear(), RUNS_ONCE)?;
     }
     let writebacks = &program.writebacks[writebacks as usize];
     let mut seated = state.clone();

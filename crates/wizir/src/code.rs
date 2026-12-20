@@ -467,16 +467,11 @@ impl Effects {
     }
 
     fn registers(&self, filter: fn(Access) -> bool) -> impl Iterator<Item = Reg> + '_ {
+        let mut seen = std::collections::HashSet::new();
         self.accesses
             .iter()
-            .enumerate()
-            .filter(move |&(at, &(reg, access))| {
-                filter(access)
-                    && !self.accesses[..at]
-                        .iter()
-                        .any(|&(earlier, access)| earlier == reg && filter(access))
-            })
-            .map(|(_, &(reg, _))| reg)
+            .filter(move |&&(reg, access)| filter(access) && seen.insert(reg))
+            .map(|&(reg, _)| reg)
     }
 
     fn add(&mut self, reg: Reg, access: Access) {

@@ -450,10 +450,16 @@ fn fresh(body: &mut Body) -> Reg {
     reg
 }
 
-/// `op` runs just before instruction `pc` of `main`, under `plan`, with `annotation`, declaring the
-/// failure boundaries it has.
-fn insert(program: &mut Program, pc: usize, op: Op, plan: u32, annotation: Option<TypeId>) {
-    let index = main_index(program);
+/// `op` runs just before instruction `pc` of body `name`, under `plan`, with `annotation`,
+/// declaring the failure boundaries it has.
+fn insert(
+    program: &mut Program,
+    (name, pc): (&str, usize),
+    op: Op,
+    plan: u32,
+    annotation: Option<TypeId>,
+) {
+    let index = index_of(program, name);
     let body = &mut program.bodies[index];
     for op in &mut body.code {
         if let Op::Jump(target)
@@ -485,9 +491,9 @@ fn insert(program: &mut Program, pc: usize, op: Op, plan: u32, annotation: Optio
     declare_boundaries(program, index, pc);
 }
 
-/// Instruction `pc` of `main` becomes `op`, with the failure boundaries `op` has.
-fn replace(program: &mut Program, pc: usize, op: Op) {
-    let index = main_index(program);
+/// Instruction `pc` of body `name` becomes `op`, with the failure boundaries `op` has.
+fn replace(program: &mut Program, (name, pc): (&str, usize), op: Op) {
+    let index = index_of(program, name);
     let body = &mut program.bodies[index];
     body.code[pc] = op;
     let metadata = body
@@ -514,10 +520,10 @@ fn replace(program: &mut Program, pc: usize, op: Op) {
     declare_boundaries(program, index, pc);
 }
 
-fn main_index(program: &Program) -> usize {
+fn index_of(program: &Program, name: &str) -> usize {
     (0..program.bodies.len())
-        .find(|&index| program.bodies[index].name == "main")
-        .unwrap()
+        .find(|&index| program.bodies[index].name == name)
+        .unwrap_or_else(|| panic!("no body {name}"))
 }
 
 fn declare_boundaries(program: &mut Program, index: usize, pc: usize) {
@@ -582,10 +588,10 @@ fn run_twice(program: &mut Program) {
     };
     program.cleanups.push(plan);
     let plan = program.cleanups.len() as u32 - 1;
-    insert(program, at, Op::FnRef(value, twice), plan, None);
+    insert(program, ("main", at), Op::FnRef(value, twice), plan, None);
     replace(
         program,
-        at + 1,
+        ("main", at + 1),
         Op::Call(result, Callee::Value(value), closure, 1, 0),
     );
 }
@@ -655,6 +661,129 @@ fn padded(program: &mut Program) {
         .splice(0..0, std::iter::repeat_n(probes.to_vec(), pad));
 }
 
+/// The task body `make` would supervise is returned instead, and `main` calls the returned value
+/// twice, its class stated counted.
+fn returned_task(program: &mut Program) {
+    let unit = program.types.intern(Shape::Unit);
+    let callable = program.types.intern(Shape::Callable(Vec::new(), unit));
+    let made = FnId(
+        program
+            .fns
+            .iter()
+            .position(|&body| program.bodies[body.0 as usize].name == "make")
+            .expect("make") as u32,
+    );
+    let make = body_named(program, "make");
+    let at = make
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(_, closure, None) = make.code[at] else {
+        unreachable!()
+    };
+    make.result = callable;
+    make.result_ownership[at] = OwnershipClass::None;
+    if at + 1 < make.code.len() && !make.frames.iter().any(|frame| frame.pc == at as u32 + 1) {
+        let after = make
+            .frames
+            .partition_point(|frame| frame.pc < at as u32 + 1);
+        make.frames.insert(
+            after,
+            Frame {
+                pc: at as u32 + 1,
+                registers: None,
+            },
+        );
+    }
+    replace(program, ("make", at), Op::Return(closure));
+    let main = body_named(program, "main");
+    let call = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Call(_, Callee::Fn(id), ..) if *id == made))
+        .expect("the call of make");
+    let Op::Call(value, ..) = main.code[call] else {
+        unreachable!()
+    };
+    main.result_ownership[call] = OwnershipClass::Counted;
+    let plan = main.unwind[call + 1];
+    let result = fresh(main);
+    for _ in 0..2 {
+        let again = Op::Call(result, Callee::Value(value), result, 0, 0);
+        insert(program, ("main", call + 1), again, plan, None);
+    }
+}
+
+/// The task body `main` would supervise is stored instead into the cell a sharing closure calls
+/// through, and that closure runs twice.
+fn stored_task(program: &mut Program) {
+    let main = body_named(program, "main");
+    let at = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(_, closure, None) = main.code[at] else {
+        unreachable!()
+    };
+    let cell = main.cells[0];
+    main.result_ownership[at] = OwnershipClass::None;
+    let store = Op::Store(
+        Place {
+            root: Root::Local(cell),
+            path: 0,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(closure),
+                path: 0,
+            },
+            mode: wizir::code::Mode::Move,
+        },
+    );
+    replace(program, ("main", at), store);
+}
+
+/// A component declaration whose two functions answer to one member number.
+fn repeated_member(program: &mut Program) {
+    use wizir::foreign::declaration::{Declaration, Function, Wit};
+    let module = body_named(program, "main").module;
+    let function = |name: &str, result| Function {
+        member: 0,
+        name: name.to_string(),
+        params: Vec::new(),
+        result,
+    };
+    program.components.push(wizir::code::ComponentSite {
+        module,
+        item: 0,
+        declaration: std::sync::Arc::new(Declaration {
+            name: "twin".to_string(),
+            artifact: "twin.wasm".to_string(),
+            world: "twin".to_string(),
+            imports: Vec::new(),
+            functions: vec![
+                function("count", Wit::Int(wizir::numeric::IntKind::I32)),
+                function("label", Wit::Text),
+            ],
+            resources: Vec::new(),
+        }),
+    });
+}
+
+/// The first instruction of `main` unwinds by a plan naming one slot many times.
+fn repeated_slot(program: &mut Program) {
+    program.cleanups.push(CleanupPlan {
+        retiring: None,
+        vacancies: Vec::new(),
+        entries: vec![CleanupDrop::intact(0, true); 1 << 16],
+        kind: PlanKind::Scope,
+    });
+    let plan = program.cleanups.len() as u32 - 1;
+    body_named(program, "main").unwind[0] = plan;
+}
+
 /// The builtin an image's code names for `kind`.
 fn builtin_of(program: &Program, kind: Builtin) -> BuiltinId {
     let index = program
@@ -717,14 +846,14 @@ fn stale_cell(program: &mut Program) {
     let plan = main.unwind[end];
     insert(
         program,
-        end,
+        ("main", end),
         Op::Call(answer, Callee::Builtin(native), read, 1, 0),
         plan,
         Some(int),
     );
     insert(
         program,
-        end,
+        ("main", end),
         Op::Load(
             read,
             Operand {
@@ -761,6 +890,18 @@ const TWICE: &str = "resource Token {\n name: String\n}\n\
      fn twice(f: fn() uses io) uses io {\n f()\n f()\n}\n\
      fn main() uses io {\n twice(fn() { print(\"warm\") })\n let t = Token(name: \"a\")\n\
      let _ = supervise { hold(t) }\n print(\"after\")\n}\n";
+const MAKE: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn make(t: Token) uses io {\n let _ = supervise { hold(t) }\n}\n\
+     fn main() uses io {\n make(Token(name: \"a\"))\n print(\"after\")\n}\n";
+const CELLED: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn call_now(f: fn() uses io) uses io {\n f()\n}\n\
+     fn main() uses io {\n var g = fn() { print(\"plain\") }\n\
+     call_now(fn() { g = fn() { print(\"other\") } })\n let k = fn() { g() }\n\
+     let t = Token(name: \"a\")\n let _ = supervise { hold(t) }\n k()\n k()\n}\n";
 const LAMBDA: &str = "fn apply(f: fn(Int) -> Int, x: Int) -> Int {\n f(x)\n}\n\
      fn main() uses io {\n print(\"{apply(fn(n: Int) -> Int { n + 1 }, 3)}\")\n}\n";
 const SPAWNED: &str = "resource Token {\n name: String\n}\n\
@@ -807,7 +948,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
-    const RUNS_ONCE: &str = "a closure that holds a linear capture only moves between registers until it is spawned or supervised once";
+    const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, before any instruction but another register's release";
     let rows: &[(&str, &str, Change, Outcome)] = &[
         (
             "A: a function value's parameter fixes its type variable",
@@ -1249,15 +1390,15 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 program.cleanups.push(plan);
                 let plan = program.cleanups.len() as u32 - 1;
                 let call = Op::Call(result, Callee::Value(closure), result, 0, 0);
-                insert(program, at, call, plan, None);
+                insert(program, ("main", at), call, plan, None);
             }),
-            Refused(RUNS_ONCE),
+            Refused(SPAWNED_AT_ONCE),
         ),
         (
             "a function value's call of a task body twice, through a parameter declared counted",
             TWICE,
             Changes(run_twice),
-            Refused(RUNS_ONCE),
+            Refused(SPAWNED_AT_ONCE),
         ),
         (
             "a host call's operands read from a cell a closure rewrote",
@@ -1270,6 +1411,48 @@ fn every_route_to_a_mistyped_register_is_refused() {
             HOST,
             Changes(padded),
             Traps("native"),
+        ),
+        (
+            "a task body returned instead of supervised, then called twice",
+            MAKE,
+            Changes(returned_task),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a task body stored into a cell a sharing closure calls through",
+            CELLED,
+            Changes(stored_task),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a component declaration with two functions at one member number",
+            HOST,
+            Changes(repeated_member),
+            Malformed("a component declaration names each function and resource member once"),
+        ),
+        (
+            "a cleanup plan naming one slot many times",
+            HOST,
+            Changes(repeated_slot),
+            Refused("a plan names each slot once"),
+        ),
+        (
+            "a function value naming a function with a read parameter",
+            "fn total(xs: read List<Int>) -> Int {\n xs.len()\n}\n\
+             fn main() uses io {\n print(\"{total([1])}\")\n}\n",
+            Changes(|program| {
+                let total = FnId(
+                    program
+                        .fns
+                        .iter()
+                        .position(|&body| program.bodies[body.0 as usize].name == "total")
+                        .expect("total") as u32,
+                );
+                let main = body_named(program, "main");
+                let (value, plan) = (fresh(main), main.unwind[0]);
+                insert(program, ("main", 0), Op::FnRef(value, total), plan, None);
+            }),
+            Refused("a function value names a function that takes every parameter by value"),
         ),
         (
             "a spawn outside the scope its body entered",
