@@ -227,11 +227,14 @@ impl Projection<'_, '_> {
     ) -> Result<Vec<EffectSourceFact>, CompilerError> {
         let meter = self.meter();
         let world = &self.view.checked.world;
-        let source = self
+        let Some(source) = self
             .view
             .index_of_module(module)
             .and_then(|index| self.view.modules.get(index))
-            .map_or("", |module| module.source.as_str());
+            .map(|module| module.source.as_str())
+        else {
+            return Ok(Vec::new());
+        };
         let written = |start: u32, end: u32| -> Result<&str, CompilerError> {
             source
                 .get(start as usize..end as usize)

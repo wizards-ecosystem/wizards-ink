@@ -42,11 +42,12 @@ pub struct Linear {
     cleanup: Map<Int, List<Frame>>
 }
 
-/// Types abandoned on at least one exit, including unwinding. A closure's obligations
-/// belong to its invocation, never to its construction.
+/// Types abandoned on at least one exit, including unwinding, each with where the binding,
+/// parameter or temporary that held it is written and whether it was borrowed `inout`. A
+/// closure's obligations belong to its invocation, never to its construction.
 pub struct Frame {
     row: Int
-    types: List<Int>
+    causes: List<(Int, Int, Bool)>
     closed_parameters: List<Int>
 }
 
@@ -128,7 +129,9 @@ struct Walk {
     places: Places
     /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
     live: List<Int>
-    abandoned: Set<Int>
+    abandoned: Set<(Int, Int, Bool)>
+    /// Where each declared place's binding is written.
+    starts: Map<Int, Int>
     unwind_roots: Set<Int>
     unwound_whole: Set<Int>
     restored: List<(Int, Int, Int)>
@@ -249,7 +252,8 @@ fn begin(
         observed: None,
         places: storage.places(),
         live: [],
-        abandoned: Set<Int>(),
+        abandoned: Set<(Int, Int, Bool)>(),
+        starts: Map<Int, Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
         restored: [],
@@ -380,7 +384,7 @@ fn record_frame(frames: inout List<Frame>, at: Int, w: Walk) {
             }
         }
     }
-    frames.push(Frame(row: at, types: w.abandoned.to_list().sorted(), closed_parameters))
+    frames.push(Frame(row: at, causes: w.abandoned.to_list().sorted(), closed_parameters))
 }
 
 fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
@@ -395,7 +399,8 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         moves: linear_moves.new(),
         places: storage.places(),
         live: [],
-        abandoned: Set<Int>(),
+        abandoned: Set<(Int, Int, Bool)>(),
+        starts: Map<Int, Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
         restored: [],
@@ -421,7 +426,7 @@ fn walk_closure(w: inout Walk, entry: ClosureEntry) {
     }
     for index in entry.owned {
         let slot = capture_slot(w, index)
-        declare(&w, slot, Owned)
+        declare(&w, slot, Owned, view.start(w.s, node))
         if let Some(name) = entry.names.get(index) ?? None {
             w.names[slot] = name
         }
@@ -455,14 +460,14 @@ fn parameters(w: inout Walk, id: Int) {
             }
             Read =>
                 if is_linear(&w, param.ty) {
-                    declare(&w, at, Lent)
+                    declare(&w, at, Lent, view.start(w.s, pattern))
                     if w.observe_at.is_some() {
                         w.names[at] = (view.start(w.s, pattern), view.end(w.s, pattern))
                     }
                 }
             Passing.Inout =>
                 if is_linear(&w, param.ty) {
-                    declare(&w, at, Hold.Borrowed)
+                    declare(&w, at, Hold.Borrowed, view.start(w.s, pattern))
                     if w.observe_at.is_some() {
                         w.names[at] = (view.start(w.s, pattern), view.end(w.s, pattern))
                     }
@@ -471,8 +476,11 @@ fn parameters(w: inout Walk, id: Int) {
     }
 }
 
-fn declare(w: inout Walk, slot: Int, hold: Hold) {
+fn declare(w: inout Walk, slot: Int, hold: Hold, start: Int) {
     let place = storage.intern(&w.places, -1, Root(-1, slot))
+    if !w.starts.contains_key(place) {
+        w.starts[place] = start
+    }
     w.moves.ensure(place)
     if w.holds[place].is_some() {
         return
@@ -521,7 +529,7 @@ fn bind(w: inout Walk, pattern: NodeId, site: NodeId) {
         let node = NodeId(index)
         let wildcard = view.text(w.s, node) == "_"
         if is_linear(&w, ty) {
-            declare(&w, slot, Owned)
+            declare(&w, slot, Owned, view.start(w.s, node))
             if wildcard {
                 wildcards.push(place_of(w, slot) ?? continue)
             } else if w.observe_at.is_some() && w.names[slot].is_none() {
@@ -908,7 +916,9 @@ fn abandon(w: inout Walk, place: Int) {
                 pending.push((member, parts[index]))
             }
         } else {
-            w.abandoned.add(ty.index)
+            let root = storage.root_of(w.places, part)
+            let start = w.starts[root] ?? view.start(w.s, w.owner)
+            w.abandoned.add((ty.index, start, w.holds[root] == Some(Hold.Borrowed)))
             if part == place {
                 w.unwound_whole.add(place)
             }
@@ -1100,7 +1110,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
                 let slot =
                     w.body.iterations[row(w, node)]
                         ?? panic("the check gives every `for` its iteration slot")
-                declare(&w, slot, Owned)
+                declare(&w, slot, Owned, view.start(w.s, iterable))
             }
             run_loop(&w, body, None, parts.get(0), entered)
             close_scope(&w, node)
@@ -1386,7 +1396,7 @@ fn loop_exit(w: inout Walk, node: NodeId, breaks: Bool) {
 fn release_value(w: inout Walk, value: NodeId) {
     let ty = w.body.types[row(w, value)] ?? return
     if is_linear(&w, ty) {
-        w.abandoned.add(ty.index)
+        w.abandoned.add((ty.index, view.start(w.s, value), false))
     }
 }
 
@@ -1484,7 +1494,7 @@ fn lend_pattern(w: inout Walk, pattern: NodeId) {
         let node = NodeId(index)
         if let Some(BindsSlot(slot)) = w.body.matched[index - w.body.first] {
             if view.text(w.s, node) != "_" && is_linear_node(&w, node) {
-                declare(&w, slot, Lent)
+                declare(&w, slot, Lent, view.start(w.s, node))
             }
         }
     }
@@ -1689,7 +1699,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             }
             Defaulted(ty, read) => {
                 if read && is_linear(&w, ty) {
-                    w.abandoned.add(ty.index)
+                    w.abandoned.add((ty.index, view.start(w.s, node), false))
                 }
             }
             Missing => {}
