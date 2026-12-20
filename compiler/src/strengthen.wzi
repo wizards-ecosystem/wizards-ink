@@ -137,9 +137,13 @@ pub fn replaced_before_use(
     proven
 }
 
-/// The owners no last use may move: with them, what a borrow reads.
+/// The owners no last use may move: with them, what a borrow reads and a session's persistent
+/// locals, which the next entry reads again.
 pub fn retained(b: Body, owners: Set<Int>) -> Set<Int> {
     var kept = owners
+    for reg in 0..b.persistent {
+        kept.add(reg)
+    }
     for (reg, roots) in ownership_flow.borrowed_values(b) {
         kept.add(reg)
         for root in roots {

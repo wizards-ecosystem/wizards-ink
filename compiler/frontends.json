@@ -331,6 +331,11 @@
   "stdin": "struct Sample { value: Int }\nlet first = Sample(value: 42)\nstruct Sample { label: String }\nlet get = fn() { first.value }\npanic(\"stop\")\nprint(\"{get()}\")\n:source\n:q\n"
 },
 {
+  "name": "the session reads a local again after a closure captured it and a binding copied it",
+  "args": ["repl"],
+  "stdin": "let names = [\"a\", \"b\"]\nlet count = fn() { names.len() }\nlet copy = names\nprint(\"{count()} {copy.len()} {names.len()}\")\nnames\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",
