@@ -721,24 +721,31 @@ pub fn ed25519_verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
     var input = signature[0..32]
     input.extend(key)
     input.extend(message)
-    let hash = sha512(input)
-    let base = affine(base_x, base_y)
-    let minus_a = affine(difference(zero, a.x), a.y)
-    // The cofactored equation allows the full 512-bit challenge: [8L]A = 0.
+    // The cofactored equation holds for the challenge exactly when it holds for it mod L: [8L]A = 0.
+    let challenge = modulo_order(digits(sha512(input)))
+    let base = multiples(affine(base_x, base_y))
+    let minus_a = multiples(affine(difference(zero, a.x), a.y))
     var point = affine(zero, one)
-    var bit = 512
-    while bit > 0 {
-        bit -= 1
-        point = double(point)
-        let mask = 1 << (bit % 8)
-        if bit < 256 && Int(s[bit / 8]) & mask != 0 {
-            point = add_points(point, base)
+    var nibble = 64
+    while nibble > 0 {
+        nibble -= 1
+        for _ in 0..4 {
+            point = double(point)
         }
-        if Int(hash[bit / 8]) & mask != 0 {
-            point = add_points(point, minus_a)
-        }
+        let shift = 4 * (nibble % 2)
+        point = add_points(point, base[(Int(s[nibble / 2]) >> shift) & 15])
+        point = add_points(point, minus_a[(challenge[nibble / 2] >> shift) & 15])
     }
     small_order(add_points(point, affine(difference(zero, r.x), r.y)))
+}
+
+// 0 through 15 times `point`.
+fn multiples(point: Point) -> List<Point> {
+    var out = [affine(zero, one), point]
+    for k in 2..16 {
+        out.push(if k % 2 == 0 { double(out[k / 2]) } else { add_points(out[k - 1], point) })
+    }
+    out
 }
 
 /// The Ed25519 public key of `seed`, a 32-byte private key: 32 bytes, as RFC 8032 section 5.1.5
