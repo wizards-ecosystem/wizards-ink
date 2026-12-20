@@ -24,8 +24,7 @@ const ORDER: &str = "every exit releases its block's owners in the one declared 
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
 const LOOK: &str = "a cleanup searches no owner whose type cannot hold a resource";
-const RUNS_ONCE: &str =
-    "a closure that holds a linear capture only moves between registers until it is spawned or supervised once";
+const RUNS_ONCE: &str = "a closure that holds a linear capture only moves between registers until it is spawned or supervised once";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {

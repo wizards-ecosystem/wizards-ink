@@ -632,7 +632,8 @@ fn padded(program: &mut Program) {
     let pad = pad as usize;
     body.code.splice(0..0, (1..=pad as u32).map(Op::Jump));
     body.spans.splice(0..0, std::iter::repeat_n(body.span, pad));
-    body.annotations.splice(0..0, std::iter::repeat_n(None, pad));
+    body.annotations
+        .splice(0..0, std::iter::repeat_n(None, pad));
     body.result_ownership
         .splice(0..0, std::iter::repeat_n(OwnershipClass::None, pad));
     body.unwind.splice(0..0, std::iter::repeat_n(0, pad));
@@ -641,11 +642,13 @@ fn padded(program: &mut Program) {
         .failure_metadata
         .as_mut()
         .expect("source failure metadata");
-    let probes = [FailureSiteKind::Cancellation, FailureSiteKind::ChildTaskFailure].map(|kind| {
-        FailureProbe {
-            site: metadata.source(kind, module, span),
-            phase: FailureProbePhase::Boundary,
-        }
+    let probes = [
+        FailureSiteKind::Cancellation,
+        FailureSiteKind::ChildTaskFailure,
+    ]
+    .map(|kind| FailureProbe {
+        site: metadata.source(kind, module, span),
+        phase: FailureProbePhase::Boundary,
     });
     metadata
         .instructions
@@ -1248,9 +1251,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 let call = Op::Call(result, Callee::Value(closure), result, 0, 0);
                 insert(program, at, call, plan, None);
             }),
-            Refused(
-                RUNS_ONCE,
-            ),
+            Refused(RUNS_ONCE),
         ),
         (
             "a function value's call of a task body twice, through a parameter declared counted",

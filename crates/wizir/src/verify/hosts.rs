@@ -118,7 +118,10 @@ mod declared {
                 }
                 for resource in &site.declaration.resources {
                     for (method, function) in resource.methods.iter().enumerate() {
-                        exports.insert((module, item, at(resource.member), at(method + 1)), function);
+                        exports.insert(
+                            (module, item, at(resource.member), at(method + 1)),
+                            function,
+                        );
                     }
                 }
             }
@@ -182,7 +185,12 @@ mod declared {
         }
 
         /// What `dispatch` answers: the member's C result, then each region it writes back.
-        fn native(&self, types: &mut Types, module: u32, [item, member, _]: Lead) -> Option<TypeId> {
+        fn native(
+            &self,
+            types: &mut Types,
+            module: u32,
+            [item, member, _]: Lead,
+        ) -> Option<TypeId> {
             let binding = self.bindings.get(&(module, item?))?;
             let member = usize::try_from(member?).ok()?;
             let Some(function) = binding.functions.get(member) else {
