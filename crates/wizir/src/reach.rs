@@ -240,7 +240,8 @@ fn native_call(program: &Program, id: BuiltinId) -> bool {
 }
 
 /// The bindings a body's native calls name: each wrapper writes its binding's item as the first constant of the call's
-/// operands, which the verifier requires.
+/// operand tuple in the call's block, which the verifier requires of every reachable native call on a host that loads
+/// bindings.
 fn bindings_called(program: &Program, body: &Body) -> BTreeSet<(u32, u32)> {
     leads(program, body)
         .into_iter()

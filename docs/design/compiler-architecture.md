@@ -1137,25 +1137,30 @@ with a refused mutant for each of the last four classes in
 - **Ownership and borrows.** `verify/ownership.rs`, `verify/initialization.rs` and
   `verify/places.rs` check linear ownership, cleanup claims, borrow provenance and holes.
   A counted value also protects itself: its frame owner slot is zeroed when it moves, and
-  release skips a null one.
+  release skips a null one. Ownership classes stay facts the image states at each
+  instruction; the verifier checks that they agree with one another, not that each one is
+  the class of its type, so a part read out of a linear aggregate may be declared counted.
 - **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
   dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
   arms. A function value's type has no parameter modes, so a closure body takes every
-  parameter by value (`verify.rs`). A closure that holds a linear capture moves it out
-  when it runs, so it is only spawned or supervised without a restart, never called
-  through a value (`verify/ownership.rs`).
-- **Host calls.** A `native_call` or `component_call` names its binding or component
-  member with constant operands, and its result type is what that member returns
-  (`verify/hosts.rs`); neither is reached through a function value. The dispatch checks
-  the arguments against the declaration at run time on both engines.
+  parameter by value, and a function value never names a function or builtin with an
+  `inout` parameter (`verify.rs`). A closure that holds a linear capture moves it out when
+  it runs, so from the instruction that makes it to a spawn or a supervise without a
+  restart it only moves between registers: it is never called, passed, stored in a place
+  or an aggregate, captured or returned (`verify/ownership.rs`). That is tracked from the
+  body the closure runs, not from the class an instruction states.
+- **Host calls.** A reachable `native_call` or `component_call` names its binding or
+  component member with constants written earlier in the call's block and never through a
+  cell, and its result type is what that member returns (`verify/hosts.rs`). No wrapper
+  primitive is reached through a function value. The dispatch checks the arguments
+  against the declaration at run time on both engines.
 - **Task structure.** In each body a spawn sits inside a scope that body entered, every
   path leaves its scopes before it returns, and paths that join are inside the same
   scopes (`scopes_nest` in `verify.rs`).
 
 Native code checks at run time what no image fixes: index bounds, an enum payload's
 variant, integer overflow and division by zero, call depth and memory admission. Not yet
-traced against native code: each builtin's lowering beyond its verified signature
-(including an `inout`-first builtin reached through `BuiltinRef`), the runtime's
+traced against native code: each builtin's lowering beyond its verified signature, the runtime's
 scheduler, channel, store, display and foreign-callback helpers, most value adaptation,
 layout construction, task and callback entry adapters, and boxing at erased calls.
 

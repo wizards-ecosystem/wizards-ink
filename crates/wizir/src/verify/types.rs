@@ -15,6 +15,8 @@ pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidB
     let context = program.context();
     entries(program, &context)?;
     dictionaries(program, &context)?;
+    #[cfg(not(target_family = "wasm"))]
+    let declared = super::hosts::Declared::new(program);
     let typings = program
         .bodies
         .iter()
@@ -23,7 +25,7 @@ pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidB
             let site = CodeLocation::in_body(id);
             let typing = body_types(&context, body, site)?;
             #[cfg(not(target_family = "wasm"))]
-            super::hosts::answers(program, &context, body, &typing, site)?;
+            declared.check(program, &context, body, &typing, site)?;
             Ok::<_, InvalidBytecode>(typing)
         })
         .collect::<Result<_, _>>()?;
