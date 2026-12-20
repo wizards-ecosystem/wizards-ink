@@ -1053,7 +1053,9 @@ impl Machine<'_> {
     fn can_run(&self, me: u32) -> bool {
         !self.ready.is_empty()
             || !self.host_waits.is_empty() && self.driver.can_complete()
-            || self.innermost_owner(Some(me)).is_some_and(|owner| owner != me)
+            || self
+                .innermost_owner(Some(me))
+                .is_some_and(|owner| owner != me)
     }
 
     /// `[R-SUPERVISE]`: a domain scope with the thunk as its one child, and the owner waits for it.

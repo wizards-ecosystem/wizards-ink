@@ -508,11 +508,14 @@ impl Vm<'_> {
             );
         }
         // The unwind leaves these scopes as their frames go, like any other exit.
-        self.scope_mut(delivered?).failure.take().map(|mut failure| {
-            failure.unwind_module = site.module;
-            failure.unwind_span = site.span;
-            failure
-        })
+        self.scope_mut(delivered?)
+            .failure
+            .take()
+            .map(|mut failure| {
+                failure.unwind_module = site.module;
+                failure.unwind_span = site.span;
+                failure
+            })
     }
 
     pub(super) fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
