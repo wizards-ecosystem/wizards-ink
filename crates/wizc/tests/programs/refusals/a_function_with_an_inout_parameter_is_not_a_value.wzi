@@ -1,9 +1,21 @@
 // check-fail
+import std.bytes
+
 fn bump(x: inout Int) {
     x += 1
 }
 
+fn apply(f: fn(Int?) -> Bool) -> Bool {
+    f(None)
+}
+
+fn method_form(out: Bytes) {
+    let _ = out.push_uint32_le //~ ERROR unknown-field
+}
+
 fn main() uses io {
     let _ = bump //~ ERROR inout-fn-value
+    let _ = bytes.push_uint32_le //~ ERROR inout-fn-value
+    let _ = apply(is_some) //~ ERROR read-fn-value
     print("taken")
 }

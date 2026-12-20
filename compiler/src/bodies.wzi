@@ -3669,14 +3669,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         if builtins.len() + fns.len() == 1 {
             if let Some(id) = builtins.get(0) {
-                check_builtin_use(&c, node, id)
-                put(
-                    &c.resolutions,
-                    &c.writes,
-                    node.index,
-                    typed.Resolution.BuiltinRef(id),
-                )
-                return function_value(&c, Provided(id))
+                return builtin_value(&c, node, id, word.text)
             }
             return declared_value(&c, node, fns[0], word.text)
         }
@@ -4013,22 +4006,44 @@ fn function_value(c: inout Checker, target: Target) -> TypeId {
 
 fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
     let found = c.world.fns[id]
-    let params = found.signature.params
-    if params.any(fn(param) { param.passing == Passing.Inout }) {
+    let passings = found.signature.params.map(fn(param) { param.passing })
+    refuse_value(&c, node, written, passings, found.generics.witnesses.len() > 0)
+    put(&c.resolutions, &c.writes, node.index, typed.Resolution.FunctionRef(id))
+    function_value(&c, Declared(id))
+}
+
+fn builtin_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
+    let passings = c.world.builtins[id].signature.params.map(fn(param) { param.passing })
+    refuse_value(&c, node, written, passings, false)
+    check_builtin_use(&c, node, id)
+    put(&c.resolutions, &c.writes, node.index, typed.Resolution.BuiltinRef(id))
+    function_value(&c, Provided(id))
+}
+
+/// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a
+/// bound's conformances.
+fn refuse_value(
+    c: inout Checker,
+    node: NodeId,
+    written: String,
+    passings: List<Passing>,
+    bounded: Bool,
+) {
+    if passings.contains(Passing.Inout) {
         error_at(
             &c,
             "inout-fn-value",
             node,
             "`{written}` has an inout parameter, so it can only be called directly, not passed as a value",
         )
-    } else if params.any(fn(param) { param.passing == Passing.Read }) {
+    } else if passings.contains(Passing.Read) {
         error_at(
             &c,
             "read-fn-value",
             node,
             "`{written}` has a read parameter, so it can only be called directly, not passed as a value: pass a closure that calls it",
         )
-    } else if found.generics.witnesses.len() > 0 {
+    } else if bounded {
         error_at(
             &c,
             "bounded-fn-value",
@@ -4036,8 +4051,6 @@ fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> T
             "`{written}` has an interface bound, so it can only be called directly, not passed as a value: pass a closure that calls it",
         )
     }
-    put(&c.resolutions, &c.writes, node.index, typed.Resolution.FunctionRef(id))
-    function_value(&c, Declared(id))
 }
 
 /// A target's parameters and result, its type parameters made fresh unknowns.
@@ -4500,15 +4513,7 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
             let ambient = ids.filter(fn(id) { !c.world.builtins[id].capability })
             let chosen = if ambient.len() == 1 { ambient } else { ids }
             if chosen.len() == 1 {
-                let id = chosen[0]
-                check_builtin_use(&c, node, id)
-                put(
-                    &c.resolutions,
-                    &c.writes,
-                    node.index,
-                    typed.Resolution.BuiltinRef(id),
-                )
-                return function_value(&c, Provided(id))
+                return builtin_value(&c, node, chosen[0], qualified)
             }
             ambiguous_value(&c, node, qualified)
         }

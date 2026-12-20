@@ -6,7 +6,7 @@ use crate::check::world::{TypeDef, ValueDef, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_format, append_text, format_text, text_eq};
 use wizir::ids::ExprId;
-use wizir::ids::{EnumId, FnId, ModuleId, StructId};
+use wizir::ids::{EnumId, ModuleId, StructId};
 use wizir::span::Span;
 
 use super::obligations::UNKNOWN_HERE;
@@ -52,9 +52,7 @@ impl Checker<'_> {
                 materialize::error_type(self.budget)?
             }
             Resolved::Value(resolution, ty) => {
-                if let NameRes::Fn(id) = resolution {
-                    self.reject_fn_value(id, None, name, span)?;
-                }
+                self.reject_fn_value(resolution, None, name, span)?;
                 if let NameRes::Builtin(id) = resolution {
                     self.refuse_builtin_at_level(id, span)?;
                 }
@@ -494,21 +492,31 @@ impl Checker<'_> {
     /// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a bound's conformances.
     fn reject_fn_value(
         &mut self,
-        id: FnId,
+        resolution: NameRes,
         module: Option<&str>,
         name: &str,
         span: Span,
     ) -> CheckResult<()> {
         let dot = if module.is_some() { "." } else { "" };
         let module = module.unwrap_or("");
-        let info = self.world.fn_info(id);
-        let mut inout = false;
-        let mut read = false;
-        for param in &info.params {
-            self.budget.work(1)?;
-            inout |= param.inout;
-            read |= param.read;
-        }
+        let (inout, read, bounded) = match resolution {
+            NameRes::Fn(id) => {
+                let info = self.world.fn_info(id);
+                let mut inout = false;
+                let mut read = false;
+                for param in &info.params {
+                    self.budget.work(1)?;
+                    inout |= param.inout;
+                    read |= param.read;
+                }
+                (inout, read, !info.witnesses.is_empty())
+            }
+            NameRes::Builtin(id) => {
+                let written = &self.world.builtin(id).written;
+                (written.first_inout, written.first_read, false)
+            }
+            _ => return Ok(()),
+        };
         if inout {
             self.error(
                 "inout-fn-value",
@@ -533,7 +541,7 @@ impl Checker<'_> {
                     ),
                 )?,
             )?;
-        } else if !info.witnesses.is_empty() {
+        } else if bounded {
             self.error(
                 "bounded-fn-value",
                 span,
@@ -678,9 +686,7 @@ impl Checker<'_> {
         }
         match self.value_def_to_resolved(def)? {
             Resolved::Value(resolution, ty) => {
-                if let NameRes::Fn(id) = resolution {
-                    self.reject_fn_value(id, Some(module_name), &name.text, span)?;
-                }
+                self.reject_fn_value(resolution, Some(module_name), &name.text, span)?;
                 self.insert_name_resolution(expr, resolution)?;
                 Ok(ty)
             }
