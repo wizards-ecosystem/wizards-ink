@@ -4,6 +4,8 @@ pub trait Host {
     fn submit(&mut self, operation: HostOp) -> u64;
     fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<Reply>)>;
     fn abandon(&mut self, operation: u64);
+    /// Whether an outstanding operation may still complete; only simulation knows that none can.
+    fn can_complete(&self) -> bool;
     /// Puts the octets a standard-input completion read from the stream positions of `runs` and no task took back
     /// into standard input, each run ahead of every octet read after it.
     fn restore_stdin(&mut self, runs: &[(u64, usize)], octets: Vec<u8>);

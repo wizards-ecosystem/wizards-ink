@@ -250,6 +250,10 @@ impl Host for World {
         self.host.abandon(OpId(operation));
     }
 
+    fn can_complete(&self) -> bool {
+        self.host.can_complete()
+    }
+
     fn restore_stdin(&mut self, runs: &[(u64, usize)], octets: Vec<u8>) {
         self.host.restore_stdin(runs, octets);
     }

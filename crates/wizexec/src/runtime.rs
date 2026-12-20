@@ -378,6 +378,9 @@ pub trait RuntimeDriver {
     fn complete(&mut self, block: bool) -> Vec<Completion>;
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
+    /// Whether an outstanding operation may still complete. Only simulation knows that none can; a real host's
+    /// peer may always act.
+    fn can_complete(&self) -> bool;
     /// Return input a completion read from the stream positions of `runs` and no task took.
     fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
@@ -799,6 +802,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn abandon(&mut self, op: OpId) {
         self.host.abandon(op);
         trace!(self, format!("host.abandon:#{}", op.0));
+    }
+
+    fn can_complete(&self) -> bool {
+        true
     }
 
     fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
@@ -1648,6 +1655,10 @@ impl RuntimeDriver for SimulationDriver {
     fn abandon(&mut self, op: OpId) {
         self.sim_abandon(op);
         self.event(format!("host.abandon:#{}", op.0));
+    }
+
+    fn can_complete(&self) -> bool {
+        self.scripted.any_due() || !self.signals.is_empty()
     }
 
     fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {

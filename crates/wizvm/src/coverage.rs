@@ -881,6 +881,9 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
     fn abandon(&mut self, op: wizexec::runtime::host::OpId) {
         self.inner.abandon(op);
     }
+    fn can_complete(&self) -> bool {
+        self.inner.can_complete()
+    }
     fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
         self.inner.restore_stdin(runs, bytes);
     }

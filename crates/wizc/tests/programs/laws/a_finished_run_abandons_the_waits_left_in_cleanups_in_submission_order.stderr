@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_finished_run_abandons_the_waits_left_in_cleanups_in_submission_order.wzi:35:5
+  in main at a_finished_run_abandons_the_waits_left_in_cleanups_in_submission_order.wzi:31:1
+

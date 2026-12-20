@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_close_woken_by_its_owners_cleanup_runs_before_the_owner_finishes.wzi:70:5
+  in main at a_close_woken_by_its_owners_cleanup_runs_before_the_owner_finishes.wzi:63:1
+

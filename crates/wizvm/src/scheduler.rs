@@ -287,7 +287,6 @@ impl Vm<'_> {
     fn deliver_completions(&mut self, block: bool) -> bool {
         let completions = self.driver.complete(block);
         let reported = !completions.is_empty();
-        self.host_stuck &= !reported;
         for completion in completions {
             let Some(key) = self.host_ops.remove(&completion.op) else {
                 continue;
@@ -357,7 +356,6 @@ impl Vm<'_> {
                 if self.take_signal(site) {
                     continue;
                 }
-                self.host_stuck = true;
                 break;
             } else if self.ready.is_empty() {
                 continue;
@@ -623,7 +621,7 @@ impl Vm<'_> {
     }
 
     fn runnable(&self) -> bool {
-        !self.ready.is_empty() || !self.host_ops.is_empty() && !self.host_stuck
+        !self.ready.is_empty() || !self.host_ops.is_empty() && self.driver.can_complete()
     }
 
     /// An unwinding task parked in a wait for its own scope (or `joining`,

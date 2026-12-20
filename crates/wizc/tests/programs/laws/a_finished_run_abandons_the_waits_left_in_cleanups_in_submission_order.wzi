@@ -1,0 +1,40 @@
+// run
+// rules: R-DEADLOCK, P-DRIVER, P-NET
+// Two children end inside closes parked on accepts no peer will claim, the later child's accept submitted
+// first; when the run finishes, both operations are abandoned in the order they were submitted.
+import std.net
+import std.time
+
+resource Acceptor {
+    listener: net.Listener
+}
+
+fn close(acceptor: Acceptor) uses io, net.listen {
+    match acceptor {
+        Acceptor(listener: listener) => {
+            var held = listener
+            let _ = net.accept(&held)
+            print("never accepted")
+        }
+    }
+}
+
+fn hold_later(listener: net.Listener) uses io, net.listen, time {
+    time.sleep_ms(1)
+    let acceptor = Acceptor(listener: listener)
+}
+
+fn hold_now(listener: net.Listener) uses io, net.listen {
+    let acceptor = Acceptor(listener: listener)
+}
+
+fn main(caps: Caps) uses io, net.listen, time {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let first = net.listen(host, 0).unwrap()
+    let second = net.listen(host, 0).unwrap()
+    scope {
+        let _ = spawn hold_later(first)
+        let _ = spawn hold_now(second)
+    }
+    print("not reached")
+}

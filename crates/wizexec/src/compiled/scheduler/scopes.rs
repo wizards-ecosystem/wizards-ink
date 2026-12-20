@@ -210,6 +210,9 @@ impl Scheduler<'_, '_> {
         // No more guest work can run. Unwind the suspended native stacks without
         // entering any further closers, so their Rust locals and counts retire.
         self.discarding = true;
+        for op in std::mem::take(&mut self.host_ops).into_keys() {
+            self.driver.abandon(op);
+        }
         for blocked in self.tasks.iter_mut().flatten() {
             blocked.state.discarding = true;
             blocked.unlink();

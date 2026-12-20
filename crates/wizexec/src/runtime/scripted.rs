@@ -118,6 +118,13 @@ impl State {
     pub(super) fn outstanding(&self) -> usize {
         self.outstanding.len()
     }
+
+    /// Whether an outstanding operation will become due.
+    pub(super) fn any_due(&self) -> bool {
+        self.outstanding
+            .values()
+            .any(|outstanding| outstanding.due != NEVER)
+    }
 }
 
 fn due_after(now_ms: i64, delay: u64) -> i64 {

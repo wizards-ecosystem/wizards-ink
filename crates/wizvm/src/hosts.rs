@@ -62,7 +62,6 @@ impl Vm<'_> {
         let id = host.driver().submit(op);
         let key = self.current_key();
         self.host_ops.insert(id, key);
-        self.host_stuck = false;
         self.task_mut(current).pending_op = Some(id);
         self.retry();
         if let Err(panic) = self.park(Some(WaitReason::Host(id)), site) {

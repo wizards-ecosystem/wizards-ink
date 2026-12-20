@@ -652,6 +652,9 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
     }
+    fn can_complete(&self) -> bool {
+        self.inner.can_complete()
+    }
     fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
         self.inner.restore_stdin(runs, bytes);
     }
