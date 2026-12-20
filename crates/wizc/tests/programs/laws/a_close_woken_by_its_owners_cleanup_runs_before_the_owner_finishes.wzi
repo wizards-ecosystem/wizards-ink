@@ -1,10 +1,9 @@
 // run
 // rules: R-DEADLOCK, R-SCOPE, P-NET
-// One child ends inside a close parked on an accept no peer will claim; another returns a value whose close
-// sleeps, after a close that reads from its end of a connection to the program's own listener. Nothing can
-// run, so the root takes the deadlock at its scope's exit; its unwind closes the near end, which ends the read,
-// and the root waits for that child again. The deadlock cancelled the child, so it takes the cancellation
-// at its last return and closes the value it would have returned, sleep included.
+// One child ends in a close parked on an accept no peer will claim; another returns a value whose close sleeps,
+// after a close reading its end of a connection to the program's own listener. Nothing can run: the root takes
+// the deadlock at its scope's exit, which cancels both; its unwind closes the near end, ending the read, and it
+// waits for that child again, which takes the cancellation at its last return and closes its value itself.
 import std.net
 import std.time
 
