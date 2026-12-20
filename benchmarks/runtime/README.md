@@ -19,10 +19,10 @@ describes the machine, revision and run that produced it.
 | `zstd_pure` | the same bytes through a greedy LZ compressor written in Wizzy | the same algorithm in Rust |
 | `zstd_control` | only the data generation and checksum the two `zstd` workloads share | the same in Rust |
 
-`http`, `crawl` and `zstd_binding` (with its `zstd_errors` module) are in `host/`: they need a real
-network peer or a real native library, so they run only under the benchmark driver, not in the corpus.
-They can join it once the simulated host routes a program's own connects to its own listeners and a
-corpus case can lock a real native library.
+`zstd_binding` (with its `zstd_errors` module) is in `host/`: it needs a real native library, so it
+runs only under the benchmark driver, not in the corpus. It can join it once a corpus case can lock a
+real native library. `http` and `crawl` connect to their own listener, which the simulated host
+connects as a loopback network does, so the corpus runs them.
 
 `zstd_binding` and `zstd_pure` do different compressors, so their checksum is that of the restored
 bytes, which must equal the input's; the compressed sizes are printed as `detail` lines. Subtract
@@ -38,7 +38,8 @@ order, so the order is deterministic) and adds the body bytes, and the program r
 reached all 120 pages.
 
 Latency is the `http` workload's per-request wall time from `std.time`'s monotonic clock around each
-`http.get`, printed as `latency min_ms=.. median_ms=.. p99_ms=..`. `run.py` keeps the `latency` lines
+`http.get`, printed as `latency min_ms=.. median_ms=.. p99_ms=..` when the program is given the
+argument `latency`, which `run.py` passes when it times it. It keeps the `latency` lines
 of every sample under `rows[].time.vm.latency`. The clock reads whole milliseconds, so a loopback request that takes less than a
 millisecond reads 0 and the figures are coarse; a microsecond figure needs a finer clock than `std.time`
 has.

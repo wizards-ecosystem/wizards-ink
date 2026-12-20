@@ -1079,7 +1079,14 @@ the requested port unless that was 0. A socket or listener is a resource: closin
 `net-close(handle)` once, and a close discards the pending operations on the handle. `net-read`
 completes with at most `max` octets and the empty sequence at end of stream; `net-write`
 completes with the count accepted. `net.Host`, `net.Listener` and `net.Socket` come from per-run
-handle counters, so replay is byte-equal.
+handle counters, so replay is byte-equal. Simulation also connects a program to itself: a
+`net-connect` that reaches a port the program listens on, at the listener's address or, for a
+listener on its family's unspecified address, at a loopback one, completes with a socket and
+queues the other end for that listener's next `net-accept`. Each end's `net-read` parks until the
+other end's next `net-write` completes and then answers at most those octets, or answers the empty
+sequence once the other end has shut down its writes or closed; a `net-write` after this end's
+`net-shutdown` or the other end's close fails. A `net-listen` at an endpoint the world scripts a
+server for fails, so no endpoint is both.
 
 `[P-PROCESS]` A `process.Runner` is a sealed value `(bound, restricted, r)`, and
 `process.runner(caps)` builds it without a request: `bound` is the set of executables the
