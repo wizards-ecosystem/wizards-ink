@@ -687,15 +687,9 @@ fn decode(encoded: Bytes) -> Point? {
     let vv = square(v)
     let uv3 = product(product(u, vv), v)
     let uv7 = product(uv3, square(vv))
-    // (p-5)/8 = 2^252 - 3. Only bit 1 is clear.
-    var power = one
-    for step in 0..252 {
-        power = square(power)
-        if step != 250 {
-            power = product(power, uv7)
-        }
-    }
-    var x = product(uv3, power)
+    // (p-5)/8 = 2^252 - 3 = (2^250 - 1) * 4 + 1.
+    let (ones, _) = ones250(uv7)
+    var x = product(uv3, product(squared(ones, 2), uv7))
     let check = product(v, square(x))
     if check != u {
         if check != difference(zero, u) {
@@ -855,15 +849,34 @@ fn times_base(scalar: List<Int>) -> Point {
     point
 }
 
-fn encode(point: Point) -> Bytes {
-    // 1/z = z^(p-2), and p-2 = 2^255 - 21 has every bit below 255 set but bits 4 and 2.
-    var inverse = one
-    for step in 0..255 {
-        inverse = square(inverse)
-        if step != 250 && step != 252 {
-            inverse = product(inverse, point.z)
-        }
+// z^(2^250 - 1) and z^11, from which both exponents the curve needs finish: the addition chain of
+// 254 squarings and 11 products that ref10's inversion uses. `onesN` is z^(2^N - 1).
+fn ones250(z: List<Int>) -> (List<Int>, List<Int>) {
+    let z2 = square(z)
+    let z9 = product(z, squared(z2, 2))
+    let z11 = product(z2, z9)
+    let ones5 = product(z9, square(z11))
+    let ones10 = product(ones5, squared(ones5, 5))
+    let ones20 = product(ones10, squared(ones10, 10))
+    let ones40 = product(ones20, squared(ones20, 20))
+    let ones50 = product(ones10, squared(ones40, 10))
+    let ones100 = product(ones50, squared(ones50, 50))
+    let ones200 = product(ones100, squared(ones100, 100))
+    (product(ones50, squared(ones200, 50)), z11)
+}
+
+fn squared(a: List<Int>, times: Int) -> List<Int> {
+    var out = a
+    for _ in 0..times {
+        out = square(out)
     }
+    out
+}
+
+fn encode(point: Point) -> Bytes {
+    // 1/z = z^(p-2), and p-2 = 2^255 - 21 = (2^250 - 1) * 32 + 11.
+    let (ones, z11) = ones250(point.z)
+    let inverse = product(squared(ones, 5), z11)
     let x = product(point.x, inverse)
     let y = product(point.y, inverse)
     var out = Bytes()
