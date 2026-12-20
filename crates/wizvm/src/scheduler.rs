@@ -410,12 +410,17 @@ impl Vm<'_> {
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
                 self.drop_host_wait();
-                self.begin_unwind(self.deadlock(site));
+                if self.unwind.as_ref().is_some_and(|unwind| unwind.waiting.is_none()) {
+                    // The unwind's own wait for its children takes the deadlock when it parks again.
+                    self.task_mut(id).stalled = true;
+                } else {
+                    self.fail_resumed(self.deadlock(site));
+                }
             } else if self.cancellation_checkpoint(site, anchor) {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
             } else if yielded && let Some(failure) = self.scope_failure(site, anchor) {
-                self.begin_unwind(failure);
+                self.fail_resumed(failure);
             }
             return Ok(());
         }
