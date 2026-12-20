@@ -874,8 +874,10 @@ choose(runnable-task-ids, event)
 
 `submit(op)` answers a fresh operation id and `complete(block)` answers the completions of
 submitted, unabandoned operations, each exactly once; with `block`, it answers at least one
-when an outstanding operation can still complete, and simulation answers none only when none
-can, as for an accept no scripted peer will claim. Every wait on the host is an `op`: the task
+when an outstanding operation can still complete. Only simulation knows that none can, as for
+an accept no scripted peer will claim or a read on a connection nobody writes, and then it
+answers none; a production driver cannot know it, since a real peer may always act, and keeps
+waiting. Every wait on the host is an `op`: the task
 submits it and parks (`WaitReason::Host`), and no host request parks a task any other way. The
 scheduler calls `complete(false)` once per scheduling turn while `ready` is nonempty and
 `complete(true)` when `ready` is empty and an operation is outstanding, and a task whose operation completes is
@@ -1774,7 +1776,7 @@ lexical release of its last handle. Every linear payload therefore has exactly o
 one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
-task is blocked, and no driver reply is pending, the root receives panic
+task is blocked, and no driver reply is pending or can arrive (`[P-DRIVER]`), the root receives panic
 `every task is blocked: the program cannot make progress`. When nothing can run, each
 unwinding owner parked for its own children at a scope its unwind is leaving, or held there
 under `[R-CHILD-FAIL]`, is woken in turn, innermost first, and its wait ends under `[R-SCOPE]`;
