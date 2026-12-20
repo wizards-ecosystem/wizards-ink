@@ -1,0 +1,21 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn open(name: String) -> Ledger {
+    Ledger(name: name)
+}
+
+fn main() uses io {
+    let _ = open("a")
+    var seen = Set<String>()
+    seen.add("a value long enough to live on the heap")
+    print("{seen.len()}")
+}
