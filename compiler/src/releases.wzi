@@ -64,9 +64,11 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
             continue
         }
         let live = ownership_flow.live_in(indexed, reg)
+        var moved = Set<Int>()
         for (pc, at) in captured {
             if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 move_snapshot(&program, &b, pc, at)
+                moved.add(pc)
             }
         }
         let replacements = if reg < b.params.len() {
@@ -83,6 +85,7 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
             }
             if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 wirm.set_operand_mode(&b, word, Moved)
+                moved.add(pc)
             }
         }
         if !drops.contains(reg) {
@@ -103,6 +106,7 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         if dies {
             for pc in 0..b.ops.len() {
                 if next[pc].len() == 1 && next[pc][0] == pc + 1 && !live.contains(pc + 1)
+                    && !moved.contains(pc)
                     && holds_after(program, b, indexed.flows[pc], pc, reg)
                     && releasable(pc) {
                     fallthrough[pc].push(reg)
