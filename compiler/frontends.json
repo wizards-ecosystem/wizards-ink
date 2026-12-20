@@ -254,6 +254,11 @@
   "args": ["effects", "{dir}/reach.wzi", "--json"]
 },
 {
+  "name": "effects sources",
+  "files": {"sources.wzi": "resource Pass {\n    holder: String\n}\n\nfn close(pass: Pass) uses io {\n    match pass {\n        Pass(holder) => print(\"{holder} hands back the pass\")\n    }\n}\n\nfn twice(step: fn(Int)) {\n    step(1)\n    step(2)\n}\n\nfn loud() -> fn(Int) uses io {\n    fn(n) { print(\"step {n}\") }\n}\n\nfn stamp(pass: inout Pass) uses io {\n    pass.holder = \"{pass.holder}!\"\n}\n\nfn hand(desk: Channel<Pass>, holder: String) uses io {\n    desk.send(Pass(holder))\n}\n\nfn main() uses io {\n    twice(loud())\n    var pass = Pass(holder: \"ana\")\n    stamp(&pass)\n    let desk: Channel<Pass> = channel(1)\n    hand(desk, \"bo\")\n}\n"},
+  "args": ["effects", "{dir}/sources.wzi"]
+},
+{
   "name": "authority transition unreadable",
   "files": {
     "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
