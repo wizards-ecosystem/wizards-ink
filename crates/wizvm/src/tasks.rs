@@ -479,7 +479,11 @@ impl Vm<'_> {
                 self.cancel_task(child);
             }
         }
-        let deferred = open.iter().any(|scope| self.scope(*scope).live > 0);
+        let delivered = open.iter().copied().find(|scope| {
+            let scope = self.scope(*scope);
+            scope.raises_failure() && scope.live == 0
+        });
+        let deferred = delivered.is_none();
         self.observe_transition(
             self.current_key(),
             wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
@@ -503,11 +507,8 @@ impl Vm<'_> {
                 },
             );
         }
-        if deferred {
-            return None;
-        }
         // The unwind leaves these scopes as their frames go, like any other exit.
-        self.scope_mut(open[0]).failure.take().map(|mut failure| {
+        self.scope_mut(delivered?).failure.take().map(|mut failure| {
             failure.unwind_module = site.module;
             failure.unwind_span = site.span;
             failure

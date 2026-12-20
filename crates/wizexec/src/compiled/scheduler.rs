@@ -550,7 +550,10 @@ impl Scheduler<'_, '_> {
             interrupted = Some(Failure::new(Cause::Interrupted));
         } else if let Some(index) = (0..task.scopes.len()).find(|&index| {
             let scope = &task.scopes[index];
-            scope.boundary == Boundary::Guest && scope.failure.is_some() && task.delivers(index)
+            scope.boundary == Boundary::Guest
+                && scope.failure.is_some()
+                && scope.children.is_empty()
+                && task.delivers(index)
         }) {
             interrupted = task.scopes[index].failure.take();
             held_here = index + 1 == task.scopes.len();
