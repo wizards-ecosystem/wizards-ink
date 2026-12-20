@@ -5,6 +5,7 @@ import ownership_flow.Flow
 import strengthen
 import wirm
 import wirm.Body
+import wirm.CaptureSource
 import wirm.FailureKind
 import wirm.Failures
 import wirm.Mode
@@ -17,20 +18,29 @@ import wirm.Span
 /// A copy can move only when the old value is dead on every successor. The
 /// instruction still reads it, so that change cannot alter any live-in set.
 /// A split that needs the value on only one edge releases it on the other.
-pub fn last_uses(program: wirm.Program, b: inout Body, movable: Set<Int>) {
-    let kept = strengthen.retained(program, b, movable)
+pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) {
+    let owners = strengthen.owners(program, b, movable)
+    let kept = strengthen.retained(b, owners)
     let copies = strengthen.sites(b, kept)
+    let snapshots = strengthen.capture_sites(program, b, kept)
     let next = ownership_flow.control_edges(b)
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
     let projections = projected_bases(b)
     let edges = splits.len() != 0 || projections.len() != 0
-    if !edges && copies.len() == 0 {
+    if !edges && copies.len() == 0 && snapshots.len() == 0 {
         return
     }
-    let flows = ownership_flow.flows_with_plans(program, b)
-    let drops = if edges { candidates(program, b, flows, kept) } else { Set<Int>() }
+    var flows = ownership_flow.flows_with_plans(program, b)
+    var drops = Set<Int>()
+    if edges {
+        ownership_flow.read_borrowed_roots(b, next, &flows)
+        drops = candidates(program, b, flows, owners)
+    }
     var registers = drops
     for reg in copies.keys() {
+        registers.add(reg)
+    }
+    for reg in snapshots.keys() {
         registers.add(reg)
     }
     if registers.len() == 0 {
@@ -46,10 +56,16 @@ pub fn last_uses(program: wirm.Program, b: inout Body, movable: Set<Int>) {
     for reg in registers.to_list().sorted() {
         let reads = projections[reg] ?? []
         let sites = copies[reg] ?? []
-        if splits.len() == 0 && reads.len() == 0 && sites.len() == 0 {
+        let captured = snapshots[reg] ?? []
+        if splits.len() + reads.len() + sites.len() + captured.len() == 0 {
             continue
         }
         let live = ownership_flow.live_in(indexed, reg)
+        for (pc, at) in captured {
+            if !next[pc].any(fn(successor) { live.contains(successor) }) {
+                move_snapshot(&program, &b, pc, at)
+            }
+        }
         let replacements = if reg < b.params.len() {
             Some(strengthen.replaced_before_use(b, indexed, next, reg))
         } else {
@@ -88,6 +104,16 @@ pub fn last_uses(program: wirm.Program, b: inout Body, movable: Set<Int>) {
     }
 }
 
+fn move_snapshot(program: inout wirm.Program, b: inout Body, pc: Int, at: Int) {
+    let operands = disposition.derived(b, pc, "captures") ?? return
+    let word = disposition.word_of(b, pc, operands[0])
+    var list = program.captures.items[b.words[word]]
+    if let CaptureSource.Snapshot(source) = list[at] {
+        list[at] = CaptureSource.Snapshot(wirm.Operand(..source, mode: Moved))
+    }
+    b.words[word] = wirm.capture_list(&program, list).index
+}
+
 /// A field move can leave a shared aggregate holding the projected value. Retire the
 /// dead base before the next use can observe spurious sharing.
 fn projected_bases(b: Body) -> Map<Int, List<Int>> {
@@ -114,9 +140,9 @@ fn candidates(
     program: wirm.Program,
     b: Body,
     flows: List<Flow>,
-    kept: Set<Int>,
+    owners: Set<Int>,
 ) -> Set<Int> {
-    var pinned = kept
+    var pinned = owners
     for slot in 0..b.params.len() {
         pinned.add(slot)
     }

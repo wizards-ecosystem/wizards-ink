@@ -74,6 +74,95 @@ pub fn borrowed_values(b: Body) -> Map<Int, List<Root>> {
     values
 }
 
+/// A register that holds a borrow reads its root wherever it is read, so the root lives exactly
+/// as long as something borrows it. Unlike `borrowed_values`, a holder's later value borrows
+/// nothing.
+pub fn read_borrowed_roots(b: Body, next: List<List<Int>>, flows: inout List<Flow>) {
+    if borrowed_values(b).len() == 0 {
+        return
+    }
+    var entries = List<Map<Int, List<Int>>?>()
+    for _ in 0..b.ops.len() {
+        entries.push(None)
+    }
+    entries[0] = Some(Map<Int, List<Int>>())
+    var pending = [0]
+    while let Some(pc) = pending.pop() {
+        var roots = entries[pc] ?? continue
+        lend(b, flows[pc], pc, &roots)
+        for successor in next[pc] {
+            var joined = entries[successor] ?? Map<Int, List<Int>>()
+            if join(&joined, roots) || entries[successor].is_none() {
+                entries[successor] = Some(joined)
+                pending.push(successor)
+            }
+        }
+    }
+    for pc in 0..b.ops.len() {
+        let roots = entries[pc] ?? continue
+        var reads = flows[pc].reads
+        for reg in flows[pc].reads {
+            for root in roots[reg] ?? [] {
+                if !reads.contains(root) {
+                    reads.push(root)
+                }
+            }
+        }
+        flows[pc].reads = reads
+    }
+}
+
+fn lend(b: Body, f: Flow, pc: Int, roots: inout Map<Int, List<Int>>) {
+    let name = b.table.rows[b.ops[pc]].name
+    var given: (Int, List<Int>)? = None
+    if name == "Load" || name == "Assign" || name == "Store" {
+        let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
+        let dst = if name == "Store" {
+            let target = wirm.place_at(b.words, b.starts[pc])
+            match target.root {
+                Local(reg) if target.path.index == 0 => reg.index
+                _ => -1
+            }
+        } else {
+            b.words[b.starts[pc]]
+        }
+        if let Local(src) = source.place.root {
+            if dst >= 0 && name == "Load" && source.mode == Borrowed {
+                var held = roots[src.index] ?? []
+                if !held.contains(src.index) {
+                    held.push(src.index)
+                }
+                given = Some((dst, held))
+            } else if dst >= 0 && source.mode == Moved && source.place.path.index == 0 {
+                given = Some((dst, roots.remove(src.index) ?? []))
+            }
+        }
+    }
+    for reg in f.replaced {
+        let _ = roots.remove(reg)
+    }
+    if let Some((dst, held)) = given {
+        if held.len() > 0 {
+            roots[dst] = held
+        }
+    }
+}
+
+fn join(into: inout Map<Int, List<Int>>, from: Map<Int, List<Int>>) -> Bool {
+    var changed = false
+    for (reg, held) in from {
+        var mine = into[reg] ?? []
+        for root in held {
+            if !mine.contains(root) {
+                mine.push(root)
+                changed = true
+            }
+        }
+        into[reg] = mine
+    }
+    changed
+}
+
 pub struct Liveness {
     previous: List<List<Int>>
     readers: List<List<Int>>
