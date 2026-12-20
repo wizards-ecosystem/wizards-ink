@@ -45,8 +45,8 @@ use windows_sys::Win32::System::Threading::{
 
 use super::net::Net;
 use super::{
-    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, Stdio,
-    TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, StdinRuns,
+    Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
 use crate::runtime::network::{NetOutcome, NetRequest};
@@ -71,6 +71,7 @@ pub(super) struct Os {
     inflight: HashMap<usize, Box<Inflight>>,
     waits: Vec<(OpId, Handle)>,
     stdin_backlog: VecDeque<u8>,
+    stdin_runs: StdinRuns,
     net: Net,
 }
 
@@ -445,13 +446,18 @@ impl Os {
                 } else {
                     usize::try_from(*count).unwrap_or(usize::MAX)
                 };
+                let at = self.stdin_runs.position();
                 if limit == 0 {
-                    return Ok(Some(Reply::Stdin(Some(Vec::new()))));
+                    return Ok(Some(Reply::Stdin {
+                        octets: Some(Vec::new()),
+                        at,
+                    }));
                 }
                 let mut bytes = Vec::new();
                 let marker = if *line { Some(b'\n') } else { *until };
                 while bytes.len() < limit {
                     if let Some(byte) = self.stdin_backlog.pop_front() {
+                        self.stdin_runs.take(1);
                         bytes.push(byte);
                         if marker == Some(byte) {
                             break;
@@ -463,11 +469,15 @@ impl Os {
                         Some(byte) => input.read_until(byte, &mut bytes)?,
                         None => input.read_to_end(&mut bytes)?,
                     };
+                    self.stdin_runs.take(read);
                     if read == 0 || marker.is_none() || bytes.last() == marker.as_ref() {
                         break;
                     }
                 }
-                Ok(Some(Reply::Stdin((!bytes.is_empty()).then_some(bytes))))
+                Ok(Some(Reply::Stdin {
+                    octets: (!bytes.is_empty()).then_some(bytes),
+                    at,
+                }))
             }
             HostOp::Read { pipe, max } => {
                 let buffer = vec![0; (*max).min(READ_CHUNK) as usize];
@@ -495,10 +505,8 @@ impl Os {
         }
     }
 
-    pub(super) fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        for byte in bytes.into_iter().rev() {
-            self.stdin_backlog.push_front(byte);
-        }
+    pub(super) fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.stdin_runs.restore(&mut self.stdin_backlog, at, bytes);
     }
 
     fn transfer(

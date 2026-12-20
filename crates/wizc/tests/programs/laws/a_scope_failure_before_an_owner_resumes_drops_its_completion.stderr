@@ -1,0 +1,5 @@
+panic: boom
+  --> a_scope_failure_before_an_owner_resumes_drops_its_completion.wzi:7:5
+  in fail_later at a_scope_failure_before_an_owner_resumes_drops_its_completion.wzi:12:23
+  in main at a_scope_failure_before_an_owner_resumes_drops_its_completion.wzi:10:1
+

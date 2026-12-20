@@ -1,0 +1,5 @@
+panic: boom
+  --> a_failed_scope_stops_its_owner_when_its_slice_resumes.wzi:4:5
+  in fail at a_failed_scope_stops_its_owner_when_its_slice_resumes.wzi:9:23
+  in main at a_failed_scope_stops_its_owner_when_its_slice_resumes.wzi:7:1
+

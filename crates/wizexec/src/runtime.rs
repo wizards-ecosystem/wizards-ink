@@ -17,7 +17,8 @@ use wizir::foreign::evidence::EvidenceClass;
 
 use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
-    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, render_proc, signals,
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, StdinRuns, render_proc,
+    signals,
 };
 use network::render_net;
 pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
@@ -375,8 +376,8 @@ pub trait RuntimeDriver {
     fn complete(&mut self, block: bool) -> Vec<Completion>;
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
-    /// Return input from a completion abandoned after the host read it.
-    fn restore_stdin(&mut self, bytes: Vec<u8>);
+    /// Return input a completion read from stream position `at` and no task took.
+    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
     fn network(&mut self, request: NetRequest) -> NetOutcome;
     fn entropy(&mut self) -> u64;
@@ -745,8 +746,8 @@ impl RuntimeDriver for ProductionDriver<'_> {
         trace!(self, format!("host.abandon:#{}", op.0));
     }
 
-    fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        self.host.restore_stdin(bytes);
+    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.host.restore_stdin(at, bytes);
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
@@ -826,6 +827,7 @@ pub struct SimulationDriver {
     pub roots: BTreeSet<String>,
     /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
     pub stdin: VecDeque<u8>,
+    stdin_runs: StdinRuns,
     pub scripts: Vec<ScriptedProcess>,
     pub network: ScriptedNetwork,
     pub stdout: Vec<u8>,
@@ -882,6 +884,7 @@ impl SimulationDriver {
             read_only: BTreeSet::new(),
             roots: BTreeSet::new(),
             stdin: VecDeque::new(),
+            stdin_runs: StdinRuns::default(),
             scripts: Vec::new(),
             network: ScriptedNetwork::default(),
             stdout: Vec::new(),
@@ -932,6 +935,7 @@ impl SimulationDriver {
             .iter()
             .position(|&byte| byte == b'\n')
             .map_or(self.stdin.len(), |at| at + 1);
+        self.stdin_runs.take(end);
         (end > 0).then(|| self.stdin.drain(..end).collect())
     }
 
@@ -1342,6 +1346,7 @@ impl RuntimeDriver for SimulationDriver {
                 let taken = until
                     .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
                     .map_or(window, |at| at + 1);
+                self.stdin_runs.take(taken);
                 Ok(Some(self.stdin.drain(..taken).collect()))
             }
         };
@@ -1581,10 +1586,8 @@ impl RuntimeDriver for SimulationDriver {
         self.event(format!("host.abandon:#{}", op.0));
     }
 
-    fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        for byte in bytes.into_iter().rev() {
-            self.stdin.push_front(byte);
-        }
+    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.stdin_runs.restore(&mut self.stdin, at, bytes);
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {

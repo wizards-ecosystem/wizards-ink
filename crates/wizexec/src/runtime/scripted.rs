@@ -268,17 +268,23 @@ impl SimulationDriver {
                 } else {
                     usize::try_from(count.min(limit)).unwrap_or(usize::MAX)
                 };
+                let at = self.stdin_runs.position();
                 if limit == 0 {
-                    return Ok(Reply::Stdin(Some(Vec::new())));
+                    return Ok(Reply::Stdin {
+                        octets: Some(Vec::new()),
+                        at,
+                    });
                 }
                 let window = limit.min(self.stdin.len());
                 let marker = if line { Some(b'\n') } else { until };
                 let taken = marker
                     .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
                     .map_or(window, |at| at + 1);
-                Ok(Reply::Stdin(
-                    (taken > 0).then(|| self.stdin.drain(..taken).collect()),
-                ))
+                self.stdin_runs.take(taken);
+                Ok(Reply::Stdin {
+                    octets: (taken > 0).then(|| self.stdin.drain(..taken).collect()),
+                    at,
+                })
             }
             HostOp::Read { pipe, max } => {
                 let Some(Pipe::Output { child, stream }) = self.scripted.pipes.get(&pipe) else {

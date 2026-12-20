@@ -26,6 +26,8 @@ pub(super) struct Saved {
     pub(super) stack: Rc<Vec<StackEntry>>,
     pub(super) fuel: u32,
     pub(super) unwind: Option<Unwind>,
+    /// It gave up its slice in no operation, so a scope failure reaches it where it resumes.
+    pub(super) yielded: bool,
 }
 
 pub(super) struct PendingTask {
@@ -183,6 +185,8 @@ pub(super) struct Scope {
     pub(super) results: ScopeResults,
     /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
     pub(super) domain: Option<Domain>,
+    /// Where it opened, which is where an unwind waits for its children.
+    pub(super) site: Site,
 }
 
 impl Scope {
@@ -346,7 +350,7 @@ impl Vm<'_> {
         self.push_owned_frame(body, Vec::new(), captures, ret, site, permit)
     }
 
-    pub(super) fn open_scope(&mut self) {
+    pub(super) fn open_scope(&mut self, site: Site) {
         let frame = self.frames.len() - 1;
         let scope = Scope {
             owner: self.current_key(),
@@ -362,6 +366,7 @@ impl Vm<'_> {
             failure: None,
             results: ScopeResults::default(),
             domain: None,
+            site,
         };
         let id = if let Some(id) = self.free_scopes.pop_first() {
             self.scopes[id] = Some(scope);
@@ -431,6 +436,18 @@ impl Vm<'_> {
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
         if self.cancellation_checkpoint(site, anchor) {
             return Some(self.cancellation(site));
+        }
+        self.scope_failure(site, anchor)
+    }
+
+    /// The failure of a scope the current task owns outside any cleanup that shields it from it.
+    pub(super) fn scope_failure(
+        &mut self,
+        site: Site,
+        anchor: Option<crate::coverage::CodeAnchor>,
+    ) -> Option<Box<Panic>> {
+        if !self.dirty.is_empty() {
+            return None;
         }
         let open = &self.task(self.current).open;
         let floor = self.cleanup_floor().min(open.len());

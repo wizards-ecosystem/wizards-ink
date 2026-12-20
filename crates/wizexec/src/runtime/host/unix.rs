@@ -15,8 +15,8 @@ use rustix::time::Timespec;
 
 use super::net::Net;
 use super::{
-    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, Stdio,
-    TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, StdinRuns,
+    Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
 use crate::runtime::network::{NetOutcome, NetRequest};
@@ -32,6 +32,7 @@ pub(super) struct Os {
     pending: Vec<Pending>,
     stdin: Option<OwnedFd>,
     stdin_backlog: VecDeque<u8>,
+    stdin_runs: StdinRuns,
     net: Net,
 }
 
@@ -48,6 +49,7 @@ enum Pending {
         until: Option<u8>,
         line: bool,
         bytes: Vec<u8>,
+        at: u64,
     },
     Read {
         op: OpId,
@@ -211,6 +213,7 @@ impl Os {
                     until: *until,
                     line: *line,
                     bytes: Vec::new(),
+                    at: 0,
                 }
             }
             HostOp::Read { pipe, max } => {
@@ -248,8 +251,8 @@ impl Os {
         let mut kept = Vec::new();
         for pending in std::mem::take(&mut self.pending) {
             if pending.op() == op {
-                if let Pending::Stdin { bytes, .. } = pending {
-                    self.restore_stdin(bytes);
+                if let Pending::Stdin { bytes, at, .. } = pending {
+                    self.restore_stdin(at, bytes);
                 }
             } else {
                 kept.push(pending);
@@ -259,10 +262,8 @@ impl Os {
         self.net.abandon(op);
     }
 
-    pub(super) fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        for byte in bytes.into_iter().rev() {
-            self.stdin_backlog.push_front(byte);
-        }
+    pub(super) fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.stdin_runs.restore(&mut self.stdin_backlog, at, bytes);
     }
 
     pub(super) fn pending(&self) -> usize {
@@ -349,13 +350,14 @@ impl Os {
                     until,
                     line,
                     bytes,
+                    at,
                     ..
                 } => {
                     if stdin_active {
                         None
                     } else {
                         stdin_active = true;
-                        self.attempt_stdin(*count, *until, *line, bytes)
+                        self.attempt_stdin(*count, *until, *line, bytes, at)
                     }
                 }
                 Pending::Read { pipe, buffer, .. } => match self.pipes.get(pipe) {
@@ -399,6 +401,7 @@ impl Os {
         until: Option<u8>,
         line: bool,
         bytes: &mut Vec<u8>,
+        at: &mut u64,
     ) -> Option<io::Result<Reply>> {
         let limit = if line {
             usize::MAX
@@ -406,15 +409,25 @@ impl Os {
             usize::try_from(count).unwrap_or(usize::MAX)
         };
         let delimiter = if line { Some(b'\n') } else { until };
+        if bytes.is_empty() {
+            *at = self.stdin_runs.position();
+        }
         if limit == 0 {
-            return Some(Ok(Reply::Stdin(Some(Vec::new()))));
+            return Some(Ok(Reply::Stdin {
+                octets: Some(Vec::new()),
+                at: *at,
+            }));
         }
         let mut read_once = false;
         loop {
             while let Some(byte) = self.stdin_backlog.pop_front() {
+                self.stdin_runs.take(1);
                 bytes.push(byte);
                 if bytes.len() == limit || delimiter == Some(byte) {
-                    return Some(Ok(Reply::Stdin(Some(std::mem::take(bytes)))));
+                    return Some(Ok(Reply::Stdin {
+                        octets: Some(std::mem::take(bytes)),
+                        at: *at,
+                    }));
                 }
             }
             if read_once {
@@ -439,7 +452,10 @@ impl Os {
             match rustix::io::read(input, &mut chunk[..wanted]) {
                 Ok(0) => {
                     let found = (!bytes.is_empty()).then(|| std::mem::take(bytes));
-                    return Some(Ok(Reply::Stdin(found)));
+                    return Some(Ok(Reply::Stdin {
+                        octets: found,
+                        at: *at,
+                    }));
                 }
                 Ok(read) => {
                     self.stdin_backlog.extend(&chunk[..read]);

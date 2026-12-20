@@ -9,9 +9,11 @@ impl Scheduler<'_, '_> {
         }
         loop {
             self.signal();
-            if !self.host_ops.is_empty() {
+            let mut stuck = self.host_ops.is_empty();
+            if !stuck {
                 let idle = self.ready.is_empty();
                 let completions = self.driver.complete(idle);
+                stuck = idle && completions.is_empty() && !self.signal();
                 for completion in completions {
                     let Some(key) = self.host_ops.remove(&completion.op) else {
                         completion.discard(self.driver);
@@ -29,15 +31,15 @@ impl Scheduler<'_, '_> {
             if let Some(slot) = self.ready.next(self.driver) {
                 return slot;
             }
-            if self.host_ops.is_empty() {
+            if stuck {
                 self.stall();
             }
         }
     }
 
-    fn signal(&mut self) {
+    fn signal(&mut self) -> bool {
         let Some(signal) = self.driver.signal() else {
-            return;
+            return false;
         };
         for task in self.tasks.iter_mut().flatten() {
             task.stalled = false;
@@ -52,6 +54,7 @@ impl Scheduler<'_, '_> {
         } else {
             self.cancel(TaskKey::ROOT);
         }
+        true
     }
 
     pub(super) fn terminate(&mut self, exit: Termination) {

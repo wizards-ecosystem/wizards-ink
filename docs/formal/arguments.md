@@ -182,7 +182,8 @@ authority origins and facets, so `auth(b) ⊆ proj(σ_φ(S(residual)))`, and J2 
   the operation needs, which is `auth(b)`. A narrowing from the root carries the effect of the
   rights it asks for. `fs-close` and the release of a directory handle carry none.
 - *Environment, clock, random, console, secrets*: each issues its one request (`env(name)`,
-  `now`, `monotonic`, `sleep`, `entropy`, `stdout`, `stderr`, `stdin`, `secret-bytes`), and its
+  `now`, `monotonic`, `sleep`, `entropy`, `stdout`, `stderr`, `stdin` for a line or `stdin-read` for
+  `read_bytes` and `read_until`, `secret-bytes`), and its
   descriptor carries `env`, `time`, `random`, `io` or `secrets`. The narrowings (`env.vars`,
   `env.only`, `time.clock`, `random.source`, `io.console`, `secrets.source`) issue no request and
   carry nothing.
@@ -1445,9 +1446,11 @@ Take `M` well formed with no `result`.
 
 - *No task is current.* If `ready` is nonempty, `[R-SCHEDULE]` sends `choose`, and T-2 gives a
   listed id. If `ready` is empty and an operation is outstanding, the scheduler calls
-  `complete(true)` (`[P-DRIVER]`). If neither, and a nonretired task is blocked, `[R-DEADLOCK]`
-  applies. If none is blocked either, every task has retired; the root's retirement was its
-  last frame leaving, which is `[R-MAIN]`'s step, so `result` is present, a contradiction.
+  `complete(true)` (`[P-DRIVER]`); when that answers nothing and `signal` answers none, no
+  outstanding operation can complete and `[R-DEADLOCK]` applies as below. If neither, and a
+  nonretired task is blocked, `[R-DEADLOCK]` applies. If none is blocked either, every task has
+  retired; the root's retirement was its last frame leaving, which is `[R-MAIN]`'s step, so
+  `result` is present, a contradiction.
 - *The current task's fuel is zero.* `[R-SCHEDULE]` deschedules it, except inside a constant's
   root frame or a dirty entry, which continue below.
 - *Control `eval(e)`, `e` not a value.* By T-B, `e = E[r]`, and by W1 `r` is typed. By cases on

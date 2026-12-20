@@ -1177,8 +1177,8 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn abandon(&mut self, op: crate::runtime::host::OpId) {
         self.inner.abandon(op);
     }
-    fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        self.inner.restore_stdin(bytes);
+    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.inner.restore_stdin(at, bytes);
     }
     fn process(
         &mut self,

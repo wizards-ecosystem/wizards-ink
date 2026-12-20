@@ -1,0 +1,12 @@
+// run
+// rules: R-DEADLOCK, P-DRIVER, P-NET
+// allow: io, net.listen:127.0.0.1:8080
+import std.net
+
+fn main(caps: Caps) uses io, net.listen {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    var listener = net.listen(host, 8080).unwrap()
+    print("listening")
+    let _ = net.accept(&listener)
+    print("accepted")
+}

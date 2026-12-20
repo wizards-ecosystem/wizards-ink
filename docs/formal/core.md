@@ -874,16 +874,22 @@ choose(runnable-task-ids, event)
 
 `submit(op)` answers a fresh operation id and `complete(block)` answers the completions of
 submitted, unabandoned operations, each exactly once; with `block`, it answers at least one
-when an operation is outstanding. Every wait on the host is an `op`: the task submits it and
-parks (`WaitReason::Host`), and no host request parks a task any other way. The scheduler calls
-`complete(false)` once per scheduling turn while `ready` is nonempty and `complete(true)` when
-`ready` is empty and an operation is outstanding, and a task whose operation completes is
+when an outstanding operation can still complete. Only simulation knows that none can, as for
+an accept no scripted peer will claim or a read on a connection nobody writes, and then it
+answers none; a production driver cannot know it, since a real peer may always act, and keeps
+waiting. Every wait on the host is an `op`: the task
+submits it and parks (`WaitReason::Host`), and no host request parks a task any other way. The
+scheduler calls `complete(false)` once per scheduling turn while `ready` is nonempty and
+`complete(true)` when `ready` is empty and an operation is outstanding, and a task whose operation completes is
 appended to `ready` and resumes only when `[R-SCHEDULE]` chooses it, so each completion that
 wakes a task is followed by one `choose` decision, also when that task is the only one; with
-`ready` empty and none outstanding, the stuck-machine rules of section 6 apply. A task that
+`ready` empty and none outstanding, or a `complete(true)` that answers nothing followed by a
+`signal` that answers none, the stuck-machine rules of section 6 apply. A task that
 retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
 operation is dropped; so is the completion of a task cancelled where it resumes, and a dropped
-`stdin` or `stdin-read` completion puts its octets back at the front of standard input.
+`stdin` or `stdin-read` completion puts its octets back into standard input where they were read:
+after the octets read before them that are back too and ahead of every octet read after them, so
+standard input comes back in the order it was read, whatever order the dropping tasks resume in.
 Simulation scripts completions per operation id from its world, records `submit` and each
 completion as trace events, and a scripted fault may shorten, fail or delay one.
 
@@ -940,8 +946,12 @@ does not serve is refused by name, never answered with a default.
   offset of the line's first byte that is not. Either read
   whose operation fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
   with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md))
-  before it submits, returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
-  `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
+  before it submits `stdin-read(n)`, returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and
+  otherwise returns `Some(take(k, σ))` and leaves `drop(k, σ)`, where `k` is `n`, or the smaller count, at least
+  one, of a scripted fault that shortens the operation; so it returns fewer than `n` octets only when `σ` ends or
+  a fault shortens it. `io.read_until(b, n)` submits `stdin-read(n, b)` and is `io.read_bytes(n)` that also stops
+  after the first `b` it takes: its `k` is the smaller of that count and one past the offset of the first `b` in
+  `σ`, and a negative `n` panics with spec/03's `read_until` message. No fault shortens a `stdin` line;
 - each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
   (`[P-CAP]`);
 - filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
@@ -1773,12 +1783,13 @@ lexical release of its last handle. Every linear payload therefore has exactly o
 one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
-task is blocked, and no driver reply is pending, the root receives panic
+task is blocked, and no driver reply is pending or can arrive (`[P-DRIVER]`), the root receives panic
 `every task is blocked: the program cannot make progress`. When nothing can run, each
-unwinding owner parked for its own children at a scope its unwind is leaving is woken in
-turn, innermost first, and its wait ends under `[R-SCOPE]`; an owner blocked inside a
-cleanup `close` stays blocked like any task. Then a root parked in a wait is woken and
-receives the panic at the operation
+unwinding owner parked for its own children at a scope its unwind is leaving, or held there
+under `[R-CHILD-FAIL]`, is woken in turn, innermost first, and its wait ends under `[R-SCOPE]`;
+an owner held at an ordinary scope exit is not unwinding and waits like any blocked task, and an
+owner blocked inside a cleanup `close` stays blocked like any task. Then a root parked in a wait
+is woken and receives the panic at the operation
 it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
 before the machine reports. Its unwind may itself unblock cleanup work; the machine
 reports only after that unwind reaches quiescence. A task in an actor's line or

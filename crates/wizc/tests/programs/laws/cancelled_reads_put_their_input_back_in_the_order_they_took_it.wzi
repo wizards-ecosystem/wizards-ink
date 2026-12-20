@@ -1,0 +1,31 @@
+// run
+// stdin: l1\nl2\nl3\n
+// rules: P-DRIVER, P-HOST, R-CANCEL-TASK, R-CANCEL
+import std.io
+import std.time
+
+fn line(read: Result<String?, Utf8Error>) -> String {
+    match read {
+        Ok(Some(text)) => text
+        Ok(None) => "ended"
+        Err(_) => "?"
+    }
+}
+
+fn main() uses io, time {
+    scope {
+        let first = spawn {
+            let _ = io.read_line()
+        }
+        let second = spawn {
+            let _ = io.read_line()
+        }
+        time.sleep_ms(0)
+        first.cancel()
+        second.cancel()
+    }
+    let one = line(io.read_line())
+    let two = line(io.read_line())
+    let three = line(io.read_line())
+    print("{one} {two} {three}")
+}

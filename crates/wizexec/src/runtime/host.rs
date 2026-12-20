@@ -128,18 +128,73 @@ pub enum ExitStatus {
 #[derive(Debug)]
 pub enum Reply {
     Done,
-    Stdin(Option<Vec<u8>>),
+    /// Standard input's octets, `None` once it has ended, read from stream position `at`.
+    Stdin {
+        octets: Option<Vec<u8>>,
+        at: u64,
+    },
     Bytes(Vec<u8>),
     Count(u64),
     Exit(ExitStatus),
-    Socket { handle: Handle, peer: String },
-    Listening { handle: Handle, port: u16 },
+    Socket {
+        handle: Handle,
+        peer: String,
+    },
+    Listening {
+        handle: Handle,
+        port: u16,
+    },
 }
 
 #[derive(Debug)]
 pub struct Completion {
     pub op: OpId,
     pub result: io::Result<Reply>,
+}
+
+/// The stream positions of the octets at the front of standard input: each run a dropped read put back, at the
+/// position it was read from, ahead of the octets no read has taken, the first of which is at `next`.
+#[derive(Debug, Default)]
+pub struct StdinRuns {
+    runs: VecDeque<(u64, usize)>,
+    next: u64,
+}
+
+impl StdinRuns {
+    /// The stream position of the octet a read takes next.
+    pub fn position(&self) -> u64 {
+        self.runs.front().map_or(self.next, |&(at, _)| at)
+    }
+
+    /// A read took `count` octets from the front of standard input.
+    pub fn take(&mut self, mut count: usize) {
+        while count > 0 {
+            let Some(run) = self.runs.front_mut() else {
+                self.next += count as u64;
+                return;
+            };
+            let taken = count.min(run.1);
+            run.0 += taken as u64;
+            run.1 -= taken;
+            count -= taken;
+            if run.1 == 0 {
+                self.runs.pop_front();
+            }
+        }
+    }
+
+    /// Puts back the octets a read took at stream position `at`, ahead of every octet read after them.
+    pub fn restore(&mut self, input: &mut VecDeque<u8>, at: u64, octets: Vec<u8>) {
+        if octets.is_empty() {
+            return;
+        }
+        let index = self.runs.partition_point(|&(run, _)| run < at);
+        let offset: usize = self.runs.range(..index).map(|&(_, len)| len).sum();
+        let rest = input.split_off(offset);
+        self.runs.insert(index, (at, octets.len()));
+        input.extend(octets);
+        input.extend(rest);
+    }
 }
 
 impl Completion {
@@ -149,7 +204,10 @@ impl Completion {
             Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
                 let _ = driver.network(NetRequest::Close { handle });
             }
-            Ok(Reply::Stdin(Some(bytes))) => driver.restore_stdin(bytes),
+            Ok(Reply::Stdin {
+                octets: Some(bytes),
+                at,
+            }) => driver.restore_stdin(at, bytes),
             _ => {}
         }
     }
@@ -157,8 +215,11 @@ impl Completion {
     pub fn render(&self) -> String {
         let outcome = match &self.result {
             Ok(Reply::Done) => "Ok".to_string(),
-            Ok(Reply::Stdin(Some(bytes))) => format!("Ok({} stdin bytes)", bytes.len()),
-            Ok(Reply::Stdin(None)) => "Ok(stdin EOF)".to_string(),
+            Ok(Reply::Stdin {
+                octets: Some(bytes),
+                ..
+            }) => format!("Ok({} stdin bytes)", bytes.len()),
+            Ok(Reply::Stdin { octets: None, .. }) => "Ok(stdin EOF)".to_string(),
             Ok(Reply::Bytes(bytes)) => format!("Ok({} bytes)", bytes.len()),
             Ok(Reply::Count(count)) => format!("Ok({count})"),
             Ok(Reply::Exit(ExitStatus::Exited(code))) => format!("Ok(Exited({code}))"),
@@ -298,7 +359,10 @@ impl HostIo {
         {
             self.ready.push_back(Completion {
                 op: id,
-                result: Ok(Reply::Stdin((!*line && *count == 0).then(Vec::new))),
+                result: Ok(Reply::Stdin {
+                    octets: (!*line && *count == 0).then(Vec::new),
+                    at: 0,
+                }),
             });
             return id;
         }
@@ -330,7 +394,10 @@ impl HostIo {
                     Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) => {
                         let _ = self.os.network(&NetRequest::Close { handle });
                     }
-                    Ok(Reply::Stdin(Some(bytes))) => self.os.restore_stdin(bytes),
+                    Ok(Reply::Stdin {
+                        octets: Some(bytes),
+                        at,
+                    }) => self.os.restore_stdin(at, bytes),
                     _ => {}
                 }
             } else {
@@ -340,9 +407,9 @@ impl HostIo {
         self.os.abandon(op);
     }
 
-    pub fn restore_stdin(&mut self, bytes: Vec<u8>) {
+    pub fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
         if !self.closed_stdin {
-            self.os.restore_stdin(bytes);
+            self.os.restore_stdin(at, bytes);
         }
     }
 

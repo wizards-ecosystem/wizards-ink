@@ -1134,7 +1134,7 @@ impl Vm<'_> {
                 return Ok(Step::Leave(None));
             }
             Op::ScopeEnter => {
-                self.open_scope();
+                self.open_scope(Site { module, span });
                 return Ok(Step::Leave(None));
             }
             Op::ScopeExit => {

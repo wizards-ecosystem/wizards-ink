@@ -1,0 +1,42 @@
+// run
+// rules: R-SCOPE, R-CHILD-FAIL, R-UNWIND, R-DOMAIN-FAIL
+import std.time
+
+fn fail() {
+    panic("x")
+}
+
+resource Probe {
+    messages: Channel<Int>
+}
+
+fn close(probe: Probe) uses io {
+    match probe {
+        Probe(messages: messages) => {
+            scope {
+                let _ = spawn fail()
+                let _: Int? = messages.receive()
+                print("got")
+            }
+        }
+    }
+}
+
+fn send_later(messages: Channel<Int>) uses time {
+    time.sleep_ms(0)
+    messages.send(1)
+}
+
+fn main() uses io, time {
+    let messages: Channel<Int> = channel(0)
+    let outcome = supervise {
+        scope {
+            let _ = spawn send_later(messages)
+            let _ = Probe(messages: messages)
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("supervised: {fault.message()}")
+    }
+}

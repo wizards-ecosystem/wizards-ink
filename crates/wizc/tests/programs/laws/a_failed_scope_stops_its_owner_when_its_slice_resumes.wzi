@@ -1,0 +1,16 @@
+// run
+// rules: R-SCHEDULE, R-CHILD-FAIL
+fn fail() {
+    panic("boom")
+}
+
+fn main() uses io {
+    scope {
+        let _ = spawn fail()
+        var i = 0
+        while i < 6000 {
+            i += 1
+        }
+        print("done")
+    }
+}

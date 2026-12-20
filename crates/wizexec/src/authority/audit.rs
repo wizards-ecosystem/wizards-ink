@@ -644,8 +644,8 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
     }
-    fn restore_stdin(&mut self, bytes: Vec<u8>) {
-        self.inner.restore_stdin(bytes);
+    fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+        self.inner.restore_stdin(at, bytes);
     }
     fn signal(&mut self) -> Option<crate::runtime::host::HostSignal> {
         self.inner.signal()

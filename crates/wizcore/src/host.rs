@@ -4,8 +4,9 @@ pub trait Host {
     fn submit(&mut self, operation: HostOp) -> u64;
     fn complete(&mut self, block: bool) -> Vec<(u64, io::Result<Reply>)>;
     fn abandon(&mut self, operation: u64);
-    /// Puts the octets of a standard-input completion no task took back at the front of standard input.
-    fn restore_stdin(&mut self, octets: Vec<u8>);
+    /// Puts the octets a standard-input completion read from stream position `at` and no task took back into
+    /// standard input, ahead of every octet read after them.
+    fn restore_stdin(&mut self, at: u64, octets: Vec<u8>);
     fn process(&mut self, request: ProcRequest) -> io::Result<ProcReply>;
     fn network(&mut self, request: NetRequest) -> io::Result<()>;
 }
@@ -35,8 +36,11 @@ pub enum ExitStatus {
 pub enum Reply {
     Done,
     Bytes(Vec<u8>),
-    /// Standard input's octets, `None` once it has ended.
-    Stdin(Option<Vec<u8>>),
+    /// Standard input's octets, `None` once it has ended, read from stream position `at`.
+    Stdin {
+        octets: Option<Vec<u8>>,
+        at: u64,
+    },
     Count(u64),
     Exit(ExitStatus),
     Socket {

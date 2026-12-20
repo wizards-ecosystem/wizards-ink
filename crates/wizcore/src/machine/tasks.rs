@@ -253,6 +253,29 @@ fn carries_deadlock(failure: &Failure) -> bool {
         || render::causes(failure).any(|cause| cause.kind == Kind::Deadlock)
 }
 
+/// `[R-SCOPE]`: a child's failure attached to a primary that carries the deadlock brings no second copy of it.
+fn attach_child_failure(primary: &mut Failure, mut failure: Failure) {
+    if carries_deadlock(primary) {
+        drop_deadlocks(&mut failure);
+        if failure.kind == Kind::Deadlock {
+            primary.suppressed.append(&mut failure.suppressed);
+            return;
+        }
+    }
+    primary.suppressed.push(failure);
+}
+
+fn drop_deadlocks(failure: &mut Failure) {
+    for mut cause in std::mem::take(&mut failure.suppressed) {
+        drop_deadlocks(&mut cause);
+        if cause.kind == Kind::Deadlock {
+            failure.suppressed.append(&mut cause.suppressed);
+        } else {
+            failure.suppressed.push(cause);
+        }
+    }
+}
+
 impl Failure {
     /// `[R-TERMINATE]` keeps the first exit request primary through the initiator's local unwind.
     fn complete_termination(&mut self, mut failure: Self) {
@@ -367,10 +390,7 @@ impl Machine<'_> {
                 }
             }
             if block && !completed && !self.host_signal() {
-                return Err(self.no_rule(
-                    Rule::PDriver,
-                    "a blocked host wait returned without a completion or signal",
-                ));
+                return self.deadlock();
             }
         }
         if self.ready.is_empty() {
@@ -885,7 +905,7 @@ impl Machine<'_> {
         if let Some(failure) = state.failure
             && let Pending::Signal(Signal::Fail(primary)) = &mut pending
         {
-            primary.suppressed.push(*failure);
+            attach_child_failure(primary, *failure);
         }
         let me = self.me();
         let parent = self.task(me).scope;
@@ -1306,7 +1326,10 @@ impl Machine<'_> {
                 self.fire(Rule::PDriver);
                 let _ = self.driver.network(NetRequest::Close { handle });
             }
-            Ok(Reply::Stdin(Some(octets))) => self.driver.restore_stdin(octets),
+            Ok(Reply::Stdin {
+                octets: Some(octets),
+                at,
+            }) => self.driver.restore_stdin(at, octets),
             _ => {}
         }
     }
@@ -1726,6 +1749,9 @@ impl Machine<'_> {
         if let Some(root) = self.tasks[0].as_ref()
             && matches!(root.state, State::Blocked(_) | State::Waiting(_))
         {
+            if let State::Blocked(wait @ Wait::Host(_)) = root.state {
+                self.unlink(0, wait);
+            }
             self.fire(Rule::RDeadlock);
             self.task_mut(0).deadlocked = true;
             self.wake(0);
@@ -1734,6 +1760,7 @@ impl Machine<'_> {
         Err(self.no_rule(Rule::RDeadlock, "nothing can run and no root waits"))
     }
 
+    /// Parked, or held under `[R-CHILD-FAIL]`, at a scope its unwind is leaving.
     fn unwinding_owner(&self, id: u32) -> bool {
         let Some(task) = self.tasks[id as usize].as_ref() else {
             return false;
@@ -1741,15 +1768,17 @@ impl Machine<'_> {
         let Some(regs) = &task.regs else {
             return false;
         };
-        matches!(task.state, State::Blocked(Wait::Scope(_)))
-            && matches!(
-                regs.frames.last(),
-                Some(Frame::Op(Op::Leave {
-                    pending: Pending::Signal(Signal::Fail(_)),
-                    stuck: false,
-                    ..
-                }))
-            )
+        matches!(
+            task.state,
+            State::Blocked(Wait::Scope(_)) | State::Waiting(_)
+        ) && matches!(
+            regs.frames.last(),
+            Some(Frame::Op(Op::Leave {
+                pending: Pending::Signal(Signal::Fail(_)),
+                stuck: false,
+                ..
+            }))
+        )
     }
 
     /// Whether `task` was started, through scopes, by `ancestor`.

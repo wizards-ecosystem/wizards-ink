@@ -164,6 +164,9 @@ struct Scope {
     children: BTreeMap<usize, TaskKey>,
     handles: Vec<Handle>,
     failure: Option<Failure>,
+    opened: (bool, u32),
+    /// Its owner leaves it unwinding a failure of its own rather than waiting out this scope's failure.
+    unwinding: bool,
 }
 
 impl Scope {
@@ -197,7 +200,19 @@ struct Runnable {
     cancelling: bool,
     stalled: bool,
     /// The scope whose child failed, which holds this owner out of `ready` until its last child retires.
-    held: Option<usize>,
+    held: Option<Held>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Scope(usize),
+    Detached,
+}
+
+impl Held {
+    fn of(scope: Option<usize>) -> Self {
+        scope.map_or(Self::Detached, Self::Scope)
+    }
 }
 
 impl Runnable {
@@ -232,6 +247,17 @@ impl Runnable {
         matches!(self.request, Request::Wait(_))
             && self.completion.is_none()
             && self.state.shielded()
+    }
+
+    /// Whether a failure of scope `index` reaches this task: no cleanup it is in began after that scope opened.
+    fn delivers(&self, index: usize) -> bool {
+        let (unwinding, closes) = self.state.cleanup_depth();
+        let (opened_unwinding, opened_closes) = self.scopes[index].opened;
+        if unwinding {
+            opened_unwinding
+        } else {
+            opened_closes == closes
+        }
     }
 
     fn children(&self) -> impl Iterator<Item = TaskKey> + '_ {
@@ -503,20 +529,19 @@ impl Scheduler<'_, '_> {
         let shielded = task.state.shielded();
         let stalled = std::mem::take(&mut task.stalled);
         let mut interrupted = None;
+        let mut held_here = false;
         if task.state.discarding {
             interrupted = Some(Failure::new(Cause::Interrupted));
         } else if stalled {
             interrupted = Some(task.deadlock());
-        } else if !shielded {
-            if task.cancelling {
-                interrupted = Some(Failure::new(Cause::Interrupted));
-            } else if let Some(scope) = task
-                .scopes
-                .iter_mut()
-                .find(|s| s.boundary == Boundary::Guest && s.failure.is_some())
-            {
-                interrupted = scope.failure.take();
-            }
+        } else if task.cancelling && !shielded {
+            interrupted = Some(Failure::new(Cause::Interrupted));
+        } else if let Some(index) = (0..task.scopes.len()).find(|&index| {
+            let scope = &task.scopes[index];
+            scope.boundary == Boundary::Guest && scope.failure.is_some() && task.delivers(index)
+        }) {
+            interrupted = task.scopes[index].failure.take();
+            held_here = index + 1 == task.scopes.len();
         }
         if let Some(error) = interrupted {
             task.leave_wait(&mut self.host_ops, self.driver);
@@ -537,6 +562,7 @@ impl Scheduler<'_, '_> {
                 return Progress::Resume(Reply::Failed(error));
             }
             let scope = task.scopes.last_mut().expect("closing a task scope");
+            scope.unwinding |= !held_here;
             if scope.boundary == Boundary::Domain {
                 scope.boundary = Boundary::Aborting;
                 if let Some(inner) = scope.failure.replace(error) {
@@ -579,7 +605,10 @@ impl Scheduler<'_, '_> {
                 if task.scopes.try_reserve(1).is_err() {
                     Reply::Failed(fiber::exhausted())
                 } else {
-                    task.scopes.push(Scope::default());
+                    task.scopes.push(Scope {
+                        opened: task.state.cleanup_depth(),
+                        ..Scope::default()
+                    });
                     Reply::Ready
                 }
             }
@@ -590,6 +619,7 @@ impl Scheduler<'_, '_> {
                 }
                 task.scopes.push(Scope {
                     boundary: Boundary::Domain,
+                    opened: task.state.cleanup_depth(),
                     ..Scope::default()
                 });
                 match self.spawn(task, spawn) {
@@ -691,15 +721,17 @@ impl Scheduler<'_, '_> {
             .tasks
             .get_task_mut(parent.owner)
             .expect("a child has a live scope owner");
-        if failed && parent.scope.is_some() && !owner.keeps_host_wait() {
+        if failed
+            && (parent.scope.is_some_and(|index| owner.delivers(index)) || !owner.keeps_host_wait())
+        {
             owner.leave_wait(&mut self.host_ops, self.driver);
-            owner.held = parent.scope;
+            owner.held = Some(Held::of(parent.scope));
             self.ready.remove(parent.owner.slot as usize);
         }
         let wake = match owner.held {
-            Some(_) => owner.held == parent.scope && quiescent,
+            Some(held) => held == Held::of(parent.scope) && quiescent,
             None => match owner.request {
-                Request::Finish => parent.scope.is_none(),
+                Request::Finish => parent.scope.is_none() && quiescent,
                 Request::Scope(ScopeAction::Exit | ScopeAction::Unwind, _)
                 | Request::Supervise(_) => top && quiescent,
                 Request::Join(handle) => handle == parent.handle,
