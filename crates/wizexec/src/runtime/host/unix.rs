@@ -276,7 +276,8 @@ impl Os {
                     .restore(&mut self.stdin_backlog, &held_runs, std::mem::take(held));
             }
         }
-        self.stdin_runs.restore(&mut self.stdin_backlog, runs, bytes);
+        self.stdin_runs
+            .restore(&mut self.stdin_backlog, runs, bytes);
     }
 
     pub(super) fn pending(&self) -> usize {

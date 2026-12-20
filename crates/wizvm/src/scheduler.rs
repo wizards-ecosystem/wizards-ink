@@ -421,7 +421,11 @@ impl Vm<'_> {
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
                 self.drop_host_wait();
-                if self.unwind.as_ref().is_some_and(|unwind| unwind.waiting.is_none()) {
+                if self
+                    .unwind
+                    .as_ref()
+                    .is_some_and(|unwind| unwind.waiting.is_none())
+                {
                     // The unwind's own wait for its children takes the deadlock when it parks again.
                     self.task_mut(id).stalled = true;
                 } else {

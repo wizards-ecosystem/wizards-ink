@@ -506,7 +506,8 @@ impl Os {
     }
 
     pub(super) fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
-        self.stdin_runs.restore(&mut self.stdin_backlog, runs, bytes);
+        self.stdin_runs
+            .restore(&mut self.stdin_backlog, runs, bytes);
     }
 
     fn transfer(
