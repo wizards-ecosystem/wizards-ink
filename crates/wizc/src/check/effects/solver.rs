@@ -21,8 +21,8 @@ use wizir::ids::{FnId, ModuleId};
 use super::summary::OrderedSet;
 use super::walker::{Outcome, Position, Walk, WalkInputs};
 use super::{
-    BodyEffects, EffectAnalysis, EffectSource, FnEffects, SlotEffects, ambient, module_ast,
-    tables_mut, tables_of, verify,
+    BodyEffects, EffectAnalysis, FnEffects, SlotEffects, ambient, module_ast, tables_mut,
+    tables_of, verify,
 };
 
 struct Progress<'counters> {
