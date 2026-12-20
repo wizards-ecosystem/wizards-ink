@@ -18,8 +18,12 @@ import wirm.Span
 /// A copy can move only when the old value is dead on every successor. The
 /// instruction still reads it, so that change cannot alter any live-in set.
 /// A split that needs the value on only one edge releases it on the other.
-/// A shadowed binding is never moved: its value is released wherever it dies.
+/// A shadowed binding is never moved, and neither it nor a temporary keeps a value past its last
+/// read: each is released wherever its value dies.
 pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) {
+    if b.ops.len() == 0 {
+        return
+    }
     let owners = strengthen.owners(program, b, movable)
     let kept = strengthen.retained(b, owners)
     let copies = strengthen.sites(b, kept)
@@ -28,18 +32,9 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
     let projections = projected_bases(b)
     let shadowed = shadowed_slots(program, b)
-    let edges = splits.len() != 0 || projections.len() != 0
-    if !edges && copies.len() == 0 && snapshots.len() == 0 && shadowed.len() == 0 {
-        return
-    }
     var flows = ownership_flow.flows_with_plans(program, b)
-    var drops = Set<Int>()
-    if edges || shadowed.len() > 0 {
-        ownership_flow.read_borrowed_roots(b, next, &flows)
-    }
-    if edges {
-        drops = candidates(program, b, flows, owners)
-    }
+    ownership_flow.read_borrowed_roots(b, next, &flows)
+    var drops = candidates(program, b, flows, owners)
     for reg in shadowed {
         drops.add(reg)
     }
@@ -64,8 +59,8 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         let reads = projections[reg] ?? []
         let sites = copies[reg] ?? []
         let captured = snapshots[reg] ?? []
-        if splits.len() + reads.len() + sites.len() + captured.len() == 0
-            && !shadowed.contains(reg) {
+        let dies = shadowed.contains(reg) || reg >= b.shadow_end
+        if splits.len() + reads.len() + sites.len() + captured.len() == 0 && !dies {
             continue
         }
         let live = ownership_flow.live_in(indexed, reg)
@@ -93,10 +88,21 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         if !drops.contains(reg) {
             continue
         }
-        if shadowed.contains(reg) {
+        let counted = if reg >= b.shadow_end {
+            Some(counted_after(b, indexed, next, reg))
+        } else {
+            None
+        }
+        let releasable = fn(pc: Int) -> Bool {
+            match counted {
+                Some(found) => found[pc]
+                None => true
+            }
+        }
+        if dies {
             for pc in 0..b.ops.len() {
                 if next[pc].len() == 1 && next[pc][0] == pc + 1 && !live.contains(pc + 1)
-                    && holds_after(program, b, indexed.flows[pc], pc, reg) {
+                    && holds_after(program, b, indexed.flows[pc], pc, reg) && releasable(pc) {
                     fallthrough[pc].push(reg)
                 }
             }
@@ -108,6 +114,9 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
             }
         }
         for pc in splits {
+            if !releasable(pc) {
+                continue
+            }
             match (live.contains(next[pc][0]), live.contains(next[pc][1])) {
                 (true, false) => taken[pc].push(reg)
                 (false, true) => fallthrough[pc].push(reg)
@@ -129,6 +138,51 @@ fn move_snapshot(program: inout wirm.Program, b: inout Body, pc: Int, at: Int) {
         list[at] = CaptureSource.Snapshot(wirm.Operand(..source, mode: Moved))
     }
     b.words[word] = wirm.capture_list(&program, list).index
+}
+
+/// Per instruction, whether temporary `reg` holds a counted value after it on every path: the
+/// value an instruction writes as its result has that instruction's class, and any other change
+/// leaves a value this does not know.
+fn counted_after(
+    b: Body,
+    indexed: ownership_flow.Liveness,
+    next: List<List<Int>>,
+    reg: Int,
+) -> List<Bool> {
+    let unknown = -2
+    var after = b.ops.map(fn(_) { -1 })
+    var pending = (0..b.ops.len()).to_list().reversed()
+    var queued = b.ops.map(fn(_) { true })
+    while let Some(pc) = pending.pop() {
+        queued[pc] = false
+        var held = -1
+        for previous in indexed.previous[pc] {
+            let incoming = after[previous]
+            if held == -1 {
+                held = incoming
+            } else if incoming != -1 && incoming != held {
+                held = unknown
+            }
+        }
+        let flow = indexed.flows[pc]
+        let row = b.table.rows[b.ops[pc]]
+        if row.operands.len() > 0 && row.operands[0].kind == RegArg
+            && b.words[b.starts[pc]] == reg && strengthen.writes_whole(b, pc, reg) {
+            held = b.classes[pc]
+        } else if flow.replaced.contains(reg) || flow.updated.contains(reg) {
+            held = unknown
+        }
+        if held != after[pc] {
+            after[pc] = held
+            for successor in next[pc] {
+                if !queued[successor] {
+                    queued[successor] = true
+                    pending.push(successor)
+                }
+            }
+        }
+    }
+    after.map(fn(code) { code == wirm.class_code(Counted) })
 }
 
 /// The shadowed bindings, which no plan names: their shadows are the owners plans name.
@@ -203,7 +257,9 @@ fn candidates(
     for pc in 0..b.ops.len() {
         let plan = program.plans.items[b.unwind[pc]]
         for entry in plan.entries {
-            pinned.add(entry.slot.index)
+            if entry.slot.index < b.shadow_end {
+                pinned.add(entry.slot.index)
+            }
         }
         if let Some(reg) = plan.retiring {
             pinned.add(reg.index)
