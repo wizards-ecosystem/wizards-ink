@@ -1264,6 +1264,15 @@ impl Reader<'_> {
                 methods,
             })
         })?;
+        let distinct = |mut members: Vec<usize>| {
+            members.sort_unstable();
+            members.windows(2).all(|pair| pair[0] != pair[1])
+        };
+        if !distinct(functions.iter().map(|function| function.member).collect())
+            || !distinct(resources.iter().map(|resource| resource.member).collect())
+        {
+            return self.fail("a component declaration names each function and resource member once");
+        }
         Ok(Declaration {
             name,
             artifact,

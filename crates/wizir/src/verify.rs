@@ -7,6 +7,7 @@ mod ownership;
 mod places;
 mod types;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -19,9 +20,6 @@ use crate::code::{
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 use crate::types::{branch_target, falls_through};
-
-/// A function value's type has no parameter modes, so a call through one writes nothing back.
-const INOUT_VALUE: &str = "a function value names no function with an inout parameter";
 
 /// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +98,8 @@ struct BodyVerifier<'program> {
     program: &'program Program,
     body: &'program Body,
     site: CodeLocation,
+    /// The plans this body's frame already admits, each checked once however many instructions name it.
+    plans: RefCell<HashSet<u32>>,
 }
 
 impl BodyVerifier<'_> {
@@ -498,6 +498,9 @@ impl BodyVerifier<'_> {
 
     fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, InvalidBytecode> {
         let plan = self.site.get(&self.program.cleanups, index, invariant)?;
+        if !self.plans.borrow_mut().insert(index) {
+            return Ok(plan);
+        }
         for vacancy in &plan.vacancies {
             self.root(vacancy.root)?;
             self.site.require(
@@ -621,9 +624,11 @@ impl BodyVerifier<'_> {
                     "a function index names an existing function",
                 )?;
                 self.site.require(
-                    inout_parameters(&self.body(self.program.fns[id.0 as usize])?.params)
-                        .is_empty(),
-                    INOUT_VALUE,
+                    self.body(self.program.fns[id.0 as usize])?
+                        .params
+                        .iter()
+                        .all(|param| param.mode == ParamMode::ByValue),
+                    "a function value names a function that takes every parameter by value",
                 )?;
             }
             Op::BuiltinRef(dst, id) => {
@@ -638,7 +643,10 @@ impl BodyVerifier<'_> {
                     !row.wrapper_only,
                     "a wrapper's primitive is called directly, never through a function value",
                 )?;
-                self.site.require(!row.first_inout, INOUT_VALUE)?;
+                self.site.require(
+                    !row.first_inout,
+                    "a function value names no builtin with an inout parameter",
+                )?;
             }
             Op::ConstRef(dst, id) => self.reg_and_entry(
                 dst,
@@ -730,6 +738,21 @@ impl BodyVerifier<'_> {
             Op::Closure(dst, target, index) => {
                 self.reg(dst)?;
                 self.closure(target, index)?;
+                // The body moves a linear capture out when it runs, so it runs once, as a task.
+                if self
+                    .body(target)?
+                    .captures
+                    .iter()
+                    .any(|capture| capture.ownership.is_linear())
+                {
+                    let next = self.site.pc.map(|pc| pc as usize + 1);
+                    self.site.require(
+                        matches!(next.and_then(|next| self.body.code.get(next)),
+                            Some(Op::Spawn(_, closure) | Op::Supervise(_, closure, None))
+                                if *closure == dst),
+                        "a closure that holds a linear capture is spawned, or supervised without a restart, by the next instruction",
+                    )?;
+                }
             }
             Op::ReadPath(dst, local_operand!(src, path, Mode::Copy | Mode::Move)) => {
                 self.regs(&[dst, src])?;
@@ -766,9 +789,14 @@ impl BodyVerifier<'_> {
             }
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
+                let target = self.body(body)?;
                 self.site.require(
-                    self.body(body)?.params.is_empty(),
+                    target.params.is_empty(),
                     "a default body has no parameters",
+                )?;
+                self.site.require(
+                    target.site.is_none(),
+                    "a default body needs no closure environment",
                 )?;
             }
             Op::Format(dst, src, spec) => {
@@ -976,6 +1004,7 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
             program,
             body,
             site: CodeLocation::in_body(index),
+            plans: RefCell::default(),
         }
         .failure_metadata()?;
     }
@@ -1086,6 +1115,7 @@ fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
             program,
             body,
             site: CodeLocation::in_body(index),
+            plans: RefCell::default(),
         };
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
@@ -1215,6 +1245,14 @@ fn table_anchors(program: &Program) -> Result<(), InvalidBytecode> {
         program.paths.first().is_some_and(Vec::is_empty),
         "path entry zero is empty",
     )?;
+    for plan in &program.cleanups {
+        let mut slots: Vec<Reg> = plan.entries.iter().map(|drop| drop.slot).collect();
+        slots.sort_unstable();
+        site.require(
+            slots.windows(2).all(|pair| pair[0] != pair[1]),
+            "a plan names each slot once",
+        )?;
+    }
     site.require(
         u32::try_from(program.dictionary_calls.len()).is_ok()
             && u32::try_from(program.bound_calls.len()).is_ok(),
