@@ -15,13 +15,13 @@ Sections, by the line of this file each starts on:
 - 759: Interfaces and generics
 - 817: Effects and `uses`
 - 856: Capabilities and `main(caps: Caps)`
-- 960: Resources and cleanup
-- 1035: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1201: Tests
-- 1242: Modules and packages
-- 1303: The standard library
-- 1459: The command line
-- 1475: Habits from other languages
+- 966: Resources and cleanup
+- 1041: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1207: Tests
+- 1248: Modules and packages
+- 1309: The standard library
+- 1465: The command line
+- 1481: Habits from other languages
 
 # Writing Wizzy
 
@@ -866,7 +866,13 @@ carry less, and a function handed one holds exactly that. `fs.read_only(caps, pa
 to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside its `size`, which is 0 for a directory. `lstat`
 describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
 (a symbolic link, or a Windows junction). `open_entry` opens the entry itself to read: a link is
-refused where `open_read` follows it, and opening never waits on a pipe. `fs.stat(file)` describes an
+refused where `open_read` follows it, and opening never waits on a pipe. `dir.canonical(path)` follows
+every link along `path` and answers where it leads, as names below `dir` joined by `/` (`.` for `dir`
+itself); a link that leads outside `dir` is `Denied`, never an outside path. `canonical_entry` resolves
+the directory part the same way and keeps the last name as written, unfollowed, so it may name a link
+or a file that does not exist yet. `fs.canonical(path)` and `fs.canonical_entry(path)` take no `Dir`
+and answer an absolute host path; on Windows it is an ordinary `C:\` path where that form names the
+same file, and keeps its `\\?\` prefix otherwise. `fs.stat(file)` describes an
 open `File`, so what a program checks is what it reads; its `read_only` says whether its permissions
 refuse a write. `dir.replace(name, bytes, seen)` publishes a whole file so a reader sees the old
 file or the new one. Pass `None` to create a new file exclusively or the last `lstat` of a regular
@@ -1352,8 +1358,8 @@ sat 1
 | Module | What it holds | Effect |
 | --- | --- | --- |
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
-| `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `console(caps)` | `io` |
-| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read`, `open_entry` and the `File` resource | `fs.read`, `fs.write` |
+| `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `is_terminal(stream)` for an `io.Stream`, `console(caps)` | `io` |
+| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `canonical` and `canonical_entry`, `read_only` and `read_write` (a `Dir`), `open_read`, `open_entry` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)`, `executable()` (the running executable's path) | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |

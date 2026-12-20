@@ -676,6 +676,10 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `File` | `pub opaque resource type File` | type | none | none |
 | `std.fs` | `Kind` | `type Kind` | type | none | none |
 | `std.fs` | `Metadata` | `type Metadata` | type | none | none |
+| `std.fs` | `canonical` | `fn canonical(Dir, String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `canonical` | `fn canonical(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `canonical_entry` | `fn canonical_entry(Dir, String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `canonical_entry` | `fn canonical_entry(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `create_new` | `fn create_new(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `create_private` | `fn create_private(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `exists` | `fn exists(Dir, String) -> Result<Bool, Error>` | primitive | fs.read | state, nonportable |
@@ -713,11 +717,14 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `write_text` | `fn write_text(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write_text` | `fn write_text(String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.io` | `Console` | `pub opaque type Console` | type | none | none |
+| `std.io` | `Stream` | `type Stream` | type | none | none |
 | `std.io` | `console` | `fn console(Caps) -> Console` | primitive | none | none |
 | `std.io` | `eprint` | `fn eprint(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `eprint` | `fn eprint(String) -> ()` | primitive | io | state |
 | `std.io` | `flush` | `fn flush() -> ()` | primitive | io | state |
 | `std.io` | `flush` | `fn flush(Console) -> ()` | primitive | io | state |
+| `std.io` | `is_terminal` | `fn is_terminal(Console, Stream) -> Bool` | primitive | io | state, nonportable |
+| `std.io` | `is_terminal` | `fn is_terminal(Stream) -> Bool` | primitive | io | state, nonportable |
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_bytes` | `fn read_bytes(Console, Int) -> Option<Bytes>` | primitive | io | state, suspend |
 | `std.io` | `read_bytes` | `fn read_bytes(Int) -> Option<Bytes>` | primitive | io | state, suspend |
