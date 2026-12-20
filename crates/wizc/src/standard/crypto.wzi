@@ -655,9 +655,21 @@ fn add_points(p: Point, q: Point) -> Point {
     Point(x: product(e, f), y: product(g, h), z: product(f, g), t: product(e, h))
 }
 
+// RFC 8032 section 5.1.4's doubling, which never reads `t`.
+fn double(p: Point) -> Point {
+    let a = square(p.x)
+    let b = square(p.y)
+    let zz = square(p.z)
+    let c = sum(zz, zz)
+    let h = sum(a, b)
+    let e = difference(h, square(sum(p.x, p.y)))
+    let g = difference(a, b)
+    let f = sum(c, g)
+    Point(x: product(e, f), y: product(g, h), z: product(f, g), t: product(e, h))
+}
+
 fn small_order(p: Point) -> Bool {
-    let twice = add_points(p, p)
-    add_points(twice, twice).x == zero
+    double(double(p)).x == zero
 }
 
 fn decode(encoded: Bytes) -> Point? {
@@ -723,7 +735,7 @@ pub fn ed25519_verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
     var bit = 512
     while bit > 0 {
         bit -= 1
-        point = add_points(point, point)
+        point = double(point)
         let mask = 1 << (bit % 8)
         if bit < 256 && Int(s[bit / 8]) & mask != 0 {
             point = add_points(point, base)
@@ -835,7 +847,7 @@ fn times_base(scalar: List<Int>) -> Point {
     while nibble > 0 {
         nibble -= 1
         for _ in 0..4 {
-            point = add_points(point, point)
+            point = double(point)
         }
         let window = (scalar[nibble / 2] >> (4 * (nibble % 2))) & 15
         point = add_points(point, multiples[window])
