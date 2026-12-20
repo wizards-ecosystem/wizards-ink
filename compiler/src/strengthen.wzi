@@ -70,7 +70,8 @@ pub fn capture_sites(
                 Captured(_) => continue
             }
             if source.mode != Copied || source.place.path.index != 0
-                || reg.index < b.params.len() || kept.contains(reg.index) {
+                || reg.index < b.params.len()
+                || kept.contains(reg.index) {
                 continue
             }
             var found = candidates.remove(reg.index) ?? []
