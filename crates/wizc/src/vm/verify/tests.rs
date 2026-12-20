@@ -772,7 +772,7 @@ fn repeated_member(program: &mut Program) {
     });
 }
 
-/// A cleanup plan naming one slot many times.
+/// The first instruction of `main` unwinds by a plan naming one slot many times.
 fn repeated_slot(program: &mut Program) {
     program.cleanups.push(CleanupPlan {
         retiring: None,
@@ -780,6 +780,8 @@ fn repeated_slot(program: &mut Program) {
         entries: vec![CleanupDrop::intact(0, true); 1 << 16],
         kind: PlanKind::Scope,
     });
+    let plan = program.cleanups.len() as u32 - 1;
+    body_named(program, "main").unwind[0] = plan;
 }
 
 /// The builtin an image's code names for `kind`.
@@ -1433,6 +1435,24 @@ fn every_route_to_a_mistyped_register_is_refused() {
             HOST,
             Changes(repeated_slot),
             Refused("a plan names each slot once"),
+        ),
+        (
+            "a function value naming a function with a read parameter",
+            "fn total(xs: read List<Int>) -> Int {\n xs.len()\n}\n\
+             fn main() uses io {\n print(\"{total([1])}\")\n}\n",
+            Changes(|program| {
+                let total = FnId(
+                    program
+                        .fns
+                        .iter()
+                        .position(|&body| program.bodies[body.0 as usize].name == "total")
+                        .expect("total") as u32,
+                );
+                let main = body_named(program, "main");
+                let (value, plan) = (fresh(main), main.unwind[0]);
+                insert(program, ("main", 0), Op::FnRef(value, total), plan, None);
+            }),
+            Refused("a function value names a function that takes every parameter by value"),
         ),
         (
             "a spawn outside the scope its body entered",

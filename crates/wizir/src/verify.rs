@@ -516,6 +516,12 @@ impl BodyVerifier<'_> {
                 "a plan slot lies within its frame",
             )?;
         }
+        let mut slots: Vec<Reg> = plan.entries.iter().map(|drop| drop.slot).collect();
+        slots.sort_unstable();
+        self.site.require(
+            slots.windows(2).all(|pair| pair[0] != pair[1]),
+            "a plan names each slot once",
+        )?;
         Ok(plan)
     }
 
@@ -1249,14 +1255,7 @@ fn table_anchors(program: &Program) -> Result<(), InvalidBytecode> {
         program.paths.first().is_some_and(Vec::is_empty),
         "path entry zero is empty",
     )?;
-    for plan in &program.cleanups {
-        let mut slots: Vec<Reg> = plan.entries.iter().map(|drop| drop.slot).collect();
-        slots.sort_unstable();
-        site.require(
-            slots.windows(2).all(|pair| pair[0] != pair[1]),
-            "a plan names each slot once",
-        )?;
-    }
+
     site.require(
         u32::try_from(program.dictionary_calls.len()).is_ok()
             && u32::try_from(program.bound_calls.len()).is_ok(),

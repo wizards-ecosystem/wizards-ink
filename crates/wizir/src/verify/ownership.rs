@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::code::{
@@ -24,7 +24,7 @@ const ORDER: &str = "every exit releases its block's owners in the one declared 
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
 const LOOK: &str = "a cleanup searches no owner whose type cannot hold a resource";
-const RUNS_ONCE: &str = "a function value that is called or restarted holds no linear capture";
+const RUNS_ONCE: &str = "a function value that is called or restarted is of no linear class";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -505,10 +505,9 @@ impl State {
         site: CodeLocation,
     ) -> Result<(), InvalidBytecode> {
         let plan = &program.cleanups[plan as usize];
-        let mut named = Vec::new();
+        let mut named = HashSet::new();
         for drop in &plan.entries {
-            site.require(!named.contains(&drop.slot), CLAIM)?;
-            named.push(drop.slot);
+            site.require(named.insert(drop.slot), CLAIM)?;
             let payload = self.locals[drop.slot as usize].as_ref();
             site.require(
                 payload.is_some_and(|value| !value.borrowed && !value.retiring),
@@ -528,8 +527,7 @@ impl State {
             site.require(fields == claimed, CLAIM)?;
         }
         if let Some(reg) = plan.retiring {
-            site.require(!named.contains(&reg), CLAIM)?;
-            named.push(reg);
+            site.require(named.insert(reg), CLAIM)?;
             site.require(
                 self.locals[reg as usize]
                     .as_ref()

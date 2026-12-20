@@ -1149,7 +1149,9 @@ with a refused mutant for each of the last four classes in
   (`verify.rs`). A closure whose body holds a linear capture moves it out when it runs, so
   it runs once, as a task: after the `Closure` that makes it, the next instruction other
   than a release of another register is the `Spawn`, or the `Supervise` without a
-  restart, that consumes it, so nothing else ever names it (`verify.rs`). That is the
+  restart, that consumes it. No instruction reads, moves, stores or calls it; only the
+  unwind plans of the `Closure`, of those releases and of the consumer name it, to drop it
+  on an abnormal exit (`verify.rs`). That is the
   shape both compilers emit; the releases between are stage 0's release placement. The
   rule depends on no class an instruction states. A value call or a restarted supervise of a
   callee whose class is linear is refused as well (`verify/ownership.rs`).
@@ -1165,9 +1167,9 @@ with a refused mutant for each of the last four classes in
   path leaves its scopes before it returns, and paths that join are inside the same
   scopes (`scopes_nest` in `verify.rs`).
 
-A cleanup plan names each slot once, and an instruction's register effects are listed in
-linear time, so walking one instruction's slots and effects costs at most the frame's
-registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
+A plan a body names lists each slot once, checked once per body, and an instruction's
+register effects are listed in linear time, so walking one instruction's slots and effects
+costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
 bounded this way; the slot walks of the passes this page does not trace were not measured.
 
 Native code checks at run time what no image fixes: index bounds, an enum payload's
