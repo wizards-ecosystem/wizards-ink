@@ -1568,6 +1568,25 @@ the caller still owns. Read the parts through the name instead:
 
 See docs/spec/05-functions.md.
 
+# inout-fn-value
+
+A function with an `inout` parameter is called, never passed as a value.
+
+An `inout` parameter writes its new value back into the caller's place when the
+call returns. A function type such as `fn(Bytes, Int32)` takes its arguments by
+value, so a call through it would have nowhere to write back and the update
+would be lost. That holds for a function you declare and for a built-in one,
+such as `bytes.push_int32_le` or `push`. Call it directly, or pass a closure
+that takes the value and returns the updated one:
+
+    let append = fn(out: Bytes, n: Int32) -> Bytes {
+        var grown = out
+        bytes.push_int32_le(&grown, n)
+        grown
+    }
+
+See docs/spec/05-functions.md.
+
 # read-fn-value
 
 A function with a `read` parameter is called, never passed as a value.

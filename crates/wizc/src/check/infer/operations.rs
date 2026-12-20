@@ -11,7 +11,7 @@ use wizir::numeric::{Exact, FloatKind, IntKind};
 use wizir::span::Span;
 
 use super::exclusivity::Exclusivity;
-use super::obligations::{Operator, UNKNOWN_ITERABLE};
+use super::obligations::{Operator, UNKNOWN_HERE, UNKNOWN_ITERABLE};
 use super::primitives::named;
 use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
 
@@ -373,6 +373,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
+        let open = self.hole_open(base_ty)?;
         let field_ty = match self.shallow(base_ty)? {
             Ty::Struct(id, ref args) => {
                 if self.sealed_struct(id, name.span)? {
@@ -382,6 +383,11 @@ impl Checker<'_> {
             }
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
+            Ty::Var(_) if open => self.unreached(base_ty, span, UNKNOWN_HERE)?,
+            Ty::Var(_) => {
+                self.error("cannot-infer", span, UNKNOWN_HERE)?;
+                materialize::error_type(self.budget)?
+            }
             other => {
                 self.reject_resolved("unknown-field", name.span, &other, |budget, shown| {
                     format_text(budget, format_args!("{shown} has no fields"))

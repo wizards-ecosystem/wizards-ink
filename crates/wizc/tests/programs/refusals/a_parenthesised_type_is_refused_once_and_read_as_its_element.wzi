@@ -1,0 +1,16 @@
+// check-fail
+fn apply(f: fn() -> Int, g: (fn() -> Int)?) -> Int { //~ ERROR one-tuple
+    f()
+}
+
+fn nested(a: List<(Int)>, b: fn((Int)) -> (Int), c: ((Int), Int)) -> Int { //~ ERROR one-tuple ERROR one-tuple ERROR one-tuple ERROR one-tuple
+    let (first, _) = c
+    b(a[0]) + first
+}
+
+fn main() {
+    let _ = apply(fn() { 1 }, Some(fn() { 2 }))
+    let _ = nested([1], fn(n: Int) { n }, (1, 2))
+    let (one) = 1 //~ ERROR one-tuple
+    let _: Int = one
+}

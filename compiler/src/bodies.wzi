@@ -992,9 +992,15 @@ fn finish(c: inout Checker) {
         )
     var rejected = List<(Int, Int)>()
     for at in first..root.index {
-        if view.kind(c.s, NodeId(index: at)) == RejectedFunction {
-            rejected.push((at - c.s.tree.size[at], at))
-            incomplete = true
+        match view.kind(c.s, NodeId(index: at)) {
+            RejectedFunction => {
+                rejected.push((at - c.s.tree.size[at], at))
+                incomplete = true
+            }
+            FieldExpr if member_word(c, NodeId(index: at)).is_none() => {
+                incomplete = true
+            }
+            _ => {}
         }
     }
     // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
@@ -3663,14 +3669,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         if builtins.len() + fns.len() == 1 {
             if let Some(id) = builtins.get(0) {
-                check_builtin_use(&c, node, id)
-                put(
-                    &c.resolutions,
-                    &c.writes,
-                    node.index,
-                    typed.Resolution.BuiltinRef(id),
-                )
-                return function_value(&c, Provided(id))
+                return builtin_value(&c, node, id, word.text)
             }
             return declared_value(&c, node, fns[0], word.text)
         }
@@ -4007,22 +4006,44 @@ fn function_value(c: inout Checker, target: Target) -> TypeId {
 
 fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
     let found = c.world.fns[id]
-    let params = found.signature.params
-    if params.any(fn(param) { param.passing == Passing.Inout }) {
+    let passings = found.signature.params.map(fn(param) { param.passing })
+    refuse_value(&c, node, written, passings, found.generics.witnesses.len() > 0)
+    put(&c.resolutions, &c.writes, node.index, typed.Resolution.FunctionRef(id))
+    function_value(&c, Declared(id))
+}
+
+fn builtin_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
+    let passings = c.world.builtins[id].signature.params.map(fn(param) { param.passing })
+    refuse_value(&c, node, written, passings, false)
+    check_builtin_use(&c, node, id)
+    put(&c.resolutions, &c.writes, node.index, typed.Resolution.BuiltinRef(id))
+    function_value(&c, Provided(id))
+}
+
+/// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a
+/// bound's conformances.
+fn refuse_value(
+    c: inout Checker,
+    node: NodeId,
+    written: String,
+    passings: List<Passing>,
+    bounded: Bool,
+) {
+    if passings.contains(Passing.Inout) {
         error_at(
             &c,
             "inout-fn-value",
             node,
             "`{written}` has an inout parameter, so it can only be called directly, not passed as a value",
         )
-    } else if params.any(fn(param) { param.passing == Passing.Read }) {
+    } else if passings.contains(Passing.Read) {
         error_at(
             &c,
             "read-fn-value",
             node,
             "`{written}` has a read parameter, so it can only be called directly, not passed as a value: pass a closure that calls it",
         )
-    } else if found.generics.witnesses.len() > 0 {
+    } else if bounded {
         error_at(
             &c,
             "bounded-fn-value",
@@ -4030,8 +4051,6 @@ fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> T
             "`{written}` has an interface bound, so it can only be called directly, not passed as a value: pass a closure that calls it",
         )
     }
-    put(&c.resolutions, &c.writes, node.index, typed.Resolution.FunctionRef(id))
-    function_value(&c, Declared(id))
 }
 
 /// A target's parameters and result, its type parameters made fresh unknowns.
@@ -4494,15 +4513,7 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
             let ambient = ids.filter(fn(id) { !c.world.builtins[id].capability })
             let chosen = if ambient.len() == 1 { ambient } else { ids }
             if chosen.len() == 1 {
-                let id = chosen[0]
-                check_builtin_use(&c, node, id)
-                put(
-                    &c.resolutions,
-                    &c.writes,
-                    node.index,
-                    typed.Resolution.BuiltinRef(id),
-                )
-                return function_value(&c, Provided(id))
+                return builtin_value(&c, node, chosen[0], qualified)
             }
             ambiguous_value(&c, node, qualified)
         }
@@ -4527,8 +4538,7 @@ fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
     if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-/// The type of a field read, or of a field written to when `place`, where a base whose type is not
-/// known yet has no fields.
+/// The type of a field read, or of a field written to when `place`.
 fn field_type(
     c: inout Checker,
     node: NodeId,
@@ -4555,14 +4565,14 @@ fn field_type(
             c.world.types.failed()
         }
         Never | Failed => found
-        Unsolved(_) if !place && through_hole(&c, found) => {
+        Unsolved(_) if through_hole(&c, found) => {
             let message = "the type here isn't known yet: annotate it"
             c
                 .deferred
                 .push(Deferred(site: node, selector: found, check: CallChoice(message)))
             hole_root(&c)
         }
-        Unsolved(_) if !place => {
+        Unsolved(_) => {
             cannot_infer(&c, node, "the type here isn't known yet: annotate it")
             c.world.types.failed()
         }
@@ -7322,9 +7332,13 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.
 fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
+    let parts = view.children(c.s, node)
+    // A pattern has no one-element tuple: a refused `(p)` is `p`.
+    if view.kind(c.s, node) == TuplePat && parts.len() == 1 {
+        return bind_pattern(&c, parts[0], ty)
+    }
     record(&c, node, true, ty)
     forget(&c.cases, &c.writes, node.index)
-    let parts = view.children(c.s, node)
     match view.kind(c.s, node) {
         PathPat => {
             let words = view.words(c.s, node)
