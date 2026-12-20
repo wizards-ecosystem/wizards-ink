@@ -193,9 +193,7 @@ impl SimulationDriver {
             .collect();
         for id in woken {
             if let Some(parked) = self.scripted.outstanding.get_mut(&id) {
-                parked.due = parked
-                    .due
-                    .min(due_after(self.now_ms, held(&parked.fault)));
+                parked.due = parked.due.min(due_after(self.now_ms, held(&parked.fault)));
             }
         }
     }

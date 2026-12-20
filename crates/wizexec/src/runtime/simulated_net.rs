@@ -204,7 +204,11 @@ impl SimulationDriver {
                 .streams
                 .values()
                 .any(|stream| stream.local == Some(port))
-            || self.network.servers.iter().any(|server| server.port == port)
+            || self
+                .network
+                .servers
+                .iter()
+                .any(|server| server.port == port)
     }
 
     /// The next port from `FIRST_PORT` up, in turn, that no listener or open connection holds and the world scripts
