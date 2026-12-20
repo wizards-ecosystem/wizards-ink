@@ -803,28 +803,33 @@ fn expanded(seed: Secret) -> (List<Int>, Bytes) {
     (scalar, hash[32..64])
 }
 
-// Little-endian base-256 digits, reduced one bit at a time from the top.
+// Little-endian base-256 digits, reduced a byte at a time from the top. With the next byte the
+// remainder is below 2^261, and L is 2^252 plus a 125-bit number, so the remainder's bits from 252
+// up are its quotient by L or one more; one more leaves it negative, and adding L back mends it.
 fn modulo_order(number: List<Int>) -> List<Int> {
     var remainder = List<Int>()
     for _ in 0..32 {
         remainder.push(0)
     }
-    var bit = number.len() * 8
-    while bit > 0 {
-        bit -= 1
-        var carry = (number[bit / 8] >> (bit % 8)) & 1
+    var at = number.len()
+    while at > 0 {
+        at -= 1
+        var shifted = [number[at]]
+        shifted.extend(remainder)
+        let quotient = shifted[32] * 16 + (shifted[31] >> 4)
+        var carry = 0
         for i in 0..32 {
-            let value = remainder[i] * 2 + carry
-            remainder[i] = value & 0xff
+            let value = shifted[i] - quotient * order[i] + carry
+            shifted[i] = value & 0xff
             carry = value >> 8
         }
-        if !below(remainder, order) {
-            var borrow = 0
-            for i in 0..32 {
-                let value = remainder[i] - order[i] - borrow
-                borrow = if value < 0 { 1 } else { 0 }
-                remainder[i] = value + 256 * borrow
-            }
+        // -1 when the remainder went negative, else 0: a mask on L.
+        let borrow = shifted[32] + carry
+        carry = 0
+        for i in 0..32 {
+            let value = shifted[i] + (order[i] & borrow) + carry
+            remainder[i] = value & 0xff
+            carry = value >> 8
         }
     }
     remainder
