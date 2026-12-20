@@ -188,14 +188,14 @@ fn human_effects(rows: List<EffectRow>) -> String {
         let sources = row.callable.sources
         var said = List<String>()
         for at in 0..sources.len() {
-            let (effect, _, _, _, _, _) = sources[at]
+            let (authority, _, _, _, _, _) = sources[at]
             said.push(query_authority.source_phrase(sources[at]))
             let last = match sources.get(at + 1) {
-                Some((next, _, _, _, _, _)) => next != effect
+                Some((next, _, _, _, _, _)) => next != authority
                 None => true
             }
             if last {
-                lines.push("    {effect}: {said.join("; ")}")
+                lines.push("    {authority}: {said.join("; ")}")
                 said = []
             }
         }

@@ -1318,10 +1318,10 @@ fn callable_text(facts: json.Value, required: List<String>?) -> String {
         if sources.len() > 0 {
             let lines = sources.map(
                 fn(source) {
-                    let effect = tool_json.text(source, "effect") ?? ""
+                    let authority = tool_json.text(source, "effect") ?? ""
                     let said = query_authority.source_phrase(
                         (
-                            effect,
+                            authority,
                             tool_json.integer(source, "line") ?? 0,
                             tool_json.text(source, "kind") ?? "",
                             tool_json.text(source, "name") ?? "",
@@ -1329,7 +1329,7 @@ fn callable_text(facts: json.Value, required: List<String>?) -> String {
                             tool_json.text(source, "via") ?? "",
                         ),
                     )
-                    "\n{effect}: {said}"
+                    "\n{authority}: {said}"
                 },
             )
             parts.push("Sources:{lines.join("")}")

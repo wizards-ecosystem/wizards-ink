@@ -843,11 +843,11 @@ fn note(
 ) {
     let (kind, name, reason, via) = what
     var sources = List<(Int, String, String, String, String, Int)>()
-    for effect in found.ground {
-        if uncovered && found.sources.any(fn((placed, _, _, _, _, _)) { placed == effect }) {
+    for id in found.ground {
+        if uncovered && found.sources.any(fn((placed, _, _, _, _, _)) { placed == id }) {
             continue
         }
-        sources.push((effect, kind, name, reason, via, at))
+        sources.push((id, kind, name, reason, via, at))
     }
     if sources.len() > 0 {
         absorb(&w, frame, Summary(..nothing(), sources))

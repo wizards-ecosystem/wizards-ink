@@ -433,22 +433,22 @@ fn sources(
     let rows = summary
         .sources
         .map(
-            fn((effect, kind, name, reason, via, at)) {
-                (found.effects[effect].path, kind, name, reason, via, at)
+            fn((id, kind, name, reason, via, at)) {
+                (found.effects[id].path, kind, name, reason, via, at)
             },
         )
         .sorted()
     var lines = List<(String, Int, String, String, String, String)>()
     for index in 0..rows.len() {
-        let (effect, kind, name, reason, via, at) = rows[index]
+        let (authority, kind, name, reason, via, at) = rows[index]
         if index > 0 {
             let (before, was, called, why, through, _) = rows[index - 1]
-            if (before, was, called, why, through) == (effect, kind, name, reason, via) {
+            if (before, was, called, why, through) == (authority, kind, name, reason, via) {
                 continue
             }
         }
         let line = tool_locations.position(unit, at, tool_locations.Units.Scalar).line + 1
-        lines.push((effect, line, kind, name, reason, via))
+        lines.push((authority, line, kind, name, reason, via))
     }
     lines.sorted()
 }
@@ -473,10 +473,10 @@ pub fn source_phrase(
 }
 
 pub fn source_json(
-    (effect, line, kind, name, reason, via): (String, Int, String, String, String, String),
+    (authority, line, kind, name, reason, via): (String, Int, String, String, String, String),
 ) -> json.Value {
     var fields = [
-        tool_json.member("effect", json.Value.Text(effect)),
+        tool_json.member("effect", json.Value.Text(authority)),
         tool_json.member("kind", json.Value.Text(kind)),
     ]
     for (key, value) in [("name", name), ("reason", reason), ("via", via)] {
