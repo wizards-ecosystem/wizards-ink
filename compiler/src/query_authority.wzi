@@ -357,7 +357,7 @@ fn names(found: World, ids: List<Int>) -> List<String> {
 }
 
 pub fn incomplete(summary: Summary) -> Bool {
-    summary.incomplete || summary.pending.is_some()
+    summary.incomplete
 }
 
 pub fn is_fip(summary: Summary) -> Bool {

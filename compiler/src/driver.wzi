@@ -327,7 +327,6 @@ pub fn analyze_partial(
     // refused.
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
-    var pending: String? = None
     let shapes = crossing.solve(program.world, solved.storage.readers)
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
@@ -377,11 +376,6 @@ pub fn analyze_partial(
     for index in 0..d.units.len() {
         let checked = program.modules[index]
         let unit = d.units[index]
-        if pending.is_none() {
-            if let Some(what) = effects.pending_in(effected.analysis, checked.bodies) {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-        }
         var diagnostics = declaration_diagnostics(d, index)
         diagnostics.extend(ordered.diagnostics[index])
         diagnostics.extend(
@@ -406,7 +400,7 @@ pub fn analyze_partial(
             held: effected.held,
             effects: effected.analysis,
             issues,
-            pending,
+            pending: None,
         ),
     )
 }
