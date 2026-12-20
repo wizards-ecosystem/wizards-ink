@@ -1678,7 +1678,8 @@ its scope's owner.
 `[R-CHILD-FAIL]` The first child panic, resource-limit or component trap is stored as the
 scope failure, siblings and their descendant scopes are cancelled in spawn order, and the owner
 becomes waiting: it leaves any wait or `ready` and becomes runnable again when the scope's last
-child retires, after that child's joiners.
+child retires, after that child's joiners. An owner already waiting on a failed scope keeps that
+wait when a child of another of its scopes fails.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
 After every child retires, the owner unwinds with the stored failure, unless the scope is a

@@ -776,8 +776,18 @@ impl Vm<'_> {
         }
     }
 
+    /// Already held for the scope whose child failed first, which it waits out before a later failure.
+    fn is_held(&self, key: TaskKey) -> bool {
+        self.task_by_key(key).is_some_and(|task| {
+            matches!(
+                task.state,
+                TaskState::Waiting(_, WaitReason::ScopeFailure(_))
+            )
+        })
+    }
+
     fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
-        if self.host_wait_holds(key, Some(scope)) {
+        if self.host_wait_holds(key, Some(scope)) || self.is_held(key) {
             return;
         }
         let Some(task) = self.task_by_key_mut(key) else {
