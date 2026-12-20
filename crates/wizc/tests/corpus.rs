@@ -2062,10 +2062,9 @@ fn seed_working_directory(directory: &Path, case: &Case) {
     for (name, target) in &case.world.links {
         let name = name.trim_start_matches('/');
         let path = input(name);
-        let placed = Path::new(name)
-            .ancestors()
-            .skip(1)
-            .all(|above| !links.contains(&above.to_str().expect("a text fixture path").to_lowercase()));
+        let placed = Path::new(name).ancestors().skip(1).all(|above| {
+            !links.contains(&above.to_str().expect("a text fixture path").to_lowercase())
+        });
         let mut room = Path::new(name).components().count() - 1;
         let mut descending = false;
         let climbs = Path::new(target).components().all(|part| match part {
