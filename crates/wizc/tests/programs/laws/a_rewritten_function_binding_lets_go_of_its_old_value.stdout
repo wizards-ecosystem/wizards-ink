@@ -1,0 +1,13 @@
+the old closure holds 1
+closed reassigned: old
+after the reassignment
+the new closure holds 1
+reassigned ends
+closed reassigned: new
+after reassigned
+the first closure holds 1 after 0
+closed tupled: first
+after the tuple assignment
+closed tupled: second
+the tupled block is left
+after tupled
