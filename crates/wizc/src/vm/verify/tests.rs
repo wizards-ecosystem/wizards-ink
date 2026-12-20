@@ -946,7 +946,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
-    const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, by the next instruction";
+    const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, before any instruction but another register's release";
     let rows: &[(&str, &str, Change, Outcome)] = &[
         (
             "A: a function value's parameter fixes its type variable",

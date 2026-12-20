@@ -21,6 +21,8 @@ use crate::code::{
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 use crate::types::{branch_target, falls_through};
 
+const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, before any instruction but another register's release";
+
 /// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InvalidBytecode {
@@ -738,19 +740,23 @@ impl BodyVerifier<'_> {
             Op::Closure(dst, target, index) => {
                 self.reg(dst)?;
                 self.closure(target, index)?;
-                // The body moves a linear capture out when it runs, so it runs once, as a task.
+                // The body moves a linear capture out when it runs, so it runs once, as a task;
+                // release placement may put other registers' releases between.
                 if self
                     .body(target)?
                     .captures
                     .iter()
                     .any(|capture| capture.ownership.is_linear())
                 {
-                    let next = self.site.pc.map(|pc| pc as usize + 1);
+                    let after = self.site.pc.map_or(0, |pc| pc as usize + 1);
+                    let consumer = self.body.code[after.min(self.body.code.len())..]
+                        .iter()
+                        .find(|op| !matches!(op, Op::Release(reg) if *reg != dst));
                     self.site.require(
-                        matches!(next.and_then(|next| self.body.code.get(next)),
+                        matches!(consumer,
                             Some(Op::Spawn(_, closure) | Op::Supervise(_, closure, None))
                                 if *closure == dst),
-                        "a closure that holds a linear capture is spawned, or supervised without a restart, by the next instruction",
+                        SPAWNED_AT_ONCE,
                     )?;
                 }
             }

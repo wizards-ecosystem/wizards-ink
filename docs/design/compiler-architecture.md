@@ -1147,10 +1147,11 @@ with a refused mutant for each of the last four classes in
   parameter by value, a function value names a function that takes every parameter by
   value and no builtin with an `inout` parameter, and a default body is no closure body
   (`verify.rs`). A closure whose body holds a linear capture moves it out when it runs, so
-  it runs once, as a task: the instruction after the `Closure` that makes it is the
-  `Spawn`, or the `Supervise` without a restart, that consumes it, and nothing else ever
-  names it (`verify.rs`). This is the only shape either compiler emits, and the rule
-  depends on no class an instruction states. A value call or a restarted supervise of a
+  it runs once, as a task: after the `Closure` that makes it, the next instruction other
+  than a release of another register is the `Spawn`, or the `Supervise` without a
+  restart, that consumes it, so nothing else ever names it (`verify.rs`). That is the
+  shape both compilers emit; the releases between are stage 0's release placement. The
+  rule depends on no class an instruction states. A value call or a restarted supervise of a
   callee whose class is linear is refused as well (`verify/ownership.rs`).
 - **Host calls.** A reachable `native_call` or `component_call` names its binding or
   component member with constants written earlier in the call's block, never through a
