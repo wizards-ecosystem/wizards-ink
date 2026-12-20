@@ -1,0 +1,6 @@
+panic: first
+  --> a_close_failing_under_an_unwind_is_suppressed_on_the_first_failure.wzi:29:5
+  in main at a_close_failing_under_an_unwind_is_suppressed_on_the_first_failure.wzi:27:1
+suppressed panic: x
+  --> a_close_failing_under_an_unwind_is_suppressed_on_the_first_failure.wzi:4:5
+
