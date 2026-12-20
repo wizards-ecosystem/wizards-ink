@@ -301,7 +301,8 @@ fn for_loop(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     lower_cleanup.close(&l, pattern)
     pass(&l, done, at)
     l.b.bind(done.exit)
-    let held = l.scopes.last().map(fn(leaving) { leaving.bound.contains(slot) }) ?? false
+    let owner = lower_cleanup.owner_of(l, slot)
+    let held = l.scopes.last().map(fn(leaving) { leaving.bound.contains(owner) }) ?? false
     lower_cleanup.close(&l, node)
     if slot >= 0 && !held {
         let _ = l.b.release(Register(index: slot), at)
