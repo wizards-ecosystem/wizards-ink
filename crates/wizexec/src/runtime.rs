@@ -415,10 +415,34 @@ pub fn block_on(driver: &mut dyn RuntimeDriver, op: HostOp) -> io::Result<host::
     }
 }
 
+/// A stream a production driver writes, and whether it reaches a terminal: a buffer, transcript or pipe it was
+/// handed never does, and only the process's own stream, attached, asks the host.
+pub struct Sink<'stream> {
+    writer: &'stream mut dyn Write,
+    terminal: bool,
+}
+
+impl<'stream> Sink<'stream> {
+    pub fn captured(writer: &'stream mut dyn Write) -> Self {
+        Self {
+            writer,
+            terminal: false,
+        }
+    }
+
+    /// `writer` writes to the process's own `stream`.
+    pub fn attached(writer: &'stream mut dyn Write, stream: &impl std::io::IsTerminal) -> Self {
+        Self {
+            writer,
+            terminal: stream.is_terminal(),
+        }
+    }
+}
+
 pub struct ProductionDriver<'stdout> {
     args: Vec<String>,
-    stdout: &'stdout mut dyn Write,
-    stderr: &'stdout mut dyn Write,
+    stdout: Sink<'stdout>,
+    stderr: Sink<'stdout>,
     rng: u64,
     files: files::HostFiles,
     host: HostIo,
@@ -451,12 +475,17 @@ pub fn fresh_seed() -> u64 {
 }
 
 impl<'stdout> ProductionDriver<'stdout> {
+    /// A driver whose standard output and error are captured where the caller holds them.
     pub fn new(
         args: Vec<String>,
         seed: u64,
         stdout: &'stdout mut dyn Write,
         stderr: &'stdout mut dyn Write,
     ) -> Self {
+        Self::on(args, seed, Sink::captured(stdout), Sink::captured(stderr))
+    }
+
+    pub fn on(args: Vec<String>, seed: u64, stdout: Sink<'stdout>, stderr: Sink<'stdout>) -> Self {
         Self {
             args,
             stdout,
@@ -515,7 +544,7 @@ impl fmt::Debug for ProductionDriver<'_> {
 
 impl RuntimeDriver for ProductionDriver<'_> {
     fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let result = self.stdout.write_all(bytes);
+        let result = self.stdout.writer.write_all(bytes);
         trace!(
             self,
             format!(
@@ -528,7 +557,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let result = self.stdout.flush();
+        let result = self.stdout.writer.flush();
         trace!(self, format!("stdout.flush=>{}", io_result(&result)));
         result
     }
@@ -562,7 +591,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
-        let result = self.stderr.write_all(text.as_bytes());
+        let result = self.stderr.writer.write_all(text.as_bytes());
         trace!(self, format!("stderr:{text:?}=>{}", io_result(&result)));
         result
     }
@@ -583,7 +612,11 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn is_terminal(&mut self, stream: Stream) -> bool {
-        let terminal = !(self.closed_stdin && stream == Stream::Input) && stream.is_terminal();
+        let terminal = match stream {
+            Stream::Input => !self.closed_stdin && std::io::IsTerminal::is_terminal(&std::io::stdin()),
+            Stream::Output => self.stdout.terminal,
+            Stream::Error => self.stderr.terminal,
+        };
         trace!(
             self,
             format!("io.is_terminal:{}=>{terminal}", stream.name())
@@ -816,7 +849,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn finish(&mut self) -> io::Result<()> {
-        let flushed = self.stdout.flush();
+        let flushed = self.stdout.writer.flush();
         self.leaked_handles = self.host.finish();
         self.files.release_directories();
         flushed

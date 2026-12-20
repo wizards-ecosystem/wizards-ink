@@ -25,9 +25,9 @@ fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
         print("{name}: {canonical}, as an entry {entry}")
     }
     let here = try fs.canonical(".")
-    let up = try fs.canonical("data/latest/..")
+    let up = try fs.canonical("data/sub/up")
     let link = try fs.canonical_entry("data/sub/up")
-    print("data/latest/..: {below(here, up)}")
+    print("data/sub/up: {below(here, up)}")
     print("data/sub/up as an entry: {below(here, link)}")
     let root = try fs.canonical("/")
     let above = try fs.canonical("/..")

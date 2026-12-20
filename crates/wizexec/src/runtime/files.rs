@@ -518,12 +518,119 @@ pub(crate) fn failure_error(failure: FsFailure) -> io::Error {
 
 /// The parent, through its last separator, and the last name of a path that ends in a name; `None` when it ends
 /// in a separator, `.` or `..`, which resolve whole.
-pub(super) fn split_leaf(text: &str) -> Option<(&str, &str)> {
-    let (parent, name) = match text.rfind(is_separator) {
+pub(super) fn split_leaf(text: &str, separator: fn(char) -> bool) -> Option<(&str, &str)> {
+    let (parent, name) = match text.rfind(separator) {
         Some(at) => text.split_at(at + 1),
         None => ("", text),
     };
     (!matches!(name, "" | "." | "..")).then_some((parent, name))
+}
+
+/// What a name holds, as far as resolving a path through it goes.
+pub(super) enum Found {
+    Missing,
+    Dir,
+    Other,
+    /// A link: its target's parts, and whether the target starts at a root.
+    Link {
+        rooted: bool,
+        parts: Vec<String>,
+    },
+}
+
+const MAX_LINKS: usize = 40;
+
+/// The names below the start that `parts` lead to, as a host resolves them: every link followed, a name that is
+/// not a directory may end the path but not lead on, and a `..` may not follow a missing name. `confined`, a `..`
+/// above the start or a rooted link escapes; otherwise the start is a host's root and its own parent. Whether
+/// the last name exists is the second answer, for the caller to require or not.
+pub(super) fn walk(
+    parts: Vec<String>,
+    confined: bool,
+    mut look: impl FnMut(&[String]) -> Result<Found, FsFailure>,
+) -> Result<(Vec<String>, bool), FsFailure> {
+    let mut pending = parts;
+    pending.reverse();
+    let mut names: Vec<String> = Vec::new();
+    let mut missing = false;
+    let mut hops = 0;
+    while let Some(part) = pending.pop() {
+        match part.as_str() {
+            "" | "." => continue,
+            ".." if missing => return Err(io::Error::from(io::ErrorKind::NotFound).into()),
+            ".." => {
+                if names.pop().is_none() && confined {
+                    return Err(left());
+                }
+                continue;
+            }
+            _ if part.contains('\0') => return Err(nul().into()),
+            _ => {}
+        }
+        names.push(part);
+        if missing {
+            continue;
+        }
+        match look(&names)? {
+            Found::Missing => missing = true,
+            Found::Dir => {}
+            Found::Other if pending.is_empty() => {}
+            Found::Other => return Err(io::Error::from(io::ErrorKind::NotADirectory).into()),
+            Found::Link { rooted, parts } => {
+                hops += 1;
+                if hops > MAX_LINKS {
+                    return Err(io::Error::other("too many levels of symbolic links").into());
+                }
+                names.pop();
+                if rooted {
+                    if confined {
+                        return Err(left());
+                    }
+                    names.clear();
+                }
+                pending.extend(parts.into_iter().rev());
+            }
+        }
+    }
+    Ok((names, !missing))
+}
+
+/// The names a canonical path request answers below its start: the whole path resolved, or with `follow` false
+/// a path that ends in a name resolved up to it and that name kept as written.
+pub(super) fn canonical(
+    text: &str,
+    separator: fn(char) -> bool,
+    follow: bool,
+    confined: bool,
+    look: impl FnMut(&[String]) -> Result<Found, FsFailure>,
+) -> Result<Vec<String>, FsFailure> {
+    let split = |text: &str| text.split(separator).map(str::to_string).collect();
+    let (walked, kept) = match split_leaf(text, separator).filter(|_| !follow) {
+        Some((above, name)) => (split(above), Some(name)),
+        None => (split(text), None),
+    };
+    let (mut names, found) = walk(walked, confined, look)?;
+    if !found {
+        return Err(io::Error::from(io::ErrorKind::NotFound).into());
+    }
+    if let Some(name) = kept {
+        if name.contains('\0') {
+            return Err(nul().into());
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
+fn left() -> FsFailure {
+    FsFailure::Escape("the path led outside of the directory".to_string())
+}
+
+fn nul() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "file name contained an unexpected NUL byte",
+    )
 }
 
 /// A path text a directory capability may name: relative, with no `..`.

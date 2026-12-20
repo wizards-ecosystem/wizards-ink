@@ -9,7 +9,7 @@ use super::{
     ENTRY_IS_LINK, FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata,
     OpenMode, Removal,
 };
-use super::{bound_remainder, split_leaf};
+use super::{Found, bound_remainder, split_leaf};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -272,40 +272,13 @@ impl HostFiles {
     }
 }
 
-/// `path` resolved beneath `dir` as the names below it joined by `/`, `.` for `dir` itself; a resolution that
-/// leaves `dir` is refused by cap-std's beneath-resolution, never answered with an outside path.
+/// `path` resolved beneath `dir` as the names below it joined by `/`, `.` for `dir` itself. It is walked one name at
+/// a time through confined, unfollowed metadata and link reads, so nothing it names is opened, and a link that
+/// leaves `dir` is refused, never answered with an outside path.
 fn canonical_beneath(dir: &Dir, path: &str, follow: bool) -> Result<String, FsFailure> {
-    let (path, name) = match split_leaf(path).filter(|_| !follow) {
-        Some((parent, name)) => (parent, Some(name)),
-        None => (path, None),
-    };
-    let path = if path.is_empty() { "." } else { path };
-    // cap-std's component-wise canonicalize answers a partial path for a missing name, so the name is found first.
-    if !dir.metadata(path)?.is_dir() && name.is_some() {
-        return Err(io::Error::from(io::ErrorKind::NotADirectory).into());
-    }
-    let base = beneath_text(&dir.canonicalize(path)?)?;
-    Ok(match name {
-        Some(name) if base == "." => name.to_string(),
-        Some(name) => format!("{base}/{name}"),
-        None => base,
-    })
-}
-
-fn beneath_text(path: &Path) -> Result<String, FsFailure> {
-    let mut names = Vec::new();
-    for part in path.components() {
-        match part {
-            Component::Normal(name) => names.push(utf8(Path::new(name))?),
-            Component::CurDir => {}
-            _ => {
-                return Err(FsFailure::Escape(format!(
-                    "{} leads outside the directory",
-                    path.display()
-                )));
-            }
-        }
-    }
+    let names = super::canonical(path, std::path::is_separator, follow, true, |names| {
+        look(dir, &names.join("/"))
+    })?;
     Ok(if names.is_empty() {
         ".".to_string()
     } else {
@@ -313,9 +286,39 @@ fn beneath_text(path: &Path) -> Result<String, FsFailure> {
     })
 }
 
+fn look(dir: &Dir, path: &str) -> Result<Found, FsFailure> {
+    let found = match dir.symlink_metadata(path) {
+        Ok(found) => found,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Missing),
+        Err(error) => return Err(error.into()),
+    };
+    if !found.file_type().is_symlink() {
+        return Ok(if found.is_dir() {
+            Found::Dir
+        } else {
+            Found::Other
+        });
+    }
+    let target = dir.read_link_contents(path)?;
+    let rooted = target.has_root() || matches!(target.components().next(), Some(Component::Prefix(_)));
+    Ok(Found::Link {
+        rooted,
+        parts: utf8(&target)?
+            .split(std::path::is_separator)
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
 fn canonical_ambient(path: &str, follow: bool) -> io::Result<String> {
-    let resolved = match split_leaf(path).filter(|_| !follow) {
+    let resolved = match split_leaf(path, std::path::is_separator).filter(|_| !follow) {
         Some((parent, name)) => {
+            if !taken_as_written(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name:?} is not a name this host takes as written"),
+                ));
+            }
             let parent = if parent.is_empty() { "." } else { parent };
             if !std::fs::metadata(parent)?.is_dir() {
                 return Err(io::ErrorKind::NotADirectory.into());
@@ -325,6 +328,13 @@ fn canonical_ambient(path: &str, follow: bool) -> io::Result<String> {
         None => std::fs::canonicalize(path)?,
     };
     utf8(&ordinary(resolved)).map(str::to_string)
+}
+
+/// Windows rewrites a name that ends in a dot or space, reads a device name as the device and a `:` as a drive or
+/// stream, so such a last name cannot be kept as written.
+fn taken_as_written(name: &str) -> bool {
+    !cfg!(windows)
+        || !(name.ends_with(['.', ' ']) || name.contains(':') || super::is_device_name(name))
 }
 
 fn utf8(path: &Path) -> io::Result<&str> {

@@ -63,9 +63,14 @@ and compiled with the program that imports them.
   Windows is an ordinary `C:\` path where that form names the same file and keeps its
   `\\?\` prefix otherwise. A missing
   name is `NotFound`; a loop of links or a file where a directory belongs is `Other`; a
-  name that is not UTF-8 is `Unsupported`.
+  name that is not UTF-8 is `Unsupported`. The `Dir` form answers alike on every host and
+  keeps the case you wrote; the forms without one follow the host: a host that ignores case
+  answers the case on disk, and Windows resolves `..` as text before a link in front of it.
+  On Windows the entry form without a `Dir` refuses a last name ending in a dot or space,
+  holding a `:`, or naming a device such as `nul`.
 - **Terminals.** `io.is_terminal(stream)` says whether `io.Stream.Input`, `Output` or
-  `Error` is a terminal, under the same `io` effect as reading or writing it. A simulated
-  host answers `false` unless its world lists the stream under `terminals`.
+  `Error` is a terminal, under the same `io` effect as reading or writing it. Output that is
+  captured, as `wzi test` captures a test's, is never a terminal. A simulated host answers
+  `false` unless its world lists the stream under `terminals`.
 - **Dates.** There are no time zones, locales or durations
   ([ADR-0201](../../design/decisions/0201-std-date-is-civil-utc-arithmetic/)).

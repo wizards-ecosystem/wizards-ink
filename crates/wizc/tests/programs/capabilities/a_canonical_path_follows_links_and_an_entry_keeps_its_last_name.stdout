@@ -3,6 +3,6 @@ sub/up: notes.txt, as an entry sub/up
 latest: sub/deep, as an entry latest
 latest/new.txt: NotFound("latest/new.txt"), as an entry sub/deep/new.txt
 .: ., as an entry .
-data/latest/..: data/sub
+data/sub/up: data/notes.txt
 data/sub/up as an entry: data/sub/up
 /.. is the root: true

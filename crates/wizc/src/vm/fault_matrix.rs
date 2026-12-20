@@ -25,6 +25,7 @@ pub struct SimulationWorld {
     #[serde(deserialize_with = "unique_directories")]
     pub roots: BTreeSet<String>,
     /// The standard streams that answer as a terminal.
+    #[serde(deserialize_with = "unique_streams")]
     pub terminals: BTreeSet<wizexec::runtime::host::Stream>,
     pub stdin: Vec<String>,
     #[serde(deserialize_with = "unique_text_map")]
@@ -1339,6 +1340,27 @@ where
         }
     }
     Ok(directories)
+}
+
+fn unique_streams<'de, D>(
+    deserializer: D,
+) -> Result<BTreeSet<wizexec::runtime::host::Stream>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+
+    let entries = Vec::<wizexec::runtime::host::Stream>::deserialize(deserializer)?;
+    let mut streams = BTreeSet::new();
+    for stream in entries {
+        if !streams.insert(stream) {
+            return Err(serde::de::Error::custom(format!(
+                "duplicate simulated terminal `{}`",
+                stream.name()
+            )));
+        }
+    }
+    Ok(streams)
 }
 
 #[expect(

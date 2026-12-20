@@ -7,7 +7,7 @@ use wizexec::compiled::abi::Launch;
 use wizexec::compiled::foreign::Support;
 use wizexec::compiled::sites;
 use wizexec::compiled::start;
-use wizexec::runtime::{ProductionDriver, fresh_seed, host::signals};
+use wizexec::runtime::{ProductionDriver, Sink, fresh_seed, host::signals};
 
 /// # Safety
 /// The caller forwards the process arguments. The object writer supplies immutable
@@ -74,7 +74,12 @@ pub unsafe fn entry(
     }
     // SAFETY: All code and data came from the same verified program.
     let result = unsafe {
-        let mut driver = ProductionDriver::new(args, fresh_seed(), &mut stdout, &mut stderr);
+        let mut driver = ProductionDriver::on(
+            args,
+            fresh_seed(),
+            Sink::attached(&mut stdout, &std::io::stdout()),
+            Sink::attached(&mut stderr, &std::io::stderr()),
+        );
         start::run(
             start::Image {
                 entry: header.entry,

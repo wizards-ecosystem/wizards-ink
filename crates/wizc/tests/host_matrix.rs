@@ -521,6 +521,11 @@ fn a_failed_final_flush_fails_the_run() {
 fn a_world_names_the_streams_that_are_terminals() {
     let refused = SimulationWorld::from_json(r#"{"terminals": ["screen"]}"#).unwrap_err();
     assert!(refused.contains("`screen`"), "{refused}");
+    let repeated = SimulationWorld::from_json(r#"{"terminals": ["output", "output"]}"#).unwrap_err();
+    assert!(
+        repeated.contains("duplicate simulated terminal `output`"),
+        "{repeated}"
+    );
     let source = "import std.io\n\nfn main(caps: Caps) uses io {\n    let console = io.console(caps)\n    for stream in [io.Stream.Input, io.Stream.Output, io.Stream.Error] {\n        print(\"{stream} {io.is_terminal(stream)} {io.is_terminal(console, stream)}\")\n    }\n}\n";
     let (modules, checked) = checked(source);
     let units = units(&modules);

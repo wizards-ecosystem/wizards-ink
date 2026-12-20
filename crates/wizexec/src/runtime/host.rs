@@ -83,16 +83,6 @@ impl Stream {
             Self::Error => "error",
         }
     }
-
-    /// Whether the process's own stream is a terminal.
-    pub fn is_terminal(self) -> bool {
-        use std::io::IsTerminal as _;
-        match self {
-            Self::Input => std::io::stdin().is_terminal(),
-            Self::Output => std::io::stdout().is_terminal(),
-            Self::Error => std::io::stderr().is_terminal(),
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
