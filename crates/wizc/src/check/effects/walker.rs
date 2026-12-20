@@ -7,7 +7,7 @@ use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{EffectRow, InterfaceId, Row, Ty};
 use crate::check::world::{self, CleanupShapes, Evidence, World};
-use crate::check::{CaptureSource, ModuleTables, NameRes};
+use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
@@ -20,14 +20,16 @@ use wizir::ids::{ExprId, Site};
 use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
-    BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
-    FnEffects, SlotEffects, ambient, module_ast, tables_of,
+    BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectAnalysis, EffectId,
+    EffectSet, EffectSource, FnEffects, SlotEffects, SourceKind, SourceName, ambient, module_ast,
+    tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Position {
     Value,
-    PolyArg,
+    /// An argument the call's callee forwards, so calling it is the call's.
+    PolyArg(ExprId),
     Callee,
     Bind(usize, u32),
     /// A value position whose row `fn_flows` records, inherited by the branches that produce its value.
@@ -48,6 +50,7 @@ pub(super) struct Scope<'captures> {
 
 pub(super) struct Outcome {
     pub(super) effects: FnEffects,
+    pub(super) sources: OrderedSet<EffectSource>,
     pub(super) slots: SlotEffects,
     pub(super) slots_grew: bool,
     pub(super) calls: OrderedSet<FnId>,
@@ -228,8 +231,9 @@ impl<'budget> Walk<'budget> {
         self.budget
             .work(self.callbacks.retirement_work_in(self.budget)?)?;
         self.budget.poll()?;
+        let sources = OrderedSet::new_in(self.budget)?;
         let Self {
-            effects,
+            mut effects,
             slots,
             slots_grew,
             calls,
@@ -241,8 +245,10 @@ impl<'budget> Walk<'budget> {
         } = self;
         drop(scopes);
         drop(callbacks);
+        let sources = std::mem::replace(&mut effects.sources, sources);
         Ok(Outcome {
             effects,
+            sources,
             slots,
             slots_grew,
             calls,
@@ -684,7 +690,8 @@ impl<'budget> Walk<'budget> {
         if let Some(drops) = tables.drops(body, at) {
             for drop in drops {
                 self.budget.work(1)?;
-                self.absorb_cleanup(&drop.ty)?;
+                let reason = self.drop_reason(drop.slot);
+                self.absorb_cleanup(&drop.ty, reason, drop.name.start)?;
             }
         }
         self.budget.lookup(12)?;
@@ -697,16 +704,36 @@ impl<'budget> Walk<'budget> {
             for drop in drops {
                 self.budget.work(1)?;
                 if retiring && drop.slot == 0 {
-                    self.absorb_retiring_fields(&drop.ty)?;
+                    self.absorb_retiring_fields(&drop.ty, drop.name.start)?;
                 } else {
-                    self.absorb_cleanup(&drop.ty)?;
+                    let reason = self.drop_reason(drop.slot);
+                    self.absorb_cleanup(&drop.ty, reason, drop.name.start)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn absorb_retiring_fields(&mut self, ty: &Ty) -> Result<(), CompilerError> {
+    /// A function's own `inout` parameter is borrowed; anything else a frame cleans it owns.
+    fn drop_reason(&self, slot: u32) -> CloseReason {
+        let borrowed = match self.scopes.as_slice() {
+            [scope] => scope.fn_id.is_some_and(|id| {
+                self.world
+                    .fn_info(id)
+                    .params
+                    .get(slot as usize)
+                    .is_some_and(|param| param.inout)
+            }),
+            _ => false,
+        };
+        if borrowed {
+            CloseReason::Borrowed
+        } else {
+            CloseReason::Owned
+        }
+    }
+
+    fn absorb_retiring_fields(&mut self, ty: &Ty, at: u32) -> Result<(), CompilerError> {
         let Ty::Struct(id, args) = ty else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
@@ -714,13 +741,18 @@ impl<'budget> Walk<'budget> {
         for (_, field) in &world.struct_info(*id).fields {
             self.budget.work(1)?;
             let ty = field.instantiate_in(args, self.budget)?;
-            let absorbed = self.absorb_cleanup(&ty);
+            let absorbed = self.absorb_cleanup(&ty, CloseReason::Owned, at);
             retire::finish(self.budget, ty, absorbed)?;
         }
         Ok(())
     }
 
-    pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
+    pub(super) fn absorb_cleanup(
+        &mut self,
+        ty: &Ty,
+        reason: CloseReason,
+        at: u32,
+    ) -> Result<(), CompilerError> {
         let world = self.world;
         let analysis = self.analysis;
         let (params, calls) = self
@@ -729,15 +761,19 @@ impl<'budget> Walk<'budget> {
             .for_type_in(world, self.budget, ty)?;
         for &close in &calls {
             self.budget.work(1)?;
+            let kind = SourceKind::Close(close, reason);
             match close {
-                Close::Fn(close) => {
-                    self.calls.insert_in(self.budget, close)?;
+                Close::Fn(id) => {
+                    self.calls.insert_in(self.budget, id)?;
                     self.budget.work(1)?;
-                    self.absorb_direct(&analysis.fns[close.0 as usize])?;
+                    let found = &analysis.fns[id.0 as usize];
+                    self.absorb_direct(found)?;
+                    self.note(found, kind, at, false)?;
                 }
-                Close::Builtin(close) => {
-                    let found = self.primitive_summary(world.builtin(close))?;
+                Close::Builtin(id) => {
+                    let found = self.primitive_summary(world.builtin(id))?;
                     self.absorb_direct(&found)?;
+                    self.note(&found, kind, at, false)?;
                     retire_effects(self.budget, found)?;
                 }
             }
@@ -763,6 +799,63 @@ impl<'budget> Walk<'budget> {
     pub(super) fn absorb_direct(&mut self, found: &FnEffects) -> Result<(), CompilerError> {
         self.effects.absorb_direct_in(self.budget, found)?;
         Ok(())
+    }
+
+    /// Records `kind` at `at` as where each effect `found` exercises enters the walked body; `uncovered` skips an effect `found` already places.
+    pub(super) fn note(
+        &mut self,
+        found: &FnEffects,
+        kind: SourceKind,
+        at: u32,
+        uncovered: bool,
+    ) -> Result<(), CompilerError> {
+        for effect in found.ground.iter() {
+            self.budget.work(1)?;
+            if uncovered {
+                self.budget.work(found.sources.len() as u64)?;
+                if found.sources.iter().any(|source| source.effect == effect) {
+                    continue;
+                }
+            }
+            self.effects
+                .sources
+                .insert_in(self.budget, EffectSource { effect, kind, at })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn start(&self, expr: ExprId) -> u32 {
+        self.ast.expr(expr).span.start
+    }
+
+    /// The callee as written: a name, the last name of a path, or the whole expression.
+    pub(super) fn written_name(&self, expr: ExprId) -> SourceName {
+        let expression = self.ast.expr(expr);
+        let span = match &expression.kind {
+            ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => {
+                name.span
+            }
+            ast::ExprKind::Call { callee, .. } => return self.written_name(*callee),
+            _ => expression.span,
+        };
+        SourceName::Written(span.start, span.end)
+    }
+
+    /// What a call names: the function or builtin it resolves to, or its callee as written.
+    pub(super) fn call_name(&self, call: ExprId) -> Result<SourceName, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(
+            match self
+                .tables
+                .call_resolutions
+                .get(&call)
+                .map(|resolution| resolution.target)
+            {
+                Some(CallTarget::Fn(id)) => SourceName::Fn(id),
+                Some(CallTarget::Builtin(id)) => SourceName::Builtin(id),
+                _ => self.written_name(call),
+            },
+        )
     }
 
     /// Whether `callee` is a wrapper of a foreign declaration, whose callables run without a scheduler turn.
@@ -998,7 +1091,7 @@ impl<'budget> Walk<'budget> {
     ) -> Result<(), CompilerError> {
         if !matches!(
             position,
-            Position::PolyArg | Position::Callee | Position::Bind(..) | Position::BindFlow(..)
+            Position::PolyArg(_) | Position::Callee | Position::Bind(..) | Position::BindFlow(..)
         ) {
             self.effects.absorb_evidence_in(self.budget, found)?;
         }
@@ -1019,8 +1112,15 @@ impl<'budget> Walk<'budget> {
             Some(Row::Forwarded) | None => false,
         };
         match position {
-            Position::PolyArg | Position::Callee => {
+            Position::PolyArg(call) => {
                 self.effects.absorb_in(self.budget, found)?;
+                let kind = SourceKind::Argument(self.call_name(call)?);
+                self.note(found, kind, self.start(call), true)?;
+            }
+            Position::Callee => {
+                self.effects.absorb_in(self.budget, found)?;
+                let kind = SourceKind::Call(self.written_name(expr));
+                self.note(found, kind, self.start(expr), true)?;
             }
             Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
                 self.budget.work(1)?;
@@ -1034,6 +1134,7 @@ impl<'budget> Walk<'budget> {
                     self.report_escape(expr, found)?;
                 } else if stored {
                     self.retain_ground_origins(found)?;
+                    self.note(found, SourceKind::Retained, self.start(expr), false)?;
                 }
             }
         }

@@ -8,7 +8,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use wizir::ids::FnId;
 
-use super::CaptureOrigin;
+use super::{CaptureOrigin, EffectSource};
 use crate::foreign::evidence::EvidenceEntry;
 
 macro_rules! controlled {
@@ -285,6 +285,22 @@ controlled!(FnId, scalar_compare);
 controlled!(CaptureOrigin, origin_compare);
 
 controlled!(EvidenceEntry, scalar_compare);
+
+controlled!(EffectSource, scalar_compare);
+
+impl OrderedSet<EffectSource> {
+    pub(in crate::check) fn extend_in(
+        &mut self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        self.extend_with(&Controlled(budget), other, scalar_compare)
+    }
+
+    pub(in crate::check) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        self.copy_with(&Controlled(budget))
+    }
+}
 
 pub(super) fn scalar_compare<M: Materializer, T: Ord>(
     meter: &M,

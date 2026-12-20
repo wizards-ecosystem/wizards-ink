@@ -460,6 +460,12 @@ pub(super) fn retire_callable(
         !facts.origins.is_empty(),
         retire_capture_origin,
     )?;
+    retire_collection(
+        budget,
+        facts.sources.iter(),
+        !facts.sources.is_empty(),
+        retire_effect_source,
+    )?;
     retire_text_collection(budget, &facts.reserved)?;
     retire_text_collection(budget, &facts.forwards)?;
     retire_text_collection(budget, &facts.cleanup_forwards)?;
@@ -535,6 +541,21 @@ pub(super) fn retire_evidence(
     retire_text(budget, &fact.via)
 }
 
+fn retire_effect_source(
+    budget: &dyn Budget,
+    source: &super::EffectSourceFact,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &source.effect)?;
+    if let Some(name) = &source.name {
+        retire_text(budget, name)?;
+    }
+    if let Some(via) = &source.via {
+        retire_text(budget, via)?;
+    }
+    Ok(())
+}
+
 fn retire_capture_origin(budget: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
     retire_aggregate_owner(budget)?;
     retire_text(budget, &origin.module)?;
@@ -583,6 +604,12 @@ fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), Com
         effects.origins.iter(),
         !effects.origins.is_empty(),
         retire_capture_origin,
+    )?;
+    retire_collection(
+        budget,
+        effects.sources.iter(),
+        !effects.sources.is_empty(),
+        retire_effect_source,
     )?;
     retire_text_collection(budget, &effects.reserved)?;
     retire_text_collection(budget, &effects.forwards)?;

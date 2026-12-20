@@ -131,6 +131,7 @@ impl Projection<'_, '_> {
                 behavior,
                 unknown,
                 origins,
+                sources,
                 reserved,
                 forwards,
                 cleanup_forwards,
@@ -150,6 +151,7 @@ impl Projection<'_, '_> {
                 behavior,
                 unknown,
                 origins,
+                sources,
                 reserved,
                 forwards,
                 cleanup_forwards,
@@ -209,12 +211,21 @@ impl Projection<'_, '_> {
                     .index_of_module(info.module)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 let declared_at = self.locate(source, info.span)?;
+                let mut callable = self.summary_facts(summary, None)?;
+                let sources = self
+                    .view
+                    .checked
+                    .effects
+                    .test_sources
+                    .get(index)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                callable.sources = self.source_facts(sources.iter(), info.module)?;
                 admit_aggregate_owner(meter)?;
                 let row = crate::authority::ManifestDeclaration {
                     module: copy_prepaid_text(meter, &world.module(info.module).name)?,
                     name: copy_prepaid_text(meter, &info.name)?,
                     declared_at,
-                    callable: self.summary_facts(summary, None)?,
+                    callable,
                 };
                 push_admitting_shell(meter, &mut declarations, &mut capacity, row)?;
             }
