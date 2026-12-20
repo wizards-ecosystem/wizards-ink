@@ -560,7 +560,7 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
         failures.complete(l.program, &l.b, l.host_io, l.lent_calls)
     }
     let movable = movable_inputs(&l)
-    releases.last_uses(l.program, &l.b, movable)
+    releases.last_uses(&l.program, &l.b, movable)
     wirm.complete(&l.program, id, l.b)
 }
 
