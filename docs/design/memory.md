@@ -380,10 +380,11 @@ and measured-cost results are `tested` in
 [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
 Liveness can turn a last use into a transfer. Closure cells and borrowed roots remain
-protected. A value an unwind or write-back plan names is protected from the write that
-gives it to the instruction that ends it, and a binding a block-end cleanup names for its
-whole body; a later value of a temporary register a plan once named moves and is released
-like any other. A counted `inout` value can move before
+protected. A value an unwind or write-back plan names does not move until the last plan
+that names it, and is not released early from the write that gives it to the instruction
+that ends it; a temporary is released after its last naming. A binding a block-end cleanup
+names does not move in its whole body. A later value of a temporary register a plan once
+named moves and is released like any other. A counted `inout` value can move before
 a whole replacement on every path, subject to the
 [writeback rules](compiler-architecture.md#ownership-declarations). A projection borrows a
 stable local base through a conservative scan that stops at control flow and
