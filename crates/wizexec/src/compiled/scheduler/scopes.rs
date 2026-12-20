@@ -7,11 +7,12 @@ impl Runnable {
     fn waiting_on_children(&self) -> bool {
         match self.request {
             Request::Finish | Request::Scope(ScopeAction::Unwind, _) => true,
-            Request::Scope(ScopeAction::Exit, _) | Request::Supervise(_) => {
-                self.scopes.last().is_some_and(|scope| {
-                    scope.boundary == Boundary::Aborting || scope.failure.is_some()
-                })
-            }
+            Request::Scope(ScopeAction::Exit, _) => self.scopes.last().is_some_and(|scope| {
+                scope.boundary == Boundary::Aborting || scope.failure.is_some() && scope.unwinding
+            }),
+            Request::Supervise(_) => self.scopes.last().is_some_and(|scope| {
+                scope.boundary == Boundary::Aborting || scope.failure.is_some()
+            }),
             _ => false,
         }
     }
