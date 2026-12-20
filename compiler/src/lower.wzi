@@ -288,6 +288,7 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
             l.b.entry.push(wirm.Type.Owned(ty))
         }
     }
+    shadow_slots(&l)
     l.b.retires_argument = holds.retired_resource(l.world, index).is_some()
     l.b.result = shape(&l, f.signature.result)
     for index in 0..hidden {
@@ -364,6 +365,7 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     begin(&l, t, declared.module, [], [])
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
+    shadow_slots(&l)
     if declared.takes_caps {
         test_root(&l, span)
     }
@@ -463,6 +465,7 @@ fn closure_body(
     }
     let span = span(l, node)
     l.b = wirm.body(l.program.table, "fn(..)", module, span, params, found.slots.len())
+    shadow_slots(&l)
     l.b.generics = match enclosed.owner {
         OfFunction(owner) if l.erased => l.world.fns[owner].generics.names.len()
         _ => 0
@@ -561,7 +564,65 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
     }
     let movable = movable_inputs(&l)
     releases.last_uses(&l.program, &l.b, movable)
+    if l.b.shadow_end > l.b.shadow_start {
+        shadow_cleanups(&l)
+    }
     wirm.complete(&l.program, id, l.b)
+}
+
+/// A copyable binding whose type is a function value or a type parameter, and no parameter, cell
+/// or session local, is released at its last use into a shadow that keeps the value to its
+/// block's end only when it reaches a channel (ADR-0209); the shadows follow the slots.
+fn shadow_slots(l: inout Lowering) {
+    var shadows = List<Int>()
+    var next = l.b.slots
+    for slot in 0..l.b.slots {
+        shadows.push(-1)
+        if slot < l.b.params.len() || slot < l.b.persistent || l.typed.cells.contains(slot) {
+            continue
+        }
+        let ty = l.typed.slots[slot]
+        if class(&l, ty) != Counted {
+            continue
+        }
+        let closed = holds.release(l.world, l.held, closed(&l, ty))
+        if closed == holds.Release.Tested
+            || (
+                closed == holds.Release.Lexical
+                    && holds.release(l.world, l.held, ty) == holds.Release.Tested
+            ) {
+            shadows[slot] = next
+            next += 1
+        }
+    }
+    if next > l.b.slots {
+        l.b.shadows = shadows
+        l.b.shadow_end = next
+        l.b.top = next
+        l.b.registers = next
+    }
+}
+
+/// Every register's shadow, and the `Cleanup` plans whose every owner is a shadow, which have
+/// nothing to do while none is filled.
+fn shadow_cleanups(l: inout Lowering) {
+    while l.b.shadows.len() < l.b.registers {
+        l.b.shadows.push(-1)
+    }
+    let (start, end) = (l.b.shadow_start, l.b.shadow_end)
+    var plans = Set<Int>()
+    for pc in 0..l.b.ops.len() {
+        let operands = disposition.derived(l.b, pc, "cleanup") ?? continue
+        let id = l.b.words[disposition.word_of(l.b, pc, operands[0])]
+        let plan = l.program.plans.items[id]
+        if plan.retiring.is_none() && plan.vacancies.len() == 0
+            && plan
+                .entries
+                .all(fn(entry) { start <= entry.slot.index && entry.slot.index < end }) {
+            plans.add(id)
+        }
+    }
+    l.b.shadow_cleanups = plans.to_list().sorted()
 }
 
 fn plan_cleanup(l: inout Lowering) {

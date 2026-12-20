@@ -82,7 +82,7 @@ pub fn capture_sites(
     candidates
 }
 
-fn writes_whole(b: Body, pc: Int, reg: Int) -> Bool {
+pub fn writes_whole(b: Body, pc: Int, reg: Int) -> Bool {
     let row = b.table.rows[b.ops[pc]]
     for written in row.effects {
         if let Plain(at, Write) = written {
