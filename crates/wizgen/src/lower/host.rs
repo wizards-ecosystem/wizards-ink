@@ -6,7 +6,7 @@ use cranelift::prelude::{InstBuilder, types};
 use wizexec::compiled::abi::{self, LayoutId};
 use wizexec::compiled::bridge::{Argument, Arguments};
 use wizir::builtin::Builtin as B;
-use wizir::code::{Reg, Writeback};
+use wizir::code::{Mode, Reg, Writeback};
 
 use super::body::Emit;
 
@@ -37,7 +37,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 if target.window.is_some() {
                     return Err("a host inout argument cannot be a slice".to_owned());
                 }
-                Some(target)
+                let values = self.load_target(target)?;
+                let copied = write.source.mode == Mode::Copy;
+                if self.counted_layout(target.layout) {
+                    if copied {
+                        self.retain(values[0]);
+                    } else {
+                        self.move_out(target, values[0]);
+                    }
+                }
+                Some((target, copied, values))
             }
             _ => return Err("native host builtin needs one first inout place".to_owned()),
         };
@@ -57,7 +66,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let values = self.b.ins().stack_addr(types::I64, arg_slot, 0);
         for index in 0..count {
             let layout = if index == 0 {
-                first.map(|target| target.layout)
+                first.as_ref().map(|(target, ..)| target.layout)
             } else {
                 None
             }
@@ -93,14 +102,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .b
                 .ins()
                 .iadd_imm_s(address, offset_of!(Argument, data) as i64);
-            let components = if index == 0 {
-                if let Some(target) = first {
-                    self.load_target(target)?
-                } else {
-                    self.read(start)?
-                }
-            } else {
-                self.read(start + index)?
+            let components = match (index, &first) {
+                (0, Some((.., values))) => values.clone(),
+                _ => self.read(start + index)?,
             };
             self.store_element(data, layout, &components)?;
         }
@@ -186,9 +190,41 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         }
         let status = self.b.inst_results(call)[0];
         let ready = self.b.create_block();
-        let failed = self.failure_block();
+        let Some((target, copied, values)) = first else {
+            let failed = self.failure_block();
+            self.b.ins().brif(status, failed, &[], ready, &[]);
+            self.b.switch_to_block(ready);
+            let output = self.load_element(result, result_layout);
+            return self.write(dst, &output);
+        };
+        let failed = self.b.create_block();
         self.b.ins().brif(status, failed, &[], ready, &[]);
+        self.b.switch_to_block(failed);
+        self.b.set_cold_block(failed);
+        let program = self.compiler.program;
+        let pending = &program.cleanups[self.guest().body.unwind[self.pc] as usize].entries;
+        let mut owners = Vec::new();
+        for reg in (1..count).rev().map(|index| start + index) {
+            if pending
+                .iter()
+                .any(|drop| drop.slot == reg && drop.holds_resource)
+            {
+                owners.extend(self.take(reg));
+            } else {
+                self.release(reg);
+            }
+        }
+        if self.counted_layout(target.layout) {
+            owners.push(values[0]);
+        }
+        self.abandon_delivered(&owners);
+        self.suspended_failure();
         self.b.switch_to_block(ready);
+        if self.counted_layout(target.layout) && copied {
+            self.release_pointer(values[0]);
+        } else {
+            self.store_target(target, &values)?;
+        }
         let output = self.load_element(result, result_layout);
         self.write(dst, &output)
     }
