@@ -254,7 +254,7 @@ impl Projection<'_, '_> {
                 _ => "",
             }
         };
-        let mut rows: Vec<Row<'_>> = Vec::new();
+        let mut rows: Vec<SourceRow<'_>> = Vec::new();
         let mut rows_capacity = 0;
         let mut key_bytes = 0u64;
         for found in sources {
@@ -318,7 +318,7 @@ impl Projection<'_, '_> {
                 .binary_search_by_key(&offset, |&(at, _)| at)
                 .map_or(1, |found| lines[found].1)
         };
-        let mut keyed: Vec<Keyed<'_>> = Vec::new();
+        let mut keyed: Vec<SourceLine<'_>> = Vec::new();
         let mut keyed_capacity = 0;
         for (index, row) in rows.iter().enumerate() {
             meter.work(1)?;
@@ -571,7 +571,7 @@ pub(super) fn copy_callable_facts(
     })
 }
 
-type Row<'text> = (
+type SourceRow<'text> = (
     &'text str,
     SourceFactKind,
     Option<&'text str>,
@@ -580,7 +580,7 @@ type Row<'text> = (
     u32,
 );
 
-type Keyed<'text> = (
+type SourceLine<'text> = (
     &'text str,
     u32,
     SourceFactKind,
