@@ -790,10 +790,8 @@ impl BodyVerifier<'_> {
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
                 let target = self.body(body)?;
-                self.site.require(
-                    target.params.is_empty(),
-                    "a default body has no parameters",
-                )?;
+                self.site
+                    .require(target.params.is_empty(), "a default body has no parameters")?;
                 self.site.require(
                     target.site.is_none(),
                     "a default body needs no closure environment",

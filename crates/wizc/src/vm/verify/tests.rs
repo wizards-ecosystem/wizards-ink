@@ -685,7 +685,9 @@ fn returned_task(program: &mut Program) {
     make.result = callable;
     make.result_ownership[at] = OwnershipClass::None;
     if at + 1 < make.code.len() && !make.frames.iter().any(|frame| frame.pc == at as u32 + 1) {
-        let after = make.frames.partition_point(|frame| frame.pc < at as u32 + 1);
+        let after = make
+            .frames
+            .partition_point(|frame| frame.pc < at as u32 + 1);
         make.frames.insert(
             after,
             Frame {

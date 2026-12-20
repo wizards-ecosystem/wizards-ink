@@ -1271,7 +1271,8 @@ impl Reader<'_> {
         if !distinct(functions.iter().map(|function| function.member).collect())
             || !distinct(resources.iter().map(|resource| resource.member).collect())
         {
-            return self.fail("a component declaration names each function and resource member once");
+            return self
+                .fail("a component declaration names each function and resource member once");
         }
         Ok(Declaration {
             name,
