@@ -269,6 +269,9 @@ impl SimulationDriver {
             FsRequest::Canonical { dir, path, follow } => {
                 let root = match dir {
                     Some(dir) => self.dir_path(*dir)?,
+                    None if path.as_bytes().is_empty() => {
+                        return Err(failure(io::ErrorKind::NotFound, ""));
+                    }
                     None => "/".to_string(),
                 };
                 let names = canonical(

@@ -6,3 +6,4 @@ latest/new.txt: NotFound("latest/new.txt"), as an entry sub/deep/new.txt
 data/sub/up: data/notes.txt
 data/sub/up as an entry: data/sub/up
 /.. is the root: true
+an empty path: NotFound("")

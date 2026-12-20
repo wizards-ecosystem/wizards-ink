@@ -32,5 +32,6 @@ fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
     let root = try fs.canonical("/")
     let above = try fs.canonical("/..")
     print("/.. is the root: {above == root}")
+    print("an empty path: {shown(fs.canonical(""))}")
     Ok(())
 }
