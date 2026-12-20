@@ -310,6 +310,11 @@ module = "fs"
 declaration = "enum Kind { File, Dir, Link, Other }"
 docs = "What a directory entry is in itself: a regular file, a directory, a symbolic link or Windows name-surrogate reparse point, or anything else, such as a pipe or a device."
 
+[[type]]
+module = "io"
+declaration = "enum Stream { Input, Output, Error }"
+docs = "A standard stream the host passed: standard input, standard output or standard error."
+
 [[function]]
 name = "List"
 generics = ["resource T"]
@@ -5683,3 +5688,61 @@ uses = ["fs.read"]
 behavior = ["state", "nonportable"]
 allocates = true
 implementation = "cap file-stat"
+
+[[function]]
+name = "canonical"
+module = "fs"
+params = ["String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-canonical"
+
+[[function]]
+name = "canonical_entry"
+module = "fs"
+params = ["String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-canonical-entry"
+
+[[function]]
+name = "canonical"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap canonical"
+
+[[function]]
+name = "canonical_entry"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap canonical-entry"
+
+[[function]]
+name = "is_terminal"
+module = "io"
+params = ["io.Stream"]
+result = "Bool"
+uses = ["io"]
+behavior = ["state", "nonportable"]
+implementation = "io-is-terminal"
+
+[[function]]
+name = "is_terminal"
+module = "io"
+params = ["io.Console", "io.Stream"]
+result = "Bool"
+uses = ["io"]
+behavior = ["state", "nonportable"]
+implementation = "cap io-is-terminal"

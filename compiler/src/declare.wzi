@@ -1928,7 +1928,8 @@ pub fn lower_written(
             for item in view.children(s, node) {
                 items.push(lower_written(&found, s, item, reading, &diagnostics, &checks))
             }
-            found.types.tuple(items)
+            // A type has no one-element tuple: a refused `(T)` is `T`.
+            if items.len() == 1 { items[0] } else { found.types.tuple(items) }
         }
         OptionalType => {
             let inner = match type_child(s, node) {

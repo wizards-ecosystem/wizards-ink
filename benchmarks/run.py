@@ -40,8 +40,8 @@ WORKLOADS = {
     "interfaces": (["interfaces.wzi"], "interfaces", False),
     "channels": (["channels.wzi"], "channels", False),
     "graph": (["graph.wzi"], "graph", False),
-    "http": (["host/http.wzi"], None, False),
-    "crawl": (["host/crawl.wzi"], None, False),
+    "http": (["http.wzi"], None, False),
+    "crawl": (["crawl.wzi"], None, False),
     "zstd_control": (["zstd_control.wzi"], "zstd_control", False),
     "zstd_pure": (["zstd_pure.wzi"], "zstd_pure", False),
     "zstd_binding": (["host/zstd_binding.wzi", "host/zstd_errors.wzi"], None, True),
@@ -122,9 +122,9 @@ def spread(samples: list[float]) -> dict:
     return {"median": statistics.median(samples), "min": min(samples), "max": max(samples), "n": len(samples)}
 
 
-def timed_vm(arguments: list[str], args: argparse.Namespace) -> dict:
+def timed_vm(arguments: list[str], args: argparse.Namespace, program: tuple[str, ...] = ()) -> dict:
     runs = [
-        json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples)]))
+        json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples), "--", *program]))
         for _ in range(args.processes)
     ]
     return {
@@ -190,7 +190,7 @@ def runtime(args: argparse.Namespace) -> list[dict]:
             if "std.http" not in (HERE / "runtime" / files[0]).read_text(encoding="utf-8"):
                 row.update(counted(arguments))
             if args.timing:
-                row["time"] = {"vm": timed_vm(arguments, args)}
+                row["time"] = {"vm": timed_vm(arguments, args, ("latency",) if name == "http" else ())}
                 if baseline:
                     row["time"]["rust"] = timed_rust(baseline, args)
                     if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:
@@ -250,8 +250,8 @@ def compiler(args: argparse.Namespace) -> list[dict]:
     rows = []
     with tempfile.TemporaryDirectory() as scratch:
         tree = ["--toolchain", str(toolchain(Path(scratch), binary("wzi"))), "internal"]
-        root = str(ROOT / "compiler").lstrip("/")
-        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", *tree, "project-bodies", root])}
+        # Relative to the guest's working directory, the checkout, so the dump and its counts do not depend on where it is.
+        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", *tree, "project-bodies", "compiler"])}
         if not row["output"] or row["output"].startswith(("not-yet", "error ")):
             raise BenchError(f"the Wizzy compiler did not check itself: {row['output'][:300]}")
         rows.append(row)
@@ -277,7 +277,7 @@ def compiler(args: argparse.Namespace) -> list[dict]:
         rows.append(row)
         print(describe(row), flush=True)
     why = perf_usable()
-    check = [str(wzi), "check", "compiler"]
+    check = [str(binary("wzi")), "check", "compiler"]
     row = {"name": "stage0/wzi check compiler", "user_instructions": user_instructions(check) if why is None else f"unavailable: {why}"}
     rows.append(row)
     print(describe(row), flush=True)

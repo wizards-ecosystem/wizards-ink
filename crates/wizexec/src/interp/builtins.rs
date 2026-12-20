@@ -21,6 +21,8 @@ use crate::interp::value::{
     Fault, Heap, MapKey, Scalar, Value, WzBytes, WzList, WzMap, WzSet, WzString, checked_float,
     compare_values, float_binary, render_debug, repeat_text, slice_string, values_equal,
 };
+use crate::runtime::files::{FsReply, FsRequest, failure_error};
+use crate::runtime::host::Stream;
 use wizir::builtin::Builtin;
 use wizir::expr::BinOp;
 use wizir::ids::ModuleId;
@@ -983,6 +985,21 @@ impl dyn Host + '_ {
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
             }
+            B::FsCanonical | B::FsCanonicalEntry => {
+                let path = args.text(0);
+                let request = FsRequest::Canonical {
+                    dir: None,
+                    path: path.as_ref().into(),
+                    follow: kind == B::FsCanonical,
+                };
+                plain(match self.driver().fs(request) {
+                    Ok(FsReply::Path(found)) => self.ok_value(Value::try_text(found, |bytes| {
+                        self.reserve(module, span, bytes)
+                    })?),
+                    Ok(_) => unreachable!("a canonical path request answers a path"),
+                    Err(failure) => self.err_value(self.fs_error(&failure_error(failure), path)),
+                })
+            }
             B::EnvArgs => {
                 let args = self.driver().args().to_vec();
                 plain(text_list(args.iter().map(String::as_str), |n| {
@@ -1037,6 +1054,10 @@ impl dyn Host + '_ {
             B::IoFlush => self.output(Output::Flush, module, span),
             B::IoReadBytes => self.read_in(args.int(0), None, module, span),
             B::IoReadUntil => self.read_in(args.int(1), Some(args[0].as_byte()), module, span),
+            B::IoIsTerminal => {
+                let stream = Stream::of_variant(args.variant(0));
+                plain(Value::Bool(self.driver().is_terminal(stream)))
+            }
             B::Exit => self.exit(args, module, span),
             B::FaultKind => {
                 let kind =

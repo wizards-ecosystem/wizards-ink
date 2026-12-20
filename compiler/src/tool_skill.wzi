@@ -121,7 +121,6 @@ fn install(caps: Caps, named: String?, words: tool_args.Invocation)
     let level = tree.running.levels.get(0) ?? ""
     var files = List<InstallFile>()
     var differing = List<String>()
-    var current = List<String>()
     for target in targets {
         var unchanged = true
         for name in names {
@@ -166,7 +165,8 @@ fn install(caps: Caps, named: String?, words: tool_args.Invocation)
             }
         }
         if unchanged {
-            current.push(target)
+            io.write("{target} is up to date\n")
+            io.flush()
         }
     }
     if differing.len() > 0 && !parsed.flags.contains("--force") {
@@ -177,9 +177,6 @@ fn install(caps: Caps, named: String?, words: tool_args.Invocation)
     if let Err(why) = tool_files.install(caps, tree, files, []) {
         fail(why)
     }
-    for target in current {
-        io.write("{target} is up to date\n")
-    }
     for file in files {
         io.write("wrote {file.path}\n")
     }
@@ -189,6 +186,9 @@ fn install(caps: Caps, named: String?, words: tool_args.Invocation)
 fn inspect(caps: Caps, path: String, source: Bytes) -> Option<Bytes?>
     uses fs.read, io, proc
 {
+    if path.split("/").contains("..") {
+        fail("{path} needs a filename and no parent traversal")
+    }
     let (parent, name) = tool_paths.split(path)
     let folder = match fs.read_only(caps, parent) {
         Ok(folder) => folder
@@ -227,11 +227,7 @@ fn target_directories(
     uses fs.read, io, proc
 {
     if let Some(path) = values["--to"] {
-        let normalized = path.replace("\\", "/")
-        if normalized.split("/").contains("..") {
-            fail("the install directory `{path}` contains parent traversal")
-        }
-        return [normalized]
+        return [path.replace("\\", "/")]
     }
     let explicit = flags.contains("--claude") || flags.contains("--codex")
     let claude = flags.contains("--claude") || !explicit && directory(caps, ".claude")

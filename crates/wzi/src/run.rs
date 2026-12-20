@@ -177,11 +177,11 @@ impl Admitted<'_> {
         let mut stdout = console::Guest::new(std::io::stdout());
         let mut stderr = console::Guest::new(std::io::stderr());
         let outcome = {
-            let mut driver = wizexec::runtime::ProductionDriver::new(
+            let mut driver = wizexec::runtime::ProductionDriver::on(
                 program_args,
                 seed,
-                &mut stdout,
-                &mut stderr,
+                wizexec::runtime::Sink::attached(&mut stdout, &std::io::stdout()),
+                wizexec::runtime::Sink::attached(&mut stderr, &std::io::stderr()),
             );
             if let Some(destination) = &destination {
                 use wizexec::runtime::observations::{

@@ -56,6 +56,35 @@ impl HostSignal {
     }
 }
 
+/// A standard stream the host passed, in the order of `io.Stream`'s variants.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub enum Stream {
+    Input,
+    Output,
+    Error,
+}
+
+impl Stream {
+    pub fn of_variant(variant: u32) -> Self {
+        match variant {
+            0 => Self::Input,
+            1 => Self::Output,
+            2 => Self::Error,
+            _ => unreachable!("io.Stream has three variants"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::Error => "error",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(tag = "op", rename_all = "camelCase"))]

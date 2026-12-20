@@ -317,6 +317,8 @@ impl dyn Host + '_ {
             | C::ListDir
             | C::Stat
             | C::Lstat
+            | C::Canonical
+            | C::CanonicalEntry
             | C::Mkdir
             | C::MkdirAll
             | C::RemoveFile
@@ -463,6 +465,11 @@ impl dyn Host + '_ {
             C::IoReadUntil => {
                 self.driver().through("io.Console");
                 self.read_in(args.int(2), Some(args[1].as_byte()), module, span)
+            }
+            C::IoIsTerminal => {
+                self.driver().through("io.Console");
+                let stream = crate::runtime::host::Stream::of_variant(args.variant(1));
+                plain(Value::Bool(self.driver().is_terminal(stream)))
             }
             C::ProcRunner
             | C::ProcSpawn
@@ -788,6 +795,8 @@ impl dyn Host + '_ {
             C::ListDir => ("fs.list_dir", READ),
             C::Stat => ("fs.stat", READ),
             C::Lstat => ("fs.lstat", READ),
+            C::Canonical => ("fs.canonical", READ),
+            C::CanonicalEntry => ("fs.canonical_entry", READ),
             C::OpenRead => ("fs.open_read", READ),
             C::OpenEntry => ("fs.open_entry", READ),
             C::WriteText => ("fs.write_text", WRITE),
@@ -857,6 +866,11 @@ impl dyn Host + '_ {
                 dir,
                 path: path.clone().into(),
                 follow: !matches!(op, C::Lstat),
+            },
+            C::Canonical | C::CanonicalEntry => FsRequest::Canonical {
+                dir: Some(dir),
+                path: path.clone().into(),
+                follow: matches!(op, C::Canonical),
             },
             C::Mkdir | C::MkdirAll => FsRequest::Mkdir {
                 dir,
@@ -928,6 +942,9 @@ impl dyn Host + '_ {
             ))),
             (C::Exists, _) => self.ok_value(Value::Bool(true)),
             (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(metadata(found)),
+            (C::Canonical | C::CanonicalEntry, FsReply::Path(found)) => {
+                self.ok_value(Value::str(found))
+            }
             (
                 C::OpenRead
                 | C::OpenEntry

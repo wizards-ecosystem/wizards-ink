@@ -1,11 +1,13 @@
 //! Structural and slot dataflow checks at the lowering and ownership boundaries.
 
 mod borrows;
+pub(crate) mod hosts;
 mod initialization;
 mod ownership;
 mod places;
 mod types;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -18,6 +20,8 @@ use crate::code::{
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 use crate::types::{branch_target, falls_through};
+
+const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, before any instruction but another register's release";
 
 /// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +100,8 @@ struct BodyVerifier<'program> {
     program: &'program Program,
     body: &'program Body,
     site: CodeLocation,
+    /// The plans this body's frame already admits, each checked once however many instructions name it.
+    plans: RefCell<HashSet<u32>>,
 }
 
 impl BodyVerifier<'_> {
@@ -172,6 +178,13 @@ impl BodyVerifier<'_> {
                         .get(&(module.0, closure, instance))
                         == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
+            )?;
+            // A function value's type has no parameter modes: a call through one passes by value.
+            self.site.require(
+                body.params
+                    .iter()
+                    .all(|param| param.mode == ParamMode::ByValue),
+                "a closure body takes each parameter by value",
             )?;
         }
         Ok(())
@@ -487,6 +500,9 @@ impl BodyVerifier<'_> {
 
     fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, InvalidBytecode> {
         let plan = self.site.get(&self.program.cleanups, index, invariant)?;
+        if !self.plans.borrow_mut().insert(index) {
+            return Ok(plan);
+        }
         for vacancy in &plan.vacancies {
             self.root(vacancy.root)?;
             self.site.require(
@@ -500,6 +516,12 @@ impl BodyVerifier<'_> {
                 "a plan slot lies within its frame",
             )?;
         }
+        let mut slots: Vec<Reg> = plan.entries.iter().map(|drop| drop.slot).collect();
+        slots.sort_unstable();
+        self.site.require(
+            slots.windows(2).all(|pair| pair[0] != pair[1]),
+            "a plan names each slot once",
+        )?;
         Ok(plan)
     }
 
@@ -602,18 +624,38 @@ impl BodyVerifier<'_> {
                 string,
                 "a string index names an existing string",
             )?,
-            Op::FnRef(dst, id) => self.reg_and_entry(
-                dst,
-                &self.program.fns,
-                id.0,
-                "a function index names an existing function",
-            )?,
-            Op::BuiltinRef(dst, id) => self.reg_and_entry(
-                dst,
-                &self.program.world.builtins,
-                id.0,
-                "a builtin index names an existing builtin",
-            )?,
+            Op::FnRef(dst, id) => {
+                self.reg_and_entry(
+                    dst,
+                    &self.program.fns,
+                    id.0,
+                    "a function index names an existing function",
+                )?;
+                self.site.require(
+                    self.body(self.program.fns[id.0 as usize])?
+                        .params
+                        .iter()
+                        .all(|param| param.mode == ParamMode::ByValue),
+                    "a function value names a function that takes every parameter by value",
+                )?;
+            }
+            Op::BuiltinRef(dst, id) => {
+                self.reg_and_entry(
+                    dst,
+                    &self.program.world.builtins,
+                    id.0,
+                    "a builtin index names an existing builtin",
+                )?;
+                let row = self.program.world.builtins[id.0 as usize].row;
+                self.site.require(
+                    !row.wrapper_only,
+                    "a wrapper's primitive is called directly, never through a function value",
+                )?;
+                self.site.require(
+                    !row.first_inout,
+                    "a function value names no builtin with an inout parameter",
+                )?;
+            }
             Op::ConstRef(dst, id) => self.reg_and_entry(
                 dst,
                 &self.program.consts,
@@ -704,6 +746,25 @@ impl BodyVerifier<'_> {
             Op::Closure(dst, target, index) => {
                 self.reg(dst)?;
                 self.closure(target, index)?;
+                // The body moves a linear capture out when it runs, so it runs once, as a task;
+                // release placement may put other registers' releases between.
+                if self
+                    .body(target)?
+                    .captures
+                    .iter()
+                    .any(|capture| capture.ownership.is_linear())
+                {
+                    let after = self.site.pc.map_or(0, |pc| pc as usize + 1);
+                    let consumer = self.body.code[after.min(self.body.code.len())..]
+                        .iter()
+                        .find(|op| !matches!(op, Op::Release(reg) if *reg != dst));
+                    self.site.require(
+                        matches!(consumer,
+                            Some(Op::Spawn(_, closure) | Op::Supervise(_, closure, None))
+                                if *closure == dst),
+                        SPAWNED_AT_ONCE,
+                    )?;
+                }
             }
             Op::ReadPath(dst, local_operand!(src, path, Mode::Copy | Mode::Move)) => {
                 self.regs(&[dst, src])?;
@@ -740,9 +801,12 @@ impl BodyVerifier<'_> {
             }
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
+                let target = self.body(body)?;
+                self.site
+                    .require(target.params.is_empty(), "a default body has no parameters")?;
                 self.site.require(
-                    self.body(body)?.params.is_empty(),
-                    "a default body has no parameters",
+                    target.site.is_none(),
+                    "a default body needs no closure environment",
                 )?;
             }
             Op::Format(dst, src, spec) => {
@@ -950,6 +1014,7 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
             program,
             body,
             site: CodeLocation::in_body(index),
+            plans: RefCell::default(),
         }
         .failure_metadata()?;
     }
@@ -1060,6 +1125,7 @@ fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
             program,
             body,
             site: CodeLocation::in_body(index),
+            plans: RefCell::default(),
         };
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
@@ -1071,6 +1137,55 @@ fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
             cycles_pass_back_edges(body),
             "every cycle of a body passes a loop back-edge",
         )?;
+        scopes_nest(body, CodeLocation::in_body(index))?;
+    }
+    Ok(())
+}
+
+/// A spawn runs inside a scope its own body entered, every path leaves each scope it entered before
+/// it returns, and paths that join agree on the scopes they are in ([R-SCOPE]).
+fn scopes_nest(body: &Body, site: CodeLocation) -> Result<(), InvalidBytecode> {
+    let mut depths: Vec<Option<usize>> = vec![None; body.code.len()];
+    let mut pending = Vec::new();
+    if let Some(entry) = depths.first_mut() {
+        *entry = Some(0);
+        pending.push(0);
+    }
+    while let Some(pc) = pending.pop() {
+        let site = site.at(pc);
+        let op = body.code[pc];
+        let depth = depths[pc].expect("a pending instruction has its depth");
+        let after = match op {
+            Op::ScopeEnter => depth + 1,
+            Op::ScopeExit => site.present(
+                depth.checked_sub(1),
+                "a scope exit closes a scope its body entered",
+            )?,
+            _ => depth,
+        };
+        site.require(
+            depth > 0 || !matches!(op, Op::Spawn(..)),
+            "a spawn runs inside a scope its body entered",
+        )?;
+        site.require(
+            depth == 0 || !matches!(op, Op::Return(_)),
+            "a return leaves every scope its body entered",
+        )?;
+        for next in successors(op, pc + 1).into_iter().flatten() {
+            let Some(known) = depths.get_mut(next) else {
+                continue;
+            };
+            match *known {
+                None => {
+                    *known = Some(after);
+                    pending.push(next);
+                }
+                Some(joined) => site.require(
+                    joined == after,
+                    "paths that join are inside the same scopes",
+                )?,
+            }
+        }
     }
     Ok(())
 }
@@ -1140,6 +1255,7 @@ fn table_anchors(program: &Program) -> Result<(), InvalidBytecode> {
         program.paths.first().is_some_and(Vec::is_empty),
         "path entry zero is empty",
     )?;
+
     site.require(
         u32::try_from(program.dictionary_calls.len()).is_ok()
             && u32::try_from(program.bound_calls.len()).is_ok(),

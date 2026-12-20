@@ -1,15 +1,26 @@
+// args: 24
+
+import std.env
 import std.http
 import std.net
 
-let pages: Int = 120
-
 let width: Int = 8
 
-fn links(page: Int) -> List<Int> {
+fn size(full: Int) -> Int uses env {
+    match env.args().get(1) {
+        None => full
+        Some(text) => match text.parse_int() {
+            Ok(size) => size
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn links(page: Int, pages: Int) -> List<Int> {
     [(page * 3 + 1) % pages, (page * 5 + 2) % pages, (page + 1) % pages]
 }
 
-fn serve_page(request: http.Request) -> http.Response {
+fn serve_page(request: http.Request, pages: Int) -> http.Response {
     let parts = request.path().split("/")
     if parts.len() != 3 || parts[1] != "page" {
         return http.not_found()
@@ -19,7 +30,7 @@ fn serve_page(request: http.Request) -> http.Response {
         return http.not_found()
     }
     var lines = ["page {page}"]
-    for next in links(page) {
+    for next in links(page, pages) {
         lines.push("/page/{next}")
     }
     http.ok(lines.join("\n"))
@@ -42,12 +53,13 @@ fn page_number(path: String) -> Int {
     }
 }
 
-fn main(caps: Caps) uses io, net, proc {
+fn main(caps: Caps) uses env, io, net, proc {
+    let pages = size(120)
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(host, 0).unwrap()
     let port = net.local_port(listener)
     scope {
-        let _ = spawn http.serve(listener, serve_page)
+        let _ = spawn http.serve(listener, fn(request) { serve_page(request, pages) })
         var seen = Set<String>()
         seen.add("/page/0")
         var frontier = ["/page/0"]

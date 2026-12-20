@@ -2050,12 +2050,37 @@ fn seed_working_directory(directory: &Path, case: &Case) {
         permissions.set_readonly(true);
         std::fs::set_permissions(path, permissions).expect("make fixture file read-only");
     }
+    // A link sits in a real directory and its target climbs only from there before naming its way down, so by
+    // induction over the links every one resolves inside the working directory. Names compare without case,
+    // as a host whose names ignore case finds them.
+    let links: BTreeSet<String> = case
+        .world
+        .links
+        .keys()
+        .map(|name| name.trim_start_matches('/').to_lowercase())
+        .collect();
     for (name, target) in &case.world.links {
-        let path = input(name.trim_start_matches('/'));
+        let name = name.trim_start_matches('/');
+        let path = input(name);
+        let placed = Path::new(name).ancestors().skip(1).all(|above| {
+            !links.contains(&above.to_str().expect("a text fixture path").to_lowercase())
+        });
+        let mut room = Path::new(name).components().count() - 1;
+        let mut descending = false;
+        let climbs = Path::new(target).components().all(|part| match part {
+            std::path::Component::Normal(_) => {
+                descending = true;
+                true
+            }
+            std::path::Component::ParentDir if !descending && room > 0 => {
+                room -= 1;
+                true
+            }
+            _ => false,
+        });
         assert!(
-            Path::new(target)
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            placed && climbs,
+            "a fixture link could lead outside the working directory: {name:?} -> {target:?}"
         );
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, path).expect("seed a fixture link");

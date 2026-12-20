@@ -331,6 +331,11 @@
   "stdin": "struct Sample { value: Int }\nlet first = Sample(value: 42)\nstruct Sample { label: String }\nlet get = fn() { first.value }\npanic(\"stop\")\nprint(\"{get()}\")\n:source\n:q\n"
 },
 {
+  "name": "the session reads a local again after a closure captured it and a binding copied it",
+  "args": ["repl"],
+  "stdin": "let names = [\"a\", \"b\"]\nlet count = fn() { names.len() }\nlet copy = names\nprint(\"{count()} {copy.len()} {names.len()}\")\nnames\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",
@@ -813,5 +818,19 @@
     "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
   },
   "args": ["authority-transition", "{dir}/transition.wzi", "{dir}/transition.txt", "--before-line", "1", "--before-column", "8", "--after-line", "1", "--after-column", "8", "--json"]
-}
+},
+{"name": "build refuses a portable image of a list", "files": {"main.wzi": "fn main() uses io {\n    let items = [1, 2]\n    print(\"{items.len()}\")\n}\n"}, "tree": true, "args": ["build", "{dir}/main.wzi", "--emit", "image", "--output", "{dir}/main.wzb"]},
+{"name": "build never replaces an existing output", "files": {"main.wzi": "fn twice(value: Int) -> Int {\n    value + value\n}\n\nfn main() uses io {\n    if twice(21) == 42 { print(\"portable\") }\n}\n", "main.wzb": "kept\n"}, "tree": true, "args": ["build", "{dir}/main.wzi", "--emit", "image", "--output", "{dir}/main.wzb"]},
+{"name": "build an executable without main", "files": {"lib.wzi": "pub fn twice(value: Int) -> Int { value + value }\n"}, "tree": true, "args": ["build", "{dir}/lib.wzi", "--output", "{dir}/lib"]},
+{"name": "skill show the entry", "args": ["skill", "show"]},
+{"name": "skill show an unknown file", "args": ["skill", "show", "missing.md"]},
+{"name": "skill install into each agent directory", "files": {".claude/settings.json": "{}\n", ".codex/config.toml": ""}, "cwd": "{dir}", "tree": true, "args": ["skill", "install"]},
+{"name": "skill install beside an installed copy and a changed one", "files": {".agents/skills/wizzy-language/SKILL.md": "mine\n"}, "before": [{"cwd": "{dir}", "args": ["skill", "install", "--claude"]}], "cwd": "{dir}", "tree": true, "args": ["skill", "install"]},
+{"name": "skill install refuses a parent directory", "files": {"work/.claude/settings.json": "{}\n"}, "cwd": "{dir}/work", "tree": true, "args": ["skill", "install", "--to", "../outside"]},
+{"name": "key writes a new signing key", "cwd": "{dir}", "tree": true, "args": ["key", "publisher.key"]},
+{"name": "key never replaces a file", "files": {"publisher.key": "mine\n"}, "cwd": "{dir}", "tree": true, "args": ["key", "publisher.key"]},
+{"name": "publish a signed release", "files": {"kit/wzi.toml": "[package]\nname = \"kit\"\nversion = \"1.0.0\"\n", "kit/src/kit.wzi": "pub fn greet() -> String { \"hi\" }\n", "publisher.key": "ed25519-seed:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n"}, "cwd": "{dir}/kit", "tree": true, "args": ["publish", "--registry", "../registry", "--key", "../publisher.key"]},
+{"name": "publish refuses other files under a published version", "files": {"kit/wzi.toml": "[package]\nname = \"kit\"\nversion = \"1.0.0\"\n", "kit/src/kit.wzi": "pub fn greet() -> String { \"hi\" }\n", "kit2/wzi.toml": "[package]\nname = \"kit\"\nversion = \"1.0.0\"\n", "kit2/src/kit.wzi": "pub fn greet() -> String { \"hello\" }\n"}, "before": [{"cwd": "{dir}/kit", "args": ["publish", "--registry", "../registry"]}], "cwd": "{dir}/kit2", "tree": true, "args": ["publish", "--registry", "../registry"]},
+{"name": "yank a published version", "files": {"kit/wzi.toml": "[package]\nname = \"kit\"\nversion = \"1.0.0\"\n", "kit/src/kit.wzi": "pub fn greet() -> String { \"hi\" }\n"}, "before": [{"cwd": "{dir}/kit", "args": ["publish", "--registry", "../registry"]}], "cwd": "{dir}", "tree": true, "args": ["yank", "kit", "1.0.0", "--registry", "registry"]},
+{"name": "yank a version never published", "files": {"kit/wzi.toml": "[package]\nname = \"kit\"\nversion = \"1.0.0\"\n", "kit/src/kit.wzi": "pub fn greet() -> String { \"hi\" }\n"}, "before": [{"cwd": "{dir}/kit", "args": ["publish", "--registry", "../registry"]}], "cwd": "{dir}", "tree": true, "args": ["yank", "kit", "2.0.0", "--registry", "registry"]}
 ]

@@ -39,14 +39,13 @@ import world.Signature
 import world.World
 
 /// The ground row, the callable parameters it forwards and the type parameters it can
-/// abandon. The first unsupported construct leaves the rest of the summary unknown.
+/// abandon; `incomplete` when part of what it reaches is not known.
 pub struct Summary {
     ground: List<Int>
     /// Host effects reached without a capability, including inside values we hand on.
     ambient: List<Int>
     forwarded: List<Int>
     cleanup: List<Int>
-    pending: String?
     capture: crossing.Refused?
     behavior: Int
     origins: List<(Int, String)>
@@ -71,7 +70,8 @@ pub struct Checked {
 }
 
 /// The program's summaries, and when `reporting`, the diagnostics of its clauses, ceilings and
-/// function values; a program with another error reports none (ADR-0029).
+/// function values. A program an earlier check refused reports none; one that only fails to parse
+/// still reports, past its marks (ADR-0029).
 pub fn check(
     found: World,
     units: List<Unit>,
@@ -88,7 +88,6 @@ pub fn check(
     for at in 0..found.tests.len() {
         tests.push(summarize_test(p, functions, at))
     }
-    propagate(graph, &functions, &tests)
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
         None => []
@@ -108,20 +107,6 @@ pub fn check(
     Checked(analysis, held: p.held, diagnostics)
 }
 
-pub fn pending_in(analysis: Analysis, typed_bodies: List<Body>) -> String? {
-    for body in typed_bodies {
-        let pending = match body.owner {
-            OfFunction(id) => analysis.functions[id].pending
-            OfTest(id) => analysis.tests[id].pending
-            OfConstant(_) => None
-        }
-        if pending.is_some() {
-            return pending
-        }
-    }
-    None
-}
-
 /// The dump's `effects` lines of a module: each written function by its name and each test by its
 /// item, with its ground set as a canonical clause, `-` for none.
 pub fn lines(
@@ -130,12 +115,16 @@ pub fn lines(
     analysis: Analysis,
     module: Int,
 ) -> List<String> {
-    let s = units[module - found.hosts].syntax
+    let unit = units[module - found.hosts]
+    let s = unit.syntax
     var spanned = List<(Int, Int, String)>()
     for at in 0..found.fns.len() {
         let function = found.fns[at]
-        if function.module == module
-            && (function.body.map(fn(body) { !view.generated(s, body) }) ?? false) {
+        let written = match function.body {
+            Some(body) => !view.generated(s, body)
+            None => outline.generated_at(unit.outline, function.item).is_none()
+        }
+        if function.module == module && written {
             spanned.push(
                 (
                     function.name_start,
@@ -170,7 +159,7 @@ fn shown_clause(found: World, ground: List<Int>) -> String {
 }
 
 /// The world, each unit, every typed body, the body of each function and test by index into
-/// `bodies`, and why a module's bodies cannot be read as typed: the construct its pass stopped at.
+/// `bodies`, what each constant holds and each written default of a typed function.
 struct Program {
     found: World
     units: List<Unit>
@@ -179,7 +168,7 @@ struct Program {
     functions: List<Int?>
     tests: List<Int?>
     constants: List<Held>
-    defaults: Map<(Int, Int), Held>
+    defaults: Map<(Int, Int), Default>
     cleanup: List<Map<Int, List<linear.Frame>>>
     held: holds.Holds
 }
@@ -187,6 +176,14 @@ struct Program {
 struct Held {
     functions: List<Int>
     ambient: List<Int>
+}
+
+/// A parameter's default as its function's typed body reads it: what it holds, and the name and
+/// type of the value it gives a call that leaves the parameter out.
+struct Default {
+    held: Held
+    name: Resolution?
+    ty: TypeId?
 }
 
 fn empty_held() -> Held {
@@ -227,7 +224,7 @@ fn program(
         functions: found.fns.map(fn(_) { None }),
         tests: found.tests.map(fn(_) { None }),
         constants: found.consts.map(fn(_) { empty_held() }),
-        defaults: Map<(Int, Int), Held>(),
+        defaults: Map<(Int, Int), Default>(),
         cleanup,
         held,
     )
@@ -289,9 +286,12 @@ fn program(
                     _ => retain(&reached, found, name)
                 }
             }
-            if reached.functions.len() > 0 || reached.ambient.len() > 0 {
-                p.defaults[(function, param)] = reached
-            }
+            let row = node.index - body.first
+            p.defaults[(function, param)] = Default(
+                held: reached,
+                name: body.names.get(row) ?? None,
+                ty: body.types.get(row) ?? None,
+            )
         }
     }
     p
@@ -314,7 +314,6 @@ fn nothing() -> Summary {
         ambient: [],
         forwarded: [],
         cleanup: [],
-        pending: None,
         capture: None,
         behavior: 0,
         origins: [],
@@ -328,17 +327,12 @@ fn incomplete() -> Summary {
     Summary(..nothing(), incomplete: true)
 }
 
-fn unknown(what: String) -> Summary {
-    Summary(..incomplete(), pending: Some(what))
-}
-
 fn join(left: Summary, right: Summary) -> Summary {
     Summary(
         ground: union(left.ground, right.ground),
         ambient: union(left.ambient, right.ambient),
         forwarded: union(left.forwarded, right.forwarded),
         cleanup: union(left.cleanup, right.cleanup),
-        pending: if left.pending.is_some() { left.pending } else { right.pending },
         capture: if left.capture.is_some() { left.capture } else { right.capture },
         behavior: left.behavior | right.behavior,
         origins: merged(left.origins, right.origins),
@@ -351,14 +345,7 @@ fn join(left: Summary, right: Summary) -> Summary {
 /// What naming or calling a known function adds: its authority, not the parameters it forwards,
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
-    Summary(
-        ..found,
-        forwarded: [],
-        cleanup: [],
-        pending: None,
-        capture: None,
-        allocating_defaults: [],
-    )
+    Summary(..found, forwarded: [], cleanup: [], capture: None, allocating_defaults: [])
 }
 
 fn merged<T: Hash + Ord>(left: List<T>, right: List<T>) -> List<T> {
@@ -462,25 +449,20 @@ fn forwarded_params(found: World, signature: Signature) -> List<Int> {
     params
 }
 
-/// What a callable type admits, including values that flowed into an inferred row.
+/// What a callable type admits: a written row's authority, whatever flowed into an inferred one,
+/// and for a parameter's capture-polymorphic row read apart from the parameter, nothing known.
 fn structural(found: World, ty: TypeId?, rows: Map<Int, Summary>) -> Summary? {
     let known = ty ?? return None
     match found.types.kind(known) {
+        Callable(_, _, Uses(effects)) => Some(supplied(effects))
         Callable(_, _, Open(row)) => Some(rows[row] ?? nothing())
-        Callable(_, _, row) => Some(row_summary(row))
+        Callable(_, _, Forwarded) => Some(incomplete())
         _ => None
     }
 }
 
-fn row_summary(row: Row) -> Summary {
-    match row {
-        Uses(effects) =>
-            Summary(
-                ..with_origins(effects, "supplied"),
-                behavior: effect_rows.any_behavior,
-            )
-        _ => unknown("effects through an inferred row")
-    }
+fn supplied(effects: List<Int>) -> Summary {
+    Summary(..with_origins(effects, "supplied"), behavior: effect_rows.any_behavior)
 }
 
 /// One definition's body as a walk reads it: the typed body, its syntax, its block, which of its
@@ -920,8 +902,8 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             absorb(&w, frame, direct(reached))
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
-                    if let Some(held) = r.p.defaults[(callee, param)] {
-                        absorb(&w, frame, held_evidence(r, held))
+                    if let Some(written) = r.p.defaults[(callee, param)] {
+                        absorb(&w, frame, held_evidence(r, written.held))
                     }
                 }
             }
@@ -967,7 +949,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
-            let row = row_summary(Uses(signature.effects))
+            let row = supplied(signature.effects)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
             for param in forwarded_params(r.p.found, signature) {
                 let found =
@@ -1006,21 +988,14 @@ fn argument(
     Some(valued(r, w, given) ?? nothing())
 }
 
-/// What a parameter's default does when a call leaves it out, read in the callee's own body.
+/// What a parameter's default does when a call leaves it out; one the callee does not write does
+/// nothing.
 fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
-    let node = match r.p.found.fns[callee].defaults.get(param) {
-        Some(Some(node)) => node
-        _ => return nothing()
-    }
-    let at = r.p.functions[callee] ?? return unknown("effects through an untyped body")
-    let body = r.p.bodies[at]
-    let row = node.index - body.first
-    match body.names.get(row) ?? None {
+    let written = r.p.defaults[(callee, param)] ?? return nothing()
+    match written.name {
         Some(FunctionRef(function)) => direct(r.summaries[function])
         Some(BuiltinRef(builtin)) => builtin_value_summary(r.p.found, builtin)
-        _ =>
-            structural(r.p.found, body.types.get(row) ?? None, Map<Int, Summary>())
-                ?? nothing()
+        _ => structural(r.p.found, written.ty, Map<Int, Summary>()) ?? nothing()
     }
 }
 
@@ -1038,12 +1013,33 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
     }
 }
 
+/// A function's summary: its typed body walked, or, for one with no body the checker typed, such as
+/// one written without a block, an incomplete one, as stage 0 reads a missing body.
 fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
     let declared = p.found.fns[function]
-    let block = declared.body ?? return unknown("effects of a generated function")
-    let at = p.functions[function] ?? return unknown("effects through an untyped body")
-    let forwarded = forwarded_params(p.found, declared.signature)
-    let site = site_of(p, at, block, forwarded)
+    var found = match (declared.body, p.functions[function]) {
+        (Some(block), Some(at)) => walked(p, summaries, declared, block, at)
+        _ => incomplete()
+    }
+    found = join(found, wrapper_summary(p, declared))
+    if declared.public {
+        if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
+            if declared.signature.effects.contains(marker) {
+                found.ground = union(found.ground, [marker])
+            }
+        }
+    }
+    found
+}
+
+fn walked(
+    p: Program,
+    summaries: List<Summary>,
+    declared: world.Function,
+    block: NodeId,
+    at: Int,
+) -> Summary {
+    let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
     let read = walk(Reading(p, site, summaries))
     var found = read.frames[-1] ?? nothing()
     for index in 0..declared.defaults.len() {
@@ -1054,14 +1050,6 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
                     found.allocating_defaults.push(index)
                     break
                 }
-            }
-        }
-    }
-    found = join(found, wrapper_summary(p, declared))
-    if declared.public {
-        if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
-            if declared.signature.effects.contains(marker) {
-                found.ground = union(found.ground, [marker])
             }
         }
     }
@@ -1141,44 +1129,23 @@ fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<I
 
 fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
     let declared = p.found.tests[index]
-    let at = p.tests[index] ?? return unknown("effects through an untyped body")
+    let at = p.tests[index] ?? return incomplete()
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return nothing()
     let read = walk(Reading(p, site: site_of(p, at, block, []), summaries))
     read.frames[-1] ?? nothing()
 }
 
-/// Function components in dependency order, their reverse edges, and the tests that
-/// consume summaries without participating in recursion.
+/// Function components in dependency order and their reverse edges.
 struct Calls {
     groups: List<List<Int>>
     callers: List<List<Int>>
-    tests: List<List<Int>>
 }
 
 fn calls_of(p: Program) -> Calls {
     var closers = Map<Int, List<Int>>()
-    let edges = dependencies_of(p, p.functions, &closers)
-    var callers = edges.map(fn(_) { List<Int>() })
-    for function in 0..edges.len() {
-        for callee in edges[function] {
-            callers[callee].push(function)
-        }
-    }
-    Calls(
-        groups: components(edges),
-        callers,
-        tests: dependencies_of(p, p.tests, &closers),
-    )
-}
-
-fn dependencies_of(
-    p: Program,
-    bodies: List<Int?>,
-    closers: inout Map<Int, List<Int>>,
-) -> List<List<Int>> {
     var edges = List<List<Int>>()
-    for body in bodies {
+    for body in p.functions {
         edges.push(
             match body {
                 Some(at) => reached_by(p, p.bodies[at], &closers)
@@ -1186,7 +1153,13 @@ fn dependencies_of(
             },
         )
     }
-    edges
+    var callers = edges.map(fn(_) { List<Int>() })
+    for function in 0..edges.len() {
+        for callee in edges[function] {
+            callers[callee].push(function)
+        }
+    }
+    Calls(groups: components(edges), callers)
 }
 
 fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> List<Int> {
@@ -1223,8 +1196,8 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
             reached.add(callee)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
-                    let held = p.defaults[(callee, param)] ?? continue
-                    for named in held.functions {
+                    let written = p.defaults[(callee, param)] ?? continue
+                    for named in written.held.functions {
                         reached.add(named)
                     }
                 }
@@ -1439,37 +1412,6 @@ fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
     }
 }
 
-/// Each summary left unknown makes every caller's unknown, through calls and the cleanups a
-/// body may run.
-fn propagate(graph: Calls, functions: inout List<Summary>, tests: inout List<Summary>) {
-    var pending = List<Int>()
-    for function in 0..functions.len() {
-        if functions[function].pending.is_some() {
-            pending.push(function)
-        }
-    }
-    while let Some(callee) = pending.pop() {
-        let why = functions[callee].pending
-        for caller in graph.callers[callee] {
-            if functions[caller].pending.is_none() {
-                functions[caller].pending = why
-                pending.push(caller)
-            }
-        }
-    }
-    for index in 0..tests.len() {
-        if tests[index].pending.is_some() {
-            continue
-        }
-        for callee in graph.tests[index] {
-            if functions[callee].pending.is_some() {
-                tests[index].pending = functions[callee].pending
-                break
-            }
-        }
-    }
-}
-
 /// Where a function's clause is written and where a machine fix writes one: from the end of its
 /// result type, its parameters or its name, up to the end of its clause.
 struct Written {
@@ -1558,7 +1500,7 @@ fn clauses(
     }
     for function in 0..p.found.fns.len() {
         let found = analysis.functions[function]
-        if found.pending.is_some() || has_hole(p, function) {
+        if has_hole(p, function) {
             continue
         }
         let at = written(p, function) ?? continue
@@ -1789,8 +1731,7 @@ fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnos
                 _ => continue
             }
             let found = analysis.functions[implementation]
-            if found.pending.is_some() || p.found.fns[implementation].body.is_none()
-                || has_hole(p, implementation) {
+            if p.found.fns[implementation].body.is_none() || has_hole(p, implementation) {
                 continue
             }
             let requirement = contract_info.requirements[index]
@@ -2059,8 +2000,7 @@ fn polymorphic_values(
             let message = match body.names[row] {
                 Some(FunctionRef(function)) => {
                     let found = analysis.functions[function]
-                    if (found.forwarded.len() == 0 && found.cleanup.len() == 0)
-                        || found.pending.is_some() {
+                    if found.forwarded.len() == 0 && found.cleanup.len() == 0 {
                         continue
                     }
                     "`{p.found.fns[function].name}` forwards parameter-dependent effects, so it cannot be used as a value: call it directly, or wrap it in a closure"

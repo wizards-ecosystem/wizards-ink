@@ -1,8 +1,12 @@
 // std.crypto: SHA-256 and SHA-512 (FIPS 180-4, RFC 6234), HMAC-SHA256 (RFC 2104, RFC 4231) and
-// Ed25519 verification (RFC 8032), written in Wizzy on wrapping arithmetic. Nothing here makes a
-// timing promise: compare a MAC with `secrets.equal`, which reads both operands in full.
+// Ed25519 signing and verification (RFC 8032), written in Wizzy on wrapping arithmetic. Nothing here
+// makes a timing promise: compare a MAC with `secrets.equal`, which reads both operands in full.
+// Signing does the same point additions for every seed and message, a fixed 4-bit window, but its
+// table reads, carries and reductions depend on secret values, and the seed's bytes, once read out
+// of their `Secret`, and the key material derived from them are ordinary values that are not zeroed.
 import std.bytes
 import std.num
+import std.secrets
 
 let sha256_constants: List<Uint32> =
     [
@@ -600,22 +604,38 @@ fn difference(a: List<Int>, b: List<Int>) -> List<Int> {
 }
 
 fn product(a: List<Int>, b: List<Int>) -> List<Int> {
-    // Folding the high terms by 2^255 = 19 bounds each sum by 15 * 19 * 2^34.
-    var digits = zero
+    var wide = zero
+    wide.extend(zero)
     for i in 0..15 {
         let factor = a[i]
-        for j in 0..15 - i {
-            digits[i + j] += factor * b[j]
-        }
-        for j in 15 - i..15 {
-            digits[i + j - 15] += 19 * factor * b[j]
+        for j in 0..15 {
+            wide[i + j] += factor * b[j]
         }
     }
-    reduce(digits)
+    folded(wide)
 }
 
 fn square(a: List<Int>) -> List<Int> {
-    product(a, a)
+    var wide = zero
+    wide.extend(zero)
+    for i in 0..15 {
+        wide[2 * i] += a[i] * a[i]
+        let twice = 2 * a[i]
+        for j in i + 1..15 {
+            wide[i + j] += twice * a[j]
+        }
+    }
+    folded(wide)
+}
+
+fn folded(wide: List<Int>) -> List<Int> {
+    // Each wide digit sums at most 15 limb products below 2^34, and 2^255 = 19 folds the high ones
+    // down, so each digit stays below 20 * 15 * 2^34 < 2^43.
+    var digits = zero
+    for i in 0..15 {
+        digits[i] = wide[i] + 19 * wide[i + 15]
+    }
+    reduce(digits)
 }
 
 fn affine(x: List<Int>, y: List<Int>) -> Point {
@@ -635,9 +655,21 @@ fn add_points(p: Point, q: Point) -> Point {
     Point(x: product(e, f), y: product(g, h), z: product(f, g), t: product(e, h))
 }
 
+// RFC 8032 section 5.1.4's doubling, which never reads `t`.
+fn double(p: Point) -> Point {
+    let a = square(p.x)
+    let b = square(p.y)
+    let zz = square(p.z)
+    let c = sum(zz, zz)
+    let h = sum(a, b)
+    let e = difference(h, square(sum(p.x, p.y)))
+    let g = difference(a, b)
+    let f = sum(c, g)
+    Point(x: product(e, f), y: product(g, h), z: product(f, g), t: product(e, h))
+}
+
 fn small_order(p: Point) -> Bool {
-    let twice = add_points(p, p)
-    add_points(twice, twice).x == zero
+    double(double(p)).x == zero
 }
 
 fn decode(encoded: Bytes) -> Point? {
@@ -655,15 +687,9 @@ fn decode(encoded: Bytes) -> Point? {
     let vv = square(v)
     let uv3 = product(product(u, vv), v)
     let uv7 = product(uv3, square(vv))
-    // (p-5)/8 = 2^252 - 3. Only bit 1 is clear.
-    var power = one
-    for step in 0..252 {
-        power = square(power)
-        if step != 250 {
-            power = product(power, uv7)
-        }
-    }
-    var x = product(uv3, power)
+    // (p-5)/8 = 2^252 - 3 = (2^250 - 1) * 4 + 1.
+    let (ones, _) = ones250(uv7)
+    var x = product(uv3, product(squared(ones, 2), uv7))
     let check = product(v, square(x))
     if check != u {
         if check != difference(zero, u) {
@@ -687,11 +713,7 @@ pub fn ed25519_verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
         return false
     }
     let s = signature[32..64]
-    var scalar = List<Int>()
-    for byte in s {
-        scalar.push(Int(byte))
-    }
-    if !below(scalar, order) {
+    if !below(digits(s), order) {
         return false
     }
     let a = decode(key) ?? return false
@@ -699,22 +721,193 @@ pub fn ed25519_verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
     var input = signature[0..32]
     input.extend(key)
     input.extend(message)
-    let hash = sha512(input)
-    let base = affine(base_x, base_y)
-    let minus_a = affine(difference(zero, a.x), a.y)
-    // The cofactored equation allows the full 512-bit challenge: [8L]A = 0.
+    // The cofactored equation holds for the challenge exactly when it holds for it mod L: [8L]A = 0.
+    let challenge = modulo_order(digits(sha512(input)))
+    let base = multiples(affine(base_x, base_y))
+    let minus_a = multiples(affine(difference(zero, a.x), a.y))
     var point = affine(zero, one)
-    var bit = 512
-    while bit > 0 {
-        bit -= 1
-        point = add_points(point, point)
-        let mask = 1 << (bit % 8)
-        if bit < 256 && Int(s[bit / 8]) & mask != 0 {
-            point = add_points(point, base)
+    var nibble = 64
+    while nibble > 0 {
+        nibble -= 1
+        for _ in 0..4 {
+            point = double(point)
         }
-        if Int(hash[bit / 8]) & mask != 0 {
-            point = add_points(point, minus_a)
-        }
+        let shift = 4 * (nibble % 2)
+        point = add_points(point, base[(Int(s[nibble / 2]) >> shift) & 15])
+        point = add_points(point, minus_a[(challenge[nibble / 2] >> shift) & 15])
     }
     small_order(add_points(point, affine(difference(zero, r.x), r.y)))
+}
+
+// 0 through 15 times `point`.
+fn multiples(point: Point) -> List<Point> {
+    var out = [affine(zero, one), point]
+    for k in 2..16 {
+        if k % 2 == 0 {
+            out.push(double(out[k / 2]))
+        } else {
+            out.push(add_points(out[k - 1], point))
+        }
+    }
+    out
+}
+
+/// The Ed25519 public key of `seed`, a 32-byte private key: 32 bytes, as RFC 8032 section 5.1.5
+/// derives it. A new key is `secrets.bytes(32)`. Panics unless `seed` holds 32 bytes.
+pub fn ed25519_public_key(seed: Secret) -> Bytes {
+    let (scalar, _) = expanded(seed)
+    encode(times_base(scalar))
+}
+
+/// `seed`'s Ed25519 signature of `message`: 64 bytes, as RFC 8032 section 5.1.6 makes it, with
+/// no context or prehash. The same seed and message always give the same signature. Panics
+/// unless `seed` holds 32 bytes.
+pub fn ed25519_sign(seed: Secret, message: Bytes) -> Bytes {
+    let (scalar, prefix) = expanded(seed)
+    let public = encode(times_base(scalar))
+    var nonce_input = prefix
+    nonce_input.extend(message)
+    let nonce = modulo_order(digits(sha512(nonce_input)))
+    var signature = encode(times_base(nonce))
+    var challenge_input = signature
+    challenge_input.extend(public)
+    challenge_input.extend(message)
+    let challenge = modulo_order(digits(sha512(challenge_input)))
+    var total = nonce
+    for _ in 0..32 {
+        total.push(0)
+    }
+    for i in 0..32 {
+        for j in 0..32 {
+            total[i + j] += challenge[i] * scalar[j]
+        }
+    }
+    var carry = 0
+    for i in 0..64 {
+        let value = total[i] + carry
+        total[i] = value & 0xff
+        carry = value >> 8
+    }
+    for digit in modulo_order(total) {
+        signature.push(Uint8(digit))
+    }
+    signature
+}
+
+fn digits(data: Bytes) -> List<Int> {
+    var out = List<Int>()
+    for byte in data {
+        out.push(Int(byte))
+    }
+    out
+}
+
+fn expanded(seed: Secret) -> (List<Int>, Bytes) {
+    let key = secrets.expose_bytes(seed)
+    if key.len() != 32 {
+        panic("an Ed25519 seed is 32 bytes, not {key.len()}")
+    }
+    let hash = sha512(key)
+    var scalar = digits(hash[0..32])
+    scalar[0] = scalar[0] & 248
+    scalar[31] = (scalar[31] & 127) | 64
+    (scalar, hash[32..64])
+}
+
+// Little-endian base-256 digits, reduced a byte at a time from the top. With the next byte the
+// remainder is below 2^261, and L is 2^252 plus a 125-bit number, so the remainder's bits from 252
+// up are its quotient by L or one more; one more leaves it negative, and adding L back mends it.
+fn modulo_order(number: List<Int>) -> List<Int> {
+    var remainder = List<Int>()
+    for _ in 0..32 {
+        remainder.push(0)
+    }
+    var at = number.len()
+    while at > 0 {
+        at -= 1
+        var shifted = [number[at]]
+        shifted.extend(remainder)
+        let quotient = shifted[32] * 16 + (shifted[31] >> 4)
+        var carry = 0
+        for i in 0..32 {
+            let value = shifted[i] - quotient * order[i] + carry
+            shifted[i] = value & 0xff
+            carry = value >> 8
+        }
+        // -1 when the remainder went negative, else 0: a mask on L.
+        let borrow = shifted[32] + carry
+        carry = 0
+        for i in 0..32 {
+            let value = shifted[i] + (order[i] & borrow) + carry
+            remainder[i] = value & 0xff
+            carry = value >> 8
+        }
+    }
+    remainder
+}
+
+fn times_base(scalar: List<Int>) -> Point {
+    let base = affine(base_x, base_y)
+    var multiples = [affine(zero, one)]
+    for i in 1..16 {
+        multiples.push(add_points(multiples[i - 1], base))
+    }
+    var point = affine(zero, one)
+    var nibble = 64
+    while nibble > 0 {
+        nibble -= 1
+        for _ in 0..4 {
+            point = double(point)
+        }
+        let window = (scalar[nibble / 2] >> (4 * (nibble % 2))) & 15
+        point = add_points(point, multiples[window])
+    }
+    point
+}
+
+// z^(2^250 - 1) and z^11, from which both exponents the curve needs finish: the addition chain of
+// 254 squarings and 11 products that ref10's inversion uses. `onesN` is z^(2^N - 1).
+fn ones250(z: List<Int>) -> (List<Int>, List<Int>) {
+    let z2 = square(z)
+    let z9 = product(z, squared(z2, 2))
+    let z11 = product(z2, z9)
+    let ones5 = product(z9, square(z11))
+    let ones10 = product(ones5, squared(ones5, 5))
+    let ones20 = product(ones10, squared(ones10, 10))
+    let ones40 = product(ones20, squared(ones20, 20))
+    let ones50 = product(ones10, squared(ones40, 10))
+    let ones100 = product(ones50, squared(ones50, 50))
+    let ones200 = product(ones100, squared(ones100, 100))
+    (product(ones50, squared(ones200, 50)), z11)
+}
+
+fn squared(a: List<Int>, times: Int) -> List<Int> {
+    var out = a
+    for _ in 0..times {
+        out = square(out)
+    }
+    out
+}
+
+fn encode(point: Point) -> Bytes {
+    // 1/z = z^(p-2), and p-2 = 2^255 - 21 = (2^250 - 1) * 32 + 11.
+    let (ones, z11) = ones250(point.z)
+    let inverse = product(squared(ones, 5), z11)
+    let x = product(point.x, inverse)
+    let y = product(point.y, inverse)
+    var out = Bytes()
+    for at in 0..32 {
+        var value = 0
+        for shift in 0..8 {
+            let bit = 8 * at + shift
+            if bit < 255 {
+                value = value | ((y[bit / 17] >> (bit % 17)) & 1) << shift
+            }
+        }
+        if at == 31 {
+            value = value | (x[0] & 1) << 7
+        }
+        out.push(Uint8(value))
+    }
+    out
 }

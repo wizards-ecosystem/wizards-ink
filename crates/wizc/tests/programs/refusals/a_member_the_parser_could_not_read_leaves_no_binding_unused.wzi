@@ -1,0 +1,6 @@
+// check-fail
+fn main() {
+    let f = fn() { print("hello") }
+    let pair = (f, 1)
+    (pair.0)() //~ ERROR expected ERROR expected ERROR expected
+}

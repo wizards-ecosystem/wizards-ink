@@ -850,14 +850,15 @@ retains and how many octets a separating write copies are cost observations
 `[P-DRIVER]` A driver request is one of:
 
 ```text
-stdout(octets) | flush | stderr(text)
+stdout(octets) | flush | stderr(text) | is-terminal(stream)
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
 fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
 fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
 fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
-fs-file-stat(file) | fs-stat(dir, path, follow) | fs-mkdir(dir, path, all)
+fs-file-stat(file) | fs-stat(dir, path, follow) | fs-canonical(dir?, path, follow)
+fs-mkdir(dir, path, all)
 fs-remove(dir, path, file | dir | tree) | fs-replace(dir, path, octets, expected?)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker) | native(call, digest)
@@ -968,6 +969,16 @@ does not serve is refused by name, never answered with a default.
   not be confirmed;
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
+- `fs-canonical(dir, path, follow)` answers where `path` leads beneath `dir`, every link
+  followed and every `.` and `..` resolved, as the names below `dir` joined by `/`, or `.`
+  for `dir` itself; it is `NotFound` when nothing is there. With `follow` false, a path that
+  ends in a name resolves only what precedes it, which must be a directory, and keeps that
+  name as written whether or not it exists. A resolution that leaves `dir` is refused as
+  every request beneath a directory is, with `Denied`. Without `dir` the answer is an
+  absolute host path, a `..` at the root stays at the root, and a resolution the host
+  refuses is `PermissionDenied`;
+- `is-terminal(stream)` answers whether standard input, output or error is a terminal;
+  simulation answers from its world, `false` for a stream the world does not name;
 - sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
   completion's due time; `monotonic` advances with it;
 - a host error maps by its kind: `NotFound` and `PermissionDenied` to the variants of that name,
@@ -1090,7 +1101,24 @@ the requested port unless that was 0. A socket or listener is a resource: closin
 `net-close(handle)` once, and a close discards the pending operations on the handle. `net-read`
 completes with at most `max` octets and the empty sequence at end of stream; `net-write`
 completes with the count accepted. `net.Host`, `net.Listener` and `net.Socket` come from per-run
-handle counters, so replay is byte-equal.
+handle counters, so replay is byte-equal. Simulation also connects a program to itself: a
+`net-connect` that reaches a port the program listens on, at the listener's address or, for a
+listener on its family's unspecified address, at a loopback one, completes with a socket and
+leaves the other end waiting at that listener. A `net-accept` answers the connection that reached
+its listener first: a connection of the program's own reaches it when its `net-connect` completes,
+and a scripted client once the accept has waited the client's delay. An accept that fails or is
+abandoned takes no connection, which waits for the next accept. Each end's `net-read` parks until
+the other end's next `net-write` completes and then answers at most those octets, or answers the
+empty sequence once the other end has shut down its writes or closed; a `net-write` after this
+end's `net-shutdown` or the other end's close fails. A `net-listen` at an endpoint the world
+scripts a server for fails, so no endpoint is both, and a port is free again once the listener or
+connection holding it closes; with none free, `net-listen` on port 0 fails with `AddrInUse` and a
+connection with `AddrNotAvailable`. The simulated host does not model the rest of a real one: a
+read never merges two writes, a peer that closes with unread octets gives the end of stream rather
+than a reset, the first write after the peer closed fails where a real host usually accepts one
+more, buffers are unbounded so two tasks that each write much before reading never block, and a
+listener on an unspecified address hears only its own family, where a Linux host also accepts IPv4
+on `::`.
 
 `[P-PROCESS]` A `process.Runner` is a sealed value `(bound, restricted, r)`, and
 `process.runner(caps)` builds it without a request: `bound` is the set of executables the

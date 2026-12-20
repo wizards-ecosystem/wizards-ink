@@ -504,6 +504,8 @@ fn function(
             "fs-read-bytes" |
             "fs-write-bytes" |
             "fs-list-dir" |
+            "fs-canonical" |
+            "fs-canonical-entry" |
             "io-read-line" |
             "io-eprint" |
             "io-write" |

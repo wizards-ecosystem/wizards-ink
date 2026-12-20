@@ -5,6 +5,7 @@ import instructions.Kind
 import ownership_flow
 import wirm
 import wirm.Body
+import wirm.CaptureSource
 import wirm.Mode
 import wirm.Root
 
@@ -43,6 +44,40 @@ pub fn sites(b: Body, kept: Set<Int>) -> Map<Int, List<(Int, Int)>> {
         var found = candidates.remove(reg.index) ?? []
         found.push((pc, word))
         candidates[reg.index] = found
+    }
+    candidates
+}
+
+/// Copied snapshots a closure may take from their local at its last use, by register: the
+/// closure's instruction and the capture's position.
+pub fn capture_sites(
+    program: wirm.Program,
+    b: Body,
+    kept: Set<Int>,
+) -> Map<Int, List<(Int, Int)>> {
+    var candidates = Map<Int, List<(Int, Int)>>()
+    for pc in 0..b.ops.len() {
+        let operands = disposition.derived(b, pc, "captures") ?? continue
+        let word = disposition.word_of(b, pc, operands[0])
+        let list = program.captures.items[b.words[word]]
+        for at in 0..list.len() {
+            let source = match list[at] {
+                CaptureSource.Snapshot(taken) => taken
+                _ => continue
+            }
+            let reg = match source.place.root {
+                Local(reg) => reg
+                Captured(_) => continue
+            }
+            if source.mode != Copied || source.place.path.index != 0
+                || reg.index < b.params.len()
+                || kept.contains(reg.index) {
+                continue
+            }
+            var found = candidates.remove(reg.index) ?? []
+            found.push((pc, at))
+            candidates[reg.index] = found
+        }
     }
     candidates
 }
@@ -103,7 +138,27 @@ pub fn replaced_before_use(
     proven
 }
 
-pub fn retained(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
+/// The owners no last use may move: with them, what a borrow reads and a session's persistent
+/// locals, which the next entry reads again.
+pub fn retained(b: Body, owners: Set<Int>) -> Set<Int> {
+    var kept = owners
+    for reg in 0..b.persistent {
+        kept.add(reg)
+    }
+    for (reg, roots) in ownership_flow.borrowed_values(b) {
+        kept.add(reg)
+        for root in roots {
+            if let Local(source) = root {
+                kept.add(source.index)
+            }
+        }
+    }
+    kept
+}
+
+/// The registers that keep their value past its last use: the parameters a body may not consume,
+/// cells, shadows and what a cleanup releases.
+pub fn owners(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
     var kept = Set<Int>()
     if movable.len() > 0 {
         for reg in ownership_flow.plan_registers(program, b) {
@@ -130,14 +185,6 @@ pub fn retained(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
         let plan = b.words[disposition.word_of(b, pc, cleanup[0])]
         for entry in program.plans.items[plan].entries {
             kept.add(entry.slot.index)
-        }
-    }
-    for (reg, roots) in ownership_flow.borrowed_values(b) {
-        kept.add(reg)
-        for root in roots {
-            if let Local(source) = root {
-                kept.add(source.index)
-            }
         }
     }
     kept

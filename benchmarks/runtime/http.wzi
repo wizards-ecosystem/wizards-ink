@@ -1,3 +1,6 @@
+// args: 20
+
+import std.env
 import std.http
 import std.net
 import std.time
@@ -24,8 +27,20 @@ fn number(text: String) -> Int {
     }
 }
 
-fn main(caps: Caps) uses io, net, proc, time {
-    let requests = 300
+fn main(caps: Caps) uses env, io, net, proc, time {
+    var requests = 300
+    var latency = false
+    let arguments = env.args()
+    for argument in arguments[1..arguments.len()] {
+        if argument == "latency" {
+            latency = true
+        } else {
+            requests = match argument.parse_int() {
+                Ok(size) => size
+                Err(_) => panic("`{argument}` is not a size or `latency`")
+            }
+        }
+    }
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(host, 0).unwrap()
     let endpoint = http.endpoint("http", host, net.local_port(listener), "").unwrap()
@@ -42,7 +57,9 @@ fn main(caps: Caps) uses io, net, proc, time {
         let ordered = latencies.sorted()
         let median = ordered[ordered.len() / 2]
         let slowest = ordered[ordered.len() * 99 / 100]
-        print("latency min_ms={ordered[0]} median_ms={median} p99_ms={slowest}")
+        if latency {
+            print("latency min_ms={ordered[0]} median_ms={median} p99_ms={slowest}")
+        }
         print("checksum {total}")
         exit(0)
     }

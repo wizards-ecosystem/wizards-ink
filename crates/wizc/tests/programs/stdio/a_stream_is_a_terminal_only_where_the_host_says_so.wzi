@@ -1,0 +1,12 @@
+// run
+// rules: P-HOST
+import std.io
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    for stream in [io.Stream.Input, io.Stream.Output, io.Stream.Error] {
+        let ambient = io.is_terminal(stream)
+        let held = io.is_terminal(console, stream)
+        print("{stream}: {ambient}, through a console {held}")
+    }
+}

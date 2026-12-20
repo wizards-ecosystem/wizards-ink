@@ -1,11 +1,12 @@
 use wizir::verify::{InvalidBytecode, verify};
 
+use wizir::builtin::Builtin;
 use wizir::code::{
-    Body, BodyId, Callee, CleanupDrop, CleanupPlan, Frame, Op, Operand, OwnershipClass, Place,
-    PlanKind, Program, Proj, Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand,
-    local_place,
+    Body, BodyId, Callee, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
+    FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
+    Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
-use wizir::ids::{Close, ModuleId};
+use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::image::{Field, ImageError, Site};
 use wizir::span::Span;
 
@@ -439,6 +440,477 @@ fn type_entries(bytes: &[u8], fields: &[Field]) -> Vec<usize> {
         .collect()
 }
 
+/// A register no instruction writes, past the body's frame.
+fn fresh(body: &mut Body) -> Reg {
+    let reg = body.registers;
+    body.registers += 1;
+    if !body.shadows.is_empty() {
+        body.shadows.push(Reg::MAX);
+    }
+    reg
+}
+
+/// `op` runs just before instruction `pc` of body `name`, under `plan`, with `annotation`,
+/// declaring the failure boundaries it has.
+fn insert(
+    program: &mut Program,
+    (name, pc): (&str, usize),
+    op: Op,
+    plan: u32,
+    annotation: Option<TypeId>,
+) {
+    let index = index_of(program, name);
+    let body = &mut program.bodies[index];
+    for op in &mut body.code {
+        if let Op::Jump(target)
+        | Op::BackEdge(target)
+        | Op::IncrementInt(_, target)
+        | Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target) = op
+            && *target > pc as u32
+        {
+            *target += 1;
+        }
+    }
+    for frame in &mut body.frames {
+        if frame.pc > pc as u32 {
+            frame.pc += 1;
+        }
+    }
+    body.code.insert(pc, op);
+    body.spans.insert(pc, body.spans[pc]);
+    body.annotations.insert(pc, annotation);
+    body.result_ownership.insert(pc, OwnershipClass::None);
+    body.unwind.insert(pc, plan);
+    body.failure_metadata
+        .as_mut()
+        .expect("source failure metadata")
+        .instructions
+        .insert(pc, Vec::new());
+    declare_boundaries(program, index, pc);
+}
+
+/// Instruction `pc` of body `name` becomes `op`, with the failure boundaries `op` has.
+fn replace(program: &mut Program, (name, pc): (&str, usize), op: Op) {
+    let index = index_of(program, name);
+    let body = &mut program.bodies[index];
+    body.code[pc] = op;
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
+    let mut gone: Vec<u32> = metadata.instructions[pc]
+        .drain(..)
+        .map(|probe| probe.site.0)
+        .collect();
+    gone.sort_unstable();
+    for &site in gone.iter().rev() {
+        metadata.sites.remove(site as usize);
+    }
+    let renumber = |probe: &mut FailureProbe| {
+        probe.site.0 -= gone.iter().filter(|&&site| site < probe.site.0).count() as u32;
+    };
+    metadata.entry_probes.iter_mut().for_each(renumber);
+    metadata
+        .instructions
+        .iter_mut()
+        .flatten()
+        .for_each(renumber);
+    declare_boundaries(program, index, pc);
+}
+
+fn index_of(program: &Program, name: &str) -> usize {
+    (0..program.bodies.len())
+        .find(|&index| program.bodies[index].name == name)
+        .unwrap_or_else(|| panic!("no body {name}"))
+}
+
+fn declare_boundaries(program: &mut Program, index: usize, pc: usize) {
+    let op = program.bodies[index].code[pc];
+    let cleanup = wizir::code::cleanup_boundaries(program, &program.bodies[index]);
+    let kinds = [
+        (FailureSiteKind::Cancellation, true),
+        (FailureSiteKind::ChildTaskFailure, true),
+        (FailureSiteKind::Cleanup, cleanup[pc]),
+        (
+            FailureSiteKind::ResourceLimit,
+            wizir::code::can_reach_resource_limit(program, op),
+        ),
+        (
+            FailureSiteKind::HostError,
+            wizir::code::can_raise_host_error(program, op),
+        ),
+        (FailureSiteKind::Panic, wizir::code::is_panic_boundary(op)),
+    ];
+    let body = &mut program.bodies[index];
+    let (module, span) = (body.module, body.spans[pc]);
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
+    for (kind, declared) in kinds {
+        if declared {
+            let site = metadata.source(kind, module, span);
+            metadata.instructions[pc].push(FailureProbe {
+                site,
+                phase: FailureProbePhase::Boundary,
+            });
+        }
+    }
+}
+
+/// The task body a `supervise` would run once is passed instead to a function that calls it twice,
+/// through a function value whose parameter the image declares counted.
+fn run_twice(program: &mut Program) {
+    let twice = FnId(
+        program
+            .fns
+            .iter()
+            .position(|&body| program.bodies[body.0 as usize].name == "twice")
+            .expect("twice") as u32,
+    );
+    let main = body_named(program, "main");
+    let at = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(result, closure, None) = main.code[at] else {
+        unreachable!()
+    };
+    let unwind = main.unwind[at];
+    let value = fresh(main);
+    main.result_ownership[at] = OwnershipClass::None;
+    let plan = CleanupPlan {
+        kind: PlanKind::Scope,
+        ..program.cleanups[unwind as usize].clone()
+    };
+    program.cleanups.push(plan);
+    let plan = program.cleanups.len() as u32 - 1;
+    insert(program, ("main", at), Op::FnRef(value, twice), plan, None);
+    replace(
+        program,
+        ("main", at + 1),
+        Op::Call(result, Callee::Value(value), closure, 1, 0),
+    );
+}
+
+/// The wrapper that makes a native call first jumps from each instruction to the next, filling the
+/// body to the format's instruction limit.
+fn padded(program: &mut Program) {
+    let native = builtin_of(program, Builtin::NativeCall);
+    let body = program
+        .bodies
+        .iter_mut()
+        .find(|body| {
+            body.code
+                .iter()
+                .any(|op| matches!(op, Op::Call(_, Callee::Builtin(id), ..) if *id == native))
+        })
+        .expect("the wrapper");
+    let pad = wizir::image::MAX_BODY_INSTRUCTIONS - body.code.len() as u32;
+    for op in &mut body.code {
+        if let Op::Jump(target)
+        | Op::BackEdge(target)
+        | Op::IncrementInt(_, target)
+        | Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target) = op
+        {
+            *target += pad;
+        }
+    }
+    let entry: Vec<(Reg, Type)> = (0..).zip(body.entry.iter().copied()).collect();
+    let mut frames: Vec<Frame> = (1..=pad)
+        .map(|pc| Frame {
+            pc,
+            registers: Some(entry.clone()),
+        })
+        .collect();
+    for mut frame in std::mem::take(&mut body.frames) {
+        frame.pc += pad;
+        if frame.pc != pad {
+            frames.push(frame);
+        }
+    }
+    body.frames = frames;
+    let pad = pad as usize;
+    body.code.splice(0..0, (1..=pad as u32).map(Op::Jump));
+    body.spans.splice(0..0, std::iter::repeat_n(body.span, pad));
+    body.annotations
+        .splice(0..0, std::iter::repeat_n(None, pad));
+    body.result_ownership
+        .splice(0..0, std::iter::repeat_n(OwnershipClass::None, pad));
+    body.unwind.splice(0..0, std::iter::repeat_n(0, pad));
+    let (module, span) = (body.module, body.span);
+    let metadata = body
+        .failure_metadata
+        .as_mut()
+        .expect("source failure metadata");
+    let probes = [
+        FailureSiteKind::Cancellation,
+        FailureSiteKind::ChildTaskFailure,
+    ]
+    .map(|kind| FailureProbe {
+        site: metadata.source(kind, module, span),
+        phase: FailureProbePhase::Boundary,
+    });
+    metadata
+        .instructions
+        .splice(0..0, std::iter::repeat_n(probes.to_vec(), pad));
+}
+
+/// The task body `make` would supervise is returned instead, and `main` calls the returned value
+/// twice, its class stated counted.
+fn returned_task(program: &mut Program) {
+    let unit = program.types.intern(Shape::Unit);
+    let callable = program.types.intern(Shape::Callable(Vec::new(), unit));
+    let made = FnId(
+        program
+            .fns
+            .iter()
+            .position(|&body| program.bodies[body.0 as usize].name == "make")
+            .expect("make") as u32,
+    );
+    let make = body_named(program, "make");
+    let at = make
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(_, closure, None) = make.code[at] else {
+        unreachable!()
+    };
+    make.result = callable;
+    make.result_ownership[at] = OwnershipClass::None;
+    if at + 1 < make.code.len() && !make.frames.iter().any(|frame| frame.pc == at as u32 + 1) {
+        let after = make
+            .frames
+            .partition_point(|frame| frame.pc < at as u32 + 1);
+        make.frames.insert(
+            after,
+            Frame {
+                pc: at as u32 + 1,
+                registers: None,
+            },
+        );
+    }
+    replace(program, ("make", at), Op::Return(closure));
+    let main = body_named(program, "main");
+    let call = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Call(_, Callee::Fn(id), ..) if *id == made))
+        .expect("the call of make");
+    let Op::Call(value, ..) = main.code[call] else {
+        unreachable!()
+    };
+    main.result_ownership[call] = OwnershipClass::Counted;
+    let plan = main.unwind[call + 1];
+    let result = fresh(main);
+    for _ in 0..2 {
+        let again = Op::Call(result, Callee::Value(value), result, 0, 0);
+        insert(program, ("main", call + 1), again, plan, None);
+    }
+}
+
+/// The task body `main` would supervise is stored instead into the cell a sharing closure calls
+/// through, and that closure runs twice.
+fn stored_task(program: &mut Program) {
+    let main = body_named(program, "main");
+    let at = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Supervise(..)))
+        .expect("the supervise");
+    let Op::Supervise(_, closure, None) = main.code[at] else {
+        unreachable!()
+    };
+    let cell = main.cells[0];
+    main.result_ownership[at] = OwnershipClass::None;
+    let store = Op::Store(
+        Place {
+            root: Root::Local(cell),
+            path: 0,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(closure),
+                path: 0,
+            },
+            mode: wizir::code::Mode::Move,
+        },
+    );
+    replace(program, ("main", at), store);
+}
+
+/// A component declaration whose two functions answer to one member number.
+fn repeated_member(program: &mut Program) {
+    use wizir::foreign::declaration::{Declaration, Function, Wit};
+    let module = body_named(program, "main").module;
+    let function = |name: &str, result| Function {
+        member: 0,
+        name: name.to_string(),
+        params: Vec::new(),
+        result,
+    };
+    program.components.push(wizir::code::ComponentSite {
+        module,
+        item: 0,
+        declaration: std::sync::Arc::new(Declaration {
+            name: "twin".to_string(),
+            artifact: "twin.wasm".to_string(),
+            world: "twin".to_string(),
+            imports: Vec::new(),
+            functions: vec![
+                function("count", Wit::Int(wizir::numeric::IntKind::I32)),
+                function("label", Wit::Text),
+            ],
+            resources: Vec::new(),
+        }),
+    });
+}
+
+/// The first instruction of `main` unwinds by a plan naming one slot many times.
+fn repeated_slot(program: &mut Program) {
+    program.cleanups.push(CleanupPlan {
+        retiring: None,
+        vacancies: Vec::new(),
+        entries: vec![CleanupDrop::intact(0, true); 1 << 16],
+        kind: PlanKind::Scope,
+    });
+    let plan = program.cleanups.len() as u32 - 1;
+    body_named(program, "main").unwind[0] = plan;
+}
+
+/// The builtin an image's code names for `kind`.
+fn builtin_of(program: &Program, kind: Builtin) -> BuiltinId {
+    let index = program
+        .world
+        .builtins
+        .iter()
+        .position(|builtin| builtin.row.kind == kind)
+        .expect("the builtin");
+    BuiltinId(index as u32)
+}
+
+/// A host call's operand tuple built straight into a cell, rewritten by a closure the next call
+/// runs, then read and passed to `native_call` as if it still named the first binding.
+fn stale_cell(program: &mut Program) {
+    let item = |program: &Program, name: &str| {
+        let site = program
+            .bindings
+            .iter()
+            .find(|site| site.binding.name == name)
+            .expect("the binding");
+        i64::from(site.item)
+    };
+    let (first, second) = (item(program, "lib"), item(program, "spare"));
+    for body in &mut program.bodies {
+        for op in &mut body.code {
+            match op {
+                Op::Int(_, value @ 1001) => *value = first,
+                Op::Int(_, value @ 1002) => *value = second,
+                _ => {}
+            }
+        }
+    }
+    let native = builtin_of(program, Builtin::NativeCall);
+    let int = program.types.intern(Shape::Int);
+    let main = body_named(program, "main");
+    let cell = main.cells[0];
+    let store = main
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Store(local_place!(slot), _) if *slot == cell))
+        .expect("the cell's first write");
+    let Op::Store(_, local_operand!(tuple, _)) = main.code[store] else {
+        unreachable!()
+    };
+    let built = main.code[..store]
+        .iter()
+        .rposition(|op| matches!(op, Op::Tuple(dst, ..) if *dst == tuple))
+        .expect("the operand tuple");
+    let Op::Tuple(_, start, count) = main.code[built] else {
+        unreachable!()
+    };
+    let (read, answer) = (fresh(main), fresh(main));
+    main.code[built] = Op::Tuple(cell, start, count);
+    main.code[store] = Op::Unit(read);
+    let end = main
+        .code
+        .iter()
+        .rposition(|op| matches!(op, Op::Return(_)))
+        .expect("main returns");
+    let plan = main.unwind[end];
+    insert(
+        program,
+        ("main", end),
+        Op::Call(answer, Callee::Builtin(native), read, 1, 0),
+        plan,
+        Some(int),
+    );
+    insert(
+        program,
+        ("main", end),
+        Op::Load(
+            read,
+            Operand {
+                place: Place {
+                    root: Root::Local(cell),
+                    path: 0,
+                },
+                mode: wizir::code::Mode::Copy,
+            },
+        ),
+        plan,
+        None,
+    );
+    body_named(program, "main").result_ownership[end] = OwnershipClass::Counted;
+}
+
+const HOST: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
+     pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
+     binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn count(text: read String) -> Int\n symbol \"lib_count\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     fn main() uses io {\n print(\"{lib.count(\"hi\")}\")\n}\n";
+const HOSTS: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
+     pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
+     binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn count(text: read String) -> Int\n symbol \"lib_count\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     binding spare from \"liby\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn ready(text: read String) -> Bool\n symbol \"spare_ready\"\n returns value\n callbacks none\n reentrancy none\n}\n\
+     fn call_now(f: fn()) {\n f()\n}\n\
+     fn main() uses io {\n var t = (1001, 0, \"hi\")\n call_now(fn() { t = (1002, 0, \"hi\") })\n\
+     let (item, _, _) = t\n print(\"{item} {lib.count(\"hi\")} {spare.ready(\"hi\")}\")\n}\n";
+const TWICE: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn twice(f: fn() uses io) uses io {\n f()\n f()\n}\n\
+     fn main() uses io {\n twice(fn() { print(\"warm\") })\n let t = Token(name: \"a\")\n\
+     let _ = supervise { hold(t) }\n print(\"after\")\n}\n";
+const MAKE: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn make(t: Token) uses io {\n let _ = supervise { hold(t) }\n}\n\
+     fn main() uses io {\n make(Token(name: \"a\"))\n print(\"after\")\n}\n";
+const CELLED: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn call_now(f: fn() uses io) uses io {\n f()\n}\n\
+     fn main() uses io {\n var g = fn() { print(\"plain\") }\n\
+     call_now(fn() { g = fn() { print(\"other\") } })\n let k = fn() { g() }\n\
+     let t = Token(name: \"a\")\n let _ = supervise { hold(t) }\n k()\n k()\n}\n";
+const LAMBDA: &str = "fn apply(f: fn(Int) -> Int, x: Int) -> Int {\n f(x)\n}\n\
+     fn main() uses io {\n print(\"{apply(fn(n: Int) -> Int { n + 1 }, 3)}\")\n}\n";
+const SPAWNED: &str = "resource Token {\n name: String\n}\n\
+     fn close(t: Token) uses io {\n match t {\n Token(name: name) => print(\"closed {name}\")\n }\n}\n\
+     fn hold(t: Token) uses io {\n print(\"task has {t.name}\")\n}\n\
+     fn main() uses io {\n let t = Token(name: \"a\")\n scope {\n let _ = spawn hold(t)\n }\n print(\"after\")\n}\n";
+const SCOPED: &str = "fn work() -> Int {\n 7\n}\n\
+     fn main() uses io {\n scope {\n let _ = spawn work()\n }\n print(\"after\")\n}\n";
+
 enum Change {
     Program(fn(&mut Program)),
     Bytes(fn(&mut Vec<u8>, &[Field])),
@@ -476,6 +948,7 @@ fn every_route_to_a_mistyped_register_is_refused() {
     const ARGUMENT: &str = "a call's argument has its parameter's type";
     const WRITTEN: &str = "a written value has its place's type";
     const PROJECTION: &str = "a projection matches its input type and fields";
+    const SPAWNED_AT_ONCE: &str = "a closure that holds a linear capture is spawned, or supervised without a restart, before any instruction but another register's release";
     let rows: &[(&str, &str, Change, Outcome)] = &[
         (
             "A: a function value's parameter fixes its type variable",
@@ -855,6 +1328,146 @@ fn every_route_to_a_mistyped_register_is_refused() {
                 });
             }),
             Traps("invalid WIR variant"),
+        ),
+        (
+            "a host call's result at another type than its binding member returns",
+            HOST,
+            Changes(|program| {
+                let text = program.types.intern(Shape::Str);
+                let builtins = &program.world.builtins;
+                let (body, pc) = program
+                    .bodies
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, body)| {
+                        body.code
+                            .iter()
+                            .position(|op| {
+                                matches!(op, Op::Call(_, Callee::Builtin(id), ..)
+                                if builtins[id.0 as usize].row.kind == Builtin::NativeCall)
+                            })
+                            .map(|pc| (index, pc))
+                    })
+                    .expect("the wrapper's native call");
+                program.bodies[body].annotations[pc] = Some(text);
+                program.bodies[body].result = text;
+            }),
+            Refused("a host call's result is what its declaration member returns"),
+        ),
+        (
+            "a closure body with an inout parameter, which a function value passes by value",
+            LAMBDA,
+            Changes(|program| {
+                let module = body_named(program, "main").module;
+                let closure = program
+                    .bodies
+                    .iter_mut()
+                    .find(|body| body.site.is_some() && body.module == module)
+                    .expect("the closure body");
+                closure.params[0].mode = ParamMode::Inout;
+            }),
+            Refused("a closure body takes each parameter by value"),
+        ),
+        (
+            "a task body called before it is spawned, which runs its linear capture twice",
+            SPAWNED,
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let at = main
+                    .code
+                    .iter()
+                    .position(|op| matches!(op, Op::Spawn(..)))
+                    .expect("the spawn");
+                let Op::Spawn(_, closure) = main.code[at] else {
+                    unreachable!()
+                };
+                let unwind = main.unwind[at];
+                let result = fresh(main);
+                let plan = CleanupPlan {
+                    kind: PlanKind::Scope,
+                    ..program.cleanups[unwind as usize].clone()
+                };
+                program.cleanups.push(plan);
+                let plan = program.cleanups.len() as u32 - 1;
+                let call = Op::Call(result, Callee::Value(closure), result, 0, 0);
+                insert(program, ("main", at), call, plan, None);
+            }),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a function value's call of a task body twice, through a parameter declared counted",
+            TWICE,
+            Changes(run_twice),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a host call's operands read from a cell a closure rewrote",
+            HOSTS,
+            Changes(stale_cell),
+            Refused("a host call names a member of its declaration by constants"),
+        ),
+        (
+            "a native wrapper behind a million jumps, which verifies in linear time",
+            HOST,
+            Changes(padded),
+            Traps("native"),
+        ),
+        (
+            "a task body returned instead of supervised, then called twice",
+            MAKE,
+            Changes(returned_task),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a task body stored into a cell a sharing closure calls through",
+            CELLED,
+            Changes(stored_task),
+            Refused(SPAWNED_AT_ONCE),
+        ),
+        (
+            "a component declaration with two functions at one member number",
+            HOST,
+            Changes(repeated_member),
+            Malformed("a component declaration names each function and resource member once"),
+        ),
+        (
+            "a cleanup plan naming one slot many times",
+            HOST,
+            Changes(repeated_slot),
+            Refused("a plan names each slot once"),
+        ),
+        (
+            "a function value naming a function with a read parameter",
+            "fn total(xs: read List<Int>) -> Int {\n xs.len()\n}\n\
+             fn main() uses io {\n print(\"{total([1])}\")\n}\n",
+            Changes(|program| {
+                let total = FnId(
+                    program
+                        .fns
+                        .iter()
+                        .position(|&body| program.bodies[body.0 as usize].name == "total")
+                        .expect("total") as u32,
+                );
+                let main = body_named(program, "main");
+                let (value, plan) = (fresh(main), main.unwind[0]);
+                insert(program, ("main", 0), Op::FnRef(value, total), plan, None);
+            }),
+            Refused("a function value names a function that takes every parameter by value"),
+        ),
+        (
+            "a spawn outside the scope its body entered",
+            SCOPED,
+            Changes(|program| {
+                let main = body_named(program, "main");
+                let unit = fresh(main);
+                let enter = main
+                    .code
+                    .iter_mut()
+                    .find(|op| matches!(op, Op::ScopeEnter))
+                    .expect("the scope");
+                *enter = Op::Unit(unit);
+            }),
+            Refused("a spawn runs inside a scope its body entered"),
         ),
         (
             "an image runs to its output",

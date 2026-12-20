@@ -1089,7 +1089,7 @@ limit's verdict on the sources under the profile ([ADR-0177](../decisions/0177-t
 | Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that passes a limit, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-program-limit`, `compiler-answer-limit`, `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
 | Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `Move` operand, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
-| WIR-M to native (Cranelift) | Verified monomorphic code and a launch checked against its reachable declarations | Results, failures, driver observations, cleanup order, scheduling checkpoints, logical call depth and source locations | Machine layout, register allocation and local optimization | An unsupported operation stops the build | [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) assigns the in-process comparisons and standalone executable sweep. Cranelift's verifier checks the generated IR in debug and release builds. It checks structure and types. The VM and Core comparisons check behavior. |
+| WIR-M to native (Cranelift) | A verified image, monomorphized or not (a body with type parameters is lowered once, holding type-parameter values in erased form), and a launch checked against its reachable declarations; [what native code relies on](#what-native-code-relies-on-in-a-verified-image) | Results, failures, driver observations, cleanup order, scheduling checkpoints, logical call depth and source locations | Machine layout, register allocation and local optimization | An unsupported operation stops the build | [ADR-0236](../decisions/0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) assigns the in-process comparisons and standalone executable sweep. Cranelift's verifier checks the generated IR in debug and release builds. It checks structure and types. The VM and Core comparisons check behavior. |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 
 Every runtime transformation, including an experimental optimization, must
@@ -1120,6 +1120,63 @@ The retained sensitivity experiments made those changes in isolated
 checkouts and left the production passes intact. Alive2 and VeriISLE are
 precedents for the bounded native check. Neither validates WIR or this
 frontend.
+
+### What native code relies on in a verified image
+
+The VM checks a value's kind where an instruction uses it; native code does not, so the
+WIR-M verifier (`crates/wizir/src/verify.rs` and `verify/`) checks each fact native code
+takes from an image, and a mutant the verifier accepts runs on both engines to the same
+defined outcome ([ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+items 1 and 7). Each class of reliance and the check that discharges it, `implemented`,
+with a refused mutant for each of the last four classes in
+`crates/wizc/src/vm/verify/tests.rs` (`tested`):
+
+- **Register types and layouts.** The strict walk in `verify/types.rs` types every
+  register at every instruction and checks every join frame. Lowering re-runs that walk
+  and takes every operand and result layout from it, so the two cannot disagree.
+- **Ownership and borrows.** `verify/ownership.rs`, `verify/initialization.rs` and
+  `verify/places.rs` check linear ownership, cleanup claims, borrow provenance and holes.
+  A counted value also protects itself: its frame owner slot is zeroed when it moves, and
+  release skips a null one. A capture that closures share through a cell holds no linear
+  value. Ownership classes stay facts the image states at each instruction; the verifier
+  checks that they agree with one another, not that each one is the class of its type, so
+  a part read out of a linear aggregate may be declared counted.
+- **Calls and closures.** `verify.rs` checks call windows, arities, writeback sets and
+  dictionary declarations, and `verify/types.rs` checks arguments and each bound call's
+  arms. A function value's type has no parameter modes, so a closure body takes every
+  parameter by value, a function value names a function that takes every parameter by
+  value and no builtin with an `inout` parameter, and a default body is no closure body
+  (`verify.rs`). A closure whose body holds a linear capture moves it out when it runs, so
+  it runs once, as a task: after the `Closure` that makes it, the next instruction other
+  than a release of another register is the `Spawn`, or the `Supervise` without a
+  restart, that consumes it. No instruction reads, moves, stores or calls it; only the
+  unwind plans of the `Closure`, of those releases and of the consumer name it, to drop it
+  on an abnormal exit (`verify.rs`). That is the
+  shape both compilers emit; the releases between are stage 0's release placement. The
+  rule depends on no class an instruction states. A value call or a restarted supervise of a
+  callee whose class is linear is refused as well (`verify/ownership.rs`).
+- **Host calls.** A reachable `native_call` or `component_call` names its binding or
+  component member with constants written earlier in the call's block, never through a
+  cell or a register something borrowed, and its result type is what that member returns
+  (`verify/hosts.rs`). The image reader refuses a component declaration that repeats a
+  function or resource member number, so the verifier and the dispatch resolve a member
+  the same way. No wrapper
+  primitive is reached through a function value. The dispatch checks the arguments
+  against the declaration at run time on both engines.
+- **Task structure.** In each body a spawn sits inside a scope that body entered, every
+  path leaves its scopes before it returns, and paths that join are inside the same
+  scopes (`scopes_nest` in `verify.rs`).
+
+A plan a body names lists each slot once, checked once per body, and an instruction's
+register effects are listed in linear time, so walking one instruction's slots and effects
+costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body. A plan's vacancies are not
+bounded this way; the slot walks of the passes this page does not trace were not measured.
+
+Native code checks at run time what no image fixes: index bounds, an enum payload's
+variant, integer overflow and division by zero, call depth and memory admission. Not yet
+traced against native code: each builtin's lowering beyond its verified signature, the runtime's
+scheduler, channel, store, display and foreign-callback helpers, most value adaptation,
+layout construction, task and callback entry adapters, and boxing at erased calls.
 
 ### Bounded semantic references
 

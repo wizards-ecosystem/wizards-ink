@@ -256,8 +256,8 @@ plugins, `supervise` and graph domains.
   the external executables a step pins come from the Rust host.
   The migration rehearsal exercises both directions
   of an import across levels. It checks and lowers a `???` whether or not its type is inferred.
-  Its effect analysis can still return `not-yet` for effects through an inferred function row, a
-  body the checker did not type or a generated function with no body.
+  Its effect analysis answers every program stage 0 analyses, and like stage 0 it counts a
+  function value of unknown row, or a function with no checked body, as having unknown authority.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
