@@ -1,0 +1,33 @@
+// run
+// rules: R-DEADLOCK, P-DRIVER, P-NET
+// allow: io, net.listen:127.0.0.1:8080
+import std.net
+
+resource Acceptor {
+    listener: net.Listener
+}
+
+fn close(acceptor: Acceptor) uses io, net.listen {
+    match acceptor {
+        Acceptor(listener: listener) => {
+            var held = listener
+            print("accepting")
+            let _ = net.accept(&held)
+            print("never accepted")
+        }
+    }
+}
+
+fn hold(listener: net.Listener) uses io, net.listen {
+    let acceptor = Acceptor(listener: listener)
+    print("holding")
+}
+
+fn main(caps: Caps) uses io, net.listen {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(host, 8080).unwrap()
+    scope {
+        let _ = spawn hold(listener)
+    }
+    print("not reached")
+}

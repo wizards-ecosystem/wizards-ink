@@ -64,7 +64,7 @@ impl Scheduler<'_, '_> {
     /// A task is ready, a host operation is outstanding, or `stall` would wake an unwinding owner other than `current`.
     fn can_run(&self, current: &Runnable) -> bool {
         !self.ready.is_empty()
-            || !self.host_ops.is_empty()
+            || self.host_waits_can_complete()
             || self
                 .innermost_owner(Some(current))
                 .is_some_and(|slot| slot != current.key.slot as usize)
@@ -112,7 +112,13 @@ impl Scheduler<'_, '_> {
         self.ready.enqueue(slot);
     }
 
-    fn attach(&mut self, children: &[(usize, TaskKey)], owner: TaskKey, scope: Option<usize>) {
+    fn attach(
+        &mut self,
+        children: &[(usize, TaskKey)],
+        owner: TaskKey,
+        scope: Option<usize>,
+        group: Option<usize>,
+    ) {
         for &(index, key) in children {
             let parent = self
                 .tasks
@@ -124,13 +130,17 @@ impl Scheduler<'_, '_> {
             parent.owner = owner;
             parent.scope = scope;
             parent.child = index;
+            if let Some(group) = group {
+                parent.group = group;
+            }
         }
     }
 
     fn detach(&mut self, task: &mut Runnable, mut scope: Scope) -> Vec<Handle> {
         let finished = scope.take_finished();
         let moved = append(&mut task.detached, scope);
-        self.attach(&moved, task.key, None);
+        self.attach(&moved, task.key, None, Some(task.groups));
+        task.groups += 1;
         finished
     }
 
@@ -144,7 +154,7 @@ impl Scheduler<'_, '_> {
                     self.cancel(child);
                 }
             }
-            if !stalled || !self.ready.is_empty() || !self.host_ops.is_empty() {
+            if !stalled || !self.ready.is_empty() || self.host_waits_can_complete() {
                 return Progress::Park;
             }
             let mut scope = task.scopes.pop().expect("a stalled scope");
@@ -182,7 +192,7 @@ impl Scheduler<'_, '_> {
                 None => &mut owner.detached,
             };
             let moved = append(target, std::mem::take(&mut task.detached));
-            self.attach(&moved, parent.owner, parent.scope);
+            self.attach(&moved, parent.owner, parent.scope, Some(parent.group));
             return Progress::Resume(Reply::Ready);
         }
         let finished = task.detached.take_finished();
@@ -192,7 +202,7 @@ impl Scheduler<'_, '_> {
             .iter()
             .map(|(&i, &key)| (i, key))
             .collect();
-        self.attach(&live, task.key, None);
+        self.attach(&live, task.key, None, None);
         if !finished.is_empty() || task.detached.failure.is_some() {
             return Progress::Resume(Reply::Retired(finished, task.detached.failure.take()));
         }
@@ -200,6 +210,9 @@ impl Scheduler<'_, '_> {
         // No more guest work can run. Unwind the suspended native stacks without
         // entering any further closers, so their Rust locals and counts retire.
         self.discarding = true;
+        for op in std::mem::take(&mut self.host_ops).into_keys() {
+            self.driver.abandon(op);
+        }
         for blocked in self.tasks.iter_mut().flatten() {
             blocked.state.discarding = true;
             blocked.unlink();

@@ -878,7 +878,9 @@ submitted, unabandoned operations, each exactly once; with `block`, it answers a
 when an outstanding operation can still complete. Only simulation knows that none can, as for
 an accept no scripted peer will claim or a read on a connection nobody writes, and then it
 answers none; a production driver cannot know it, since a real peer may always act, and keeps
-waiting. Every wait on the host is an `op`: the task
+waiting. Whether an outstanding operation can still complete is driver state the machine reads
+without a request, so it is current when a close wakes a parked peer. Every wait on the host is
+an `op`: the task
 submits it and parks (`WaitReason::Host`), and no host request parks a task any other way. The
 scheduler calls `complete(false)` once per scheduling turn while `ready` is nonempty and
 `complete(true)` when `ready` is empty and an operation is outstanding, and a task whose operation completes is
@@ -886,11 +888,14 @@ appended to `ready` and resumes only when `[R-SCHEDULE]` chooses it, so each com
 wakes a task is followed by one `choose` decision, also when that task is the only one; with
 `ready` empty and none outstanding, or a `complete(true)` that answers nothing followed by a
 `signal` that answers none, the stuck-machine rules of section 6 apply. A task that
-retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
+retires or is cancelled while parked issues `abandon(op)`; when the machine finishes, the
+operations `[R-DEADLOCK]` left cleanups parked on are abandoned in the order they were submitted;
+and a completion for an abandoned
 operation is dropped; so is the completion of a task cancelled where it resumes, and a dropped
-`stdin` or `stdin-read` completion puts its octets back into standard input where they were read:
-after the octets read before them that are back too and ahead of every octet read after them, so
-standard input comes back in the order it was read, whatever order the dropping tasks resume in.
+`stdin` or `stdin-read` completion puts each of its octets back into standard input where it was
+read: after the octets read before it that are back too and ahead of every octet read after it, so
+standard input comes back in the order it was read, whatever order the dropping tasks resume in,
+also when one read took octets a dropped read had put back and octets no read had taken.
 Simulation scripts completions per operation id from its world, records `submit` and each
 completion as trace events, and a scripted fault may shorten, fail or delay one.
 
@@ -1664,7 +1669,8 @@ list once per failure: a failure that is or already carries the deadlock gains n
 copy, and a child's failure attached to it brings none; the results already delivered are
 still abandoned at this point before the older owners are cleaned. Once the owner's last
 frame has cleaned its own owners, and before it finishes unwinding, it waits for those
-children again while any task can run. Children that still cannot run pass, with
+children again while any task can run: one is ready, or an outstanding operation can still
+complete, which a driver answers without waiting (`[P-DRIVER]`). Children that still cannot run pass, with
 their results, to the scope whose child the owner is; that scope's owner waits for them
 like its own children and receives their failures, and the detached scope is freed. At
 the root the owner first closes the results delivered to the scope while it still holds
@@ -1676,7 +1682,8 @@ its scope's owner.
 `[R-CHILD-FAIL]` The first child panic, resource-limit or component trap is stored as the
 scope failure, siblings and their descendant scopes are cancelled in spawn order, and the owner
 becomes waiting: it leaves any wait or `ready` and becomes runnable again when the scope's last
-child retires, after that child's joiners.
+child retires, after that child's joiners. An owner already waiting on a failed scope keeps that
+wait when a child of another of its scopes fails.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
 After every child retires, the owner unwinds with the stored failure, unless the scope is a

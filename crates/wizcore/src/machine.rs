@@ -204,6 +204,7 @@ pub fn run(
     while machine.finished.is_none() {
         machine.advance()?;
     }
+    machine.abandon_left_waits();
     machine.count_owners().map_err(Stop::from)?;
     machine.quiescent().map_err(Stop::from)?;
     if let Schedule::Replay(wanted) | Schedule::Explore(wanted) = &input.schedule
@@ -1125,8 +1126,19 @@ impl<'program> Machine<'program> {
             return Err(self.no_rule(Rule::RContext, "a value with no context"));
         };
         match frame {
-            Frame::Main => self.root_returned(value),
-            Frame::TaskRoot => self.finish_task(value),
+            Frame::Main | Frame::TaskRoot => {
+                let root = matches!(frame, Frame::Main);
+                let mut pending = Some(Pending::Value(value));
+                if self.rejoin(&mut pending, root)
+                    && let Some(Pending::Value(value)) = pending
+                {
+                    if root {
+                        self.root_returned(value);
+                    } else {
+                        self.finish_task(value);
+                    }
+                }
+            }
             Frame::Spawn(site) => self.spawn(value, site)?,
             Frame::ScopeBody(scope, site) => {
                 self.leave(scope, Pending::Value(value), site, false)?;
@@ -1465,11 +1477,21 @@ impl<'program> Machine<'program> {
             return Err(self.no_rule(Rule::RUnwind, "a signal with no context"));
         };
         match frame {
-            Frame::Main => match signal {
-                Signal::Fail(failure) => self.root_failed(failure),
-                _ => return Err(self.no_rule(Rule::RMain, "a signal that leaves main")),
-            },
-            Frame::TaskRoot => self.task_failed(signal)?,
+            Frame::Main | Frame::TaskRoot => {
+                let root = matches!(frame, Frame::Main);
+                let mut pending = Some(Pending::Signal(signal));
+                if self.rejoin(&mut pending, root)
+                    && let Some(Pending::Signal(signal)) = pending
+                {
+                    match (root, signal) {
+                        (true, Signal::Fail(failure)) => self.root_failed(failure),
+                        (true, _) => {
+                            return Err(self.no_rule(Rule::RMain, "a signal that leaves main"));
+                        }
+                        (false, signal) => self.task_failed(signal)?,
+                    }
+                }
+            }
             Frame::ScopeBody(scope, site) => {
                 self.leave(scope, Pending::Signal(signal), site, false)?;
             }

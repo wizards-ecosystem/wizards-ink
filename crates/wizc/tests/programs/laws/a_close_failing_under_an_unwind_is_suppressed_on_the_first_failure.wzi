@@ -1,0 +1,30 @@
+// run
+// rules: R-SCOPE, R-UNWIND, R-CHILD-FAIL, R-SCHEDULE
+fn fail() {
+    panic("x")
+}
+
+resource Spinner {
+    name: String
+}
+
+fn close(spinner: Spinner) uses io {
+    match spinner {
+        Spinner(name: name) => {
+            print("closing {name}")
+            scope {
+                let _ = spawn fail()
+                var i = 0
+                while i < 6000 {
+                    i += 1
+                }
+                print("not reached")
+            }
+        }
+    }
+}
+
+fn main() uses io {
+    let spinner = Spinner(name: "spinner")
+    panic("first")
+}

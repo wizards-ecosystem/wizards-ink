@@ -627,6 +627,8 @@ impl Vm<'_> {
             }
             return Some(false);
         }
+        // The wait a deadlock ended is over, so the next park, a result's close included, waits.
+        self.task_mut(current).stalled = false;
         if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
             let results = self.scope_mut(scope).results.finished_results();
             if !results.is_empty() {
@@ -868,6 +870,14 @@ impl Vm<'_> {
             }
         }
         leaves
+    }
+
+    /// A failure a task takes where it resumes: it fails the close an unwind waits for, or begins an unwind.
+    pub(super) fn fail_resumed(&mut self, failure: Box<Panic>) {
+        match self.unwind.as_ref().and_then(|unwind| unwind.waiting) {
+            Some(owner_depth) => self.suppress_unwind(*failure, owner_depth),
+            None => self.begin_unwind(failure),
+        }
     }
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {

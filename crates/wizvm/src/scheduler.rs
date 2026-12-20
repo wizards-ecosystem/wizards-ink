@@ -65,6 +65,7 @@ impl Vm<'_> {
             match step {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
+                        self.abandon_left_waits();
                         return Termination::root_outcome(self.global_exit.take(), Ok(value));
                     }
                     if self.task(self.current).cancelling {
@@ -76,10 +77,18 @@ impl Vm<'_> {
                 Ok(_) => {}
                 Err(panic) if self.current == 0 => {
                     debug_assert!(self.task(0).open.is_empty(), "the root unwound its scopes");
+                    self.abandon_left_waits();
                     return Termination::root_outcome(self.global_exit.take(), Err(panic));
                 }
                 Err(panic) => self.fail_task(panic)?,
             }
+        }
+    }
+
+    /// The run ends with tasks a deadlock left blocked in cleanup: their host operations are abandoned.
+    fn abandon_left_waits(&mut self) {
+        for op in std::mem::take(&mut self.host_ops).into_keys() {
+            self.driver.abandon(op);
         }
     }
 
@@ -410,12 +419,21 @@ impl Vm<'_> {
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
                 self.drop_host_wait();
-                self.begin_unwind(self.deadlock(site));
+                if self
+                    .unwind
+                    .as_ref()
+                    .is_some_and(|unwind| unwind.waiting.is_none())
+                {
+                    // The unwind's own wait for its children takes the deadlock when it parks again.
+                    self.task_mut(id).stalled = true;
+                } else {
+                    self.fail_resumed(self.deadlock(site));
+                }
             } else if self.cancellation_checkpoint(site, anchor) {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
             } else if yielded && let Some(failure) = self.scope_failure(site, anchor) {
-                self.begin_unwind(failure);
+                self.fail_resumed(failure);
             }
             return Ok(());
         }
@@ -603,7 +621,7 @@ impl Vm<'_> {
     }
 
     fn runnable(&self) -> bool {
-        !self.ready.is_empty() || !self.host_ops.is_empty()
+        !self.ready.is_empty() || !self.host_ops.is_empty() && self.driver.can_complete()
     }
 
     /// An unwinding task parked in a wait for its own scope (or `joining`,
