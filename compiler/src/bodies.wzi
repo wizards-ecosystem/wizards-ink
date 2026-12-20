@@ -7332,9 +7332,13 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.
 fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
+    let parts = view.children(c.s, node)
+    // A pattern has no one-element tuple: a refused `(p)` is `p`.
+    if view.kind(c.s, node) == TuplePat && parts.len() == 1 {
+        return bind_pattern(&c, parts[0], ty)
+    }
     record(&c, node, true, ty)
     forget(&c.cases, &c.writes, node.index)
-    let parts = view.children(c.s, node)
     match view.kind(c.s, node) {
         PathPat => {
             let words = view.words(c.s, node)
