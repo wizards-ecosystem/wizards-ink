@@ -1954,7 +1954,9 @@ fn compare_image_on(
         && image.exit == reference.exit
         && image.counted.allocations == image.counted.logical_frees
         && image.counted.unpaired_releases == reference.counted.unpaired_releases
-        && image.counted.cow_clones == reference.counted.cow_clones;
+        && image.counted.cow_clones == reference.counted.cow_clones
+        && image.counted.crossing_moves == reference.counted.crossing_moves
+        && image.counted.crossing_copies == reference.counted.crossing_copies;
     let mut failures = Vec::new();
     if !alike {
         failures.push(format!(
