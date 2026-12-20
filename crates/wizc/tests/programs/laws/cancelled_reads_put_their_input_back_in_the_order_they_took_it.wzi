@@ -63,7 +63,7 @@ fn main() uses io, time {
         second.cancel()
     }
     print(three_lines())
-    let gate: Channel<Int> = channel(0)
+    let gate: Channel<Int> = channel(1)
     let _ = supervise {
         scope {
             let first = spawn {

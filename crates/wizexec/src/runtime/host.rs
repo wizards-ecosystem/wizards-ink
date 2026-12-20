@@ -194,22 +194,19 @@ impl StdinRuns {
     /// A read took `count` octets from the front of standard input; their runs are appended to `taken`.
     pub fn take(&mut self, mut count: usize, taken: &mut Vec<(u64, usize)>) {
         while count > 0 {
-            let (at, length) = match self.runs.front_mut() {
-                Some(run) => {
-                    let length = count.min(run.1);
-                    let at = run.0;
-                    run.0 += length as u64;
-                    run.1 -= length;
-                    if run.1 == 0 {
-                        self.runs.pop_front();
-                    }
-                    (at, length)
+            let (at, length) = if let Some(run) = self.runs.front_mut() {
+                let length = count.min(run.1);
+                let at = run.0;
+                run.0 += length as u64;
+                run.1 -= length;
+                if run.1 == 0 {
+                    self.runs.pop_front();
                 }
-                None => {
-                    let at = self.next;
-                    self.next += count as u64;
-                    (at, count)
-                }
+                (at, length)
+            } else {
+                let at = self.next;
+                self.next += count as u64;
+                (at, count)
             };
             count -= length;
             match taken.last_mut() {

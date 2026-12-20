@@ -539,6 +539,10 @@ impl Scheduler<'_, '_> {
         );
         let shielded = task.state.shielded();
         let stalled = std::mem::take(&mut task.stalled);
+        // A deadlock ends only an unwind's wait for its children: an owner it reaches at an ordinary exit
+        // unwinds with it and waits for its children again.
+        let unwinding = matches!(request, Request::Scope(ScopeAction::Unwind, _))
+            || task.scopes.last().is_some_and(|scope| scope.unwinding);
         let mut interrupted = None;
         let mut held_here = false;
         if task.state.discarding {
@@ -587,7 +591,7 @@ impl Scheduler<'_, '_> {
             return Progress::Resume(reply);
         }
         if waiting || leaving {
-            return self.leave_scope(task, stalled);
+            return self.leave_scope(task, stalled && unwinding);
         }
         let reply = match request {
             Request::Start | Request::Yield | Request::Finish => unreachable!(),
