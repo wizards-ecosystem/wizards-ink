@@ -208,7 +208,7 @@ uncovered when the test still passes with the baseline's output and exits, so no
 the test distinguishes the failure; uncovered cases are reported and do not fail the
 command. The optional
 simulation JSON configures only the matrix and accepts `files`, `directories`, `links`, `readOnly`, `roots`,
-`stdin`, `env`, `args`, `processes`, `nowMs`, and `signals`; unknown or duplicate fields fail before guest code runs. Its working directory is `/`, so `data/a` and `/data/a` name one file. Use
+`stdin`, `env`, `args`, `processes`, `network`, `nowMs`, and `signals`; unknown or duplicate fields fail before guest code runs. Its working directory is `/`, so `data/a` and `/data/a` name one file. Use
 `--matrix-steps-per-phase N` to bound ordinary execution and shielded cleanup separately;
 `N` is 1 through 100,000,000 and defaults to 1,000,000. An exhausted phase returns a
 typed incomplete matrix and a failing exit status.

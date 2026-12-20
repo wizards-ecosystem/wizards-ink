@@ -1092,11 +1092,21 @@ completes with the count accepted. `net.Host`, `net.Listener` and `net.Socket` c
 handle counters, so replay is byte-equal. Simulation also connects a program to itself: a
 `net-connect` that reaches a port the program listens on, at the listener's address or, for a
 listener on its family's unspecified address, at a loopback one, completes with a socket and
-queues the other end for that listener's next `net-accept`. Each end's `net-read` parks until the
-other end's next `net-write` completes and then answers at most those octets, or answers the empty
-sequence once the other end has shut down its writes or closed; a `net-write` after this end's
-`net-shutdown` or the other end's close fails. A `net-listen` at an endpoint the world scripts a
-server for fails, so no endpoint is both.
+leaves the other end waiting at that listener. A `net-accept` answers the connection that reached
+its listener first: a connection of the program's own reaches it when its `net-connect` completes,
+and a scripted client once the accept has waited the client's delay. An accept that fails or is
+abandoned takes no connection, which waits for the next accept. Each end's `net-read` parks until
+the other end's next `net-write` completes and then answers at most those octets, or answers the
+empty sequence once the other end has shut down its writes or closed; a `net-write` after this
+end's `net-shutdown` or the other end's close fails. A `net-listen` at an endpoint the world
+scripts a server for fails, so no endpoint is both, and a port is free again once the listener or
+connection holding it closes; with none free, `net-listen` on port 0 fails with `AddrInUse` and a
+connection with `AddrNotAvailable`. The simulated host does not model the rest of a real one: a
+read never merges two writes, a peer that closes with unread octets gives the end of stream rather
+than a reset, the first write after the peer closed fails where a real host usually accepts one
+more, buffers are unbounded so two tasks that each write much before reading never block, and a
+listener on an unspecified address hears only its own family, where a Linux host also accepts IPv4
+on `::`.
 
 `[P-PROCESS]` A `process.Runner` is a sealed value `(bound, restricted, r)`, and
 `process.runner(caps)` builds it without a request: `bound` is the set of executables the

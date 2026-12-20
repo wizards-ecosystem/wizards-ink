@@ -175,26 +175,33 @@ impl SimulationDriver {
         id
     }
 
-    /// Gives a due time to each operation parked on the program's own peer that no longer waits.
+    /// Makes due now each operation parked on the program's own peer that no longer waits, and each accept waiting
+    /// for a scripted client whose listener a connection of the program's own reached first.
     pub(super) fn wake_parked(&mut self) {
         let woken: Vec<OpId> = self
             .scripted
             .outstanding
             .iter()
             .filter(|(_, parked)| {
-                parked.due == NEVER && !self.net_waits(&parked.op, parked.claim, &parked.fault)
+                if parked.due == NEVER {
+                    !self.net_waits(&parked.op, parked.claim, &parked.fault)
+                } else {
+                    parked.claim.is_some() && self.backlogged(&parked.op)
+                }
             })
             .map(|(id, _)| *id)
             .collect();
         for id in woken {
             if let Some(parked) = self.scripted.outstanding.get_mut(&id) {
-                parked.due = due_after(self.now_ms, held(&parked.fault));
+                parked.due = parked.due.min(due_after(self.now_ms, held(&parked.fault)));
             }
         }
     }
 
     pub(super) fn sim_abandon(&mut self, op: OpId) {
-        self.scripted.outstanding.remove(&op);
+        if let Some(abandoned) = self.scripted.outstanding.remove(&op) {
+            self.release_client(abandoned.claim);
+        }
     }
 
     pub(super) fn sim_complete(&mut self, block: bool) -> Vec<Completion> {
@@ -244,6 +251,7 @@ impl SimulationDriver {
             op, fault, claim, ..
         } = outstanding;
         if let Fault::Error(error) = fault {
+            self.release_client(claim);
             return Err(error);
         }
         if matches!(
