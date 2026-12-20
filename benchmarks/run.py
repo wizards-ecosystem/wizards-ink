@@ -122,9 +122,9 @@ def spread(samples: list[float]) -> dict:
     return {"median": statistics.median(samples), "min": min(samples), "max": max(samples), "n": len(samples)}
 
 
-def timed_vm(arguments: list[str], args: argparse.Namespace) -> dict:
+def timed_vm(arguments: list[str], args: argparse.Namespace, program: tuple[str, ...] = ()) -> dict:
     runs = [
-        json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples)]))
+        json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples), "--", *program]))
         for _ in range(args.processes)
     ]
     return {
@@ -190,8 +190,7 @@ def runtime(args: argparse.Namespace) -> list[dict]:
             if "std.http" not in (HERE / "runtime" / files[0]).read_text(encoding="utf-8"):
                 row.update(counted(arguments))
             if args.timing:
-                timed = arguments + ["--", "latency"] if name == "http" else arguments
-                row["time"] = {"vm": timed_vm(timed, args)}
+                row["time"] = {"vm": timed_vm(arguments, args, ("latency",) if name == "http" else ())}
                 if baseline:
                     row["time"]["rust"] = timed_rust(baseline, args)
                     if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:
