@@ -17,8 +17,8 @@ use wizir::foreign::evidence::EvidenceClass;
 
 use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
-    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, StdinRuns,
-    render_proc, signals,
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, StdinRuns, render_proc,
+    signals,
 };
 use network::render_net;
 pub use network::{NetOutcome, NetRequest, ScriptedNetwork};

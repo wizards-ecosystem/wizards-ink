@@ -15,8 +15,8 @@ use rustix::time::Timespec;
 
 use super::net::Net;
 use super::{
-    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, Stdio,
-    StdinRuns, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, StdinRuns,
+    Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
 use crate::runtime::network::{NetOutcome, NetRequest};

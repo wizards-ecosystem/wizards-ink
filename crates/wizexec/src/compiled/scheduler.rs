@@ -722,8 +722,7 @@ impl Scheduler<'_, '_> {
             .get_task_mut(parent.owner)
             .expect("a child has a live scope owner");
         if failed
-            && (parent.scope.is_some_and(|index| owner.delivers(index))
-                || !owner.keeps_host_wait())
+            && (parent.scope.is_some_and(|index| owner.delivers(index)) || !owner.keeps_host_wait())
         {
             owner.leave_wait(&mut self.host_ops, self.driver);
             owner.held = Some(Held::of(parent.scope));

@@ -37,7 +37,10 @@ pub enum Reply {
     Done,
     Bytes(Vec<u8>),
     /// Standard input's octets, `None` once it has ended, read from stream position `at`.
-    Stdin { octets: Option<Vec<u8>>, at: u64 },
+    Stdin {
+        octets: Option<Vec<u8>>,
+        at: u64,
+    },
     Count(u64),
     Exit(ExitStatus),
     Socket {

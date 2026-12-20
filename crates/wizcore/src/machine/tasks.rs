@@ -1768,15 +1768,17 @@ impl Machine<'_> {
         let Some(regs) = &task.regs else {
             return false;
         };
-        matches!(task.state, State::Blocked(Wait::Scope(_)) | State::Waiting(_))
-            && matches!(
-                regs.frames.last(),
-                Some(Frame::Op(Op::Leave {
-                    pending: Pending::Signal(Signal::Fail(_)),
-                    stuck: false,
-                    ..
-                }))
-            )
+        matches!(
+            task.state,
+            State::Blocked(Wait::Scope(_)) | State::Waiting(_)
+        ) && matches!(
+            regs.frames.last(),
+            Some(Frame::Op(Op::Leave {
+                pending: Pending::Signal(Signal::Fail(_)),
+                stuck: false,
+                ..
+            }))
+        )
     }
 
     /// Whether `task` was started, through scopes, by `ancestor`.

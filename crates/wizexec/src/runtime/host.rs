@@ -129,12 +129,21 @@ pub enum ExitStatus {
 pub enum Reply {
     Done,
     /// Standard input's octets, `None` once it has ended, read from stream position `at`.
-    Stdin { octets: Option<Vec<u8>>, at: u64 },
+    Stdin {
+        octets: Option<Vec<u8>>,
+        at: u64,
+    },
     Bytes(Vec<u8>),
     Count(u64),
     Exit(ExitStatus),
-    Socket { handle: Handle, peer: String },
-    Listening { handle: Handle, port: u16 },
+    Socket {
+        handle: Handle,
+        peer: String,
+    },
+    Listening {
+        handle: Handle,
+        port: u16,
+    },
 }
 
 #[derive(Debug)]
