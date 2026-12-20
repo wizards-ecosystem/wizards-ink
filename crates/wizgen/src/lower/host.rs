@@ -201,12 +201,23 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().brif(status, failed, &[], ready, &[]);
         self.b.switch_to_block(failed);
         self.b.set_cold_block(failed);
-        for index in (1..count).rev() {
-            self.release(start + index);
+        let program = self.compiler.program;
+        let pending = &program.cleanups[self.guest().body.unwind[self.pc] as usize].entries;
+        let mut owners = Vec::new();
+        for reg in (1..count).rev().map(|index| start + index) {
+            if pending
+                .iter()
+                .any(|drop| drop.slot == reg && drop.holds_resource)
+            {
+                owners.extend(self.take(reg));
+            } else {
+                self.release(reg);
+            }
         }
         if self.counted_layout(target.layout) {
-            self.abandon_delivered(&values[..1]);
+            owners.push(values[0]);
         }
+        self.abandon_delivered(&owners);
         self.suspended_failure();
         self.b.switch_to_block(ready);
         if self.counted_layout(target.layout) && copied {
