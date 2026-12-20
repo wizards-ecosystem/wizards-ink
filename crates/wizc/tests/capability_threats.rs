@@ -153,12 +153,15 @@ fn a_target_beyond_the_grammar_is_refused_before_execution() {
     }
 }
 
-/// An edit of a verified image, by name, and the native reach a --deny-all launch then refuses, or `None` when the decoder refuses the edited image.
-type ImageEdit = (
-    &'static str,
-    fn(&mut wizir::code::Program),
-    Option<Vec<NativeReach>>,
-);
+/// What meets an edited image: the native reach a --deny-all launch refuses, or the decoder refusing the image.
+enum Edited {
+    Withheld(Vec<NativeReach>),
+    Malformed(&'static str),
+    Unverified,
+}
+
+/// An edit of a verified image, by name, and what meets it.
+type ImageEdit = (&'static str, fn(&mut wizir::code::Program), Edited);
 
 #[test]
 fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
@@ -213,7 +216,7 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                         .collect(),
                 );
             },
-            Some(vec![toucher(EvidenceClass::OpaqueNative)]),
+            Edited::Withheld(vec![toucher(EvidenceClass::OpaqueNative)]),
         ),
         (
             "binding relabelled trusted",
@@ -221,15 +224,12 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                 std::sync::Arc::make_mut(&mut program.bindings[0].binding).class =
                     EvidenceClass::TrustedNative;
             },
-            Some(vec![toucher(EvidenceClass::TrustedNative)]),
+            Edited::Withheld(vec![toucher(EvidenceClass::TrustedNative)]),
         ),
         (
             "binding table cleared",
             |program| program.bindings.clear(),
-            Some(vec![NativeReach {
-                binding: format!("main.<item {item}>"),
-                class: EvidenceClass::OpaqueNative,
-            }]),
+            Edited::Unverified,
         ),
         (
             "binding declared twice",
@@ -242,25 +242,32 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
                 };
                 program.bindings.push(twin);
             },
-            None,
+            Edited::Malformed("each binding declaration has its own module and item"),
         ),
     ];
-    for (name, edit, native) in edits {
+    for (name, edit, expected) in edits {
         let mut edited = wizir::image::decode(&bytes).unwrap();
         edit(&mut edited);
         let decoded = wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes));
-        let Some(native) = native else {
-            assert!(
-                matches!(
-                    decoded,
-                    Err(wizir::image::ImageError::Malformed {
-                        reason: "each binding declaration has its own module and item",
-                        ..
-                    })
-                ),
-                "{name}"
-            );
-            continue;
+        let native = match expected {
+            Edited::Withheld(native) => native,
+            Edited::Malformed(expected) => {
+                assert!(
+                    matches!(
+                        decoded,
+                        Err(wizir::image::ImageError::Malformed { reason, .. }) if reason == expected
+                    ),
+                    "{name}"
+                );
+                continue;
+            }
+            Edited::Unverified => {
+                assert!(
+                    matches!(decoded, Err(wizir::image::ImageError::Unverified(_))),
+                    "{name}"
+                );
+                continue;
+            }
         };
         let decoded = decoded.unwrap_or_else(|error| panic!("{name}: {error}"));
         let withheld = Launch::derive(&decoded, &deny_all).unwrap_err().withheld;
