@@ -15,7 +15,7 @@
 //! `// file: <path> <contents>`, `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order,
 //! with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`.
 //! `// allow: <grant>, ...` narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
-//! the `processes`, `network`, `links`, `readOnly` and `terminals` of a `wzi test --simulation` world. Standard output is compared as bytes.
+//! the `processes`, `network`, `links` and `readOnly` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
@@ -271,13 +271,12 @@ fn simulated(json: &str, files: &BTreeMap<String, Vec<u8>>) -> SimulationWorld {
         network: wizexec::runtime::ScriptedNetwork::default(),
         links: BTreeMap::new(),
         read_only: BTreeSet::new(),
-        terminals: BTreeSet::new(),
         ..world.clone()
     };
     assert_eq!(
         rest,
         SimulationWorld::default(),
-        "`// world:` holds `processes`, `network`, `links`, `readOnly` and `terminals` only"
+        "`// world:` holds `processes`, `network`, `links` and `readOnly` only"
     );
     world.files = files
         .keys()
@@ -2052,11 +2051,23 @@ fn seed_working_directory(directory: &Path, case: &Case) {
         std::fs::set_permissions(path, permissions).expect("make fixture file read-only");
     }
     for (name, target) in &case.world.links {
-        let path = input(name.trim_start_matches('/'));
+        let name = name.trim_start_matches('/');
+        let path = input(name);
+        let mut depth = Path::new(name).components().count() - 1;
+        let inside = Path::new(target).components().all(|part| match part {
+            std::path::Component::Normal(_) => {
+                depth += 1;
+                true
+            }
+            std::path::Component::ParentDir if depth > 0 => {
+                depth -= 1;
+                true
+            }
+            _ => false,
+        });
         assert!(
-            Path::new(target)
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            inside,
+            "a fixture link leads outside the working directory: {name:?} -> {target:?}"
         );
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, path).expect("seed a fixture link");

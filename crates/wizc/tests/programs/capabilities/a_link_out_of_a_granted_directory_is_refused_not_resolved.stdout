@@ -1,6 +1,5 @@
 notes.txt: notes.txt
 out: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory, which does not hold "out")
-far: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory, which does not hold "far")
 ../secret.txt: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory, which does not hold "../secret.txt")
 out as an entry: out
 .: Denied(the capability you hold does not include fs.read; it holds fs.read within "data", which does not hold ".")

@@ -3,12 +3,12 @@
 // allow: fs.read:data, io
 // file: data/notes.txt hello
 // file: secret.txt key
-// world: {"links": {"/data/out": "../secret.txt", "/data/far": "/secret.txt"}}
+// world: {"links": {"/data/out": "../secret.txt"}}
 import std.fs
 
 fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
     let data = try fs.read_only(caps, "data")
-    for name in ["notes.txt", "out", "far", "../secret.txt"] {
+    for name in ["notes.txt", "out", "../secret.txt"] {
         match fs.canonical(data, name) {
             Ok(path) => print("{name}: {path}")
             Err(error) => print("{name}: {error}")

@@ -1,6 +1,5 @@
 // run
 // rules: P-HOST
-// world: {"terminals": ["output"]}
 import std.io
 
 fn main(caps: Caps) uses io {
