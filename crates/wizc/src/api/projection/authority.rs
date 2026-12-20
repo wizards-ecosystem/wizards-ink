@@ -211,15 +211,7 @@ impl Projection<'_, '_> {
                     .index_of_module(info.module)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 let declared_at = self.locate(source, info.span)?;
-                let mut callable = self.summary_facts(summary, None)?;
-                let sources = self
-                    .view
-                    .checked
-                    .effects
-                    .test_sources
-                    .get(index)
-                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                callable.sources = self.source_facts(sources.iter(), info.module)?;
+                let callable = self.test_facts(index, summary, info.module)?;
                 admit_aggregate_owner(meter)?;
                 let row = crate::authority::ManifestDeclaration {
                     module: copy_prepaid_text(meter, &world.module(info.module).name)?,
@@ -288,6 +280,24 @@ impl Projection<'_, '_> {
             declarations,
         };
         Ok((category, opaque))
+    }
+
+    fn test_facts(
+        &self,
+        index: usize,
+        summary: &crate::check::effects::FnEffects,
+        module: wizir::ids::ModuleId,
+    ) -> Result<CallableFacts, CompilerError> {
+        let mut facts = self.summary_facts(summary, None)?;
+        let sources = self
+            .view
+            .checked
+            .effects
+            .test_sources
+            .get(index)
+            .ok_or_else(|| self.meter().stop_error(CompilerError::Invalidated))?;
+        facts.sources = self.source_facts(sources.iter(), module)?;
+        Ok(facts)
     }
 
     fn authority_declaration(

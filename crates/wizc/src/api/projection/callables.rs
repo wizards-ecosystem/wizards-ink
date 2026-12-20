@@ -292,74 +292,8 @@ impl Projection<'_, '_> {
         }
         meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
         rows.sort_unstable();
-        meter.work(u64_len(meter, source.len())?)?;
-        let mut line = 1;
-        let mut scanned = 0;
-        let mut lines: Vec<(u32, u32)> = Vec::new();
-        let mut lines_capacity = 0;
-        let mut offsets: Vec<u32> = Vec::new();
-        let mut offsets_capacity = 0;
-        for row in &rows {
-            meter.work(1)?;
-            push_admitting_shell(meter, &mut offsets, &mut offsets_capacity, row.5)?;
-        }
-        meter.sort(u64_len(meter, offsets.len())?, 4)?;
-        offsets.sort_unstable();
-        for &offset in &offsets {
-            let end = (offset as usize).min(source.len());
-            if end > scanned {
-                line += source.as_bytes()[scanned..end]
-                    .iter()
-                    .filter(|&&byte| byte == b'\n')
-                    .count() as u32;
-                scanned = end;
-            }
-            push_admitting_shell(meter, &mut lines, &mut lines_capacity, (offset, line))?;
-        }
-        let line_of = |offset: u32| -> u32 {
-            lines
-                .binary_search_by_key(&offset, |&(at, _)| at)
-                .map_or(1, |found| lines[found].1)
-        };
-        let mut keyed: Vec<SourceLine<'_>> = Vec::new();
-        let mut keyed_capacity = 0;
-        for (index, row) in rows.iter().enumerate() {
-            meter.work(1)?;
-            let (effect, kind, name, reason, via, at) = *row;
-            if index > 0 {
-                let previous = rows[index - 1];
-                if (previous.0, previous.1, previous.2, previous.3, previous.4)
-                    == (effect, kind, name, reason, via)
-                {
-                    continue;
-                }
-            }
-            push_admitting_shell(
-                meter,
-                &mut keyed,
-                &mut keyed_capacity,
-                (effect, line_of(at), kind, name, reason, via),
-            )?;
-        }
-        meter.sort(u64_len(meter, keyed.len())?, key_bytes)?;
-        keyed.sort_unstable();
-        let mut facts = Vec::new();
-        let mut capacity = 0;
-        for (effect, line, kind, name, reason, via) in keyed {
-            meter.work(1)?;
-            admit_aggregate_owner(meter)?;
-            let fact = EffectSourceFact {
-                effect: copy_prepaid_text(meter, effect)?,
-                kind,
-                name: name.map(|name| copy_prepaid_text(meter, name)).transpose()?,
-                reason,
-                via: via.map(|via| copy_prepaid_text(meter, via)).transpose()?,
-                line,
-            };
-            push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
-        }
-        meter.poll()?;
-        Ok(facts)
+        let lines = line_numbers(meter, source, rows.iter().map(|row| row.5))?;
+        first_lines(meter, &rows, &lines, key_bytes)
     }
 
     pub(super) fn summary_facts(
@@ -591,6 +525,93 @@ type SourceLine<'text> = (
     Option<CloseFactReason>,
     Option<&'text str>,
 );
+
+/// One fact per distinct source in sorted `rows`, at its first line, ordered by effect and line.
+fn first_lines(
+    budget: &dyn Budget,
+    rows: &[SourceRow<'_>],
+    lines: &[(u32, u32)],
+    key_bytes: u64,
+) -> Result<Vec<EffectSourceFact>, CompilerError> {
+    let line_of = |offset: u32| -> u32 {
+        lines
+            .binary_search_by_key(&offset, |&(at, _)| at)
+            .map_or(1, |found| lines[found].1)
+    };
+    let mut keyed: Vec<SourceLine<'_>> = Vec::new();
+    let mut keyed_capacity = 0;
+    for (index, row) in rows.iter().enumerate() {
+        budget.work(1)?;
+        let (effect, kind, name, reason, via, at) = *row;
+        if index > 0 {
+            let previous = rows[index - 1];
+            if (previous.0, previous.1, previous.2, previous.3, previous.4)
+                == (effect, kind, name, reason, via)
+            {
+                continue;
+            }
+        }
+        push_admitting_shell(
+            budget,
+            &mut keyed,
+            &mut keyed_capacity,
+            (effect, line_of(at), kind, name, reason, via),
+        )?;
+    }
+    budget.sort(u64_len(budget, keyed.len())?, key_bytes)?;
+    keyed.sort_unstable();
+    let mut facts = Vec::new();
+    let mut capacity = 0;
+    for (effect, line, kind, name, reason, via) in keyed {
+        budget.work(1)?;
+        admit_aggregate_owner(budget)?;
+        let fact = EffectSourceFact {
+            effect: copy_prepaid_text(budget, effect)?,
+            kind,
+            name: name.map(|name| copy_prepaid_text(budget, name)).transpose()?,
+            reason,
+            via: via.map(|via| copy_prepaid_text(budget, via)).transpose()?,
+            line,
+        };
+        push_admitting_shell(budget, &mut facts, &mut capacity, fact)?;
+    }
+    budget.poll()?;
+    Ok(facts)
+}
+
+/// The one-based line of each offset in `source`, sorted by offset.
+fn line_numbers(
+    budget: &dyn Budget,
+    source: &str,
+    offsets: impl Iterator<Item = u32>,
+) -> Result<Vec<(u32, u32)>, CompilerError> {
+    let mut sorted: Vec<u32> = Vec::new();
+    let mut sorted_capacity = 0;
+    for offset in offsets {
+        budget.work(1)?;
+        push_admitting_shell(budget, &mut sorted, &mut sorted_capacity, offset)?;
+    }
+    budget.sort(u64_len(budget, sorted.len())?, 4)?;
+    sorted.sort_unstable();
+    budget.work(u64_len(budget, source.len())?)?;
+    let mut lines = Vec::new();
+    let mut capacity = 0;
+    let mut line = 1;
+    let mut scanned = 0;
+    for offset in sorted {
+        let end = (offset as usize).min(source.len());
+        if end > scanned {
+            let breaks = source.as_bytes()[scanned..end]
+                .split(|&byte| byte == b'\n')
+                .count()
+                - 1;
+            line += u32::try_from(breaks).map_err(|_| budget.overflow_error())?;
+            scanned = end;
+        }
+        push_admitting_shell(budget, &mut lines, &mut capacity, (offset, line))?;
+    }
+    Ok(lines)
+}
 
 fn difference_texts(
     budget: &dyn Budget,
