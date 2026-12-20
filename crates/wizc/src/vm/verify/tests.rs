@@ -735,6 +735,7 @@ fn stale_cell(program: &mut Program) {
         plan,
         None,
     );
+    body_named(program, "main").result_ownership[end] = OwnershipClass::Counted;
 }
 
 const HOST: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
