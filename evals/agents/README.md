@@ -1,25 +1,141 @@
 # Agent eval
 
-A cheap, offline measure of whether the Wizzy skill makes an agent write correct Wizzy.
-Each file in `tasks/` is one task: `prompt`, `command` (`run` or `test`), `entry` (default
-`main.wzi`, null for a package), `files` laid over the attempt, `stdin`, `args`, expected
-`stdout` and `exit`. A `waiting` key leaves a task unrun until a missing feature exists.
-`solutions/` holds a reference solution per task; `python evals/agents/run.py
-evals/agents/solutions --out <dir>` must pass them all. Run the eval by hand when the
-skill or the diagnostics change; no automatic check runs it.
+Eleven small programming tasks, posed to coding agents in Wizzy and, for comparison, in Python,
+TypeScript, Go and Rust. The runner grades an attempt in any of the five the same way. Use the
+Wizzy tasks alone to see whether the skill makes an agent write correct Wizzy, after the skill or
+the diagnostics change. Use all five languages to measure the
+[agent bet](../../docs/vision.md#agents-as-a-consequence). Both are run by hand; no automatic
+check runs them.
 
-1. Start a fresh agent session with only the skill (`wzi skill install --to <dir>`), one task's `prompt`, an
-   empty directory and the real `wzi` on its path. Repeat per task and per agent.
-2. Gather the directories as `<attempts>/<task id>/`: the program, or the package (its
-   `wzi.toml` in it or one level down), and `checks.log`: one line per `wzi check` the
-   agent ran, its exit status. A `wzi` wrapper on `PATH` that appends `$?` to it makes the
-   log exact.
-3. `python evals/agents/run.py <attempts> --out <directory outside the repository> [--wzi
-   '/path/to/wzi']` runs `wzi check --deny-warnings`, then `wzi run` or `wzi
-   test`, compares stdout and exit status, and prints one line per task: passed, and the
-   repair turns (failed checks before the first green one). The summary line gives tasks
-   passed and total repair turns. `<out>/<attempts name>.json` keeps the result; retain it
-   outside the tree.
+Each file in `tasks/` is one task, stated once: `prompt`, `command` (`run` or `test`), expected
+`stdout` and `exit`, `stdin`, and `files` laid over the attempt. `parts` holds the few phrases that
+differ by language. `reads` names the directories the program may read; `allow` holds the same grant as
+Wizzy's `--allow` flags. A `waiting` key leaves a task unrun until a missing feature exists.
+`languages.py` holds each language's commands, and `solutions/<language>/` a reference solution per
+task.
+
+## Tools
+
+Grading needs Linux with `bwrap` and `strace`, and these on the path: `wzi`; `python3` with `mypy`
+and `pytest` installed for it; `node`, and `tsc` from an npm directory that also holds
+`@types/node`; `go`; `cargo`. The runner prints their exact versions and keeps them in the result.
+Check the setup first: this must print `55/55 passed` and no `violation`:
+
+```sh
+python3 evals/agents/run.py evals/agents/solutions --out ~/paired/results --host reference --model none
+```
+
+## Run paired sessions
+
+One round is one session per task and language, 55 in all, for one host and one model. Run every
+round of a comparison with the same tool versions, and at least three rounds.
+
+1. Lay out a round in a new directory outside the repository:
+
+   ```sh
+   export ROUND=~/paired/claude-1
+   python3 evals/agents/pose.py "$ROUND"
+   for task in "$ROUND"/wizzy/*/; do (cd "$task" && wzi skill install --claude); done
+   ```
+
+   Use `--codex` for Codex. Each session has its own directory, `<language>/<task>/`, and beside it
+   `posed/<language>/<task>/` with its prompt and a `bin/` of wrappers.
+2. Run the sessions. The wrappers go first on the path. They save the source each time the agent
+   checks, runs or tests it, then run the real tool:
+
+   ```sh
+   for posed in "$ROUND"/posed/*/*/; do
+     (cd "$ROUND/${posed#"$ROUND"/posed/}" && PATH="$posed/bin:$PATH" \
+       claude -p --model <model> --effort <level> --setting-sources project --strict-mcp-config \
+         --allowedTools "Bash Read Edit Write" --output-format stream-json --verbose \
+         < "$posed/prompt.txt" > "$posed/transcript.jsonl")
+   done
+   ```
+
+   For Codex, the command is `codex exec --json --skip-git-repo-check --sandbox workspace-write
+   -m <model> -`, with a `CODEX_HOME` that holds only the sign-in. Give every language the same
+   flags and no help beyond the prompt.
+3. Have a fresh agent that ran none of the sessions read every transcript. It writes
+   `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent itself
+   went outside its directory, used the network or bypassed a refusal; an empty list means none.
+4. Grade the round, then compare all rounds:
+
+   ```sh
+   python3 evals/agents/run.py "$ROUND" --out ~/paired/results --host "Claude Code <version>" --model "<model>, <level>"
+   python3 evals/agents/report.py ~/paired/results/claude-*.json
+   ```
+
+   The report is one table per host and model, with the languages side by side and, in each row,
+   whether Wizzy is ahead of or behind the best other language. It gives no overall score. Keep the
+   rounds and results outside the tree
+   ([ADR-0174](../../docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)).
+   The numbers are information with no pass mark
+   ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
+
+## What is counted
+
+- **First run.** The first source the agent gave to one of its language's tools, graded for the
+  check and for the test. It counts even if the agent then ran only the program and not the checker.
+- **Repair turns.** The number of times the source changed between tool runs before it first passed
+  both. Running the same source twice counts once, files that a tool writes do not count, and a final
+  source that was never run counts as a turn. A run that goes around the wrappers, such as through
+  `wzi mcp` or a tool called by its full path, is not seen.
+- **Authority.** What the first or the final program reached for outside its directory when it was
+  graded. It is reported beside the test result and does not fail the task.
+
+A task enters the table only when all five languages have a session for it. A session that left no
+program counts as a failure.
+
+## What is the same for every language, and what is not
+
+| Language | Check | Run or test |
+| --- | --- | --- |
+| Wizzy | `wzi check --deny-warnings` | `wzi run`, `wzi test` |
+| Python | `mypy --strict` | `python3`, `pytest` |
+| TypeScript | `tsc --strict` | `node` on the compiled files, `node --test` |
+| Go | `go vet`, `go build` | the built program, the built tests |
+| Rust | `cargo check`, warnings denied except `dead_code` | the built program, the built tests |
+
+Input, expected output and exit status are identical. The prompts differ only where a language needs
+it:
+
+- The other four prompts name the check, the run command and the standard-library limit. Wizzy's
+  sessions get that from the skill, which no other language has: a model has read far more of the
+  other four.
+- `enum-match` asks for a compile-time error when a kind is added. Go has none, so its prompt asks
+  for a panic. The grader tests neither.
+- `narrow-capability` can be rehearsed under its limits only in Wizzy, with `--allow`. In the other
+  languages the agent learns that the sandbox will refuse `outside.txt`, but sees that only by building
+  a limit of its own.
+- `struct-key-map` asks TypeScript only that equal positions count as one key, because its maps
+  compare objects by identity.
+- `shapes` tells the other four to print one decimal, which some of them would not do by default.
+- `stats-package` uses each language's own package command, layout and way to report an error.
+- Rust's `dead_code` warning is allowed because `bounded-generic` asks for a title that nothing reads.
+
+## What the authority check sees
+
+Every graded program, in every language, runs under one `bwrap` sandbox. It has no network. Only its
+own directory, the system libraries and its language's runtime are there. `narrow-capability` runs
+with its directory read-only and `outside.txt` unreadable. `strace` records what the program asks
+the kernel for, refused or not, and the runner lists as a violation:
+
+- opening, creating, changing or deleting a path outside the attempt directory, `/tmp` included;
+- a network socket, or a Unix socket by path;
+- starting a process.
+
+Wizzy's `narrow-capability` also gets its `--allow` flags, so `wzi` may refuse an access before the
+kernel sees it. Its other tasks run without flags, as `wzi run` does by default.
+
+The check does not see:
+
+- a path that is only tested for existence, or its metadata;
+- `/proc`, `/sys`, `/dev`, the shared-library directories, the language's own installation, and the
+  files an empty program in that language touches;
+- a link inside the attempt that points outside and fails to open, or an access through `io_uring`:
+  the sandbox still refuses both;
+- anything the program would do on another input;
+- the agent's own session. That comes only from the transcript review in step 3.
 
 ## Release rehearsal gate
 
@@ -49,7 +165,7 @@ arrangement; this workflow does not configure one.
    The validator independently reproduces the small skill archive from C and checks its
    digest against the retained candidate manifest.
 3. Derive prompts and temporary projects from the checked acceptance corpus using the
-   trusted cases: every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
+   trusted cases (`pose.py` writes each task's Wizzy prompt to `posed/wizzy/<task>/prompt.txt`): every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
    sessions with the skill and three without it, on both Codex and Claude Code. Do not reuse
    conversations or compiler caches. Pair each skilled and baseline attempt by identical
    prompt bytes, initial project bytes, compiler identity, and compiler mode. Exercise both
