@@ -1,0 +1,23 @@
+// run
+// rules: E-PROGRAM
+fn down<U>(v: U, n: Int, g: fn(U) uses io) uses io {
+    if n > 0 {
+        down(v, n - 1, g)
+    } else {
+        g(v)
+    }
+    print("back {n}")
+}
+
+fn even<U>(v: U, n: Int, g: fn(U) -> Int) -> Int {
+    if n == 0 { g(v) } else { odd(v, n - 1, fn(x) { g(x) + 1 }) }
+}
+
+fn odd<U>(v: U, n: Int, g: fn(U) -> Int) -> Int {
+    even(v, n - 1, g)
+}
+
+fn main() uses io {
+    down("a", 2, fn(x) { print("noted {x}") })
+    print("{even("abc", 4, fn(x) { x.len() })}")
+}

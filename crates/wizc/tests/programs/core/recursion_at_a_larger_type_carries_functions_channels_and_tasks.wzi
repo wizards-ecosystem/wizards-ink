@@ -1,0 +1,43 @@
+// run
+// rules: E-PROGRAM
+struct Step<U> {
+    run: fn(U) -> Int uses io
+    label: String
+}
+
+fn nest<U: Transfer>(v: U, n: Int, step: Step<U>, out: Channel<U>, task: Task<U>) -> Int
+    uses io
+{
+    out.send(v)
+    let same = (step.run)(task.join())
+    if n == 0 {
+        return same
+    }
+    scope {
+        let inner: Channel<List<U>> = channel(n)
+        let held = spawn [v, v]
+        let run = fn(xs: List<U>) {
+            print("{step.label} {n} {xs.len()}")
+            (step.run)(xs[0]) + xs.len()
+        }
+        let below = nest([v], n - 1, Step(run: run, label: "{step.label}+"), inner, held)
+        inner.close()
+        while let Some(xs) = inner.receive() {
+            print("sent {xs.len()}")
+        }
+        below + same
+    }
+}
+
+fn main() uses io {
+    let out: Channel<String> = channel(1)
+    scope {
+        let first = spawn "abc"
+        let step = Step(run: fn(s: String) { s.len() }, label: "s")
+        print("{nest("ab", 2, step, out, first)}")
+    }
+    out.close()
+    while let Some(s) = out.receive() {
+        print(s)
+    }
+}
