@@ -893,7 +893,7 @@ fn finish(c: inout Checker) {
                     Unsolved(_) | Failed => None
                     _ => Some(types.display(c.world.types, names, found))
                 }
-                holes[node.index] = typed.Hole(expected)
+                holes[node.index] = typed.Hole(expected, ty: found)
             }
         }
     }

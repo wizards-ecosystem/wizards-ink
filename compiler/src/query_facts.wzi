@@ -220,7 +220,7 @@ pub fn requirement_type(found: World, id: Int, index: Int) -> String {
 
 pub struct Hole {
     at: Location
-    ty: TypeId?
+    ty: TypeId
     expected: String?
     owner: typed.Owner
 }
@@ -304,15 +304,12 @@ pub fn holes_in(snapshot: Snapshot, index: Int) -> List<Hole> {
             if view.generated(syntax, node) {
                 continue
             }
-            let row = typed.row(body, node) ?? continue
             let at = Location(
                 source,
                 start: view.start(syntax, node),
                 end: view.end(syntax, node),
             )
-            holes.push(
-                Hole(at, ty: body.types[row], expected: hole.expected, owner: body.owner),
-            )
+            holes.push(Hole(at, ty: hole.ty, expected: hole.expected, owner: body.owner))
         }
     }
     holes.sort_by_key(fn(hole) { hole.at.start })

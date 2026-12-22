@@ -258,7 +258,7 @@ fn relative(body: Body) -> Body {
     }
     var holes = Map<Int, typed.Hole>()
     for (at, hole) in body.holes {
-        holes[at - first] = typed.Hole(expected: hole.expected.map(fn(_) { "" }))
+        holes[at - first] = typed.Hole(..hole, expected: hole.expected.map(fn(_) { "" }))
     }
     Body(..body, root, first: 0, calls, matched, row_flows, holes)
 }

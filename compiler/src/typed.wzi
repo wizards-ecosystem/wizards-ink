@@ -129,6 +129,7 @@ pub struct Closure {
 
 pub struct Hole {
     expected: String?
+    ty: TypeId
 }
 
 /// One definition's typed body.

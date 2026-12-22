@@ -96,12 +96,11 @@ pub fn describe(snapshot: Snapshot, index: Int, hole: Hole) -> Answer {
 
 fn rank(
     found: World,
-    expected: TypeId?,
+    expected: TypeId,
     candidates: List<Symbol>,
     allowed: List<String>,
     itself: String?,
 ) -> List<Fit> {
-    let expected = expected ?? return []
     let admitted = allowed.to_set()
     var pool = found.types
     var ranked = List<((Int, Int, Int, String), Fit)>()
@@ -142,8 +141,8 @@ fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
         let (a, b) = match (pool.kind(left), pool.kind(right)) {
             (Type.Generic(_), _) |
                 (_, Type.Generic(_)) |
-                (Type.Failed, _) |
-                (_, Type.Failed) => continue
+                (Type.Failed | Type.Unsolved(_), _) |
+                (_, Type.Failed | Type.Unsolved(_)) => continue
             (Type.Container(one, a), Type.Container(other, b)) if one == other => (a, b)
             (Type.Nominal(one, a), Type.Nominal(other, b)) if one == other => (a, b)
             (Type.Tuple(a), Type.Tuple(b)) => (a, b)
@@ -401,33 +400,31 @@ fn related(snapshot: Snapshot, index: Int, result: Answer) -> List<json.Value> {
     let module = found.hosts + index
     var output = List<json.Value>()
     var seen = Set<Int>()
-    if let Some(expected) = result.hole.ty {
-        var next = [expected]
-        while let Some(ty) = next.pop() {
-            match found.types.kind(ty) {
-                Type.Nominal(id, parts) => {
-                    next.extend(found.types.items(parts).reversed())
-                    if seen.contains(id) {
-                        continue
-                    }
-                    seen.add(id)
-                    let def = found.defs[id]
-                    if def.module != module && !def.public {
-                        continue
-                    }
-                    if !def.sealed || def.module == module {
-                        next.extend(world.parts(def).reversed())
-                    }
-                    output.push(type_definition(snapshot, module, id))
+    var next = [result.hole.ty]
+    while let Some(ty) = next.pop() {
+        match found.types.kind(ty) {
+            Type.Nominal(id, parts) => {
+                next.extend(found.types.items(parts).reversed())
+                if seen.contains(id) {
+                    continue
                 }
-                Type.Container(_, parts) | Type.Tuple(parts) =>
-                    next.extend(found.types.items(parts).reversed())
-                Type.Callable(params, result, _) => {
-                    next.push(result)
-                    next.extend(found.types.items(params).reversed())
+                seen.add(id)
+                let def = found.defs[id]
+                if def.module != module && !def.public {
+                    continue
                 }
-                _ => {}
+                if !def.sealed || def.module == module {
+                    next.extend(world.parts(def).reversed())
+                }
+                output.push(type_definition(snapshot, module, id))
             }
+            Type.Container(_, parts) | Type.Tuple(parts) =>
+                next.extend(found.types.items(parts).reversed())
+            Type.Callable(params, result, _) => {
+                next.push(result)
+                next.extend(found.types.items(params).reversed())
+            }
+            _ => {}
         }
     }
     var functions = Set<String>()
