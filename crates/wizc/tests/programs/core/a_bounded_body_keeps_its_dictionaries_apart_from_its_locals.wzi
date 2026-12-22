@@ -1,0 +1,43 @@
+// Compiled without specialising, a bounded body takes a dictionary for each bound after its parameters.
+// Its first local, a held list here, has a register of its own.
+fn lines<T: Show>(items: List<T>) -> List<String> {
+    let texts = items.map(fn(item) { "<{item}>" })
+    texts
+}
+
+fn ranked<K: Ord, V: Show>(pairs: List<(K, V)>, least: K) -> List<String> {
+    var kept = List<String>()
+    let keep = fn(key: K, value: V) { if key > least { Some("{value}") } else { None } }
+    for (key, value) in pairs {
+        if let Some(text) = keep(key, value) {
+            kept.push(text)
+        }
+    }
+    kept
+}
+
+fn labelled<T: Show>(items: List<T>, label: String = "all: {["none"]}") -> String {
+    var parts = [label]
+    for item in items {
+        parts.push("{item}")
+    }
+    parts.join(" ")
+}
+
+fn shown() -> List<String> {
+    var out = lines([1, 2])
+    out.extend(ranked([("a", 1), ("b", 2), ("c", 3)], "a"))
+    out.push(labelled([true, false]))
+    out.push(labelled(["x"], label: "one:"))
+    out
+}
+
+fn main() uses io {
+    for line in shown() {
+        print(line)
+    }
+}
+
+test "each bounded body reads its own dictionaries" {
+    assert shown().len() == 6
+}
