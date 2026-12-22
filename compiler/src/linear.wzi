@@ -1432,6 +1432,20 @@ fn release_value(w: inout Walk, value: NodeId) {
     }
 }
 
+/// A guard runs before its arm takes the value matched; a `close`'s own argument is cleaned by
+/// its fields.
+fn release_scrutinee(w: inout Walk, value: NodeId, usage: Use) {
+    if usage != Retire {
+        return release_value(&w, value)
+    }
+    let ty = w.body.types[row(w, value)] ?? return
+    for part in structural_parts(&w, ty, true) ?? [] {
+        if is_linear(&w, part) {
+            w.abandoned.add((part.index, view.start(w.s, value), false))
+        }
+    }
+}
+
 fn if_expr(w: inout Walk, parts: List<NodeId>) {
     let condition = parts.get(0) ?? return
     var binder: NodeId? = None
@@ -1486,9 +1500,7 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         if let Some(guard) = sides.get(1) {
             if view.kind(w.s, guard) == MatchGuard {
                 body_at = 2
-                if usage == Value {
-                    release_value(&w, scrutinee)
-                }
+                release_scrutinee(&w, scrutinee, usage)
                 if let Some(condition) = view.children(w.s, guard).get(0) {
                     w.scopes.push(w.live.len())
                     lend_pattern(&w, pattern)

@@ -94,6 +94,8 @@ pub(super) struct Walk<'budget> {
     callbacks: OrderedSet<u32>,
     /// The slots a `let` gave their value.
     initialized: OrderedSet<SlotKey>,
+    /// The temporary a resource's own `close` holds its argument in once a `match` takes it.
+    argument: Option<u32>,
     cleanup_shapes: &'budget RefCell<CleanupShapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
@@ -145,6 +147,7 @@ impl<'budget> Walk<'budget> {
             erased: false,
             callbacks,
             initialized,
+            argument: None,
             cleanup_shapes,
             root: None,
         })
@@ -704,14 +707,31 @@ impl<'budget> Walk<'budget> {
         }
         self.budget.lookup(12)?;
         if let Some(drops) = tables.unwind_drops(body, at) {
-            let retiring = self
-                .scopes
-                .last()
-                .and_then(|scope| scope.fn_id)
-                .is_some_and(|id| self.world.is_own_close(id));
+            let retiring = self.in_own_close();
             for drop in drops {
-                self.absorb_drop(drop, retiring && drop.slot == 0)?;
+                self.budget.work(1)?;
+                let argument = drop.slot == 0 || Some(drop.slot) == self.argument;
+                self.absorb_drop(drop, retiring && argument)?;
             }
+        }
+        Ok(())
+    }
+
+    fn in_own_close(&self) -> bool {
+        self.scopes
+            .last()
+            .and_then(|scope| scope.fn_id)
+            .is_some_and(|id| self.world.is_own_close(id))
+    }
+
+    /// Follows a `close`'s argument into the temporary that holds it while a `match` guard runs.
+    pub(super) fn take_argument(&mut self, scrutinee: ExprId) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if self.in_own_close()
+            && self.tables.name_resolutions.get(&scrutinee) == Some(&NameRes::Local(0))
+        {
+            self.budget.lookup(4)?;
+            self.argument = self.tables.linear_temp(scrutinee);
         }
         Ok(())
     }

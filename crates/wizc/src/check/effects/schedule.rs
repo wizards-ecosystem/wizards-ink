@@ -719,6 +719,7 @@ impl<'budget> Walk<'budget> {
         arms: &[ast::MatchArm],
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
+        self.take_argument(scrutinee)?;
         let position = self.branch_position(expr, position)?;
         for arm in arms.iter().rev() {
             self.budget.work(1)?;
