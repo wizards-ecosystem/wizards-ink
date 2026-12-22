@@ -638,6 +638,7 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         again: true,
         joined: 0,
     )
+    let refused = refused_rows(r.site.s, low, block.index)
     while w.again {
         w.again = false
         w.values = []
@@ -656,6 +657,9 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
             }
         }
         for index in low..block.index + 1 {
+            if refused.contains(index) {
+                continue
+            }
             visit(r, &w, NodeId(index))
             if !meter.charge(w.joined, 0) {
                 return w
@@ -664,6 +668,19 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         }
     }
     w
+}
+
+/// The nodes inside a function refused where it stands, which the body around it never runs.
+fn refused_rows(s: Syntax, low: Int, high: Int) -> Set<Int> {
+    var inside = Set<Int>()
+    for at in low..high {
+        if s.tree.kinds[at] == RejectedFunction {
+            for within in at - s.tree.size[at] + 1..at {
+                inside.add(within)
+            }
+        }
+    }
+    inside
 }
 
 fn visit(r: Reading, w: inout Walk, node: NodeId) {
