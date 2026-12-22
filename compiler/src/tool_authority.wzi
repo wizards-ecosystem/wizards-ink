@@ -91,7 +91,7 @@ pub fn report(
                 ),
             )
         }
-        io.write("{json.write(tool_json.object(fields))}\n")
+        io.write("{tool_json.pretty(tool_json.object(fields))}\n")
     } else {
         var text = human_manifest(found)
         if let Some((package, identity)) = dependencies {
@@ -162,7 +162,7 @@ fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
                 tool_json.member("effects", query_authority.effects_json(rows)),
             ],
         )
-        io.write("{json.write(result)}\n")
+        io.write("{tool_json.pretty(tool_json.ordered(result))}\n")
     } else {
         io.eprint(rendered.join(""))
         io.write(human_effects(rows))

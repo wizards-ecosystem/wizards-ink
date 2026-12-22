@@ -76,23 +76,9 @@ pub fn render(snapshot: Snapshot, private: Bool, issues: List<json.Value>?) -> S
                 tool_json.member("modules", json.Value.Array(modules.map(module_json))),
             ],
         )
-        return "{tool_json.pretty(ordered(payload))}\n"
+        return "{tool_json.pretty(tool_json.ordered(payload))}\n"
     }
     html(modules)
-}
-
-fn ordered(value: json.Value) -> json.Value {
-    match value {
-        json.Value.Array(items) => json.Value.Array(items.map(ordered))
-        json.Value.Object(fields) => {
-            var members = fields.map(
-                fn(field) { tool_json.member(field.key, ordered(field.value)) },
-            )
-            members.sort_by_key(fn(member) { member.key })
-            json.Value.Object(members)
-        }
-        _ => value
-    }
 }
 
 fn collect(snapshot: Snapshot, private: Bool) -> List<Module> {
