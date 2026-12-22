@@ -344,6 +344,7 @@ pub fn analyze(
             hosts + index,
             module.bodies,
         )
+        try proceed(program, &spent)
         cleanup.push(walked.cleanup)
         var refusals = walked.diagnostics
         refusals.extend(
@@ -356,6 +357,7 @@ pub fn analyze(
                 &program.world.types.meter,
             ),
         )
+        try proceed(program, &spent)
         refusals.extend(
             crossing.tasks(
                 program.world,

@@ -155,7 +155,8 @@ pub fn constant_types(snapshot: Snapshot) -> Map<Int, TypeId> {
         }
     }
     for index in 0..program.modules.len() {
-        let syntax = snapshot.modules[index].outlined.syntax
+        // A binding's constant is built while declaring, past the end of the outlined tree.
+        let syntax = snapshot.declarations[index].syntax
         for body in program.modules[index].bodies {
             let id = match body.owner {
                 typed.Owner.OfConstant(id) if !found.contains_key(id) => id
