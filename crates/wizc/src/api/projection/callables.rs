@@ -191,8 +191,11 @@ impl Projection<'_, '_> {
         Ok(facts)
     }
 
-    pub(in crate::api) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
-        let meter = self.meter();
+    pub(in crate::api) fn function_facts(
+        &mut self,
+        id: FnId,
+    ) -> Result<CallableFacts, CompilerError> {
+        let meter = self.request.control();
         let world = &self.view.checked.world;
         let index = id.0 as usize;
         meter.work(1)?;
@@ -219,22 +222,22 @@ impl Projection<'_, '_> {
         Ok(facts)
     }
 
-    /// Each distinct source of each effect at its first line, ordered by effect and line.
+    /// Each distinct source of each effect at its first line, ordered by effect and line; a callable of another package has none.
     pub(super) fn source_facts<'source>(
-        &self,
+        &mut self,
         sources: impl Iterator<Item = &'source EffectSource>,
         module: ModuleId,
     ) -> Result<Vec<EffectSourceFact>, CompilerError> {
-        let meter = self.meter();
+        let meter = self.request.control();
         let world = &self.view.checked.world;
-        let Some(source) = self
-            .view
-            .index_of_module(module)
-            .and_then(|index| self.view.modules.get(index))
-            .map(|module| module.source.as_str())
-        else {
+        let Some(index) = self.view.index_of_module(module) else {
             return Ok(Vec::new());
         };
+        let owner = &self.view.modules[index];
+        if !owner.in_root_package() {
+            return Ok(Vec::new());
+        }
+        let source = owner.source.as_str();
         let written = |start: u32, end: u32| -> Result<&str, CompilerError> {
             source
                 .get(start as usize..end as usize)
@@ -286,23 +289,28 @@ impl Projection<'_, '_> {
                         via,
                     )
                 }
+                SourceKind::Contract => (SourceFactKind::Contract, None, None, None),
                 SourceKind::Retained => (SourceFactKind::Retained, None, None, None),
             };
             let effect = world.effects.path(found.effect);
             for text in [Some(effect), name, via].into_iter().flatten() {
                 add_len(meter, &mut key_bytes, text.len())?;
             }
+            let line = self
+                .position(index, found.at)?
+                .line
+                .checked_add(1)
+                .ok_or_else(|| meter.overflow_error())?;
             push_admitting_shell(
                 meter,
                 &mut rows,
                 &mut rows_capacity,
-                (effect, kind, name, reason, via, found.at),
+                (effect, kind, name, reason, via, line),
             )?;
         }
         meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
         rows.sort_unstable();
-        let lines = line_numbers(meter, source, rows.iter().map(|row| row.5))?;
-        first_lines(meter, &rows, &lines, key_bytes)
+        first_lines(meter, &rows, key_bytes)
     }
 
     pub(super) fn summary_facts(
@@ -539,19 +547,13 @@ type SourceLine<'text> = (
 fn first_lines(
     budget: &dyn Budget,
     rows: &[SourceRow<'_>],
-    lines: &[(u32, u32)],
     key_bytes: u64,
 ) -> Result<Vec<EffectSourceFact>, CompilerError> {
-    let line_of = |offset: u32| -> u32 {
-        lines
-            .binary_search_by_key(&offset, |&(at, _)| at)
-            .map_or(1, |found| lines[found].1)
-    };
     let mut keyed: Vec<SourceLine<'_>> = Vec::new();
     let mut keyed_capacity = 0;
     for (index, row) in rows.iter().enumerate() {
         budget.work(1)?;
-        let (effect, kind, name, reason, via, at) = *row;
+        let (effect, kind, name, reason, via, line) = *row;
         if index > 0 {
             let previous = rows[index - 1];
             if (previous.0, previous.1, previous.2, previous.3, previous.4)
@@ -564,7 +566,7 @@ fn first_lines(
             budget,
             &mut keyed,
             &mut keyed_capacity,
-            (effect, line_of(at), kind, name, reason, via),
+            (effect, line, kind, name, reason, via),
         )?;
     }
     budget.sort(u64_len(budget, keyed.len())?, key_bytes)?;
@@ -588,40 +590,6 @@ fn first_lines(
     }
     budget.poll()?;
     Ok(facts)
-}
-
-/// The one-based line of each offset in `source`, sorted by offset.
-fn line_numbers(
-    budget: &dyn Budget,
-    source: &str,
-    offsets: impl Iterator<Item = u32>,
-) -> Result<Vec<(u32, u32)>, CompilerError> {
-    let mut sorted: Vec<u32> = Vec::new();
-    let mut sorted_capacity = 0;
-    for offset in offsets {
-        budget.work(1)?;
-        push_admitting_shell(budget, &mut sorted, &mut sorted_capacity, offset)?;
-    }
-    budget.sort(u64_len(budget, sorted.len())?, 4)?;
-    sorted.sort_unstable();
-    budget.work(u64_len(budget, source.len())?)?;
-    let mut lines = Vec::new();
-    let mut capacity = 0;
-    let mut line = 1;
-    let mut scanned = 0;
-    for offset in sorted {
-        let end = (offset as usize).min(source.len());
-        if end > scanned {
-            let breaks = source.as_bytes()[scanned..end]
-                .split(|&byte| byte == b'\n')
-                .count()
-                - 1;
-            line += u32::try_from(breaks).map_err(|_| budget.overflow_error())?;
-            scanned = end;
-        }
-        push_admitting_shell(budget, &mut lines, &mut capacity, (offset, line))?;
-    }
-    Ok(lines)
 }
 
 fn difference_texts(

@@ -132,7 +132,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.default_effects(callee, default)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Argument(SourceName::Fn(callee));
-                    self.note(&found, kind, self.start(call), true)?;
+                    self.note(&found.unplaced, kind, self.start(call))?;
                     retire_effects(self.budget, found)?;
                 }
                 Step::Held(callee, default) => {
@@ -473,7 +473,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Call(self.written_name(expr));
-                    self.note(&found, kind, self.start(expr), false)?;
+                    self.note(&found.unplaced, kind, self.start(expr))?;
                     retire_effects(self.budget, found)?;
                 } else {
                     self.effects.unknown = true;
@@ -860,7 +860,13 @@ impl<'budget> Walk<'budget> {
     ) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
         let at = self.start(expr);
-        self.note(found, SourceKind::Call(name), at, false)?;
+        let kind = match name {
+            SourceName::Builtin(id) if self.world.builtin(id).written.wrapper_only => {
+                SourceKind::Contract
+            }
+            _ => SourceKind::Call(name),
+        };
+        self.note(&found.ground, kind, at)?;
         self.budget.lookup(4)?;
         if let Some(resolution) = self.tables.call_resolutions.get(&expr)
             && let CallTarget::Fn(id) = resolution.target

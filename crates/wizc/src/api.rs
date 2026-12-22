@@ -676,7 +676,7 @@ pub struct FnEffects {
     pub unknown: bool,
     /// Nominal authority origins with their provenance.
     pub origins: Vec<CaptureOrigin>,
-    /// Where each effect enters the function's own text ([ADR-0243]).
+    /// Where each effect enters the function's own text; empty for another package's function ([ADR-0243]).
     pub sources: Vec<EffectSourceFact>,
     /// What its signature claims beyond what it does ([ADR-0034]).
     pub reserved: Vec<String>,
@@ -745,6 +745,7 @@ pub enum SourceFactKind {
     Argument,
     Call,
     Close,
+    Contract,
     Retained,
 }
 
@@ -778,9 +779,13 @@ impl std::fmt::Display for EffectSourceFact {
             (SourceFactKind::Close, _) => {
                 write!(formatter, "closes the {name} it owns (line {line})")
             }
+            (SourceFactKind::Contract, _) => write!(
+                formatter,
+                "runs foreign code whose contract declares it (line {line})"
+            ),
             (SourceFactKind::Retained, _) => write!(
                 formatter,
-                "not exercised: held by a function value it returns or stores (line {line})"
+                "returns, stores or passes on a function value (line {line}) that it does not call itself"
             ),
         }
     }

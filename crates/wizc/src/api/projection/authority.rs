@@ -283,7 +283,7 @@ impl Projection<'_, '_> {
     }
 
     fn test_facts(
-        &self,
+        &mut self,
         index: usize,
         summary: &crate::check::effects::FnEffects,
         module: wizir::ids::ModuleId,
@@ -295,7 +295,7 @@ impl Projection<'_, '_> {
             .effects
             .test_sources
             .get(index)
-            .ok_or_else(|| self.meter().stop_error(CompilerError::Invalidated))?;
+            .ok_or_else(|| self.request.control().stop_error(CompilerError::Invalidated))?;
         facts.sources = self.source_facts(sources.iter(), module)?;
         Ok(facts)
     }

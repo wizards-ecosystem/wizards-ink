@@ -33,27 +33,42 @@ which is local: which line of this function brings the effect in.
    the callable's own text, `{effect, kind, name, reason, via, line}`, at its first line.
    `kind` is one of:
    - `call`: a call of `name`, a function, builtin, requirement or function value, that
-     exercises the effect;
+     exercises the effect; a callee that chooses between values is one `call` for each;
    - `argument`: a function value passed to `name`, whose parameter `name` calls;
    - `close`: the `close` of resource `name`, with `reason` `owned` (the function owns the
      value when a scope ends or it panics; the line is the binding's), `borrowed` (an `inout`
      parameter, which the frame closes if it panics because a panicking call never writes it
      back; the line is the parameter's) or `handoff` (the value is handed to the call `via`,
      which may close it, as a failed `send` does; the line is the call's);
-   - `retained`: a function value the function returns or stores holds the effect, and the
-     function does not exercise it. Its effect is not in `inferred`.
+   - `contract`: the callable is the wrapper of a `binding` or `component` member and runs
+     foreign code whose contract declares the effect; the line is the member's own. The
+     primitive the wrapper calls is never named;
+   - `retained`: a function value the function returns, stores or passes on holds the effect,
+     and the function does not call that value itself. It adds nothing to `inferred`; a callee
+     that takes the value through a written row is a `call` of its own.
 2. **Sources are local.** A call names its callee and stops there; the callee's own sources
    are its own. A closure's sources travel with it inside its function, so a closure that
-   prints and is then called or passed to a forwarding parameter shows the `print`.
+   prints and is then called or passed to a forwarding parameter shows the `print`. A value
+   records which effects no source places yet, those of a named function or a written row, and
+   the call or argument that uses the value places them. Joining two values joins that record,
+   so a closure that prints never hides the parameter it may be instead, and a later pass of
+   the inference never removes a source.
 3. **The analysis that infers the summary records them.** Both compilers note a source at
    the point where their walk adds the callee's, the argument's or the cleanup's effects to
    the body, so a source cannot name a reason the summary does not use. A function's
    sources are kept apart from its summary, which callers depend on: a caller never changes
-   because a callee's lines did.
+   because a callee's lines did. They are those of the settled inference, so a fresh check and
+   one that reuses the body agree.
 4. **One mechanism feeds every frontend.** The field belongs to the callable facts that
    `wzi effects`, `wzi capabilities`, the authority transition, hover, symbols, hole fits and
    the MCP and service `effects` query already share. `wzi effects` prints one indented line
    per effect under each function, and hover lists them under `Sources:`.
+5. **Another package's callable has no `sources`.** Its private names and lines are not its
+   consumers' to read; its `inferred` and declared rows are.
+6. **A source carries the effect as it entered.** `inferred` is canonical, so a function that
+   reads a file and also exercises `fs` infers `fs` alone, while its source still says
+   `fs.read`. `ambient` in a public clause is a declaration and enters nowhere, so it is in
+   `inferred` with no source.
 
 `wzi effects` on `s16_postings` prints:
 

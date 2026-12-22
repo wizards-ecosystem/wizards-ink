@@ -92,7 +92,9 @@ pub enum SourceKind {
     /// A function value passed to a parameter the callee calls.
     Argument(SourceName),
     Close(Close, CloseReason),
-    /// Held by a function value the function returns or stores, not exercised.
+    /// A foreign declaration's contract, at the member it writes.
+    Contract,
+    /// Held by a function value the function returns, stores or passes on.
     Retained,
 }
 
@@ -131,6 +133,7 @@ impl EffectSource {
                     reason => reason,
                 },
             ),
+            SourceKind::Contract => SourceKind::Contract,
             SourceKind::Retained => SourceKind::Retained,
         };
         Ok(Self {
@@ -150,6 +153,8 @@ pub struct FnEffects {
     pub origins: OrderedSet<CaptureOrigin>,
     /// Where each effect enters a body or a function value; a function's own are kept apart from its summary.
     pub sources: OrderedSet<EffectSource>,
+    /// For a function value, the effects of a value it may be that no source places, so its call or argument does.
+    pub unplaced: EffectSet,
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,
     /// Bit `n` is set when parameter `n`'s default builds a heap value at every call that omits it; every parameter past 63 shares bit 63.
@@ -196,6 +201,10 @@ impl FnEffects {
         for source in &self.sources {
             budget.work(1)?;
             rebound.sources.insert_in(budget, source.rebound(rebind)?)?;
+        }
+        for effect in self.unplaced.iter() {
+            budget.work(1)?;
+            rebound.unplaced.insert_in(budget, rebind.effect(effect)?)?;
         }
         for param in &self.params {
             budget.work(1)?;
@@ -278,6 +287,7 @@ impl FnEffects {
         let ambient = EffectSet::new_with(meter)?;
         let origins = OrderedSet::new_with(meter)?;
         let sources = OrderedSet::new_with(meter)?;
+        let unplaced = EffectSet::new_with(meter)?;
         let params = OrderedSet::new_with(meter)?;
         let cleanup_params = OrderedSet::new_with(meter)?;
         let facets = FacetSet::new_with(meter)?;
@@ -290,6 +300,7 @@ impl FnEffects {
             ambient,
             origins,
             sources,
+            unplaced,
             params,
             cleanup_params,
             default_builds: 0,
@@ -343,13 +354,14 @@ impl FnEffects {
         Ok(changed)
     }
 
-    /// Folds `other` into a value's summary, which also keeps what the value holds; a call never passes that on.
+    /// Folds `other` into a value's summary, which also keeps what the value holds and leaves unplaced; a call never passes those on.
     pub(super) fn absorb_value_with<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
     ) -> Result<bool, M::Error> {
         let mut changed = self.absorb_with(meter, other, false)?;
+        changed |= self.unplaced.extend_with(meter, &other.unplaced)?;
         meter.work(1)?;
         if self.holds.is_none() && other.holds.is_some() {
             self.holds = other.holds;
@@ -372,6 +384,7 @@ impl FnEffects {
             && self
                 .sources
                 .equal_with(meter, &other.sources, scalar_compare)?
+            && self.unplaced.equal_with(meter, &other.unplaced)?
             && self
                 .params
                 .equal_with(meter, &other.params, scalar_compare)?
@@ -401,6 +414,7 @@ impl FnEffects {
         work = meter.add(work, self.ambient.retirement_work_with(meter)?)?;
         work = meter.add(work, self.origins.retirement_work_with(meter)?)?;
         work = meter.add(work, self.sources.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.unplaced.retirement_work_with(meter)?)?;
         work = meter.add(work, self.params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.cleanup_params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.facets.retirement_work_with(meter)?)?;
@@ -430,6 +444,7 @@ impl FnEffects {
             self.origins.copy_with(meter)?
         };
         let sources = self.sources.copy_with(meter)?;
+        let unplaced = self.unplaced.copy_with(meter)?;
         let params = self.params.copy_with(meter)?;
         let cleanup_params = self.cleanup_params.copy_with(meter)?;
         let facets = self.facets.copy_with(meter)?;
@@ -442,6 +457,7 @@ impl FnEffects {
             ambient,
             origins,
             sources,
+            unplaced,
             params,
             cleanup_params,
             default_builds: self.default_builds,

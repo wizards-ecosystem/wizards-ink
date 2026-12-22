@@ -768,12 +768,12 @@ impl<'budget> Walk<'budget> {
                     self.budget.work(1)?;
                     let found = &analysis.fns[id.0 as usize];
                     self.absorb_direct(found)?;
-                    self.note(found, kind, at, false)?;
+                    self.note(&found.ground, kind, at)?;
                 }
                 Close::Builtin(id) => {
                     let found = self.primitive_summary(world.builtin(id))?;
                     self.absorb_direct(&found)?;
-                    self.note(&found, kind, at, false)?;
+                    self.note(&found.ground, kind, at)?;
                     retire_effects(self.budget, found)?;
                 }
             }
@@ -801,22 +801,15 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// Notes `kind` at `at` for each effect `found` exercises; `uncovered` skips one `found` already places.
+    /// Notes that each of `effects` enters at `at` as `kind`.
     pub(super) fn note(
         &mut self,
-        found: &FnEffects,
+        effects: &EffectSet,
         kind: SourceKind,
         at: u32,
-        uncovered: bool,
     ) -> Result<(), CompilerError> {
-        for effect in found.ground.iter() {
+        for effect in effects.iter() {
             self.budget.work(1)?;
-            if uncovered {
-                self.budget.work(found.sources.len() as u64)?;
-                if found.sources.iter().any(|source| source.effect == effect) {
-                    continue;
-                }
-            }
             self.effects
                 .sources
                 .insert_in(self.budget, EffectSource { effect, kind, at })?;
@@ -955,6 +948,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         let mut found = FnEffects::new_in(self.budget)?;
         found.absorb_direct_in(self.budget, &self.analysis.fns[id.0 as usize])?;
+        found.unplaced.extend_in(self.budget, &found.ground)?;
         Ok(found)
     }
 
@@ -966,6 +960,7 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
         }
+        found.unplaced.extend_in(self.budget, &found.ground)?;
         Ok(found)
     }
 
@@ -1047,6 +1042,7 @@ impl<'budget> Walk<'budget> {
         for effect in effects {
             self.budget.work(1)?;
             found.ground.insert_in(self.budget, effect)?;
+            found.unplaced.insert_in(self.budget, effect)?;
             found.origins.insert_in(
                 self.budget,
                 CaptureOrigin {
@@ -1112,12 +1108,12 @@ impl<'budget> Walk<'budget> {
             Position::PolyArg(call) => {
                 self.effects.absorb_in(self.budget, found)?;
                 let kind = SourceKind::Argument(self.call_name(call)?);
-                self.note(found, kind, self.start(call), true)?;
+                self.note(&found.unplaced, kind, self.start(call))?;
             }
             Position::Callee => {
                 self.effects.absorb_in(self.budget, found)?;
                 let kind = SourceKind::Call(self.written_name(expr));
-                self.note(found, kind, self.start(expr), true)?;
+                self.note(&found.unplaced, kind, self.start(expr))?;
             }
             Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
                 self.budget.work(1)?;
@@ -1131,7 +1127,7 @@ impl<'budget> Walk<'budget> {
                     self.report_escape(expr, found)?;
                 } else if stored {
                     self.retain_ground_origins(found)?;
-                    self.note(found, SourceKind::Retained, self.start(expr), false)?;
+                    self.note(&found.ground, SourceKind::Retained, self.start(expr))?;
                 }
             }
         }

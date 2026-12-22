@@ -168,9 +168,6 @@ impl Solving<'_, '_> {
                 &mut self.analysis.fns[index],
                 FnEffects::new_in(budget)?,
             )?;
-            let sources = OrderedSet::new_in(budget)?;
-            let old = std::mem::replace(&mut self.analysis.sources[index], sources);
-            retire::finish(budget, old, Ok(()))?;
             self.slots[index] = Some(SlotEffects::new_in(budget)?);
             wake(budget, index, &mut queue, &mut queue_capacity, self.queued)?;
         }
@@ -187,8 +184,8 @@ impl Solving<'_, '_> {
                 diagnostics,
                 erased: _,
             } = self.walk(index, false)?;
-            self.analysis.sources[index].extend_in(budget, &sources)?;
-            retire::finish(budget, sources, Ok(()))?;
+            let old = std::mem::replace(&mut self.analysis.sources[index], sources);
+            retire::finish(budget, old, Ok(()))?;
             for callee in &calls {
                 budget.work(1)?;
                 graph_changed |= self.graph[index].insert_in(budget, *callee)?;
