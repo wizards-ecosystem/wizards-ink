@@ -1166,7 +1166,10 @@ impl Vm<'_> {
                     )
                 {
                     self.fuel += self.checkpoint_due.take().unwrap_or(0);
-                    if !self.passes_checkpoint(Site { module, span })? {
+                    let site = Site { module, span };
+                    if let Some(scope) = self.checkpoint(site)? {
+                        self.retry();
+                        self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site)?;
                         return Ok(Step::Leave(None));
                     }
                 }
