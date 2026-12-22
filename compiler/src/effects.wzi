@@ -552,31 +552,59 @@ fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
             continue
         }
         let parts = view.children(s, node)
-        let target = parts.get(0) ?? continue
-        let value = parts.last() ?? continue
-        if target == value {
+        let written = parts.get(0) ?? continue
+        let given = parts.last() ?? continue
+        if written == given {
             continue
         }
-        let row = target.index - body.first
-        let binding = if kind == LetStmt {
-            match body.matched[row] {
-                Some(BindsSlot(_)) => true
-                _ => false
+        let pairs = if kind == LetStmt { [(written, Some(given))] } else { assigned(s, node) }
+        for (target, source) in pairs {
+            let value = source ?? continue
+            let row = target.index - body.first
+            let binding = if kind == LetStmt {
+                match body.matched[row] {
+                    Some(BindsSlot(_)) => true
+                    _ => false
+                }
+            } else {
+                match body.names[row] {
+                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
+                    _ => false
+                }
             }
-        } else {
-            match body.names[row] {
-                Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
-                _ => false
+            if binding {
+                for branch in value_branches(s, value) {
+                    retained.add(branch.index)
+                }
+                retained.add(value.index)
             }
-        }
-        if binding {
-            for branch in value_branches(s, value) {
-                retained.add(branch.index)
-            }
-            retained.add(value.index)
         }
     }
     retained
+}
+
+/// Each place an assignment writes with the value it takes, where one is written for it alone.
+fn assigned(s: Syntax, statement: NodeId) -> List<(NodeId, NodeId?)> {
+    var found = List<(NodeId, NodeId?)>()
+    let parts = view.children(s, statement)
+    let first = parts.get(0) ?? return found
+    var pending = [(first, parts.get(1))]
+    while let Some((written, source)) = pending.pop() {
+        let target = crossing.unwrapped(s, written)
+        if view.kind(s, target) != TupleExpr {
+            found.push((target, source))
+            continue
+        }
+        let targets = view.children(s, target)
+        let values = match source.map(fn(node) { crossing.unwrapped(s, node) }) {
+            Some(value) if view.kind(s, value) == TupleExpr => view.children(s, value)
+            _ => []
+        }
+        for at in 0..targets.len() {
+            pending.push((targets[at], values.get(at)))
+        }
+    }
+    found
 }
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
@@ -912,16 +940,17 @@ fn bind_let(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
 }
 
 fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
-    let parts = view.children(r.site.s, node)
-    let target = parts.get(0) ?? return
-    let row = target.index - r.site.body.first
-    let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
-    if let Some(found) = valued(r, w, parts.get(1)) {
-        // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with.
-        if w.slots[place].is_none() {
+    for (target, value) in assigned(r.site.s, node) {
+        let row = target.index - r.site.body.first
+        let place = place_of(r.site, frame, r.site.body.names[row]) ?? continue
+        // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with,
+        // and one part of a tuple value may hold whatever its type admits.
+        if value.is_none() || w.slots[place].is_none() {
             bind(&w, place, slot_row(r, w, place))
         }
-        bind(&w, place, found)
+        if let Some(found) = valued(r, w, value) {
+            bind(&w, place, found)
+        }
     }
 }
 
