@@ -17,7 +17,7 @@ cd wizards-ink
 Get `wzi` from a [release archive](https://github.com/wizards-ecosystem/wizards-ink/releases) if
 that page lists one. Otherwise [build it](../site/src/content/docs/learn/installation.md) with
 `cargo install --path crates/wzi --locked`. The first build compiles every dependency and is not part
-of the ten minutes: it took under three minutes on six cores of a desktop.
+of the ten minutes: it took three to four minutes on six cores of a desktop.
 
 ## How the parts connect
 
