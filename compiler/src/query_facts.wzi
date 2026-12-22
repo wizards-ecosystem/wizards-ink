@@ -547,10 +547,11 @@ fn item_docs(snapshot: Snapshot, module: Int, start: Int) -> String {
 }
 
 fn type_docs(snapshot: Snapshot, id: Int) -> String {
-    language.type_docs(snapshot.language, id) ?? {
-        let def = snapshot.analysis.program.world.defs[id]
-        item_docs(snapshot, def.module, def.start)
-    }
+    language.type_docs(snapshot.language, id)
+        ?? {
+            let def = snapshot.analysis.program.world.defs[id]
+            item_docs(snapshot, def.module, def.start)
+        }
 }
 
 fn variant_heading(found: World, def: world.Def, variant: world.Variant) -> String {
