@@ -155,7 +155,10 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
                     tool_json.strings(changes.map(fn(change) { change.path })),
                 ),
                 tool_json.member("checked", tool_json.number(checked)),
-                tool_json.member("problems", json.Value.Array(problems)),
+                tool_json.member(
+                    "problems",
+                    tool_json.ordered(json.Value.Array(problems)),
+                ),
             ],
         )
         out.push("{tool_json.pretty(report)}\n")

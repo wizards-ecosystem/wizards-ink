@@ -75,7 +75,6 @@ fn item_json(item: Item) -> json.Value {
         tool_json.member("kind", json.Value.Text(item.kind)),
         tool_json.member("name", json.Value.Text(item.name)),
         tool_json.member("signature", json.Value.Text(item.signature)),
-        tool_json.member("def_hash", def_hash.hash_json(item.sha256)),
     ]
     if let Some(ceiling) = item.ceiling {
         fields.push(tool_json.member("uses", tool_json.strings(ceiling)))
@@ -83,6 +82,7 @@ fn item_json(item: Item) -> json.Value {
     if let Some(allocation_free) = item.allocation_free {
         fields.push(tool_json.member("fip", json.Value.Bool(allocation_free)))
     }
+    fields.push(tool_json.member("def_hash", def_hash.hash_json(item.sha256)))
     tool_json.object(fields)
 }
 
