@@ -561,12 +561,7 @@ fn a_publish_the_registry_stops_part_way_names_no_version_and_a_retry_finishes()
     let dir = package_dir(&world, "kit", "1.0.0", SAY);
     let first = package_dir(&world, "first", "1.0.0", SAY);
     let publish = |registry: &Path, dir: &Path| {
-        publish_to(
-            registry,
-            dir,
-            Some(&seeds.publisher),
-            Some(&seeds.operator),
-        )
+        publish_to(registry, dir, Some(&seeds.publisher), Some(&seeds.operator))
     };
     for (stopped, placed) in [("artifacts", 1), ("index/kit", 2)] {
         let registry = world.parent.join(stopped.replace('/', "-"));
