@@ -202,6 +202,8 @@ struct Checker {
     /// Whether a rejected local function is being typed, which reads every local outside the
     /// current frame as its type alone.
     recovering: Bool
+    /// While a dot call's meaning is tried, whether its arguments hold one that is itself unchosen.
+    trying: Bool?
 }
 
 /// A choice left open by a hole still needs an answer if its selector later settles.
@@ -559,6 +561,7 @@ fn checker(
         deferred: [],
         writes: 0,
         recovering: false,
+        trying: None,
     )
 }
 
@@ -748,8 +751,9 @@ fn check_nested_rows(c: inout Checker) {
     }
 }
 
-fn check_requirements(c: inout Checker, memo: inout Map<Int, TypeId>) {
-    for needed in c.requirements {
+fn check_requirements(c: inout Checker, memo: inout Map<Int, TypeId>, from: Int = 0) {
+    for at in from..c.requirements.len() {
+        let needed = c.requirements[at]
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, needed.ty)
         let table = traits.table(c.known.traits, needed.wanted, c.module)
         if traits.holds(c.world, table, ty, c.bounds) {
@@ -761,9 +765,10 @@ fn check_requirements(c: inout Checker, memo: inout Map<Int, TypeId>) {
 }
 
 /// Each interpolated value has a text form, and a format written after it fits its type.
-fn check_interpolations(c: inout Checker, memo: inout Map<Int, TypeId>) {
+fn check_interpolations(c: inout Checker, memo: inout Map<Int, TypeId>, from: Int = 0) {
     let show = traits.table(c.known.traits, world.Trait.Show, c.module)
-    for (hole, expr, pending) in c.interpolations {
+    for at in from..c.interpolations.len() {
+        let (hole, expr, pending) = c.interpolations[at]
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, pending)
         match c.world.types.kind(ty) {
             Failed | Never | Unsolved(_) => continue
@@ -3523,6 +3528,13 @@ fn local_held(c: Checker, name: String) -> Held? {
     held.get(held.len() - 1)
 }
 
+fn use_local(c: inout Checker, index: Int) {
+    if !c.local_uses[index].used {
+        c.local_uses[index].used = true
+        c.used.push(index)
+    }
+}
+
 /// What a name read at `node` means when it is a local: a slot of the current frame, or a
 /// capture of it, made as each closure between reaches out.
 fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
@@ -3530,10 +3542,7 @@ fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
         return
     }
     if let Some(index) = held.use_index {
-        if !c.local_uses[index].used {
-            c.local_uses[index].used = true
-            c.used.push(index)
-        }
+        use_local(&c, index)
     }
     let current = c.frames.len() - 1
     let found = if held.depth == current {
@@ -6281,14 +6290,22 @@ fn fits(
         match slot {
             Some(found) if !filled[found] => {
                 filled[found] = true
-                agrees =
-                    agrees
-                        && infer.unify(
-                            &c.infer,
-                            &c.world.types,
-                            arg_types[at],
-                            slots[found].ty,
-                        )
+                if !agrees {
+                    continue
+                }
+                if calls_nothing(c, args[at].value) && !args[at].by_ref {
+                    let _ = infer_expr(&c, args[at].value, Some(slots[found].ty))
+                    agrees = settled_since(c, before)
+                } else {
+                    agrees =
+                        !is_failed(&c, arg_types[at])
+                            && infer.unify(
+                                &c.infer,
+                                &c.world.types,
+                                arg_types[at],
+                                slots[found].ty,
+                            )
+                }
             }
             _ => {
                 agrees = false
@@ -6302,6 +6319,17 @@ fn fits(
     }
     undo(&c, before)
     agrees
+}
+
+/// Whether an expression holds no call or closure, so typing it once more costs no more than its length.
+fn calls_nothing(c: Checker, node: NodeId) -> Bool {
+    for at in node.index - c.s.tree.size[node.index] + 1..node.index + 1 {
+        match view.kind(c.s, NodeId(index: at)) {
+            CallExpr | ClosureExpr => return false
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The unknowns of a call's result its expected type gives a fixed-width or raw domain.
@@ -6567,7 +6595,7 @@ fn dot_call(
         let option = option_of(&c, receiver)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
     }
-    let tiers = dot_tiers(&c, member.text, receiver)
+    var tiers = dot_tiers(&c, member.text, receiver)
     let winner = first_matching_tier(tiers)
     let unpicked = winner.is_none() || tiers[winner ?? 0].len() != 1
     let message =
@@ -6580,7 +6608,54 @@ fn dot_call(
         ignored(&c, args)
         return c.world.types.failed()
     }
-    let result = match held_function(&c, receiver, member.text) {
+    let holder = held_function(&c, receiver, member.text)
+    if let (Some((def, _, held)), Some(tier)) = (holder, winner) {
+        if !sealed_outside(c, def) {
+            if c.trying.is_some() || args.any(fn(arg) { unreadable(c, arg.value) }) {
+                c.trying = c.trying.map(fn(_) { true })
+                ignored(&c, args)
+                return c.world.types.failed()
+            }
+            let first = First(
+                ty: receiver,
+                node: base,
+                what: "the receiver",
+                flows: false,
+                written: None,
+            )
+            let by_field = accepts(&c, node, Value(held), args, None)
+            var used = by_field ?? []
+            var taking = List<Target>()
+            for target in tiers[tier] {
+                if let Some(found) = accepts(&c, node, target, args, Some(first)) {
+                    taking.push(target)
+                    used.extend(found)
+                }
+            }
+            if by_field.is_some() && taking.len() > 0 {
+                for index in used {
+                    use_local(&c, index)
+                }
+                ambiguous_field_call(
+                    &c,
+                    node,
+                    first,
+                    member,
+                    held,
+                    args,
+                    taking,
+                    optional,
+                )
+                return c.world.types.failed()
+            }
+            if by_field.is_some() {
+                tiers = []
+            } else if taking.len() > 0 {
+                tiers = [taking]
+            }
+        }
+    }
+    let result = match holder {
         Some((def, field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
             if sealed_at(&c, def, member.start, member.end) {
                 ignored(&c, args)
@@ -6613,6 +6688,161 @@ fn dot_call(
         )
     }
     wrap_optional(&c, node, result)
+}
+
+/// The local uses a call of `target` marks when it takes these arguments, whatever its result is
+/// wanted for (ADR-0070); None when it does not take them. The call is tried and undone.
+fn accepts(
+    c: inout Checker,
+    node: NodeId,
+    target: Target,
+    args: List<Argument>,
+    first: First?,
+) -> List<Int>? {
+    let before = mark(c)
+    c.trying = Some(false)
+    var arg_types = List<TypeId>()
+    let _ = call_typed(&c, target, args, first, None, &arg_types)
+    let unchosen = c.trying == Some(true)
+    c.trying = None
+    let taken = settles(&c, node, before) && (unchosen || known_since(&c, before.typed))
+    var used = List<Int>()
+    for at in before.used..c.used.len() {
+        if c.used[at] < before.local_uses {
+            used.push(c.used[at])
+        }
+    }
+    undo(&c, before)
+    if taken { Some(used) } else { None }
+}
+
+/// Whether the call just typed at `node` broke no rule its inputs settle.
+fn settles(c: inout Checker, node: NodeId, before: Mark) -> Bool {
+    if !settled_since(c, before) {
+        return false
+    }
+    var memo = Map<Int, TypeId>()
+    if let Some(pending) = c.calls.entries[node.index] {
+        let _ = settled_call(&c, &memo, pending, node)
+    }
+    check_requirements(&c, &memo, before.requirements)
+    check_interpolations(&c, &memo, before.interpolations)
+    settled_since(c, before)
+}
+
+fn settled_since(c: Checker, before: Mark) -> Bool {
+    if c.failures != before.failures {
+        return false
+    }
+    for at in before.diagnostics..c.diagnostics.len() {
+        if !c.diagnostics[at].warning {
+            return false
+        }
+    }
+    true
+}
+
+fn known_since(c: inout Checker, from: Int) -> Bool {
+    for at in from..c.typed.len() {
+        let entry = c.typed[at]
+        if is_failed(&c, entry.ty) {
+            return false
+        }
+        if !entry.pattern && infer.unsolved(c.infer, &c.world.types, entry.ty)
+            && !through_hole(&c, entry.ty) {
+            return false
+        }
+    }
+    true
+}
+
+fn unreadable(c: Checker, node: NodeId) -> Bool {
+    for at in node.index - c.s.tree.size[node.index] + 1..node.index + 1 {
+        if view.kind(c.s, NodeId(index: at)) == ErrorTree {
+            return true
+        }
+    }
+    false
+}
+
+fn ambiguous_field_call(
+    c: inout Checker,
+    node: NodeId,
+    first: First,
+    member: view.Word,
+    held: TypeId,
+    args: List<Argument>,
+    taking: List<Target>,
+    optional: Bool,
+) {
+    let shown = shown_resolved(&c, first.ty)
+    let field = shown_resolved(&c, held)
+    let message =
+        "`{member.text}` is both a field of {shown} holding `{field}` and an in-scope function taking {shown} first"
+    if optional {
+        c
+            .diagnostics
+            .push(
+                report.error(
+                    "ambiguous-call",
+                    member.start,
+                    member.end,
+                    "{message}. Choose one inside a `match` so `None` still short-circuits",
+                ),
+            )
+    } else {
+        let start = view.start(c.s, first.node)
+        let open = report.Edit(start, end: start, replacement: "(")
+        let close = report.Edit(start: member.end, end: member.end, replacement: ")")
+        var issue = report.with_fix(
+            report.error("ambiguous-call", member.start, member.end, message),
+            report.suggest("call the field", [open, close]),
+        )
+        if taking.len() == 1 {
+            if let Some(edits) = plain_call(c, node, start, member, args, taking[0]) {
+                issue = report.with_fix(issue, report.suggest("call the function", edits))
+            }
+        }
+        c.diagnostics.push(issue)
+    }
+    for arg in args {
+        let last = arg.value.index
+        for at in last - c.s.tree.size[last] + 1..last + 1 {
+            let part = NodeId(index: at)
+            if view.kind(c.s, part) == HoleExpr {
+                let _ = infer_expr(&c, part, None)
+            }
+        }
+    }
+}
+
+/// The edits that write a dot call as a plain call of `target`.
+fn plain_call(
+    c: Checker,
+    node: NodeId,
+    start: Int,
+    member: view.Word,
+    args: List<Argument>,
+    target: Target,
+) -> List<report.Edit>? {
+    let callee = view.callee(c.s, node) ?? return None
+    let list = view.child(c.s, node, ArgList) ?? return None
+    let dot = view.word_at(c.s, view.token_of(c.s, callee, TokenKind.Dot) ?? return None)
+    let paren = view.word_at(c.s, view.token_of(c.s, list, Lparen) ?? return None)
+    let taken = if first_passing(c, target) == Some(Passing.Inout) { "&" } else { "" }
+    let separator = match args.get(0) {
+        None => ""
+        Some(arg) if view.start(c.s, arg.value) == paren.end => ", "
+        Some(_) => ","
+    }
+    Some(
+        [
+            report.Edit(start, end: start, replacement: "{member.text}({taken}"),
+            report.Edit(start: dot.start, end: dot.end, replacement: separator),
+            report.Edit(start: member.start, end: member.end, replacement: ""),
+            report.Edit(start: paren.start, end: paren.end, replacement: ""),
+        ],
+    )
 }
 
 /// The one function a dot call on a failed receiver can still mean, as stage 0 settles it: a
@@ -7279,7 +7509,7 @@ fn finish_with_fallback(
     let before = mark(c)
     var arg_types = List<TypeId>()
     let ty = call_typed(&c, target, args, Some(first), expected, &arg_types)
-    if c.failures == before.failures || arg_types.len() != args.len() {
+    if arg_types.len() != args.len() || settled_since(c, before) {
         return ty
     }
     var possible = List<Target>()
