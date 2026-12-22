@@ -1,3 +1,5 @@
+// run
+// rules: R-CLEAN
 struct Hook {
     run: fn() uses io
     times: Int
