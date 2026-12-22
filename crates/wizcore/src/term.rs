@@ -122,7 +122,7 @@ pub enum Term {
     Ctor(u32, u32, Vec<(u32, T)>),
     Unary(UnOp, T, Site),
     Binary(BinOp, T, T, Site),
-    Field(T, u32),
+    Field(T, u32, Site),
     Range(T, T, bool),
     If(T, T, T),
     Match(T, Vec<Arm>),
@@ -157,7 +157,7 @@ pub struct Arm {
 #[derive(Debug)]
 pub enum Stmt {
     Bind(Pat, T, Site),
-    Assign(Rc<Place>, Option<(BinOp, Site)>, T),
+    Assign(Rc<Place>, Option<BinOp>, T, Site),
     Evaluate(T, Site),
 }
 

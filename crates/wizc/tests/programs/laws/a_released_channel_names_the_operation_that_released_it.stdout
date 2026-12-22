@@ -1,0 +1,40 @@
+panic: an assignment
+  --> a_released_channel_names_the_operation_that_released_it.wzi:8:5
+  in fail at a_released_channel_names_the_operation_that_released_it.wzi:14:31
+  in close at a_released_channel_names_the_operation_that_released_it.wzi:43:5
+  in assigns at a_released_channel_names_the_operation_that_released_it.wzi:71:5
+  in main at a_released_channel_names_the_operation_that_released_it.wzi:70:1
+
+assigned 1
+panic: a destructuring assignment
+  --> a_released_channel_names_the_operation_that_released_it.wzi:8:5
+  in fail at a_released_channel_names_the_operation_that_released_it.wzi:14:31
+  in close at a_released_channel_names_the_operation_that_released_it.wzi:51:6
+  in destructures at a_released_channel_names_the_operation_that_released_it.wzi:72:5
+  in main at a_released_channel_names_the_operation_that_released_it.wzi:70:1
+
+assigned 1 and 1
+panic: a temporary
+  --> a_released_channel_names_the_operation_that_released_it.wzi:8:5
+  in fail at a_released_channel_names_the_operation_that_released_it.wzi:14:31
+  in close at a_released_channel_names_the_operation_that_released_it.wzi:56:5
+  in closes at a_released_channel_names_the_operation_that_released_it.wzi:73:5
+  in main at a_released_channel_names_the_operation_that_released_it.wzi:70:1
+
+closed
+panic: a called closure
+  --> a_released_channel_names_the_operation_that_released_it.wzi:8:5
+  in fail at a_released_channel_names_the_operation_that_released_it.wzi:14:31
+  in close at a_released_channel_names_the_operation_that_released_it.wzi:61:13
+  in calls at a_released_channel_names_the_operation_that_released_it.wzi:74:5
+  in main at a_released_channel_names_the_operation_that_released_it.wzi:70:1
+
+called 1
+panic: a field's temporary
+  --> a_released_channel_names_the_operation_that_released_it.wzi:8:5
+  in fail at a_released_channel_names_the_operation_that_released_it.wzi:14:31
+  in close at a_released_channel_names_the_operation_that_released_it.wzi:66:18
+  in projects at a_released_channel_names_the_operation_that_released_it.wzi:75:5
+  in main at a_released_channel_names_the_operation_that_released_it.wzi:70:1
+
+projected 1

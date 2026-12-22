@@ -187,6 +187,7 @@ impl<'program> Vm<'program> {
             cleanup_observation: None,
             base: 0,
             pc: from,
+            ran: from,
             dst: 0,
             caller_base: usize::MAX,
             captures: Vec::new(),

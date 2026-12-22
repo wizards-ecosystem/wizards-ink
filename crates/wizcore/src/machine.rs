@@ -403,7 +403,7 @@ enum Fault {
 enum Use {
     Read,
     Move,
-    Assign(Option<(BinOp, Site)>, T),
+    Assign(Option<BinOp>, T, Site),
     Arg,
 }
 
@@ -539,7 +539,7 @@ enum Frame {
         term: T,
         index: usize,
     },
-    Assign(Fixed, Option<(BinOp, Site, Value)>),
+    Assign(Fixed, Option<(BinOp, Value)>, Site),
     Evaluate(Site),
     Place {
         place: Rc<Place>,
@@ -791,7 +791,7 @@ impl<'program> Machine<'program> {
             Control::Idle => Err(self.no_rule(Rule::GMachine, "an idle machine")),
         }?;
         if self.current.is_some() {
-            self.release_channels();
+            self.release_channels(self.here());
             self.release_directories();
         }
         Ok(())
@@ -964,8 +964,8 @@ impl<'program> Machine<'program> {
                 self.context(Frame::BinaryLeft(Rc::clone(term)));
                 self.control = Control::Eval(Rc::clone(left));
             }
-            Term::Field(base, index) => {
-                self.context(Frame::Field(*index));
+            Term::Field(base, index, site) => {
+                self.context(Frame::Field(*index, *site));
                 self.control = Control::Eval(Rc::clone(base));
             }
             Term::Range(start, _, _) => {
@@ -1235,7 +1235,7 @@ impl<'program> Machine<'program> {
                     Err(message) => self.panic(message, *site),
                 }
             }
-            Frame::Field(index) => {
+            Frame::Field(index, site) => {
                 let field = match &value {
                     Value::Datum(datum) => datum.fields.get(index as usize).cloned(),
                     Value::Tuple(items) => items.get(index as usize).cloned(),
@@ -1246,6 +1246,8 @@ impl<'program> Machine<'program> {
                 };
                 self.fire(Rule::RLocal);
                 self.control = Control::Value(field);
+                drop(value);
+                self.release_channels(site);
             }
             Frame::RangeStart(term) => {
                 let Term::Range(_, end, _) = &*term else {
@@ -1307,9 +1309,9 @@ impl<'program> Machine<'program> {
                 };
                 self.bind(pat, &value, *site, Pending::Value(Value::unit()))?;
             }
-            Frame::Assign(fixed, op) => {
+            Frame::Assign(fixed, op, site) => {
                 let value = match op {
-                    Some((op, site, old)) => match binary(self.program, op, &old, &value) {
+                    Some((op, old)) => match binary(self.program, op, &old, &value) {
                         Ok(value) => value,
                         Err(message) => {
                             self.panic(message, site);
@@ -1323,6 +1325,7 @@ impl<'program> Machine<'program> {
                     return self.fault(fault, Rule::RLocal);
                 }
                 self.control = Control::Value(Value::unit());
+                self.release_channels(site);
             }
             Frame::Evaluate(site) => self.abandon(value, site, Pending::Value(Value::unit())),
             Frame::Place {
@@ -1591,7 +1594,7 @@ impl<'program> Machine<'program> {
             | Frame::WhileCond(_)
             | Frame::Unary(..)
             | Frame::BinaryLeft(_)
-            | Frame::Field(_)
+            | Frame::Field(..)
             | Frame::RangeStart(_)
             | Frame::If(_)
             | Frame::Match(_)
@@ -1785,8 +1788,8 @@ impl<'program> Machine<'program> {
                 });
                 self.control = Control::Eval(Rc::clone(init));
             }
-            Stmt::Assign(place, op, value) => {
-                self.place(place, Vec::new(), Use::Assign(*op, Rc::clone(value)))?;
+            Stmt::Assign(place, op, value, site) => {
+                self.place(place, Vec::new(), Use::Assign(*op, Rc::clone(value), *site))?;
             }
             Stmt::Evaluate(value, site) => {
                 self.frames.push(Frame::Evaluate(*site));
@@ -1861,15 +1864,15 @@ impl<'program> Machine<'program> {
                 }
                 Err(fault) => return self.fault(fault, Rule::RLocal),
             },
-            Use::Assign(op, value) => {
+            Use::Assign(op, value, site) => {
                 let op = match op {
-                    Some((op, site)) => match self.present(&fixed) {
-                        Ok(old) => Some((op, site, old)),
+                    Some(op) => match self.present(&fixed) {
+                        Ok(old) => Some((op, old)),
                         Err(fault) => return self.fault(fault, Rule::RLocal),
                     },
                     None => None,
                 };
-                self.frames.push(Frame::Assign(fixed, op));
+                self.frames.push(Frame::Assign(fixed, op, site));
                 self.control = Control::Eval(value);
             }
             Use::Arg => {
@@ -2175,7 +2178,9 @@ impl<'program> Machine<'program> {
                     .into_iter()
                     .map(|(fixed, _, copy)| (fixed, copy))
                     .collect();
-                self.primitive(*prim, values, writeback, temps, site)
+                self.primitive(*prim, values, writeback, temps, site)?;
+                self.release_channels(site);
+                Ok(())
             }
             Term::Call(callee, ..) => {
                 let (code, closure) = match (callee, args.callee) {
@@ -2297,6 +2302,8 @@ impl<'program> Machine<'program> {
         let site = self.leave_frame(ret.root);
         self.fire(Rule::RCall);
         self.unwind_values(ret.temps, site, Pending::Value(value));
+        drop(act);
+        self.release_channels(site);
         Ok(())
     }
 

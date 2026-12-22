@@ -216,14 +216,21 @@ impl<C: Choices> Writer<'_, C> {
         format!("{held}\ntick({times}, 3)\n()\n")
     }
 
-    /// A resource whose `close` runs a block, bound until the block it is in ends or abandoned at once.
+    /// A resource whose `close` runs a block, bound until the block it is in ends, abandoned at once, or queued in a
+    /// channel that is kept until then or replaced.
     fn resource(&mut self, at: usize, depth: usize) -> String {
-        let local = if self.rng.below(3) == 2 {
-            "_".to_string()
-        } else {
-            format!("r{at}")
-        };
-        format!("let {local} = {}", self.made(at, depth))
+        let form = self.rng.below(5);
+        let made = self.made(at, depth);
+        let queue = format!(
+            "c{at}: Channel<R{}x{at}> = channel(1)\nc{at}.send({made})",
+            self.index
+        );
+        match form {
+            2 => format!("let _ = {made}"),
+            3 => format!("let {queue}"),
+            4 => format!("var {queue}\nc{at} = channel(1)"),
+            _ => format!("let r{at} = {made}"),
+        }
     }
 
     /// The construction of a new resource whose `close` runs a block.

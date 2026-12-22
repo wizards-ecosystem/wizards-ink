@@ -453,7 +453,10 @@ suppressed panic: close of bad fails
   call was made, or, for `main`, the declaration. A `close` line names the block whose cleanup
   called it when that block ended normally: a function's body for its parameters, a `match` arm's
   for what its pattern bound, the `scope` for a result nobody joined. A `return`, `break`, `continue`
-  or `try` that leaves blocks is itself named, for everything it closes. When a failure or a
+  or `try` that leaves blocks is itself named, for everything it closes. A value left queued in a
+  channel whose last handle goes before a block ends names the operation that released it: an
+  assignment, or its target when it destructures, a call, or the other expression that used the
+  temporary. When a failure or a
   cancellation unwinds the block, the line names the operation the unwind left in that frame: the
   one that failed or was cancelled in the innermost frame, the call in an outer one. A task
   cancelled between two turns of a loop left the loop, and a frame that had run nothing, as in a
