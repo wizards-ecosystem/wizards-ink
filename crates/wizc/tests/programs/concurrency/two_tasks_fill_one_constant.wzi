@@ -1,0 +1,21 @@
+const TABLE: List<Int> = table()
+
+fn table() -> List<Int> {
+    var out: List<Int> = []
+    for i in 0..20000 {
+        out.push(i)
+    }
+    out
+}
+
+fn entries() -> Int {
+    TABLE.len()
+}
+
+fn main() uses io {
+    scope {
+        let first = spawn entries()
+        let second = spawn entries()
+        print("{first.join()} {second.join()}")
+    }
+}

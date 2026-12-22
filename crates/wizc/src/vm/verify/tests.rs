@@ -1697,6 +1697,22 @@ fn every_route_to_a_mistyped_register_is_refused() {
             Refused("a value that is compared, ordered, hashed or shown has the trait for it"),
         ),
         (
+            "a format wider than the source allows",
+            LABELLED,
+            Changes(|program| {
+                program.specs.push(wizir::expr::FormatSpec {
+                    align: None,
+                    plus: false,
+                    zero: false,
+                    width: None,
+                    comma: false,
+                    precision: Some(65_536),
+                    kind: None,
+                });
+            }),
+            Malformed("a format's width and precision are at most 65535"),
+        ),
+        (
             "a call's closure reaches a sibling of its inout place",
             SIBLINGS,
             Changes(|_| {}),

@@ -74,6 +74,9 @@ impl BinOp {
     }
 }
 
+/// The most a format's width or precision asks for ([spec/08](../../../docs/spec/08-strings.md)).
+pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct FormatSpec {
     pub align: Option<Align>,

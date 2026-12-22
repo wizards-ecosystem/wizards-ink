@@ -12,7 +12,7 @@ use crate::code::{
     OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Shape, Type,
     TypeId, Types, Typing, Writeback, conformance_slots, instructions,
 };
-use crate::expr::{Align, FmtKind, FormatSpec};
+use crate::expr::{Align, FmtKind, FormatSpec, MAX_FORMAT_COUNT};
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Returns, Scalar};
 use crate::foreign::declaration::{Declaration, Function, Resource, Wit};
 use crate::foreign::evidence::EvidenceClass;
@@ -1141,6 +1141,9 @@ impl Reader<'_> {
                 _ => FmtKind::Percent,
             })
         })?;
+        if width.max(precision) > Some(MAX_FORMAT_COUNT) {
+            return self.fail("a format's width and precision are at most 65535");
+        }
         Ok(FormatSpec {
             align,
             plus,
