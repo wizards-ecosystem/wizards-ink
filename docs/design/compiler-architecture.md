@@ -1377,12 +1377,16 @@ The same Core coverage threshold applies as in the stage 0 sweep.
 The stage 0 sweep also switches off scalar propagation during compilation.
 
 On Linux, `generations --asan` builds the comparison harness and runtime with
-AddressSanitizer. The night job uses this mode and keeps the compilers, images,
-toolchain and bootstrap manifest under `bootstrap/` beside the run logs.
+AddressSanitizer, and `--part K/N` compares every Nth case from the Kth without the
+frontend sessions. The night's `bootstrap` job compares the whole corpus without the
+sanitizer and keeps the compilers, images, toolchain and bootstrap manifest under
+`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each bootstrap again and
+compare one part with the sanitizer; the floors on oracle and schedule coverage are
+checked only where the whole corpus is compared.
 The outer manifest includes the digest of the bootstrap manifest. The separate
 stage 0 sanitizer job still covers the corpus and generated programs.
 
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
 Use `WIZZY_CASES` with Cargo directly to debug a subset.
 
 The executable comparison builds each selected run program twice from source and

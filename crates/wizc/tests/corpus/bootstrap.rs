@@ -830,6 +830,17 @@ impl Generations<'_> {
     }
 }
 
+/// `WIZZY_PART=K/N` as K, from 0, and N: a run compares every Nth case from the Kth, so the N runs compare each case once.
+fn part() -> Option<(usize, usize)> {
+    let wanted = std::env::var("WIZZY_PART").ok()?;
+    let (part, parts) = wanted
+        .split_once('/')
+        .and_then(|(part, parts)| Some((part.parse::<usize>().ok()?, parts.parse::<usize>().ok()?)))
+        .filter(|(part, parts)| (1..=*parts).contains(part))
+        .unwrap_or_else(|| panic!("WIZZY_PART={wanted} is not K/N"));
+    Some((part - 1, parts))
+}
+
 #[test]
 #[ignore = "requires retained bootstrap artifacts; compares all corpus inputs"]
 fn retained_generations_compare_corpus() {
@@ -911,9 +922,13 @@ fn retained_generations_compare_corpus() {
         directory: &first,
         sweep: Some(&sweep),
     };
+    let (skipped, parts) = part().unwrap_or((0, 1));
+    let whole = parts == 1 && std::env::var_os("WIZZY_CASES").is_none();
     let chosen: Vec<_> = cases()
         .into_iter()
         .filter(|case| selected(&case.label))
+        .skip(skipped)
+        .step_by(parts)
         .collect();
     require_selection(chosen.len());
     assert!(!chosen.is_empty(), "no corpus cases");
@@ -932,7 +947,7 @@ fn retained_generations_compare_corpus() {
         |case| generations.compiler(case, &sources, &b_image, &tally),
     ));
     peaks.report();
-    if std::env::var_os("WIZZY_CASES").is_none() {
+    if whole {
         assert!(chosen.iter().any(|case| case.label == "compiler"));
         failures.extend(tally.into_inner().unwrap().summary(true));
         sweep.finish(&mut failures);
@@ -942,11 +957,7 @@ fn retained_generations_compare_corpus() {
     eprintln!(
         "compared {} single files and {projects} projects or refusals{}",
         chosen.len() - projects,
-        if std::env::var_os("WIZZY_CASES").is_some() {
-            " (filtered)"
-        } else {
-            ""
-        }
+        if whole { "" } else { " (filtered)" }
     );
 }
 

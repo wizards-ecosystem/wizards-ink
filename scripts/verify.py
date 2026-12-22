@@ -426,13 +426,17 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
+# `sweeps` runs the ignored tests whose name holds SWEPT and `soak` all the others, so together they run every one.
+SWEPT = "every_"
+STAGED_TESTS = tuple(
+    word for name in (LINKED_EXECUTABLES, LINKED_COMPONENT, BOOTSTRAP, GENERATIONS) for word in ("--skip", name)
+)
+
+
 def soak_commands(directory: Path) -> tuple[Command, ...]:
     toolchain = directory / "toolchain"
     return (
-        (
-            *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
-            "--skip", BOOTSTRAP, "--skip", GENERATIONS, "--nocapture",
-        ),
+        (*SOAK, "--skip", SWEPT, *STAGED_TESTS, "--nocapture"),
         (PY, "scripts/toolchain.py", str(toolchain)),
         linked_component(toolchain),
         ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
@@ -444,14 +448,33 @@ def bootstrap_commands(directory: Path) -> tuple[Command, ...]:
     out = str(directory / "bootstrap")
     return (
         (PY, "scripts/verify.py", "bootstrap", "--out", out),
-        (PY, "scripts/verify.py", "generations", out, "--asan"),
+        (PY, "scripts/verify.py", "generations", out),
+    )
+
+
+# Under the sanitizer the comparison runs in parts, each on its own bootstrap, to stay inside a hosted runner's six hours.
+ASAN_PARTS = 3
+
+
+def sanitized_part(part: int, directory: Path) -> tuple[Command, ...]:
+    out = str(directory / "bootstrap")
+    return (
+        (PY, "scripts/verify.py", "bootstrap", "--out", out),
+        (PY, "scripts/verify.py", "generations", out, "--asan", "--part", f"{part}/{ASAN_PARTS}"),
     )
 
 
 NIGHT: dict[str, tuple[Command, ...] | Callable[[Path], tuple[Command, ...]]] = {
-    "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"),),
+    "fuzz": (
+        (PY, "scripts/fuzz_matrix.py", "--jobs", str(min(8, os.cpu_count() or 1)), "--seconds-per-target", "3000"),
+    ),
+    "sweeps": ((*SOAK, SWEPT, *STAGED_TESTS, "--nocapture"),),
     "soak": soak_commands,
     "bootstrap": bootstrap_commands,
+    **{
+        f"bootstrap-asan-{part}": functools.partial(sanitized_part, part)
+        for part in range(1, ASAN_PARTS + 1)
+    },
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -552,7 +575,7 @@ def run_step(step: Step) -> int:
 
 
 def require_unfiltered() -> None:
-    for name in ("WIZZY_CASES", "WIZZY_COMPILER", "WIZZY_BLESS"):
+    for name in ("WIZZY_CASES", "WIZZY_PART", "WIZZY_COMPILER", "WIZZY_BLESS"):
         if name in os.environ:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
@@ -655,8 +678,9 @@ def generations(args: argparse.Namespace) -> int:
         (*ASAN_ENV, *ASAN_CORPUS, "--profile", "fuzz") if args.asan
         else (*TEST, "--workspace", "--test", "corpus")
     )
+    part = (f"WIZZY_PART={args.part}",) if args.part else ()
     compare = (
-        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}", *runner,
+        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}", *part, *runner,
         "--", "--ignored", "--exact", GENERATIONS, "--nocapture",
     )
     host = out / "toolchain" / "bin" / f"wzi{bootstrap_artifacts.EXE}"
@@ -665,7 +689,7 @@ def generations(args: argparse.Namespace) -> int:
          str(out / "builds" / directory / f"{stage}{bootstrap_artifacts.EXE}"))
         for directory, stage in (("first", "A"), ("first", "B"), ("second", "C"))
     )
-    plan = (*frontends, compare)
+    plan = (compare,) if args.part else (*frontends, compare)
     if args.dry:
         for step in plan:
             print(shown(step))
@@ -833,7 +857,9 @@ def fuzz_table(out: Path) -> list[str]:
 def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None:
     previous = json.loads((previous_dir / "manifest.json").read_text(encoding="utf-8")) if previous_dir else None
     before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
-    lines = [f"# Night {manifest['revision'][:12]}: {manifest['status']}", ""]
+    names = [job["name"] for job in manifest["jobs"]]
+    only = "" if set(names) == set(NIGHT) else f", only {', '.join(names)}"
+    lines = [f"# Night {manifest['revision'][:12]}{only}: {manifest['status']}", ""]
     lines.append(f"{manifest['host']}, {manifest['started']} to {manifest['finished']}.")
     if previous:
         lines.append(f"Previous night: {previous['revision'][:12]} ({previous['status']}), {previous['finished']}.")
@@ -872,7 +898,7 @@ def night(args: argparse.Namespace) -> int:
     out = args.out / label
     if (out / "manifest.json").exists() and not args.force:
         if json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("status") == "pass":
-            print(f"night: {revision} already passed; nothing to run")
+            print(f"night: {label} already passed; nothing to run")
             return 0
     if out.exists():
         shutil.rmtree(out)
@@ -956,6 +982,7 @@ def main(argv: list[str] | None = None) -> int:
     one = moments.add_parser("generations", parents=[dry], help="compare retained A, B, C and B on the VM")
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
+    one.add_argument("--part", help="compare only part K of N of the corpus, as K/N, and no frontend session")
     one.set_defaults(run=generations)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
