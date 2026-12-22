@@ -10,7 +10,6 @@ import exclusivity
 import exhaust
 import exhaust.Arm
 import exhaust.Case
-import format
 import holds
 import infer
 import infer.Infer
@@ -2912,11 +2911,8 @@ fn rejected_function(c: inout Checker, node: NodeId) {
     var params = List<(TypeId, Passing)>()
     if let Some(list) = view.child(c.s, node, ParamList) {
         for param in view.children_of(c.s, list, Param) {
-            let written = view
-                .children(c.s, param)
-                .filter(fn(part) { format.is_type(view.kind(c.s, part)) })
-            let ty = match written.get(0) {
-                Some(at) => lower(&c, at)
+            let ty = match view.param_type(c.s, param) {
+                Some(written) => lower(&c, written)
                 None => failed
             }
             let passing = if view.has_token(c.s, param, TokenKind.Inout) {
@@ -2929,11 +2925,9 @@ fn rejected_function(c: inout Checker, node: NodeId) {
             params.push((ty, passing))
         }
     }
-    var result = c.world.types.unit()
-    for part in view.children(c.s, node) {
-        if format.is_type(view.kind(c.s, part)) {
-            result = lower(&c, part)
-        }
+    let result = match declare.type_child(c.s, node) {
+        Some(written) => lower(&c, written)
+        None => c.world.types.unit()
     }
     if let Some(clause) = view.child(c.s, node, UsesClause) {
         let paths = declare.effect_paths(c.s, clause)
@@ -7720,11 +7714,9 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             view.has_token(c.s, params[at], TokenKind.Inout),
         )
     }
-    var returned = expected_result ?? fresh(&c)
-    for part in view.children(c.s, node) {
-        if format.is_type(view.kind(c.s, part)) {
-            returned = lower(&c, part)
-        }
+    let returned = match declare.type_child(c.s, node) {
+        Some(written) => lower(&c, written)
+        None => expected_result ?? fresh(&c)
     }
     let body = match view.child(c.s, node, Block) {
         Some(found) => found

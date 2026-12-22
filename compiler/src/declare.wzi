@@ -950,7 +950,7 @@ fn makes(found: World, module: Int, called: List<String>, error: Int) -> Bool {
 }
 
 /// The first type a node holds directly.
-fn type_child(s: Syntax, node: NodeId) -> NodeId? {
+pub fn type_child(s: Syntax, node: NodeId) -> NodeId? {
     for child in view.children(s, node) {
         if view.is_type(view.kind(s, child)) {
             return Some(child)
