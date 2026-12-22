@@ -273,9 +273,9 @@ installable signed and checksummed artifacts, the self-hosted compiler, the pack
 authority, and interop demonstration, the backend crucible, the algorithm corpus, an
 editor path, concise docs, governance, a security contact, and scoped contributor tasks.
 It does not claim production stability, a broad ecosystem, complete multicore, every
-theorem, or a complete OS userland. The repository is public before this gate, once the
-checklist of [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
-holds; the first promoted, versioned release comes with this gate. From this
+theorem, or a complete OS userland. The repository is public already, under
+the checklist of [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md);
+the first promoted, versioned release comes with this gate. From this
 point patch releases preserve valid source, and a breaking preview change occurs only
 through a named language-level transition with a migration or a targeted error.
 

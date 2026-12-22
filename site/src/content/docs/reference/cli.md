@@ -156,7 +156,7 @@ and elapsed time. It begins:
 
 ```text
 Runtime observations: Vm; Monotonic; complete collection
-Retained 23 / observed 23; omitted 0; refusal None
+Retained 27 / observed 27; omitted 0; refusal None
 ```
 
 The command creates the directory when its parent exists. An existing directory is

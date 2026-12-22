@@ -24,8 +24,7 @@ and a minimal reproducer. Remove credentials, private source and personal data.
 
 ## What to expect
 
-Wizzy is pre-1.0 and has one maintainer, who reads and answers reports as time allows. No
-time is promised for a reply or for a fix. The answer comes in the report's own thread and
-says whether the report is accepted. An accepted report is fixed on `main` and disclosed
-through a GitHub security advisory once the fix exists, crediting the reporter if they wish.
-Only `main` and the latest release are fixed.
+Wizzy is pre-1.0 and has one maintainer. No reply and no fix is promised, and no time for
+either. Any answer comes in the report's own thread. An accepted report is fixed on `main` and
+disclosed through a GitHub security advisory once the fix exists, crediting the reporter if they
+wish. Only `main` and the latest release are fixed.
