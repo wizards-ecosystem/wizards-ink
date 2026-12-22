@@ -122,6 +122,7 @@ pub fn call(
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
+    try query_accounting.charge(&request, 1, 1)
     let entry =
         query_catalogue.lookup(name)
             ?? return Err(

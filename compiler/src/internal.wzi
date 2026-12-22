@@ -672,7 +672,9 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     lines
 }
 
-fn write_image(found: Result<Result<Bytes, String>, fs.Error>, read: String) uses io, proc {
+fn write_image(found: Result<Result<Bytes, String>, fs.Error>, read: String)
+    uses io, proc
+{
     match found {
         Ok(Ok(bytes)) => {
             io.write_bytes(bytes)
@@ -709,7 +711,9 @@ fn image_source(
 }
 
 /// The image of a project, its module paths shown from its root.
-fn image_project(caps: Caps, wanted: Project) -> Result<Result<Bytes, String>, fs.Error> uses fs.read {
+fn image_project(caps: Caps, wanted: Project) -> Result<Result<Bytes, String>, fs.Error>
+    uses fs.read
+{
     let table = match try program_image.table_of(
         try fs.read_only(caps, wanted.standard),
     ) {

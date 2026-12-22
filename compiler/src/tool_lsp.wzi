@@ -604,7 +604,7 @@ fn initialize(
 ) -> Result<(), (Int, String)>
     uses env, fs.read
 {
-    try invalid(query_accounting.charge(&request, 1, 1))
+    try failed(query_accounting.charge(&request, 1, 1))
     let chosen = match settings(params) {
         Ok(chosen) => chosen
         Err(why) => return Err((-32602, why))
