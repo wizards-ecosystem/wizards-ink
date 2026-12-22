@@ -293,7 +293,7 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                     wizzy_adapt(ctx, own, held, seen, (&raw mut bridge).cast()),
                     0
                 );
-                let boxed = |layout, value: *const u8| {
+                let boxed = |ctx: *mut Context, layout, value: *const u8| {
                     let mut slot = empty;
                     assert_eq!(
                         wizzy_adapt(ctx, layout, value, erased, slot.as_mut_ptr().cast()),
@@ -304,7 +304,10 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                 let name = (&raw const string).cast::<u8>();
                 let number = 7_i64;
                 let call = NonNull::new(bridge).unwrap().cast();
-                let mut inputs = [boxed(text, name), boxed(int, (&raw const number).cast())];
+                let mut inputs = [
+                    boxed(ctx, text, name),
+                    boxed(ctx, int, (&raw const number).cast()),
+                ];
                 let mut target = MaybeUninit::uninit();
                 let status = wizzy_bridge_arguments(
                     ctx,
@@ -323,7 +326,7 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                     0
                 );
 
-                let mut inputs = [boxed(text, name), boxed(text, name)];
+                let mut inputs = [boxed(ctx, text, name), boxed(ctx, text, name)];
                 let status = wizzy_bridge_arguments(
                     ctx,
                     call,
