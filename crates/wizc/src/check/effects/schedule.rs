@@ -259,26 +259,16 @@ impl<'budget> Walk<'budget> {
             ExprKind::Return(Some(value)) => pending.push_value(*value)?,
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => {
-                if let Some(scope) = self.waiting {
-                    let end = self.ast.expr(scope).span.end.saturating_sub(1);
-                    self.note_entering(Entering::Suspend, SourceKind::Scope, end)?;
-                }
-                self.schedule_spawn(*thunk, pending)?;
+                self.schedule_spawn(*thunk, SourceKind::Scope, self.scope_end(), pending)?;
             }
             ExprKind::Supervise { policy, thunk } => {
-                let at = self.start(expr);
-                self.note_entering(Entering::Suspend, SourceKind::Supervise, at)?;
-                self.schedule_spawn(*thunk, pending)?;
+                let at = Some(self.start(expr));
+                self.schedule_spawn(*thunk, SourceKind::Supervise, at, pending)?;
                 if let Some(policy) = policy {
                     pending.push_value(*policy)?;
                 }
             }
-            ExprKind::Scope { body } => {
-                let position = self.branch_position(expr, position)?;
-                let outer = self.waiting.replace(expr);
-                pending.push(|| Step::LeaveScope(outer))?;
-                pending.push(|| Step::Expr(*body, position))?;
-            }
+            ExprKind::Scope { body } => self.schedule_scope(expr, position, *body, pending)?,
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
                     elements
@@ -815,16 +805,39 @@ impl<'budget> Walk<'budget> {
         pending.push_value(inner)
     }
 
+    fn schedule_scope(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        body: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let position = self.branch_position(expr, position)?;
+        let outer = self.waiting.replace(expr);
+        pending.push(|| Step::LeaveScope(outer))?;
+        pending.push(|| Step::Expr(body, position))
+    }
+
+    fn scope_end(&self) -> Option<u32> {
+        let scope = self.waiting?;
+        Some(self.ast.expr(scope).span.end.saturating_sub(1))
+    }
+
+    /// Starts `thunk`, whose end the function waits for at `until`.
     fn schedule_spawn(
         &mut self,
         thunk: ExprId,
+        kind: SourceKind,
+        until: Option<u32>,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        // The enclosing scope's exit waits for this task.
         self.effects
             .facets
             .insert_in(self.budget, BehaviorFacet::Suspend)?;
+        if let Some(until) = until {
+            self.note_entering(Entering::Suspend, kind, until)?;
+        }
         let ExprKind::Closure { body, .. } = self.ast.expr(thunk).kind else {
             unreachable!("a spawn thunk is a closure")
         };
