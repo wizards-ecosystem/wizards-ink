@@ -72,9 +72,9 @@ item 8). Where a rule below is written for a person, it reads as this section sa
   split do not apply. A session is not told to answer as a programmer of any language, and the
   background table of the analysis is split by model.
 - **Exclusion.** A session starts with no project context. It receives its packet and nothing
-  else, and it has no access to the repository, the specification or the answer keys. While the
-  repository is private no model has read it. Once it is public, a model trained after that date
-  may have, and the record says which readers that touches.
+  else, and it has no access to the repository, the specification or the answer keys. The repository was
+  private until 2026-12-22, so no model trained before that date learned from it. One trained later may
+  have, and the record says which readers that touches.
 - **Sittings.** A reader's two sittings are two sessions of its model that share nothing.
 - **Phases.** A session's packet is a directory outside the repository. In phase 1 a session may
   read the files of its packet and write its answer sheet there, and nothing else: a session
