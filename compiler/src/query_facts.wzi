@@ -471,7 +471,7 @@ fn ownership(
     if enclosing_frame(syntax, hit.body, hit.node).is_some() {
         return ""
     }
-    let resource = match found.types.kind(hit.ty) {
+    let closes = match found.types.kind(hit.ty) {
         types.Type.Container("Task", parts) => {
             let result = found.types.items(parts)[0]
             return if closed_by_block(snapshot, result) { task_result } else { "" }
@@ -480,7 +480,7 @@ fn ownership(
             Some(def)
         _ => None
     }
-    if resource.is_none() && !closed_by_block(snapshot, hit.ty) {
+    if closes.is_none() && !closed_by_block(snapshot, hit.ty) {
         return ""
     }
     let (passing, ends) = match hit.body.owner {
@@ -496,8 +496,8 @@ fn ownership(
     match passing {
         Some(world.Passing.Inout) => borrowed
         Some(world.Passing.Read) => only_read
-        Some(_) if resource.is_some() && resource == ends => closing
-        _ if resource.is_some() => owned_resource
+        Some(_) if closes.is_some() && closes == ends => closing
+        _ if closes.is_some() => owned_resource
         _ => owned_parts
     }
 }
@@ -518,9 +518,10 @@ fn closed_by_block(snapshot: Snapshot, ty: TypeId) -> Bool {
             types.Type.Container("Channel", _) => []
             types.Type.Tuple(parts) | types.Type.Container(_, parts) =>
                 found.types.items(parts)
-            types.Type.Nominal(def, _)
-                if found.defs[def].kind == world.DefKind.ResourceDef => []
             types.Type.Nominal(def, parts) => {
+                if found.defs[def].kind == world.DefKind.ResourceDef {
+                    continue
+                }
                 if !seen.contains(def) {
                     seen.add(def)
                     pending.extend(

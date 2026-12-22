@@ -305,7 +305,11 @@ impl Projection<'_, '_> {
             }
         }
         if let Ty::Task(result) = ty {
-            return Ok(if self.closed_by_block(result)? { TASK } else { "" });
+            return Ok(if self.closed_by_block(result)? {
+                TASK
+            } else {
+                ""
+            });
         }
         let resource = world.resource_of(ty);
         if resource.is_none() && !self.closed_by_block(ty)? {
@@ -349,7 +353,7 @@ impl Projection<'_, '_> {
                 }
                 _ => Vec::new(),
             };
-            meter.work(parts.len())?;
+            meter.work(parts.len() as u64)?;
             pending.extend(parts.into_iter().map(|part| (part, false)));
             if !matches!(ty, Ty::Fn(..) | Ty::Chan(_)) {
                 pending.extend(ty.children().map(|part| (part, written)));

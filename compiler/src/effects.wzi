@@ -600,8 +600,8 @@ fn scope_ends(s: Syntax, block: NodeId, meter: inout Meter) -> Map<Int, Int> {
     var open = List<NodeId>()
     for back in 0..s.tree.size[block.index] {
         let node = NodeId(index: block.index - back)
-        while let Some(scope) = open.last() {
-            if scope.index - s.tree.size[scope.index] < node.index {
+        while let Some(outer) = open.last() {
+            if outer.index - s.tree.size[outer.index] < node.index {
                 break
             }
             let _ = open.pop()
@@ -609,8 +609,8 @@ fn scope_ends(s: Syntax, block: NodeId, meter: inout Meter) -> Map<Int, Int> {
         match view.kind(s, node) {
             ScopeExpr => open.push(node)
             SpawnExpr => {
-                if let Some(scope) = open.last() {
-                    waits[node.index] = view.end(s, scope) - 1
+                if let Some(outer) = open.last() {
+                    waits[node.index] = view.end(s, outer) - 1
                 }
             }
             _ => {}
