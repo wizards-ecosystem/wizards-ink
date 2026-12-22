@@ -49,9 +49,10 @@ pub struct Summary {
     capture: crossing.Refused?
     behavior: Int
     origins: List<(Int, String)>
-    /// Where each effect enters the body: its effect, kind, name, reason, the call a handoff
-    /// goes through, and its byte offset. A known function's are its own, never its callers'.
-    sources: List<(Int, String, String, String, String, Int)>
+    /// Where each effect, or for None a suspension, enters the body: its kind, name, reason, the
+    /// call a handoff goes through, and its byte offset. A known function's are its own, never its
+    /// callers'.
+    sources: List<(Int?, String, String, String, String, Int)>
     /// For a function value, the effects of a value it may be that no source places, so its
     /// call or argument does.
     unplaced: List<Int>
@@ -659,8 +660,17 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     if builds_heap(r.p.found, s, body, node) {
         absorb(&w, frame, allocation())
     }
-    if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
+    let supervised = view.kind(s, node) == SuperviseExpr
+    if supervised || view.kind(s, node) == SpawnExpr {
         absorb(&w, frame, Summary(..nothing(), behavior: effect_rows.suspends))
+        let (kind, at) = if supervised {
+            ("supervise", Some(view.start(s, node)))
+        } else {
+            ("scope", scope_end(s, node))
+        }
+        if let Some(at) = at {
+            note(&w, frame, [None], (kind, "", "", ""), at)
+        }
     }
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
@@ -672,7 +682,11 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         if view.kind(s, node) == ClosureExpr {
             Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
-            absorb(&w, frame, inner)
+            // The task suspends inside its body, not the function that started it.
+            let sources = inner.sources.filter(
+                fn((entering, _, _, _, _, _)) { entering.is_some() },
+            )
+            absorb(&w, frame, Summary(..inner, sources))
             None
         }
     } else {
@@ -705,7 +719,8 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                     for branch in value_branches(s, node) {
                         if let Some(held) = valued(r, w, Some(branch)) {
                             let at = view.start(s, branch)
-                            note(&w, frame, held.ground, ("retained", "", "", ""), at)
+                            let what = ("retained", "", "", "")
+                            note(&w, frame, held.ground.map(Some), what, at)
                         }
                     }
                 }
@@ -713,6 +728,17 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             }
         }
     }
+}
+
+/// The last byte of the innermost `scope` around `task`, whose end waits for it.
+fn scope_end(s: Syntax, task: NodeId) -> Int? {
+    for index in task.index + 1..s.tree.size.len() {
+        let node = NodeId(index)
+        if view.kind(s, node) == ScopeExpr && index - s.tree.size[index] < task.index {
+            return Some(view.end(s, node) - 1)
+        }
+    }
+    None
 }
 
 fn allocation() -> Summary {
@@ -883,12 +909,21 @@ fn absorb(w: inout Walk, frame: Int, found: Summary) {
     )
 }
 
+/// Each effect of `ground`, and a suspension if `found` may suspend.
+fn entered(found: Summary, ground: List<Int>) -> List<Int?> {
+    var entered: List<Int?> = ground.map(Some)
+    if found.behavior & effect_rows.suspends != 0 {
+        entered.push(None)
+    }
+    entered
+}
+
 /// Each of `effects` enters the frame at `at` as `what`: a kind, a name, a reason and the call a
 /// handoff goes through.
 fn note(
     w: inout Walk,
     frame: Int,
-    effects: List<Int>,
+    effects: List<Int?>,
     what: (String, String, String, String),
     at: Int,
 ) {
@@ -898,10 +933,10 @@ fn note(
 }
 
 fn entering(
-    effects: List<Int>,
+    effects: List<Int?>,
     (kind, name, reason, via): (String, String, String, String),
     at: Int,
-) -> List<(Int, String, String, String, String, Int)> {
+) -> List<(Int?, String, String, String, String, Int)> {
     effects.map(fn(id) { (id, kind, name, reason, via, at) })
 }
 
@@ -1011,7 +1046,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let reached = r.summaries[callee]
             let name = r.p.found.fns[callee].name
             absorb(&w, frame, direct(reached))
-            note(&w, frame, reached.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(reached, reached.ground), ("call", name, "", ""), at)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     if let Some(written) = r.p.defaults[(callee, param)] {
@@ -1050,14 +1085,14 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                     argument(r, w, call.sources.get(param), args, receiver)
                         ?? default_value(r, callee, param)
                 absorb(&w, frame, found)
-                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
+                note(&w, frame, entered(found, found.unplaced), ("argument", name, "", ""), at)
             }
         }
         CallsBuiltin(builtin) => {
             let name = r.p.found.builtins[builtin].name
             let summary = builtin_summary(r.p.found, builtin)
             absorb(&w, frame, summary)
-            note(&w, frame, summary.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(summary, summary.ground), ("call", name, "", ""), at)
             for ty in cleanup_arguments(r.p.found, call) {
                 abandon(r, &w, frame, ty, ("handoff", name, at))
             }
@@ -1068,12 +1103,12 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let name = written_name(s, node)
             let row = supplied(signature.effects)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
-            note(&w, frame, row.ground, ("call", name, "", ""), at)
+            note(&w, frame, entered(row, row.ground), ("call", name, "", ""), at)
             for param in forwarded_params(r.p.found, signature) {
                 let found =
                     argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
                 absorb(&w, frame, found)
-                note(&w, frame, found.unplaced, ("argument", name, "", ""), at)
+                note(&w, frame, entered(found, found.unplaced), ("argument", name, "", ""), at)
             }
         }
         CallsValue(ty) => {
@@ -1092,7 +1127,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 note(
                     &w,
                     frame,
-                    held.unplaced,
+                    entered(held, held.unplaced),
                     ("call", name, "", ""),
                     view.start(s, branch),
                 )
@@ -1245,7 +1280,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
     let row = with_origins(effects, "supplied")
     Summary(
         ..row,
-        sources: entering(row.ground, ("contract", "", "", ""), declared.name_start),
+        sources: entering(row.ground.map(Some), ("contract", "", "", ""), declared.name_start),
         unplaced: [],
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
@@ -1555,7 +1590,7 @@ fn abandon(
         }
         absorb(&w, frame, summary)
         let what = ("close", found.defs[def].name, reason, via)
-        note(&w, frame, summary.ground, what, at)
+        note(&w, frame, entered(summary, summary.ground), what, at)
     }
 }
 

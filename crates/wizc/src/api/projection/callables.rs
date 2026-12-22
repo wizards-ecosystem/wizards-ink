@@ -1,10 +1,12 @@
 use crate::api::retirement::retire_text_collection;
 use crate::api::{
-    CallableFacts, CaptureOrigin, CloseFactReason, EffectSourceFact, EvidenceFact, SourceFactKind,
-    module_id,
+    CallableFacts, CaptureOrigin, CloseFactReason, EffectSourceFact, EnteringFact, EvidenceFact,
+    SourceFactKind, module_id,
 };
 use crate::ast;
-use crate::check::effects::{BehaviorFacet, CloseReason, EffectSource, SourceKind, SourceName};
+use crate::check::effects::{
+    BehaviorFacet, CloseReason, EffectSource, Entering, SourceKind, SourceName,
+};
 use crate::check::types::{Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
@@ -291,9 +293,14 @@ impl Projection<'_, '_> {
                 }
                 SourceKind::Contract => (SourceFactKind::Contract, None, None, None),
                 SourceKind::Retained => (SourceFactKind::Retained, None, None, None),
+                SourceKind::Scope => (SourceFactKind::Scope, None, None, None),
+                SourceKind::Supervise => (SourceFactKind::Supervise, None, None, None),
             };
-            let effect = world.effects.path(found.effect);
-            for text in [Some(effect), name, via].into_iter().flatten() {
+            let entering = match found.entering {
+                Entering::Effect(effect) => EnteringRow::Effect(world.effects.path(effect)),
+                Entering::Suspend => EnteringRow::Behavior(BehaviorFacet::Suspend.name()),
+            };
+            for text in [Some(entering.name()), name, via].into_iter().flatten() {
                 add_len(meter, &mut key_bytes, text.len())?;
             }
             let line = self
@@ -305,7 +312,7 @@ impl Projection<'_, '_> {
                 meter,
                 &mut rows,
                 &mut rows_capacity,
-                (effect, kind, name, reason, via, line),
+                (entering, kind, name, reason, via, line),
             )?;
         }
         meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
@@ -476,7 +483,14 @@ pub(super) fn copy_callable_facts(
         budget.work(1)?;
         admit_aggregate_owner(budget)?;
         let copied = EffectSourceFact {
-            effect: copy_prepaid_text(budget, &source.effect)?,
+            entering: match &source.entering {
+                EnteringFact::Effect(name) => {
+                    EnteringFact::Effect(copy_prepaid_text(budget, name)?)
+                }
+                EnteringFact::Behavior(name) => {
+                    EnteringFact::Behavior(copy_prepaid_text(budget, name)?)
+                }
+            },
             kind: source.kind,
             name: source
                 .name
@@ -525,8 +539,29 @@ pub(super) fn copy_callable_facts(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EnteringRow<'text> {
+    Effect(&'text str),
+    Behavior(&'text str),
+}
+
+impl<'text> EnteringRow<'text> {
+    fn name(self) -> &'text str {
+        let (Self::Effect(name) | Self::Behavior(name)) = self;
+        name
+    }
+
+    fn copied(self, budget: &dyn Budget) -> Result<EnteringFact, CompilerError> {
+        let name = copy_prepaid_text(budget, self.name())?;
+        Ok(match self {
+            Self::Effect(_) => EnteringFact::Effect(name),
+            Self::Behavior(_) => EnteringFact::Behavior(name),
+        })
+    }
+}
+
 type SourceRow<'text> = (
-    &'text str,
+    EnteringRow<'text>,
     SourceFactKind,
     Option<&'text str>,
     Option<CloseFactReason>,
@@ -535,7 +570,7 @@ type SourceRow<'text> = (
 );
 
 type SourceLine<'text> = (
-    &'text str,
+    EnteringRow<'text>,
     u32,
     SourceFactKind,
     Option<&'text str>,
@@ -553,11 +588,11 @@ fn first_lines(
     let mut keyed_capacity = 0;
     for (index, row) in rows.iter().enumerate() {
         budget.work(1)?;
-        let (effect, kind, name, reason, via, line) = *row;
+        let (entering, kind, name, reason, via, line) = *row;
         if index > 0 {
             let previous = rows[index - 1];
             if (previous.0, previous.1, previous.2, previous.3, previous.4)
-                == (effect, kind, name, reason, via)
+                == (entering, kind, name, reason, via)
             {
                 continue;
             }
@@ -566,18 +601,18 @@ fn first_lines(
             budget,
             &mut keyed,
             &mut keyed_capacity,
-            (effect, line, kind, name, reason, via),
+            (entering, line, kind, name, reason, via),
         )?;
     }
     budget.sort(u64_len(budget, keyed.len())?, key_bytes)?;
     keyed.sort_unstable();
     let mut facts = Vec::new();
     let mut capacity = 0;
-    for (effect, line, kind, name, reason, via) in keyed {
+    for (entering, line, kind, name, reason, via) in keyed {
         budget.work(1)?;
         admit_aggregate_owner(budget)?;
         let fact = EffectSourceFact {
-            effect: copy_prepaid_text(budget, effect)?,
+            entering: entering.copied(budget)?,
             kind,
             name: name
                 .map(|name| copy_prepaid_text(budget, name))

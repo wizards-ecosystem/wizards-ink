@@ -19,8 +19,8 @@ pub use slots::SlotEffects;
 pub(super) use solver::check;
 pub(super) use summary::OrderedSet;
 pub use summary::{
-    BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectSource, EvidenceSet,
-    FnEffects, SourceKind, SourceName,
+    BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectSource, Entering,
+    EvidenceSet, FnEffects, SourceKind, SourceName,
 };
 
 use std::collections::HashMap;

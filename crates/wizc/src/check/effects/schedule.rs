@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprKind, StmtKind};
+use crate::check::transaction::retire;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes, PatRes};
@@ -10,7 +11,9 @@ use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
-use super::{BehaviorFacet, CloseReason, FnEffects, SourceKind, SourceName};
+use super::{
+    BehaviorFacet, CloseReason, Entering, FnEffects, OrderedSet, SourceKind, SourceName,
+};
 
 enum Step<'statement> {
     Expr(ExprId, Position),
@@ -25,6 +28,8 @@ enum Step<'statement> {
     /// A default left out of a call, whose value reaches what it holds whatever its parameter does with it.
     Held(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
+    /// The end of a `scope`, back in the one around it.
+    LeaveScope(Option<ExprId>),
     Closure {
         expr: ExprId,
         position: Option<Position>,
@@ -132,7 +137,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.default_effects(callee, default)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Argument(SourceName::Fn(callee));
-                    self.note(&found.unplaced, kind, self.start(call))?;
+                    self.note(&found.unplaced, found.suspends(), kind, self.start(call))?;
                     retire_effects(self.budget, found)?;
                 }
                 Step::Held(callee, default) => {
@@ -143,6 +148,7 @@ impl<'budget> Walk<'budget> {
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?;
                 }
+                Step::LeaveScope(outer) => self.waiting = outer,
                 Step::Closure {
                     expr,
                     position,
@@ -154,6 +160,16 @@ impl<'budget> Walk<'budget> {
                         found.holds = self.held_by(expr)?;
                         self.place_fn_value(expr, position, found)?;
                     } else {
+                        // The task suspends inside its body, not the function that started it.
+                        let mut kept = OrderedSet::new_in(self.budget)?;
+                        for &source in &found.sources {
+                            self.budget.work(1)?;
+                            if source.entering != Entering::Suspend {
+                                kept.insert_in(self.budget, source)?;
+                            }
+                        }
+                        let all = std::mem::replace(&mut found.sources, kept);
+                        retire::finish(self.budget, all, Ok(()))?;
                         self.effects.absorb_in(self.budget, &found)?;
                         retire_effects(self.budget, found)?;
                     }
@@ -245,8 +261,16 @@ impl<'budget> Walk<'budget> {
                 }
             }
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
-            ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
+            ExprKind::Spawn(thunk) => {
+                if let Some(scope) = self.waiting {
+                    let end = self.ast.expr(scope).span.end.saturating_sub(1);
+                    self.note_entering(Entering::Suspend, SourceKind::Scope, end)?;
+                }
+                self.schedule_spawn(*thunk, pending)?;
+            }
             ExprKind::Supervise { policy, thunk } => {
+                let at = self.start(expr);
+                self.note_entering(Entering::Suspend, SourceKind::Supervise, at)?;
                 self.schedule_spawn(*thunk, pending)?;
                 if let Some(policy) = policy {
                     pending.push_value(*policy)?;
@@ -254,6 +278,8 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Scope { body } => {
                 let position = self.branch_position(expr, position)?;
+                let outer = self.waiting.replace(expr);
+                pending.push(|| Step::LeaveScope(outer))?;
                 pending.push(|| Step::Expr(*body, position))?;
             }
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
@@ -477,7 +503,7 @@ impl<'budget> Walk<'budget> {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
                     let kind = SourceKind::Call(self.written_name(expr));
-                    self.note(&found.unplaced, kind, self.start(expr))?;
+                    self.note(&found.unplaced, found.suspends(), kind, self.start(expr))?;
                     retire_effects(self.budget, found)?;
                 } else {
                     self.effects.unknown = true;
@@ -872,7 +898,7 @@ impl<'budget> Walk<'budget> {
             }
             _ => SourceKind::Call(name),
         };
-        self.note(&found.ground, kind, at)?;
+        self.note(&found.ground, found.suspends(), kind, at)?;
         self.budget.lookup(4)?;
         if let Some(resolution) = self.tables.call_resolutions.get(&expr)
             && let CallTarget::Fn(id) = resolution.target

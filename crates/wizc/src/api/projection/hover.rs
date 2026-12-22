@@ -1,4 +1,5 @@
 use crate::api::{CallableFacts, Hover, Location};
+use crate::ast::{ExprKind, PatKind};
 use crate::check::types::{InterfaceId, Ty, WithParams};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
@@ -12,6 +13,12 @@ use wizir::ids::{EnumId, FnId, StructId};
 use wizir::span::Span;
 
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
+
+const OWNED_RESOURCE: &str = "Owns a resource. Unless it is moved or taken apart first, it is closed at the end of its block, and on every other exit, a panic or a cancellation included.";
+const OWNED_PARTS: &str = "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included.";
+const BORROWED: &str = "Borrows what it holds. The caller has it back when this function returns; if this function panics or is cancelled instead, it closes the resources itself.";
+const READ: &str = "Reads what the caller keeps and closes.";
+const DISCARDED: &str = "A resource taken here is closed here, not at the end of the block.";
 
 impl Projection<'_, '_> {
     pub(super) fn hover_at(
@@ -192,11 +199,20 @@ impl Projection<'_, '_> {
                             self.openable(info.module, info.name_span)?,
                         )
                     }
-                    _ => (
-                        copy_prepaid_text(meter, "binding")?,
-                        String::new(),
-                        Some(self.locate(index, module.pat(pattern).span)?),
-                    ),
+                    _ => {
+                        let owned = self.holds_resource(index, offset, ty)?;
+                        let (what, docs) = match module.pat(pattern).kind {
+                            PatKind::Wildcard(_) if owned => ("discard", DISCARDED),
+                            PatKind::Wildcard(_) => ("discard", ""),
+                            _ if owned => ("binding", self.owned(ty)),
+                            _ => ("binding", ""),
+                        };
+                        (
+                            copy_prepaid_text(meter, what)?,
+                            copy_prepaid_text(meter, docs)?,
+                            Some(self.locate(index, module.pat(pattern).span)?),
+                        )
+                    }
                 };
                 let callable = self.type_callable(ty)?;
                 let ty = Some(self.show_at(index, offset, ty)?);
@@ -264,6 +280,63 @@ impl Projection<'_, '_> {
         })
     }
 
+    fn owned(&self, ty: &Ty) -> &'static str {
+        if self.view.checked.world.is_resource(ty) {
+            OWNED_RESOURCE
+        } else {
+            OWNED_PARTS
+        }
+    }
+
+    fn holds_resource(&self, index: usize, offset: u32, ty: &Ty) -> Result<bool, CompilerError> {
+        let world = &self.view.checked.world;
+        let bounds = self
+            .fn_at(index, offset)?
+            .map_or(&[][..], |id| world.fn_info(id).bounds.as_slice());
+        world.holds_resource_with_bounds_in(self.meter(), ty, bounds)
+    }
+
+    /// Who closes what the local `expression` names holds; nothing inside a closure, whose slots are its own.
+    fn local_ownership(
+        &self,
+        index: usize,
+        offset: u32,
+        expression: ExprId,
+        slot: u32,
+    ) -> Result<&'static str, CompilerError> {
+        let meter = self.meter();
+        let module = &self.view.modules[index].lowered.module;
+        meter.lookup(4)?;
+        let Some(ty) = self.view.checked.module_tables[index]
+            .expr_tys
+            .get(&expression)
+        else {
+            return Ok("");
+        };
+        if !self.holds_resource(index, offset, ty)? {
+            return Ok("");
+        }
+        let named = module.expr(expression).span;
+        for expr in &module.exprs {
+            meter.work(1)?;
+            if matches!(expr.kind, ExprKind::Closure { .. })
+                && expr.span.start <= named.start
+                && named.end <= expr.span.end
+            {
+                return Ok("");
+            }
+        }
+        let parameter = self.fn_at(index, offset)?.and_then(|id| {
+            let info = self.view.checked.world.fn_info(id);
+            info.params.get(slot as usize)
+        });
+        Ok(match parameter {
+            Some(parameter) if parameter.inout => BORROWED,
+            Some(parameter) if parameter.read => READ,
+            _ => self.owned(ty),
+        })
+    }
+
     fn expression_summary(
         &mut self,
         index: usize,
@@ -290,10 +363,13 @@ impl Projection<'_, '_> {
                 Some(self.builtin_facts(*id)?),
                 String::new(),
             ),
-            Some(NameRes::Local(_)) => (
+            Some(NameRes::Local(slot)) => (
                 copy_prepaid_text(meter, "binding")?,
                 self.expression_callable(index, expression, offset)?,
-                String::new(),
+                copy_prepaid_text(
+                    meter,
+                    self.local_ownership(index, offset, expression, *slot)?,
+                )?,
             ),
             Some(NameRes::Capture(_)) => (
                 copy_prepaid_text(meter, "capture")?,

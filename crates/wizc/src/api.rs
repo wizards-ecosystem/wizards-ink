@@ -722,10 +722,11 @@ pub struct CaptureOrigin {
     pub provenance: String,
 }
 
-/// One place an effect enters a function ([ADR-0243]).
+/// One place an effect, or the `suspend` behavior, enters a function ([ADR-0243]).
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct EffectSourceFact {
-    pub effect: String,
+    #[serde(flatten)]
+    pub entering: EnteringFact,
     pub kind: SourceFactKind,
     /// The callee, the callee an argument is passed to, or the resource closed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -738,6 +739,20 @@ pub struct EffectSourceFact {
     pub line: u32,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EnteringFact {
+    Effect(String),
+    Behavior(String),
+}
+
+impl std::fmt::Display for EnteringFact {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Effect(name) | Self::Behavior(name)) = self;
+        formatter.write_str(name)
+    }
+}
+
 // Declared in the order of their names, which is how every frontend sorts them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -747,6 +762,8 @@ pub enum SourceFactKind {
     Close,
     Contract,
     Retained,
+    Scope,
+    Supervise,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
@@ -786,6 +803,14 @@ impl std::fmt::Display for EffectSourceFact {
             (SourceFactKind::Retained, _) => write!(
                 formatter,
                 "returns, stores or passes on a function value (line {line}) that it does not call itself"
+            ),
+            (SourceFactKind::Scope, _) => write!(
+                formatter,
+                "waits for its tasks where their scope ends (line {line})"
+            ),
+            (SourceFactKind::Supervise, _) => write!(
+                formatter,
+                "waits for the body it supervises (line {line})"
             ),
         }
     }

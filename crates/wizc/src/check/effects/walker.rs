@@ -21,7 +21,7 @@ use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
     BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectAnalysis, EffectId,
-    EffectSet, EffectSource, FnEffects, SlotEffects, SourceKind, SourceName, ambient, module_ast,
+    EffectSet, EffectSource, Entering, FnEffects, SlotEffects, SourceKind, SourceName, ambient, module_ast,
     tables_of,
 };
 
@@ -91,6 +91,8 @@ pub(super) struct Walk<'budget> {
     erased: bool,
     /// What a call of a foreign declaration's wrapper is handed: each argument, or each branch that gives its value.
     callbacks: OrderedSet<u32>,
+    /// The innermost `scope` around the walk.
+    pub(super) waiting: Option<ExprId>,
     cleanup_shapes: &'budget RefCell<CleanupShapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
@@ -140,6 +142,7 @@ impl<'budget> Walk<'budget> {
             diagnostics,
             erased: false,
             callbacks,
+            waiting: None,
             cleanup_shapes,
             root: None,
         })
@@ -768,12 +771,12 @@ impl<'budget> Walk<'budget> {
                     self.budget.work(1)?;
                     let found = &analysis.fns[id.0 as usize];
                     self.absorb_direct(found)?;
-                    self.note(&found.ground, kind, at)?;
+                    self.note(&found.ground, found.suspends(), kind, at)?;
                 }
                 Close::Builtin(id) => {
                     let found = self.primitive_summary(world.builtin(id))?;
                     self.absorb_direct(&found)?;
-                    self.note(&found.ground, kind, at)?;
+                    self.note(&found.ground, found.suspends(), kind, at)?;
                     retire_effects(self.budget, found)?;
                 }
             }
@@ -801,19 +804,33 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// Notes that each of `effects` enters at `at` as `kind`.
+    /// Notes that each of `effects`, and a suspension if it `suspends`, enters at `at` as `kind`.
     pub(super) fn note(
         &mut self,
         effects: &EffectSet,
+        suspends: bool,
         kind: SourceKind,
         at: u32,
     ) -> Result<(), CompilerError> {
         for effect in effects.iter() {
-            self.budget.work(1)?;
-            self.effects
-                .sources
-                .insert_in(self.budget, EffectSource { effect, kind, at })?;
+            self.note_entering(Entering::Effect(effect), kind, at)?;
         }
+        if suspends {
+            self.note_entering(Entering::Suspend, kind, at)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn note_entering(
+        &mut self,
+        entering: Entering,
+        kind: SourceKind,
+        at: u32,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        self.effects
+            .sources
+            .insert_in(self.budget, EffectSource { entering, kind, at })?;
         Ok(())
     }
 
@@ -892,7 +909,7 @@ impl<'budget> Walk<'budget> {
         found: FnEffects,
     ) -> Result<(), CompilerError> {
         if self.report
-            && found.facets.contains(BehaviorFacet::Suspend)
+            && found.suspends()
             && self.callbacks.contains_in(self.budget, expr.0)?
             && !self.names_parameter(expr)?
         {
@@ -1128,12 +1145,12 @@ impl<'budget> Walk<'budget> {
             Position::PolyArg(call) => {
                 self.effects.absorb_in(self.budget, found)?;
                 let kind = SourceKind::Argument(self.call_name(call)?);
-                self.note(&found.unplaced, kind, self.start(call))?;
+                self.note(&found.unplaced, found.suspends(), kind, self.start(call))?;
             }
             Position::Callee => {
                 self.effects.absorb_in(self.budget, found)?;
                 let kind = SourceKind::Call(self.written_name(expr));
-                self.note(&found.unplaced, kind, self.start(expr))?;
+                self.note(&found.unplaced, found.suspends(), kind, self.start(expr))?;
             }
             Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
                 self.budget.work(1)?;
@@ -1147,7 +1164,8 @@ impl<'budget> Walk<'budget> {
                     self.report_escape(expr, found)?;
                 } else if stored {
                     self.retain_ground_origins(found)?;
-                    self.note(&found.ground, SourceKind::Retained, self.start(expr))?;
+                    let kind = SourceKind::Retained;
+                    self.note(&found.ground, false, kind, self.start(expr))?;
                 }
             }
         }

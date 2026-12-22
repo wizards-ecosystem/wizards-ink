@@ -31,10 +31,10 @@ pub struct Callable {
     behavior: List<String>
     unknown: Bool
     origins: List<(String, String, String)>
-    /// Each distinct source of each effect at its first line: the effect, the line, its kind,
-    /// name and reason, and the call a handoff goes through, ordered as written here. A callable
-    /// of another package has none.
-    sources: List<(String, Int, String, String, String, String)>
+    /// Each distinct source of each effect, or for None of a suspension, at its first line: the
+    /// effect, the line, its kind, name and reason, and the call a handoff goes through, ordered
+    /// as written here. A callable of another package has none.
+    sources: List<(String?, Int, String, String, String, String)>
     reserved: List<String>
     forwards: List<String>
     cleanup: List<String>
@@ -438,16 +438,16 @@ fn sources(
     found: World,
     summary: Summary,
     unit: diagnostics.Source,
-) -> List<(String, Int, String, String, String, String)> {
+) -> List<(String?, Int, String, String, String, String)> {
     let rows = summary
         .sources
         .map(
             fn((id, kind, name, reason, via, at)) {
-                (found.effects[id].path, kind, name, reason, via, at)
+                (id.map(fn(id) { found.effects[id].path }), kind, name, reason, via, at)
             },
         )
         .sorted()
-    var lines = List<(String, Int, String, String, String, String)>()
+    var lines = List<(String?, Int, String, String, String, String)>()
     for index in 0..rows.len() {
         let (authority, kind, name, reason, via, at) = rows[index]
         if index > 0 {
@@ -465,7 +465,7 @@ fn sources(
 
 /// What a source says of the function, as `wzi effects` and hover write it.
 pub fn source_phrase(
-    (_, line, kind, name, reason, via): (String, Int, String, String, String, String),
+    (_, line, kind, name, reason, via): (String?, Int, String, String, String, String),
 ) -> String {
     if kind == "call" {
         "calls {name} (line {line})"
@@ -475,6 +475,10 @@ pub fn source_phrase(
         "returns, stores or passes on a function value (line {line}) that it does not call itself"
     } else if kind == "contract" {
         "runs foreign code whose contract declares it (line {line})"
+    } else if kind == "scope" {
+        "waits for its tasks where their scope ends (line {line})"
+    } else if kind == "supervise" {
+        "waits for the body it supervises (line {line})"
     } else if reason == "borrowed" {
         "closes the {name} it borrows inout (line {line}) if it panics"
     } else if reason == "handoff" {
@@ -486,7 +490,7 @@ pub fn source_phrase(
 
 pub fn source_json(
     (authority, line, kind, name, reason, via): (
-        String,
+        String?,
         Int,
         String,
         String,
@@ -495,7 +499,10 @@ pub fn source_json(
     ),
 ) -> json.Value {
     var fields = [
-        tool_json.member("effect", json.Value.Text(authority)),
+        match authority {
+            Some(path) => tool_json.member("effect", json.Value.Text(path))
+            None => tool_json.member("behavior", json.Value.Text("suspend"))
+        },
         tool_json.member("kind", json.Value.Text(kind)),
     ]
     for (key, value) in [("name", name), ("reason", reason), ("via", via)] {

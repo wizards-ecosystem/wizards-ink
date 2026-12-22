@@ -1,6 +1,7 @@
 import std.json
 import tool_json
 import diagnostics
+import holds
 import query_authority
 import query_authority.Callable
 import query_accounting.Request
@@ -438,6 +439,52 @@ pub fn doc_comment(syntax: view.Syntax, start: Int) -> String {
     lines.reversed().join("\n")
 }
 
+let owned_resource = "Owns a resource. Unless it is moved or taken apart first, it is closed at the end of its block, and on every other exit, a panic or a cancellation included."
+
+let owned_parts = "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included."
+
+let borrowed = "Borrows what it holds. The caller has it back when this function returns; if this function panics or is cancelled instead, it closes the resources itself."
+
+let only_read = "Reads what the caller keeps and closes."
+
+let discarded = "A resource taken here is closed here, not at the end of the block."
+
+/// Who closes what the binding, name or `_` under the cursor holds; nothing for a name inside a
+/// closure, whose slots are its own.
+fn ownership(snapshot: Snapshot, syntax: view.Syntax, hit: Fact, discards: Bool) -> String {
+    let found = snapshot.analysis.program.world
+    let (bounds, params) = match hit.body.owner {
+        typed.Owner.OfFunction(id) =>
+            (found.fns[id].generics.bounds, found.fns[id].signature.params)
+        _ => ([], [])
+    }
+    if !holds.holds_resource(found, snapshot.analysis.held, hit.ty, bounds) {
+        return ""
+    }
+    if discards {
+        return discarded
+    }
+    let owned = match found.types.kind(hit.ty) {
+        types.Type.Nominal(def, _) if found.defs[def].close.is_some() => owned_resource
+        _ => owned_parts
+    }
+    let slot = match hit.body.names[hit.row] {
+        Some(typed.Resolution.LocalSlot(slot)) => slot
+        _ => return if hit.body.matched[hit.row].is_some() { owned } else { "" }
+    }
+    for index in hit.node.index + 1..hit.body.first + hit.body.closures.len() {
+        if hit.body.closures[index - hit.body.first].is_some()
+            && index - syntax.tree.size[index] < hit.node.index {
+            return ""
+        }
+    }
+    match params.get(slot).map(fn(param) { param.passing }) {
+        Some(world.Passing.Inout) => borrowed
+        Some(world.Passing.Read) => only_read
+        _ => owned
+    }
+}
+
 pub struct Hover {
     what: String
     ty: String?
@@ -476,9 +523,16 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     } else {
         position.expression ?? hit.node
     }
+    let bound = match hit.body.matched[hit.row] {
+        Some(typed.Matched.BindsSlot(_)) => true
+        _ => false
+    }
+    let discards = bound && view.text(syntax, hit.node) == "_"
     let what = match hit.body.names[hit.row] {
         Some(typed.Resolution.LocalSlot(_)) => "binding"
         Some(typed.Resolution.CaptureIndex(_)) => "capture"
+        _ if discards => "discard"
+        _ if bound => "binding"
         _ => "expression"
     }
     let at = Location(
@@ -491,7 +545,7 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
             what,
             ty: Some(found.display(generics(found, hit.body), hit.ty)),
             callable: query_authority.type_facts(found, hit.ty),
-            docs: "",
+            docs: ownership(snapshot, syntax, hit, discards),
             at: Some(at),
         ),
     )
