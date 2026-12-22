@@ -27,8 +27,11 @@ CHECKED = {"run": {
 TSC = ["tsc", "-p", ".", "--strict", "--noEmit", "false", "--noEmitOnError", "--rewriteRelativeImportExtensions",
        "--rootDir", ".", "--outDir", ".build"]
 
+HELP = "-h|--help|help|-V|--version|version"
+
 # `sources` are the endings of the files a person writes; whatever else a tool leaves in the directory is no new turn.
-# `tools` maps a command to the subcommands that check or run a program, None for all of them.
+# `tools` says when a command is a turn: always, except with a first argument in `quiet`, which reads no source; or,
+# for an interpreter that people also use for other work, only with an argument in `counted`. `refused` is not offered.
 # `runtime` names the tools whose installed files a running program needs. What the `empty` programs touch is what
 # the language itself touches, so the grader charges it to no attempt.
 LANGUAGES = {
@@ -43,7 +46,7 @@ LANGUAGES = {
             "test": {"wzi.toml": '[package]\nname = "empty"\nversion = "0.1.0"\nlevel = "2026"\n',
                      "src/main.wzi": 'fn main() {}\n\ntest "nothing" {\n    assert true\n}\n'},
         },
-        "tools": {"wzi": ["check", "run", "test", "build"]},
+        "tools": {"wzi": {"quiet": f"{HELP}|skill|explain|levels", "refused": "serve|lsp|mcp"}},
         "runtime": ["wzi"],
         "versions": [["wzi", "--version"]],
         "run": {"check": [["wzi", "check", "--deny-warnings", "main.wzi"]], "program": ["wzi", "run", "main.wzi"]},
@@ -59,12 +62,12 @@ LANGUAGES = {
             "run": {"main.py": ""},
             "test": {"pyproject.toml": "", "test_empty.py": "def test_nothing() -> None:\n    pass\n"},
         },
-        "tools": {"python3": None, "python": None, "mypy": None, "pytest": None},
+        "tools": {"python3": {"counted": "*.py|mypy|pytest|unittest"}, "mypy": {"quiet": HELP}, "pytest": {"quiet": HELP}},
         "runtime": ["python3"],
         "versions": [["python3", "--version"], ["mypy", "--version"], ["python3", "-m", "pytest", "--version"]],
         "run": {"check": [["mypy", "--strict", "main.py"]], "program": ["python3", "main.py"]},
         "test": {"check": [["mypy", "--strict", "."]],
-                 "program": ["python3", "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider"]},
+                 "program": ["python3", "-m", "pytest", "-v", "-s", "-p", "no:cacheprovider"]},
     },
     "typescript": {
         "name": "TypeScript",
@@ -83,11 +86,11 @@ LANGUAGES = {
                      "tsconfig.json": '{ "compilerOptions": { "module": "nodenext", "types": ["node"] } }\n',
                      "empty.test.ts": 'import { test } from "node:test";\n\ntest("nothing", () => {});\n'},
         },
-        "tools": {"tsc": None, "node": None},
+        "tools": {"tsc": {"quiet": f"{HELP}|-v|--init"}, "node": {"counted": "*.js|*.mjs|*.ts|--test"}},
         "runtime": ["node"],
         "versions": [["tsc", "--version"], ["node", "--version"]],
         "run": {"check": [TSC], "program": ["node", ".build/main.js"]},
-        "test": {"check": [TSC], "program": ["node", "--test", "--test-isolation=none", ".build/**/*.test.js"]},
+        "test": {"check": [TSC], "program": ["node", "--test", "--test-isolation=none", "--test-reporter=tap", ".build/**/*.test.js"]},
     },
     "go": {
         "name": "Go",
@@ -100,7 +103,7 @@ LANGUAGES = {
             "test": {"go.mod": "module empty\n\ngo 1.27\n", "empty.go": "package empty\n",
                      "empty_test.go": 'package empty\n\nimport "testing"\n\nfunc TestNothing(t *testing.T) {}\n'},
         },
-        "tools": {"go": ["vet", "build", "run", "test"]},
+        "tools": {"go": {"quiet": f"{HELP}|env"}, "gofmt": {"quiet": HELP}},
         "runtime": [],
         "versions": [["go", "version"]],
         "run": {"check": [["go", "vet", "."], ["go", "build", "-o", ".build/program", "."]],
@@ -119,7 +122,8 @@ LANGUAGES = {
             "test": {"Cargo.toml": '[package]\nname = "empty"\nversion = "0.1.0"\nedition = "2024"\n',
                      "src/lib.rs": "#[test]\nfn nothing() {}\n"},
         },
-        "tools": {"cargo": ["check", "build", "run", "test", "clippy"], "rustc": None},
+        "tools": {"cargo": {"quiet": f"{HELP}|--list"}, "rustc": {"quiet": f"{HELP}|-vV|--print|--explain"},
+                  "rustfmt": {"quiet": HELP}},
         "runtime": [],
         "versions": [["cargo", "--version"], ["rustc", "--version"]],
         "run": {"check": [["cargo", "check", "--offline", "--target-dir", ".build"]],
@@ -135,7 +139,7 @@ def variant(choices: dict, language: str):
 
 
 def load_tasks(directory: Path) -> list[dict]:
-    defaults = {"command": "run", "parts": {}, "files": {"else": {}}, "stdin": "", "exit": 0}
+    defaults = {"command": "run", "parts": {}, "files": {"else": {}}, "evidence": {"else": []}, "stdin": "", "exit": 0}
     tasks = [defaults | json.loads(path.read_text(encoding="utf-8")) | {"id": path.stem}
              for path in sorted(directory.glob("*.json"))]
     return [task for task in tasks if "waiting" not in task]
@@ -151,7 +155,7 @@ def locate(tool: str) -> Path:
     found = shutil.which(tool)
     if found is None:
         raise SystemExit(f"{tool} is not on the path")
-    if tool in ("cargo", "rustc"):
+    if tool in ("cargo", "rustc", "rustfmt"):
         # From the root, so that this repository's own toolchain file does not choose the version.
         sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd="/", capture_output=True, text=True, check=True)
         return Path(sysroot.stdout.strip()) / "bin" / tool

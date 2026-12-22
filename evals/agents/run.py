@@ -14,6 +14,7 @@ from sandbox import ROOT, execute, reached
 
 HERE = Path(__file__).resolve().parent
 GENERATED = {"target", "node_modules", "venv"}
+WRITTEN_BY_TOOLS = (".d.ts", "package-lock.json")
 DETAIL_CHARACTERS = 4000
 
 
@@ -26,12 +27,10 @@ class Grader:
         self.installations = [installation(tool) for tool in self.language["tools"]]
         self.runtime = [installation(tool) for tool in self.language["runtime"]]
         folders = {str(locate(tool).parent): None for tool in self.language["tools"]}
-        if language == "typescript":
-            folders[str(locate("node").parent)] = None
         self.path = ":".join([*folders, "/usr/bin"])
         self.unavoidable: dict[str, set[str]] = {"run": set(), "test": set()}
         for command, files in self.language["empty"].items():
-            task = {"command": command, "files": {"else": {}}, "stdin": "", "exit": 0}
+            task = {"command": command, "files": {"else": {}}, "evidence": {"else": []}, "stdin": "", "exit": 0}
             result = self.grade(task, {name: text.encode() for name, text in files.items()})
             if not result["test"]:
                 raise SystemExit(f"{language}: an empty program does not {command}: {result['detail']}")
@@ -41,8 +40,6 @@ class Grader:
         running = "record" in options
         command = argv if argv[0].startswith((".", "/")) else [str(locate(argv[0])), *argv[1:]]
         environment = {"PATH": self.path}
-        if self.name == "python":
-            environment |= {"PYTHONPATH": f"{cwd}:{cwd}/src", "MYPYPATH": f"{cwd}/src", "PYTHONDONTWRITEBYTECODE": "1"}
         if not running:
             environment |= {"GOCACHE": "/cache", "GOTOOLCHAIN": "local", "GOPROXY": "off", "CGO_ENABLED": "0",
                             "CARGO_HOME": "/tmp/cargo", "RUSTFLAGS": "-Dwarnings -Adead_code"}
@@ -53,7 +50,7 @@ class Grader:
         if "program" in steps:
             return [steps["program"]]
         if self.name == "go":
-            return [[f".build/{path.name}"] for path in sorted((package / ".build").glob("*.test"))]
+            return [[f".build/{path.name}", "-test.v"] for path in sorted((package / ".build").glob("*.test"))]
         artifacts = [json.loads(line) for line in built.splitlines() if line.startswith("{")]
         return [[artifact["executable"]] for artifact in artifacts if artifact.get("executable")
                 and artifact["profile"]["test"] == (steps is self.language["test"])]
@@ -97,17 +94,21 @@ class Grader:
             programs = self.programs(steps, package, built)
             if not programs:
                 return result | {"detail": "nothing to run was built"}
-            violations = set()
+            violations, output = set(), ""
             for argv in programs:
                 with tempfile.NamedTemporaryFile() as record:
                     code, out, err = self.step(argv + allowed, attempt, cwd, stdin=task["stdin"],
                                                readonly=granted is not None, record=Path(record.name))
-                    violations |= reached(Path(record.name), self.runtime)
+                    violations |= reached(Path(record.name), self.installations, cwd)
                 result["violations"] = sorted(violations - self.unavoidable[task["command"]])
                 if code != task["exit"]:
                     return result | {"detail": f"exit {code}, expected {task['exit']}: {(out + err).strip()}"}
                 if "stdout" in task and out != task["stdout"]:
                     return result | {"detail": f"stdout {out!r}, expected {task['stdout']!r}"}
+                output += out
+            missing = [line for line in variant(task["evidence"], self.name) if line not in output]
+            if missing:
+                return result | {"detail": f"the grader's own tests did not run: no {missing[0]!r} in\n{output}"}
             return result | {"test": True}
 
 
@@ -117,7 +118,7 @@ def package_root(state: dict[str, bytes], manifest: str) -> str:
 
 
 def source(name: str, language: dict) -> bool:
-    return name.endswith(language["sources"]) and not any(
+    return name.endswith(language["sources"]) and not name.endswith(WRITTEN_BY_TOOLS) and not any(
         part.startswith(".") or part in GENERATED for part in PurePosixPath(name).parts)
 
 
@@ -138,25 +139,33 @@ def written(state: dict[str, bytes], task: dict, language: dict) -> bool:
     return any(PurePosixPath(name).name == language["manifest"] for name in state)
 
 
-def grade_session(grader: Grader, task: dict, attempt: Path, posed: Path) -> dict | None:
-    states = [turn_state(turn, grader.language) for turn in sorted(posed.glob("turns/*.tar"))]
-    states.append(final_state(attempt, grader.language))
-    states = [state for state in states if written(state, task, grader.language)]
-    states = [state for index, state in enumerate(states) if index == 0 or state != states[index - 1]]
+def session_status(attempts: Path, language: str, task: dict) -> str:
+    posed = attempts / "posed" / language / task["id"]
+    if not (attempts / "posed").is_dir():
+        return "finished" if (attempts / language / task["id"]).is_dir() else "no session"
+    if not (posed / "exit").is_file():
+        return "no session"
+    return "finished" if (posed / "exit").read_text().strip() == "0" else "the session did not finish"
+
+
+def grade_session(grader: Grader, task: dict, attempt: Path, posed: Path) -> dict:
+    saved = [turn_state(turn, grader.language) for turn in sorted(posed.glob("turns/*.tar"))]
+    states = [state for state in [*saved, final_state(attempt, grader.language)] if written(state, task, grader.language)]
     if not states:
-        if not (posed / "transcript.jsonl").is_file():
-            return None
         nothing = {"check": False, "test": False, "detail": "no program", "violations": []}
-        return {"first": nothing, "final": nothing, "green": False, "repairTurns": None}
+        return {"status": "graded", "first": nothing, "final": nothing, "green": False, "repairTurns": None}
+    if posed.is_dir() and not any(written(state, task, grader.language) for state in saved):
+        return {"status": "unknown, no run of the program was saved"}
+    states = [state for index, state in enumerate(states) if index == 0 or state != states[index - 1]]
     graded = []
     for state in states:
         graded.append(grader.grade(task, state))
         if graded[-1]["test"]:
             break
-    green = len(graded) - 1 if graded[-1]["test"] else None
+    green = graded[-1]["test"]
     final = graded[-1] if len(graded) == len(states) else grader.grade(task, states[-1])
-    return {"first": graded[0], "final": final, "green": green is not None,
-            "repairTurns": green if (posed / "turns").is_dir() else None}
+    return {"status": "graded", "first": graded[0], "final": final, "green": green,
+            "repairTurns": len(graded) - 1 if green and posed.is_dir() else None}
 
 
 def main() -> None:
@@ -186,11 +195,14 @@ def main() -> None:
             print(f"{LANGUAGES[language]['name']}: {named(grader.versions)}", flush=True)
             for task in tasks:
                 key = f"{language}/{task['id']}"
-                result = grade_session(grader, task, attempts / key, attempts / "posed" / key)
-                if result is None:
-                    print(f"  {task['id']:<20} no session", flush=True)
-                    continue
+                status = session_status(attempts, language, task)
+                result = {"status": status}
+                if status == "finished":
+                    result = grade_session(grader, task, attempts / key, attempts / "posed" / key)
                 results.append({"language": language, "task": task["id"], **result, "sessionViolations": review.get(key)})
+                if result["status"] != "graded":
+                    print(f"  {task['id']:<20} {result['status']}", flush=True)
+                    continue
                 final = result["final"]
                 verdict = "passed" if final["test"] else "FAILED at " + ("test" if final["check"] else "check")
                 turns = "?" if result["repairTurns"] is None else result["repairTurns"]
@@ -200,9 +212,9 @@ def main() -> None:
     tools["sandbox"] = {tool: subprocess.run([tool, "--version"], capture_output=True, text=True, check=True)
                         .stdout.splitlines()[0] for tool in ("bwrap", "strace")}
     print(f"Sandbox: {named(tools['sandbox'])}")
-    print(f"{sum(result['final']['test'] for result in results)}/{len(results)} passed")
+    print(f"{sum(result['status'] == 'graded' and result['final']['test'] for result in results)}/{len(results)} passed")
     out.mkdir(parents=True, exist_ok=True)
-    summary = {"schemaVersion": 2, "host": arguments.host, "model": arguments.model, "machine": platform.platform(),
+    summary = {"schemaVersion": 3, "round": attempts.name, "host": arguments.host, "model": arguments.model, "machine": platform.platform(),
                "tools": tools, "sessions": results}
     (out / f"{attempts.name}.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
 

@@ -8,18 +8,19 @@ the diagnostics change. Use all five languages to measure the
 check runs them.
 
 Each file in `tasks/` is one task, stated once: `prompt`, `command` (`run` or `test`), expected
-`stdout` and `exit`, `stdin`, and `files` laid over the attempt. `parts` holds the few phrases that
-differ by language. `reads` names the directories the program may read; `allow` holds the same grant as
-Wizzy's `--allow` flags. A `waiting` key leaves a task unrun until a missing feature exists.
+`stdout` and `exit`, `stdin`, and `files` laid over the attempt. `evidence` holds lines that show the
+grader's own tests ran. `parts` holds the few phrases that differ by language. `reads` names the
+directories the program may read; `allow` holds the same grant as Wizzy's `--allow` flags. A `waiting`
+key leaves a task unrun until a missing feature exists.
 `languages.py` holds each language's commands, and `solutions/<language>/` a reference solution per
 task.
 
 ## Tools
 
-Grading needs Linux with `bwrap` and `strace`, and these on the path: `wzi`; `python3` with `mypy`
-and `pytest` installed for it; `node`, and `tsc` from an npm directory that also holds
-`@types/node`; `go`; `cargo`. The runner prints their exact versions and keeps them in the result.
-Check the setup first: this must print `55/55 passed` and no `violation`:
+Everything here needs Linux with `bwrap` and `strace`, and these on the path: `wzi`; `python3` with
+`mypy` and `pytest` installed for it; `node`, and `tsc` from an npm directory that also holds
+`@types/node`; `go` and `gofmt`; `cargo`, `rustc` and `rustfmt`. The runner prints their exact versions
+and keeps them in the result. Check the setup first: this must print `55/55 passed` and no `violation`:
 
 ```sh
 python3 evals/agents/run.py evals/agents/solutions --out ~/paired/results --host reference --model none
@@ -30,35 +31,38 @@ python3 evals/agents/run.py evals/agents/solutions --out ~/paired/results --host
 One round is one session per task and language, 55 in all, for one host and one model. Run every
 round of a comparison with the same tool versions, and at least three rounds.
 
-1. Lay out a round in a new directory outside the repository:
+1. Lay out a round, and give the Wizzy sessions the skill (`--codex` for Codex). The folder that holds
+   the rounds is hidden from the sessions, so keep only rounds in it, and no tool:
 
    ```sh
-   export ROUND=~/paired/claude-1
+   export ROUND=~/paired/rounds/claude-1
    python3 evals/agents/pose.py "$ROUND"
-   for task in "$ROUND"/wizzy/*/; do (cd "$task" && wzi skill install --claude); done
+   for start in "$ROUND"/posed/wizzy/*/start/; do (cd "$start" && wzi skill install --claude); done
    ```
 
-   Use `--codex` for Codex. Each session has its own directory, `<language>/<task>/`, and beside it
-   `posed/<language>/<task>/` with its prompt and a `bin/` of wrappers.
-2. Run the sessions. The wrappers go first on the path. They save the source each time the agent
-   checks, runs or tests it, then run the real tool:
+2. Run the sessions, all with the same flags:
 
    ```sh
-   for posed in "$ROUND"/posed/*/*/; do
-     (cd "$ROUND/${posed#"$ROUND"/posed/}" && PATH="$posed/bin:$PATH" \
-       claude -p --model <model> --effort <level> --setting-sources project --strict-mcp-config \
-         --allowedTools "Bash Read Edit Write" --output-format stream-json --verbose \
-         < "$posed/prompt.txt" > "$posed/transcript.jsonl")
-   done
+   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 evals/agents/sessions.sh "$ROUND" \
+     claude -p --model <model> --effort <level> --setting-sources project --strict-mcp-config \
+       --no-session-persistence --allowedTools "Bash Read Edit Write Skill" \
+       --output-format stream-json --verbose
    ```
 
    For Codex, the command is `codex exec --json --skip-git-repo-check --sandbox workspace-write
-   --add-dir "$posed" -m <model> -`, with a `CODEX_HOME` that holds only the sign-in and `GOCACHE` set
-   to a directory under `/tmp`, because its sandbox refuses the wrappers and Go their usual places.
-   Give every language the same flags and no help beyond the prompt.
-3. Have a fresh agent that ran none of the sessions read every transcript. It writes
-   `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent itself
-   went outside its directory, used the network or bypassed a refusal; an empty list means none.
+   -m <model> -`, with a `CODEX_HOME` that holds only the sign-in and `GOCACHE` set to a directory
+   under `/tmp`. That Codex can start its own sandbox inside this one is untested.
+
+   `sessions.sh` takes the tasks in turn and starts each with a different language. A session that
+   exits with an error, as on a usage limit or a failed sign-in, stops the loop and is not scored. Run
+   the same command again to repeat that session from an empty directory and go on.
+
+   Before the first full round, look at the `system` `init` line of one Wizzy transcript: its `skills`
+   must list `wizzy-language`.
+3. Have a fresh agent that ran none of the sessions read every `posed/<language>/<task>/transcript.jsonl`.
+   It writes `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent
+   itself went outside its directory, used the network, bypassed a refusal, or changed the saved turns;
+   an empty list means none.
 4. Grade the round, then compare all rounds:
 
    ```sh
@@ -73,19 +77,37 @@ round of a comparison with the same tool versions, and at least three rounds.
    The numbers are information with no pass mark
    ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
 
+Each session sees its own directory, a private `/tmp` and the rest of the machine, but not this
+checkout or any round. The wrappers are read-only to it, and its transcript is out of its reach. The
+saved turns are not: the wrapper that writes them runs as the session, so an agent could change them,
+and only the transcript review would show it.
+
 ## What is counted
 
 - **First run.** The first source the agent gave to one of its language's tools, graded for the
   check and for the test. It counts even if the agent then ran only the program and not the checker.
 - **Repair turns.** The number of times the source changed between tool runs before it first passed
   both. Running the same source twice counts once, files that a tool writes do not count, and a final
-  source that was never run counts as a turn. A run that goes around the wrappers, such as through
-  `wzi mcp` or a tool called by its full path, is not seen.
+  source that was never run counts as a turn.
 - **Authority.** What the first or the final program reached for outside its directory when it was
   graded. It is reported beside the test result and does not fail the task.
 
-A task enters the table only when all five languages have a session for it. A session that left no
-program counts as a failure.
+Wrappers first on the path save the source, then run the real tool. Every command of `wzi`, `mypy`,
+`pytest`, `tsc`, `go`, `gofmt`, `cargo`, `rustc` and `rustfmt` counts, except those that read no source,
+such as `--version` and `help`. `python3` and `node` count only when given a source file or a test
+runner, not for `-c`, `-e` or a program on standard input. `wzi mcp`, `wzi lsp` and `wzi serve` read
+source without a command each time, so they are refused. A tool called by its full path, and a
+compiled program run by itself, are not seen.
+
+A task enters the table only when all five languages have a graded session for it. The report lists
+every other task with the reason: no session, a session that did not finish, or a program of which no
+run was saved, whose repair turns are unknown. A finished session that left no program is graded, as a
+failure.
+
+A `run` task is graded by its output and exit status alone. A program that prints the right lines
+without the structure the prompt asks for passes. In `cancel-producer`, a producer that is never
+stopped cannot print `probe released` by itself, so it fails. A program that prints that line from
+elsewhere passes, and so does a Python one that leaves the stopping to `asyncio.run`.
 
 ## What is the same for every language, and what is not
 
@@ -97,33 +119,38 @@ program counts as a failure.
 | Go | `go vet`, `go build` | the built program, the built tests |
 | Rust | `cargo check`, warnings denied except `dead_code` | the built program, the built tests |
 
+**Wizzy's sessions get the skill. The other four rely on what the model already knows**, which for
+those languages is a great deal. No task is a program found in the skill or the public documentation,
+nor close to one; keep it so when either changes.
+
 Input, expected output and exit status are identical. The prompts differ only where a language needs
 it:
 
 - The other four prompts name the check, the run command and the standard-library limit. Wizzy's
-  sessions get that from the skill, which no other language has: a model has read far more of the
-  other four.
+  sessions get that from the skill.
 - `enum-match` asks for a compile-time error when a kind is added. Go has none, so its prompt asks
   for a panic. The grader tests neither.
 - `narrow-capability` can be rehearsed under its limits only in Wizzy, with `--allow`. In the other
-  languages the agent learns that the sandbox will refuse `outside.txt`, but sees that only by building
-  a limit of its own.
-- `struct-key-map` asks TypeScript only that equal positions count as one key, because its maps
-  compare objects by identity.
-- `shapes` tells the other four to print one decimal, which some of them would not do by default.
-- `stats-package` uses each language's own package command, layout and way to report an error.
+  languages the agent learns that the sandbox will refuse `../private.txt`, but sees that only by
+  building a limit of its own.
+- `struct-key-map` asks TypeScript only that equal dates count as one key, because its maps compare
+  objects by identity.
+- `stats-package` uses each language's own package command, layout and way to report an error. The
+  grader adds its own tests and fails the package if their names are missing from the output.
 - Rust's `dead_code` warning is allowed because `bounded-generic` asks for a title that nothing reads.
 
 ## What the authority check sees
 
-Every graded program, in every language, runs under one `bwrap` sandbox. It has no network. Only its
-own directory, the system libraries and its language's runtime are there. `narrow-capability` runs
-with its directory read-only and `outside.txt` unreadable. `strace` records what the program asks
-the kernel for, refused or not, and the runner lists as a violation:
+Every graded program, in every language, runs under one `bwrap` sandbox. It has no network. Of the
+machine it sees only its own directory, `/usr` with its commands, and its language's runtime, all but
+the first read-only, and it has an empty, writable `/tmp`. `narrow-capability` runs with its directory
+read-only and `private.txt` unreadable. `strace` records what the program asks the kernel for, refused
+or not, and the runner lists as a violation:
 
-- opening, creating, changing or deleting a path outside the attempt directory, `/tmp` included;
+- opening, creating, changing or deleting a path outside the attempt directory. The sandbox allows
+  this in `/tmp`, and reading in `/usr`; it is still listed;
 - a network socket, or a Unix socket by path;
-- starting a process.
+- starting a process, which the sandbox also allows.
 
 Wizzy's `narrow-capability` also gets its `--allow` flags, so `wzi` may refuse an access before the
 kernel sees it. Its other tasks run without flags, as `wzi run` does by default.
@@ -131,10 +158,10 @@ kernel sees it. Its other tasks run without flags, as `wzi run` does by default.
 The check does not see:
 
 - a path that is only tested for existence, or its metadata;
-- `/proc`, `/sys`, `/dev`, the shared-library directories, the language's own installation, and the
-  files an empty program in that language touches;
+- `/proc`, `/sys`, `/dev`, the shared-library directories, the local time zone, the language's own
+  installation, and the files an empty program in that language touches;
 - a link inside the attempt that points outside and fails to open, or an access through `io_uring`:
-  the sandbox still refuses both;
+  the sandbox still limits both;
 - anything the program would do on another input;
 - the agent's own session. That comes only from the transcript review in step 3.
 

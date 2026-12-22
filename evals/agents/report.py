@@ -24,13 +24,15 @@ def standing(values: dict[str, int], higher_is_better: bool) -> str:
 
 def table(host: str, model: str, records: list[dict]) -> str:
     sessions: dict[str, list[dict]] = {language: [] for language in LANGUAGES}
-    unpaired = 0
+    left_out = []
     for record in records:
         found = {(row["task"], row["language"]): row for row in record["sessions"]}
         for task in sorted({task for task, _ in found}):
-            rows = [found.get((task, language)) for language in LANGUAGES]
-            if None in rows:
-                unpaired += 1
+            rows = [found.get((task, language), {"status": "no session"}) for language in LANGUAGES]
+            reasons = [f"{details['name']}: {row['status']}" for details, row in zip(LANGUAGES.values(), rows)
+                       if row["status"] != "graded"]
+            if reasons:
+                left_out.append(f"- {record['round']}, {task}. {'; '.join(reasons)}.")
                 continue
             for language, row in zip(LANGUAGES, rows):
                 sessions[language].append(row)
@@ -40,7 +42,9 @@ def table(host: str, model: str, records: list[dict]) -> str:
     for tools in sorted({"; ".join(map(named, record["tools"].values())) for record in records}):
         lines.append(f"Tools: {tools}.")
     count = len(sessions["wizzy"])
-    lines += ["", f"{count} paired sessions per language; tasks left out because a language has no session: {unpaired}.", ""]
+    lines += ["", f"{count} paired sessions per language.", ""]
+    if left_out:
+        lines += ["Left out of the comparison:", "", *left_out, ""]
     if not count:
         return "\n".join(lines)
     shared = green_in_all(sessions)
