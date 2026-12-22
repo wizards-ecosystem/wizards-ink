@@ -180,7 +180,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 return Err(format!("no predecessor for instruction {pc}"));
             }
             if pc > 0 && self.compiler.channels && flowing {
-                self.collect_retired(None);
+                self.collect_retired(None, false);
             }
             match op {
                 Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
@@ -218,7 +218,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     if self.compiler.program.world.builtins[id.0 as usize].row.kind
                         == wizir::builtin::Builtin::Panic =>
                 {
-                    self.checkpoint();
                     self.panic(reg)?;
                 }
                 Op::Panic(reg) => self.panic(reg)?,

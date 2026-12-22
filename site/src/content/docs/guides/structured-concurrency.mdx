@@ -13,7 +13,10 @@ leaves out.
 
 Leaving a `scope`, by falling off its end, returning or failing, first waits for every
 task it started. The first task to panic cancels its siblings; the scope waits for them to
-finish cleaning up, then the panic propagates out of the `scope` expression. Cancellation
+finish cleaning up, then the panic propagates out of the `scope` expression. With nested
+scopes, or when the owner is itself cancelled or closing something, a failure can today be
+reported in a different order or lost
+([project status](../../project/status/#known-defects-and-limitations)). Cancellation
 is delivered at every suspension point and every scheduling check, so a task in a tight
 loop is still cancelled. A scope is left with a task still alive only when nothing in the
 program can run: the task passes to the scope above, or, in the root's own scopes, stays

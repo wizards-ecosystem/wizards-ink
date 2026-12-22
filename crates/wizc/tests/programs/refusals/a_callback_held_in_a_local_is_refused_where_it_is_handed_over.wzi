@@ -7,11 +7,25 @@ component formatter from "formatter.wasm" {
     fn echo(text: String) -> String
 }
 
+fn quiet() {}
+
+fn tick(f: fn() = (quiet)) {
+    f()
+}
+
 fn main() uses io {
-    let log = fn(line: String) {
-        print(line)
-        let _ = io.read_line()
-    }
+    let log =
+        fn(line: String) {
+            print(line)
+            let _ = io.read_line()
+        }
     let plugin = formatter.instantiate(log: log) //~ ERROR callback-suspends
     print(plugin.echo("x"))
+    let steady = formatter.instantiate(
+        log: fn(line: String) {
+            tick()
+            print(line)
+        },
+    )
+    print(steady.echo("y"))
 }

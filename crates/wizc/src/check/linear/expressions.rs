@@ -47,10 +47,7 @@ impl<'budget> Walk<'budget> {
                 args,
                 optional,
                 ..
-            } => {
-                let callee = Span::new(span.start, name.span.end);
-                self.start_method_call(expr, *base, callee, args, *optional, work)?;
-            }
+            } => self.start_method_call(expr, *base, name.span, args, *optional, work)?,
             ExprKind::Call { callee, args, .. } => {
                 self.start_call(expr, *callee, args, work)?;
             }
@@ -194,7 +191,7 @@ impl<'budget> Walk<'budget> {
         &mut self,
         expr: ExprId,
         base: ExprId,
-        callee: Span,
+        name: Span,
         args: &'budget [ast::Arg],
         optional: bool,
         work: &mut Work<'budget>,
@@ -208,7 +205,7 @@ impl<'budget> Walk<'budget> {
         })?;
         let usage = match self.receiver_passing(expr)? {
             ReceiverPassing::CallableField => {
-                self.read_callable_field(expr, base, callee, optional)?;
+                self.read_callable_field(expr, base, name, optional)?;
                 self.callable_receiver_use(base)?
             }
             ReceiverPassing::Inout => {
@@ -233,7 +230,7 @@ impl<'budget> Walk<'budget> {
         &mut self,
         expr: ExprId,
         base: ExprId,
-        callee: Span,
+        name: Span,
         optional: bool,
     ) -> Result<()> {
         let mut whole = optional;
@@ -253,6 +250,7 @@ impl<'budget> Walk<'budget> {
             if !whole && let Some(field) = self.tables.field_resolutions.get(&expr) {
                 path.push(self.budget, *field)?;
             }
+            let callee = Span::new(self.expr_span(expr)?.start, name.end);
             self.read_path(slot, path.as_slice(), callee)?;
         }
         path.finish(self.budget)

@@ -1,0 +1,20 @@
+closed return body
+closed return child
+closed return older
+closed break body
+closed break child
+closed break round
+after the loop
+closed break older
+closed continue body 0
+closed continue child 0
+closed continue round 0
+closed continue body 1
+closed continue child 1
+closed continue round 1
+after the rounds
+closed continue older
+closed try body
+closed try child
+closed try older
+refused

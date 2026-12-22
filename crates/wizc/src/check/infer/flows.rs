@@ -173,12 +173,23 @@ impl Checker<'_> {
         }
     }
 
-    /// A constant's rows are the union of those of the function values that reach it, all known since it holds no closure.
-    pub(super) fn settle_constant_rows(&mut self) -> CheckResult<()> {
+    /// Whether `ty` is a function type whose own row is not decided yet.
+    pub(super) fn has_open_row(&self, ty: &Ty) -> CheckResult<bool> {
+        let shallow = self.shallow(ty)?;
+        let open = match &shallow {
+            Ty::Fn(_, _, row) => matches!(self.unifier.row_in(row, self.budget)?, Row::Var(_)),
+            _ => false,
+        };
+        retire::finish(self.budget, shallow, Ok(open))
+    }
+
+    /// A constant's rows are the union of those of the function values that reach it, all known since it holds no closure;
+    /// `from` is its first flow.
+    pub(super) fn settle_constant_rows(&mut self, from: usize) -> CheckResult<()> {
         for check in std::mem::take(&mut self.row_checks) {
             self.settle_row_check(&check)?;
         }
-        for index in 0..self.flows.len() {
+        for index in from..self.flows.len() {
             self.budget.work(1)?;
             let own = self.unifier.row_in(&self.flows[index].own, self.budget)?;
             if matches!(own, Row::Var(_)) {
@@ -189,7 +200,7 @@ impl Checker<'_> {
         }
         let mut reached: Vec<(u32, crate::check::effects::EffectSet)> = Vec::new();
         let mut capacity = 0;
-        for index in 0..self.flows.len() {
+        for index in from..self.flows.len() {
             self.budget.work(1)?;
             let Row::Var(var) = self.unifier.row_in(&self.flows[index].row, self.budget)? else {
                 continue;

@@ -1,0 +1,92 @@
+// run
+// rules: R-DEADLOCK, R-SCOPE, R-CHILD-FAIL, P-NET
+// A failing task's scope exit deadlocks with an acceptor and a reader stuck in their closes, so both stay
+// with the task. Its cleanup closes the near end, which ends the read; while the task sleeps in a later
+// close, the reader's close panics inside a scope whose acceptor never returns. When the task finishes
+// nothing is ready, but a deadlock would wake the reader first, so the task waits: the reader's failure
+// joins the task's primary, and the root, held for that failure, takes the deadlock with it suppressed.
+import std.net
+import std.time
+
+resource Acceptor {
+    listener: net.Listener
+}
+
+fn close(acceptor: Acceptor) uses io, net.listen {
+    match acceptor {
+        Acceptor(listener: listener) => {
+            var held = listener
+            let _ = net.accept(&held)
+            print("never accepted")
+        }
+    }
+}
+
+resource Reader {
+    socket: net.Socket
+    listener: net.Listener
+}
+
+fn close(reader: Reader) uses io, net.listen, time {
+    match reader {
+        Reader(socket: socket, listener: listener) => {
+            var held = socket
+            match net.read(&held, 16) {
+                Ok(bytes) => print("read {bytes.len()} bytes")
+                Err(_) => print("read failed")
+            }
+            scope {
+                let _ = spawn accept_forever(listener)
+                time.sleep_ms(1)
+                panic("reader")
+            }
+        }
+    }
+}
+
+resource Slow {
+    name: String
+}
+
+fn close(slow: Slow) uses io, time {
+    match slow {
+        Slow(name: name) => {
+            time.sleep_ms(5)
+            print("closed {name}")
+        }
+    }
+}
+
+fn accept_forever(listener: net.Listener) uses io, net.listen {
+    let acceptor = Acceptor(listener: listener)
+}
+
+fn read_on_close(reader: Reader) uses io, net.listen, time {
+    let held = reader
+}
+
+fn fail(near: net.Socket, reader: Reader, idle: net.Listener) uses io, net.listen, time {
+    let slow = Slow(name: "slow")
+    let closing = near
+    scope {
+        let _ = spawn accept_forever(idle)
+        let _ = spawn read_on_close(reader)
+        time.sleep_ms(1)
+        panic("doomed")
+    }
+}
+
+fn main(caps: Caps) uses io, net, time {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    var listener = net.listen(host, 0).unwrap()
+    let first = net.listen(host, 0).unwrap()
+    let second = net.listen(host, 0).unwrap()
+    let port = net.local_port(listener)
+    let near = net.connect(host, port).unwrap()
+    let far = net.accept(&listener).unwrap()
+    scope {
+        let reader = Reader(socket: far, listener: second)
+        let _ = spawn fail(near, reader, first)
+    }
+    print("not reached")
+}

@@ -1,0 +1,34 @@
+import std.env
+import std.net
+import std.time
+
+fn note(text: String) uses io, time {
+    print("{text} at {time.monotonic_ms()}")
+}
+
+fn boom(text: String) {
+    panic(text)
+}
+
+fn spin() -> Int {
+    var total = 0
+    for n in 0..5000 {
+        total += n
+    }
+    total
+}
+
+fn raised(base: Int, by: Int = 40 + 2) -> Int {
+    base + by
+}
+
+fn tick(times: Int, ms: Int) uses time {
+    for _ in 0..times {
+        time.sleep_ms(ms)
+    }
+}
+
+fn await_nobody(listener: net.Listener) uses net.listen {
+    var held = listener
+    let _ = net.accept(&held)
+}

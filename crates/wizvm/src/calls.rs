@@ -15,8 +15,7 @@ use wizir::code::{
 };
 use wizir::ids::BuiltinId;
 
-use super::tasks::WaitReason;
-use super::unwind::{Cleanup, CleanupAfter};
+use super::unwind::{Cleanup, CleanupAfter, Unwind};
 use super::{DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
@@ -46,6 +45,10 @@ impl Vm<'_> {
             );
             ownership.retire(&mut self.task_mut(self.current).depth);
             return Ok(None);
+        }
+        if primary.is_some() {
+            let outer = self.unwind.as_ref().map(Unwind::shield);
+            self.cancel_left_children(outer, self.frames.len());
         }
         let shield_depth = self.task(self.current).open.len();
         let observations = self.cleanup_observations(
@@ -534,25 +537,27 @@ impl Vm<'_> {
             writebacks,
             ..
         } = call;
-        let outcome = if let Some(panic) = self.pending_failure(site) {
-            self.drop_host_wait();
-            Err(panic)
-        } else if let Some(scope) = self.orphaned_wait_scope() {
-            self.retry();
-            self.park(Some(WaitReason::Scope(scope)), site)
-                .map(|()| None)
-        } else if let Some(completion) = self.take_completion() {
-            let host: &mut dyn Host = self;
-            Ok(Some(host.end_wait(
-                wait,
-                std::mem::take(args),
-                retain,
-                completion.result,
-                site.module,
-                site.span,
-            )))
-        } else {
-            self.host_wait(wait, args, retain, site)
+        let outcome = match self.passes_checkpoint(site) {
+            Err(panic) => {
+                self.drop_host_wait();
+                Err(panic)
+            }
+            Ok(false) => Ok(None),
+            Ok(true) => {
+                if let Some(completion) = self.take_completion() {
+                    let host: &mut dyn Host = self;
+                    Ok(Some(host.end_wait(
+                        wait,
+                        std::mem::take(args),
+                        retain,
+                        completion.result,
+                        site.module,
+                        site.span,
+                    )))
+                } else {
+                    self.host_wait(wait, args, retain, site)
+                }
+            }
         };
         match outcome {
             Ok(None) => Ok(None),

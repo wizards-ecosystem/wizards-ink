@@ -56,8 +56,9 @@ Nothing switches or downloads a toolchain for you.
 
 A toolchain version is `major.minor.patch`, and a release tag is that version with a `v`
 in front. A tag with a prerelease part, such as `v0.1.0-rc.1`, is published as a
-prerelease. Before 1.0 a version names the milestone gate it corresponds to rather than
-measuring maturity: `0.3.0` means the v0.3 gate holds
+prerelease. Before 1.0 a release's version names the milestone gate it corresponds to rather
+than measuring maturity: a release numbered `0.3.0` will mean the v0.3 gate holds. A build from
+source already prints `0.3.0`, the version being worked toward, and that gate is not held
 ([tooling](../../design/tooling/#distribution)).
 
 ## Images and bytecode have their own versions

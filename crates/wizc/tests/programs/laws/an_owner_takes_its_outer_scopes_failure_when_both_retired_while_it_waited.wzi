@@ -1,0 +1,42 @@
+// run
+// rules: R-CHILD-FAIL, R-SCOPE
+// A child of the inner scope fails first, so the owner waits on that scope. The outer scope fails and its last child
+// retires while the inner one still has a child in a slow close. When the owner wakes, both have retired: it unwinds
+// with the outer failure, and the inner one reaches the primary when the unwind retires that scope.
+import std.time
+
+resource Slow {
+    name: String
+    ms: Int
+}
+
+fn close(slow: Slow) uses io, time {
+    match slow {
+        Slow(name: name, ms: ms) => {
+            time.sleep_ms(ms)
+            print("closed {name}")
+        }
+    }
+}
+
+fn hold(name: String, ms: Int) uses io, time {
+    let slow = Slow(name: name, ms: ms)
+}
+
+fn fail_after(name: String, ms: Int) uses time {
+    time.sleep_ms(ms)
+    panic(name)
+}
+
+fn main() uses io, time {
+    scope {
+        let _ = spawn hold("outer", 5)
+        let _ = spawn fail_after("the outer child", 2)
+        scope {
+            let _ = spawn fail_after("the inner child", 1)
+            let _ = spawn hold("inner", 10)
+        }
+        print("not reached")
+    }
+    print("not reached either")
+}

@@ -252,7 +252,7 @@ bound, preserving nominal owners, capture facts and uncertainty. Its fixed-impor
 fixed-header comparison is not an installed-package manifest diff or an approval for
 an upgrade. Those package boundaries still require the system described below.
 
-Observed attenuation is recorded by the audit report, which is a later task: the manifest
+Observed attenuation is recorded by the audit report (`--audit`), not by the manifest, which
 reads effects, not the narrowing a run performed. Installed
 package manifests are designed to consume this analysis and the package initialization
 effects. Their derivation rule is recorded in
@@ -262,9 +262,10 @@ effects. Their derivation rule is recorded in
 of its *ground effects* (effects of its public API and init code, with effect variables
 excluded, so a `retry(f)` middleware does not absorb its callers' effects).
 
-**Scopes are best-effort, with a committed path to soundness.** No attenuation exists
-yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
-proposed first analysis, once attenuation lands under G-070, recovers scopes by
+**Scopes are best-effort, with a committed path to soundness.** Capability values
+[attenuate the root](#layer-2-capabilities-are-plain-values-run-time) and
+[scoped grants](#layer-3-launch-flags) bound it, but the static manifest records no scope. The
+proposed first analysis recovers scopes by
 constant-propagating literal arguments to attenuation calls
 (`net.host(caps, "api.example.com")`) and labels them observed attenuations,
 best-effort and never sound. Since effects are capability capture sets at the core
@@ -281,7 +282,7 @@ Silencing it in the diff requires an explicit acknowledgment row (`wzi audit --a
 `wzi capabilities` marks a `process` requirement "full-authority equivalent" and lists an
 `opaque-native` reach as `opaque-native (full-authority equivalent)` with the bindings reached.
 
-Scopes are not built. The install-time diff below is: it reads the package system of
+The static manifest records no scope. The install-time diff below is built: it reads the package system of
 [chapter 14](../spec/14-packages.md) and writes the lockfile.
 
 Approval is **diff-based, never list-based**: Android users grant about 84% of permission

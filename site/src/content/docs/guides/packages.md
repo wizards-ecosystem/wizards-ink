@@ -24,13 +24,13 @@ wzi publish --registry ../registry
 ```
 
 ```text
-published mathx 0.1.0 (eac512528010cedb546277d828dddef170e531c8c3f3c1987a9eefe3113eacd5)
+published mathx 0.1.0 (c1f405f6c264e909fc9d23e763fe7142bf81a77d34b418185f8a3ef362b20442)
 ```
 
 A registry is a directory, and publishing to a directory that is absent or empty makes it one.
 The hexadecimal name is the package's **tree digest**, a SHA-256 over its `wzi.toml` and every file of
 its `src/` (a `.git/`, `target/`, `tests/` or `.env` beside them is neither hashed nor published), so the
-registry holds `artifacts/eac51252.../` and an index row naming that digest. Publishing the
+registry holds `artifacts/c1f405f6.../` and an index row naming that digest. Publishing the
 same contents again prints `already published`; different contents under a published version
 are refused with `version-exists`, and a version smaller than its public changes need is refused with
 `mislabelled-version`, which prints the changed items and the version required.
@@ -56,7 +56,8 @@ locked 1 package
 `wzi add` adds `mathx = { version = "0.1.0" }` to `[dependencies]`, resolves the requirement
 against the registry, copies the package into `.wzi/cache/`, and writes `wzi.lock`. Without
 `--version` it requires the latest version the registry has that is not yanked. The dependency's name is
-the name its modules are imported under:
+the name its modules are imported under. Replace `src/main.wzi` with this program, and delete
+`tests/main_test.wzi`, which tests the greeting it replaces:
 
 ```wzi
 import mathx.arith
@@ -94,7 +95,7 @@ wzi run --offline
 Delete `.wzi/` and the same command stops instead of guessing:
 
 ```text
-error: not-cached: .wzi/cache/eac51252...: the artifact is not cached: run without `--offline` once, with its registry reachable
+error: not-cached: .wzi/cache/c1f405f6...: the artifact is not cached: run without `--offline` once, with its registry reachable
 ```
 
 Without `--offline`, a command first copies the locked artifacts the cache lacks from their
@@ -114,7 +115,7 @@ mathx 0.1.0 (new)  required by: app -> mathx
   native     none
   build      none
   provenance +registry main  WARN
-  artifacts  +tree eac51252...
+  artifacts  +tree c1f405f6...
 unchanged permissions never imply benign behavior
 ```
 
@@ -203,17 +204,18 @@ the graph: a native package ships its binding as source and never its library.
 ## Sign releases and pin the registry
 
 A signature says who published a release. A registry has a key, each package has a publisher, and the
-registry's signed `owners.toml` says which publisher answers for which versions. Make a seed with any
+registry's signed `owners.toml` says which publisher answers for which versions. A release published without
+a key stays unsigned, so publish `mathx` again from its own directory into a new registry. Make a seed with any
 `wzi key`, which writes `ed25519-seed:` and the base64 of 32 random bytes to a file that must not exist, owner-only on Unix, and prints the public key:
 
 ```sh
 wzi key publisher.key
 wzi key registry.key
-wzi publish --registry ../registry --key publisher.key --registry-key registry.key
+wzi publish --registry ../signed-registry --key publisher.key --registry-key registry.key
 ```
 
 ```text
-published mathx 0.1.0 (eac51252...) signed by ed25519:Zm9v... (registry key ed25519:YmFy...)
+published mathx 0.1.0 (c1f405f6...) signed by ed25519:Zm9v... (registry key ed25519:YmFy...)
 ```
 
 `--registry-key` is needed only when the registry must list a new owner, the first time a name is published or
@@ -222,7 +224,7 @@ change to a file in the repository:
 
 ```toml
 [registries]
-main = { path = "../registry", key = "ed25519:..." }
+main = { path = "../signed-registry", key = "ed25519:..." }
 ```
 
 With the key pinned, every release that registry serves must be signed by the publisher its owner list names,
@@ -254,20 +256,20 @@ the registry holds, or is one edit from one when both have at least four letters
 
 `wzi capabilities --json` reports a `dependencies` section that names every package in the
 build and an `identity`, one digest over the toolchain, your files, the lock, and the dependencies'
-files:
+files. An excerpt:
 
 ```json
 "dependencies": {
-  "identity": "cefd48307627f4a3de45c6b9bf8e7c91f5676ebaccf670e9c2bc9ff64f66cd84",
+  "identity": "1cf7645742b042b33ea538d63ea7700398bee02fe84f1a4faf4c69700d07ed58",
   "toolchain": "0.3.0",
   "root": "app",
-  "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "eac51252..." } ]
+  "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "c1f405f6..." } ]
 }
 ```
 
 The identity is the same after a clean rebuild, and it changes when anything it covers changes.
-That is `tested` on Linux only: the repository's CI builds a fixture package this way and compares
-the identities, and the comparison across operating systems has not run yet (G-139).
+That is `tested` on Linux only: a test builds a fixture package this way and compares the identities,
+and the comparison across operating systems has not run yet (G-139).
 
 ## When the lock and the package file disagree
 
@@ -280,8 +282,8 @@ error: lockfile-stale: wzi.lock: mathx 1.2.0 is required but 0.1.0 is locked: ru
 ```
 
 `wzi update` resolves again and rewrites the lock. `wzi update <name>` raises that dependency's
-minimum to `--version`, or to the latest in the same major, and edits `wzi.toml` to say so. Only `wzi add`, `wzi update` and
-`wzi audit --acknowledge` write the lock.
+minimum to `--version`, or to the latest in the same major, and edits `wzi.toml` to say so. Only `wzi add`, `wzi update`,
+`wzi audit --acknowledge` and `wzi audit --trust` write the lock.
 
 Resolution takes, for each package, the greatest minimum any requirement names: if one dependency
 needs `mathx` 1.0.0 and another needs 1.1.0, the build holds 1.1.0, whatever newer versions exist.
@@ -313,7 +315,7 @@ in the registry. `--undo` allows the version again.
 | `registry-busy`                                                                                              | Another publish or yank holds the registry, or 100 of them landed first while this one was decided |
 | `mislabelled-version`                                                                                        | A new release changes its public interface more than its version says                              |
 | `incomparable-release`                                                                                       | A new release or the one before it cannot be read, and its major is not raised                     |
-| `registry-changed`                                                                                           | From the Rust compiler (`cargo install wzi`): a release landed during comparison; publish again    |
+| `registry-changed`                                                                                           | From the Rust compiler of a source build: a release landed during comparison; publish again        |
 | `reserved-package-name`, `confusable-name`                                                                   | A name is `std`, or reads like another package's or, at four letters or more, is one edit from it  |
 | `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists                 |
 | `manifest-digest-missing`, `manifest-mismatch`                                                               | A pinned registry's row lacks the digest of its `wzi.toml`, or a lone `wzi.toml` does not match it |

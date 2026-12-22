@@ -284,8 +284,9 @@ pub type DepthExceeded = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
 pub type Trace = unsafe extern "C" fn(*mut Context, SiteId);
 /// A cleanup's own failure, set aside into the unwinding failure's suppressed list.
 pub type Suppress = unsafe extern "C" fn(*mut Context);
-/// The delivery the context's `interrupt` announced, or a yield when its fuel ran out.
-pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId) -> Status;
+/// The delivery the context's `interrupt` announced, or a yield when its fuel ran out. The last argument is 1 at the
+/// entry of a guest call, where a scope failure or deadlock is delivered before the call, so at the caller's site.
+pub type Checkpoint = unsafe extern "C" fn(*mut Context, SiteId, Admission) -> Status;
 /// A host operation through the generic bridge: arguments and result laid out by the builtin's signature.
 pub type HostCall = unsafe extern "C" fn(
     *mut Context,

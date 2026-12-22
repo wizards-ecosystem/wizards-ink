@@ -342,6 +342,7 @@ fn transfer(
     var resume: State? = None
     var pending = false
     var carried: Owner? = None
+    var holes = List<List<Int>>()
     var retires = false
     var borrows = false
     for written in b.table.rows[b.ops[pc]].effects {
@@ -359,6 +360,7 @@ fn transfer(
                             state.plan = -1
                             retires = !kinds.contains(DecompositionArg)
                         } else {
+                            holes = moved_below(program, state, operand)
                             carried = move_operand(program, &state, operand)
                         }
                     }
@@ -455,7 +457,7 @@ fn transfer(
                     let _ = take(&state, reg)
                     state.retiring = Some(reg)
                 } else {
-                    wrote(&state, pass, pc, reg, class, carried, borrows)
+                    wrote(&state, pass, pc, reg, class, carried, holes, borrows)
                 }
             }
             PlaceArg => {
@@ -466,7 +468,7 @@ fn transfer(
                             Some(owner) => owner.class
                             None => Ownership.Plain
                         }
-                        wrote(&state, pass, pc, reg.index, moved, carried, false)
+                        wrote(&state, pass, pc, reg.index, moved, carried, [], false)
                     }
                     _ => refill(program, &state, place)
                 }
@@ -527,7 +529,7 @@ fn reown(
         kinds.index_of(ClassArg) ?? panic("an `assign-place` row has no class operand")
     let class = wirm.class_of(b.words[word_of(b, pc, at)])
     if is_linear(class) {
-        wrote(&state, pass, pc, reg, class, None, false)
+        wrote(&state, pass, pc, reg, class, None, [], false)
     }
 }
 
@@ -539,8 +541,8 @@ fn whole_move_of(program: wirm.Program, operand: wirm.Operand, retiring: Int?) -
 
 /// A register written at `pc`: whatever it held is gone, and it owns the value when that is
 /// linear, acquired by its binding or else by this write even when the value moved in from an
-/// older owner ([R-CALL]), or when it is a held binding first written. A shadowed binding's first
-/// write makes its shadow the owner.
+/// older owner ([R-CALL]), or when it is a held binding first written. A part moved in without its
+/// owner keeps its `holes`. A shadowed binding's first write makes its shadow the owner.
 fn wrote(
     state: inout State,
     pass: Pass,
@@ -548,6 +550,7 @@ fn wrote(
     reg: Int,
     class: Ownership,
     carried: Owner?,
+    holes: List<List<Int>>,
     borrows: Bool,
 ) {
     let previous = take(&state, reg)
@@ -579,7 +582,7 @@ fn wrote(
                     },
                     temporary: false,
                 )
-            None => Owner(reg, stamp: fresh, class, temporary: false, moved: [])
+            None => Owner(reg, stamp: fresh, class, temporary: false, moved: holes)
         }
         acquire(&state, owner)
     } else if pass.held[reg] && !borrows {
@@ -597,6 +600,27 @@ fn acquired_at(pass: Pass, pc: Int, reg: Int) -> Int {
         Some(bound) if bound < pc => pass.stamp_base + bound
         _ => pass.stamp_base + pc
     }
+}
+
+/// The paths already moved out below a part that `operand` moves, relative to it.
+fn moved_below(
+    program: wirm.Program,
+    state: State,
+    operand: wirm.Operand,
+) -> List<List<Int>> {
+    if operand.mode != wirm.Mode.Moved {
+        return []
+    }
+    let reg = match operand.place.root {
+        Local(found) => found.index
+        Captured(_) => return []
+    }
+    let owner = owner_of(state, reg) ?? return []
+    let fields = field_path(program.paths.items[operand.place.path.index]) ?? return []
+    owner
+        .moved
+        .filter(fn(moved) { moved.len() > fields.len() && starts_with(moved, fields) })
+        .map(fn(moved) { moved[fields.len()..moved.len()] })
 }
 
 /// The owner a moving operand takes whole, when it names a register; a part moved out is noted

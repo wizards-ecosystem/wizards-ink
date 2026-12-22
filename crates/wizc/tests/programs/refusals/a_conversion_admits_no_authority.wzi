@@ -1,0 +1,19 @@
+// check-fail
+enum Loud {
+    Noisy
+}
+
+enum High {
+    Failed
+}
+
+conform Loud to ConvertsTo<High> {
+    fn convert(error: Loud) -> High uses io { //~ ERROR ceiling-exceeded
+        print("converting")
+        Failed
+    }
+}
+
+fn main() uses io {
+    print("not run")
+}

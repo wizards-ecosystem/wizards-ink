@@ -934,6 +934,7 @@ pub fn recheck_workspace(
     snapshot: Snapshot,
     texts: Map<Int, String>,
     moves: Map<Int, (String, String)>,
+    published: Bool,
     request: inout Request,
 ) -> Result<Snapshot, String> {
     var modules = snapshot.modules
@@ -957,7 +958,7 @@ pub fn recheck_workspace(
         modules[at] = Module(key, path, outlined)
         program.outlines[key] = outlined.outline
     }
-    checked_replacement(snapshot, modules, program, None, true, &request)
+    checked_replacement(snapshot, modules, program, None, published, &request)
 }
 
 fn load_outline(

@@ -1132,7 +1132,7 @@ refused, or runs on the VM and as native code to one outcome (`tested`):
   and takes every operand and result layout from it, so the two cannot disagree.
 - **Ownership and borrows.** `verify/ownership.rs`, `verify/initialization.rs` and
   `verify/places.rs` check linear ownership, cleanup claims, the provenance of a borrow,
-  which names a local place, and holes.
+  which names a local place and, where that is a cell, ends at every call, and holes.
   A counted value also protects itself: its frame owner slot is zeroed when it moves, and
   release skips a null one. A capture that closures share through a cell holds no linear
   value. Ownership classes stay facts the image states at each instruction; the verifier
@@ -1173,11 +1173,10 @@ refused, or runs on the VM and as native code to one outcome (`tested`):
   declaration, and a member where it has one, with constants written earlier in the call's
   block, never through a cell or a register something borrowed. Its operands have the types
   that member takes, a callback's parameters and result included, and its result type is what
-  that member returns (`verify/hosts.rs`). The image reader refuses a component declaration that repeats a
-  function or resource member number, so the verifier and the dispatch resolve a member
-  the same way. No wrapper
-  primitive is reached through a function value. The dispatch checks the argument values
-  against the declaration at run time on both engines.
+  that member returns (`verify/hosts.rs`). The image reader refuses a component declaration
+  that repeats a function or resource member number, so the verifier and the dispatch resolve
+  a member the same way. No wrapper primitive is reached through a function value. The
+  dispatch checks the argument values against the declaration at run time on both engines.
 - **Task structure.** In each body a spawn sits inside a scope that body entered, every
   path leaves its scopes before it returns, and paths that join are inside the same
   scopes (`scopes_nest` in `verify.rs`).
@@ -1185,8 +1184,9 @@ refused, or runs on the VM and as native code to one outcome (`tested`):
 A plan a body names lists each slot once, checked once per body, and an instruction's
 register effects are listed in linear time, so walking one instruction's slots and effects
 costs at most the frame's registers, and `MAX_VERIFIER_CELLS` bounds the sum over a body.
-What the trait and closure passes keep about calls is bounded by `MAX_VERIFIER_FACTS`. A plan's vacancies are not
-bounded this way; the slot walks of the passes this section does not name were not measured.
+What the trait and closure passes keep about calls, and what the closure pass compares with a
+call's `inout` places, is bounded by `MAX_VERIFIER_FACTS`. A plan's vacancies are not bounded
+this way; the slot walks of the passes this section does not name were not measured.
 
 The runtime and the rest of the lowering rely on less:
 
@@ -1420,12 +1420,16 @@ The same Core coverage threshold applies as in the stage 0 sweep.
 The stage 0 sweep also switches off scalar propagation during compilation.
 
 On Linux, `generations --asan` builds the comparison harness and runtime with
-AddressSanitizer. The night job uses this mode and keeps the compilers, images,
-toolchain and bootstrap manifest under `bootstrap/` beside the run logs.
+AddressSanitizer, and `--part K/N` compares every Nth case from the Kth without the
+frontend sessions. The night's `bootstrap` job compares the whole corpus without the
+sanitizer and keeps the compilers, images, toolchain and bootstrap manifest under
+`bootstrap/` beside the run logs. Its `bootstrap-asan` jobs each bootstrap again and
+compare one part with the sanitizer; the floors on oracle and schedule coverage are
+checked only where the whole corpus is compared.
 The outer manifest includes the digest of the bootstrap manifest. The separate
 stage 0 sanitizer job still covers the corpus and generated programs.
 
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_PART`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
 Use `WIZZY_CASES` with Cargo directly to debug a subset.
 
 The executable comparison builds each selected run program twice from source and

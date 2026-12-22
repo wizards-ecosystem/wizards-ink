@@ -1,0 +1,19 @@
+building a
+closed a
+building b
+closed queue of a
+building c
+closed c
+building d
+closed queue of c
+closed b
+closed d
+building e
+building f
+closed queue of b
+closed queue of d
+replaced both 1
+closed e
+closed f
+closed queue of f
+closed queue of e

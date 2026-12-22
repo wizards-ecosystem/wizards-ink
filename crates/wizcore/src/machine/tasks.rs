@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use super::{
-    Act, CleanMode, Control, Failure, Frame, HostAction, HostCall, HostSignal, Kind, Machine,
-    Pending, Regs, Return, SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop,
+    Act, CleanMode, Control, Entry, Failure, Frame, HostAction, HostCall, HostSignal, Kind,
+    Machine, Pending, Regs, Return, SLICE, Schedule, Scope, ScopeKind, Signal, Slot, Stepped, Stop,
     pending_tags, plan_of, registers_tags,
 };
 use crate::host::{HostOp, NetRequest, Reply};
@@ -36,9 +36,9 @@ pub(super) struct Task {
     joiners: VecDeque<u32>,
     handle: Option<u32>,
     resume: Option<Resume>,
-    /// The children `[R-DEADLOCK]` left when it ended a wait of this task's unwind, which it waits for again
-    /// before it finishes.
-    detached: Option<u32>,
+    /// The scopes whose wait `[R-DEADLOCK]` ended, in the order the unwind left them, each waited for again
+    /// before the task finishes.
+    detached: VecDeque<u32>,
 }
 
 impl Task {
@@ -55,9 +55,46 @@ impl Task {
             joiners: VecDeque::new(),
             handle: None,
             resume: None,
-            detached: None,
+            detached: VecDeque::new(),
         }
     }
+
+    /// The scopes whose failure can reach the parked task: those it opened since the innermost cleanup it is
+    /// in began, and none while it unwinds.
+    fn reach(&self) -> &[u32] {
+        let Some(regs) = &self.regs else {
+            return &[];
+        };
+        let unwinding = matches!(regs.control, Control::Signal(Signal::Fail(_)))
+            || matches!(
+                regs.frames.last(),
+                Some(Frame::Op(
+                    Op::Leave {
+                        pending: Pending::Signal(Signal::Fail(_)),
+                        ..
+                    } | Op::Rejoin { .. }
+                ))
+            );
+        if unwinding {
+            return &[];
+        }
+        &self.open[shield(&regs.frames).unwrap_or(0)..]
+    }
+}
+
+/// The count of scopes the innermost running cleanup found open.
+fn shield(frames: &[Frame]) -> Option<usize> {
+    frames.iter().rev().find_map(|frame| match frame {
+        Frame::Clean(clean) => Some(clean.floor),
+        _ => None,
+    })
+}
+
+/// What a checkpoint does to the running task.
+pub(super) enum Delivery {
+    Raise(Box<Failure>),
+    /// `[R-CHILD-FAIL]`: it waits there for this failed scope's children to retire.
+    Hold(u32),
 }
 
 /// A prepared child: its thunk with the captures it took, and the trace it inherits.
@@ -113,6 +150,8 @@ pub(super) struct ScopeState {
     live: usize,
     failure: Option<Box<Failure>>,
     domain: bool,
+    /// Whether `failure` is a fault its `supervise` contains, which only the supervisor can be given.
+    contained: bool,
 }
 
 #[derive(Debug)]
@@ -161,6 +200,11 @@ pub(super) enum Op {
         restarts: u32,
         site: Site,
     },
+    /// A checkpoint that holds its task: it takes the failure there once it wakes, and unwinds these values.
+    Held {
+        held: Vec<Value>,
+        site: Site,
+    },
     /// `[R-SCOPE]`: the task's last frame is done, and it waits for its detached children while any task can run.
     Rejoin {
         pending: Pending,
@@ -181,7 +225,7 @@ impl Op {
                     tags(value, found);
                 }
             }
-            Self::Receive { held, .. } | Self::Join { held, .. } => {
+            Self::Receive { held, .. } | Self::Join { held, .. } | Self::Held { held, .. } => {
                 for value in held {
                     tags(value, found);
                 }
@@ -253,27 +297,23 @@ fn put<V>(slots: &mut Vec<Option<V>>, at: u32, value: V) {
 
 fn carried(pending: Pending) -> Vec<Value> {
     match pending {
-        Pending::Value(value) | Pending::Signal(Signal::Return(value)) => vec![value],
+        Pending::Value(value) | Pending::Signal(Signal::Return(value, _)) => vec![value],
         Pending::Eval(_) | Pending::Signal(_) => Vec::new(),
     }
+}
+
+/// `[R-DOMAIN-FAIL]`: what a `supervise` contains.
+fn is_fault(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Panic | Kind::Limit { .. } | Kind::ComponentTrap | Kind::ComponentFuel(_)
+    )
 }
 
 /// A primary that is, or already carries, the deadlock.
 fn carries_deadlock(failure: &Failure) -> bool {
     failure.kind == Kind::Deadlock
         || render::causes(failure).any(|cause| cause.kind == Kind::Deadlock)
-}
-
-/// `[R-SCOPE]`: a child's failure attached to a primary that carries the deadlock brings no second copy of it.
-fn attach_child_failure(primary: &mut Failure, mut failure: Failure) {
-    if carries_deadlock(primary) {
-        drop_deadlocks(&mut failure);
-        if failure.kind == Kind::Deadlock {
-            primary.suppressed.append(&mut failure.suppressed);
-            return;
-        }
-    }
-    primary.suppressed.push(failure);
 }
 
 fn drop_deadlocks(failure: &mut Failure) {
@@ -288,6 +328,18 @@ fn drop_deadlocks(failure: &mut Failure) {
 }
 
 impl Failure {
+    /// `[R-UNWIND]`: joins `failure` to this primary, which carries a deadlock once.
+    pub(super) fn suppress(&mut self, mut failure: Self) {
+        if carries_deadlock(self) {
+            drop_deadlocks(&mut failure);
+            if failure.kind == Kind::Deadlock {
+                self.suppressed.append(&mut failure.suppressed);
+                return;
+            }
+        }
+        self.suppressed.push(failure);
+    }
+
     /// `[R-TERMINATE]` keeps the first exit request primary through the initiator's local unwind.
     fn complete_termination(&mut self, mut failure: Self) {
         debug_assert!(matches!(self.kind, Kind::Terminate(_)));
@@ -299,9 +351,11 @@ impl Failure {
             *self = request;
         }
         if failure.kind == Kind::Cancel {
-            self.suppressed.extend(failure.suppressed);
+            for cause in failure.suppressed {
+                self.suppress(cause);
+            }
         } else {
-            self.suppressed.push(failure);
+            self.suppress(failure);
         }
     }
 
@@ -356,7 +410,7 @@ impl Machine<'_> {
             stack: std::mem::take(&mut self.stack),
             calls: std::mem::replace(&mut self.calls, 0),
             fuel: std::mem::replace(&mut self.fuel, SLICE),
-            due: std::mem::replace(&mut self.due, false),
+            due: self.due.take(),
         }
     }
 
@@ -373,11 +427,7 @@ impl Machine<'_> {
 
     /// Scopes outside the current cleanup or foreign callback keep their pending cancellation.
     fn floor(&self) -> Option<usize> {
-        let cleanup = self.frames.iter().rev().find_map(|frame| match frame {
-            Frame::Clean(clean) => Some(clean.floor),
-            _ => None,
-        });
-        cleanup.max(self.dirty.last().map(|entry| entry.floor))
+        shield(&self.frames).max(self.dirty.last().map(|entry| entry.floor))
     }
 
     fn here(&self) -> Site {
@@ -440,19 +490,19 @@ impl Machine<'_> {
         if let Some(start) = task.start.take() {
             return self.start_task(start);
         }
-        let regs = task.regs.take().expect("a parked task keeps its registers");
+        let mut regs = task.regs.take().expect("a parked task keeps its registers");
+        let yielded = regs.due.take();
         self.install(regs);
         let unwinding = matches!(self.control, Control::Signal(Signal::Fail(_)));
         if !unwinding
-            && !matches!(self.control, Control::Retry)
-            && let Some(failure) = self.checkpoint(self.here())
+            && let Some(site) = yielded
+            && let Some(delivery) = self.checkpoint(site)
         {
             let held = match std::mem::replace(&mut self.control, Control::Idle) {
-                Control::Value(value) | Control::Signal(Signal::Return(value)) => vec![value],
+                Control::Value(value) | Control::Signal(Signal::Return(value, _)) => vec![value],
                 _ => Vec::new(),
             };
-            self.raised(&failure);
-            self.unwind_held(held, Signal::Fail(failure));
+            self.stop(delivery, held, site);
         }
         Ok(())
     }
@@ -479,6 +529,7 @@ impl Machine<'_> {
                     kind: Kind::Terminate(130),
                     message: "interrupted".to_string(),
                     site,
+                    left: site,
                     stack,
                     suppressed: Vec::new(),
                 },
@@ -490,11 +541,12 @@ impl Machine<'_> {
         true
     }
 
-    /// The fuel ran out: the task goes to the back of `ready` with a full slice.
-    pub(super) fn yield_now(&mut self) {
+    /// The fuel ran out at `site`: the task goes to the back of `ready` with a full slice.
+    pub(super) fn yield_now(&mut self, site: Site) {
         self.fire(Rule::RSchedule);
         let id = self.me();
-        let regs = self.save();
+        let mut regs = self.save();
+        regs.due = Some(site);
         let task = self.task_mut(id);
         task.regs = Some(regs);
         task.state = State::Ready;
@@ -508,12 +560,16 @@ impl Machine<'_> {
     }
 
     fn block(&mut self, op: Op, wait: Wait) {
+        self.park(op, State::Blocked(wait));
+    }
+
+    fn park(&mut self, op: Op, state: State) {
         self.frames.push(Frame::Op(op));
         let id = self.me();
         let regs = self.save();
         let task = self.task_mut(id);
         task.regs = Some(regs);
-        task.state = State::Blocked(wait);
+        task.state = state;
         self.current = None;
     }
 
@@ -590,11 +646,10 @@ impl Machine<'_> {
             task.cancelled = true;
             let state = task.state;
             let shielded_host = matches!(state, State::Blocked(Wait::Host(_)))
-                && task.regs.as_ref().is_some_and(|regs| {
-                    regs.frames
-                        .iter()
-                        .any(|frame| matches!(frame, Frame::Clean(_)))
-                });
+                && task
+                    .regs
+                    .as_ref()
+                    .is_some_and(|regs| shield(&regs.frames).is_some());
             let open = task.open.clone();
             self.fire(Rule::RCancel);
             if let State::Blocked(wait) = state
@@ -624,45 +679,55 @@ impl Machine<'_> {
     }
 
     /// What a checkpoint of the running task delivers: a deadlock it was woken into, a cancellation
-    /// outside any shield, or the failure of a scope opened inside the current cleanup extent once that
-    /// scope's children have retired.
-    pub(super) fn checkpoint(&mut self, site: Site) -> Option<Box<Failure>> {
+    /// outside any shield, or a failed scope within reach. It takes the failure of the outermost one whose
+    /// children have all retired; if none has, the outermost one holds it.
+    pub(super) fn checkpoint(&mut self, site: Site) -> Option<Delivery> {
         if !self.dirty.is_empty() {
             return None;
         }
         let id = self.current?;
         if std::mem::take(&mut self.task_mut(id).deadlocked) {
             self.fire(Rule::RDeadlock);
-            return Some(Box::new(self.failure(
-                Kind::Deadlock,
-                DEADLOCK.to_string(),
-                site,
-            )));
+            let failure = self.failure(Kind::Deadlock, DEADLOCK.to_string(), site);
+            return Some(Delivery::Raise(Box::new(failure)));
         }
-        let delivers = |scope: &u32| {
-            let scope = self.scope(*scope);
-            scope.failure.is_some() && !scope.domain && scope.live == 0
-        };
         let task = self.task(id);
-        if !task.cancelled && !task.open.iter().any(delivers) {
+        if !task.cancelled && task.open.is_empty() {
             return None;
         }
         let floor = self.floor();
         if task.cancelled && floor.is_none() {
             self.fire(Rule::RCancel);
-            return Some(Box::new(self.failure(
-                Kind::Cancel,
-                CANCELLED.to_string(),
-                site,
-            )));
+            let failure = self.failure(Kind::Cancel, CANCELLED.to_string(), site);
+            return Some(Delivery::Raise(Box::new(failure)));
         }
-        let open = &task.open;
-        let failed = open[floor.unwrap_or(0).min(open.len())..]
+        let mut failed = task.open[floor.unwrap_or(0)..]
             .iter()
             .copied()
-            .find(|scope| delivers(scope))?;
+            .filter(|scope| {
+                let scope = self.scope(*scope);
+                scope.failure.is_some() && !scope.domain
+            });
+        let outermost = failed.clone().next()?;
+        let retired = failed.find(|scope| self.scope(*scope).live == 0);
         self.fire(Rule::RChildFail);
-        self.scope_mut(failed).failure.take()
+        let Some(scope) = retired else {
+            return Some(Delivery::Hold(outermost));
+        };
+        self.scope_mut(scope).failure.take().map(Delivery::Raise)
+    }
+
+    /// Ends the running task's step as a checkpoint says; `held` is what the operation still owns.
+    pub(super) fn stop(&mut self, delivery: Delivery, held: Vec<Value>, site: Site) {
+        match delivery {
+            Delivery::Raise(failure) => self.raise_holding(held, failure, site),
+            Delivery::Hold(scope) => {
+                if self.due.take().is_some() {
+                    self.fuel = SLICE;
+                }
+                self.park(Op::Held { held, site }, State::Waiting(scope));
+            }
+        }
     }
 
     fn begin_termination(&mut self, failure: Failure, initiator: Option<u32>) {
@@ -699,38 +764,23 @@ impl Machine<'_> {
         self.control = Control::Signal(Signal::Fail(failure));
     }
 
-    fn raise_holding(&mut self, held: Vec<Value>, failure: Box<Failure>, site: Site) {
+    fn raise_holding(&mut self, held: Vec<Value>, mut failure: Box<Failure>, site: Site) {
+        failure.left = site;
         self.raised(&failure);
         self.unwind_values(held, site, Pending::Signal(Signal::Fail(failure)));
     }
 
-    /// Global cancellation takes effect when the outermost normal cleanup lifts its shield.
+    /// `[R-CANCEL]`: a pending cancellation is taken where the outermost normal cleanup lifts its shield.
     pub(super) fn finish_cleanup(&mut self, mode: CleanMode, site: Site) {
         let task = self.task(self.me());
-        let cancelled = task.global && task.cancelled && self.floor().is_none();
+        let cancelled = task.cancelled && self.floor().is_none();
         match mode {
             CleanMode::Normal(pending) if cancelled => {
-                let failure = self
-                    .checkpoint(site)
-                    .expect("global cancellation is pending");
-                self.raise_holding(carried(pending), failure, site);
+                let delivery = self.checkpoint(site).expect("a cancellation is pending");
+                self.stop(delivery, carried(pending), site);
             }
             mode => self.resume(mode),
         }
-    }
-
-    pub(super) fn cancelled_at_return(&mut self) -> Option<Box<Failure>> {
-        let id = self.me();
-        if !self.dirty.is_empty() || !self.task(id).cancelled {
-            return None;
-        }
-        self.fire(Rule::RCancel);
-        let site = self.here();
-        Some(Box::new(self.failure(
-            Kind::Cancel,
-            CANCELLED.to_string(),
-            site,
-        )))
     }
 
     /// `[R-SPAWN]`: the thunk, its captures already copied or moved, becomes a prepared child of the
@@ -788,7 +838,7 @@ impl Machine<'_> {
             joiners: VecDeque::new(),
             handle: Some(handle),
             resume: None,
-            detached: None,
+            detached: VecDeque::new(),
         };
         let id = least(&self.tasks);
         put(&mut self.tasks, id, task);
@@ -796,7 +846,12 @@ impl Machine<'_> {
         let state = self.scope_mut(scope);
         state.children.push(handle);
         state.live += 1;
+        let failed = state.failure.is_some();
         self.ready.push_back(id);
+        if failed {
+            self.fire(Rule::RChildFail);
+            self.cancel(id);
+        }
         Ok(handle)
     }
 
@@ -806,14 +861,14 @@ impl Machine<'_> {
         let Start { mut thunk, stack } = start;
         let body = self.body(thunk.code)?;
         let code = &self.program.code[thunk.code as usize];
-        let site = code.site;
+        let (site, end) = (code.site, code.end);
         self.frames = vec![Frame::TaskRoot];
         self.stack = stack;
         self.store = vec![Slot::Empty; code.slots as usize];
         self.acts.clear();
         self.calls = 1;
         self.fuel = SLICE;
-        self.due = false;
+        self.due = None;
         let mut declared = Vec::with_capacity(code.entry.len());
         let closure = Rc::make_mut(&mut thunk);
         for &(capture, slot) in &code.entry {
@@ -839,17 +894,17 @@ impl Machine<'_> {
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
-            site,
+            site: end,
             kind: ScopeKind::Entry {
                 inout: Vec::new(),
                 retiring: None,
             },
         }));
         self.fire(Rule::RCall);
-        self.tick();
+        self.tick(site);
         self.control = Control::Eval(body);
-        if let Some(failure) = self.checkpoint(site) {
-            self.raise(failure);
+        if let Some(delivery) = self.checkpoint(site) {
+            self.stop(delivery, Vec::new(), site);
         }
         Ok(())
     }
@@ -867,6 +922,7 @@ impl Machine<'_> {
                 live: 0,
                 failure: None,
                 domain,
+                contained: false,
             },
         );
         self.task_mut(owner).open.push(id);
@@ -888,17 +944,21 @@ impl Machine<'_> {
             if std::mem::take(&mut self.task_mut(me).deadlocked) {
                 self.fire(Rule::RDeadlock);
                 let deadlock = self.failure(Kind::Deadlock, DEADLOCK.to_string(), site);
-                if let Pending::Signal(Signal::Fail(primary)) = &mut pending
-                    && !carries_deadlock(primary)
-                {
-                    primary.suppressed.push(deadlock);
+                if let Pending::Signal(Signal::Fail(primary)) = &mut pending {
+                    primary.suppress(deadlock);
                 }
                 stuck = true;
             }
-        } else if let Some(failure) = self.checkpoint(site) {
-            self.frames.push(Frame::ScopeBody(scope, site));
-            self.raise_holding(carried(pending), failure, site);
-            return Ok(());
+        } else {
+            let left = match &pending {
+                Pending::Signal(signal) => signal.site(),
+                Pending::Value(_) | Pending::Eval(_) => site,
+            };
+            if let Some(delivery) = self.checkpoint(left) {
+                self.frames.push(Frame::ScopeBody(scope, site));
+                self.stop(delivery, carried(pending), left);
+                return Ok(());
+            }
         }
         if self.scope(scope).live > 0 && !stuck {
             self.block(
@@ -913,98 +973,96 @@ impl Machine<'_> {
             return Ok(());
         }
         self.fire(Rule::RScope);
-        let state = self.scopes[scope as usize].take().expect("an open scope");
-        if let Some(failure) = state.failure
-            && let Pending::Signal(Signal::Fail(primary)) = &mut pending
-        {
-            attach_child_failure(primary, *failure);
-        }
         let me = self.me();
-        let mut plan = Vec::new();
-        for handle in &state.children {
-            match std::mem::replace(&mut self.handles[*handle as usize], Handle::Exited) {
-                Handle::Done(result) => plan_of(result, &mut plan),
-                Handle::Live(child) => {
-                    self.handles[*handle as usize] = Handle::Live(child);
-                    if !stuck {
-                        return Err(self.stuck(
-                            Rule::RScope,
-                            super::Monitor::NotQuiescent,
-                            "a scope left with a child still live".to_string(),
-                        ));
-                    }
-                    let detached = self.detached_scope(me);
-                    self.task_mut(child).scope = Some(detached);
-                    let held = self.scope_mut(detached);
-                    held.children.push(*handle);
-                    held.live += 1;
-                }
-                Handle::Taken | Handle::Cancelled | Handle::Exited => {}
-            }
-        }
         if self.task(me).open.last() != Some(&scope) {
             return Err(self.no_rule(Rule::RScope, "a scope left out of order"));
         }
         self.task_mut(me).open.pop();
-        if !plan.is_empty() {
-            self.fire(Rule::RDrop);
+        let plan = self.abandon_results(scope);
+        if self.scope(scope).live > 0 {
+            self.task_mut(me).detached.push_back(scope);
+        } else {
+            let children = self.free_scope(scope, &mut pending);
+            if children
+                .iter()
+                .any(|child| matches!(self.handles[*child as usize], Handle::Live(_)))
+            {
+                return Err(self.stuck(
+                    Rule::RScope,
+                    super::Monitor::NotQuiescent,
+                    "a scope left with a child still live".to_string(),
+                ));
+            }
         }
         self.run_plan(plan, site, pending);
         Ok(())
     }
 
-    /// The scope that holds the children a deadlock left with `owner`, which is open for no frame.
-    fn detached_scope(&mut self, owner: u32) -> u32 {
-        if let Some(id) = self.task(owner).detached {
-            return id;
+    /// `[R-DROP]`: the results no join took, in spawn order; a retired child's handle is exited.
+    fn abandon_results(&mut self, scope: u32) -> Vec<Entry> {
+        let mut plan = Vec::new();
+        for handle in self.scope(scope).children.clone() {
+            let handle = &mut self.handles[handle as usize];
+            if !matches!(handle, Handle::Live(_))
+                && let Handle::Done(result) = std::mem::replace(handle, Handle::Exited)
+            {
+                plan_of(result, &mut plan);
+            }
         }
-        let id = least(&self.scopes);
-        put(
-            &mut self.scopes,
-            id,
-            ScopeState {
-                owner,
-                children: Vec::new(),
-                live: 0,
-                failure: None,
-                domain: false,
-            },
-        );
-        self.task_mut(owner).detached = Some(id);
-        id
+        if !plan.is_empty() {
+            self.fire(Rule::RDrop);
+        }
+        plan
     }
 
-    /// `[R-SCOPE]` before a task finishes: it waits for its detached children while any task can run. Then a
-    /// child's task passes them, with their results, to the scope whose child it is; the root closes the
-    /// results first, and leaves the children only when nothing can run. `true` means the task may finish.
+    /// A left scope goes, and a failure it stored joins the primary unless its `supervise` contains it; its
+    /// children, if any, are the caller's.
+    fn free_scope(&mut self, scope: u32, pending: &mut Pending) -> Vec<u32> {
+        let state = self.scopes[scope as usize].take().expect("a left scope");
+        if let Some(failure) = state.failure
+            && !state.contained
+            && let Pending::Signal(Signal::Fail(primary)) = pending
+        {
+            primary.suppress(*failure);
+        }
+        state.children
+    }
+
+    /// `[R-SCOPE]` before a task finishes: it waits for each detached scope in turn while any task can run.
+    /// Children that still cannot run pass, with their results, to the next detached scope, or else to the
+    /// scope whose child the task is; the root closes the last one's results first, and leaves its children
+    /// only when nothing can run. `true` means the task may finish.
     pub(super) fn rejoin(&mut self, pending: &mut Option<Pending>, root: bool) -> bool {
         let site = self.here();
         let me = self.me();
-        let Some(detached) = self.task(me).detached else {
-            return true;
-        };
-        self.task_mut(me).deadlocked = false;
-        let live = self.scope(detached).live;
-        if live > 0 && self.can_run() {
-            let pending = pending
-                .take()
-                .expect("a finishing task carries its outcome");
-            self.block(Op::Rejoin { pending, root }, Wait::Scope(detached));
-            return false;
-        }
-        if root {
-            let mut plan = Vec::new();
-            let children = self.scope(detached).children.clone();
-            for handle in &children {
-                if let Handle::Done(result) =
-                    std::mem::replace(&mut self.handles[*handle as usize], Handle::Exited)
-                {
-                    plan_of(result, &mut plan);
-                }
+        while let Some(&detached) = self.task(me).detached.front() {
+            self.task_mut(me).deadlocked = false;
+            let live = self.scope(detached).live > 0;
+            if live && self.can_run(me) {
+                let pending = pending
+                    .take()
+                    .expect("a finishing task carries its outcome");
+                self.block(Op::Rejoin { pending, root }, Wait::Scope(detached));
+                return false;
+            }
+            let task = self.task(me);
+            let next = task.detached.get(1).copied().or(task.scope);
+            let plan = if live && next.is_some() {
+                Vec::new()
+            } else {
+                self.abandon_results(detached)
+            };
+            if !live || plan.is_empty() {
+                self.task_mut(me).detached.pop_front();
+                let outcome = pending
+                    .as_mut()
+                    .expect("a finishing task carries its outcome");
+                let children = self.free_scope(detached, outcome);
+                self.hand_over(children, next);
             }
             if !plan.is_empty() {
-                self.fire(Rule::RDrop);
-                self.frames.push(Frame::Main);
+                self.frames
+                    .push(if root { Frame::Main } else { Frame::TaskRoot });
                 let pending = pending
                     .take()
                     .expect("a finishing task carries its outcome");
@@ -1012,32 +1070,25 @@ impl Machine<'_> {
                 return false;
             }
         }
-        let state = self.scopes[detached as usize]
-            .take()
-            .expect("a detached scope");
-        self.task_mut(me).detached = None;
-        if let Some(failure) = state.failure
-            && let Some(Pending::Signal(Signal::Fail(primary))) = pending
-        {
-            attach_child_failure(primary, *failure);
-        }
-        let parent = self.task(me).scope;
-        for handle in state.children {
+        true
+    }
+
+    fn hand_over(&mut self, children: Vec<u32>, to: Option<u32>) {
+        for handle in children {
             let live = match self.handles[handle as usize] {
                 Handle::Live(child) => {
-                    self.task_mut(child).scope = parent;
+                    self.task_mut(child).scope = to;
                     true
                 }
                 Handle::Exited => continue,
                 _ => false,
             };
-            if let Some(parent) = parent {
-                let adopted = self.scope_mut(parent);
+            if let Some(to) = to {
+                let adopted = self.scope_mut(to);
                 adopted.children.push(handle);
                 adopted.live += usize::from(live);
             }
         }
-        true
     }
 
     /// `[P-DRIVER]`: a finished run abandons, in submission order, the operations a deadlock left cleanups on.
@@ -1048,9 +1099,14 @@ impl Machine<'_> {
         }
     }
 
-    /// A task is ready, or an outstanding host operation may still complete.
-    fn can_run(&self) -> bool {
-        !self.ready.is_empty() || !self.host_waits.is_empty() && self.driver.can_complete()
+    /// A task is ready, an outstanding host operation may still complete, or `[R-DEADLOCK]` would wake an
+    /// unwinding owner other than `me`.
+    fn can_run(&self, me: u32) -> bool {
+        !self.ready.is_empty()
+            || !self.host_waits.is_empty() && self.driver.can_complete()
+            || self
+                .innermost_owner(Some(me))
+                .is_some_and(|owner| owner != me)
     }
 
     /// `[R-SUPERVISE]`: a domain scope with the thunk as its one child, and the owner waits for it.
@@ -1058,6 +1114,10 @@ impl Machine<'_> {
         self.fire(Rule::RSupervise);
         if !self.dirty.is_empty() {
             self.refuse_park(vec![thunk], site);
+            return Ok(());
+        }
+        if let Some(delivery) = self.checkpoint(site) {
+            self.stop(delivery, vec![thunk], site);
             return Ok(());
         }
         let Value::Closure(thunk) = thunk else {
@@ -1127,10 +1187,10 @@ impl Machine<'_> {
         restarts: u32,
         site: Site,
     ) -> Stepped {
-        if let Some(failure) = self.checkpoint(site) {
+        if let Some(delivery) = self.checkpoint(site) {
             self.fire(Rule::RDomainFail);
             self.frames.push(Frame::ScopeBody(scope, site));
-            self.raise(failure);
+            self.stop(delivery, Vec::new(), site);
             return Ok(());
         }
         if self.scope(scope).live > 0 {
@@ -1159,12 +1219,7 @@ impl Machine<'_> {
                     self.raise(failure);
                 }
             }
-            Some(failure)
-                if matches!(
-                    failure.kind,
-                    Kind::Panic | Kind::Limit { .. } | Kind::ComponentTrap | Kind::ComponentFuel(_)
-                ) =>
-            {
+            Some(failure) if is_fault(failure.kind) => {
                 self.fire(Rule::RDomainFail);
                 if restarts < limit {
                     self.fire(Rule::RRestart);
@@ -1182,7 +1237,7 @@ impl Machine<'_> {
             Some(failure) => {
                 self.fire(Rule::RDomainFail);
                 self.frames.push(Frame::ScopeBody(scope, site));
-                self.raise(failure);
+                self.raise_holding(Vec::new(), failure, site);
             }
         }
         Ok(())
@@ -1190,12 +1245,6 @@ impl Machine<'_> {
 
     /// A child's root returned: its result goes to its handle, its joiners wake in order, and it retires.
     pub(super) fn finish_task(&mut self, value: Value) {
-        if let Some(failure) = self.cancelled_at_return() {
-            self.frames.push(Frame::TaskRoot);
-            self.raised(&failure);
-            self.unwind_held(vec![value], Signal::Fail(failure));
-            return;
-        }
         let me = self.me();
         let handle = self.task(me).handle.expect("a child has a handle");
         self.handles[handle as usize] = Handle::Done(value);
@@ -1222,11 +1271,12 @@ impl Machine<'_> {
             let failed = if failure.kind == Kind::Cancel {
                 let failed = !failure.suppressed.is_empty();
                 for cause in failure.suppressed {
-                    self.store_failure(scope, Box::new(cause));
+                    self.store_failure(scope, Box::new(cause), false);
                 }
                 failed
             } else {
-                self.store_failure(scope, failure);
+                let contained = self.scope(scope).domain && is_fault(failure.kind);
+                self.store_failure(scope, failure, contained);
                 true
             };
             if first && failed {
@@ -1244,16 +1294,21 @@ impl Machine<'_> {
         Ok(())
     }
 
-    fn store_failure(&mut self, scope: u32, failure: Box<Failure>) {
+    fn store_failure(&mut self, scope: u32, failure: Box<Failure>, contained: bool) {
         let state = self.scope_mut(scope);
-        match &mut state.failure {
-            Some(primary) => primary.suppressed.push(*failure),
-            None => state.failure = Some(failure),
+        if let Some(primary) = &mut state.failure {
+            primary.suppress(*failure);
+        } else {
+            state.contained = contained;
+            state.failure = Some(failure);
         }
     }
 
-    /// `[R-CHILD-FAIL]`: the owner leaves whatever it waits on and waits for the failed scope.
+    /// `[R-CHILD-FAIL]`: a failed scope within its owner's reach takes the owner from its wait or `ready`.
     fn hold(&mut self, owner: u32, scope: u32) {
+        if self.scope(scope).domain || !self.task(owner).reach().contains(&scope) {
+            return;
+        }
         match self.task(owner).state {
             State::Blocked(wait) => {
                 self.unlink(owner, wait);
@@ -1322,7 +1377,9 @@ impl Machine<'_> {
         } else {
             self.terminated_with(*failure, false);
         }
-        primary.suppressed.append(&mut self.terminated);
+        for failure in std::mem::take(&mut self.terminated) {
+            primary.suppress(failure);
+        }
         self.finish_failure(&primary);
     }
 
@@ -1350,6 +1407,13 @@ impl Machine<'_> {
                 site,
                 stuck,
             } => self.leave(scope, pending, site, stuck),
+            Op::Held { held, site } => {
+                let Some(delivery) = self.checkpoint(site) else {
+                    return Err(self.no_rule(Rule::RChildFail, "a held task with nothing to take"));
+                };
+                self.stop(delivery, held, site);
+                Ok(())
+            }
             Op::Rejoin { pending, root } => {
                 self.frames
                     .push(if root { Frame::Main } else { Frame::TaskRoot });
@@ -1417,11 +1481,11 @@ impl Machine<'_> {
             HostAction::Pending(request) => {
                 if !self.dirty.is_empty() {
                     let failure = self.failure(Kind::Panic, CALLBACK_PARKED.to_owned(), call.site);
-                    self.abort_host(call, Box::new(failure));
+                    self.abort_host(call, Delivery::Raise(Box::new(failure)));
                     return Ok(());
                 }
-                if let Some(failure) = self.checkpoint(call.site) {
-                    self.abort_host(call, failure);
+                if let Some(delivery) = self.checkpoint(call.site) {
+                    self.abort_host(call, delivery);
                     return Ok(());
                 }
                 self.fire(Rule::PDriver);
@@ -1435,9 +1499,9 @@ impl Machine<'_> {
         }
     }
 
-    fn abort_host(&mut self, mut call: HostCall, failure: Box<Failure>) {
+    fn abort_host(&mut self, mut call: HostCall, delivery: Delivery) {
         call.temps.extend(call.values);
-        self.raise_holding(call.temps, failure, call.site);
+        self.stop(delivery, call.temps, call.site);
     }
 
     fn discard(&mut self, reply: std::io::Result<Reply>) {
@@ -1457,11 +1521,11 @@ impl Machine<'_> {
     fn finish_host(&mut self, call: HostCall) -> Stepped {
         let me = self.me();
         let resume = self.task_mut(me).resume.take();
-        if let Some(failure) = self.checkpoint(call.site) {
+        if let Some(delivery) = self.checkpoint(call.site) {
             if let Some(Resume::Host(reply)) = resume {
                 self.discard(reply);
             }
-            self.abort_host(call, failure);
+            self.abort_host(call, delivery);
             return Ok(());
         }
         let Some(Resume::Host(reply)) = resume else {
@@ -1552,6 +1616,10 @@ impl Machine<'_> {
                     }
                     Prim::ChanReceive => self.receive(chan, held, site),
                     _ => {
+                        if let Some(delivery) = self.checkpoint(site) {
+                            self.stop(delivery, held, site);
+                            return Ok(());
+                        }
                         self.close_channel(chan.0);
                         done(self, Value::unit(), held)
                     }
@@ -1568,8 +1636,8 @@ impl Machine<'_> {
                 let Value::Task(handle) = first else {
                     return Err(self.no_rule(Rule::RCancelTask, "a cancel of no task"));
                 };
-                if let Some(failure) = self.checkpoint(site) {
-                    self.raise_holding(held, failure, site);
+                if let Some(delivery) = self.checkpoint(site) {
+                    self.stop(delivery, held, site);
                     return Ok(());
                 }
                 if let Handle::Live(task) = self.handles[handle as usize] {
@@ -1649,9 +1717,9 @@ impl Machine<'_> {
     ) -> Stepped {
         let me = self.me();
         let sent = matches!(self.task_mut(me).resume.take(), Some(Resume::Sent));
-        if let Some(failure) = self.checkpoint(site) {
+        if let Some(delivery) = self.checkpoint(site) {
             held.extend(value);
-            self.raise_holding(held, failure, site);
+            self.stop(delivery, held, site);
             return Ok(());
         }
         if sent {
@@ -1700,11 +1768,11 @@ impl Machine<'_> {
     fn receive(&mut self, chan: Rc<ChanRef>, mut held: Vec<Value>, site: Site) -> Stepped {
         let me = self.me();
         let resume = self.task_mut(me).resume.take();
-        if let Some(failure) = self.checkpoint(site) {
+        if let Some(delivery) = self.checkpoint(site) {
             if let Some(Resume::Received(Some(value))) = resume {
                 held.push(value);
             }
-            self.raise_holding(held, failure, site);
+            self.stop(delivery, held, site);
             return Ok(());
         }
         let option = self.program.option;
@@ -1769,8 +1837,8 @@ impl Machine<'_> {
 
     /// `[R-JOIN]`, a suspension point.
     fn join(&mut self, handle: u32, held: Vec<Value>, site: Site) {
-        if let Some(failure) = self.checkpoint(site) {
-            self.raise_holding(held, failure, site);
+        if let Some(delivery) = self.checkpoint(site) {
+            self.stop(delivery, held, site);
             return;
         }
         let message = match &self.handles[handle as usize] {
@@ -1852,15 +1920,7 @@ impl Machine<'_> {
     /// `[R-DEADLOCK]`: nothing can run. An unwinding owner parked for its own children is woken first,
     /// innermost first; then a root parked in a wait takes the deadlock there.
     fn deadlock(&mut self) -> Stepped {
-        let owners: Vec<u32> = (0..self.tasks.len() as u32)
-            .filter(|id| self.unwinding_owner(*id))
-            .collect();
-        let innermost = owners.iter().copied().find(|owner| {
-            !owners
-                .iter()
-                .any(|other| other != owner && self.descends(*other, *owner))
-        });
-        if let Some(owner) = innermost {
+        if let Some(owner) = self.innermost_owner(None) {
             self.fire(Rule::RDeadlock);
             self.task_mut(owner).deadlocked = true;
             self.wake(owner);
@@ -1869,7 +1929,7 @@ impl Machine<'_> {
         if let Some(root) = self.tasks[0].as_ref()
             && matches!(root.state, State::Blocked(_) | State::Waiting(_))
         {
-            if let State::Blocked(wait @ Wait::Host(_)) = root.state {
+            if let State::Blocked(wait) = root.state {
                 self.unlink(0, wait);
             }
             self.fire(Rule::RDeadlock);
@@ -1880,7 +1940,19 @@ impl Machine<'_> {
         Err(self.no_rule(Rule::RDeadlock, "nothing can run and no root waits"))
     }
 
-    /// Parked, or held under `[R-CHILD-FAIL]`, at a scope its unwind is leaving.
+    /// The unwinding owner, `also` among them, none of whose descendants is one.
+    fn innermost_owner(&self, also: Option<u32>) -> Option<u32> {
+        let owners: Vec<u32> = (0..self.tasks.len() as u32)
+            .filter(|id| Some(*id) == also || self.unwinding_owner(*id))
+            .collect();
+        owners.iter().copied().find(|owner| {
+            !owners
+                .iter()
+                .any(|other| other != owner && self.descends(*other, *owner))
+        })
+    }
+
+    /// Parked at a scope its unwind is leaving.
     fn unwinding_owner(&self, id: u32) -> bool {
         let Some(task) = self.tasks[id as usize].as_ref() else {
             return false;
@@ -1888,19 +1960,17 @@ impl Machine<'_> {
         let Some(regs) = &task.regs else {
             return false;
         };
-        matches!(
-            task.state,
-            State::Blocked(Wait::Scope(_)) | State::Waiting(_)
-        ) && matches!(
-            regs.frames.last(),
-            Some(Frame::Op(
-                Op::Leave {
-                    pending: Pending::Signal(Signal::Fail(_)),
-                    stuck: false,
-                    ..
-                } | Op::Rejoin { root: false, .. }
-            ))
-        )
+        matches!(task.state, State::Blocked(Wait::Scope(_)))
+            && matches!(
+                regs.frames.last(),
+                Some(Frame::Op(
+                    Op::Leave {
+                        pending: Pending::Signal(Signal::Fail(_)),
+                        stuck: false,
+                        ..
+                    } | Op::Rejoin { root: false, .. }
+                ))
+            )
     }
 
     /// Whether `task` was started, through scopes, by `ancestor`.
@@ -1952,15 +2022,24 @@ impl Machine<'_> {
     }
 
     /// T7 when the machine finishes: every task but the root has retired, unless `[R-DEADLOCK]` left it
-    /// blocked inside a shielded cleanup.
+    /// blocked inside a shielded cleanup, or in a scope one opened.
     pub(super) fn quiescent(&self) -> Result<(), super::Stuck> {
         for task in self.tasks.iter().flatten() {
-            let shielded = task.regs.as_ref().is_some_and(|regs| {
-                regs.frames
-                    .iter()
-                    .any(|frame| matches!(frame, Frame::Clean(_)))
+            let mut at = Some(task);
+            let shielded = std::iter::from_fn(|| {
+                let task = at?;
+                let owner = task.scope.map(|scope| self.scope(scope).owner);
+                at = owner.map(|owner| self.task(owner));
+                Some(task)
+            })
+            .any(|task| {
+                task.regs
+                    .as_ref()
+                    .is_some_and(|regs| shield(&regs.frames).is_some())
             });
-            if task.handle.is_some() && !(matches!(task.state, State::Blocked(_)) && shielded) {
+            if task.handle.is_some()
+                && !(matches!(task.state, State::Blocked(_) | State::Waiting(_)) && shielded)
+            {
                 return Err(self.stuck(
                     Rule::RMain,
                     super::Monitor::NotQuiescent,

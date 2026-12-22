@@ -53,8 +53,8 @@ slower ones included. Quote a ratio only with those.
   authority, and a program that takes no `Caps` is still ambient.
 - The package registry is a local directory. Nothing is fetched over a network.
 - One host thread runs all tasks.
-- Rust code still verifies the Wizzy compiler's output, generates native code, links and supplies the
-  production tools, so Wizzy is not self-hosted.
+- Rust code still verifies the Wizzy compiler's output, generates native code, links and runs
+  programs, and a build from source installs the Rust compiler, so Wizzy is not self-hosted.
 - None of the ideas is new on its own. The [vision](../vision.md#research-inspirations) names where
   each comes from.
 

@@ -1,0 +1,6 @@
+panic: closing fails
+  --> a_cancelled_supervisor_drops_the_fault_it_contained.wzi:9:29
+  in close at a_cancelled_supervisor_drops_the_fault_it_contained.wzi:19:19
+  in hold at a_cancelled_supervisor_drops_the_fault_it_contained.wzi:35:44
+  in main at a_cancelled_supervisor_drops_the_fault_it_contained.wzi:24:1
+
