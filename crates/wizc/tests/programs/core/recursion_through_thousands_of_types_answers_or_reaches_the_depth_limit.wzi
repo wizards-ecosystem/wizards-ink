@@ -1,0 +1,25 @@
+// run
+// rules: E-PROGRAM
+fn nest<U>(v: U, n: Int, g: fn(U) -> Int) -> Int {
+    if n == 0 {
+        return g(v)
+    }
+    nest([v], n - 1, fn(xs) { g(xs[0]) + 1 })
+}
+
+fn build<U>(v: U, n: Int, g: fn(U) -> Int uses io) -> fn() -> Int uses io {
+    if n == 0 {
+        return fn() { g(v) }
+    }
+    build([v], n - 1, fn(xs) { g(xs[0]) + 1 })
+}
+
+fn main() uses io {
+    print("{nest("a", 10_000, fn(s) { s.len() })}")
+    let run = build("a", 65_000, fn(s) { s.len() })
+    print("{run()}")
+    match supervise { nest("a", 40_000, fn(s) { s.len() }) } {
+        Ok(total) => print("{total}")
+        Err(why) => print(why.message())
+    }
+}

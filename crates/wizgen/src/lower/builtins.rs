@@ -8,7 +8,7 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     bridge::{wizzy_host_call, wizzy_outcome, wizzy_root},
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
-    callbacks::wizzy_bridge,
+    callbacks::{wizzy_bridge_arguments, wizzy_bridge_result},
     channel::{
         wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive,
         wizzy_channel_send_with_transfer,
@@ -113,7 +113,8 @@ runtime! {
     scope: wizzy_scope(I64, I32, I32) -> I32;
     join: wizzy_join(I64, I64, I32) -> I32;
     cancel: wizzy_cancel(I64, I64) -> I32;
-    bridge: wizzy_bridge(I64, I64, I32, I64, I64) -> I32;
+    bridge_arguments: wizzy_bridge_arguments(I64, I64, I32, I64, I64) -> I32;
+    bridge_result: wizzy_bridge_result(I64, I64, I32, I64) -> I32;
     adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;

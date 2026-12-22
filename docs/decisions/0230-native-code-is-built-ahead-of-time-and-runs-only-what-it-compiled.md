@@ -65,7 +65,8 @@ The owner confirmed items 1 and 5 as written on 2026-12-07.
    arguments of an existing instance uses that instance, and a function that calls itself at its own
    types is never erased. Where a call meets the erased instance, a function value whose types are
    laid out differently on the two sides is held in a bridge: a closure that converts the arguments,
-   calls the original and converts its result. A channel and a task are shared, not copied, so each
+   calls the original and converts its result. The conversions return before and after the call, so
+   only generated frames, which the stack is sized for, are live during it. A channel and a task are shared, not copied, so each
    keeps its own layout and a value is converted when it is received or joined.
 4. **What an executable is.** Cranelift lowers the mono image through `cranelift-object` into one
    relocatable object. Every instruction of every body compiles, or `wzi build` refuses the program and

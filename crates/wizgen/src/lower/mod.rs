@@ -327,9 +327,16 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
             checked += 1;
         }
     }
+    // A bridged call runs the bridge, a packed entry and perhaps a reference's adapter before its body.
+    let bridged = compiler
+        .layouts
+        .entries()
+        .iter()
+        .any(|layout| layout.form == Form::Bridge);
+    let adapters = if bridged { 3 } else { 1 };
     Ok(Code {
         frame: frame
-            .checked_add(compiler.adapter_frame)
+            .checked_add(compiler.adapter_frame * adapters)
             .ok_or("native adapter and body frame sizes overflow")?,
         layouts: compiler.layouts,
         callbacks: compiler.callbacks,

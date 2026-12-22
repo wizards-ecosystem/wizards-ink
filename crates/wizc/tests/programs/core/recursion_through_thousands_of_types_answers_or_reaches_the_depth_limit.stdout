@@ -1,0 +1,3 @@
+10001
+65001
+resource limit reached: guest-call-depth (limit 65536, attempted 65537)

@@ -1,7 +1,7 @@
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 
-use super::abi::{self, Bridge, Closure, Context, Header, LayoutId, Status};
+use super::abi::{self, Bridge, CallbackEntry, Closure, Context, Header, LayoutId, Status};
 use super::adapt::owner;
 use super::failure::{Cause, Failure};
 use super::{Refused, marshal, start};
@@ -159,90 +159,88 @@ pub(super) unsafe fn invoke(
     }
 }
 
+/// Converts a bridged call's arguments in place and gives the entry that takes them.
+///
 /// # Safety
-/// The closure is live for the whole call. The arguments and the result are values of its own type
-/// in slots of 24 bytes; the call consumes the arguments and writes the result only when it returns.
-#[unsafe(export_name = crate::compiled_symbol!(wizzy_bridge))]
-pub unsafe extern "C" fn wizzy_bridge(
+/// The closure is live. The arguments are owned values of the type `layout` in slots of 24 bytes. They
+/// are the target's on success and closed on failure.
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_bridge_arguments))]
+pub unsafe extern "C" fn wizzy_bridge_arguments(
     context: *mut Context,
     closure: NonNull<Bridge>,
     layout: LayoutId,
-    output: *mut u8,
-    inputs: *const Storage,
+    inputs: *mut Storage,
+    entry: *mut CallbackEntry,
 ) -> Status {
-    // SAFETY: Both function types list one slot for each argument and then the result. No borrow
-    // of the machine is held while the target runs.
+    // SAFETY: Both function types list one slot for each argument and then the result. Each argument
+    // is owned at exactly one of the two types throughout.
     unsafe {
         let source = closure.as_ref().source;
-        let prepared = start::access(context, |memory, _, _| {
+        let refused = start::access(context, |memory, _, _| {
             let table = memory.table();
-            let (result, params) = table.slots(layout, 0).split_last().expect("a result type");
-            let (answer, wanted) = table.slots(source, 0).split_last().expect("a result type");
-            let entry = table.layouts[source.0 as usize]
-                .callback
-                .expect("a bridged function type has a packed entry");
-            let mut converted = Vec::<Storage>::new();
-            let mut attempt = converted
-                .try_reserve_exact(params.len())
-                .map_err(|_| Cause::Memory(Refused::Exhausted));
+            let (_, params) = table.slots(layout, 0).split_last().expect("a result type");
+            let wanted = table.slots(source, 0);
+            entry.write(
+                table.layouts[source.0 as usize]
+                    .callback
+                    .expect("a bridged function type has a packed entry"),
+            );
             for (index, (from, to)) in params.iter().zip(wanted).enumerate() {
-                attempt = attempt.and_then(|()| {
-                    let mut value = [MaybeUninit::uninit(); 3];
-                    memory.adapt(
-                        from.layout,
-                        inputs.add(index).cast(),
-                        to.layout,
-                        value.as_mut_ptr().cast(),
-                    )?;
-                    converted.push(value);
-                    Ok(())
-                });
-            }
-            let failed = attempt.is_err();
-            for (value, slot) in converted.iter().zip(wanted).rev().filter(|_| failed) {
-                if let Some(owner) = owner(slot.repr, value.as_ptr().cast()) {
-                    memory.consume(owner);
+                let input = inputs.add(index);
+                let mut value: Storage = [MaybeUninit::uninit(); 3];
+                let converted = memory.transfer(
+                    from.layout,
+                    input.cast(),
+                    to.layout,
+                    value.as_mut_ptr().cast(),
+                );
+                if let Err(cause) = converted {
+                    let owners = wanted[..index]
+                        .iter()
+                        .chain(&params[index..])
+                        .enumerate()
+                        .filter_map(|(at, slot)| owner(slot.repr, inputs.add(at).cast()))
+                        .collect::<Vec<_>>();
+                    return Some((cause, owners));
                 }
+                input.write(value);
             }
-            let owners = params
-                .iter()
-                .enumerate()
-                .filter_map(|(index, slot)| owner(slot.repr, inputs.add(index).cast()));
-            match attempt {
-                Ok(()) => {
-                    owners.for_each(|owner| memory.consume(owner));
-                    Ok((entry, converted, *answer, *result))
-                }
-                Err(cause) => Err((cause, owners.collect::<Vec<_>>())),
-            }
+            None
         });
-        let (entry, converted, answer, result) = match prepared {
-            Ok(prepared) => prepared,
-            Err((cause, owners)) => {
-                let mut status = start::deliver(context, Failure::new(cause));
-                for owner in owners.into_iter().rev() {
-                    let next = start::wizzy_cleanup(context, owner.as_ptr());
-                    status = start::merge(context, status, next);
-                }
-                return status;
-            }
+        let Some((cause, owners)) = refused else {
+            return abi::RETURNED;
         };
-        let mut value: Storage = [MaybeUninit::uninit(); 3];
-        let status = entry(
-            context,
-            closure.as_ref().target,
-            value.as_mut_ptr().cast(),
-            converted.as_ptr().cast(),
-        );
-        if status != abi::RETURNED {
-            return status;
+        let mut status = start::deliver(context, Failure::new(cause));
+        for owner in owners.into_iter().rev() {
+            let next = start::wizzy_cleanup(context, owner.as_ptr());
+            status = start::merge(context, status, next);
         }
-        start::transfer(
-            context,
-            answer.layout,
-            value.as_ptr().cast(),
-            result.layout,
-            output,
-        )
+        status
+    }
+}
+
+/// Converts a bridged call's result in place.
+///
+/// # Safety
+/// The closure is live and its target returned `result`, an owned value in a slot of 24 bytes. On
+/// failure the value is closed.
+#[unsafe(export_name = crate::compiled_symbol!(wizzy_bridge_result))]
+pub unsafe extern "C" fn wizzy_bridge_result(
+    context: *mut Context,
+    closure: NonNull<Bridge>,
+    layout: LayoutId,
+    result: *mut Storage,
+) -> Status {
+    // SAFETY: A function type's last slot is its result.
+    unsafe {
+        let source = closure.as_ref().source;
+        let [from, to] = start::access(context, |memory, _, _| {
+            [source, layout].map(|ty| {
+                let slots = memory.table().slots(ty, 0);
+                slots.last().expect("a result type").layout
+            })
+        });
+        let value = result.read();
+        start::transfer(context, from, value.as_ptr().cast(), to, result.cast())
     }
 }

@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind, UserFuncName};
+use cranelift::codegen::ir::{MemFlagsData, Signature, StackSlotData, StackSlotKind, UserFuncName};
 use cranelift::module::{FuncId, Linkage, Module};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
@@ -307,15 +307,11 @@ fn define_adapter<M: Module>(
     if pointer != types::I64 {
         return Err("native closure adapter needs 64-bit pointers".to_owned());
     }
-    let mut signature = compiler.module.make_signature();
     let parameters = match kind {
         AdapterKind::Task => 3,
         AdapterKind::Callback => 4,
     };
-    signature
-        .params
-        .extend((0..parameters).map(|_| AbiParam::new(pointer)));
-    signature.returns.push(AbiParam::new(types::I32));
+    let signature = packed_signature(compiler.module, parameters);
     let name = match kind {
         AdapterKind::Task => format!("wizzy_task_{}", closure_ty.0),
         AdapterKind::Callback => format!("wizzy_callback_{}", closure_ty.0),
@@ -398,6 +394,13 @@ fn define_adapter<M: Module>(
     finish_adapter(compiler, function, context)
 }
 
+fn packed_signature(module: &impl Module, parameters: usize) -> Signature {
+    let mut signature = module.make_signature();
+    signature.params = vec![AbiParam::new(types::I64); parameters];
+    signature.returns = vec![AbiParam::new(types::I32)];
+    signature
+}
+
 /// The code of a function value held at a type other than its own.
 pub(super) fn define_bridge(
     compiler: &mut Compiler<'_, impl Module>,
@@ -428,9 +431,12 @@ pub(super) fn define_bridge(
     let mut context = compiler.module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, function.as_u32());
-    let bridge = compiler
-        .module
-        .declare_func_in_func(compiler.runtime.bridge, &mut context.func);
+    let [convert, answer] = [
+        compiler.runtime.bridge_arguments,
+        compiler.runtime.bridge_result,
+    ]
+    .map(|id| compiler.module.declare_func_in_func(id, &mut context.func));
+    let packed = packed_signature(compiler.module, 4);
     let mut frontend = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
     let entry = builder.create_block();
@@ -442,7 +448,7 @@ pub(super) fn define_bridge(
         .checked_mul(24)
         .and_then(|bytes| i32::try_from(bytes).ok())
         .ok_or("bridged arguments exceed i32")?;
-    let [input, output] = [bytes as u32, 24].map(|size| {
+    let [input, output, entered] = [bytes as u32, 24, 8].map(|size| {
         let slot = builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             size,
@@ -467,23 +473,46 @@ pub(super) fn define_bridge(
     }
     let layout = compiler.layout(held)?;
     let layout = builder.ins().iconst(types::I32, i64::from(layout.0));
+    let (ctx, closure) = (supplied[0], supplied[1]);
+    let flags = MemFlagsData::trusted();
+    let failed = builder.create_block();
+    let status = builder.append_block_param(failed, types::I32);
+    let proceed = |builder: &mut FunctionBuilder<'_>, call| {
+        let status = builder.inst_results(call)[0];
+        let next = builder.create_block();
+        builder.ins().brif(status, failed, &[status.into()], next, &[]);
+        builder.switch_to_block(next);
+        next
+    };
     let call = builder
         .ins()
-        .call(bridge, &[supplied[0], supplied[1], layout, output, input]);
-    let status = builder.inst_results(call)[0];
-    let failed = builder.create_block();
-    let ready = builder.create_block();
-    builder.ins().brif(status, failed, &[], ready, &[]);
+        .call(convert, &[ctx, closure, layout, input, entered]);
+    proceed(&mut builder, call);
+    let packed = builder.import_signature(packed);
+    let code = builder.ins().load(types::I64, flags, entered, 0);
+    let target = builder
+        .ins()
+        .load(types::I64, flags, closure, abi::BRIDGE_TARGET as i32);
+    let call = builder
+        .ins()
+        .call_indirect(packed, code, &[ctx, target, output, input]);
+    proceed(&mut builder, call);
+    let call = builder.ins().call(answer, &[ctx, closure, layout, output]);
+    let ready = proceed(&mut builder, call);
     let results = if compiler.layouts.types().is_never(result) {
         Vec::new()
     } else {
         let layout = compiler.layout(result)?;
         signatures::parts(compiler.layouts.layout(layout))
     };
-    for block in [failed, ready] {
+    for block in [ready, failed] {
         builder.switch_to_block(block);
         let mut at = 0;
-        let mut returned = vec![status];
+        let mut returned = vec![if block == ready {
+            builder.ins().iconst(types::I32, i64::from(abi::RETURNED))
+        } else {
+            status
+        }];
         for &machine in &results {
             returned.push(if block == ready {
                 builder
