@@ -4,7 +4,7 @@ use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::{Definition, Location, module_id};
 use crate::ast;
 use crate::check::types::Ty;
-use crate::check::world::ValueDef;
+use crate::check::world::{TypeDef, ValueDef};
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -13,7 +13,7 @@ use crate::compiler_control::materialize::{
     append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
     reserve_set, text_eq, u64_len,
 };
-use wizir::ids::{FnId, ModuleId, StructId};
+use wizir::ids::{FnId, ModuleId};
 use wizir::span::Span;
 
 use super::texts::append_and_retire_text;
@@ -69,10 +69,10 @@ impl<'session> Projection<'session, '_> {
     pub(super) fn push_type_definitions(
         &mut self,
         observer: ModuleId,
-        root: StructId,
+        root: TypeDef,
         output: &mut Vec<Definition>,
         output_capacity: &mut u64,
-        seen: &mut HashSet<u32>,
+        seen: &mut HashSet<TypeDef>,
         seen_capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
@@ -82,7 +82,7 @@ impl<'session> Projection<'session, '_> {
         while let Some(id) = pop_slot(meter, &mut pending)? {
             meter.work(1)?;
             meter.lookup(4)?;
-            if seen.contains(&id.0) {
+            if seen.contains(&id) {
                 continue;
             }
             let required = next_len(meter, seen.len())?;
@@ -91,44 +91,75 @@ impl<'session> Projection<'session, '_> {
             reserve_set(meter, seen, seen_capacity, required)?;
             meter.nodes(1)?;
             meter.work(1)?;
-            seen.insert(id.0);
-            let info = self.view.checked.world.struct_info(id);
-            let sealed = info.opaque && info.module != observer;
+            seen.insert(id);
+            let world = &self.view.checked.world;
+            let (module, name, name_span, docs, public, opaque) = match id {
+                TypeDef::Struct(id) => {
+                    let info = world.struct_info(id);
+                    (info.module, &info.name, info.name_span, &info.docs, info.public, info.opaque)
+                }
+                TypeDef::Enum(id) => {
+                    let info = world.enum_info(id);
+                    (info.module, &info.name, info.name_span, &info.docs, info.public, info.opaque)
+                }
+            };
+            if module != observer && !public {
+                continue;
+            }
+            let kind = match id {
+                TypeDef::Struct(id) if world.struct_info(id).resource => "resource",
+                TypeDef::Struct(_) => "struct",
+                TypeDef::Enum(_) => "enum",
+            };
             let what = format_prepaid_text(
                 meter,
-                format_args!(
-                    "{}{} {}",
-                    if info.opaque { "opaque " } else { "" },
-                    if info.resource { "resource" } else { "struct" },
-                    info.name
-                ),
+                format_args!("{}{kind} {name}", if opaque { "opaque " } else { "" }),
             )?;
             let mut signature = String::new();
-            let mut signature_capacity = 0;
             let mut nested = Vec::new();
             let mut nested_capacity = 0;
-            if !sealed {
-                append_prepaid_text(meter, &mut signature, &mut signature_capacity, "{\n")?;
-                for (index, (name, ty)) in info.fields.iter().enumerate() {
-                    meter.work(1)?;
-                    if index != 0 {
-                        append_prepaid_text(meter, &mut signature, &mut signature_capacity, "\n")?;
+            if module == observer || !opaque {
+                let mut capacity = 0;
+                append_prepaid_text(meter, &mut signature, &mut capacity, "{\n")?;
+                match id {
+                    TypeDef::Struct(id) => {
+                        for (name, ty) in &world.struct_info(id).fields {
+                            meter.work(1)?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, ": ")?;
+                            let shown = self.show(ty)?;
+                            append_and_retire_text(meter, &mut signature, &mut capacity, shown)?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, "\n")?;
+                            self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
+                        }
                     }
-                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, "    ")?;
-                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, name)?;
-                    append_prepaid_text(meter, &mut signature, &mut signature_capacity, ": ")?;
-                    let shown = self.show(ty)?;
-                    append_and_retire_text(meter, &mut signature, &mut signature_capacity, shown)?;
-                    let referenced = self.referenced_types(ty)?;
-                    for nested_id in &referenced {
-                        push_slot(meter, &mut nested, &mut nested_capacity, *nested_id)?;
+                    TypeDef::Enum(id) => {
+                        for (name, payload) in &world.enum_info(id).variants {
+                            meter.work(1)?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, "    ")?;
+                            append_prepaid_text(meter, &mut signature, &mut capacity, name)?;
+                            for (index, ty) in payload.iter().enumerate() {
+                                let before = if index == 0 { "(" } else { ", " };
+                                append_prepaid_text(meter, &mut signature, &mut capacity, before)?;
+                                let shown = self.show(ty)?;
+                                append_and_retire_text(
+                                    meter,
+                                    &mut signature,
+                                    &mut capacity,
+                                    shown,
+                                )?;
+                                self.push_referenced_types(ty, &mut nested, &mut nested_capacity)?;
+                            }
+                            let after = if payload.is_empty() { "\n" } else { ")\n" };
+                            append_prepaid_text(meter, &mut signature, &mut capacity, after)?;
+                        }
                     }
-                    retire_scalar_collection(meter, &referenced)?;
                 }
-                append_prepaid_text(meter, &mut signature, &mut signature_capacity, "\n}")?;
+                append_prepaid_text(meter, &mut signature, &mut capacity, "}")?;
             }
-            let docs = copy_prepaid_text(meter, &info.docs)?;
-            let at = self.openable(info.module, info.name_span)?;
+            let docs = copy_prepaid_text(meter, docs)?;
+            let at = self.openable(module, name_span)?;
             admit_aggregate_owner(meter)?;
             push_admitting_shell(
                 meter,
@@ -231,7 +262,21 @@ impl<'session> Projection<'session, '_> {
         Ok(result)
     }
 
-    pub(super) fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
+    fn push_referenced_types(
+        &self,
+        ty: &Ty,
+        output: &mut Vec<TypeDef>,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let meter = self.meter();
+        let referenced = self.referenced_types(ty)?;
+        for id in &referenced {
+            push_slot(meter, output, capacity, *id)?;
+        }
+        retire_scalar_collection(meter, &referenced)
+    }
+
+    pub(super) fn referenced_types(&self, ty: &Ty) -> Result<Vec<TypeDef>, CompilerError> {
         let meter = self.meter();
         let mut output = Vec::new();
         let mut output_capacity = 0;
@@ -243,17 +288,22 @@ impl<'session> Projection<'session, '_> {
         while let Some(ty) = pop_slot(meter, &mut pending)? {
             meter.work(1)?;
             match ty {
-                Ty::Struct(id, args) => {
+                Ty::Struct(_, args) | Ty::Enum(_, args) => {
+                    let id = match ty {
+                        Ty::Struct(id, _) => TypeDef::Struct(*id),
+                        Ty::Enum(id, _) => TypeDef::Enum(*id),
+                        _ => unreachable!("matched above"),
+                    };
                     meter.lookup(4)?;
-                    if !seen.contains(&id.0) {
+                    if !seen.contains(&id) {
                         let required = next_len(meter, seen.len())?;
                         admit_collection_growth(meter, seen_capacity, required)?;
                         meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
                         reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
                         meter.nodes(1)?;
                         meter.work(1)?;
-                        seen.insert(id.0);
-                        push_slot(meter, &mut output, &mut output_capacity, *id)?;
+                        seen.insert(id);
+                        push_slot(meter, &mut output, &mut output_capacity, id)?;
                     }
                     for argument in args.iter().rev() {
                         push_slot(meter, &mut pending, &mut pending_capacity, argument)?;
@@ -271,7 +321,7 @@ impl<'session> Projection<'session, '_> {
                     push_slot(meter, &mut pending, &mut pending_capacity, value.as_ref())?;
                     push_slot(meter, &mut pending, &mut pending_capacity, key.as_ref())?;
                 }
-                Ty::Tuple(items) | Ty::Enum(_, items) => {
+                Ty::Tuple(items) => {
                     for item in items.iter().rev() {
                         push_slot(meter, &mut pending, &mut pending_capacity, item)?;
                     }

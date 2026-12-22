@@ -170,7 +170,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 ast::ExprKind::MethodCall { name, .. } => name.span,
                 _ => continue,
             };
-            if named.start > offset || named.end < offset {
+            if named.start > offset || named.end < offset || named.start == named.end {
                 continue;
             }
             let width = named.end - named.start;

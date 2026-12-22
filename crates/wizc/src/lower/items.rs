@@ -337,14 +337,18 @@ impl Lowerer<'_, '_, '_> {
             params.clear();
         }
         if let Some(param) = params.pop() {
-            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), span)?;
+            // The capability reaches the body with no text of its own, so no position in the file is inside the call.
+            let written = self.module.pat(param.pat).span;
+            let unwritten = Span::new(written.start, written.start);
+            let whole = self.module.expr(body).span;
+            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), unwritten)?;
             let value = self.alloc_expr(
                 ExprKind::Call {
                     callee: root,
                     type_args: Vec::new(),
                     args: Vec::new(),
                 },
-                span,
+                unwritten,
             )?;
             let bind = Stmt {
                 kind: StmtKind::Let {
@@ -353,14 +357,14 @@ impl Lowerer<'_, '_, '_> {
                     ty: Some(param.ty),
                     value,
                 },
-                span,
+                span: written,
             };
             body = self.alloc_expr(
                 ExprKind::Block(Block {
                     statements: vec![bind],
                     tail: Some(body),
                 }),
-                span,
+                whole,
             )?;
         }
         self.meter.nodes(1)?;

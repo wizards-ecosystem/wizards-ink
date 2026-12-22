@@ -671,7 +671,7 @@ impl fmt::Debug for ModuleInfo {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TypeDef {
     Struct(StructId),
     Enum(EnumId),
