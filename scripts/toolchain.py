@@ -131,14 +131,20 @@ def check_standard(compiler: Path, toolchain: Path | None = None) -> None:
 def build_frontend(seed: Path) -> None:
     first = seed.with_name(f"A{EXE}")
     candidate = seed.with_name(f"B{EXE}")
-    for compiler, output in ((seed, first), (first, candidate)):
-        subprocess.run(
-            [str(compiler), "build", "--offline", "--output", str(output)],
-            cwd=ROOT / "compiler", check=True,
-        )
+    image = seed.with_name("B.wzm")
+    subprocess.run(
+        [str(seed), "build", "--offline", "--output", str(first)], cwd=ROOT / "compiler", check=True,
+    )
+    # `wzi build` spells source paths differently, so its executable would not match the bootstrap's B.
+    with image.open("xb") as output:
+        subprocess.run([str(first), "internal", "project-image", "compiler"], cwd=ROOT, stdout=output, check=True)
+    subprocess.run(
+        [str(seed.parent.parent / IMAGE_HOST), "build", str(image), "--output", str(candidate)], check=True,
+    )
     check_standard(candidate)
     candidate.replace(seed)
     first.unlink()
+    image.unlink()
 
 
 def stage(
