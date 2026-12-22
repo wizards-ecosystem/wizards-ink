@@ -66,6 +66,8 @@ fn emitted(args: [&OsStr; 2], source: &str) -> Option<Result<Vec<u8>, String>> {
 fn run(compiler: &Path, args: [&OsStr; 2], source: &str) -> std::io::Result<Output> {
     let mut child = Command::new(compiler)
         .env_clear()
+        // A locked build step's tools are found on it.
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .arg("internal")
         .args(args)
         .stdin(Stdio::piped())
