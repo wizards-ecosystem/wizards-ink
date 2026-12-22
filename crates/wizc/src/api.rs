@@ -785,7 +785,7 @@ impl std::fmt::Display for EffectSourceFact {
             ),
             (SourceFactKind::Retained, _) => write!(
                 formatter,
-                "returns, stores or passes on a function value (line {line}) that it does not call itself"
+                "returns, stores or passes on a function value (line {line})"
             ),
         }
     }

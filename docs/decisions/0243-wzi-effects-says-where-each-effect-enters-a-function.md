@@ -33,7 +33,8 @@ which is local: which line of this function brings the effect in.
    the callable's own text, `{effect, kind, name, reason, via, line}`, at its first line.
    `kind` is one of:
    - `call`: a call of `name`, a function, builtin, requirement or function value, that
-     exercises the effect; a callee that chooses between values is one `call` for each;
+     exercises the effect; a callee an `if` or a `match` chooses is one `call` for each branch
+     that gives it, while `a ?? b` is one value read through its type and one `call`;
    - `argument`: a function value passed to `name`, whose parameter `name` calls;
    - `close`: the `close` of resource `name`, with `reason` `owned` (the function owns the
      value when a scope ends or it panics; the line is the binding's), `borrowed` (an `inout`
@@ -43,9 +44,9 @@ which is local: which line of this function brings the effect in.
    - `contract`: the callable is the wrapper of a `binding` or `component` member and runs
      foreign code whose contract declares the effect; the line is the member's own. The
      primitive the wrapper calls is never named;
-   - `retained`: a function value the function returns, stores or passes on holds the effect,
-     and the function does not call that value itself. It adds nothing to `inferred`; a callee
-     that takes the value through a written row is a `call` of its own.
+   - `retained`: a function value the function returns, stores or passes on holds the effect.
+     It adds nothing to `inferred`; where the function also calls that value, or hands it to a
+     callee that takes it through a written row, that call is a source of its own.
 2. **Sources are local.** A call names its callee and stops there; the callee's own sources
    are its own. A closure's sources travel with it inside its function, so a closure that
    prints and is then called or passed to a forwarding parameter shows the `print`. A value
@@ -55,10 +56,10 @@ which is local: which line of this function brings the effect in.
    the inference never removes a source.
 3. **The analysis that infers the summary records them.** Both compilers note a source at
    the point where their walk adds the callee's, the argument's or the cleanup's effects to
-   the body, so a source cannot name a reason the summary does not use. A function's
-   sources are kept apart from its summary, which callers depend on: a caller never changes
-   because a callee's lines did. They are those of the settled inference, so a fresh check and
-   one that reuses the body agree.
+   the body, so a source cannot name a reason the summary does not use. A finished
+   function's sources are stored beside its summary and never in it. Callers and rename read
+   and compare summaries, so neither changes because a callee's lines or names did. They are
+   those of the settled inference, so a fresh check and one that reuses the body agree.
 4. **One mechanism feeds every frontend.** The field belongs to the callable facts that
    `wzi effects`, `wzi capabilities`, the authority transition, hover, symbols, hole fits and
    the MCP and service `effects` query already share. `wzi effects` prints one indented line
@@ -100,8 +101,18 @@ which is local: which line of this function brings the effect in.
   lists the field.
 - **Incremental checking:** a function's sources are stored with its retained body result and
   rebound with it; the summaries callers depend on are unchanged.
-- **Self-hosting:** the compiler written in Wizzy records the same sources, and the recorded
-  frontend sessions compare the two.
+- **Self-hosting:** both compilers print the same sources, and the recorded frontend sessions
+  compare the two. The Rust compiler carries the sources with each function value it walks.
+  The compiler written in Wizzy notes them once, in the frame that wrote them, with what each
+  function value takes its effects from, and gathers a function's own when its walk settles.
+- **Checking, in the compiler written in Wizzy:** two rules changed so the compilers agree on
+  which call a source names. A name in parentheses is called directly, as the bare name is, so
+  `(f)()` has `f`'s summary and not that of a function value. A field of a generic struct has
+  its type arguments filled in before the call asks whether the field is callable, so
+  `b.run()` is accepted where `run`'s declared type is a type parameter.
+- **Soundness:** a variable that no `let` gave its value may hold whatever its type's row
+  admits once it is assigned, and both compilers read that row again on every pass, since a
+  later line may still add to it.
 - **Runtime, memory, concurrency:** none.
 
 ## Migration status
