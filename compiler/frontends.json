@@ -457,7 +457,7 @@
   "args": ["serve"],
   "files": {
     "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
-    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n\nfn main() {}\n",
     "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
   },
   "tree": true,
@@ -480,6 +480,13 @@
     {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "import terms\n\nfn main() {\n    let value: String = terms.answer(ready: 1)\n    value.\n    let _ = value\n}\n"}, "id": "break"}},
     {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 32, "new_name": "fetch"}, "id": "in errors"}},
     {"send": {"method": "contextFor", "params": {"file": "{dir}/src/main.wzi", "line": 2, "column": 8}, "id": "signature"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 28, "column": 3, "new_name": "start"}, "id": "not the entry"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "pub effect ledger\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n\n    fn tick(step: Int) -> Int uses ledger\n        symbol \"clock_tick\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn first(items: List<Int>) -> Int uses ledger {\n    match items.get(0) {\n        Some(item) => clock.tick(step: item)\n        None => 0\n    }\n}\n"}, "id": "bind"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 8, "column": 35, "new_name": "journal"}, "id": "row"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 2, "column": 8, "new_name": "watch"}, "id": "binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 8, "column": 7, "new_name": "pulse"}, "id": "member"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8, "new_name": "Present"}, "id": "built in"}},
+    {"send": {"method": "hover", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8}, "id": "built in docs"}},
     {"send": {"method": "shutdown", "id": "shutdown"}}
   ]
 },

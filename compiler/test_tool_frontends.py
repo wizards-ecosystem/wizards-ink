@@ -132,12 +132,8 @@ def session(argv, cwd, env, framed, steps, directory, *, reference_run=False):
 
 def command(argv, cwd, env, stdin):
     result = subprocess.run(argv, cwd=cwd, env=env, input=encoded(stdin), capture_output=True, timeout=TIMEOUT)
-    output = result.stdout.decode(errors="replace")
-    try:
-        output = json.loads(output)
-    except ValueError:
-        pass
-    return {"status": result.returncode, "stdout": output, "stderr": result.stderr.decode(errors="replace")}
+    return {"status": result.returncode, "stdout": result.stdout.decode(errors="replace"),
+            "stderr": result.stderr.decode(errors="replace")}
 
 
 def canonical(answer):

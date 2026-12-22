@@ -213,7 +213,7 @@ impl Session {
         def: &ast::ForeignDef,
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
-        for member in def.members.iter() {
+        for member in &def.members {
             budget.work(1)?;
             for written in std::iter::once(member).chain(&member.methods) {
                 if let Some(uses) = &written.uses {
