@@ -126,6 +126,9 @@ fn decide(
     request: inout Request,
 ) -> Result<Decision, String> {
     let site = body_at(snapshot, cursor) ?? return Ok(Decision.Unknown(outside_body))
+    let entered = snapshot.modules[cursor.index].outlined.outline.imports.len()
+    let issues = snapshot.analysis.issues[cursor.index].len()
+    try query_accounting.charge(&request, entered * issues, 0)
     if let Some(reason) = outside(snapshot, cursor, site) {
         return Ok(Decision.Unknown(reason))
     }
@@ -138,6 +141,8 @@ fn decide(
     }
     try query_accounting.admit(&request, "<source>", prefix)
     let lexed = lexer.lex_at(prefix, snapshot.modules[cursor.index].outlined.syntax.level)
+    let rescanned = lexed.diagnostics.len() * lexed.tokens.kinds.len()
+    try query_accounting.charge(&request, rescanned, 0)
     if let Some(argument) = lexical_argument(lexed) {
         return Ok(Decision.Impossible(argument))
     }

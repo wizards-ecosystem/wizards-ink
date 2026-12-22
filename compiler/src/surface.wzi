@@ -69,7 +69,7 @@ pub fn check(
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
     opaque_contracts(found, own, traits.table(solved, Trait.Copy, module), &out)
-    overloads(found, module, own, json, &out)
+    overloads(&found, module, own, json, &out)
     public_surface(found, module, own, &out)
     conformances(&found, module, own, packages, json, &out)
     holds.closes(&found, module, own.defs, own.fns, json, &out)
@@ -104,7 +104,7 @@ fn opaque_contracts(
 }
 
 fn overloads(
-    found: World,
+    found: inout World,
     module: Int,
     own: Rows,
     json: Int,
@@ -127,6 +127,9 @@ fn overloads(
     }
     for group in groups {
         for later in 1..group.len() {
+            if !found.types.meter.charge(4 * later, 0) {
+                return
+            }
             for earlier in 0..later {
                 overload_pair(
                     found,
@@ -386,12 +389,14 @@ fn private_types(
     out: inout List<Diagnostic>,
 ) {
     var names = List<String>()
+    var seen = Set<Int>()
     var pending = [ty]
     while let Some(next) = pending.pop() {
         match found.types.kind(next) {
             Nominal(def, parts) => {
                 let info = found.defs[def]
-                if info.module == module && !info.public && !names.contains(info.name) {
+                if info.module == module && !info.public && !seen.contains(def) {
+                    seen.add(def)
                     names.push(info.name)
                 }
                 pending.extend(found.types.items(parts).reversed())
@@ -527,6 +532,9 @@ fn first_overlap(found: inout World, index: Int) -> Int? {
         (Some(target), Some(contract)) => (target, contract)
         _ => return None
     }
+    if !found.types.meter.charge(found.conformances.len(), 0) {
+        return None
+    }
     let head = head_of(found, target)
     for other_index in 0..found.conformances.len() {
         let other = found.conformances[other_index]
@@ -540,6 +548,10 @@ fn first_overlap(found: inout World, index: Int) -> Int? {
         if !same_head {
             continue
         }
+        let scopes =
+            found.modules[info.module].types.len()
+                + found.modules[other.module].types.len()
+        let _ = found.types.meter.charge(scopes, 0)
         let first = if other.module == info.module {
             other_index < index
         } else if imports_from(found, info.module, other.module) {

@@ -1,0 +1,75 @@
+// run
+// rules: R-DEADLOCK, R-SCOPE, P-NET
+// One child ends inside a close parked on an accept no peer will claim; another returns a value whose close
+// sleeps, after a close that reads from its end of a connection to the program's own listener. Nothing can
+// run, so the root takes the deadlock at its scope's exit; its unwind closes the near end, which ends the read,
+// and the root waits for that child again, then closes the value it returned, sleep included.
+import std.net
+import std.time
+
+resource Acceptor {
+    listener: net.Listener
+}
+
+fn close(acceptor: Acceptor) uses io, net.listen {
+    match acceptor {
+        Acceptor(listener: listener) => {
+            var held = listener
+            let _ = net.accept(&held)
+            print("never accepted")
+        }
+    }
+}
+
+resource Reader {
+    socket: net.Socket
+}
+
+fn close(reader: Reader) uses io {
+    match reader {
+        Reader(socket: socket) => {
+            var held = socket
+            print("reading")
+            match net.read(&held, 16) {
+                Ok(bytes) => print("read {bytes.len()} bytes")
+                Err(_) => print("read failed")
+            }
+        }
+    }
+}
+
+resource Slow {
+    name: String
+}
+
+fn close(slow: Slow) uses io, time {
+    match slow {
+        Slow(name: name) => {
+            time.sleep_ms(1)
+            print("closed {name}")
+        }
+    }
+}
+
+fn accept_forever(listener: net.Listener) uses io, net.listen {
+    let acceptor = Acceptor(listener: listener)
+}
+
+fn read_then_return(socket: net.Socket) -> Slow uses io {
+    let reader = Reader(socket: socket)
+    Slow(name: "slow")
+}
+
+fn main(caps: Caps) uses io, net, time {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    var listener = net.listen(host, 0).unwrap()
+    let unclaimed = net.listen(host, 0).unwrap()
+    let port = net.local_port(listener)
+    let near = net.connect(host, port).unwrap()
+    let far = net.accept(&listener).unwrap()
+    scope {
+        let _ = spawn accept_forever(unclaimed)
+        let _ = spawn read_then_return(far)
+    }
+    print("not reached")
+}

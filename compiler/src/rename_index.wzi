@@ -59,6 +59,10 @@ struct Unit {
     syntax: Syntax
     world: World
     imports: List<outline.Import>
+    /// The first import that binds each name.
+    aliases: Map<String, Int>
+    /// Which requirement a conformance's member implements, by function.
+    implemented: Map<Int, Identity>
     bound: Map<String, Bound>
     modules: Map<resolve.ModuleKey, Int>
     functions: Map<(Int, Int), Int>
@@ -82,17 +86,34 @@ pub fn collect(snapshot: Snapshot) -> List<Occurrence> {
         let def = world.consts[id]
         constants[(def.module, def.start)] = id
     }
+    var implemented = Map<Int, Identity>()
+    for declared in world.conformances {
+        let contract = declared.conformed ?? continue
+        for at in 0..declared.implementations.len() {
+            if let Some(id) = declared.implementations[at] {
+                implemented[id] = Requirement(contract, at)
+            }
+        }
+    }
     var found = List<Occurrence>()
     for index in 0..snapshot.modules.len() {
         let module = snapshot.modules[index]
         let outlined = module.outlined
         let syntax = outlined.syntax
         let resolved = resolve.resolve(snapshot.program, module.key)
+        let entries = outlined.outline.imports
+        var aliases = Map<String, Int>()
+        for at in 0..entries.len() {
+            let name = entries[at].binding ?? (entries[at].path.last() ?? continue)
+            aliases[name.text] = aliases[name.text] ?? at
+        }
         let unit = Unit(
             index,
             syntax,
             world,
-            imports: outlined.outline.imports,
+            imports: entries,
+            aliases,
+            implemented,
             bound: resolved.bound,
             modules,
             functions,
@@ -203,14 +224,8 @@ fn alias_of(unit: Unit, word: Word) -> (Identity, NameClass)? {
         Bound.Item(_, _) | Bound.HostType(_, _) => NameClass.UpperCamel
         Bound.Nothing => return None
     }
-    for at in 0..unit.imports.len() {
-        let entry = unit.imports[at]
-        let name = entry.binding ?? (entry.path.last() ?? continue)
-        if name.text == word.text {
-            return Some((Alias(unit.index, at), class))
-        }
-    }
-    None
+    let at = unit.aliases[word.text] ?? return None
+    Some((Alias(unit.index, at), class))
 }
 
 fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>) {
@@ -223,7 +238,7 @@ fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>)
                 let id = unit.functions[(module, index)] ?? continue
                 let def = unit.world.fns[id]
                 let word = Word(text: def.name, start: def.name_start, end: def.name_end)
-                mark(unit, &found, function(unit.world, id), word, true, Plain, Snake)
+                mark(unit, &found, function(unit, id), word, true, Plain, Snake)
             }
             ItemKind.ValueDecl => {
                 let word = named_word(unit.syntax, node, name) ?? continue
@@ -281,16 +296,8 @@ fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {
     }
 }
 
-fn function(world: World, id: Int) -> Identity {
-    if let Some(at) = world.fns[id].conformance {
-        let declared = world.conformances[at]
-        if let Some(interface_id) = declared.conformed {
-            if let Some(index) = declared.implementations.index_of(Some(id)) {
-                return Requirement(interface_id, index)
-            }
-        }
-    }
-    Function(id)
+fn function(unit: Unit, id: Int) -> Identity {
+    unit.implemented[id] ?? Function(id)
 }
 
 fn generic_word(s: Syntax, node: NodeId) -> Word? {
@@ -472,7 +479,7 @@ fn resolution(
             Some((Binding(unit.index, body.owner, frame, slot), Binder))
         }
         Resolution.ConstantRef(id) => Some((Constant(id), Snake))
-        Resolution.FunctionRef(id) => Some((function(unit.world, id), Snake))
+        Resolution.FunctionRef(id) => Some((function(unit, id), Snake))
         Resolution.ConstructorRef(id) => Some((Type(id), UpperCamel))
         Resolution.VariantRef(id, variant) => Some((Variant(id, variant), UpperCamel))
         Resolution.BuiltinRef(_) => None
@@ -639,7 +646,7 @@ fn call_occurrences(
     let s = unit.syntax
     let callee = view.children(s, node).get(0) ?? return
     let target = match call.callee {
-        Callee.CallsFunction(id) => Some((function(unit.world, id), NameClass.Snake))
+        Callee.CallsFunction(id) => Some((function(unit, id), NameClass.Snake))
         Callee.Constructs(id) | Callee.Updates(id) =>
             Some((Identity.Type(id), NameClass.UpperCamel))
         Callee.CallsVariant(id, variant) =>

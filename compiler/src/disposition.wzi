@@ -46,6 +46,7 @@ struct Pass {
     bound_at: Map<Int, List<ScopeBinding>>
     /// Each bound slot's binding instruction, from which a write keeps the binding's place.
     binding_pc: Map<Int, Int>
+    shadows: List<Int>
     stamp_base: Int
     live_after: Map<Int, Set<Int>>
     pattern_cleanups: Set<Int>
@@ -83,6 +84,7 @@ pub fn annotate(
         held,
         bound_at,
         binding_pc,
+        shadows: b.shadows,
         stamp_base: b.params.len() + 1,
         live_after,
         pattern_cleanups,
@@ -538,7 +540,8 @@ fn whole_move_of(program: wirm.Program, operand: wirm.Operand, retiring: Int?) -
 
 /// A register written at `pc`: whatever it held is gone, and it owns the value when that is
 /// linear, acquired by its binding or else by this write even when the value moved in from an
-/// older owner ([R-CALL]), or when it is a held binding first written.
+/// older owner ([R-CALL]), or when it is a held binding first written. A shadowed binding's first
+/// write makes its shadow the owner.
 fn wrote(
     state: inout State,
     pass: Pass,
@@ -549,10 +552,19 @@ fn wrote(
     borrows: Bool,
 ) {
     let previous = take(&state, reg)
-    let fresh = match pass.binding_pc[reg] {
-        Some(bound) if bound < 0 => reg
-        Some(bound) if bound < pc => pass.stamp_base + bound
-        _ => pass.stamp_base + pc
+    let fresh = acquired_at(pass, pc, reg)
+    let shadow = pass.shadows.get(reg) ?? -1
+    if shadow >= 0 && pass.held[shadow] && !borrows && owner_of(state, shadow).is_none() {
+        acquire(
+            &state,
+            Owner(
+                reg: shadow,
+                stamp: acquired_at(pass, pc, shadow),
+                class: Counted,
+                temporary: false,
+                moved: [],
+            ),
+        )
     }
     if is_linear(class) && !borrows {
         let owner = match carried {
@@ -577,6 +589,14 @@ fn wrote(
             None => fresh
         }
         acquire(&state, Owner(reg, stamp, class: Counted, temporary: false, moved: []))
+    }
+}
+
+fn acquired_at(pass: Pass, pc: Int, reg: Int) -> Int {
+    match pass.binding_pc[reg] {
+        Some(bound) if bound < 0 => reg
+        Some(bound) if bound < pc => pass.stamp_base + bound
+        _ => pass.stamp_base + pc
     }
 }
 

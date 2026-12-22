@@ -1,0 +1,13 @@
+import std.fs
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
+    let pages = try fs.read_only(caps, "pages")
+    let index = try pages.read_text("index.txt")
+    for name in index.trim().split("\n") {
+        match pages.read_text(name) {
+            Ok(text) => print("{name}: {text.trim().split(" ").len()} words")
+            Err(_) => print("{name}: refused")
+        }
+    }
+    Ok(())
+}

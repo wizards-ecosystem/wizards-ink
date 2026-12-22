@@ -62,7 +62,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
             &budget,
         )
     }
-    if let Some(field) = budget.stopped {
+    if let Some(field) = budget.meter.stopped {
         if format == Format.Sarif {
             let (code, message) = tool_limits.failure(limits, field)
             fail(format, code, message, release)
@@ -84,13 +84,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
             exit(1)
         }
     }
-    let rows = match tool_sarif.checked_rows(snapshot) {
-        Ok(rows) => rows
-        Err(why) => {
-            fail(format, "not-yet", why, release)
-            exit(1)
-        }
-    }
+    let rows = tool_sarif.checked_rows(snapshot)
     let clean = rows.all(fn(row) { row.issue.warning && !deny })
     var out = List<String>()
     if format == Format.Json {

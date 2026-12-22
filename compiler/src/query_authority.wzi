@@ -1,6 +1,7 @@
 import std.json
 import diagnostics
 import effect_rows
+import effects.Source
 import effects.Summary
 import manifest
 import query_inputs
@@ -232,6 +233,7 @@ pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
     callable(
         found,
         summary,
+        snapshot.analysis.effects.function_sources[index],
         own_source(snapshot, unit),
         if written { Some(names(found, def.signature.effects)) } else { None },
         summary
@@ -364,6 +366,7 @@ fn test_declaration(snapshot: Snapshot, index: Int) -> Declaration {
         callable: callable(
             found,
             snapshot.analysis.effects.tests[index],
+            snapshot.analysis.effects.test_sources[index],
             own_source(snapshot, unit),
             None,
             [],
@@ -405,13 +408,15 @@ pub fn origins(found: World, summary: Summary) -> List<(String, String, String)>
 fn callable(
     found: World,
     summary: Summary,
+    entered: List<Source>,
     unit: diagnostics.Source?,
     declared: List<String>?,
     forwards: List<String>,
     cleanup: List<String>,
 ) -> Callable {
     let inferred = names(found, effect_rows.canonical(found, summary.ground))
-    let reserved = (declared ?? []).filter(fn(name) { !inferred.contains(name) })
+    let used = inferred.to_set()
+    let reserved = (declared ?? []).filter(fn(name) { !used.contains(name) })
     let behavior = behavior_names(summary.behavior)
     Callable(
         inferred,
@@ -420,7 +425,7 @@ fn callable(
         unknown: incomplete(summary),
         origins: origins(found, summary),
         sources: match unit {
-            Some(unit) => sources(found, summary, unit)
+            Some(unit) => sources(found, entered, unit)
             None => []
         },
         reserved,
@@ -436,14 +441,20 @@ fn callable(
 
 fn sources(
     found: World,
-    summary: Summary,
+    entered: List<Source>,
     unit: diagnostics.Source,
 ) -> List<(String, Int, String, String, String, String)> {
-    let rows = summary
-        .sources
+    let rows = entered
         .map(
-            fn((id, kind, name, reason, via, at)) {
-                (found.effects[id].path, kind, name, reason, via, at)
+            fn(source) {
+                (
+                    found.effects[source.effect].path,
+                    source.kind,
+                    source.name,
+                    source.reason,
+                    source.via,
+                    source.at,
+                )
             },
         )
         .sorted()
@@ -457,7 +468,7 @@ fn sources(
                 continue
             }
         }
-        let line = tool_locations.position(unit, at, tool_locations.Units.Scalar).line + 1
+        let line = tool_locations.line(unit, at) + 1
         lines.push((authority, line, kind, name, reason, via))
     }
     lines.sorted()
@@ -472,7 +483,7 @@ pub fn source_phrase(
     } else if kind == "argument" {
         "passes a function value to {name} (line {line}), which calls it"
     } else if kind == "retained" {
-        "returns, stores or passes on a function value (line {line}) that it does not call itself"
+        "returns, stores or passes on a function value (line {line})"
     } else if kind == "contract" {
         "runs foreign code whose contract declares it (line {line})"
     } else if reason == "borrowed" {
@@ -584,31 +595,33 @@ fn category(
     )
     let canonical = effect_rows.canonical(found, ground.to_list())
     let ordered = canonical.map(fn(id) { (found.effects[id].path, id) }).sorted()
+    var reached = Map<Int, Set<String>>()
+    for def in candidates {
+        let shown = if testing {
+            "test \"{def.name}\""
+        } else {
+            "{def.module}.{def.name}"
+        }
+        for used in def.summary.ground {
+            var at = used
+            while at >= 0 {
+                var names = reached.remove(at) ?? Set<String>()
+                names.add(shown)
+                reached[at] = names
+                at = found.effect_forest.parents[at]
+            }
+        }
+    }
     var inferred = List<Requirement>()
     for (name, id) in ordered {
         let authority = requires_full(found, id)
         full = full || authority
-        var reached = Set<String>()
-        for def in candidates {
-            if def
-                .summary
-                .ground
-                .any(fn(used) { effect_rows.covers(found.effect_forest, id, used) }) {
-                reached.add(
-                    if testing {
-                        "test \"{def.name}\""
-                    } else {
-                        "{def.module}.{def.name}"
-                    },
-                )
-            }
-        }
         inferred.push(
             Requirement(
                 name,
                 full_authority: authority,
                 ambient: name == "ambient",
-                reached_by: reached.to_list().sorted(),
+                reached_by: (reached[id] ?? Set<String>()).to_list().sorted(),
             ),
         )
     }
@@ -653,9 +666,6 @@ fn unsoundness(snapshot: Snapshot, roots: List<Declaration>) -> String? {
         return Some(
             "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here",
         )
-    }
-    if let Some(why) = snapshot.analysis.pending {
-        return Some("the compiler could not finish analysis: {why}")
     }
     None
 }

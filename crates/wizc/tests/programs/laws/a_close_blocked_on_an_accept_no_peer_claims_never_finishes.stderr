@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_close_blocked_on_an_accept_no_peer_claims_never_finishes.wzi:29:5
+  in main at a_close_blocked_on_an_accept_no_peer_claims_never_finishes.wzi:26:1
+

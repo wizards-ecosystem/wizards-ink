@@ -1,0 +1,32 @@
+import std.io
+
+fn letters(word: String) -> List<String> {
+    word.to_lower().chars().sorted()
+}
+
+fn anagrams(words: List<String>) -> List<List<String>> {
+    var groups = Map<List<String>, List<String>>()
+    for word in words {
+        var group = groups[letters(word)] ?? []
+        group.push(word)
+        groups[letters(word)] = group
+    }
+    var found = groups.values().filter(fn(group) { group.len() > 1 })
+    found.sort_by_key(fn(group) { (-group.len(), group[0]) })
+    found
+}
+
+fn read_words() -> Result<List<String>, Utf8Error> uses io {
+    var words: List<String> = []
+    while let Some(line) = try io.read_line() {
+        words.push(line)
+    }
+    Ok(words)
+}
+
+fn main() -> Result<(), Utf8Error> uses io {
+    for group in anagrams(try read_words()) {
+        print(group.join(" "))
+    }
+    Ok(())
+}

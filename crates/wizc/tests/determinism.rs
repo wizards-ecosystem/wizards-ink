@@ -175,6 +175,78 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     assert_eq!(fifo.stdout, seeded.stdout);
 }
 
+// [R-CALL]: a failure outcome of an inout primitive performs no writeback and cleans what it took at the call.
+#[test]
+fn a_result_the_memory_limit_refuses_writes_nothing_back() {
+    let source = r#"import std.fs
+
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "data").unwrap()
+    let marker = Marker(name: "marker")
+    var files = [fs.open_read(dir, "big.bin").unwrap()]
+    let _ = fs.read(&files[0], 65536)
+    let _ = files
+    let _ = marker
+}
+"#;
+    let modules = analyzed(source);
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let units = units(&modules);
+    let profile = ExecutionOptions {
+        max_memory: 32_768,
+        ..ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let mut driver = SimulationDriver::with_profile(0, profile);
+    driver.roots.insert("/".to_string());
+    driver.directories.insert(SimulationDriver::rooted("data"));
+    driver
+        .files
+        .insert(SimulationDriver::rooted("data/big.bin"), vec![7; 65_536]);
+    let outcome = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked, &units).unwrap(),
+        &mut driver,
+        profile,
+    );
+    let effects: Vec<String> = driver
+        .recording()
+        .effects
+        .iter()
+        .map(|event| event.operation.as_str().to_string())
+        .collect();
+    let closes = effects
+        .iter()
+        .filter(|effect| effect.starts_with("fs.close"))
+        .count();
+    let message = outcome.failure.unwrap_or_default();
+    assert!(
+        closes == 1
+            && message.starts_with("resource limit reached: guest-memory")
+            && !message.contains("suppressed")
+            && driver.stdout == b"closed marker\n",
+        "{message}\n{effects:?}\n{}",
+        String::from_utf8_lossy(&driver.stdout)
+    );
+}
+
 #[test]
 fn a_seed_is_the_whole_of_a_run() {
     // Scheduling is deterministic already, so randomness is the only other input ([ADR-0030]).

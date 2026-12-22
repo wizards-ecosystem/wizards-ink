@@ -36,6 +36,9 @@ pub(super) struct Task {
     joiners: VecDeque<u32>,
     handle: Option<u32>,
     resume: Option<Resume>,
+    /// The children `[R-DEADLOCK]` left when it ended a wait of this task's unwind, which it waits for again
+    /// before it finishes.
+    detached: Option<u32>,
 }
 
 impl Task {
@@ -52,6 +55,7 @@ impl Task {
             joiners: VecDeque::new(),
             handle: None,
             resume: None,
+            detached: None,
         }
     }
 }
@@ -157,6 +161,11 @@ pub(super) enum Op {
         restarts: u32,
         site: Site,
     },
+    /// `[R-SCOPE]`: the task's last frame is done, and it waits for its detached children while any task can run.
+    Rejoin {
+        pending: Pending,
+        root: bool,
+    },
 }
 
 impl Op {
@@ -177,7 +186,9 @@ impl Op {
                     tags(value, found);
                 }
             }
-            Self::Leave { pending, .. } => pending_tags(pending, found),
+            Self::Leave { pending, .. } | Self::Rejoin { pending, .. } => {
+                pending_tags(pending, found);
+            }
             Self::Domain { .. } => {}
         }
     }
@@ -777,6 +788,7 @@ impl Machine<'_> {
             joiners: VecDeque::new(),
             handle: Some(handle),
             resume: None,
+            detached: None,
         };
         let id = least(&self.tasks);
         put(&mut self.tasks, id, task);
@@ -908,7 +920,6 @@ impl Machine<'_> {
             attach_child_failure(primary, *failure);
         }
         let me = self.me();
-        let parent = self.task(me).scope;
         let mut plan = Vec::new();
         for handle in &state.children {
             match std::mem::replace(&mut self.handles[*handle as usize], Handle::Exited) {
@@ -922,12 +933,11 @@ impl Machine<'_> {
                             "a scope left with a child still live".to_string(),
                         ));
                     }
-                    self.task_mut(child).scope = parent;
-                    if let Some(parent) = parent {
-                        let adopted = self.scope_mut(parent);
-                        adopted.children.push(*handle);
-                        adopted.live += 1;
-                    }
+                    let detached = self.detached_scope(me);
+                    self.task_mut(child).scope = Some(detached);
+                    let held = self.scope_mut(detached);
+                    held.children.push(*handle);
+                    held.live += 1;
                 }
                 Handle::Taken | Handle::Cancelled | Handle::Exited => {}
             }
@@ -941,6 +951,106 @@ impl Machine<'_> {
         }
         self.run_plan(plan, site, pending);
         Ok(())
+    }
+
+    /// The scope that holds the children a deadlock left with `owner`, which is open for no frame.
+    fn detached_scope(&mut self, owner: u32) -> u32 {
+        if let Some(id) = self.task(owner).detached {
+            return id;
+        }
+        let id = least(&self.scopes);
+        put(
+            &mut self.scopes,
+            id,
+            ScopeState {
+                owner,
+                children: Vec::new(),
+                live: 0,
+                failure: None,
+                domain: false,
+            },
+        );
+        self.task_mut(owner).detached = Some(id);
+        id
+    }
+
+    /// `[R-SCOPE]` before a task finishes: it waits for its detached children while any task can run. Then a
+    /// child's task passes them, with their results, to the scope whose child it is; the root closes the
+    /// results first, and leaves the children only when nothing can run. `true` means the task may finish.
+    pub(super) fn rejoin(&mut self, pending: &mut Option<Pending>, root: bool) -> bool {
+        let site = self.here();
+        let me = self.me();
+        let Some(detached) = self.task(me).detached else {
+            return true;
+        };
+        self.task_mut(me).deadlocked = false;
+        let live = self.scope(detached).live;
+        if live > 0 && self.can_run() {
+            let pending = pending
+                .take()
+                .expect("a finishing task carries its outcome");
+            self.block(Op::Rejoin { pending, root }, Wait::Scope(detached));
+            return false;
+        }
+        if root {
+            let mut plan = Vec::new();
+            let children = self.scope(detached).children.clone();
+            for handle in &children {
+                if let Handle::Done(result) =
+                    std::mem::replace(&mut self.handles[*handle as usize], Handle::Exited)
+                {
+                    plan_of(result, &mut plan);
+                }
+            }
+            if !plan.is_empty() {
+                self.fire(Rule::RDrop);
+                self.frames.push(Frame::Main);
+                let pending = pending
+                    .take()
+                    .expect("a finishing task carries its outcome");
+                self.run_plan(plan, site, pending);
+                return false;
+            }
+        }
+        let state = self.scopes[detached as usize]
+            .take()
+            .expect("a detached scope");
+        self.task_mut(me).detached = None;
+        if let Some(failure) = state.failure
+            && let Some(Pending::Signal(Signal::Fail(primary))) = pending
+        {
+            attach_child_failure(primary, *failure);
+        }
+        let parent = self.task(me).scope;
+        for handle in state.children {
+            let live = match self.handles[handle as usize] {
+                Handle::Live(child) => {
+                    self.task_mut(child).scope = parent;
+                    true
+                }
+                Handle::Exited => continue,
+                _ => false,
+            };
+            if let Some(parent) = parent {
+                let adopted = self.scope_mut(parent);
+                adopted.children.push(handle);
+                adopted.live += usize::from(live);
+            }
+        }
+        true
+    }
+
+    /// `[P-DRIVER]`: a finished run abandons, in submission order, the operations a deadlock left cleanups on.
+    pub(super) fn abandon_left_waits(&mut self) {
+        for operation in std::mem::take(&mut self.host_waits).into_keys() {
+            self.fire(Rule::PDriver);
+            self.driver.abandon(operation);
+        }
+    }
+
+    /// A task is ready, or an outstanding host operation may still complete.
+    fn can_run(&self) -> bool {
+        !self.ready.is_empty() || !self.host_waits.is_empty() && self.driver.can_complete()
     }
 
     /// `[R-SUPERVISE]`: a domain scope with the thunk as its one child, and the owner waits for it.
@@ -1240,6 +1350,16 @@ impl Machine<'_> {
                 site,
                 stuck,
             } => self.leave(scope, pending, site, stuck),
+            Op::Rejoin { pending, root } => {
+                self.frames
+                    .push(if root { Frame::Main } else { Frame::TaskRoot });
+                self.control = match pending {
+                    Pending::Value(value) => Control::Value(value),
+                    Pending::Eval(term) => Control::Eval(term),
+                    Pending::Signal(signal) => Control::Signal(signal),
+                };
+                Ok(())
+            }
             Op::Domain {
                 scope,
                 handle,
@@ -1328,8 +1448,8 @@ impl Machine<'_> {
             }
             Ok(Reply::Stdin {
                 octets: Some(octets),
-                at,
-            }) => self.driver.restore_stdin(at, octets),
+                runs,
+            }) => self.driver.restore_stdin(&runs, octets),
             _ => {}
         }
     }
@@ -1773,11 +1893,13 @@ impl Machine<'_> {
             State::Blocked(Wait::Scope(_)) | State::Waiting(_)
         ) && matches!(
             regs.frames.last(),
-            Some(Frame::Op(Op::Leave {
-                pending: Pending::Signal(Signal::Fail(_)),
-                stuck: false,
-                ..
-            }))
+            Some(Frame::Op(
+                Op::Leave {
+                    pending: Pending::Signal(Signal::Fail(_)),
+                    stuck: false,
+                    ..
+                } | Op::Rejoin { root: false, .. }
+            ))
         )
     }
 

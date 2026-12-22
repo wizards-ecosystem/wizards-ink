@@ -446,18 +446,18 @@ impl Os {
                 } else {
                     usize::try_from(*count).unwrap_or(usize::MAX)
                 };
-                let at = self.stdin_runs.position();
+                let mut runs = Vec::new();
                 if limit == 0 {
                     return Ok(Some(Reply::Stdin {
                         octets: Some(Vec::new()),
-                        at,
+                        runs,
                     }));
                 }
                 let mut bytes = Vec::new();
                 let marker = if *line { Some(b'\n') } else { *until };
                 while bytes.len() < limit {
                     if let Some(byte) = self.stdin_backlog.pop_front() {
-                        self.stdin_runs.take(1);
+                        self.stdin_runs.take(1, &mut runs);
                         bytes.push(byte);
                         if marker == Some(byte) {
                             break;
@@ -469,14 +469,14 @@ impl Os {
                         Some(byte) => input.read_until(byte, &mut bytes)?,
                         None => input.read_to_end(&mut bytes)?,
                     };
-                    self.stdin_runs.take(read);
+                    self.stdin_runs.take(read, &mut runs);
                     if read == 0 || marker.is_none() || bytes.last() == marker.as_ref() {
                         break;
                     }
                 }
                 Ok(Some(Reply::Stdin {
                     octets: (!bytes.is_empty()).then_some(bytes),
-                    at,
+                    runs,
                 }))
             }
             HostOp::Read { pipe, max } => {
@@ -505,8 +505,9 @@ impl Os {
         }
     }
 
-    pub(super) fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
-        self.stdin_runs.restore(&mut self.stdin_backlog, at, bytes);
+    pub(super) fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
+        self.stdin_runs
+            .restore(&mut self.stdin_backlog, runs, bytes);
     }
 
     fn transfer(

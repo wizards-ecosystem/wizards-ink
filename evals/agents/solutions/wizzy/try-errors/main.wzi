@@ -1,0 +1,44 @@
+import std.io
+
+enum LogError {
+    BadDuration(line: Int, text: String)
+}
+
+fn seconds(text: String) -> Int? {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[1].len() != 2 {
+        return None
+    }
+    match (parts[0].parse_int(), parts[1].parse_int()) {
+        (Ok(m), Ok(s)) if m >= 0 && 0 <= s < 60 => Some(m * 60 + s)
+        _ => None
+    }
+}
+
+fn parse_line(number: Int, text: String) -> Result<Int, LogError> {
+    let found = seconds(text) ?? return Err(BadDuration(line: number, text: text))
+    Ok(found)
+}
+
+fn total(lines: List<String>) -> Result<Int, LogError> {
+    var sum = 0
+    for i in 0..lines.len() {
+        sum += try parse_line(i + 1, lines[i])
+    }
+    Ok(sum)
+}
+
+fn main() -> Result<(), Utf8Error> uses io, proc {
+    var lines: List<String> = []
+    while let Some(line) = try io.read_line() {
+        lines.push(line)
+    }
+    match total(lines) {
+        Ok(sum) => print("total: {sum} seconds")
+        Err(BadDuration(line, text)) => {
+            print("line {line}: bad duration: {text}")
+            exit(1)
+        }
+    }
+    Ok(())
+}

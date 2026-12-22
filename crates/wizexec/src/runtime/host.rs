@@ -157,10 +157,11 @@ pub enum ExitStatus {
 #[derive(Debug)]
 pub enum Reply {
     Done,
-    /// Standard input's octets, `None` once it has ended, read from stream position `at`.
+    /// Standard input's octets, `None` once it has ended, with the stream position and length of each stretch of the
+    /// stream they came from, in order.
     Stdin {
         octets: Option<Vec<u8>>,
-        at: u64,
+        runs: Vec<(u64, usize)>,
     },
     Bytes(Vec<u8>),
     Count(u64),
@@ -190,39 +191,42 @@ pub struct StdinRuns {
 }
 
 impl StdinRuns {
-    /// The stream position of the octet a read takes next.
-    pub fn position(&self) -> u64 {
-        self.runs.front().map_or(self.next, |&(at, _)| at)
-    }
-
-    /// A read took `count` octets from the front of standard input.
-    pub fn take(&mut self, mut count: usize) {
+    /// A read took `count` octets from the front of standard input; their runs are appended to `taken`.
+    pub fn take(&mut self, mut count: usize, taken: &mut Vec<(u64, usize)>) {
         while count > 0 {
-            let Some(run) = self.runs.front_mut() else {
+            let (at, length) = if let Some(run) = self.runs.front_mut() {
+                let length = count.min(run.1);
+                let at = run.0;
+                run.0 += length as u64;
+                run.1 -= length;
+                if run.1 == 0 {
+                    self.runs.pop_front();
+                }
+                (at, length)
+            } else {
+                let at = self.next;
                 self.next += count as u64;
-                return;
+                (at, count)
             };
-            let taken = count.min(run.1);
-            run.0 += taken as u64;
-            run.1 -= taken;
-            count -= taken;
-            if run.1 == 0 {
-                self.runs.pop_front();
+            count -= length;
+            match taken.last_mut() {
+                Some(last) if last.0 + last.1 as u64 == at => last.1 += length,
+                _ => taken.push((at, length)),
             }
         }
     }
 
-    /// Puts back the octets a read took at stream position `at`, ahead of every octet read after them.
-    pub fn restore(&mut self, input: &mut VecDeque<u8>, at: u64, octets: Vec<u8>) {
-        if octets.is_empty() {
-            return;
+    /// Puts back the octets a read took from `runs`, each run ahead of every octet read after it.
+    pub fn restore(&mut self, input: &mut VecDeque<u8>, runs: &[(u64, usize)], octets: Vec<u8>) {
+        let mut octets = octets.into_iter();
+        for &(at, length) in runs {
+            let index = self.runs.partition_point(|&(run, _)| run < at);
+            let offset: usize = self.runs.range(..index).map(|&(_, len)| len).sum();
+            let rest = input.split_off(offset);
+            self.runs.insert(index, (at, length));
+            input.extend(octets.by_ref().take(length));
+            input.extend(rest);
         }
-        let index = self.runs.partition_point(|&(run, _)| run < at);
-        let offset: usize = self.runs.range(..index).map(|&(_, len)| len).sum();
-        let rest = input.split_off(offset);
-        self.runs.insert(index, (at, octets.len()));
-        input.extend(octets);
-        input.extend(rest);
     }
 }
 
@@ -235,8 +239,8 @@ impl Completion {
             }
             Ok(Reply::Stdin {
                 octets: Some(bytes),
-                at,
-            }) => driver.restore_stdin(at, bytes),
+                runs,
+            }) => driver.restore_stdin(&runs, bytes),
             _ => {}
         }
     }
@@ -390,7 +394,7 @@ impl HostIo {
                 op: id,
                 result: Ok(Reply::Stdin {
                     octets: (!*line && *count == 0).then(Vec::new),
-                    at: 0,
+                    runs: Vec::new(),
                 }),
             });
             return id;
@@ -425,8 +429,8 @@ impl HostIo {
                     }
                     Ok(Reply::Stdin {
                         octets: Some(bytes),
-                        at,
-                    }) => self.os.restore_stdin(at, bytes),
+                        runs,
+                    }) => self.os.restore_stdin(&runs, bytes),
                     _ => {}
                 }
             } else {
@@ -436,9 +440,9 @@ impl HostIo {
         self.os.abandon(op);
     }
 
-    pub fn restore_stdin(&mut self, at: u64, bytes: Vec<u8>) {
+    pub fn restore_stdin(&mut self, runs: &[(u64, usize)], bytes: Vec<u8>) {
         if !self.closed_stdin {
-            self.os.restore_stdin(at, bytes);
+            self.os.restore_stdin(runs, bytes);
         }
     }
 

@@ -38,8 +38,7 @@ struct Seen {
 }
 
 pub fn clean(snapshot: Snapshot) -> Bool {
-    snapshot.analysis.pending.is_none()
-        && snapshot.analysis.issues.all(fn(issues) { issues.len() == 0 })
+    snapshot.analysis.issues.all(fn(issues) { issues.len() == 0 })
         && snapshot
             .analysis
             .program

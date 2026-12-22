@@ -29,7 +29,7 @@ pub fn profile(parsed: tool_args.Parsed) -> Limits uses io, proc {
 }
 
 pub fn check(machine: Bool, request: query_accounting.Request) uses io, proc {
-    if let Some(field) = request.stopped {
+    if let Some(field) = request.meter.stopped {
         refuse(machine, request.limits, field)
     }
 }
@@ -85,13 +85,7 @@ fn parse(text: String?) -> Result<Limits, String> {
                 "unsupported compiler limit {name} {requested}: supported range is 0 through {ceiling}"
             return Err("{code}: {why}")
         }
-        let value = Int(requested)
-        if (name == "work" || name == "storage") && value != ceiling {
-            return Err(
-                "compiler-unsupported-limits: compiler limit `{name}` {value} requires runtime metering; this compiler supports {ceiling}",
-            )
-        }
-        limits = with(limits, name, value)
+        limits = with(limits, name, Int(requested))
     }
     Ok(limits)
 }

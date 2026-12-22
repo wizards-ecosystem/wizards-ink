@@ -5,7 +5,6 @@ import effect_rows
 import image
 import language.Language
 import loader
-import lower_world.Unlowered
 import program_image
 import query_accounting
 import query_accounting.Request
@@ -192,9 +191,6 @@ fn prepare(
             return Err(errors(snapshot.modules[0].outlined.text, refused))
         }
     }
-    if let Some(what) = snapshot.analysis.pending {
-        return Err(rejected("not-yet {what}"))
-    }
     Ok(Checked(session, snapshot))
 }
 
@@ -283,8 +279,7 @@ fn candidate(
         program_image.Purpose.Session,
     ) {
         Ok(program) => program
-        Err(Unlowered.Broken(why)) => return Err(rejected("defect {why}"))
-        Err(Unlowered.NotYet(what)) => return Err(rejected("not-yet {what}"))
+        Err(why) => return Err(rejected("defect {why}"))
     }
     let bytes = image.encode(program)
     let start = if session.statements.len() == prior.statements.len() {

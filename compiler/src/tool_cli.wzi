@@ -353,13 +353,7 @@ fn doc(caps: Caps, tree: toolchain.Tree, parsed: tool_args.Parsed) -> Bool
             return false
         }
     }
-    let rows = match tool_sarif.checked_rows(snapshot) {
-        Ok(rows) => rows
-        Err(why) => {
-            fail(machine, "not-yet", why)
-            return false
-        }
-    }
+    let rows = tool_sarif.checked_rows(snapshot)
     let clean = rows.all(fn(row) { row.issue.warning })
     let issues = if machine {
         let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })

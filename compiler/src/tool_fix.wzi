@@ -112,6 +112,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
             (planned, None)
         }
     }
+    tool_limits.check(machine, budget)
     let (output, errors) = render(planned, check, machine)
     tool_limits.answer(machine, limits, output, errors)
     if !check && (planned.changes.len() > 0 || manifest.is_some()) {

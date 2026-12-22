@@ -564,11 +564,27 @@ impl Vm<'_> {
         });
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
+        self.release_shadowed(base, drop.slot);
         let value = self.take_cleanup_reg(base, drop.slot);
         let mut leaves = owned_plan(value, &self.program.world, &drop.moved, drop.holds_resource);
         leaves.extend(self.retired_leaves());
         self.queue_unwind_leaves(leaves, drop.slot);
         true
+    }
+
+    /// A failure can come before the last use that fills a shadow, so its binding still holds the
+    /// value; it goes in the shadow's place.
+    fn release_shadowed(&mut self, base: usize, shadow: Reg) {
+        let frame = self.frames.last().expect("frame being unwound");
+        let Some(binding) = self.program.body(frame.body).shadowed_by(shadow) else {
+            return;
+        };
+        if frame
+            .persistent_slots
+            .is_none_or(|count| binding as usize >= count)
+        {
+            self.regs[base + binding as usize] = Slot::Uninit;
+        }
     }
 
     fn unwind_retiring_register(&mut self) -> bool {
@@ -627,6 +643,8 @@ impl Vm<'_> {
             }
             return Some(false);
         }
+        // The wait a deadlock ended is over, so the next park, a result's close included, waits.
+        self.task_mut(current).stalled = false;
         if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
             let results = self.scope_mut(scope).results.finished_results();
             if !results.is_empty() {
@@ -868,6 +886,14 @@ impl Vm<'_> {
             }
         }
         leaves
+    }
+
+    /// A failure a task takes where it resumes: it fails the close an unwind waits for, or begins an unwind.
+    pub(super) fn fail_resumed(&mut self, failure: Box<Panic>) {
+        match self.unwind.as_ref().and_then(|unwind| unwind.waiting) {
+            Some(owner_depth) => self.suppress_unwind(*failure, owner_depth),
+            None => self.begin_unwind(failure),
+        }
     }
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
