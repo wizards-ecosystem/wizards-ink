@@ -131,6 +131,8 @@ struct Walk {
     abandoned: Set<Int>
     unwind_roots: Set<Int>
     unwound_whole: Set<Int>
+    /// The changes each binding had when an exit last recorded what it leaves live.
+    exited: Map<Int, Int>
     restored: List<(Int, Int, Int)>
     scopes: List<Int>
     loops: List<Loop>
@@ -252,6 +254,7 @@ fn begin(
         abandoned: Set<Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
+        exited: Map<Int, Int>(),
         restored: [],
         scopes: [],
         loops: [],
@@ -398,6 +401,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         abandoned: Set<Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
+        exited: Map<Int, Int>(),
         restored: [],
         scopes: [],
         loops: [],
@@ -744,6 +748,7 @@ fn name(w: inout Walk, node: NodeId, usage: Use) {
 fn take(w: inout Walk, place: Int, node: NodeId, retires: Bool) {
     let start = view.start(w.s, node)
     let end = view.end(w.s, node)
+    let _ = w.found.types.meter.charge(w.loans.len(), 0)
     if w.loans.any(fn(loan) { storage.overlap(w.places, place, loan) }) {
         conflict(&w, node)
     }
@@ -811,6 +816,8 @@ fn read(w: inout Walk, place: Int, node: NodeId) {
 }
 
 fn moved_use(w: inout Walk, place: Int, start: Int, end: Int) -> Bool {
+    let below = w.moves.below.get(place).map(fn(paths) { paths.len() }) ?? 0
+    let _ = w.found.types.meter.charge(4 * below, 0)
     let (prior, status) = w.moves.conflict(w.places, place) ?? return false
     let whole = w.places.parents[prior] < 0
     let (message, from, to) = match status {
@@ -905,6 +912,11 @@ fn binding_type(w: Walk, place: Int) -> TypeId {
 }
 
 fn abandon(w: inout Walk, place: Int) {
+    let changes = Some(w.moves.changes[place])
+    if w.exited[place] == changes {
+        return
+    }
+    w.exited[place] = w.moves.changes[place]
     let ty = binding_type(w, place)
     var pending = [(place, ty)]
     while let Some((part, ty)) = pending.pop() {
@@ -916,6 +928,7 @@ fn abandon(w: inout Walk, place: Int) {
             let parts =
                 structural_parts(&w, ty, retiring)
                     ?? panic("only a struct's or a tuple's fields are moved apart")
+            let _ = w.found.types.meter.charge(16 * parts.len(), 0)
             for index in 0..parts.len() {
                 let member = member_place(&w, part, index)
                 pending.push((member, parts[index]))
@@ -1256,6 +1269,7 @@ fn linear_parts_moved(w: inout Walk, place: Int, ty: TypeId) -> Bool {
             return false
         }
         let fields = structural_parts(&w, ty, false) ?? return false
+        let _ = w.found.types.meter.charge(16 * fields.len(), 0)
         for index in 0..fields.len() {
             let child = member_place(&w, part, index)
             pending.push((child, fields[index]))
@@ -1966,6 +1980,7 @@ fn mutation(w: inout Walk, place: NodeId) {
         return
     }
     let path = tracked_path(&w, place, true) ?? return
+    let _ = w.found.types.meter.charge(w.loans.len(), 0)
     if w.loans.any(fn(loan) { storage.overlap(w.places, path, loan) }) {
         conflict(&w, place)
     }
@@ -1976,6 +1991,7 @@ fn mutation(w: inout Walk, place: NodeId) {
 fn access(w: inout Walk, place: NodeId, own: Int) {
     let path = tracked_path(&w, place, true) ?? return
     read(&w, path, place)
+    let _ = w.found.types.meter.charge(w.loans.len() - own, 0)
     for at in own..w.loans.len() {
         if storage.overlap(w.places, path, w.loans[at]) {
             return conflict(&w, place)

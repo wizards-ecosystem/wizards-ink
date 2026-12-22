@@ -545,7 +545,14 @@ fn eval(
             search.steps.push(TryOr(node, patterns, types, alternatives, 0))
         }
         Built(Span(lo, hi), _) => {
-            let atoms = atoms_of(heads_ranges(&search, node), (lo, hi))
+            let atoms = if lo == hi {
+                [(lo, hi)]
+            } else {
+                if !world.types.meter.charge(8 * search.nodes[node].rows.len(), 0) {
+                    return
+                }
+                atoms_of(heads_ranges(&search, node), (lo, hi))
+            }
             search.steps.push(TryRanges(node, tail(patterns), tail(types), atoms, 0))
         }
         Built(ctor, args) => {
@@ -588,7 +595,7 @@ fn wild(
                 .push(TryFinite(node, tail(patterns), tail(types), ty, count, truth, 0))
         }
         Integers(min, max) => {
-            if !world.types.meter.charge(search.nodes[node].rows.len(), 0) {
+            if !world.types.meter.charge(8 * search.nodes[node].rows.len(), 0) {
                 return
             }
             let ranges = heads_ranges(&search, node)
@@ -687,6 +694,9 @@ fn cover(search: inout Search, world: inout World, node: Int, row: List<Int>) {
             }
             if let Some(made) = search.nodes[at].default {
                 below.push(made)
+            }
+            if !world.types.meter.charge(4 * below.len(), 0) {
+                return
             }
             for made in below {
                 let ctor = search.nodes[made].ctor

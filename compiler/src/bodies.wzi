@@ -1000,11 +1000,13 @@ fn finish(c: inout Checker) {
                 }
             },
         )
-    var rejected = List<(Int, Int)>()
-    for at in first..root.index {
+    // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
+    var recovered = Set<Int>()
+    var before = root.index
+    for at in (first..root.index).reversed() {
         match view.kind(c.s, NodeId(index: at)) {
             RejectedFunction => {
-                rejected.push((at - c.s.tree.size[at], at))
+                before = min(before, at - c.s.tree.size[at])
                 incomplete = true
             }
             FieldExpr if member_word(c, NodeId(index: at)).is_none() => {
@@ -1012,12 +1014,10 @@ fn finish(c: inout Checker) {
             }
             _ => {}
         }
-    }
-    // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
-    let recovered =
-        fn(index: Int) {
-            rejected.any(fn((before, last)) { before < index && index <= last })
+        if at > before {
+            recovered.add(at)
         }
+    }
     for binding in c.local_uses {
         if incomplete || binding.used {
             continue
@@ -1090,7 +1090,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, found) in c.resolutions.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         if let Some(at) = typed.row(body, NodeId(index)) {
@@ -1098,7 +1098,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, pending) in c.calls.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         let site = NodeId(index)
@@ -1117,7 +1117,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, made) in c.closures.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         if let Some(at) = typed.row(body, NodeId(index)) {
@@ -1167,7 +1167,7 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, (slot, held)) in c.iterations.entries {
-        if recovered(index) {
+        if recovered.contains(index) {
             continue
         }
         let node = NodeId(index)
@@ -1240,7 +1240,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
-    c.diagnostics.extend(exclusivity.check(c.s, body))
+    c.diagnostics.extend(exclusivity.check(c.s, body, &c.world.types.meter))
     c.bodies.push(body)
 }
 
@@ -1291,10 +1291,10 @@ fn index_text(kind: typed.IndexKind) -> String {
 }
 
 /// The closures with a non-escaping closure directly inside them, by node, among those written down.
-fn lending_closures(c: Checker, recovered: fn(Int) -> Bool) -> Set<Int> {
+fn lending_closures(c: Checker, recovered: Set<Int>) -> Set<Int> {
     var found = Set<Int>()
     for (inner, made) in c.closures.entries {
-        if made.escaping || recovered(inner) {
+        if made.escaping || recovered.contains(inner) {
             continue
         }
         var parent: Int? = None
@@ -1658,6 +1658,7 @@ fn uninferred(c: inout Checker) {
     var reported = List<(Int, Int)>()
     for typed in c.typed {
         if !typed.pattern && infer.unsolved(c.infer, &c.world.types, typed.ty) {
+            let _ = c.world.types.meter.charge(reported.len(), 0)
             let holds_reported = reported.any(
                 fn(span) {
                     let (start, end) = span
