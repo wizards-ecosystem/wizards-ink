@@ -3,11 +3,16 @@
     reason = "each test binary that includes this module uses a different part of it"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The toolchain `WIZZY_TOOLCHAIN` stages, or this build's.
 pub(super) fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
+    let tool = std::env::var_os("WIZZY_TOOLCHAIN").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_wzi")),
+        |root| Path::new(&root).join("bin/wzi"),
+    );
+    Command::new(tool)
         .current_dir(dir)
         .args(args)
         .output()

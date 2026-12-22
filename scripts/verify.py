@@ -256,6 +256,24 @@ def tool_frontends(root: Path) -> str | None:
     return None
 
 
+def staged_wizzy(root: Path) -> str | None:
+    """The toolchain a release ships, whose `wzi` the Wizzy compiler built, checks its own source and drives the package interop."""
+    with TemporaryDirectory(prefix="wizzy-staged-") as directory:
+        toolchain = Path(directory) / "toolchain"
+        for step in (
+            (PY, "scripts/toolchain.py", str(toolchain), "--frontend", "wizzy"),
+            (str(toolchain / "bin" / "wzi"), "check", "--deny-warnings", "compiler"),
+            (
+                "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wzi", "--test", "package_interop",
+                "--", "run_and_test", "a_failure_at_any",
+            ),
+        ):
+            print(f"$ {shown(step)}", flush=True)
+            if run_step(step):
+                return f"failed: {shown(step)}"
+    return None
+
+
 def sweep(*names: str) -> Command:
     return (*TEST, "-p", "wizc", "--test", "corpus", "--", "--ignored", *names)
 
@@ -312,6 +330,14 @@ DEEP: dict[str, tuple[Step, ...]] = {
     "packages": (
         (*TEST, "-p", "wizc", "--test", "packages", "--test", "package_interop"),
         (*TEST, "-p", "wzi", "--test", "packages", "--test", "package_interop", "--test", "package_diff", "--test", "supply_chain"),
+    ),
+    "portable-runtime": JOBS["portable-runtime"],
+    "staged-wizzy": (staged_wizzy,),
+    # A release builds the site with a version, which the public documentation build refuses, so CI's `site` job leaves it out.
+    "site": (
+        *JOBS["site"],
+        ("env", "SITE_PUBLIC=docs", "pnpm", "--dir", "site", "build"),
+        ("env", "SITE_PUBLIC=docs", "pnpm", "--dir", "site", "links:internal"),
     ),
 }
 
@@ -390,8 +416,21 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("compiler/src/entail.wzi", ("bodies-stage",)),
     ("compiler/src/exhaust.wzi", ("bodies-stage",)),
     ("compiler/src/inhabited.wzi", ("bodies-stage",)),
-    ("Cargo.toml", ("seam",)),
-    ("crates/*/Cargo.toml", ("seam",)),
+    ("crates/wzi/src/*", ("frontends",)),
+    ("crates/wizc/src/api*", ("frontends",)),
+    ("crates/wizc/src/service*", ("frontends",)),
+    ("crates/wizhost/*", ("frontends", "staged-wizzy")),
+    ("crates/wizbin*", ("staged-wizzy",)),
+    ("compiler/src/*", ("staged-wizzy",)),
+    ("scripts/toolchain.py", ("staged-wizzy",)),
+    ("crates/*.rs", ("portable-runtime",)),
+    ("Cargo.lock", ("portable-runtime",)),
+    ("Cargo.toml", ("seam", "portable-runtime")),
+    ("crates/*/Cargo.toml", ("seam", "portable-runtime")),
+    ("site/*", ("site",)),
+    ("examples/site/*", ("site",)),
+    ("editors/vscode/*", ("site",)),
+    ("*.md", ("site",)),
     ("crates/wizc/src/package*", ("packages",)),
     ("crates/wizexec/src/package.rs", ("packages",)),
     ("crates/wizhost/src/registry.rs", ("packages",)),
@@ -715,8 +754,8 @@ def land(args: argparse.Namespace) -> int:
     return execute("land", LAND)
 
 
-def ci(args: argparse.Namespace) -> int:
-    plan = tuple(step for job in args.job for step in JOBS[job])
+def named_jobs(args: argparse.Namespace) -> int:
+    plan = tuple(step for job in args.job for step in args.table[job])
     if args.dry:
         for step in plan:
             print(shown(step))
@@ -991,9 +1030,10 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
     one.add_argument("--force", action="store_true", help="run even if this revision passed")
     one.set_defaults(run=night)
-    one = moments.add_parser("ci", parents=[dry], help="run CI jobs by name")
-    one.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
-    one.set_defaults(run=ci)
+    for moment, table, about in (("ci", JOBS, "run CI jobs by name"), ("deep", DEEP, "run deep checks by name")):
+        one = moments.add_parser(moment, parents=[dry], help=about)
+        one.add_argument("--job", choices=tuple(table), action="append", required=True, help="repeatable")
+        one.set_defaults(run=named_jobs, table=table)
     args = parser.parse_args(argv)
     try:
         return args.run(args)
