@@ -134,6 +134,36 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
     let tested = wzi(&world.app, &["test"]);
     assert!(tested.status.success(), "{}", text(&tested));
 
+    std::fs::write(world.app.join("world.json"), r#"{"directories":["out"]}"#).unwrap();
+    let swept = wzi(
+        &world.app,
+        &[
+            "test",
+            "--fault-matrix",
+            "--simulation",
+            "world.json",
+            "--json",
+        ],
+    );
+    assert!(swept.status.success(), "{}", text(&swept));
+    let report: serde_json::Value = serde_json::from_slice(&swept.stdout).expect("JSON");
+    let matrix = &report["matrices"][0]["matrix"];
+    let cases = matrix["cases"].as_array().unwrap();
+    assert_eq!(matrix["executionReplayComplete"], true, "{matrix}");
+    assert_eq!(
+        cases.len(),
+        matrix["baseline"]["facts"]["hostOccurrences"]
+            .as_array()
+            .unwrap()
+            .len()
+    );
+    let unanswered: Vec<&serde_json::Value> = cases
+        .iter()
+        .filter(|case| !case["facts"]["failure"].is_null())
+        .map(|case| &case["target"]["operation"])
+        .collect();
+    assert_eq!(unanswered.len(), 1, "{unanswered:?}");
+
     // A binding's `uses ambient` row binds its callers, not the launch: the `native:` grant admits it (ADR-0237).
     let unmarked = wzi(
         &world.app,
