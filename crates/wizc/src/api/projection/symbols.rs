@@ -668,6 +668,9 @@ impl Projection<'_, '_> {
         if let Some(candidates) = info.variants.get(name) {
             for candidate in candidates {
                 meter.work(1)?;
+                if crate::check::world::is_anonymous(&world.enum_info(candidate.0).name) {
+                    continue;
+                }
                 if found.is_some_and(|current| current != *candidate) {
                     return Ok(VariantMatch::Many);
                 }
