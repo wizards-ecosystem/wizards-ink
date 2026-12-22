@@ -7033,25 +7033,45 @@ pub fn receiver_candidates(
     var candidates = List<(String, typed.Callee)>()
     for name in names.to_list().sorted() {
         for tier in dot_tiers(&c, name, receiver) {
-            let available = tier.filter(
-                fn(target) {
-                    match first_passing(c, target) {
-                        Some(Passing.Inout) => usage != ReceiverUse.ReadReceiver
-                        Some(_) => usage != ReceiverUse.InoutReceiver
-                        None => false
-                    }
-                },
-            )
-            let legal = viable(&c, available, receiver)
-            if legal.len() > 0 {
-                for target in legal {
+            if tier.len() == 0 {
+                continue
+            }
+            for target in tier {
+                let taken = match first_passing(c, target) {
+                    Some(Passing.Inout) => usage != ReceiverUse.ReadReceiver
+                    Some(_) => usage != ReceiverUse.InoutReceiver
+                    None => false
+                }
+                if taken && bounds_hold(&c, target, receiver) {
                     candidates.push((name, callee_of(c, target)))
                 }
-                break
             }
+            break
         }
     }
     candidates
+}
+
+/// Whether the receiver's type has every trait the target's parameters ask of it.
+fn bounds_hold(c: inout Checker, target: Target, receiver: TypeId) -> Bool {
+    let bounds = match target {
+        Declared(id) => c.world.fns[id].generics.bounds
+        Provided(id) => c.world.builtins[id].generics.bounds
+        _ => return true
+    }
+    let before = mark(c)
+    let (slots, _, args) = signature(&c, target)
+    let _ = infer.unify(&c.infer, &c.world.types, receiver, slots[0].ty)
+    var held = true
+    for at in 0..bounds.len() {
+        let ty = infer.resolved(c.infer, &c.world.types, args[at])
+        for wanted in world.traits_of(bounds[at]) {
+            let table = traits.table(c.known.traits, wanted, c.module)
+            held = held && traits.holds(c.world, table, ty, c.bounds)
+        }
+    }
+    undo(&c, before)
+    held
 }
 
 /// A side table keyed by node: each write logs the entry it replaced, numbered by the checker's
