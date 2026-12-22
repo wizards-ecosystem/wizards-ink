@@ -23,7 +23,7 @@ Wizzy is **experimental and not for production use.** The workspace version in [
 Versions name gates, not maturity. Gate versions start at `v0.3`, to which M0 to M3 belong;
 `v0.1` and `v0.2` name earlier language surfaces and their example corpora, which this
 toolchain runs. A crate version names the gate it corresponds to
-([tooling](docs/design/tooling.md)), and nothing is published at it.
+([tooling](docs/design/tooling.md)), and is published only once that gate is declared held.
 
 ## Implemented and tested
 
