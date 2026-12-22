@@ -1,7 +1,7 @@
 import std.json
 import diagnostics
 import effect_rows
-import effects.Source
+import effects.EffectSource
 import effects.Summary
 import manifest
 import query_inputs
@@ -408,7 +408,7 @@ pub fn origins(found: World, summary: Summary) -> List<(String, String, String)>
 fn callable(
     found: World,
     summary: Summary,
-    entered: List<Source>,
+    entered: List<EffectSource>,
     unit: diagnostics.Source?,
     declared: List<String>?,
     forwards: List<String>,
@@ -441,7 +441,7 @@ fn callable(
 
 fn sources(
     found: World,
-    entered: List<Source>,
+    entered: List<EffectSource>,
     unit: diagnostics.Source,
 ) -> List<(String, Int, String, String, String, String)> {
     let rows = entered

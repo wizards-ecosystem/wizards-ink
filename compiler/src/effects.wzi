@@ -65,12 +65,12 @@ pub struct Analysis {
     tests: List<Summary>
     main: List<Int>
     /// Apart from the summaries, which callers read: a caller never changes because of them.
-    function_sources: List<List<Source>>
-    test_sources: List<List<Source>>
+    function_sources: List<List<EffectSource>>
+    test_sources: List<List<EffectSource>>
 }
 
 /// Where an effect enters a body.
-pub struct Source {
+pub struct EffectSource {
     effect: Int
     kind: String
     name: String
@@ -104,7 +104,7 @@ pub fn check(
     let graph = calls_of(p, &meter)
     let (functions, function_sources) = solve(&p, graph, &meter)
     var tests = List<Summary>()
-    var test_sources = List<List<Source>>()
+    var test_sources = List<List<EffectSource>>()
     for at in 0..found.tests.len() {
         let (summary, sources) = summarize_test(p, functions, at, &meter)
         tests.push(summary)
@@ -543,7 +543,7 @@ struct Walk {
     /// The slots a `let` gave their value.
     initialized: Set<(Int, Int)>
     /// The sources written in each frame, in this pass.
-    entered: Map<Int, List<Source>>
+    entered: Map<Int, List<EffectSource>>
     /// What each holder takes the sources of, in this pass.
     leads: Map<Holder, List<Holder>>
     /// The steps taken, the parts of every summary joined among them, since the meter was last
@@ -668,7 +668,7 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         read: Set<(Int, Int)>(),
         again: true,
         initialized: Set<(Int, Int)>(),
-        entered: Map<Int, List<Source>>(),
+        entered: Map<Int, List<EffectSource>>(),
         leads: Map<Holder, List<Holder>>(),
         joined: 0,
     )
@@ -684,7 +684,7 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         }
         w.frames = Map<Int, Summary>()
         w.read = Set<(Int, Int)>()
-        w.entered = Map<Int, List<Source>>()
+        w.entered = Map<Int, List<EffectSource>>()
         w.leads = Map<Holder, List<Holder>>()
         for frame in plans(r.p, r.site.body) {
             w.joined += frame.causes.len()
@@ -970,8 +970,8 @@ fn entering(
     effects: List<Int>,
     (kind, name, reason, via): (String, String, String, String),
     at: Int,
-) -> List<Source> {
-    effects.map(fn(effect) { Source(effect, kind, name, reason, via, at) })
+) -> List<EffectSource> {
+    effects.map(fn(effect) { EffectSource(effect, kind, name, reason, via, at) })
 }
 
 fn lead(w: inout Walk, into: Holder, from: Holder) {
@@ -983,8 +983,8 @@ fn lead(w: inout Walk, into: Holder, from: Holder) {
 
 /// The sources of a settled walk's own frame: those written in it and in every closure whose value
 /// it used.
-fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<Source> {
-    var found = Set<Source>()
+fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
+    var found = Set<EffectSource>()
     var seen = Set<Holder>()
     var pending = [InFrame(-1)]
     while let Some(holder) = pending.pop() {
@@ -1335,7 +1335,7 @@ fn summarize_function(
     summaries: List<Summary>,
     function: Int,
     meter: inout Meter,
-) -> (Summary, List<Source>) {
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.fns[function]
     let (own, own_sources) = match (declared.body, p.functions[function]) {
         (Some(block), Some(at)) => walked(p, summaries, declared, block, at, &meter)
@@ -1362,7 +1362,7 @@ fn walked(
     block: NodeId,
     at: Int,
     meter: inout Meter,
-) -> (Summary, List<Source>) {
+) -> (Summary, List<EffectSource>) {
     let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
     let reading = Reading(p, site, summaries)
     let read = walk(reading, &meter)
@@ -1386,8 +1386,8 @@ fn wrapper_summary(
     p: Program,
     declared: world.Function,
     meter: inout Meter,
-) -> (Summary, List<Source>) {
-    let none = (nothing(), List<Source>())
+) -> (Summary, List<EffectSource>) {
+    let none = (nothing(), List<EffectSource>())
     let unit = p.units[declared.module - p.found.hosts]
     let built = outline.generated_at(unit.outline, declared.item) ?? return none
     let wrapper = built.wrapper ?? return none
@@ -1468,7 +1468,7 @@ fn summarize_test(
     summaries: List<Summary>,
     index: Int,
     meter: inout Meter,
-) -> (Summary, List<Source>) {
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.tests[index]
     let at = p.tests[index] ?? return (incomplete(), [])
     let s = p.units[declared.module - p.found.hosts].syntax
@@ -1568,7 +1568,7 @@ fn solve(
     p: inout Program,
     graph: Calls,
     meter: inout Meter,
-) -> (List<Summary>, List<List<Source>>) {
+) -> (List<Summary>, List<List<EffectSource>>) {
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
         if let Some(ClosedByBuiltin(id)) = info.close {
@@ -1587,7 +1587,7 @@ fn solve(
     }
     let count = graph.callers.len()
     var summaries = p.found.fns.map(fn(_) { nothing() })
-    var sources = p.found.fns.map(fn(_) { List<Source>() })
+    var sources = p.found.fns.map(fn(_) { List<EffectSource>() })
     let groups = graph.groups
     var owner = List<Int>()
     var queued = List<Bool>()
