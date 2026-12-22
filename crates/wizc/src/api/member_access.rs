@@ -269,6 +269,10 @@ impl ProgramView<'_> {
             let Some(access) = member_access_with_request(request, head, &lexed)? else {
                 return Ok(None);
             };
+            // The first half of a `..` is no member's dot.
+            if access.operator.end == offset && source[offset as usize..].starts_with('.') {
+                return finish_member_access(request.control(), access, Ok(None));
+            }
             let site = MemberSite {
                 request,
                 index,

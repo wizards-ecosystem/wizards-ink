@@ -174,6 +174,11 @@ impl<'meter, 'db> Dependencies<'meter, 'db> {
         self.add_at(role, node, self.span)
     }
 
+    /// A block that was not written is where it was due, after the rest.
+    fn add_body(&mut self, node: Option<NodeId>) -> Result<(), CompilerError> {
+        self.add_at(Role::Expr, node, Span::new(self.span.end, self.span.end))
+    }
+
     fn add_present(&mut self, role: Role, node: Option<NodeId>) -> Result<(), CompilerError> {
         match node {
             Some(_) => self.add(role, node),
@@ -495,7 +500,7 @@ impl Lowerer<'_, '_, '_> {
                     inputs.add(Role::Expr, expressions.first().copied())?;
                     expressions.get(1..).unwrap_or_default()
                 };
-                inputs.add(Role::Expr, branches.first().copied())?;
+                inputs.add_body(branches.first().copied())?;
                 inputs.add_present(Role::Expr, branches.get(1).copied())?;
             }
             N::MatchExpr => {
@@ -551,12 +556,12 @@ impl Lowerer<'_, '_, '_> {
             }
             N::ForStmt => {
                 let blocks = self.nodes(node, |kind| kind == N::Block)?;
-                inputs.add(Role::Expr, blocks.last().copied())?;
+                inputs.add_body(blocks.last().copied())?;
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
                 inputs.add(Role::Expr, self.expr_after(node, T::In)?)?;
             }
             N::WhileStmt if let Some(condition) = self.node_of(node, N::LetCondition)? => {
-                inputs.add(Role::Expr, self.node_of(node, N::Block)?)?;
+                inputs.add_body(self.node_of(node, N::Block)?)?;
                 inputs.add(Role::Pat, self.pat_child(condition)?)?;
                 inputs.add(Role::Expr, self.expr_children(condition)?.first().copied())?;
             }
@@ -569,7 +574,7 @@ impl Lowerer<'_, '_, '_> {
                         break;
                     }
                 }
-                inputs.add(Role::Expr, self.node_of(node, N::Block)?)?;
+                inputs.add_body(self.node_of(node, N::Block)?)?;
                 inputs.add(Role::Expr, condition)?;
             }
             N::LoopStmt => {
