@@ -202,6 +202,22 @@ impl Module {
         self.cut_short_with(id, || budget.work(1))
     }
 
+    /// Whether a statement inside `span` was cut short, so the text dropped after it may have used any name in scope.
+    pub(super) fn cut_short_within(
+        &self,
+        budget: &dyn crate::compiler_control::budget::Budget,
+        span: Span,
+    ) -> Result<bool, crate::compiler_control::CompilerError> {
+        for &id in &self.cut_short {
+            budget.work(1)?;
+            let found = self.expr(id).span;
+            if span.start <= found.start && found.end <= span.end {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn mark_cut_short(&mut self, id: ExprId) {
         self.cut_short.push(id);
     }

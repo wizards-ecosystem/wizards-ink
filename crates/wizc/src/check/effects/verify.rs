@@ -80,7 +80,7 @@ pub(super) fn clauses(
             },
             ground,
             carriable,
-            effects_erased,
+            effects_erased || analysis.fns[index].unknown,
         )?;
         let diagnostic = diagnostic.try_continue(budget, |_| {
             discard_set(budget, actual)?;

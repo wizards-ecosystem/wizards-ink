@@ -731,10 +731,14 @@ impl<'budget> Walk<'budget> {
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(tail) = block.tail {
+            self.effects.unknown |= self.ast.cut_short_in(self.budget, tail)?;
             let position = self.branch_position(expr, position)?;
             pending.push(|| Step::Expr(tail, position))?;
         }
         for (index, statement) in block.statements.iter().enumerate().rev() {
+            if let ast::StmtKind::Expr(value) = statement.kind {
+                self.effects.unknown |= self.ast.cut_short_in(self.budget, value)?;
+            }
             let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
             pending.push(|| Step::Stmt(Site::Stmt(expr, index), statement))?;
         }

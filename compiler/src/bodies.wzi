@@ -994,15 +994,21 @@ fn finish(c: inout Checker) {
     // Stage 0 writes down no name, call, closure or iteration slot of a rejected function.
     var recovered = Set<Int>()
     var before = root.index
-    for at in (first..root.index).reversed() {
+    for at in (first..root.index + 1).reversed() {
         let node = NodeId(index: at)
         let broken = match view.kind(c.s, node) {
-            // Junk between statements says nothing about the ones that were read.
+            // Junk between statements says nothing about the ones that were read, but the text
+            // dropped after an expression may have been part of it.
             Block => {
+                var cut: NodeId? = None
                 for part in view.children(c.s, node) {
                     if view.kind(c.s, part) == ErrorTree {
                         body.broken[part.index - first] = false
+                        if let Some(expr) = cut {
+                            body.broken[expr.index - first] = true
+                        }
                     }
+                    cut = if view.kind(c.s, part) == ExprStmt { Some(part) } else { None }
                 }
                 false
             }

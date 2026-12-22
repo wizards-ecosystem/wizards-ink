@@ -873,7 +873,8 @@ impl Checker<'_> {
                 break;
             }
         }
-        if all_used || self.holds_a_mark(self.ast.expr(body.key).span)? {
+        let span = self.ast.expr(body.key).span;
+        if all_used || self.holds_a_mark(span)? || self.ast.cut_short_within(self.budget, span)? {
             return Ok(());
         }
         for local in &body.locals {

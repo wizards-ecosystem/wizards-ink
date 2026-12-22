@@ -1029,7 +1029,10 @@ impl<'budget> Walk<'budget> {
             }
             Position::Constant | Position::Inout => {}
             Position::Value | Position::Flow(_) => {
-                if row.is_none() && !found.is_authority_free_in(self.budget)? {
+                if row.is_none()
+                    && !found.is_authority_free_in(self.budget)?
+                    && !self.ast.cut_short_in(self.budget, expr)?
+                {
                     self.erased = true;
                     self.report_escape(expr, found)?;
                 } else if stored {

@@ -1656,7 +1656,8 @@ fn clauses(
         let checked = if declared.public {
             public_clause(p.found, declared, found.ground, at)
         } else {
-            private_clause(p.found, declared, found.ground, carried, erased, at)
+            let hidden = erased || found.incomplete
+            private_clause(p.found, declared, found.ground, carried, hidden, at)
         }
         if let Some(diagnostic) = checked {
             let issue = if diagnostic.code == "missing-effect" {
