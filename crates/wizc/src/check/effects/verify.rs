@@ -14,6 +14,7 @@ use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use wizir::ids::Close;
+use wizir::span::Span;
 
 use super::report::{join_names, retire_names, retire_text};
 use super::{EffectAnalysis, tables_of};

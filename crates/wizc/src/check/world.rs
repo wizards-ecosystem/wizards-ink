@@ -971,7 +971,7 @@ pub enum ReceiverUse {
 }
 
 impl ReceiverUse {
-    pub(super) fn accepts(self, inout: bool) -> bool {
+    pub(crate) fn accepts(self, inout: bool) -> bool {
         match self {
             Self::Any => true,
             Self::Read => !inout,
