@@ -14,6 +14,9 @@ mod capability;
 #[cfg(all(feature = "rehearsal-level", not(target_family = "wasm")))]
 #[path = "support/migration.rs"]
 mod migration;
+#[cfg(not(target_family = "wasm"))]
+#[path = "support/scopes.rs"]
+mod scopes;
 
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
@@ -207,6 +210,30 @@ fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party() {
 #[ignore = "long party differential soak"]
 fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus() {
     assert_parties_agree(60);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn assert_scopes_agree(seeds: &[u64]) {
+    let (ran, mut reports) = scopes::disagreements(seeds);
+    reports.sort_by_key(|report| (report.lines().count() == 1, report.len()));
+    eprintln!(
+        "scopes: {ran} generated programs, {} disagree",
+        reports.len()
+    );
+    assert!(reports.is_empty(), "{}", reports.join("\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_scopes_fail_cancel_and_end_alike_on_every_engine() {
+    assert_scopes_agree(&SEEDS[..4]);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "long scope differential soak"]
+fn generated_scopes_fail_cancel_and_end_alike_on_every_engine_in_a_larger_corpus() {
+    assert_scopes_agree(&(0..1000).collect::<Vec<u64>>());
 }
 
 #[cfg(not(target_family = "wasm"))]
