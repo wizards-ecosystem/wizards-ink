@@ -76,10 +76,9 @@ thunk's root permit in the child's own count, publishes the task handle to the p
 queues the task; the VM registers queued tasks in spawn order before it acts on the chunk
 that started them, so no scheduler choice, checkpoint or failure falls between a spawn and
 its registration. A refused root starts nothing: the spawn leaves compiled code and the VM
-refuses it before publication, as for any spawn. A native closure task's first chunk runs
-with the task's heap context active, a defensive measure: no drop inside a native first
-chunk is known, and any there would defer to the task's own queue under the scheduler's
-per-turn budget. A first chunk that returns completes the task
+refuses it before publication, as for any spawn. Native code has no deferred-drop queue: a
+drop there frees the whole value in one step ([ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md),
+note of 2026-12-22). A first chunk that returns completes the task
 without a VM frame; any other outcome gives it its ordinary task frame, which takes that
 chunk's result at its next step. Ordinary guest helpers remain budgeted during
 shielded cleanup; implicit close entry is exempt, with no raised emergency budget.
@@ -165,8 +164,8 @@ host-result mapping, and unwind machine.
   owns: its arguments, unless a completed send gave the value away, and a delivery it
   never took. A channel whose last handle goes hands what it still holds to the machine,
   which closes it before the next instruction runs, or before the frame that released it
-  leaves. The program's last frame drains the deferred drops left, at the per-turn
-  budget, before it returns, so teardown never finds a value that still needs closing.
+  leaves. On the VM the program's last frame drains the deferred drops left, at the
+  per-turn budget, before it returns, so teardown never finds a value that still needs closing.
   A spawn whose child root is refused admission frees the task slot before anything is
   published, and the spawning frame closes the captures it would have moved. That refusal
   needs a declared call-depth limit of 0, under which `main` itself is refused, so only a
@@ -320,7 +319,7 @@ runs on two threads at once. T5 is then re-argued on that premise ([ADR-0135](..
 with DRF-à-la-Mode as a template whose own premises are recorded beside it
 ([formal.md](formal.md)); until then T5 stays `specified`. These stay distinct throughout:
 the single-threaded production scheduler, the schedule determinism it happens to give,
-the all-blocked deadlock detector, and the bounded physical cost of teardown under
+the all-blocked deadlock detector, and the bounded physical cost of teardown on the VM under
 [ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md).
 
 ## Automatic parallelism: an experiment, not a promise

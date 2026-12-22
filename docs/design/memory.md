@@ -101,8 +101,9 @@ Identity-rich and cyclic structure lives in an owned graph domain with typed gen
 handles ([ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md)), a third
 route beside the refused collector and the regions that remain not taken. A domain retires
 as one owned value; the physical reclamation of its payloads is a drain like every other
-and keeps the per-turn bound of
-[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md). Its
+and on the VM keeps the per-turn bound of
+[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md);
+native code frees it in one step. Its
 surface and laws are fixed in [Graph domains](#graph-domains) below.
 
 ## Graph domains
@@ -150,7 +151,7 @@ earlier removals.
 
 **Where the work goes.** Releasing a domain's last owner retires it in one step and counts
 `domains_retired` and, when no copy still shares the slot list, its slots in `domain_slots_reclaimed`.
-The payloads then drain through the per-task deferred queue as any list's do, on scheduler turns and
+On the VM the payloads then drain through the per-task deferred queue as any list's do, on scheduler turns and
 ADR-0140's synthetic turns alike; ADR-0206's per-slot cursor, which would count each slot as it is
 reclaimed, is not built. A linear domain closes its live payloads in descending slot order when it is
 abandoned.
@@ -172,7 +173,7 @@ handles through a `Map<Handle<T>, Handle<T>>`.
 | `disconnect`, `remove_node` | O(degree) per link removed, plus `remove` | |
 | `outgoing`, `incoming`, `source`, `target` | O(degree) for a node's links, O(1) for a link's ends | `outgoing` and `incoming` build a new list of links |
 | Encoding, decoding | O(slots + payload) | Decoding a graph also checks every link's endpoints |
-| Reclamation | O(slots) in total, at most the per-turn budget per turn | |
+| Reclamation | O(slots) in total, at most the per-turn budget per turn on the VM, one step in native code | |
 
 ## Engine design
 
@@ -249,7 +250,8 @@ last-owner destruction walks a worklist. In the design the worklist is the freed
 themselves (pointer-reversal links in dead memory): O(1) auxiliary space. Today's worklist
 is still a `Vec<Value>`, so its worst case stays O(n) until that lands. Large drops above a
 threshold go to a per-task deferred-free queue drained by budget per scheduler
-tick; small drops stay eager so garbage-free promptness and reuse tokens survive.
+tick; small drops stay eager so garbage-free promptness and reuse tokens survive. Only the VM has this
+queue: native code frees a value of any size in one step.
 
 **The uniqueness check must see the true count.** No hidden temporary +1 may exist at
 a COW check site (Swift's `isKnownUniquelyReferenced`-takes-inout lesson, held here as
@@ -403,7 +405,7 @@ string is an immortal node published once per process into the literal root, whi
 it until the process exits. Every machine on every host thread that loads the same text
 shares that node, and a machine keeps the handle in a literal slot, so a repeated load
 neither consults the root nor writes a count. The root grows with the distinct literal
-texts the process has executed and never shrinks. Dynamic strings remain counted. Last-owner destruction walks payloads iteratively, and large
+texts the process has executed and never shrinks. Dynamic strings remain counted. Last-owner destruction walks payloads iteratively, and on the VM large
 drops move to a per-task queue drained in 256-value scheduler batches. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
