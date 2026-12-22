@@ -85,7 +85,9 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
             }
             if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 wirm.set_operand_mode(&b, word, Moved)
-                moved.add(pc)
+                if wirm.operand_at(b.words, word).place.path.index == 0 {
+                    moved.add(pc)
+                }
             }
         }
         if !drops.contains(reg) {
