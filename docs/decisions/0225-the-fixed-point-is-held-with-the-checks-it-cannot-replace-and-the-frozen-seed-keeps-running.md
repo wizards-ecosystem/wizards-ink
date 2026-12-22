@@ -196,3 +196,9 @@ Builds do not run at every merge, so the two jobs of item 3 run each night and n
 `main`: `seed` in `verify.py night` is the replay while the chain has no hop, and `bootstrap` there is
 the two-frontend differential. The first hop has to join the `seed` job, with its retained inputs and
 reference. A night that fails either job blocks holding a milestone, not a merge.
+
+**Amended 2026-12-22.** Item 1.11 compares A, B, C, their images, `libwizbin.a` and every input of the
+build. `libwizbin_component.a` is not among them: Wasmtime's helper in it is built by the host's musl C
+compiler, which no archive of the seed holds, and the compiler does not link it. A difference in it is
+reported with both compilers and does not fail the check. The receipt of the other machine is not
+authenticated, so it is taken from the workflow run that made it.

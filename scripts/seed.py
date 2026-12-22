@@ -72,6 +72,11 @@ def machine() -> dict:
     return {"id_sha256": hashlib.sha256(identity).hexdigest(), "system": platform.platform()}
 
 
+def workflow_run() -> str | None:
+    run = os.environ.get("GITHUB_RUN_ID")
+    return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}" if run else None
+
+
 def refuse_cargo_config(out: Path) -> None:
     """Cargo reads the configuration of every directory above its own, whatever CARGO_HOME says."""
     for directory in out.resolve().parents:
@@ -311,6 +316,7 @@ def replay(manifest_path: Path, out: Path, reference: PinnedManifest | None, *, 
             "rust": RUST,
             "musl": musl_identity(),
             "machine": machine(),
+            "run": workflow_run(),
             "seed_sha256": seed.sha256,
             "reference_sha256": reference.sha256 if reference else None,
             "bootstrap_sha256": digest(previous / "manifest.json"),

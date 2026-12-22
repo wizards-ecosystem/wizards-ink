@@ -194,6 +194,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
         ("cargo", "fmt", "--all", "--check"),
     ),
     "lint": (
+        (sys.executable, "scripts/test_replay_receipt.py"),
         ("cargo", "run", "--locked", "--profile", "fuzz", "-p", "wizir-instructions", "--", "--check"),
         ("cargo", "clippy", "--locked", "--profile", "fuzz", "--workspace", "--all-targets", "--", "-D", "warnings"),
     ),
@@ -541,7 +542,8 @@ FIXED_POINT_CHECKS = (
      ("generations", "soak", "fuzz")),
     ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap", "generations")),
     ("AddressSanitizer passes over the corpus native B compiled", ("generations",)),
-    ("a clean machine rebuilds the same A, B, C and runtime archive offline from verified archives", ("seed",)),
+    ("a replay receipt with another machine id names the inputs, A, B, C and runtime archive of this run's own "
+     "offline replay", ("seed",)),
 )
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -986,6 +988,10 @@ def fuzz_table(out: Path) -> list[str]:
     return rows
 
 
+def described(check: dict) -> str:
+    return "; ".join(filter(None, (check["holds"], check.get("why"))))
+
+
 def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None:
     previous = json.loads((previous_dir / "manifest.json").read_text(encoding="utf-8")) if previous_dir else None
     before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
@@ -999,7 +1005,8 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
         lines.append(f"| {job['name']} | {job['status']} | {minutes:.0f} | {before.get(job['name'], '-')} |")
     if "checks" in manifest:
         lines += ["", "| check | result | holds |", "| --- | --- | --- |"]
-        lines += [f"| {check['check']} | {check['result']} | {check['holds']} |" for check in manifest["checks"]]
+        lines += [f"| {check['check']} | {check['result']} | {described(check)} |" for check in manifest["checks"]]
+        lines += [f"\n{replay['file']}: {replay['result']}; {replay['why']}" for replay in manifest.get("replays", [])]
     lines += fuzz_table(out)
     lines += bench_table(out, previous_dir)
     for job in manifest["jobs"]:
@@ -1019,7 +1026,8 @@ def night(args: argparse.Namespace) -> int:
 
 def fixed_point(args: argparse.Namespace) -> int:
     suffix = "-fixed-point"
-    if args.replay and not args.dry and not args.force:
+    args.receipt = read_receipt(args.replay) if args.replay else None
+    if not args.dry and not args.force:
         out = args.out / (git("rev-parse", "HEAD") + suffix)
         if (out / "manifest.json").is_file():
             manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -1032,24 +1040,44 @@ def fixed_point(args: argparse.Namespace) -> int:
     return gather("fixed-point", FIXED_POINT, suffix, args)
 
 
-def clean_replay(receipt: Path | None, evidence: Path) -> tuple[str, str]:
-    """Whether a replay on another machine rebuilt what this run's own replay rebuilt from the same inputs."""
-    if receipt is None:
-        return "not run", "needs --replay with the replay.json of a clean machine"
+def read_receipt(path: Path) -> tuple[bytes, dict]:
     try:
-        there = json.loads(receipt.read_text(encoding="utf-8"))
-        here = json.loads((evidence / "seed" / "replay.json").read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        receipt = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise VerifyError(f"cannot read the replay {path}: {error}") from error
+    if not isinstance(receipt, dict):
+        raise VerifyError(f"{path} is not a replay receipt")
+    return raw, receipt
+
+
+def clean_replay(there: dict, evidence: Path) -> tuple[str, str]:
+    """Whether the receipt names another machine and the inputs and artifacts of this run's own replay.
+
+    The host's musl compiler builds part of the component archive, which A, B and C do not link, so a
+    difference there is only reported.
+    """
+    own = evidence / "seed" / "replay.json"
+    if not own.is_file():
+        return "not run", "this run has no replay of its own to compare"
+    component = bootstrap_artifacts.RUNTIME_ARCHIVES["wizbin-component"]
+    try:
+        here = json.loads(own.read_text(encoding="utf-8"))
         if there["machine"]["id_sha256"] == here["machine"]["id_sha256"]:
             return "fail", "the replay ran on this machine"
-        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops", "artifacts") if there[name] != here[name]]
-        if "artifacts" in differing:
-            differing += [f"artifact {name}" for name in here["artifacts"] if there["artifacts"].get(name) != here["artifacts"][name]]
-        differing += ["musl"] if differing and there["musl"] != here["musl"] else []
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        return "fail", f"unreadable replay: {error!r}"
-    if differing:
-        return "fail", f"the replays differ in {', '.join(differing)}"
-    return "pass", f"replayed on {there['machine']['system']}"
+        differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops") if there[name] != here[name]]
+        built, own_built = there["artifacts"], here["artifacts"]
+        differing += [name for name in sorted(built.keys() | own_built.keys()) if built.get(name) != own_built.get(name)]
+        compilers = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
+        origin = f"receipt from {there['run'] or 'no workflow run'}, not authenticated"
+        system = there["machine"]["system"]
+        reported = component in differing and component in built and component in own_built
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        return "fail", f"not a replay receipt: {error!r}"
+    if differing and not (reported and differing == [component]):
+        return "fail", f"the replays differ in {', '.join(differing)}; {compilers}; {origin}"
+    note = f"; {component} differs, {compilers}" if reported else ""
+    return "pass", f"another machine id, {system}, with the same inputs and artifacts{note}; {origin}"
 
 
 def results(jobs: list[dict], status: str, clean: tuple[str, str]) -> list[dict]:
@@ -1077,15 +1105,21 @@ def results(jobs: list[dict], status: str, clean: tuple[str, str]) -> list[dict]
 def settle(out: Path, manifest: dict, args: argparse.Namespace) -> int:
     """Decide the checks and the final status, then write the findings and the manifest."""
     if manifest["kind"] == "fixed-point":
-        clean = clean_replay(args.replay, out)
-        if args.replay:
-            shutil.copyfile(args.replay, out / "clean-replay.json")
+        clean = "not run", "needs --replay with the replay.json of a clean machine"
+        if args.receipt:
+            raw, receipt = args.receipt
+            clean = clean_replay(receipt, out)
+            replays = manifest.setdefault("replays", [])
+            kept = out / "replays" / f"{len(replays) + 1}.json"
+            kept.parent.mkdir(exist_ok=True)
+            kept.write_bytes(raw)
+            replays.append({"file": kept.relative_to(out).as_posix(), "result": clean[0], "why": clean[1]})
         manifest["checks"] = results(manifest["jobs"], manifest["status"], clean)
         found = {check["result"] for check in manifest["checks"]}
         if manifest["status"] == "pass" and found != {"pass"}:
             manifest["status"] = "fail" if "fail" in found else "incomplete"
         for check in manifest["checks"]:
-            print(f"{check['check']:2} {check['result']}: {check['holds']}{'; ' + check['why'] if 'why' in check else ''}")
+            print(f"{check['check']:2} {check['result']}: {described(check)}")
     write_findings(out, manifest, previous_run(args.out, out.name, manifest["kind"]))
     write_manifest(out, manifest)
     print(f"{manifest['kind']}: {manifest['status']}; findings at {out / 'findings.md'}")
@@ -1114,6 +1148,11 @@ def gather(kind: str, jobs: dict[str, Job], suffix: str, args: argparse.Namespac
         if json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("status") == "pass":
             print(f"{kind}: {revision} already passed; nothing to run")
             return 0
+    if "seed" in jobs:
+        try:
+            seed.refuse_cargo_config(out / "seed")
+        except ValueError as error:
+            raise VerifyError(str(error)) from error
     if out.exists():
         shutil.rmtree(out)
     (out / "logs").mkdir(parents=True)

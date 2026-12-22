@@ -1521,17 +1521,20 @@ Without `--against` it rebuilds `HEAD` and records the digests for another host 
 
 Run the [seed replay workflow](../../.github/workflows/seed-replay.yml) on the tag. It
 starts a fresh GitHub-hosted runner, collects the archives from the tag's checkout,
-replays them and uploads `replay.json`. It runs only while the repository is public.
-Give that file to the finished run at the same commit.
+replays them and uploads `replay.json` with the address of the run. It runs only while
+the repository is public. Download the file from that run and give it to the finished
+run at the same commit. The file is not authenticated, so the command cannot tell an edited one.
 
 ```sh
 python3 scripts/verify.py fixed-point --out ../fixed-point --replay ../replay.json
 ```
 
-This decides check 11 without repeating the others. It passes when the file comes from
-another machine and names the same source, crates, Rust installers and artifact digests
-as the run's own replay. If the artifacts and the musl compilers both differ, the
-finding names both.
+This decides check 11 without repeating the others. It passes when the file holds another
+machine id and the same source, crates, Rust installers and artifact digests as the run's
+own replay. The finding names the workflow run. One artifact may differ:
+`libwizbin_component.a` holds an object that the host's musl compiler builds, and A, B and C
+do not link it. The finding then names the archive and both compilers. Each file you give is
+kept in the evidence with its result.
 
 #### Rebuilding later compilers
 
