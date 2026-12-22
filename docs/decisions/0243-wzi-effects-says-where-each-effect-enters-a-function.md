@@ -105,11 +105,21 @@ which is local: which line of this function brings the effect in.
   compare the two. The Rust compiler carries the sources with each function value it walks.
   The compiler written in Wizzy notes them once, in the frame that wrote them, with what each
   function value takes its effects from, and gathers a function's own when its walk settles.
-- **Checking, in the compiler written in Wizzy:** two rules changed so the compilers agree on
-  which call a source names. A name in parentheses is called directly, as the bare name is, so
-  `(f)()` has `f`'s summary and not that of a function value. A field of a generic struct has
-  its type arguments filled in before the call asks whether the field is callable, so
-  `b.run()` is accepted where `run`'s declared type is a type parameter.
+- **Checking, in the compiler written in Wizzy:** the compilers disagreed on these programs,
+  and each now has the answer the specification gives.
+  - A name in parentheses is called directly, as the bare name is, so `(f)()` has `f`'s summary
+    and not that of a function value.
+  - A field of a generic struct has its type arguments filled in before the call asks whether
+    the field is callable, so `b.run()` is accepted where `run`'s declared type is a type
+    parameter.
+  - Every function type that an annotation inside a body writes without a row has its row
+    inferred, not only an outermost one, so `var fs: List<fn()> = []` takes a function that
+    prints and a call of `fs[0]` needs `io`.
+  - Naming the function a call reaches closes nothing, so `fn through(a: Loud) -> Loud { hand(a) }`
+    needs no `io`; the value a `match` tests is owned while a guard runs, so a guard makes the
+    function need the authority of its `close`.
+- **Checking, in the Rust compiler:** a value moved out in part closes only what is left of it, so
+  `fn part(both: Both) -> Loud { both.a }` needs the authority of `both.b`'s `close` alone.
 - **Soundness:** a variable that no `let` gave its value may hold whatever its type's row
   admits once it is assigned, and both compilers read that row again on every pass, since a
   later line may still add to it.
