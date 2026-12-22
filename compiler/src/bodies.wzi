@@ -985,7 +985,7 @@ fn finish(c: inout Checker) {
     for entry in c.typed {
         let node = entry.node ?? continue
         match view.kind(c.s, node) {
-            ErrorTree | LetStmt | WhileStmt | RejectedStringHole | RejectedStringExpr => {
+            ErrorTree | RejectedStringHole | RejectedStringExpr => {
                 body.broken[node.index - first] = true
             }
             _ => {}
@@ -1011,15 +1011,15 @@ fn finish(c: inout Checker) {
                 true
             }
             FieldExpr => member_word(c, node).is_none()
-            MatchArm =>
-                !view
+            LoopStmt | PatArg =>
+                view
                     .children(c.s, node)
-                    .any(fn(part) { view.is_expression(view.kind(c.s, part)) })
+                    .any(fn(part) { view.kind(c.s, part) == ErrorTree })
             UnaryExpr => !negates(operator(c, node))
             BinaryExpr => misspelled(c, node)
             _ => false
         }
-        if broken {
+        if broken || view.lacks_part(c.s, node) {
             body.broken[at - first] = true
         }
         if at > before {

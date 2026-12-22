@@ -73,10 +73,10 @@ pub fn under(s: Syntax, offset: Int) -> Under {
         if is_pattern(s, parent, node) {
             found.patterns.push(written)
         }
-        if lacks_expression(s, node) {
+        if view.lacks_expression(s, node) {
             found.expressions.push(Spot(..written, form: Absent))
         }
-        if lacks_pattern(s, node) {
+        if view.lacks_pattern(s, node) {
             found.patterns.push(Spot(..written, form: Absent))
         }
         if let Some(call) = callee(s, node) {
@@ -114,8 +114,9 @@ fn is_expression(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
     let holder = view.kind(s, parent)
     match view.kind(s, node) {
         ErrorTree | ParenExpr => false
-        TupleExpr => expressions(s, node).len() != 1
-        FieldExpr => holder != CallExpr || expressions(s, parent).get(0) != Some(node)
+        TupleExpr => view.expressions(s, node).len() != 1
+        FieldExpr =>
+            holder != CallExpr || view.expressions(s, parent).get(0) != Some(node)
         StringExpr | RejectedStringExpr | LiteralExpr if holder == LiteralPat => false
         StringExpr | RejectedStringExpr => !is_declaration(holder)
         LiteralExpr =>
@@ -152,9 +153,9 @@ fn holds_error(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
             MatchGuard |
             LetCondition |
             Param => true
-        LetStmt | ConstItem => value_after(s, parent, Eq) == Some(node)
-        MatchArm => value_after(s, parent, FatArrow) == Some(node)
-        ForStmt => value_after(s, parent, In) == Some(node)
+        LetStmt | ConstItem => view.value_after(s, parent, Eq) == Some(node)
+        MatchArm => view.value_after(s, parent, FatArrow) == Some(node)
+        ForStmt => view.value_after(s, parent, In) == Some(node)
         kind => view.is_expression(kind)
     }
 }
@@ -164,72 +165,22 @@ fn is_pattern(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
         ErrorTree => match view.kind(s, parent) {
             TuplePat | OrPat => true
             LetStmt | ForStmt | MatchArm | LetCondition | PatArg | Param =>
-                patterns(s, parent).get(0) == Some(node)
+                view.patterns(s, parent).get(0) == Some(node)
             _ => false
         }
-        TuplePat => patterns(s, node).len() != 1
+        TuplePat => view.patterns(s, node).len() != 1
         kind => view.is_pattern(kind)
     }
-}
-
-fn lacks_expression(s: Syntax, node: NodeId) -> Bool {
-    let count = expressions(s, node).len()
-    match view.kind(s, node) {
-        LetStmt | ConstItem => value_after(s, node, Eq).is_none()
-        MatchArm => value_after(s, node, FatArrow).is_none()
-        ForStmt => count < 2 || value_after(s, node, In).is_none()
-        WhileStmt if view.child(s, node, LetCondition).is_none() => count < 2
-        ParenExpr |
-            ExprStmt |
-            AssertStmt |
-            StringHole |
-            RejectedStringHole |
-            RefExpr |
-            LoopStmt |
-            WhileStmt |
-            FnItem |
-            TestItem |
-            RejectedFunction => count == 0
-        Arg => count == 0 && view.child(s, node, RefExpr).is_none()
-        AssignStmt | MapEntry => count < 2
-        _ => false
-    }
-}
-
-fn lacks_pattern(s: Syntax, node: NodeId) -> Bool {
-    match view.kind(s, node) {
-        LetStmt | ForStmt | MatchArm | LetCondition | PatArg | Param =>
-            patterns(s, node).len() == 0
-        _ => false
-    }
-}
-
-fn expressions(s: Syntax, node: NodeId) -> List<NodeId> {
-    view.children(s, node).filter(fn(child) { view.is_expression(view.kind(s, child)) })
-}
-
-fn patterns(s: Syntax, node: NodeId) -> List<NodeId> {
-    view.children(s, node).filter(fn(child) { view.is_pattern(view.kind(s, child)) })
-}
-
-pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
-    let from = view.token_of(s, node, marker).map(fn(at) { s.tokens.starts[at + 1] }) ?? 0
-    for child in expressions(s, node) {
-        if view.start(s, child) >= from {
-            return Some(child)
-        }
-    }
-    None
 }
 
 // The inner comparisons of `a < b < c`, which is one expression over three operands.
 fn is_link(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
     compares(s, parent) && compares(s, node)
-        && expressions(s, parent).get(0) == Some(node)
+        && view.expressions(s, parent).get(0) == Some(node)
 }
 
 fn compares(s: Syntax, node: NodeId) -> Bool {
-    view.kind(s, node) == BinaryExpr && expressions(s, node).len() == 2
+    view.kind(s, node) == BinaryExpr && view.expressions(s, node).len() == 2
         && [EqEq, BangEq, Lt, LtEq, Gt, GtEq].any(fn(op) { view.has_token(s, node, op) })
 }
 

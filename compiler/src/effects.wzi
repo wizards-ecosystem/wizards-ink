@@ -758,7 +758,9 @@ fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
     let row = node.index - body.first
     match view.kind(s, node) {
         ClosureExpr | RangeExpr | SpawnExpr | SuperviseExpr | MapExpr => true
-        ListExpr | TupleExpr => view.children(s, node).len() > 0
+        ListExpr => view.children(s, node).len() > 0
+        // A refused `(e,)` is `e`.
+        TupleExpr => view.children(s, node).len() > 1
         StringExpr => view.child(s, node, StringHole).is_some()
         IndexExpr => body.indexes[row] == Some(typed.IndexKind.MapKey)
         UnaryExpr | BinaryExpr => match body

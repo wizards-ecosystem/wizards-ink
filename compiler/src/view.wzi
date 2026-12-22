@@ -278,3 +278,75 @@ pub fn is_pattern(kind: NodeKind) -> Bool {
         _ => false
     }
 }
+
+pub fn lacks_expression(s: Syntax, node: NodeId) -> Bool {
+    let count = expressions(s, node).len()
+    match kind(s, node) {
+        LetStmt | ConstItem => value_after(s, node, Eq).is_none()
+        MatchArm => value_after(s, node, FatArrow).is_none()
+        ForStmt => count < 2 || value_after(s, node, In).is_none()
+        WhileStmt if child(s, node, LetCondition).is_none() => count < 2
+        ParenExpr |
+            ExprStmt |
+            AssertStmt |
+            StringHole |
+            RejectedStringHole |
+            RefExpr |
+            LoopStmt |
+            WhileStmt |
+            FnItem |
+            TestItem |
+            RejectedFunction => count == 0
+        Arg => count == 0 && child(s, node, RefExpr).is_none()
+        AssignStmt | MapEntry => count < 2
+        _ => false
+    }
+}
+
+pub fn lacks_pattern(s: Syntax, node: NodeId) -> Bool {
+    match kind(s, node) {
+        LetStmt | ForStmt | MatchArm | LetCondition | PatArg | Param =>
+            patterns(s, node).len() == 0
+        _ => false
+    }
+}
+
+/// A node's child expressions.
+pub fn expressions(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(fn(child) { is_expression(kind(s, child)) })
+}
+
+/// A node's child patterns.
+pub fn patterns(s: Syntax, node: NodeId) -> List<NodeId> {
+    children(s, node).filter(fn(child) { is_pattern(kind(s, child)) })
+}
+
+pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
+    let from = token_of(s, node, marker).map(fn(at) { s.tokens.starts[at + 1] }) ?? 0
+    for child in expressions(s, node) {
+        if start(s, child) >= from {
+            return Some(child)
+        }
+    }
+    None
+}
+
+/// Whether a node leaves out an expression or a pattern its form needs.
+pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
+    let count = expressions(s, node).len()
+    lacks_expression(s, node) || lacks_pattern(s, node)
+        || match kind(s, node) {
+            UnaryExpr |
+                FieldExpr |
+                TryExpr |
+                SpawnExpr |
+                ScopeExpr |
+                CallExpr |
+                MatchExpr |
+                LetCondition => count == 0
+            BinaryExpr | IndexExpr | RangeExpr => count < 2
+            IfExpr => count < if child(s, node, LetCondition).is_some() { 1 } else { 2 }
+            ClosureExpr => child(s, node, Block).is_none()
+            _ => false
+        }
+}

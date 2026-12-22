@@ -1,6 +1,5 @@
 import std.json
 import query_authority
-import query_cursor
 import query_facts
 import query_facts.Cursor
 import query_inputs.Snapshot
@@ -396,8 +395,7 @@ pub fn binding_scope(
                 )
             }
             NodeKind.MatchArm => {
-                let body =
-                    query_cursor.value_after(syntax, node, TokenKind.FatArrow) ?? node
+                let body = view.value_after(syntax, node, TokenKind.FatArrow) ?? node
                 let first = view.child(syntax, node, NodeKind.MatchGuard) ?? body
                 let value = view.children(syntax, first).get(0)
                 let start = if first == body { body } else { value ?? body }
