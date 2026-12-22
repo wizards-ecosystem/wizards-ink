@@ -47,6 +47,9 @@ impl<'session> Projection<'session, '_> {
         let Some(index) = self.view.index_of_module(info.module) else {
             return Ok(None);
         };
+        let Some((name, _)) = info.fields.get(field as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
         let module = &self.view.modules[index].lowered.module;
         for item in &module.items {
             meter.work(1)?;
@@ -56,11 +59,12 @@ impl<'session> Projection<'session, '_> {
             if !text_eq(meter, &definition.name.text, &info.name)? {
                 continue;
             }
-            meter.work(1)?;
-            let Some(field) = definition.fields.get(field as usize) else {
-                return Err(meter.stop_error(CompilerError::Invalidated));
-            };
-            return self.openable(info.module, field.name.span);
+            for declared in &definition.fields {
+                if text_eq(meter, &declared.name.text, name)? {
+                    return self.openable(info.module, declared.name.span);
+                }
+            }
+            return Err(meter.stop_error(CompilerError::Invalidated));
         }
         meter.poll()?;
         Ok(None)

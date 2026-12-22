@@ -3,6 +3,7 @@ mod equivalence;
 mod identities;
 mod occurrences;
 mod retirement;
+mod unread;
 
 pub(super) use retirement::retire_workspace_change;
 
@@ -38,6 +39,7 @@ use retirement::{
     push_owned_node, push_slot, retire_change_map, retire_edit_bucket_map, retire_file_renames,
     retire_occurrences, retire_selected_bucket,
 };
+use unread::Unread;
 
 const IDENTITY_KEY_BYTES: u64 = 24;
 const MODULE_KEY_BYTES: u64 = 8;
@@ -345,13 +347,14 @@ impl Session {
         let changed = (|| -> Result<WorkspaceChange, RenameError> {
             let mut changes = HashMap::new();
             let mut changes_capacity = 0;
+            let unread = self.unread_names(meter, &occurrences.values)?;
             self.collect_canonical_declarations(
                 meter,
-                &occurrences.values,
+                (&occurrences.values, &unread),
                 &mut changes,
                 &mut changes_capacity,
             )?;
-            self.collect_canonical_modules(meter, &mut changes, &mut changes_capacity)?;
+            self.collect_canonical_modules(meter, &unread, &mut changes, &mut changes_capacity)?;
             if changes.is_empty() {
                 admit_aggregate_owner(meter)?;
                 meter.poll()?;
@@ -415,6 +418,9 @@ impl Session {
                 &mut ordered_changes_capacity,
             )?;
             self.require_valid_new_names(meter, occurrences, &ordered_changes)?;
+            if role.is_some() {
+                self.require_read_names(request, occurrences, &ordered_changes)?;
+            }
             self.prepare_change(request, role, occurrences, &changes, &ordered_changes)
         })();
         let built = finish_owned(meter, ordered_changes, built, |budget, ordered_changes| {
@@ -433,7 +439,7 @@ impl Session {
     fn collect_canonical_declarations(
         &self,
         budget: &dyn Budget,
-        occurrences: &[Occurrence],
+        (occurrences, unread): (&[Occurrence], &Unread<'_>),
         changes: &mut HashMap<Identity, String>,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
@@ -449,7 +455,14 @@ impl Session {
             let Some((name, class)) = self.identity_name(budget, occurrence.identity)? else {
                 continue;
             };
-            insert_canonical(budget, changes, capacity, occurrence.identity, name, class)?;
+            insert_canonical(
+                budget,
+                unread,
+                changes,
+                capacity,
+                occurrence.identity,
+                (name, class),
+            )?;
         }
         // A name another package declares, even one a root conformance implements, is that package's to rename.
         for occurrence in occurrences {
@@ -468,6 +481,7 @@ impl Session {
     fn collect_canonical_modules(
         &self,
         budget: &dyn Budget,
+        unread: &Unread<'_>,
         changes: &mut HashMap<Identity, String>,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
@@ -485,11 +499,11 @@ impl Session {
             };
             insert_canonical(
                 budget,
+                unread,
                 changes,
                 capacity,
                 Identity::Module(index),
-                stem,
-                NameClass::Snake,
+                (stem, NameClass::Snake),
             )?;
         }
         Ok(())
@@ -534,6 +548,46 @@ impl Session {
             self.require_writable(budget, occurrences, *identity)?;
         }
         Ok(())
+    }
+
+    fn require_read_names(
+        &self,
+        request: &CompilerRequest,
+        occurrences: &[Occurrence],
+        ordered_changes: &[(&Identity, &String)],
+    ) -> Result<(), RenameError> {
+        let meter = request.control();
+        let unread = self.unread_names(meter, occurrences)?;
+        let mut first: Option<(&str, usize, u32)> = None;
+        for &(identity, new_name) in ordered_changes {
+            meter.work(1)?;
+            let Some((old, _)) = self.identity_name(meter, *identity)? else {
+                continue;
+            };
+            if !text_eq(meter, old, new_name)?
+                && let Some(found) = unread.first(meter, *identity, old, new_name)?
+                && first.is_none_or(|known| (found.1, found.2) < (known.1, known.2))
+            {
+                first = Some(found);
+            }
+        }
+        let Some((name, index, offset)) = first else {
+            return Ok(());
+        };
+        let at = self
+            .location_of_with_request(request, index, Span::new(offset, offset))?
+            .start;
+        let message = format_prepaid_text(
+            meter,
+            format_args!(
+                "the program's errors leave what `{name}` means at {}:{}:{} unknown, so the rename could miss it or \
+                 change it: fix them first",
+                self.modules[index].path,
+                at.line + 1,
+                at.column + 1
+            ),
+        )?;
+        Err(failure_owned(meter, "not-renamable", message))
     }
 
     fn require_writable(
@@ -930,18 +984,23 @@ fn order_changes<'changes>(
     Ok(())
 }
 
+/// A rename the program's errors leave uncertain is left out, and its name keeps its diagnostic.
 fn insert_canonical(
     budget: &dyn Budget,
+    unread: &Unread<'_>,
     changes: &mut HashMap<Identity, String>,
     capacity: &mut u64,
     identity: Identity,
-    name: &str,
-    class: NameClass,
+    (name, class): (&str, NameClass),
 ) -> Result<(), CompilerError> {
     if !is_canonical_in(budget, name, class)?
         && let Some(canonical) = canonicalize_in(budget, name, class)?
     {
-        insert_change(budget, changes, capacity, identity, canonical)?;
+        if unread.first(budget, identity, name, &canonical)?.is_some() {
+            retire_owned_text(budget, canonical)?;
+        } else {
+            insert_change(budget, changes, capacity, identity, canonical)?;
+        }
     }
     Ok(())
 }

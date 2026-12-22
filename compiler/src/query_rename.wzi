@@ -1,4 +1,5 @@
 import std.json
+import diagnostics
 import manifest
 import names
 import names.NameClass
@@ -49,6 +50,7 @@ pub fn canonical(
     uses env, fs.read
 {
     let occurrences = rename_index.collect(snapshot)
+    let unread = try unread(snapshot, occurrences, &request)
     var names_to_change = Map<Identity, String>()
     for occurrence in occurrences {
         if !occurrence.declaration || occurrence.unit >= snapshot.count
@@ -56,7 +58,10 @@ pub fn canonical(
             continue
         }
         if let Some(name) = correction(occurrence.word.text, occurrence.class) {
-            names_to_change[occurrence.id] = name
+            let word = occurrence.word.text
+            if rename_index.unread_at(unread, occurrence.id, word, name).is_none() {
+                names_to_change[occurrence.id] = name
+            }
         }
     }
     for occurrence in occurrences {
@@ -78,6 +83,9 @@ pub fn canonical(
         let (_, file) = tool_paths.split(module.path)
         let stem = tool_paths.source_name(file) ?? continue
         let name = correction(stem, NameClass.Snake) ?? continue
+        if rename_index.unread_at(unread, Identity.Module(index), stem, name).is_some() {
+            continue
+        }
         try query_accounting.charge(&request, snapshot.modules.len(), 0)
         if let Some((_, path)) = try module_move(caps, input, snapshot, index, name) {
             moves[index] = (name, path)
@@ -97,6 +105,22 @@ pub fn canonical(
     }
     let after = try verify_candidate(snapshot, texts, moves, &request)
     Ok(Canonical(after, moved))
+}
+
+fn unread(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    request: inout Request,
+) -> Result<List<Map<String, Int>>, String> {
+    if rename_check.error_counts(snapshot).len() == 0 {
+        return Ok([])
+    }
+    var tokens = occurrences.len()
+    for index in 0..snapshot.count {
+        tokens += snapshot.modules[index].outlined.syntax.written_tokens
+    }
+    try query_accounting.charge(&request, 3 * tokens, 0)
+    Ok(rename_index.unread(snapshot, occurrences))
 }
 
 fn correction(name: String, class: NameClass) -> String? {
@@ -183,6 +207,17 @@ pub fn at(
         )
     }
     try writable(snapshot, occurrences, id)
+    let old = named(snapshot, occurrences, id)
+    if old != name {
+        let unread = try unread(snapshot, occurrences, &request)
+        if let Some((index, start)) = rename_index.unread_at(unread, id, old, name) {
+            let word = if unread[index][old] == Some(start) { old } else { name }
+            let (line, column) = diagnostics.scalar_position(snapshot.units[index], start)
+            return Err(
+                "not-renamable: the program's errors leave what `{word}` means at {snapshot.modules[index].path}:{line + 1}:{column + 1} unknown, so the rename could miss it or change it: fix them first",
+            )
+        }
+    }
     let moved = match id {
         Identity.Module(index) => try module_move(caps, input, snapshot, index, name)
         _ => None
@@ -264,6 +299,18 @@ fn selection(occurrences: List<Occurrence>, cursor: Cursor) -> (Identity, NameCl
     } else {
         selected
     }
+}
+
+fn named(snapshot: Snapshot, occurrences: List<Occurrence>, id: Identity) -> String {
+    if let Identity.Module(index) = id {
+        return snapshot.modules[index].key.name
+    }
+    for at in occurrences {
+        if at.id == id {
+            return at.word.text
+        }
+    }
+    panic("a selected name has an occurrence")
 }
 
 fn writable(

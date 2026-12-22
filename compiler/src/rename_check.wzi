@@ -30,7 +30,7 @@ pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
     Ok(())
 }
 
-fn error_counts(snapshot: Snapshot) -> Map<String, Int> {
+pub fn error_counts(snapshot: Snapshot) -> Map<String, Int> {
     var counts = Map<String, Int>()
     for issues in snapshot.analysis.issues {
         for issue in issues {

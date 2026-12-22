@@ -11,6 +11,8 @@ import query_cursor.Under
 import query_accounting.Request
 import query_inputs
 import query_inputs.Snapshot
+import rename_index
+import storage
 import token.TokenKind
 import tool_locations
 import tool_locations.Location
@@ -393,10 +395,6 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
     }
     let (body, row) = body_of(snapshot, cursor.index, spot.node) ?? return None
     match body.names[row] {
-        Some(typed.Resolution.LocalSlot(slot)) =>
-            local(snapshot, cursor, body, row, slot, false)
-        Some(typed.Resolution.CaptureIndex(slot)) =>
-            local(snapshot, cursor, body, row, slot, true)
         Some(typed.Resolution.FunctionRef(id)) => function_location(snapshot, id)
         Some(typed.Resolution.ConstructorRef(id)) |
             Some(typed.Resolution.VariantRef(id, _)) => type_location(snapshot, id)
@@ -413,7 +411,8 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
             }
             None
         }
-        _ => None
+        Some(name) => local(snapshot, cursor, body, row, name)
+        None => None
     }
 }
 
@@ -422,16 +421,15 @@ fn local(
     cursor: Cursor,
     body: typed.Body,
     row: Int,
-    index: Int,
-    captured: Bool,
+    name: typed.Resolution,
 ) -> Location? {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
-    let node = NodeId(index: body.first + row)
-    let (frame, slot) = binding_frame(syntax, body, node, index, captured) ?? return None
+    let frames = rename_index.binder_frames(syntax, body)
+    let (frame, slot) = storage.root(body, frames, row, name) ?? return None
     for at in 0..row {
-        let binder = NodeId(index: body.first + at)
         if body.matched[at] == Some(typed.Matched.BindsSlot(slot))
-            && enclosing_frame(syntax, body, binder) == frame {
+            && frames[at] == frame {
+            let binder = NodeId(index: body.first + at)
             if let Some(word) = view.first_word(syntax, binder) {
                 return Some(
                     Location(
@@ -440,44 +438,6 @@ fn local(
                         end: word.end,
                     ),
                 )
-            }
-        }
-    }
-    None
-}
-
-fn enclosing_frame(syntax: view.Syntax, body: typed.Body, node: NodeId) -> Int? {
-    for row in (node.index - body.first + 1)..body.closures.len() {
-        if body.closures[row].is_some() {
-            let root = body.first + row
-            if node.index >= root - syntax.tree.size[root] + 1 {
-                return Some(row)
-            }
-        }
-    }
-    None
-}
-
-fn binding_frame(
-    syntax: view.Syntax,
-    body: typed.Body,
-    node: NodeId,
-    index: Int,
-    captured: Bool,
-) -> (Int?, Int)? {
-    var frame = enclosing_frame(syntax, body, node)
-    if !captured {
-        return Some((frame, index))
-    }
-    var capture = index
-    while let Some(row) = frame {
-        let closure = body.closures[row] ?? return None
-        let origin = closure.captures.get(capture) ?? return None
-        frame = enclosing_frame(syntax, body, NodeId(index: body.first + row))
-        match origin {
-            typed.Capture.CapturesSlot(slot) => return Some((frame, slot))
-            typed.Capture.CapturesCapture(parent) => {
-                capture = parent
             }
         }
     }
@@ -541,10 +501,13 @@ fn requirement_node(
 fn field_location(snapshot: Snapshot, id: Int, index: Int) -> Location? {
     let def = snapshot.analysis.program.world.defs[id]
     let (syntax, item) = item_at(snapshot, def.module, def.start) ?? return None
-    let field =
-        view.children_of(syntax, item, NodeKind.FieldDef).get(index) ?? return None
-    let word = view.first_word(syntax, field) ?? return None
-    located(snapshot, def.module, word.start, word.end)
+    for field in view.children_of(syntax, item, NodeKind.FieldDef) {
+        let word = view.first_word(syntax, field) ?? continue
+        if word.text == def.fields[index].name {
+            return located(snapshot, def.module, word.start, word.end)
+        }
+    }
+    None
 }
 
 fn written_module(snapshot: Snapshot, module: Int) -> Module? {

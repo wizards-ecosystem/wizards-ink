@@ -257,18 +257,17 @@ fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>)
                 let id = unit.world.modules[module].interfaces[name] ?? continue
                 let word = named_word(unit.syntax, node, name) ?? continue
                 mark(unit, &found, Identity.Interface(id), word, true, Plain, UpperCamel)
-                let requirements = view.children_of(
+                let written = view.children_of(
                     unit.syntax,
                     node,
                     NodeKind.RequirementItem,
                 )
+                let starts = written.map(fn(part) { view.start(unit.syntax, part) })
+                let requirements = unit.world.interfaces[id].requirements
                 for at in 0..requirements.len() {
+                    let part = starts.index_of(requirements[at].start) ?? continue
                     let word =
-                        named_word(
-                            unit.syntax,
-                            requirements[at],
-                            unit.world.interfaces[id].requirements[at].name,
-                        )
+                        named_word(unit.syntax, written[part], requirements[at].name)
                             ?? continue
                     mark(unit, &found, Requirement(id, at), word, true, Plain, Snake)
                 }
@@ -312,6 +311,89 @@ fn wrappers(unit: Unit, outlined: outline.Outline, found: inout List<Occurrence>
             mark(unit, &found, bound, name, true, Plain, Binder)
         }
     }
+}
+
+/// Where each name first stands with no meaning, by module: what the errors of a program leave unread.
+pub fn unread(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+) -> List<Map<String, Int>> {
+    var known = Set<(Int, Int)>()
+    for at in occurrences {
+        known.add((at.unit, at.word.start))
+    }
+    var found = List<Map<String, Int>>()
+    for index in 0..snapshot.count {
+        var first = Map<String, Int>()
+        let s = snapshot.modules[index].outlined.syntax
+        if snapshot.modules[index].key.package == "" {
+            for body in snapshot.analysis.program.modules[index].bodies {
+                for start in built_in(s, body) {
+                    known.add((index, start))
+                }
+            }
+            for at in 0..s.written_tokens {
+                let start = s.tokens.starts[at]
+                if s.tokens.kinds[at] == TokenKind.Ident
+                    && !known.contains((index, start)) {
+                    let name = view.word_at(s, at).text
+                    first[name] = first[name] ?? start
+                }
+            }
+        }
+        found.push(first)
+    }
+    found
+}
+
+fn built_in(s: Syntax, body: Body) -> List<Int> {
+    var found = List<Int>()
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if view.generated(s, node) {
+            continue
+        }
+        if let Some(Resolution.BuiltinRef(_)) = body.names[row] {
+            if let Some(word) = view.words(s, node).last() {
+                found.push(word.start)
+            }
+        }
+        if let Some(call) = body.calls[row] {
+            if let (Callee.CallsBuiltin(_), Some(callee)) = (
+                call.callee,
+                view.callee(s, node),
+            ) {
+                if let Some(word) = view.words(s, callee).last() {
+                    found.push(word.start)
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Where a rename of `id` from `old` to `new` cannot tell whether a name is one it changes or one it would take over.
+pub fn unread_at(
+    unread: List<Map<String, Int>>,
+    id: Identity,
+    old: String,
+    new: String,
+) -> (Int, Int)? {
+    let only = match id {
+        Binding(unit, _, _, _) | Generic(unit, _) | Alias(unit, _) => Some(unit)
+        _ => None
+    }
+    for unit in 0..unread.len() {
+        if (only ?? unit) != unit {
+            continue
+        }
+        match (unread[unit][old], unread[unit][new]) {
+            (Some(left), Some(right)) => return Some((unit, min(left, right)))
+            (Some(start), None) | (None, Some(start)) => return Some((unit, start))
+            (None, None) => {}
+        }
+    }
+    None
 }
 
 /// Why a name the compiler built, or built others after, cannot be renamed where it stands.
@@ -414,21 +496,33 @@ fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {
     let def = unit.world.defs[id]
     let word = Word(text: def.name, start: def.name_start, end: def.name_end)
     mark(unit, &found, Type(id), word, true, Plain, UpperCamel)
-    let direct = view.children_of(unit.syntax, node, NodeKind.FieldDef)
-    for index in 0..direct.len() {
-        let label = view.first_word(unit.syntax, direct[index]) ?? continue
-        mark(unit, &found, Field(id, -1, index), label, true, Plain, Snake)
+    let unnamed = Word(text: "", start: 0, end: 0)
+    var index = 0
+    for part in view.children_of(unit.syntax, node, NodeKind.FieldDef) {
+        let label = view.first_word(unit.syntax, part) ?? unnamed
+        if def.fields.get(index).map(fn(field) { field.name }) == Some(label.text) {
+            if label.text != "" {
+                mark(unit, &found, Field(id, -1, index), label, true, Plain, Snake)
+            }
+            index += 1
+        }
     }
-    let variants = view.children_of(unit.syntax, node, NodeKind.VariantDef)
-    for index in 0..variants.len() {
-        let variant = variants[index]
-        let variant_name = view.first_word(unit.syntax, variant) ?? continue
-        mark(unit, &found, Variant(id, index), variant_name, true, Plain, UpperCamel)
+    index = 0
+    for variant in view.children_of(unit.syntax, node, NodeKind.VariantDef) {
+        let variant_name = view.first_word(unit.syntax, variant) ?? unnamed
+        if def.variants.get(index).map(fn(kept) { kept.name })
+            != Some(variant_name.text) {
+            continue
+        }
+        if variant_name.text != "" {
+            mark(unit, &found, Variant(id, index), variant_name, true, Plain, UpperCamel)
+        }
         let payload = view.children_of(unit.syntax, variant, NodeKind.FieldDef)
         for field in 0..payload.len() {
             let label = view.first_word(unit.syntax, payload[field]) ?? continue
             mark(unit, &found, Field(id, index, field), label, true, Plain, Snake)
         }
+        index += 1
     }
 }
 
@@ -553,9 +647,24 @@ fn named_word(s: Syntax, node: NodeId, name: String) -> Word? {
     None
 }
 
+/// The frame of each row, where a name a refused nested function binds has one of its own: such a function has no
+/// frame, and its slots are ones the function around it uses too.
+pub fn binder_frames(s: Syntax, body: Body) -> List<Int> {
+    var frames = storage.frames(s, body)
+    for row in 0..frames.len() {
+        let node = NodeId(index: body.first + row)
+        if view.kind(s, node) == NodeKind.RejectedFunction {
+            for at in row - s.tree.size[node.index] + 1..row {
+                frames[at] = -2 - at
+            }
+        }
+    }
+    frames
+}
+
 fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
     let s = unit.syntax
-    let frames = storage.frames(s, body)
+    let frames = binder_frames(s, body)
     for row in 0..body.types.len() {
         let node = NodeId(index: body.first + row)
         if view.generated(s, node) {

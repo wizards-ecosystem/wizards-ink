@@ -30,6 +30,13 @@
   "tree": true
 },
 {
+  "name": "fix leaves out a rename that an error may hide a use from",
+  "args": ["fix", "--json"],
+  "files": {"wzi.toml": "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/main.wzi": "fn main() {}\n\nfn part() -> Int {\n    let myValue = 1\n    foo(myValue) = 3\n    let myOther = 2;\n    myOther\n}\n"},
+  "cwd": "{dir}",
+  "tree": true
+},
+{
   "name": "merge combines independent private effects",
   "args": ["merge", "{dir}/base", "{dir}/ours", "{dir}/theirs"],
   "files": {"base": "fn greet() {}\n", "ours": "fn greet() uses io {}\n", "theirs": "fn greet() uses env {}\n"},
@@ -487,6 +494,14 @@
     {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 8, "column": 7, "new_name": "pulse"}, "id": "member"}},
     {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8, "new_name": "Present"}, "id": "built in"}},
     {"send": {"method": "hover", "params": {"file": "{dir}/src/main.wzi", "line": 17, "column": 8}, "id": "built in docs"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "interface Shape {\n    fn area(value: Self) -> Int\n    fn area(value: Self) -> Int\n    fn side(value: Self) -> Int\n}\n\nstruct Pair {\n    first: Int\n    first: Int\n    last: Int\n}\n\nfn ends(pair: Pair) -> Int { pair.last }\n\nfn outer() {\n    fn inner() {\n        let other = 2\n    }\n    let total = 1\n    let _ = total\n    let count = 2\n    let copy = 3 count\n}\n"}, "id": "refused parts"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 18, "column": 8, "new_name": "sum"}, "id": "outer binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 16, "column": 12, "new_name": "sum"}, "id": "nested binding"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 7, "new_name": "edge"}, "id": "requirement after a repeated one"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 9, "column": 4, "new_name": "end"}, "id": "field after a repeated one"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 20, "column": 8, "new_name": "number"}, "id": "unread use"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 20, "column": 8, "new_name": "number"}, "id": "unread use refused"}, "expect": {"ok": false, "error": "not-renamable: the program's errors leave what `count` means at {dir}/src/main.wzi:22:18 unknown, so the rename could miss it or change it: fix them first"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 18, "column": 8, "new_name": "count"}, "id": "unread use of the new name"}, "expect": {"ok": false, "error": "not-renamable: the program's errors leave what `count` means at {dir}/src/main.wzi:22:18 unknown, so the rename could miss it or change it: fix them first"}},
     {"send": {"method": "shutdown", "id": "shutdown"}}
   ]
 },

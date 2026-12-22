@@ -4,7 +4,7 @@ use crate::api::Session;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::ast::{self, TypeId};
 use crate::check::types::InterfaceId;
-use crate::check::world::TypeDef;
+use crate::check::world::{EnumInfo, StructInfo, TypeDef};
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -134,7 +134,8 @@ impl Session {
                 if let Some(TypeDef::Struct(id)) =
                     self.written_type(budget, index, &def.name.text, position)?
                 {
-                    collect_struct_declaration(budget, index, def, id, occurrences)?;
+                    let info = &self.checked.world.structs[id.0 as usize];
+                    collect_struct_declaration(budget, index, def, (id, info), occurrences)?;
                 }
                 self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
             }
@@ -142,7 +143,8 @@ impl Session {
                 if let Some(TypeDef::Enum(id)) =
                     self.written_type(budget, index, &def.name.text, position)?
                 {
-                    collect_enum_declaration(budget, index, def, id, occurrences)?;
+                    let info = &self.checked.world.enums[id.0 as usize];
+                    collect_enum_declaration(budget, index, def, (id, info), occurrences)?;
                 }
                 self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
             }
@@ -1348,7 +1350,7 @@ fn collect_struct_declaration(
     budget: &dyn Budget,
     index: usize,
     def: &ast::StructDef,
-    id: StructId,
+    (id, info): (StructId, &StructInfo),
     occurrences: &mut Occurrences,
 ) -> Result<(), CompilerError> {
     push_declaration(
@@ -1358,9 +1360,12 @@ fn collect_struct_declaration(
         index,
         def.name.span,
     )?;
-    for (field, declared) in def.fields.iter().enumerate() {
+    let mut kept = info.fields.iter().map(|(name, _)| name).zip(0..).peekable();
+    for declared in &def.fields {
         budget.work(1)?;
-        let field = u32::try_from(field).map_err(|_| budget.overflow_error())?;
+        let Some((_, field)) = kept.next_if(|(name, _)| **name == declared.name.text) else {
+            continue;
+        };
         push_declaration(
             budget,
             occurrences,
@@ -1376,7 +1381,7 @@ fn collect_enum_declaration(
     budget: &dyn Budget,
     index: usize,
     def: &ast::EnumDef,
-    id: EnumId,
+    (id, info): (EnumId, &EnumInfo),
     occurrences: &mut Occurrences,
 ) -> Result<(), CompilerError> {
     push_declaration(
@@ -1386,9 +1391,17 @@ fn collect_enum_declaration(
         index,
         def.name.span,
     )?;
-    for (variant, declared) in def.variants.iter().enumerate() {
+    let mut kept = info
+        .variants
+        .iter()
+        .map(|(name, _)| name)
+        .zip(0..)
+        .peekable();
+    for declared in &def.variants {
         budget.work(1)?;
-        let variant = u32::try_from(variant).map_err(|_| budget.overflow_error())?;
+        let Some((_, variant)) = kept.next_if(|(name, _)| **name == declared.name.text) else {
+            continue;
+        };
         push_declaration(
             budget,
             occurrences,

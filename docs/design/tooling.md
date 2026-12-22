@@ -812,7 +812,10 @@ CLI surface), and fuzzing.
    runs syntax and semantic fixes to a fixed point, formats parseable outputs, and rechecks
    before staging any file: a fixed root module that shows an error the original did not
    show on the same token refuses the whole commit (`fix-left-an-error`), and a name another
-   package declares is reported for that package, not renamed. It verifies the backed-up originals still match the analyzed
+   package declares is reported for that package, not renamed. A name the program's errors
+   leave with no meaning could be a use the rename misses or a clash with the new name, so
+   `wzi fix` leaves out a rename from or to it and an explicit rename is refused
+   (`not-renamable`). It verifies the backed-up originals still match the analyzed
    revisions, then installs every staged output or restores every original. `--check`
    executes the identical virtual transaction without touching the filesystem.
 
