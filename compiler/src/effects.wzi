@@ -557,7 +557,11 @@ fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
         if written == given {
             continue
         }
-        let pairs = if kind == LetStmt { [(written, Some(given))] } else { assigned(s, node) }
+        let pairs = if kind == LetStmt {
+            [(written, Some(given))]
+        } else {
+            assigned(s, node)
+        }
         for (target, source) in pairs {
             let value = source ?? continue
             let row = target.index - body.first
