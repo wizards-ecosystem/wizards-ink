@@ -2,7 +2,8 @@
 
 Report a suspected vulnerability privately through GitHub: open the repository's
 **Security** tab and choose **Report a vulnerability**. **Do not put vulnerability details
-in a public issue or discussion.**
+in a public issue.** There is no security mailbox or other private address. The
+same form takes a private [code of conduct](CODE_OF_CONDUCT.md) report.
 
 ## In scope
 
@@ -23,8 +24,8 @@ and a minimal reproducer. Remove credentials, private source and personal data.
 
 ## What to expect
 
-Reports are read by the maintainer, who answers in the report's own thread, says whether
-it is accepted, and fixes it on `main`. An accepted report is disclosed through a GitHub
-security advisory once a fix exists, crediting the reporter if they wish. The project is
-pre-1.0 and run by one maintainer, so it makes no promise about timing; only `main` and
-the latest release are fixed.
+Wizzy is pre-1.0 and has one maintainer, who reads and answers reports as time allows. No
+time is promised for a reply or for a fix. The answer comes in the report's own thread and
+says whether the report is accepted. An accepted report is fixed on `main` and disclosed
+through a GitHub security advisory once the fix exists, crediting the reporter if they wish.
+Only `main` and the latest release are fixed.

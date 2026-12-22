@@ -8,6 +8,7 @@ to them instead of becoming another source of truth.
 
 | Task | Start here | Continue with |
 | --- | --- | --- |
+| Evaluate it in ten minutes | [Evaluate Wizzy](evaluate.md) | [STATUS.md](../STATUS.md), [press and evidence](launch/press.md) |
 | Write Wizzy | [Writing Wizzy](wizzy.md) | [Specification](spec/README.md), [prelude inventory](spec/prelude-inventory.md) |
 | Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
