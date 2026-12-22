@@ -1,4 +1,6 @@
-const TABLE: List<Int> = table()
+// run
+// rules: E-PROGRAM, R-CONST
+let entries = table()
 
 fn table() -> List<Int> {
     var out: List<Int> = []
@@ -8,14 +10,14 @@ fn table() -> List<Int> {
     out
 }
 
-fn entries() -> Int {
-    TABLE.len()
+fn read() -> Int {
+    entries.len()
 }
 
 fn main() uses io {
     scope {
-        let first = spawn entries()
-        let second = spawn entries()
+        let first = spawn read()
+        let second = spawn read()
         print("{first.join()} {second.join()}")
     }
 }
