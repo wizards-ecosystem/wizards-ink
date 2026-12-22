@@ -53,8 +53,9 @@ round of a comparison with the same tool versions, and at least three rounds.
    ```
 
    For Codex, the command is `codex exec --json --skip-git-repo-check --sandbox workspace-write
-   -m <model> -`, with a `CODEX_HOME` that holds only the sign-in. Give every language the same
-   flags and no help beyond the prompt.
+   --add-dir "$posed" -m <model> -`, with a `CODEX_HOME` that holds only the sign-in and `GOCACHE` set
+   to a directory under `/tmp`, because its sandbox refuses the wrappers and Go their usual places.
+   Give every language the same flags and no help beyond the prompt.
 3. Have a fresh agent that ran none of the sessions read every transcript. It writes
    `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent itself
    went outside its directory, used the network or bypassed a refusal; an empty list means none.

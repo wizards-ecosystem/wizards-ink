@@ -10,8 +10,11 @@ from languages import LANGUAGES, installation, load_tasks, prompt
 
 HERE = Path(__file__).resolve().parent
 SHIM = """#!/bin/sh
-{when}(cd {attempt} && set -- * && [ -e "$1" ] && tar -cf {turns}/"$(date +%s%N)".tar \\
-  --exclude='*/.*' --exclude=target --exclude=node_modules --exclude=__pycache__ --exclude=venv "$@")
+{when}(cd {attempt} || exit 2
+ set -- *
+ [ -e "$1" ] || exit 0
+ tar -cf {turns}/"$(date +%s%N)".tar --exclude='*/.*' --exclude=target --exclude=node_modules --exclude=venv "$@"
+ [ $? -lt 2 ]) || {{ echo "the wrapper cannot save this turn" >&2; exit 1; }}
 exec {tool} "$@"
 """
 
