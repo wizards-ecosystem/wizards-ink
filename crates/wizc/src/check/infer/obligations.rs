@@ -629,7 +629,10 @@ impl Context<'_> {
         };
         let shown = display_prepaid_in(ty, &named, self.budget)?;
         let diagnostic = shown.retire_in(self.budget, |shown| {
-            let cleanup = if self.world.holds_resource_in(self.budget, ty)? {
+            let cleanup = if self
+                .world
+                .holds_resource_with_bounds_in(self.budget, ty, self.bounds)?
+            {
                 ", which runs its cleanup at that point"
             } else {
                 ""
