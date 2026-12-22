@@ -8,6 +8,13 @@ use wizc::level::Level;
 use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
 use wizc::syntax::tree::Child;
+use wizexec::execution::ExecutionProfile;
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::SimulationDriver;
+use wizir::code::Program;
+
+#[path = "../../crates/wizc/tests/support/image_source.rs"]
+mod image_source;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
@@ -36,8 +43,9 @@ pub fn run(name: &str) {
     check(&input());
 }
 
-/// The `wirm_image` seeds, made by this toolchain from the v0.1 examples, by file name; the seed test
-/// replays them in memory and `examples/image_seeds.rs` writes them where a campaign starts.
+/// The `wirm_image` seeds, made from the v0.1 examples by stage 0 or by the compiler `WIZZY_FRONTEND` selects,
+/// by file name; the seed test replays them in memory and `examples/image_seeds.rs` writes them where a
+/// campaign starts.
 pub fn image_seeds() -> Vec<(String, Vec<u8>)> {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/v0.1");
     ["hello", "structs", "enums", "collections"]
@@ -45,23 +53,43 @@ pub fn image_seeds() -> Vec<(String, Vec<u8>)> {
         .map(|name| {
             let source = std::fs::read_to_string(examples.join(format!("{name}.wzi")))
                 .expect("a v0.1 example");
-            let image = image_of(source).expect("a v0.1 example compiles");
+            let image = image_of(source).unwrap_or_else(|error| panic!("{name}: {error}"));
             (format!("{name}.wzm"), image)
         })
         .collect()
 }
 
-/// The image this toolchain makes of a one-module program, if it checks and compiles.
-pub fn image_of(source: String) -> Option<Vec<u8>> {
-    let module = project::analyze_source("main", "main.wzi", source).ok()?;
-    let modules = project::with_prelude(vec![module]).ok()?;
-    let checked = project::check_modules(&modules, 0).ok()?;
+/// The image the selected compiler makes of a one-module program.
+pub fn image_of(source: String) -> Result<Vec<u8>, String> {
+    if let Some(image) = image_source::of_source("main.wzi", &source) {
+        return image;
+    }
+    let failed = |error: CompilerError| error.to_string();
+    let module = project::analyze_source("main", "main.wzi", source).map_err(failed)?;
+    let modules = project::with_prelude(vec![module]).map_err(failed)?;
+    let checked = project::check_modules(&modules, 0).map_err(failed)?;
     if checked.has_errors() {
-        return None;
+        return Err("the program does not check".to_string());
     }
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let program = wizc::vm::compile(&checked, &units).ok()?;
-    wizir::image::encode(&program).ok()
+    let program = wizc::vm::compile_mono(&checked, &units).map_err(|error| error.to_string())?;
+    wizir::image::encode(&program).map_err(|error| error.to_string())
+}
+
+/// What a run of `main` shows: its output, its error output, how it failed and its exit code.
+pub type Shown = (Vec<u8>, String, Option<String>, u8);
+
+/// `main` run by one engine on the simulated host every engine gets.
+pub fn shown(run: impl FnOnce(&mut SimulationDriver, ExecutionProfile) -> RunOutcome) -> Shown {
+    let profile = ExecutionProfile::default();
+    let mut driver = SimulationDriver::with_profile(1, profile);
+    let outcome = run(&mut driver, profile);
+    (
+        std::mem::take(&mut driver.stdout),
+        std::mem::take(&mut driver.stderr),
+        outcome.failure.or(outcome.entry_error),
+        outcome.code,
+    )
 }
 
 pub fn input() -> Vec<u8> {
@@ -122,24 +150,28 @@ pub fn check_formatting(data: &[u8]) {
 
 /// Decoding an image never panics or overreaches, an image that decodes and verifies is the one
 /// encoding of its program, and its run never panics: with the VM's type oracle on, never holds a
-/// register at another type than the verifier proved.
-pub fn check_image(data: &[u8]) -> bool {
+/// register at another type than the verifier proved. The answer is an accepted image's program, with what its
+/// run on the VM showed when it has a `main` that ends within the step bound.
+pub fn check_image(data: &[u8]) -> Option<(Program, Option<Shown>)> {
     const STEPS: u64 = 200_000;
-    let Ok(program) = wizir::image::decode(data) else {
-        return false;
-    };
+    let program = wizir::image::decode(data).ok()?;
     let encoded = wizir::image::encode(&program).expect("a decoded program encodes");
     assert_eq!(
         encoded, data,
         "an accepted image re-encodes to the same bytes"
     );
-    if program.main.is_some() {
-        let profile = wizexec::execution::ExecutionProfile::default();
-        let launch = wizexec::authority::Launch::unflagged_for(&program);
-        let mut driver = wizexec::runtime::SimulationDriver::with_profile(1, profile);
-        let _ = wizc::vm::run_compiled_main_within(&program, &launch, &mut driver, profile, STEPS);
+    if program.main.is_none() {
+        return Some((program, None));
     }
-    true
+    let launch = wizexec::authority::Launch::unflagged_for(&program);
+    let mut stopped = false;
+    let vm = shown(|driver, profile| {
+        let (outcome, bounded) =
+            wizc::vm::run_compiled_main_within(&program, &launch, driver, profile, STEPS);
+        stopped = bounded;
+        outcome
+    });
+    Some((program, (!stopped).then_some(vm)))
 }
 
 /// Checking a program that parses cleanly never panics and finds the same diagnostics twice, and under a work budget

@@ -3,7 +3,8 @@
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
 `generations` compares retained compilers with each other and with the VM.
-`gates` runs the `wzi` suites and the native, component and package gates against a staged Wizzy compiler.
+`gates` runs the `wzi` suites, the native, component and package gates and a short image mutation run against
+a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
@@ -599,12 +600,28 @@ def on_frontend(toolchain: Path, command: Command) -> Command:
     return ("env", f"WIZZY_FRONTEND={toolchain}", *command)
 
 
+# Programs whose images hold what the `wirm_image` seeds lack: tasks, channels, linear values, dictionaries and closures.
+MUTANT_SOURCES = (
+    "examples/v0.1/errors.wzi", "examples/v0.1/inout.wzi", "examples/v0.1/strings.wzi",
+    "examples/v0.2/concurrency.wzi", "examples/v0.2/resources.wzi", "examples/v0.2/traits.wzi",
+    "crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi",
+)
+
+
+def image_mutants(toolchain: Path, seconds: int) -> Command:
+    return on_frontend(toolchain, (
+        "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
+        "--example", "image_mutants", "--", str(seconds), *MUTANT_SOURCES,
+    ))
+
+
 def frontend_gates(toolchain: Path) -> tuple[Command, ...]:
-    return tuple(on_frontend(toolchain, command) for command in (
+    tests = (
         (*TEST, "-p", "wzi", "--test", "*"),
         (*TEST, "-p", "wizc", "--test", "native_binding", "--test", "component", "--test", "package_interop"),
         linked_component(toolchain),
-    ))
+    )
+    return (*(on_frontend(toolchain, command) for command in tests), image_mutants(toolchain, 120))
 
 
 def gates(args: argparse.Namespace) -> int:

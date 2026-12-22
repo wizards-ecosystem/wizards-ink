@@ -16,6 +16,7 @@ type-oracle = ["wizc/type-oracle"]
 
 [dev-dependencies]
 wizc = { path = "../crates/wizc", features = ["type-oracle"] }
+wizgen = { path = "../crates/wizgen" }
 
 [lints]
 workspace = true

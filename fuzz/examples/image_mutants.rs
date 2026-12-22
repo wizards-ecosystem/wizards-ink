@@ -1,11 +1,18 @@
-//! Holds one-field mutants of valid images to the `wirm_image` invariant for a time budget, in
-//! process, and reports each panic: with `--features type-oracle`, an accepted mutant whose run puts
-//! a value of another type in a register is a verifier defect.
+//! Holds one-field mutants of valid images to the `wirm_image` invariant for a time budget, in process, and
+//! runs each accepted mutant whose `main` ended on the VM as native code, which must show the same. It reports
+//! each panic: with `--features type-oracle`, an accepted mutant whose run puts a value of another type in a
+//! register is a verifier defect. The images are stage 0's, or those of the compiler `WIZZY_FRONTEND` selects.
 //! `cargo run --manifest-path fuzz/Cargo.toml --features type-oracle --example image_mutants -- SECONDS [SOURCE...]`
 
 use std::collections::BTreeMap;
 use std::panic::catch_unwind;
 use std::time::{Duration, Instant};
+
+use wizards_ink_fuzz::Shown;
+use wizexec::authority::Launch;
+use wizexec::authority::record::LaunchRecord;
+use wizexec::execution::ExecutionProfile;
+use wizir::code::Program;
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -16,9 +23,9 @@ fn main() -> std::io::Result<()> {
     let mut bases: Vec<(String, Vec<u8>)> = wizards_ink_fuzz::image_seeds();
     for path in args {
         let source = std::fs::read_to_string(&path)?;
-        if let Some(image) = wizards_ink_fuzz::image_of(source) {
-            bases.push((path, image));
-        }
+        let image = wizards_ink_fuzz::image_of(source)
+            .map_err(|error| std::io::Error::other(format!("{path}: {error}")))?;
+        bases.push((path, image));
     }
     let fielded: Vec<(String, Vec<u8>, Vec<wizir::image::Field>)> = bases
         .into_iter()
@@ -32,6 +39,11 @@ fn main() -> std::io::Result<()> {
     if fielded.is_empty() || fielded.iter().any(|(_, _, fields)| fields.is_empty()) {
         return Err(std::io::Error::other("expected images with mutable fields"));
     }
+    let directory =
+        std::env::temp_dir().join(format!("wizzy-image-mutants-{}", std::process::id()));
+    std::fs::create_dir(&directory)?;
+    let running = directory.join("running.wzm");
+    println!("the mutant native code is running: {}", running.display());
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let deadline = Instant::now() + Duration::from_secs(seconds);
@@ -42,7 +54,7 @@ fn main() -> std::io::Result<()> {
         state ^= state << 17;
         state
     };
-    let (mut executions, mut accepted) = (0_u64, 0_u64);
+    let (mut executions, mut accepted, mut compared) = (0_u64, 0_u64, 0_u64);
     let mut findings: BTreeMap<String, (u64, String)> = BTreeMap::new();
     while Instant::now() < deadline {
         let (name, bytes, fields) = &fielded[(random() % fielded.len() as u64) as usize];
@@ -58,8 +70,19 @@ fn main() -> std::io::Result<()> {
         };
         write(&mut mutant, field, value);
         executions += 1;
-        match catch_unwind(|| wizards_ink_fuzz::check_image(&mutant)) {
-            Ok(valid) => accepted += u64::from(valid),
+        let held = catch_unwind(|| {
+            let (program, vm) = wizards_ink_fuzz::check_image(&mutant)?;
+            if let Some(vm) = &vm {
+                std::fs::write(&running, &mutant).expect("keep the mutant");
+                native_shows(&program, vm);
+            }
+            Some(vm.is_some())
+        });
+        match held {
+            Ok(held) => {
+                accepted += u64::from(held.is_some());
+                compared += u64::from(held == Some(true));
+            }
             Err(panic) => {
                 let message = panic
                     .downcast_ref::<String>()
@@ -67,27 +90,48 @@ fn main() -> std::io::Result<()> {
                     .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_string()))
                     .unwrap_or_default();
                 let key = message.lines().next().unwrap_or_default().to_string();
-                let entry = findings.entry(key).or_insert((
-                    0,
-                    format!("{name} at byte {} ({:?})", field.offset, field.site),
-                ));
+                let kept = directory.join(format!("{}.wzm", findings.len()));
+                let entry = findings.entry(key).or_insert_with(|| {
+                    std::fs::write(&kept, &mutant).expect("keep the mutant");
+                    let at = format!("{name} at byte {} ({:?})", field.offset, field.site);
+                    (0, format!("{at}, kept as {}\n{message}", kept.display()))
+                });
                 entry.0 += 1;
             }
         }
     }
     std::panic::set_hook(hook);
     println!(
-        "{executions} executions, {accepted} accepted, {} findings",
+        "{executions} executions, {accepted} accepted, {compared} run on both engines, {} findings",
         findings.len()
     );
     for (message, (count, first)) in &findings {
         println!("{count} x {message}\n    first: {first}");
     }
-    if findings.is_empty() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("image verification failed"))
+    if !findings.is_empty() {
+        return Err(std::io::Error::other("an accepted mutant broke an engine"));
     }
+    std::fs::remove_dir_all(&directory)?;
+    if compared == 0 {
+        return Err(std::io::Error::other("no mutant ran on both engines"));
+    }
+    Ok(())
+}
+
+fn native_shows(program: &Program, vm: &Shown) {
+    let record = LaunchRecord {
+        launch: Launch::unflagged_for(program),
+        profile: ExecutionProfile::default(),
+    };
+    let loaded = wizgen::load(program, &record)
+        .unwrap_or_else(|error| panic!("an accepted image does not lower: {error}"));
+    let native = wizards_ink_fuzz::shown(|driver, _| loaded.run(driver));
+    assert!(
+        native == *vm,
+        "the VM ended with {:?} and native code with {:?}\n  vm:     {vm:?}\n  native: {native:?}",
+        vm.2,
+        native.2,
+    );
 }
 
 fn read(bytes: &[u8], field: wizir::image::Field) -> u64 {
