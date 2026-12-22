@@ -197,7 +197,7 @@ impl Checker<'_> {
                     Ty::Error => materialize::error_type,
                     Ty::Var(_) => return self.open_operand(lhs_ty, span, operator),
                     other => {
-                        let shown = self.show_resolved(&other)?;
+                        let shown = self.show(&other)?;
                         shown.retire_in(self.budget, |shown| {
                             self.reject_operator(operator, &other, shown, span)
                         })?;
@@ -214,7 +214,7 @@ impl Checker<'_> {
                     return self.open_operand(lhs_ty, span, Operator::Bitwise(op.spelling()));
                 }
                 other => {
-                    let shown = self.show_resolved(&other)?;
+                    let shown = self.show(&other)?;
                     shown.retire_in(self.budget, |shown| {
                         self.reject_operator(Operator::Bitwise(op.spelling()), &other, shown, span)
                     })?;
@@ -352,7 +352,10 @@ impl Checker<'_> {
                 self.insert_marked_name(expr, mark)?;
                 Ok(ty)
             }
-            Resolved::Value(resolution, ty) => {
+            Resolved::Value(
+                resolution @ (NameRes::Local(_) | NameRes::Capture(_) | NameRes::Const(_)),
+                ty,
+            ) => {
                 self.insert_name_resolution(expr, resolution)?;
                 if need_mut {
                     self.require_mutable_name(name, resolution, span)?;
@@ -361,7 +364,15 @@ impl Checker<'_> {
                 Ok(ty)
             }
             Resolved::MarkedImport => materialize::error_type(self.budget),
-            _ => self.unknown_name(name, span),
+            Resolved::Unknown => self.unknown_name(name, span),
+            _ => {
+                self.error(
+                    "immutable",
+                    span,
+                    format_text(self.budget, format_args!("`{name}` is not a variable"))?,
+                )?;
+                materialize::error_type(self.budget)
+            }
         }
     }
 
@@ -529,16 +540,12 @@ impl Checker<'_> {
                     format_args!("`{name}` is a constant and can never change"),
                 )?,
             ),
-            (NameRes::Local(_) | NameRes::Capture(_), _) => (
+            _ => (
                 "immutable",
                 format_text(
                     self.budget,
                     format_args!("`{name}` is immutable: declare it with `var` to mutate it"),
                 )?,
-            ),
-            _ => (
-                "immutable",
-                format_text(self.budget, format_args!("`{name}` is not a variable"))?,
             ),
         };
         self.error(code, span, message)

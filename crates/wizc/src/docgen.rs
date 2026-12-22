@@ -640,9 +640,7 @@ fn pattern_text<'module>(module: &'module ModuleData, param: &ParamSig) -> &'mod
         crate::ast::PatKind::Path {
             segments,
             args: None,
-        } if pattern.span.end as usize > module.source.len() && segments.len() == 1 => {
-            &segments[0].text
-        }
+        } if segments.len() == 1 => &segments[0].text,
         _ => pattern.span.text(&module.source),
     }
 }

@@ -297,7 +297,7 @@ fn distinct_types(c: inout Contract, def: Foreign) -> Bool {
         } else {
             params(s, member.node).any(
                 fn(param) {
-                    match param_type(s, param) {
+                    match view.param_type(s, param) {
                         Some(node) => s.tree.kind(node) == FnType
                         None => false
                     }
@@ -610,9 +610,9 @@ fn native_params(
                     None => ""
                 },
             )
-        let written = param_type(c.s, param)
+        let written = view.param_type(c.s, param)
         let (shape, text) = classify(c.s, c.names.built_in_types, written)
-        let (start, end) = span(c.s, written)
+        let (start, end) = view.place(c.s, written ?? param)
         let writable = is_inout(c.s, param)
         let read = view.reads(c.s, param)
         if writable && shape != View {
@@ -755,7 +755,7 @@ fn native_callbacks(
     var named = false
     let written = params(c.s, member.node)
     for index in 0..written.len() {
-        let typed = match param_type(c.s, written[index]) {
+        let typed = match view.param_type(c.s, written[index]) {
             Some(node) => c.s.tree.kind(node) == FnType
             None => false
         }
@@ -950,7 +950,7 @@ fn component_member(
 ) {
     let whole = if kind == Import { Set<String>() } else { resources }
     for param in params(c.s, node) {
-        canonical(&c, param_type(c.s, param), whole, resources)
+        canonical(&c, view.param_type(c.s, param), whole, resources)
     }
     if let Some(result) = result_type(c.s, node) {
         canonical(&c, Some(result), whole, resources)
@@ -1218,10 +1218,6 @@ pub fn params(s: Syntax, node: NodeId) -> List<NodeId> {
     }
 }
 
-pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
-    first_type(s, param)
-}
-
 /// A parameter's name when its pattern is one plain name.
 pub fn param_name(s: Syntax, param: NodeId) -> String? {
     match param_word(s, param) {
@@ -1230,7 +1226,7 @@ pub fn param_name(s: Syntax, param: NodeId) -> String? {
     }
 }
 
-fn param_word(s: Syntax, param: NodeId) -> view.Word? {
+pub fn param_word(s: Syntax, param: NodeId) -> view.Word? {
     for child in s.tree.children(param) {
         if s.tree.kind(child) == PathPat {
             let words = tree

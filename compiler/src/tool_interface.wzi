@@ -49,7 +49,7 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
         }
     }
     let answered = match command {
-        "def-hash" => match def_hash.collect(programs[0]) {
+        "def-hash" => match def_hash.collect(programs[0], "program") {
             Ok(items) => {
                 let lines = items.map(
                     fn(entry) { "{entry.module}.{entry.name} fmt-1:{entry.sha256}\n" },
@@ -142,7 +142,7 @@ fn variant(word: String) -> String {
 }
 
 /// The text with each run of white space made one space, as Rust's `split_whitespace` joins it.
-fn flat(text: String) -> String {
+pub fn flat(text: String) -> String {
     var words = List<String>()
     var word = List<String>()
     for c in text.chars() {

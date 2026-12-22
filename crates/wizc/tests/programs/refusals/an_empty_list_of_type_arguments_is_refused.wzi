@@ -1,0 +1,10 @@
+// check-fail
+fn first<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let _: List<Int> = List<>() //~ ERROR type-arity
+    let _ = first<>(1) //~ ERROR type-arity
+    let _ = [1].map<>(fn(x) { x }) //~ ERROR type-arity
+}

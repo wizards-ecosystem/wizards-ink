@@ -290,10 +290,8 @@ impl<'input> Walk<'input> {
         self.next(move |checker, walk| {
             let ty = walk.take()?;
             if !checker.ast.cut_short(expr) {
-                checker.push_discarded_obligation(
-                    checker.copy_ty(&ty)?,
-                    checker.ast.expr(expr).span,
-                )?;
+                let span = checker.ast.statement_span_in(checker.budget, expr)?;
+                checker.push_discarded_obligation(checker.copy_ty(&ty)?, span)?;
             }
             walk.result(if matches!(checker.shallow(&ty)?, Ty::Never) {
                 materialize::never_type(checker.budget)?
@@ -507,7 +505,8 @@ impl Checker<'_> {
         {
             let resolved = self.shallow(&ty)?;
             if !obligations::may_discard(&resolved) {
-                self.push_discarded_obligation(ty, self.ast.expr(tail).span)?;
+                let span = self.ast.statement_span_in(self.budget, tail)?;
+                self.push_discarded_obligation(ty, span)?;
             }
         }
         Ok(())
@@ -576,6 +575,8 @@ impl Walk<'_> {
                 conversions: checker.conversions.len(),
                 row_checks: checker.row_checks.len(),
                 audit: checker.audit.len(),
+                holes_found: checker.holes_found.len(),
+                hole_roots: checker.hole_roots.len(),
                 const_mode: std::mem::replace(&mut checker.const_mode, false),
                 scope_depth: std::mem::replace(&mut checker.scope_depth, 0),
             })?;

@@ -59,7 +59,7 @@ pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
         None if l.typed.unreached[at] => return unreached_call(&l, node, want)
         None => return lower.stop(&l, "a call the check left unresolved")
     }
-    let callee = lower.first_child(l, node) ?? return lower.stop(&l, "a call")
+    let callee = view.callee(l.s, node) ?? return lower.stop(&l, "a call")
     let field = view.kind(l.s, callee) == FieldExpr
     let optional = field && view.has_token(l.s, callee, QuestionDot)
     let items = match plan(&l, node, found, include_receiver: !optional) {
@@ -78,7 +78,7 @@ pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
 /// A call no dispatch reaches, since its selecting operand never gives a value: its operands are
 /// evaluated in order, one of them leaving, and nothing is called.
 fn unreached_call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
-    if let Some(callee) = lower.first_child(l, node) {
+    if let Some(callee) = view.callee(l.s, node) {
         if view.kind(l.s, callee) == FieldExpr {
             if let Some(base) = view.children(l.s, callee).get(0) {
                 let _ = lower.expr(&l, base, ForEffect) ?? return None
@@ -387,7 +387,7 @@ fn plan(
     var next_temp = found.sources.len() + dictionary_count(l, found)
     if include_receiver {
         if let Some(param) = found.sources.index_of(FromReceiver) {
-            let callee = lower.first_child(l, node) ?? return Err("a call")
+            let callee = view.callee(l.s, node) ?? return Err("a call")
             let receiver = lower.first_child(l, callee) ?? return Err("a call's receiver")
             items.push(item(&l, found, passing, receiver, param, &next_temp))
         }
@@ -555,7 +555,7 @@ fn finish(
     let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped call")
     let at = lower.span(l, node)
     if let Updates(_) = found.callee {
-        update(&l, found, dst, window, ty, at)
+        update(&l, node, found, dst, window, ty)
     } else if let Err(what) = invoke(
         &l,
         found,
@@ -798,18 +798,22 @@ fn fill_defaults(
 /// moved into it, so storage the base alone holds is reused.
 fn update(
     l: inout Lowering,
+    node: NodeId,
     found: typed.Call,
     dst: Register,
     window: Register,
     ty: TypeId,
-    at: wirm.Span,
 ) {
+    let fields = match view.child(l.s, node, ArgList) {
+        Some(list) => view.children_of(l.s, list, Arg)
+        None => []
+    }
     let empty = wirm.PathId(index: 0)
     let base = wirm.Operand(
         place: wirm.Place(root: Local(window), path: empty),
         mode: Moved,
     )
-    let pc = l.b.assign(dst, base, at)
+    let pc = l.b.assign(dst, base, lower.span(l, node))
     lower.writes(&l, pc, ty)
     for field in 0..found.sources.len() {
         match found.sources[field] {
@@ -820,6 +824,7 @@ fn update(
                     mode: Moved,
                 )
                 let path = wirm.path(&l.program, [Proj.ToField(field)])
+                let at = lower.span(l, fields[written])
                 let _ = l.b.write_path(wirm.Place(root: Local(dst), path), source, at)
             }
             _ => {}

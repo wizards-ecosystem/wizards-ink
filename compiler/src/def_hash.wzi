@@ -26,18 +26,16 @@ pub struct DefinitionHash {
     declaration: Declaration
 }
 
-pub fn error_count(snapshot: Snapshot) -> Int {
-    snapshot
+pub fn collect(snapshot: Snapshot, side: String) -> Result<List<DefinitionHash>, String> {
+    let errors = snapshot
         .analysis
         .issues
         .map(fn(module) { module.filter(fn(issue) { !issue.warning }).len() })
         .sum()
-}
-
-pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
-    let errors = error_count(snapshot)
     if errors > 0 {
-        return Err("the program has {errors} error diagnostics")
+        return Err(
+            "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
+        )
     }
     let found = snapshot.analysis.program.world
     var conformances = found.modules.map(fn(_) { List<Int>() })
@@ -90,8 +88,7 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
             let generics = declaration.generics.names
             let target_name = qualified_type(found, generics, target)
             let nominal = found.interfaces[contract]
-            let home = found.modules[nominal.module].name
-            let base = if home == "" { nominal.name } else { "{home}.{nominal.name}" }
+            let base = qualified(found, nominal.module, nominal.name)
             let qualified = if declaration.args.len() > 0 {
                 let args = declaration
                     .args
@@ -156,16 +153,18 @@ fn qualified_type(found: World, names: List<String>, ty: TypeId) -> String {
     var labels = found.labels
     labels.defs = found
         .defs
-        .map(
-            fn(definition) {
-                let home = found.modules.get(definition.module)
-                match home {
-                    Some(home) if home.name != "" => "{home.name}.{definition.name}"
-                    _ => definition.name
-                }
-            },
-        )
+        .map(fn(definition) { qualified(found, definition.module, definition.name) })
     types.display(found.types, types.Names(..labels, params: names), ty)
+}
+
+fn qualified(found: World, module: Int, name: String) -> String {
+    if module == found.prelude {
+        return "<prelude>.{name}"
+    }
+    match found.modules.get(module) {
+        Some(home) if home.name != "" => "{home.name}.{name}"
+        _ => name
+    }
 }
 
 fn digest(

@@ -91,7 +91,7 @@ pub fn report(
                 ),
             )
         }
-        io.write("{json.write(tool_json.object(fields))}\n")
+        io.write("{tool_json.pretty(tool_json.object(fields))}\n")
     } else {
         var text = human_manifest(found)
         if let Some((package, identity)) = dependencies {
@@ -148,7 +148,7 @@ fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
         for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
             clean = clean && issue.warning
             if !machine {
-                rendered.push(diagnostics.render(snapshot.units[index], issue))
+                rendered.push("{diagnostics.render(snapshot.units[index], issue)}\n\n")
             }
         }
     }
@@ -162,11 +162,9 @@ fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
                 tool_json.member("effects", query_authority.effects_json(rows)),
             ],
         )
-        io.write("{json.write(result)}\n")
+        io.write("{tool_json.pretty(tool_json.ordered(result))}\n")
     } else {
-        if rendered.len() > 0 {
-            io.eprint("{rendered.join("\n\n")}\n")
-        }
+        io.eprint(rendered.join(""))
         io.write(human_effects(rows))
     }
     io.flush()
@@ -195,7 +193,7 @@ fn human_effects(rows: List<EffectRow>) -> String {
                 None => true
             }
             if last {
-                lines.push("    {authority}: {said.join("; ")}")
+                lines.push("    {authority ?? "suspend"}: {said.join("; ")}")
                 said = []
             }
         }

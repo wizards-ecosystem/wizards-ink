@@ -487,15 +487,14 @@ fn transfer(
                     ),
                 )
             } else if binding.temporary {
+                // A temporary moved whole into another keeps its place in the release order.
+                let stamp = match (b.table.rows[b.ops[pc]].name, carried) {
+                    ("Assign" | "Load" | "Store", Some(moved)) => moved.stamp
+                    _ => pass.stamp_base + pc
+                }
                 acquire(
                     &state,
-                    Owner(
-                        reg: slot,
-                        stamp: pass.stamp_base + pc,
-                        class: Counted,
-                        temporary: true,
-                        moved: [],
-                    ),
+                    Owner(reg: slot, stamp, class: Counted, temporary: true, moved: []),
                 )
             }
         }

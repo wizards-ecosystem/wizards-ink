@@ -25,6 +25,7 @@ pub(super) struct Capacities {
     pub(super) completed: u64,
     closures: [u64; 2],
     pub(super) cut_short: u64,
+    pub(super) parenthesized: u64,
 }
 
 pub(super) struct Children<'lexed, 'meter, 'db> {

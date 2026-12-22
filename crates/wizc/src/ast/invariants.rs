@@ -601,7 +601,11 @@ pub(crate) fn check(
             return Ok(false);
         }
     }
-    for marked in &module.cut_short {
+    for marked in module
+        .cut_short
+        .iter()
+        .chain(module.parenthesized.iter().map(|(id, _)| id))
+    {
         if !arena.expr_in_bounds(*marked)? {
             return Ok(false);
         }

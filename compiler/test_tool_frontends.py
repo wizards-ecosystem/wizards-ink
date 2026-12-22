@@ -101,7 +101,7 @@ def session(argv, cwd, env, framed, steps, directory, *, reference_run=False):
         for step in steps:
             if reference_run and "expect" in step:
                 settle()
-                transcript.append({**step["expect"], "id": step["send"]["id"]})
+                transcript.append({"id": step.get("send", {}).get("id"), **step["expect"]})
                 continue
             if "send" in step or "raw" in step:
                 if "{workspace}" in json.dumps(step):
@@ -138,12 +138,8 @@ def session(argv, cwd, env, framed, steps, directory, *, reference_run=False):
 
 def command(argv, cwd, env, stdin):
     result = subprocess.run(argv, cwd=cwd, env=env, input=encoded(stdin), capture_output=True, timeout=TIMEOUT)
-    output = result.stdout.decode(errors="replace")
-    try:
-        output = json.loads(output)
-    except ValueError:
-        pass
-    return {"status": result.returncode, "stdout": output, "stderr": result.stderr.decode(errors="replace")}
+    return {"status": result.returncode, "stdout": result.stdout.decode(errors="replace"),
+            "stderr": result.stderr.decode(errors="replace")}
 
 
 def canonical(answer):
@@ -269,7 +265,7 @@ def main():
                 return "the publish was never overtaken\n"
             if arguments.transcripts is not None and actual == expected:
                 received = json.loads(expected.replace(str(directory), "{dir}"))
-                replies = received["messages"] if "messages" in received else [received["stdout"]]
+                replies = received["messages"] if "messages" in received else [json.loads(received["stdout"])]
                 lines = [
                     {"command": ["wzi", *args], "files": case["files"]}, *case.get("steps", []),
                     *({"reply": reply} for reply in replies), {"status": received["status"]},

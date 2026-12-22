@@ -200,6 +200,36 @@ repair.
 
 A misconception that does not meet either trigger is still reported, with its count.
 
+### Follow-up in three steps
+
+**Amended 2026-12-22**, after the counted sessions and before any follow-up session. This replaces
+the two phases for follow-up sessions only. The first study's counts, snippets, keys and primer
+stay as they are.
+
+A follow-up reader answers in three steps, in one session, and each step's sheet is copied out
+before the next begins:
+
+1. **Source only.** The snippets and the reader sheet with its primer, as in phase 1.
+2. **Source and tour.** The repaired [language tour](../../docs/wizzy.md), exactly as the release
+   ships it, is added to the packet as `language.md`: the output of
+   `wzi skill show references/language.md` from the release's `wzi`. There are no tools.
+3. **Normal tools.** That `wzi` is added, as in phase 2.
+
+The same misconception appearing in step 2 or step 3, in either reader, on any question of the
+study, reopens the repair, whatever the repair was made of. Step 1 is excused only for a repair
+made entirely of tour, hover or tool text, because the reader has not met it there. For a
+diagnostic or a language change, step 1 counts as well. Repeats in step 1 are always published
+beside the result: from source alone, readers still guess this wrong.
+
+The reason for step 2 is that six of the ten repaired misconceptions were never held in phase 2.
+Judging their repairs with the tools alone would test nothing for them.
+
+The two follow-up readers are F1 and F2, and they take the packets of R1 and R2, both sittings, from
+`packet.py` at the study commit. They answer every question in them, so nothing tells a reader which
+rule is under test. Before each later step a session is
+told only which file was added and to answer the same questions again on a fresh sheet. The tour's
+examples must not repeat a snippet, or step 2 would test reading and not the rule.
+
 ## Analysis
 
 The study is descriptive: six readers support counts, not significance tests.

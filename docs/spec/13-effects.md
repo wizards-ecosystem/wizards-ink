@@ -398,7 +398,8 @@ Recoverable failure is already visible in the type, as `Result`
 `suspend` behavior fact in its full summary. A function has it when it may park: it
 calls `join`, a channel's `send` or `receive`, a suspending builtin, or a function
 that has it, or it evaluates `spawn`, because the enclosing `scope` waits for the task
-before it exits. Callable queries and editor text expose that fact; trace and profiler reports distinguish actual parking from scheduling at
+before it exits. Callable queries and editor text expose that fact, and `wzi effects` prints
+the line each function's suspension comes from; trace and profiler reports distinguish actual parking from scheduling at
 fuel checkpoints. An absent `suspend` fact does not prevent a scheduling turn or bound
 the duration of a synchronous host callback
 ([tooling observations](../design/tooling.md#runtime-observations)).

@@ -87,4 +87,3 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. |
 | ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. |
 | ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. |
-| ATTN-20 | How is AI assistance disclosed? | One maintainer-written disclosure statement repeated on every public surface, a published accountability rule, a pre-publication audit of history and docs for unbacked claims, and provenance published only after review. |

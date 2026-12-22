@@ -66,6 +66,9 @@ impl Lowerer<'_, '_, '_> {
                     let span = self.span(node)?;
                     let children = split(self.meter, &mut values, start)?;
                     let kind = self.kind(node)?;
+                    if kind == N::PathType {
+                        self.refuse_empty_type_args(node)?;
+                    }
                     let ty = if kind == N::TupleType
                         && let [element] = children[..]
                     {
@@ -80,6 +83,20 @@ impl Lowerer<'_, '_, '_> {
             }
         }
         Ok(values.pop().expect("the root type was lowered"))
+    }
+
+    /// `<>` after a type or a call's name: a list of no types says nothing a name alone does not.
+    pub(super) fn refuse_empty_type_args(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        if let Some(list) = self.node_of(node, N::TypeArgList)?
+            && self.nodes(list, |_| true)?.is_empty()
+        {
+            self.error(
+                "type-arity",
+                self.span(list)?,
+                format_args!("`<>` holds no type: write the type arguments, or leave it out"),
+            )?;
+        }
+        Ok(())
     }
 
     fn type_children(&self, node: NodeId) -> Result<Vec<NodeId>, CompilerError> {

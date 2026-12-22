@@ -1,4 +1,7 @@
 import declare
+import foreign
+import generated
+import generated.Wrapper
 import names.NameClass
 import outline
 import outline.ItemKind
@@ -122,6 +125,7 @@ pub fn collect(snapshot: Snapshot) -> List<Occurrence> {
         )
         imports(unit, &found)
         declarations(unit, outlined.outline.items, &found)
+        wrappers(unit, outlined.outline, &found)
         for body in snapshot.analysis.program.modules[index].bodies {
             if !view.generated(syntax, body.root) {
                 bindings(unit, body, &found)
@@ -253,18 +257,17 @@ fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>)
                 let id = unit.world.modules[module].interfaces[name] ?? continue
                 let word = named_word(unit.syntax, node, name) ?? continue
                 mark(unit, &found, Identity.Interface(id), word, true, Plain, UpperCamel)
-                let requirements = view.children_of(
+                let written = view.children_of(
                     unit.syntax,
                     node,
                     NodeKind.RequirementItem,
                 )
+                let starts = written.map(fn(part) { view.start(unit.syntax, part) })
+                let requirements = unit.world.interfaces[id].requirements
                 for at in 0..requirements.len() {
+                    let part = starts.index_of(requirements[at].start) ?? continue
                     let word =
-                        named_word(
-                            unit.syntax,
-                            requirements[at],
-                            unit.world.interfaces[id].requirements[at].name,
-                        )
+                        named_word(unit.syntax, written[part], requirements[at].name)
                             ?? continue
                     mark(unit, &found, Requirement(id, at), word, true, Plain, Snake)
                 }
@@ -274,25 +277,281 @@ fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>)
     }
 }
 
+/// A foreign declaration's name is its constant's, a member's its wrapper's, and a member
+/// parameter's its own.
+fn wrappers(unit: Unit, outlined: outline.Outline, found: inout List<Occurrence>) {
+    let s = unit.syntax
+    let items = outlined.items
+    for index in items.nodes.len()..items.kinds.len() {
+        let built = outline.generated_at(outlined, index) ?? continue
+        let word = Word(text: built.name, start: built.start, end: built.end)
+        if let generated.Form.Value(_) = built.form {
+            let id = unit.constants[(owner(unit), built.start)] ?? continue
+            mark(unit, &found, Constant(id), word, true, Plain, Snake)
+            continue
+        }
+        let (item, at, method) = match built.wrapper {
+            Some(Wrapper.NativeFunction(item, at, _, _, _)) => (item, at, 0)
+            Some(Wrapper.ComponentFunction(item, at, method, _, _)) => (item, at, method)
+            _ => continue
+        }
+        let id = unit.functions[(owner(unit), index)] ?? continue
+        mark(unit, &found, function(unit, id), word, true, Plain, Snake)
+        let member = foreign.read(s, items.nodes[item]).members[at]
+        let written = foreign.params(
+            s,
+            if method == 0 { member.node } else { member.methods[method - 1].node },
+        )
+        // A component's own functions take its instance before what they write.
+        let before = unit.world.fns[id].signature.params.len() - written.len()
+        for param in 0..written.len() {
+            let name = foreign.param_word(s, written[param]) ?? continue
+            let slot = before + param
+            let bound = Identity.Binding(unit.index, typed.Owner.OfFunction(id), -1, slot)
+            mark(unit, &found, bound, name, true, Plain, Binder)
+        }
+    }
+}
+
+/// Where each name first stands with no meaning, by module: what the errors of a program leave unread.
+pub fn unread(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+) -> List<Map<String, Int>> {
+    var known = Set<(Int, Int)>()
+    for at in occurrences {
+        known.add((at.unit, at.word.start))
+    }
+    var found = List<Map<String, Int>>()
+    for index in 0..snapshot.count {
+        var first = Map<String, Int>()
+        let s = snapshot.modules[index].outlined.syntax
+        if snapshot.modules[index].key.package == "" {
+            for body in snapshot.analysis.program.modules[index].bodies {
+                for start in unindexed(s, body) {
+                    known.add((index, start))
+                }
+            }
+            for item in snapshot.modules[index].outlined.outline.items.nodes {
+                for node in view.children_of(s, item, NodeKind.RequirementItem) {
+                    for param in foreign.params(s, node) {
+                        if let Some(word) = foreign.param_word(s, param) {
+                            known.add((index, word.start))
+                        }
+                    }
+                }
+            }
+            for at in 0..s.written_tokens {
+                let start = s.tokens.starts[at]
+                if s.tokens.kinds[at] == TokenKind.Ident
+                    && !known.contains((index, start)) {
+                    let name = view.word_at(s, at).text
+                    first[name] = first[name] ?? start
+                }
+            }
+        }
+        found.push(first)
+    }
+    found
+}
+
+/// Where a body names a built-in function or labels an argument of one or of a requirement, which no occurrence records.
+fn unindexed(s: Syntax, body: Body) -> List<Int> {
+    var found = List<Int>()
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if view.generated(s, node) {
+            continue
+        }
+        if let Some(Resolution.BuiltinRef(_)) = body.names[row] {
+            if let Some(word) = view.words(s, node).last() {
+                found.push(word.start)
+            }
+        }
+        if let Some(call) = body.calls[row] {
+            let labels = match call.callee {
+                Callee.CallsBuiltin(_) => {
+                    let callee = view.callee(s, node) ?? continue
+                    if let Some(word) = view.words(s, callee).last() {
+                        found.push(word.start)
+                    }
+                    view.child(s, node, NodeKind.ArgList)
+                }
+                Callee.CallsRequirement(_, _, _) => view.child(s, node, NodeKind.ArgList)
+                _ => None
+            }
+            for arg in view.children_of(s, labels ?? continue, NodeKind.Arg) {
+                if view.has_token(s, arg, TokenKind.Colon) {
+                    found.push((view.first_word(s, arg) ?? continue).start)
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Where a rename of `id` from `old` to `new` cannot tell whether a name is one it changes or one it would take over.
+pub fn unread_at(
+    world: World,
+    unread: List<Map<String, Int>>,
+    id: Identity,
+    old: String,
+    new: String,
+) -> (Int, Int)? {
+    let only = match id {
+        _ if labels_calls(world, id) => None
+        Binding(unit, _, _, _) | Generic(unit, _) | Alias(unit, _) => Some(unit)
+        _ => None
+    }
+    for unit in 0..unread.len() {
+        if (only ?? unit) != unit {
+            continue
+        }
+        match (unread[unit][old], unread[unit][new]) {
+            (Some(left), Some(right)) => return Some((unit, min(left, right)))
+            (Some(start), None) | (None, Some(start)) => return Some((unit, start))
+            (None, None) => {}
+        }
+    }
+    None
+}
+
+/// Whether a binding is a function's parameter, whose name other modules may write at a call.
+fn labels_calls(world: World, id: Identity) -> Bool {
+    match id {
+        Binding(_, typed.Owner.OfFunction(function), frame, slot) =>
+            frame == -1 && slot < world.fns[function].signature.params.len()
+        _ => false
+    }
+}
+
+/// Why a name the compiler built, or built others after, cannot be renamed where it stands.
+pub fn refusal(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    id: Identity,
+) -> String? {
+    let found = snapshot.analysis.program.world
+    match id {
+        Type(def) | Field(def, _, _) => {
+            let named = found.defs[def]
+            let index = named.module - found.hosts
+            if index < 0 || !is_built(snapshot, index, named) {
+                return None
+            }
+            Some(
+                "`{named.name}` is named by the compiler after a foreign declaration: rename the declaration",
+            )
+        }
+        Function(function) => {
+            let made = found.fns[function]
+            let index = made.module - found.hosts
+            if index < 0 {
+                return None
+            }
+            let outlined = snapshot.modules[index].outlined
+            let built = outline.generated_at(outlined.outline, made.item) ?? return None
+            let item = match built.wrapper ?? return None {
+                Wrapper.NativeFunction(_, _, _, _, _) => return None
+                Wrapper.ComponentFunction(_, _, _, _, _) =>
+                    return Some(
+                        "`{made.name}` is a name the component's artifact exports, so its declaration keeps it",
+                    )
+                Wrapper.Instantiate(item, _, _) |
+                    Wrapper.ComponentClose(item, _, _) |
+                    Wrapper.NativeClose(item, _, _) => item
+            }
+            let declared = outlined.outline.items.names[item]
+            Some(
+                "`{made.name}` is built by the compiler for `{declared}`: rename the declaration",
+            )
+        }
+        Constant(constant) => {
+            let value = found.consts[constant]
+            let index = value.module - found.hosts
+            if index < 0 {
+                return None
+            }
+            let kind = tag(snapshot, index, value.name) ?? return None
+            for at in occurrences {
+                if let Type(def) = at.id {
+                    let named = found.defs[def]
+                    if !at.declaration && named.module == value.module
+                        && (named.name == kind || named.name == "{kind}Instance")
+                        && is_built(snapshot, index, named) {
+                        return Some(
+                            "the program names `{named.name}`, which is named after `{value.name}`: renaming the declaration alone would leave it naming nothing",
+                        )
+                    }
+                }
+            }
+            None
+        }
+        _ => None
+    }
+}
+
+fn is_built(snapshot: Snapshot, index: Int, def: world.Def) -> Bool {
+    snapshot
+        .modules[index]
+        .outlined
+        .outline
+        .generated
+        .items
+        .any(
+            fn(built) {
+                built.name == def.name && built.start == def.name_start
+                    && match built.form {
+                        generated.Form.Structure(fields: _, linear: _) => true
+                        _ => false
+                    }
+            },
+        )
+}
+
+/// The type a foreign declaration's value is a tag of.
+fn tag(snapshot: Snapshot, index: Int, name: String) -> String? {
+    for built in snapshot.modules[index].outlined.outline.generated.items {
+        if let generated.Form.Value(kind) = built.form {
+            if built.name == name {
+                return Some(kind)
+            }
+        }
+    }
+    None
+}
+
 fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {
     let def = unit.world.defs[id]
     let word = Word(text: def.name, start: def.name_start, end: def.name_end)
     mark(unit, &found, Type(id), word, true, Plain, UpperCamel)
-    let direct = view.children_of(unit.syntax, node, NodeKind.FieldDef)
-    for index in 0..direct.len() {
-        let label = view.first_word(unit.syntax, direct[index]) ?? continue
-        mark(unit, &found, Field(id, -1, index), label, true, Plain, Snake)
+    let unnamed = Word(text: "", start: 0, end: 0)
+    var index = 0
+    for part in view.children_of(unit.syntax, node, NodeKind.FieldDef) {
+        let label = view.first_word(unit.syntax, part) ?? unnamed
+        if def.fields.get(index).map(fn(field) { field.name }) == Some(label.text) {
+            if label.text != "" {
+                mark(unit, &found, Field(id, -1, index), label, true, Plain, Snake)
+            }
+            index += 1
+        }
     }
-    let variants = view.children_of(unit.syntax, node, NodeKind.VariantDef)
-    for index in 0..variants.len() {
-        let variant = variants[index]
-        let variant_name = view.first_word(unit.syntax, variant) ?? continue
-        mark(unit, &found, Variant(id, index), variant_name, true, Plain, UpperCamel)
+    index = 0
+    for variant in view.children_of(unit.syntax, node, NodeKind.VariantDef) {
+        let variant_name = view.first_word(unit.syntax, variant) ?? unnamed
+        if def.variants.get(index).map(fn(kept) { kept.name })
+            != Some(variant_name.text) {
+            continue
+        }
+        if variant_name.text != "" {
+            mark(unit, &found, Variant(id, index), variant_name, true, Plain, UpperCamel)
+        }
         let payload = view.children_of(unit.syntax, variant, NodeKind.FieldDef)
         for field in 0..payload.len() {
             let label = view.first_word(unit.syntax, payload[field]) ?? continue
             mark(unit, &found, Field(id, index, field), label, true, Plain, Snake)
         }
+        index += 1
     }
 }
 
@@ -417,9 +676,24 @@ fn named_word(s: Syntax, node: NodeId, name: String) -> Word? {
     None
 }
 
+/// The frame of each row, where a name a refused nested function binds has one of its own: such a function has no
+/// frame, and its slots are ones the function around it uses too.
+pub fn binder_frames(s: Syntax, body: Body) -> List<Int> {
+    var frames = storage.frames(s, body)
+    for row in 0..frames.len() {
+        let node = NodeId(index: body.first + row)
+        if view.kind(s, node) == NodeKind.RejectedFunction {
+            for at in row - s.tree.size[node.index] + 1..row {
+                frames[at] = -2 - at
+            }
+        }
+    }
+    frames
+}
+
 fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
     let s = unit.syntax
-    let frames = storage.frames(s, body)
+    let frames = binder_frames(s, body)
     for row in 0..body.types.len() {
         let node = NodeId(index: body.first + row)
         if view.generated(s, node) {
@@ -434,17 +708,26 @@ fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
                 resolved,
             ) {
                 body_reference(unit, body, &found, node, identity, class)
-            } else if let Resolution.BuiltinRef(_) = resolved {
-                qualifier(unit, body, node, &found)
             }
+        } else if view.kind(s, node) == NodeKind.NameExpr && body.types[row].is_none() {
+            qualifier(unit, node, &found)
         }
         if let Some(field) = body.fields[row] {
-            field_read(unit, body, node, field, &found)
+            // A call through a field's function keeps the field on the call.
+            let read = if view.kind(s, node) == NodeKind.CallExpr {
+                view.callee(s, node) ?? continue
+            } else {
+                node
+            }
+            field_read(unit, body, read, field, &found)
         }
         if let Some(matched) = body.matched[row] {
             match matched {
                 Matched.BindsSlot(slot) => {
                     let word = view.first_word(s, node) ?? continue
+                    if word.text == "_" {
+                        continue
+                    }
                     let id = Identity.Binding(unit.index, body.owner, frames[row], slot)
                     mark(unit, &found, id, word, true, Plain, Binder)
                 }
@@ -574,21 +857,15 @@ fn body_reference(
     reference(unit, &found, node, identity, class)
 }
 
-fn qualifier(unit: Unit, body: Body, node: NodeId, found: inout List<Occurrence>) {
-    let s = unit.syntax
-    if view.kind(s, node) != NodeKind.FieldExpr {
+/// A name that is no value of its own, before a dot.
+fn qualifier(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
+    let parent = unit.parents[node.index] ?? return
+    if view.kind(unit.syntax, parent) != NodeKind.FieldExpr {
         return
     }
-    let base = view.children(s, node).get(0) ?? return
-    if view.kind(s, base) != NodeKind.NameExpr {
-        return
-    }
-    let at = typed.row(body, base) ?? return
-    if body.names[at].is_none() && body.types[at].is_none() {
-        let word = view.first_word(s, base) ?? return
-        if let Some((id, class)) = alias_of(unit, word) {
-            plain(unit, &found, id, word, class)
-        }
+    let word = view.first_word(unit.syntax, node) ?? return
+    if let Some((id, class)) = alias_of(unit, word) {
+        plain(unit, &found, id, word, class)
     }
 }
 
@@ -644,7 +921,7 @@ fn call_occurrences(
     found: inout List<Occurrence>,
 ) {
     let s = unit.syntax
-    let callee = view.children(s, node).get(0) ?? return
+    let callee = view.callee(s, node) ?? return
     let target = match call.callee {
         Callee.CallsFunction(id) => Some((function(unit, id), NameClass.Snake))
         Callee.Constructs(id) | Callee.Updates(id) =>
@@ -657,8 +934,6 @@ fn call_occurrences(
     }
     if let Some((identity, class)) = target {
         body_reference(unit, body, &found, callee, identity, class)
-    } else if let Callee.CallsBuiltin(_) = call.callee {
-        qualifier(unit, body, callee, &found)
     }
     let list = view.child(s, node, NodeKind.ArgList) ?? return
     let args = view.children_of(s, list, NodeKind.Arg)

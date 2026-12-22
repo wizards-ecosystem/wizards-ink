@@ -4,6 +4,7 @@ import linear.Ownership
 import query_authority
 import query_accounting
 import query_accounting.Request
+import query_cursor
 import query_facts
 import query_facts.Cursor
 import query_facts.Hole
@@ -13,11 +14,13 @@ import query_symbols.Meaning
 import query_symbols.Symbol
 import tool_json
 import tool_locations
+import tree.NodeKind
 import typed
 import types
 import types.Type
 import types.TypeId
 import types.Types
+import view
 import world
 import world.World
 
@@ -62,7 +65,7 @@ pub fn at(
     let probed =
         (try query_facts.probe_hole(snapshot, cursor, &request))
             ?? return Ok(json.Value.Null)
-    if probed.hole.expected.is_none() && (!probed.written || context) {
+    if !probed.written && !context && query_facts.settled(probed.hole).is_none() {
         return Ok(json.Value.Null)
     }
     let result = describe(probed.snapshot, cursor.index, probed.hole)
@@ -93,12 +96,11 @@ pub fn describe(snapshot: Snapshot, index: Int, hole: Hole) -> Answer {
 
 fn rank(
     found: World,
-    expected: TypeId?,
+    expected: TypeId,
     candidates: List<Symbol>,
     allowed: List<String>,
     itself: String?,
 ) -> List<Fit> {
-    let expected = expected ?? return []
     let admitted = allowed.to_set()
     var pool = found.types
     var ranked = List<((Int, Int, Int, String), Fit)>()
@@ -107,7 +109,7 @@ fn rank(
             || !symbol.required.all(fn(item) { admitted.contains(item) }) {
             continue
         }
-        let ty = value_type(found, &pool, symbol.meaning) ?? continue
+        let ty = query_symbols.value_type(found, &pool, symbol.meaning) ?? continue
         if shape(pool, ty, expected) {
             let text = symbol.name
             ranked.push(((0, 0, 0, text), Fit(text, kind: "exact", symbol)))
@@ -130,37 +132,6 @@ fn rank(
     ranked[0..min(20, ranked.len())].map(fn((_, fit)) { fit })
 }
 
-fn value_type(found: World, pool: inout Types, meaning: Meaning) -> TypeId? {
-    match meaning {
-        Meaning.Value(ty, _) => Some(ty)
-        Meaning.Function(id) => {
-            let row = found.fns[id].signature
-            Some(
-                pool.function(
-                    row.params.map(fn(param) { param.ty }),
-                    row.result,
-                    types.Row.Uses(row.effects),
-                ),
-            )
-        }
-        Meaning.Variant(id, index) => {
-            let def = found.defs[id]
-            var args = List<TypeId>()
-            for param in 0..def.generics.names.len() {
-                args.push(pool.intern(Type.Generic(param)))
-            }
-            let result = pool.nominal(id, args)
-            let payload = def.variants[index].payload
-            if payload.len() == 0 {
-                Some(result)
-            } else {
-                Some(pool.function(payload, result, types.Row.Uses([])))
-            }
-        }
-        _ => None
-    }
-}
-
 fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
     var pending = [(first, other)]
     while let Some((left, right)) = pending.pop() {
@@ -170,8 +141,8 @@ fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
         let (a, b) = match (pool.kind(left), pool.kind(right)) {
             (Type.Generic(_), _) |
                 (_, Type.Generic(_)) |
-                (Type.Failed, _) |
-                (_, Type.Failed) => continue
+                (Type.Failed | Type.Unsolved(_), _) |
+                (_, Type.Failed | Type.Unsolved(_)) => continue
             (Type.Container(one, a), Type.Container(other, b)) if one == other => (a, b)
             (Type.Nominal(one, a), Type.Nominal(other, b)) if one == other => (a, b)
             (Type.Tuple(a), Type.Tuple(b)) => (a, b)
@@ -235,10 +206,22 @@ fn contextual(
         typed.Owner.OfFunction(id) => Some(id)
         _ => None
     }
-    let summary = match result.hole.owner {
-        typed.Owner.OfFunction(id) => snapshot.analysis.effects.functions.get(id)
-        typed.Owner.OfTest(id) => snapshot.analysis.effects.tests.get(id)
-        typed.Owner.OfConstant(_) => None
+    let syntax = snapshot.modules[index].outlined.syntax
+    let found = snapshot.analysis.program.world
+    let (body, facts) = match result.hole.owner {
+        typed.Owner.OfFunction(id) =>
+            (found.fns[id].body, snapshot.analysis.effects.functions.get(id))
+        typed.Owner.OfTest(id) =>
+            (
+                view.child(syntax, found.tests[id].node, NodeKind.Block),
+                snapshot.analysis.effects.tests.get(id),
+            )
+        typed.Owner.OfConstant(_) => (None, None)
+    }
+    let summary = match body {
+        Some(block) if query_cursor.inside_body(syntax, block, result.hole.at.start) =>
+            facts
+        _ => None
     }
     let in_body = summary.is_some()
     let authority = match summary {
@@ -417,33 +400,31 @@ fn related(snapshot: Snapshot, index: Int, result: Answer) -> List<json.Value> {
     let module = found.hosts + index
     var output = List<json.Value>()
     var seen = Set<Int>()
-    if let Some(expected) = result.hole.ty {
-        var next = [expected]
-        while let Some(ty) = next.pop() {
-            match found.types.kind(ty) {
-                Type.Nominal(id, parts) => {
-                    next.extend(found.types.items(parts).reversed())
-                    if seen.contains(id) {
-                        continue
-                    }
-                    seen.add(id)
-                    let def = found.defs[id]
-                    if def.module != module && !def.public {
-                        continue
-                    }
-                    if !def.sealed || def.module == module {
-                        next.extend(world.parts(def).reversed())
-                    }
-                    output.push(type_definition(snapshot, module, id))
+    var next = [result.hole.ty]
+    while let Some(ty) = next.pop() {
+        match found.types.kind(ty) {
+            Type.Nominal(id, parts) => {
+                next.extend(found.types.items(parts).reversed())
+                if seen.contains(id) {
+                    continue
                 }
-                Type.Container(_, parts) | Type.Tuple(parts) =>
-                    next.extend(found.types.items(parts).reversed())
-                Type.Callable(params, result, _) => {
-                    next.push(result)
-                    next.extend(found.types.items(params).reversed())
+                seen.add(id)
+                let def = found.defs[id]
+                if def.module != module && !def.public {
+                    continue
                 }
-                _ => {}
+                if !def.sealed || def.module == module {
+                    next.extend(world.parts(def).reversed())
+                }
+                output.push(type_definition(snapshot, module, id))
             }
+            Type.Container(_, parts) | Type.Tuple(parts) =>
+                next.extend(found.types.items(parts).reversed())
+            Type.Callable(params, result, _) => {
+                next.push(result)
+                next.extend(found.types.items(params).reversed())
+            }
+            _ => {}
         }
     }
     var functions = Set<String>()
@@ -489,8 +470,8 @@ fn type_definition(snapshot: Snapshot, viewer: Int, id: Int) -> json.Value {
         }
         signature = "{{\n{members.join("\n")}\n}}"
     }
-    let docs = comments(snapshot, def.module, def.start)
-    let at = query_symbols.locate(snapshot, def.module, def.name_start, def.name_end)
+    let docs = query_facts.type_docs(snapshot, id)
+    let at = query_facts.located(snapshot, def.module, def.name_start, def.name_end)
     definition_json(what, signature, docs, at)
 }
 
@@ -502,20 +483,14 @@ fn definition(snapshot: Snapshot, id: Int) -> json.Value {
         function.generics.names,
         function.signature,
     )
-    let docs = comments(snapshot, function.module, function.start)
-    let at = query_symbols.locate(
+    let docs = query_facts.docs_of(snapshot, function.module, function.start)
+    let at = query_facts.located(
         snapshot,
         function.module,
         function.name_start,
         function.name_end,
     )
     definition_json("fn {function.name}", signature, docs, at)
-}
-
-fn comments(snapshot: Snapshot, module: Int, start: Int) -> String {
-    let index = module - snapshot.analysis.program.world.hosts
-    let source = snapshot.modules.get(index) ?? return ""
-    query_facts.doc_comment(source.outlined.syntax, start)
 }
 
 fn definition_json(

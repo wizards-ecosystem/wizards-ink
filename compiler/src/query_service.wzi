@@ -277,7 +277,7 @@ pub fn call_entry(
         Question.DefHash => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let (snapshot, _) = try file_of(service, file)
-            let found = try def_hash.collect(snapshot)
+            let found = try def_hash.collect(snapshot, "program")
             Ok(json.Value.Array(found.map(def_hash.structured)))
         }
         Question.Explain => {

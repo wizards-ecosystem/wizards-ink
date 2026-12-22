@@ -60,7 +60,7 @@ pub fn launch(caps: Caps, named: String?, command: String, words: tool_args.Invo
                     ],
                 )
                 let report = tool_json.object([tool_json.member("error", detail)])
-                io.write("{json.write(report)}\n")
+                io.write("{tool_json.pretty(report)}\n")
                 io.flush()
             } else {
                 io.eprint("error: {why}\n")

@@ -4,6 +4,7 @@ import memory_report.Crossing
 import memory_report.Decision
 import memory_report.Declaration
 import memory_report.Function
+import tool_interface
 import tool_json
 import tool_locations
 import tool_locations.Location
@@ -66,7 +67,7 @@ fn short(at: Location) -> String {
 
 fn place(at: Location) -> String {
     match at.source.bytes[at.start..at.end].decode_utf8() {
-        Ok(text) => text
+        Ok(text) => tool_interface.flat(text)
         Err(_) => panic("an instruction span split a UTF-8 character")
     }
 }

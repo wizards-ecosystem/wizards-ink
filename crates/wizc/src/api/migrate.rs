@@ -161,8 +161,8 @@ fn refuse_errors(
                 sites,
                 "\n  {}:{}:{}: error[{}]: {}",
                 shown.file,
-                shown.start.line,
-                shown.start.column,
+                shown.start.line + 1,
+                shown.start.column + 1,
                 shown.diagnostic.code,
                 shown.diagnostic.message
             );

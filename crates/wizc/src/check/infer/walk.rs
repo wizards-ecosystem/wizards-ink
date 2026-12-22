@@ -188,7 +188,9 @@ impl<'input> Walk<'input> {
         nonescaping: bool,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+            if !checker.const_mode
+                && matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. })
+            {
                 let potential_events = checker.probes.potential_events();
                 let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
                 walk.next(move |checker, walk| {

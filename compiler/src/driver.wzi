@@ -308,6 +308,7 @@ pub fn analyze(
         d.units,
         dump_count,
         solved,
+        d.declared.nonescaping,
         ordered.order.order,
         demand,
     )

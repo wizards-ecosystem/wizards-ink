@@ -1,0 +1,120 @@
+import entail
+import types.Type
+import types.TypeId
+import world
+import world.World
+
+/// What keeps `ty`, which does not conform to `Json`, from having a JSON encoding.
+pub fn why(
+    found: inout World,
+    known: entail.Known,
+    generics: List<String>,
+    ty: TypeId,
+    contract: Int,
+    held: entail.Scope,
+) -> String {
+    var at = ty
+    var reached: String? = None
+    var seen = Set<Int>()
+    loop {
+        let part = reached ?? "`{found.display(generics, at)}`"
+        reached = None
+        let kind = match found.types.kind(at) {
+            Callable(_, _, _) => "a function"
+            Container("Task", _) => "a task handle"
+            Container("Channel", _) => "a channel"
+            Generic(_) => return "{part} is a type parameter without a `Json` bound"
+            Scalar("Float32") | Scalar("Float64") =>
+                return "{part} is a raw float, which has no JSON encoding until it is converted to a finite `Float`"
+            Tuple(_) =>
+                return "{part} is a tuple, which has no JSON encoding: a struct names the parts an object writes"
+            Container("Map", run) => {
+                let sides = found.types.items(run)
+                if found.types.kind(sides[0]) != Scalar("String") {
+                    return "{part} has keys that are not `String`, and the keys of a JSON object are strings"
+                }
+                if encodes(&found, known, sides[1], contract, held) {
+                    return "{part} has values that are not `Copy`, and reading a map copies its values in"
+                }
+                at = sides[1]
+                continue
+            }
+            Container("List", run) => {
+                let element = found.types.items(run)[0]
+                if !encodes(&found, known, element, contract, held) {
+                    at = element
+                    continue
+                }
+                "a list"
+            }
+            Nominal(id, run) => {
+                let def = found.defs[id]
+                if def.kind == world.DefKind.ResourceDef {
+                    return "{part} is a resource, which is not data and has no JSON encoding"
+                }
+                if def.sealed {
+                    return "{part} is opaque, and its representation has no JSON encoding"
+                }
+                let json = found.interfaces[contract].module
+                if def.module >= 0 {
+                    let home = found.modules[def.module]
+                    if !home.standard && !imports(found, home, json) {
+                        return "{part} is declared in module `{home.name}`, which does not import `std.json`, and only the types of a module that imports it have JSON encodings"
+                    }
+                }
+                if !seen.contains(id) {
+                    seen.add(id)
+                    var parts = List<(TypeId, String?)>()
+                    let args = found.types.items(run)
+                    for arg in args {
+                        parts.push((arg, None))
+                    }
+                    for field in def.fields {
+                        let ty = found.types.instantiate(field.ty, args)
+                        parts.push((ty, Some("`{def.name}.{field.name}`")))
+                    }
+                    for variant in def.variants {
+                        for payload in variant.payload {
+                            let ty = found.types.instantiate(payload, args)
+                            let place = "the payload of `{def.name}.{variant.name}`"
+                            parts.push((ty, Some(place)))
+                        }
+                    }
+                    var blocked: (TypeId, String?)? = None
+                    for (ty, place) in parts {
+                        if !encodes(&found, known, ty, contract, held) {
+                            blocked = Some((ty, place))
+                            break
+                        }
+                    }
+                    if let Some((ty, place)) = blocked {
+                        at = ty
+                        reached = place
+                        continue
+                    }
+                }
+                if def.kind == world.DefKind.EnumDef { "an enum" } else { "a struct" }
+            }
+            _ => return "{part} has no JSON encoding"
+        }
+        return "{part} is {kind}, which has no JSON encoding"
+    }
+}
+
+fn encodes(
+    found: inout World,
+    known: entail.Known,
+    ty: TypeId,
+    contract: Int,
+    held: entail.Scope,
+) -> Bool {
+    match entail.entails(&found, known, ty, contract, [], held) {
+        entail.Entailment.Missing => false
+        _ => true
+    }
+}
+
+fn imports(found: World, module: world.Scope, json: Int) -> Bool {
+    module.imports.values().any(fn(target) { target == json })
+        || module.types.values().any(fn(id) { found.defs[id].module == json })
+}

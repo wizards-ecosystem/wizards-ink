@@ -555,7 +555,14 @@ impl Context<'_> {
                         names: self.world,
                         params: self.names,
                     };
-                    let shown = display_prepaid_in(&ty, &named, self.budget)?;
+                    let known = self.unifier.known_in(&obligation.ty, self.budget)?;
+                    let shown = match display_prepaid_in(&known, &named, self.budget) {
+                        Ok(shown) => shown,
+                        Err(error) => {
+                            return Err(retire::reject_owner(self.budget, known, error));
+                        }
+                    };
+                    finish(self.budget, known, Ok(()))?;
                     let diagnostic = shown.retire_in(self.budget, |shown| {
                         let (code, message) = operator.rejection(self.budget, &ty, shown)?;
                         self.error(code, span, &message)
