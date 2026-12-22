@@ -918,7 +918,6 @@ fn observe_counted(built: &Built, case: &Case, engine: Engine<'_>) -> (Observed,
     )
 }
 
-/// The launch a program compiled elsewhere derives from its own code under the case's grants.
 /// The image of `case` with `source` that native code is made from, by the compiler under test.
 fn mono_of(case: &Case, source: &str, built: &Built) -> Result<Program, String> {
     let image = match &case.project {
@@ -936,6 +935,7 @@ fn mono_of(case: &Case, source: &str, built: &Built) -> Result<Program, String> 
     image_source::program(image, || vm::compile_mono(&built.checked, &units))
 }
 
+/// The launch a program compiled elsewhere derives from its own code under the case's grants.
 fn derived(built: &Built, program: &Program) -> Launch {
     Launch::derive(program, &built.allowance).unwrap_or_else(|refusal| {
         panic!(
