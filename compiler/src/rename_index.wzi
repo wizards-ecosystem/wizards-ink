@@ -570,9 +570,9 @@ fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
                 resolved,
             ) {
                 body_reference(unit, body, &found, node, identity, class)
-            } else if let Resolution.BuiltinRef(_) = resolved {
-                qualifier(unit, body, node, &found)
             }
+        } else if view.kind(s, node) == NodeKind.NameExpr && body.types[row].is_none() {
+            qualifier(unit, node, &found)
         }
         if let Some(field) = body.fields[row] {
             field_read(unit, body, node, field, &found)
@@ -581,6 +581,9 @@ fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
             match matched {
                 Matched.BindsSlot(slot) => {
                     let word = view.first_word(s, node) ?? continue
+                    if word.text == "_" {
+                        continue
+                    }
                     let id = Identity.Binding(unit.index, body.owner, frames[row], slot)
                     mark(unit, &found, id, word, true, Plain, Binder)
                 }
@@ -710,21 +713,15 @@ fn body_reference(
     reference(unit, &found, node, identity, class)
 }
 
-fn qualifier(unit: Unit, body: Body, node: NodeId, found: inout List<Occurrence>) {
-    let s = unit.syntax
-    if view.kind(s, node) != NodeKind.FieldExpr {
+/// A name that is no value of its own, before a dot.
+fn qualifier(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
+    let parent = unit.parents[node.index] ?? return
+    if view.kind(unit.syntax, parent) != NodeKind.FieldExpr {
         return
     }
-    let base = view.children(s, node).get(0) ?? return
-    if view.kind(s, base) != NodeKind.NameExpr {
-        return
-    }
-    let at = typed.row(body, base) ?? return
-    if body.names[at].is_none() && body.types[at].is_none() {
-        let word = view.first_word(s, base) ?? return
-        if let Some((id, class)) = alias_of(unit, word) {
-            plain(unit, &found, id, word, class)
-        }
+    let word = view.first_word(unit.syntax, node) ?? return
+    if let Some((id, class)) = alias_of(unit, word) {
+        plain(unit, &found, id, word, class)
     }
 }
 
@@ -793,8 +790,6 @@ fn call_occurrences(
     }
     if let Some((identity, class)) = target {
         body_reference(unit, body, &found, callee, identity, class)
-    } else if let Callee.CallsBuiltin(_) = call.callee {
-        qualifier(unit, body, callee, &found)
     }
     let list = view.child(s, node, NodeKind.ArgList) ?? return
     let args = view.children_of(s, list, NodeKind.Arg)

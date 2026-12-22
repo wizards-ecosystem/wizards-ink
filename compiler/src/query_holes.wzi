@@ -473,7 +473,7 @@ fn type_definition(snapshot: Snapshot, viewer: Int, id: Int) -> json.Value {
         }
         signature = "{{\n{members.join("\n")}\n}}"
     }
-    let docs = query_facts.docs_of(snapshot, def.module, def.start)
+    let docs = query_facts.type_docs(snapshot, id)
     let at = query_facts.located(snapshot, def.module, def.name_start, def.name_end)
     definition_json(what, signature, docs, at)
 }

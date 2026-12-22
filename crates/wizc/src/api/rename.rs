@@ -531,8 +531,43 @@ impl Session {
                 )?;
                 return Err(failure_owned(budget, "invalid-rename", message));
             }
+            self.require_writable(budget, occurrences, *identity)?;
         }
         Ok(())
+    }
+
+    fn require_writable(
+        &self,
+        budget: &dyn Budget,
+        occurrences: &[Occurrence],
+        identity: Identity,
+    ) -> Result<(), RenameError> {
+        let mut declared = match identity {
+            Identity::Module(index) => self.modules[index].in_root_package(),
+            _ => false,
+        };
+        for occurrence in occurrences {
+            budget.work(1)?;
+            if !occurrence.declaration || occurrence.identity != identity {
+                continue;
+            }
+            if !self.modules[occurrence.module].in_root_package() {
+                return Err(failure(
+                    budget,
+                    "not-renamable",
+                    "the selected name has a declaration outside the writable package",
+                ));
+            }
+            declared = true;
+        }
+        if declared {
+            return Ok(());
+        }
+        Err(failure(
+            budget,
+            "not-renamable",
+            "the selected name has no writable declaration",
+        ))
     }
 
     fn prepare_change(
