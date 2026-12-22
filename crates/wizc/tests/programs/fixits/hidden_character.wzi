@@ -2,3 +2,13 @@
 fn spaced() -> String {
     "ad​min" //~ ERROR hidden-character
 }
+
+fn filled() -> List<String> {
+    [
+        "a b", //~ ERROR hidden-character
+        "aᅟb", //~ ERROR hidden-character
+        "aᅠb", //~ ERROR hidden-character
+        "aㅤb", //~ ERROR hidden-character
+        "aﾠb", //~ ERROR hidden-character
+    ]
+}

@@ -21,7 +21,7 @@
   [Gate 1](../launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)
 - Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the bootstrap hop
   ADR-0207 states)
-- Amended by: [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) in item 1, [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) in item 8
+- Amended by: [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) in item 1, [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) in item 8, and by the note of 2026-12-22 in the table under Acceptance
 
 ## Problem
 
@@ -266,3 +266,32 @@ G-023's box read as G-023 was held.
 **Amended 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).** Item 8's hop is also forced by a change to the image format version or to the native helper ABI, and each hop records the substrate revision it links. G-114's acceptance further gains that the compiler of record rebuilt from the seed on a clean machine is byte-identical to the retained one.
 
 **Amended 2026-12-19 by [ADR-0239](0239-seven-corrections-close-the-gate-1-audit.md).** The fuzz manifest the Acceptance cites is the night's, over the targets in `fuzz/` at the candidate; `backend_differential` left the tree on 2026-12-12.
+
+**Amended 2026-12-22.** In the table under Acceptance these replace "review". Sessions are in
+[`frontends.json`](../../compiler/frontends.json).
+
+- ADR-0193: `a_mislabelled_version_is_refused_at_publish` in `crates/wzi/tests/packages.rs`, and the
+  sessions "publish refuses a version smaller than the interface difference from a yanked release" and
+  "interface diff serve" (its `versionCheck` requests).
+- ADR-0187: `a_target_beyond_the_grammar_is_refused_before_execution`,
+  `a_scoped_grant_bounds_what_the_root_can_narrow` and
+  `a_scoped_grant_refuses_every_ambient_path_to_its_effect` in `capability_threats.rs`, and
+  `an_audit_records_each_admission_with_its_enforcer_and_matches_the_manifest` in
+  `crates/wzi/tests/cli.rs`. The rest of the grammar, a union of two grants, `--audit` on `test` and
+  `repl`, and that no launch path reads standard input stay review.
+- ADR-0177, open and edit: the sessions "a refused edit keeps the last checked source", "serve answers
+  from the last checked source after a work stop" and "lsp keeps the last checked document after a work
+  stop", which hold the two compilers to one answer and write none down.
+- ADR-0168, the accepted case: [`a_moved_out_resource_binding_takes_a_new_value.wzi`](../../crates/wizc/tests/programs/core/a_moved_out_resource_binding_takes_a_new_value.wzi),
+  and [`a_live_resource_is_not_overwritten.wzi`](../../crates/wizc/tests/programs/refusals/a_live_resource_is_not_overwritten.wzi) for a
+  live whole value. A panic while the replacement is built, a nested or tuple target and a live sibling
+  stay review.
+- ADR-0195, the static refusal: `a_foreign_callback_must_finish_without_parking` in
+  `crates/wizc/tests/corpus/frontend.rs`, `a_named_twin_refuses_a_callback_that_parks` in
+  `corpus/bootstrap.rs`, and
+  [`a_callback_held_in_a_local_is_refused_where_it_is_handed_over.wzi`](../../crates/wizc/tests/programs/refusals/a_callback_held_in_a_local_is_refused_where_it_is_handed_over.wzi).
+  The run-time refusal stays review.
+- ADR-0167 is superseded from M3 on by
+  [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md),
+  and ADR-0173 by [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)'s note of
+  2026-12-07; neither is read at the review as law in force.

@@ -1,0 +1,69 @@
+// check-fail
+resource Bound {
+    n: Int
+}
+
+fn close(it: Bound) uses io {
+    let other = it //~ ERROR resource-close-escape
+    print("{other.n}")
+}
+
+resource Wrapped {
+    n: Int
+}
+
+fn close(it: Wrapped) {
+    let _ = Some(it) //~ ERROR resource-close-escape
+}
+
+resource Listed {
+    n: Int
+}
+
+fn close(it: Listed) {
+    let _ = [it] //~ ERROR resource-close-escape
+}
+
+resource Paired {
+    n: Int
+}
+
+fn close(it: Paired) {
+    let _ = (it, 1) //~ ERROR resource-close-escape
+}
+
+resource Discarded {
+    n: Int
+}
+
+fn close(it: Discarded) {
+    let _ = it //~ ERROR resource-close-escape
+}
+
+resource Handed {
+    n: Int
+}
+
+fn finish(it: Handed) {}
+
+fn close(it: Handed) {
+    finish(it) //~ ERROR resource-close-escape
+}
+
+resource Again {
+    n: Int
+}
+
+fn close(it: Again) {
+    close(it) //~ ERROR resource-close-escape
+}
+
+resource Ignored {
+    n: Int
+}
+
+fn close(_: Ignored) {} //~ ERROR resource-close-escape
+
+fn main() uses io {
+    print("not run")
+}

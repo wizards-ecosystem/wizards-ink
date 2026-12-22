@@ -1,0 +1,87 @@
+// check-fail
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+interface Bump {
+    fn bump(value: inout Self)
+}
+
+interface Scale {
+    fn scale(value: Self, by: Int) -> Int
+}
+
+interface Apply {
+    fn apply(value: Self, each: fn(Int))
+}
+
+struct Reply {
+    n: Int
+}
+
+conform Reply to Describe {
+    fn describe(value: Reply) -> Int { //~ ERROR requirement-mismatch
+        value.n
+    }
+}
+
+struct Mode {
+    n: Int
+}
+
+conform Mode to Bump {
+    fn bump(value: Mode) { //~ ERROR requirement-mismatch
+        let _ = value.n
+    }
+}
+
+struct Label {
+    n: Int
+}
+
+conform Label to Scale {
+    fn scale(value: Label, times: Int) -> Int { //~ ERROR requirement-mismatch
+        value.n * times
+    }
+}
+
+struct Keeper {
+    n: Int
+}
+
+conform Keeper to Apply {
+    fn apply(value: Keeper, each: fn(Int)) { //~ ERROR requirement-mismatch
+        let kept = [each]
+        kept[0](value.n)
+    }
+}
+
+struct Extra {
+    n: Int
+}
+
+conform Extra to Describe {
+    fn describe(value: Extra) -> String {
+        "{value.n}"
+    }
+
+    fn name(value: Extra) -> String { //~ ERROR unknown-requirement
+        "{value.n}"
+    }
+}
+
+struct Missing {
+    n: Int
+}
+
+conform Missing to Describe {} //~ ERROR missing-requirement
+
+conform Int to ConvertsTo<String> { //~ ERROR foreign-conformance
+    fn convert(error: Int) -> String {
+        "{error}"
+    }
+}
+
+fn main() uses io {
+    print("not run")
+}
