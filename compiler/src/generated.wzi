@@ -103,28 +103,27 @@ pub fn build(
     types: BuiltinTypes,
 ) -> Generated {
     var out = Generated(items: [], codecs: [], diagnostics: [])
-    var declarations = List<Foreign>()
+    var declarations = List<(Int, Foreign)>()
     for index in 0..items.nodes.len() {
         match items.kinds[index] {
             BindingDecl | ComponentDecl =>
-                declarations.push(foreign.read(s, items.nodes[index]))
+                declarations.push((index, foreign.read(s, items.nodes[index])))
             _ => {}
         }
     }
-    for def in declarations {
+    for (at, def) in declarations {
         if def.isolated && wrappable.contains(def.node)
             && readable_component(s, def, types) {
             match misplaced_self(s, def) {
                 Some(finding) => out.diagnostics.push(finding)
-                None =>
-                    component_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1)
+                None => component_wrappers(&out, s, def, at)
             }
         }
     }
-    for def in declarations {
+    for (at, def) in declarations {
         if !def.isolated && wrappable.contains(def.node)
             && readable_binding(s, def, types) {
-            binding_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1, imports)
+            binding_wrappers(&out, s, def, at, imports)
         }
     }
     if json {
@@ -249,10 +248,10 @@ fn readable_component(s: Syntax, def: Foreign, types: BuiltinTypes) -> Bool {
     if !has_world {
         return false
     }
-    var resources = List<String>()
+    var resources = Set<String>()
     for member in def.members {
         if member.kind == Resource {
-            resources.push(member.name.text)
+            resources.add(member.name.text)
         }
     }
     for member in def.members {
@@ -276,7 +275,7 @@ fn readable_component(s: Syntax, def: Foreign, types: BuiltinTypes) -> Bool {
 fn canonical(
     s: Syntax,
     ty: NodeId?,
-    resources: List<String>,
+    resources: Set<String>,
     top: Bool,
     types: BuiltinTypes,
 ) -> Bool {
@@ -377,6 +376,7 @@ fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign, item: Int) 
         .members
         .filter(fn(member) { member.kind == Resource })
         .map(fn(member) { member.name.text })
+        .to_set()
     for index in 0..def.members.len() {
         let member = def.members[index]
         match member.kind {
@@ -415,7 +415,7 @@ fn wrapped(
     member: Member,
     instance: String?,
     slot: (Int, Int, Int),
-    resources: List<String>,
+    resources: Set<String>,
 ) {
     var params = match instance {
         Some(name) => [Param(label: "instance", passing: Read, ty: Named(name))]
@@ -452,7 +452,7 @@ fn wrapped(
     )
 }
 
-fn resource_path(s: Syntax, ty: NodeId?, resources: List<String>) -> List<String>? {
+fn resource_path(s: Syntax, ty: NodeId?, resources: Set<String>) -> List<String>? {
     let node = ty ?? return None
     let name = bare_name(s, ty) ?? return None
     if resources.contains(name) { Some(foreign.words_of(s, node)) } else { None }
@@ -493,7 +493,7 @@ fn crosses(
     if first_word(member, "symbol").is_none() {
         return false
     }
-    let owned = resources.map(fn(word) { word.text })
+    let owned = resources.map(fn(word) { word.text }).to_set()
     let callback = match foreign.find_clause(member.clauses, "callbacks") {
         Some(found) if found.words.len() == 5 && found.words[0].text != "none" =>
             Some(found.words[0].text)
@@ -579,23 +579,22 @@ fn binding_wrappers(
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
     add(&out, def.name.text, def, at, Value(kind))
     let resources = resource_clauses(def)
-    let owned = resources.map(fn(word) { word.text })
+    let owned = resources.map(fn(word) { word.text }).to_set()
     let failure = from_code(def, imports)
     let twin = foreign.twin(def)
+    var transferred = Set<String>()
+    for clause in def.clauses {
+        if clause.key.text == "resource" && clause.words.len() == 5
+            && clause.words[3].text == "transfer"
+            && clause.words[4].text == "yes" {
+            transferred.add(clause.words[0].text)
+        }
+    }
     for index in 0..resources.len() {
         let word = resources[index]
         let place = (word.start, word.end)
         structure(&out, word.text, def, place, ("handle", Named("Int")), true)
-        let transfer = def
-            .clauses
-            .any(
-                fn(clause) {
-                    clause.key.text == "resource" && clause.words.len() == 5
-                        && clause.words[0].text == word.text
-                        && clause.words[3].text == "transfer"
-                        && clause.words[4].text == "yes"
-                },
-            )
+        let transfer = transferred.contains(word.text)
         out.items[out.items.len() - 1].transfer = Some(transfer)
         close(&out, def, place, "owner", word.text)
         out.items[out.items.len() - 1].wrapper = Some(
@@ -628,7 +627,7 @@ fn native_result(
     s: Syntax,
     member: Member,
     failure: List<String>,
-    resources: List<String>,
+    resources: Set<String>,
 ) -> NativeResult? {
     let written = foreign.result_type(s, member.node)
     match first_word(member, "returns") {
@@ -797,10 +796,6 @@ fn first_text(words: List<Word>, at: Int) -> String {
 
 /// Whether no name is empty and none repeats another.
 fn distinct(names: List<String>) -> Bool {
-    for index in 0..names.len() {
-        if names[index] == "" || names[0..index].contains(names[index]) {
-            return false
-        }
-    }
-    true
+    let seen = names.to_set()
+    seen.len() == names.len() && !seen.contains("")
 }

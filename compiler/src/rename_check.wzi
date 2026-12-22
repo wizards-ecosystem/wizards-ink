@@ -14,9 +14,6 @@ import world
 import world.World
 
 pub fn ready(snapshot: Snapshot) -> Result<(), String> {
-    if let Some(what) = snapshot.analysis.pending {
-        return Err("not-renamable: the project analysis is incomplete ({what})")
-    }
     for issues in snapshot.analysis.issues {
         if issues.any(fn(issue) { !issue.warning }) {
             return Err(
@@ -28,9 +25,6 @@ pub fn ready(snapshot: Snapshot) -> Result<(), String> {
 }
 
 pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
-    if let Some(what) = after.analysis.pending {
-        return Err("rename-collision: the recheck could not settle the project ({what})")
-    }
     for index in 0..after.units.len() {
         for issue in diagnostics.ordered(after.analysis.issues[index]) {
             if !issue.warning {

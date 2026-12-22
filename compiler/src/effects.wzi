@@ -14,6 +14,7 @@ import holds
 import generated
 import outline
 import linear
+import meter.Meter
 import report
 import report.Diagnostic
 import storage
@@ -80,13 +81,14 @@ pub fn check(
     shapes: crossing.Shapes,
     held: holds.Holds,
     reporting: Bool,
+    meter: inout Meter,
 ) -> Checked {
-    var p = program(found, units, modules, cleanup, shapes, held, reporting)
-    let graph = calls_of(p)
-    var functions = solve(&p, graph)
+    var p = program(found, units, modules, cleanup, shapes, held, reporting, &meter)
+    let graph = calls_of(p, &meter)
+    var functions = solve(&p, graph, &meter)
     var tests = List<Summary>()
     for at in 0..found.tests.len() {
-        tests.push(summarize_test(p, functions, at))
+        tests.push(summarize_test(p, functions, at, &meter))
     }
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
@@ -96,9 +98,9 @@ pub fn check(
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
         var stored = units.map(fn(_) { List<Diagnostic>() })
-        let erased = stored_values(p, analysis, &stored)
-        clauses(p, analysis, erased, &diagnostics)
-        ceilings(p, analysis, &diagnostics)
+        let erased = stored_values(p, analysis, &stored, &meter)
+        clauses(p, analysis, erased, &diagnostics, &meter)
+        ceilings(p, analysis, &diagnostics, &meter)
         for unit in 0..stored.len() {
             diagnostics[unit].extend(stored[unit])
         }
@@ -215,6 +217,7 @@ fn program(
     shapes: crossing.Shapes,
     held: holds.Holds,
     reporting: Bool,
+    meter: inout Meter,
 ) -> Program {
     var p = Program(
         found,
@@ -241,6 +244,9 @@ fn program(
                 }
                 OfConstant(id) => {
                     for name in body.names {
+                        if !meter.charge(p.constants[id].functions.len(), 0) {
+                            break
+                        }
                         match name {
                             Some(ConstantRef(other)) => references[id].push(other)
                             _ => retain(&p.constants[id], found, name)
@@ -249,7 +255,7 @@ fn program(
                 }
             }
             let captures = if reporting {
-                crossing.stored(found, shapes, units[index].syntax, body)
+                crossing.stored(found, shapes, units[index].syntax, body, &meter)
             } else {
                 Map<Int, crossing.Refused>()
             }
@@ -299,9 +305,10 @@ fn program(
 
 /// Storing a function is distinct from exercising its authority. Its declared type
 /// supplies the row at the call, while its implementation identifies foreign code.
-fn held_evidence(r: Reading, held: Held) -> Summary {
+fn held_evidence(r: Reading, w: inout Walk, held: Held) -> Summary {
     var found = Summary(..nothing(), ambient: held.ambient)
     for id in held.functions {
+        w.joined += 1 + breadth(found) + breadth(r.summaries[id])
         found.ambient = union(found.ambient, r.summaries[id].ambient)
         found.evidence = merged(found.evidence, r.summaries[id].evidence)
     }
@@ -325,6 +332,11 @@ fn nothing() -> Summary {
 
 fn incomplete() -> Summary {
     Summary(..nothing(), incomplete: true)
+}
+
+fn breadth(found: Summary) -> Int {
+    found.ground.len() + found.ambient.len() + found.cleanup.len() + found.origins.len()
+        + found.evidence.len()
 }
 
 fn join(left: Summary, right: Summary) -> Summary {
@@ -493,14 +505,18 @@ struct Walk {
     slots: Map<(Int, Int), Summary>
     read: Set<(Int, Int)>
     again: Bool
+    /// The parts of every summary joined since the meter was last charged.
+    joined: Int
 }
 
 fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
     let body = p.bodies[at]
     let s = p.units[body.module - p.found.hosts].syntax
-    var flags = List<Bool>()
-    for slot in 0..body.slots.len() {
-        flags.push(forwarded.contains(slot))
+    var flags = body.slots.map(fn(_) { false })
+    for slot in forwarded {
+        if slot < flags.len() {
+            flags[slot] = true
+        }
     }
     let frames = storage.frames(s, body)
     Site(
@@ -558,7 +574,7 @@ fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
 /// are read before it, repeated while a slot read in a pass grows later in it.
-fn walk(r: Reading) -> Walk {
+fn walk(r: Reading, meter: inout Meter) -> Walk {
     let block = r.site.block
     let low = block.index - r.site.s.tree.size[block.index] + 1
     var w = Walk(
@@ -568,12 +584,17 @@ fn walk(r: Reading) -> Walk {
         slots: Map<(Int, Int), Summary>(),
         read: Set<(Int, Int)>(),
         again: true,
+        joined: 0,
     )
     while w.again {
         w.again = false
         w.values = []
-        for _ in 0..r.site.body.types.len() {
+        let rows = r.site.body.types.len()
+        for _ in 0..rows {
             w.values.push(None)
+        }
+        if !meter.charge(4 * rows, 64 * rows) {
+            break
         }
         w.frames = Map<Int, Summary>()
         w.read = Set<(Int, Int)>()
@@ -584,6 +605,10 @@ fn walk(r: Reading) -> Walk {
         }
         for index in low..block.index + 1 {
             visit(r, &w, NodeId(index))
+            if !meter.charge(w.joined, 0) {
+                return w
+            }
+            w.joined = 0
         }
     }
     w
@@ -746,7 +771,7 @@ fn named(
         ConstantRef(id) =>
             join(
                 structural(r.p.found, ty, w.rows) ?? nothing(),
-                held_evidence(r, r.p.constants[id]),
+                held_evidence(r, &w, r.p.constants[id]),
             )
         LocalSlot(slot) => slot_value(r, &w, (frame, slot))
         CaptureIndex(index) => match captured(r.site, frame, index) {
@@ -813,12 +838,16 @@ fn place_of(site: Site, frame: Int, found: Resolution?) -> (Int, Int)? {
 }
 
 fn absorb(w: inout Walk, frame: Int, found: Summary) {
-    w.frames[frame] = join(w.frames[frame] ?? nothing(), Summary(..found, capture: None))
+    let held = w.frames[frame] ?? nothing()
+    w.joined += breadth(held) + breadth(found)
+    w.frames[frame] = join(held, Summary(..found, capture: None))
 }
 
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
     let before = w.slots[place]
-    let after = join(before ?? nothing(), found)
+    let held = before ?? nothing()
+    w.joined += breadth(held) + breadth(found)
+    let after = join(held, found)
     if before != Some(after) {
         w.slots[place] = after
         if w.read.contains(place) {
@@ -903,7 +932,8 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     if let Some(written) = r.p.defaults[(callee, param)] {
-                        absorb(&w, frame, held_evidence(r, written.held))
+                        let evidence = held_evidence(r, &w, written.held)
+                        absorb(&w, frame, evidence)
                     }
                 }
             }
@@ -914,7 +944,9 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             }
             for proof in call.evidence {
                 if let typed.Evidence.ByConformance(id) = proof {
-                    for implementation in r.p.found.conformances[id].implementations {
+                    let implementations = r.p.found.conformances[id].implementations
+                    w.joined += implementations.len()
+                    for implementation in implementations {
                         if let Some(index) = implementation {
                             absorb(
                                 &w,
@@ -1015,13 +1047,18 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
 
 /// A function's summary: its typed body walked, or, for one with no body the checker typed, such as
 /// one written without a block, an incomplete one, as stage 0 reads a missing body.
-fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
+fn summarize_function(
+    p: Program,
+    summaries: List<Summary>,
+    function: Int,
+    meter: inout Meter,
+) -> Summary {
     let declared = p.found.fns[function]
     var found = match (declared.body, p.functions[function]) {
-        (Some(block), Some(at)) => walked(p, summaries, declared, block, at)
+        (Some(block), Some(at)) => walked(p, summaries, declared, block, at, &meter)
         _ => incomplete()
     }
-    found = join(found, wrapper_summary(p, declared))
+    found = join(found, wrapper_summary(p, declared, &meter))
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -1038,9 +1075,10 @@ fn walked(
     declared: world.Function,
     block: NodeId,
     at: Int,
+    meter: inout Meter,
 ) -> Summary {
     let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
-    let read = walk(Reading(p, site, summaries))
+    let read = walk(Reading(p, site, summaries), &meter)
     var found = read.frames[-1] ?? nothing()
     for index in 0..declared.defaults.len() {
         if let Some(node) = declared.defaults[index] {
@@ -1057,7 +1095,7 @@ fn walked(
 }
 
 /// Foreign reach is keyed by the original declaration and member, as its primitive is.
-fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
+fn wrapper_summary(p: Program, declared: world.Function, meter: inout Meter) -> Summary {
     let unit = p.units[declared.module - p.found.hosts]
     let built = outline.generated_at(unit.outline, declared.item) ?? return nothing()
     let wrapper = built.wrapper ?? return nothing()
@@ -1070,6 +1108,9 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
             generated.Wrapper.NativeClose(item, member, _) => (item, member, 0)
     }
     let node = unit.outline.items.nodes[item]
+    if !meter.charge(unit.syntax.tree.size[node.index], 0) {
+        return incomplete()
+    }
     let def = foreign.read(unit.syntax, node)
     let (class, via, effects, slot) = if def.isolated {
         let via = match def.members.get(member) {
@@ -1127,12 +1168,17 @@ fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<I
     effects
 }
 
-fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
+fn summarize_test(
+    p: Program,
+    summaries: List<Summary>,
+    index: Int,
+    meter: inout Meter,
+) -> Summary {
     let declared = p.found.tests[index]
     let at = p.tests[index] ?? return incomplete()
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return nothing()
-    let read = walk(Reading(p, site: site_of(p, at, block, []), summaries))
+    let read = walk(Reading(p, site: site_of(p, at, block, []), summaries), &meter)
     read.frames[-1] ?? nothing()
 }
 
@@ -1142,13 +1188,16 @@ struct Calls {
     callers: List<List<Int>>
 }
 
-fn calls_of(p: Program) -> Calls {
+fn calls_of(p: Program, meter: inout Meter) -> Calls {
     var closers = Map<Int, List<Int>>()
     var edges = List<List<Int>>()
     for body in p.functions {
+        if let Some(at) = body {
+            let _ = meter.charge(p.bodies[at].types.len(), 64)
+        }
         edges.push(
             match body {
-                Some(at) => reached_by(p, p.bodies[at], &closers)
+                Some(at) => reached_by(p, p.bodies[at], &closers, &meter)
                 None => []
             },
         )
@@ -1162,7 +1211,12 @@ fn calls_of(p: Program) -> Calls {
     Calls(groups: components(edges), callers)
 }
 
-fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> List<Int> {
+fn reached_by(
+    p: Program,
+    body: Body,
+    closers: inout Map<Int, List<Int>>,
+    meter: inout Meter,
+) -> List<Int> {
     var reached = Set<Int>()
     for frame in plans(p, body) {
         for ty in frame.types {
@@ -1173,6 +1227,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         match body.names[row] {
             Some(FunctionRef(callee)) => reached.add(callee)
             Some(ConstantRef(id)) => {
+                let _ = meter.charge(p.constants[id].functions.len(), 0)
                 for named in p.constants[id].functions {
                     reached.add(named)
                 }
@@ -1185,7 +1240,9 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         }
         for proof in call.evidence {
             if let typed.Evidence.ByConformance(id) = proof {
-                for implementation in p.found.conformances[id].implementations {
+                let implementations = p.found.conformances[id].implementations
+                let _ = meter.charge(implementations.len(), 0)
+                for implementation in implementations {
                     if let Some(index) = implementation {
                         reached.add(index)
                     }
@@ -1197,6 +1254,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     let written = p.defaults[(callee, param)] ?? continue
+                    let _ = meter.charge(written.held.functions.len(), 0)
                     for named in written.held.functions {
                         reached.add(named)
                     }
@@ -1209,7 +1267,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
 
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
-fn solve(p: inout Program, graph: Calls) -> List<Summary> {
+fn solve(p: inout Program, graph: Calls, meter: inout Meter) -> List<Summary> {
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
         if let Some(ClosedByBuiltin(id)) = info.close {
@@ -1221,6 +1279,7 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
                     def,
                     builtin.signature,
                     builtin.cleanup,
+                    &meter,
                 )
             }
         }
@@ -1246,12 +1305,19 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
         }
         while let Some(member) = pending.pop() {
             queued[member] = false
-            let next = summarize_function(p, summaries, member)
+            let next = summarize_function(p, summaries, member, &meter)
             let grew = next != summaries[member]
             if next.cleanup != summaries[member].cleanup {
                 if let Some(def) = holds.retired_resource(p.found, member) {
                     let signature = p.found.fns[member].signature
-                    holds.require_cleanup(p.found, &p.held, def, signature, next.cleanup)
+                    holds.require_cleanup(
+                        p.found,
+                        &p.held,
+                        def,
+                        signature,
+                        next.cleanup,
+                        &meter,
+                    )
                 }
             }
             summaries[member] = next
@@ -1493,6 +1559,7 @@ fn clauses(
     analysis: Analysis,
     erased: Bool,
     diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
 ) {
     var carried = List<Int>()
     for builtin in p.found.builtins {
@@ -1505,6 +1572,10 @@ fn clauses(
         }
         let at = written(p, function) ?? continue
         let declared = p.found.fns[function]
+        let compared = found.ground.len() * declared.signature.effects.len()
+        if !meter.charge(2 * p.found.effects.len() + compared, 0) {
+            break
+        }
         let checked = if declared.public {
             public_clause(p.found, declared, found.ground, at)
         } else {
@@ -1721,7 +1792,12 @@ fn private_clause(
 
 /// Each implementation's ground set under its requirement's ceiling, reported at the
 /// implementation's name.
-fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnostic>>) {
+fn ceilings(
+    p: Program,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
+) {
     for conformance in p.found.conformances {
         let contract = conformance.conformed ?? continue
         let contract_info = p.found.interfaces[contract]
@@ -1736,6 +1812,9 @@ fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnos
             }
             let requirement = contract_info.requirements[index]
             let ceiling = requirement.signature.effects
+            if !meter.charge(ceiling.len() * found.ground.len(), 0) {
+                return
+            }
             let missing = effect_rows.outside(
                 p.found.effect_forest,
                 ceiling,
@@ -1768,6 +1847,7 @@ fn stored_values(
     p: Program,
     analysis: Analysis,
     diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
 ) -> Bool {
     var erased = false
     for index in 0..p.bodies.len() {
@@ -1792,7 +1872,7 @@ fn stored_values(
         }
         let site = site_of(p, index, body.root, forwarded)
         let reading = Reading(p, site, summaries: analysis.functions)
-        let found = walk(reading)
+        let found = walk(reading, &meter)
         dirty_callbacks(reading, found, callbacks, &diagnostics)
         var reported = Set<Int>()
         for (source, ceiling) in flows {
@@ -1800,8 +1880,14 @@ fn stored_values(
                 if reported.contains(value.index) {
                     continue
                 }
+                let ground = valued(reading, found, Some(value)).map(breadth) ?? 0
+                let held = ceiling.map(fn(ids) { ids.len() }) ?? 0
+                if !meter.charge(ground * (1 + held), 0) {
+                    return erased
+                }
                 let issue = beyond_row(reading, found, value, ceiling) ?? continue
                 emit(&diagnostics, p.found, body.module, issue)
+                let _ = meter.charge(2 * p.found.effects.len(), 0)
                 reported.add(value.index)
                 erased = true
             }

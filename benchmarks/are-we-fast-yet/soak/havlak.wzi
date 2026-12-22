@@ -1,3 +1,5 @@
+// Rewritten in Wizzy from the Havlak benchmark of Are We Fast Yet. Copyright 2011 Google Inc., Apache License 2.0.
+
 import std.env
 
 let unvisited = 2147483647

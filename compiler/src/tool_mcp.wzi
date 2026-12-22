@@ -944,7 +944,7 @@ fn tool_call(
     var request = query_accounting.new(limits)
     var candidate = connection
     let outcome = dispatch(caps, &candidate, tool, fields, &request)
-    if let Some(field) = request.stopped {
+    if let Some(field) = request.meter.stopped {
         return tool_reply(connection, id, refusal(limits, field))
     }
     let result = tool_result(connection.phase, outcome)

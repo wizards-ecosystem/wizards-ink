@@ -93,3 +93,9 @@ open from their first commits, with explicit experimental status and no compatib
 - A secret or personal datum is found in the published tree or its tags: rotate it and reopen the history question.
 - A stranger's pull request reaches a self-hosted runner.
 - A claim in README or on the site is found false at the published commit.
+
+**Amended 2026-12-21 (item 5 and the Tooling line).** No self-hosted runner is registered: the last one went
+offline on 2026-12-14, and every workflow job now runs on GitHub's standard runners, which are free for a
+public repository and skipped in a private one. Item 5 reads: a pull request runs only on GitHub's own
+runners, with a read-only token and no secret. The danger it guarded against, a stranger's code on a machine
+the project owns, cannot arise without one, and adding such a runner reopens this item.

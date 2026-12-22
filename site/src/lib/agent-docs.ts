@@ -1,4 +1,4 @@
-import { sitePublicDocs } from "../../scripts/site-metadata.mjs";
+import { sitePublic, sitePublicDocs } from "../../scripts/site-metadata.mjs";
 
 export type AgentDoc = {
   id: string;
@@ -17,7 +17,8 @@ export const writerSections = [
 ] as const;
 
 export const optionalIds = [
-  ...(sitePublicDocs() ? ["downloads", "community", "project/license"] : []),
+  ...(sitePublic() ? ["downloads"] : []),
+  ...(sitePublicDocs() ? ["community", "project/license"] : []),
   "design",
   "design/decisions",
   "project/status",

@@ -1101,6 +1101,9 @@ impl Vm<'_> {
             Op::TupleWrite(root, path, source, source_path, _) => {
                 let site = Site { module, span };
                 let value = self.swap_tuple_reg(base, source, source_path, Value::unit(), site)?;
+                if path == 0 && !info.shadows.is_empty() {
+                    self.forget_shadow(index, base, root);
+                }
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
                 {

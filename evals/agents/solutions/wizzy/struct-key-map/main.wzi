@@ -1,0 +1,26 @@
+import std.io
+
+struct Date {
+    month: Int
+    day: Int
+}
+
+fn parse(text: String) -> Date {
+    let parts = text.split("-")
+    Date(month: parts[0].parse_int().unwrap(), day: parts[1].parse_int().unwrap())
+}
+
+fn main() -> Result<(), Utf8Error> uses io {
+    var people = Map<Date, List<String>>()
+    while let Some(line) = try io.read_line() {
+        let fields = line.split(" ")
+        let date = parse(fields[1])
+        var names = people[date] ?? []
+        names.push(fields[0])
+        people[date] = names
+    }
+    for (date, names) in people {
+        print("{date.month}-{date.day}: {names.join(", ")}")
+    }
+    Ok(())
+}

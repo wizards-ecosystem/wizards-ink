@@ -7,7 +7,6 @@ import entry.Selection
 import language
 import loader
 import loader.Module
-import lower_world.Unlowered
 import manifest
 import names
 import names.NameClass
@@ -714,18 +713,24 @@ fn checked(
         }
     }
     try program_limits.admit(&request, modules, program, entry)
-    let declaration = driver.declare_with_imports(modules, program, language, retained)
-    let analysis = match driver.analyze_partial(
+    let declaration = driver.declare_with_imports(
+        modules,
+        program,
+        language,
+        retained,
+        &request.meter,
+    )
+    try query_accounting.standing(request)
+    let analyzed = driver.analyze(
         declaration,
         selection,
         language,
         0,
         if every_body { Every } else { Reached(count) },
-    ) {
-        Ok(analysis) => analysis
-        Err(Unlowered.Broken(why)) => return Err(why)
-        Err(Unlowered.NotYet(what)) => return Err("not-yet {what}")
-    }
+        &request.meter,
+    )
+    try query_accounting.standing(request)
+    let analysis = try analyzed
     if published {
         var total = 0
         for index in 0..count {

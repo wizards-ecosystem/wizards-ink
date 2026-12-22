@@ -2,6 +2,7 @@ import std.json
 import linear
 import linear.Ownership
 import query_authority
+import query_accounting
 import query_accounting.Request
 import query_facts
 import query_facts.Cursor
@@ -33,16 +34,23 @@ pub struct Answer {
     fits: List<Fit>
 }
 
-pub fn all(snapshot: Snapshot) -> List<json.Value> {
+pub fn all(
+    snapshot: Snapshot,
+    request: inout Request,
+) -> Result<List<json.Value>, String> {
+    let found = snapshot.analysis.program.world
     var holes = List<json.Value>()
     for index in 0..snapshot.count {
         for hole in query_facts.holes_in(snapshot, index) {
+            let names = found.fns.len() + found.consts.len() + found.defs.len()
+            let body = snapshot.modules[index].outlined.text.byte_count()
+            try query_accounting.charge(&request, names + body, 256 * names)
             holes.push(
                 tool_json.object(fields(snapshot, describe(snapshot, index, hole))),
             )
         }
     }
-    holes
+    Ok(holes)
 }
 
 pub fn at(
@@ -91,11 +99,12 @@ fn rank(
     itself: String?,
 ) -> List<Fit> {
     let expected = expected ?? return []
+    let admitted = allowed.to_set()
     var pool = found.types
     var ranked = List<((Int, Int, Int, String), Fit)>()
     for symbol in candidates {
         if Some(symbol.name) == itself
-            || !symbol.required.all(fn(item) { allowed.contains(item) }) {
+            || !symbol.required.all(fn(item) { admitted.contains(item) }) {
             continue
         }
         let ty = value_type(found, &pool, symbol.meaning) ?? continue

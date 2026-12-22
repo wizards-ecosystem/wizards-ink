@@ -38,8 +38,10 @@ proof conflict, or reproducible measurement. The owner resolves the conflict by 
 2. recording an explicit limitation and moving the work to its owning milestone; or
 3. accepting a superseding or amending ADR before the conflicting behavior lands.
 
-Review disagreements follow the same evidence-based path. Conduct or safety concerns
-may be raised privately to the owner, separately from a proposal's technical merits.
+Review disagreements follow the same evidence-based path. A conduct concern is separate from
+a proposal's technical merits. To raise one privately, use the
+[private reporting form](https://github.com/wizards-ecosystem/wizards-ink/security/advisories/new)
+described in [SECURITY.md](SECURITY.md).
 
 ## Supersession
 

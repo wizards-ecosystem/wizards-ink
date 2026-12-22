@@ -1,0 +1,27 @@
+---
+title: Downloads
+description: Wizzy release targets, platform archives, and the installation guide.
+---
+
+import ReleaseStatus from "../../../components/ReleaseStatus.astro";
+
+<ReleaseStatus />
+
+[Release archives](https://github.com/wizards-ecosystem/wizards-ink/releases) ·
+[wzi on crates.io](https://crates.io/crates/wzi) ·
+[Installation](../learn/installation/) ·
+[Verify a download](../project/release-integrity/)
+
+The first preview offers x86-64 Linux only:
+
+| System | Architecture      | Release target              | Archive   | Release check           |
+| ------ | ----------------- | --------------------------- | --------- | ----------------------- |
+| Linux  | x86-64, GNU libc  | `x86_64-unknown-linux-gnu`  | `.tar.gz` | First project and build |
+| Linux  | x86-64, musl libc | `x86_64-unknown-linux-musl` | `.tar.gz` | First project and build |
+
+There is no archive for Arm64 Linux, macOS or Windows. The archives carry the compiler written in Wizzy, and that compiler can be linked only for x86-64 Linux ([ADR-0244](../design/decisions/0244-the-first-preview-offers-x86-64-linux-only/)). [Installation](../learn/installation/#build-from-source) says what is known about building the Rust compiler from source on Windows and macOS.
+
+The release workflow builds both archives on Ubuntu 24.04, extracts them there and runs the [first project](../learn/first-project/) with each. "Build" means the check also links a standalone executable with `wzi build`. The linker in both archives needs GNU libc, so `wzi build` does not work on a system that has only musl, such as Alpine. The GNU archive needs glibc 2.39 or newer, the version Ubuntu 24.04 has: `wzi` itself is static, and the program host beside it is not. No older distribution and no musl-only system has been tried.
+
+Archive names follow `wzi-VERSION-TARGET`. The language skill archive is named
+`wizzy-language-skill-VERSION.zip`.

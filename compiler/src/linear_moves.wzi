@@ -19,6 +19,8 @@ pub struct Change {
 pub struct Moves {
     status: List<Status>
     below: List<Set<Int>>
+    /// How many times each place, or one below it, stopped or began being live.
+    changes: List<Int>
     trail: List<Change>
 }
 
@@ -28,13 +30,14 @@ pub struct Arm {
 }
 
 pub fn new() -> Moves {
-    Moves(status: [], below: [], trail: [])
+    Moves(status: [], below: [], changes: [], trail: [])
 }
 
 pub fn ensure(moves: inout Moves, place: Int) {
     while moves.status.len() <= place {
         moves.status.push(Live)
         moves.below.push(Set<Int>())
+        moves.changes.push(0)
     }
 }
 
@@ -104,8 +107,10 @@ fn write(moves: inout Moves, places: Places, place: Int, status: Status) {
     if (before == Live) == (status == Live) {
         return
     }
+    moves.changes[place] += 1
     var at = places.parents[place]
     while at >= 0 {
+        moves.changes[at] += 1
         if status == Live {
             let _ = moves.below[at].remove(place)
         } else {

@@ -20,16 +20,16 @@ each mechanism comes from.
 ## What works today?
 
 The compiler, the bytecode VM behind `wzi run` and `wzi test`, the formatter, the language
-server and the package tools work from a source build. `wzi build` produces standalone
+server and the package tools work. `wzi build` produces standalone
 native executables on x86-64 Linux. Packages resolve against a directory registry on your
-own disk; nothing fetches packages over a network. No toolchain has been released, the
+own disk; nothing fetches packages over a network. [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases) lists every published version, the
 latest milestone is held on one Linux host, and [project status](../status/) lists every
 limitation. The [language tour](../../learn/writing-wizzy/) shows the language through
 programs from the compiler's test corpus.
 
 ## Is it ready for production?
 
-No. Wizzy is experimental and pre-release. Source compatibility between development commits
+No. Wizzy is experimental. Source compatibility between development commits
 is not promised ([versioning](../versioning/)), there is no operating-system sandbox
 ([security model](../../reference/security-model/)), and the scheduler runs on one host
 thread.

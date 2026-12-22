@@ -153,3 +153,5 @@ there were commercial leverage to protect.
 **Amended 2026-11-10.** The owner withdrew decision 5: while Wizzy is unreleased the dependency licence set is not a gated contract, so no `deny.toml` exists and CI runs no licence check.
 
 **Amended 2026-12-19 by [ADR-0240](0240-a-built-program-carries-the-runtimes-notices-and-every-crate-carries-the-trademark-policy.md).** Three statements are corrected: an executable that contains the runtime is a copy under `MIT OR Apache-2.0` and its distributor ships the notices; relicensing needs every contributor's consent only when it drops the permissive notices; the readiness boxes for a licence and an inventory are met by the licence texts and the generated inventory, not by decisions 3 and 5.
+
+**Amended 2026-12-21 (the permission route in Interactions).** No private owner channel exists and no contact address is published. A permission request goes to a public issue, and [SECURITY.md](../../SECURITY.md) no longer defers an address to the Gate 2 record: its private route is GitHub's private vulnerability reporting.

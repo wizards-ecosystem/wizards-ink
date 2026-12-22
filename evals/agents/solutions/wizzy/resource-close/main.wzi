@@ -1,0 +1,50 @@
+resource Transaction {
+    name: String
+    balance: Int
+    complete: Bool
+}
+
+fn begin(name: String, balance: Int) -> Transaction uses io {
+    print("begin {name}")
+    Transaction(name: name, balance: balance, complete: false)
+}
+
+fn close(tx: Transaction) uses io {
+    let Transaction(name, balance, complete) = tx
+    print(if complete { "commit {name} at {balance}" } else { "rollback {name}" })
+}
+
+fn apply(tx: inout Transaction, amount: Int) -> Result<(), String> uses io {
+    if tx.balance + amount < 0 {
+        return Err("short by {-(tx.balance + amount)}")
+    }
+    tx.balance += amount
+    Ok(())
+}
+
+fn transfer(name: String, balance: Int, amounts: List<Int>) -> Result<Int, String>
+    uses io
+{
+    var tx = begin(name, balance)
+    for amount in amounts {
+        try apply(&tx, amount)
+    }
+    tx.complete = true
+    let reached = tx.balance
+    close(tx)
+    Ok(reached)
+}
+
+fn main() uses io {
+    var balance = 100
+    for (name, amounts) in [("rent", [-30, 20]), ("trip", [-60, -50, 40])] {
+        match transfer(name, balance, amounts) {
+            Ok(left) => {
+                balance = left
+                print("{name} left {left}")
+            }
+            Err(error) => print("{name} failed: {error}")
+        }
+    }
+    print("balance {balance}")
+}
