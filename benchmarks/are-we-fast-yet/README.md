@@ -1,29 +1,29 @@
 # Are We Fast Yet, in Wizzy
 
-These are Wizzy ports of the Are We Fast Yet benchmarks: fourteen programs written against a
+These are Wizzy ports of twelve Are We Fast Yet benchmarks: programs written against a
 small common core of language features, with porting rules that keep the algorithm, the work done
-and the verified result the same in every language. The macro benchmarks are CD, DeltaBlue,
-Havlak, Json and Richards; the micro benchmarks are Bounce, List, Mandelbrot, NBody, Permute,
-Queens, Sieve, Storage and Towers.
+and the verified result the same in every language. The macro benchmarks are CD, Havlak and Json;
+the micro benchmarks are Bounce, List, Mandelbrot, NBody, Permute, Queens, Sieve, Storage and
+Towers. The suite's other two macro benchmarks are left out, because nothing we found permits
+redistributing a port of them, so this directory is not the whole suite.
 
 Stefan Marr, Benoit Daloze and Hanspeter Mössenböck, "Cross-Language Compiler Benchmarking: Are
 We Fast Yet?", DLS 2016, [doi:10.1145/2989225.2989232](https://doi.org/10.1145/2989225.2989232).
 The reference implementations and their notices are in [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet).
-The [Wizzy third-party notices](../../THIRD-PARTY.md) record the terms for the ports and
-the unresolved redistribution permission for Richards and DeltaBlue.
+The [Wizzy third-party notices](../../THIRD-PARTY.md) record the terms for the ports.
 
 ## Running one
 
 From the repository root:
 
 ```sh
-wzi run benchmarks/are-we-fast-yet/richards.wzi
+wzi run benchmarks/are-we-fast-yet/queens.wzi
 wzi run benchmarks/are-we-fast-yet/mandelbrot.wzi -- 500
 ```
 
 The argument is the suite's inner-iteration count, the problem size. Without it a program runs
 the smallest size the suite verifies: 1, or 2 aircraft for CD. A run prints the benchmark, the
-size and `ok`, as `Richards 1 ok`, and exits 1 with a message when the result is not the suite's
+size and `ok`, as `Queens 1 ok`, and exits 1 with a message when the result is not the suite's
 expected value or the suite verifies no result for that size. The suite's timing harness is not
 ported: time a run from outside. The corpus runner runs each program once at its smallest size on
 the VM and on native code. Havlak takes too long for the debug-build corpus run, so it lives in
@@ -48,11 +48,6 @@ A Java exception is a panic, or a `Result` where the suite raises a parse error.
 - **Bounce, List, Mandelbrot, Permute, Queens, Sieve, Storage, Towers:** none beyond the rules
   above; a linked node's `next` is an `Option` of the node value.
 - **NBody:** bodies are a `List` updated in place by index.
-- **Richards:** tasks and packets are tables; each task's private record and its function are
-  one `TaskData` enum, so the scheduler matches on it instead of calling a stored closure.
-- **DeltaBlue:** variables and constraints are tables; the four constraint classes are one
-  `Kind` enum; strengths are named constants instead of a symbol dictionary; the unsatisfied
-  list is sorted by the prelude's stable sort.
 - **Havlak:** blocks, loops and union-find nodes are tables; the DFS numbering is a `Map`.
 - **Json:** the value classes are one `JsonValue` enum and a parse error is a `Result`.
 - **CD:** the red-black tree is a node table; Float is finite, so an axis with no motion uses

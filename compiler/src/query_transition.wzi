@@ -226,8 +226,7 @@ fn version(
     let valid = issues.all(fn(row) { row.issue.warning })
     let declaration = id.map(fn(function) { describe(snapshot, index, function) })
     let complete =
-        snapshot.analysis.pending.is_none()
-            && declaration.map(fn(function) { !function.callable.unknown }) == Some(true)
+        declaration.map(fn(function) { !function.callable.unknown }) == Some(true)
             && issues.all(
                 fn(row) {
                     row.issue.warning

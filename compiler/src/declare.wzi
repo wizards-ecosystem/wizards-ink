@@ -8,6 +8,7 @@ import entail.Entailment
 import generated
 import foreign
 import foreign_trees
+import infer
 import inhabited
 import outline
 import outline.ItemKind
@@ -85,7 +86,8 @@ pub struct Check {
 
 /// The type parameters a type is read under and the module it is read in. A body's type is held
 /// to its arguments' bounds `now`, against the derived traits, and a failing argument lowers as the
-/// error type; a signature's requirements are checked once every signature is known.
+/// error type; a signature's requirements are checked once every signature is known. A function type
+/// written without a row has the empty one in a signature and `infer.unread` in a body.
 pub struct Reading {
     module: Int
     generics: Generics
@@ -169,7 +171,7 @@ pub fn declare(
         d.json = d.units[index].key == ModuleKey(package: "std", name: "json")
         lower_signatures(&d)
     }
-    let solved = traits.solve(d.world)
+    let solved = traits.solve(d.world, &d.world.types.meter)
     for index in 0..d.units.len() {
         d.at = index
         let module = module_of(d, index)
@@ -204,7 +206,7 @@ pub fn declare(
         derive_codecs(&d, json, solved)
     }
     number_conformances(&d.world)
-    for (module, diagnostic) in inhabited.check(d.world) {
+    for (module, diagnostic) in inhabited.check(d.world, &d.world.types.meter) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
     (Declared(world: d.world, diagnostics: d.diagnostics, solved), d.units)
@@ -830,6 +832,7 @@ fn binding_names(d: inout Declarer) {
         }
         if let Some(error) = header_word(def, "error") {
             let called = generated.from_code(def, found.outline.imports)
+            let _ = d.world.types.meter.charge(d.world.fns.len(), 0)
             if let Some(message) = error_refusal(d.world, module, error.text, called) {
                 complain(&d, "foreign-clause-name", error.start, error.end, message)
             }
@@ -1056,6 +1059,7 @@ fn implement(d: inout Declarer, s: Syntax, node: NodeId, conformance: Int, id: I
     }
     let name = d.world.fns[id].name
     let word = item_name(s, node)
+    let _ = d.world.types.meter.charge(contract.requirements.len(), 0)
     match contract.requirements.map(fn(requirement) { requirement.name }).index_of(name) {
         None =>
             complain(
@@ -1493,6 +1497,7 @@ fn interface_bounds(
                 allowed,
                 reading,
             ) {
+                let _ = d.world.types.meter.charge(witnesses.len(), 0)
                 let repeated = witnesses.any(
                     fn(witness) {
                         witness.param == offset + index && witness.wanted == contract
@@ -1817,21 +1822,24 @@ fn resolve_paths(
     paths: List<(List<String>, Int, Int)>,
     module: Int,
 ) -> List<Int> {
-    resolve_effect_paths(d.world, paths, module, &d.diagnostics[d.at])
+    resolve_effect_paths(&d.world, paths, module, &d.diagnostics[d.at])
 }
 
 fn resolve_effect_paths(
-    world: World,
+    world: inout World,
     paths: List<(List<String>, Int, Int)>,
     module: Int,
     diagnostics: inout List<Diagnostic>,
 ) -> List<Int> {
-    var found = List<Int>()
+    var found = Set<Int>()
     for (segments, start, end) in paths {
         let text = segments.join(".")
         match resolve_effect(world, module, segments) {
             Some(id) => {
                 let known = world.effects[id]
+                if !known.declared && !world.types.meter.charge(world.effects.len(), 0) {
+                    break
+                }
                 if !effect_rows.visible(world, id, module) {
                     let owner = world.modules[known.owner].name
                     diagnostics.push(
@@ -1842,8 +1850,8 @@ fn resolve_effect_paths(
                             "effect `{text}` is private to module `{owner}`: mark it `pub effect {known.path}` there to use it here",
                         ),
                     )
-                } else if !found.contains(id) {
-                    found.push(id)
+                } else {
+                    found.add(id)
                 }
             }
             None =>
@@ -1857,7 +1865,7 @@ fn resolve_effect_paths(
                 )
         }
     }
-    found.sorted()
+    found.to_list().sorted()
 }
 
 pub fn resolve_effect(found: World, module: Int, segments: List<String>) -> Int? {
@@ -1960,30 +1968,32 @@ pub fn lower_written(
                 }
             }
             let row = match view.child(s, node, UsesClause) {
-                Some(clause) => read_row(found, s, clause, reading.module, &diagnostics)
-                None => []
+                Some(clause) =>
+                    Row.Uses(read_row(&found, s, clause, reading.module, &diagnostics))
+                None if reading.now.is_some() => infer.unread
+                None => Row.Uses([])
             }
-            found.types.function(params, result, Row.Uses(row))
+            found.types.function(params, result, row)
         }
         _ => found.types.failed()
     }
 }
 
 fn resolve_row(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
-    read_row(d.world, s, clause, module, &d.diagnostics[d.at])
+    read_row(&d.world, s, clause, module, &d.diagnostics[d.at])
 }
 
 /// A function type's written row, held to the one spelling a `uses` clause has: sorted, with
 /// an effect and the namespaces it fills rolled up.
-pub fn read_row(
-    world: World,
+fn read_row(
+    world: inout World,
     s: Syntax,
     clause: NodeId,
     module: Int,
     diagnostics: inout List<Diagnostic>,
 ) -> List<Int> {
     let paths = effect_paths(s, clause)
-    let found = resolve_effect_paths(world, paths, module, &diagnostics)
+    let found = resolve_effect_paths(&world, paths, module, &diagnostics)
     let written = paths
         .map(
             fn(path) {
@@ -2119,6 +2129,7 @@ fn lower_bare(
     diagnostics: inout List<Diagnostic>,
     checks: inout List<Check>,
 ) -> TypeId {
+    let _ = found.types.meter.charge(reading.generics.names.len(), 0)
     if let Some(index) = reading.generics.names.index_of(name) {
         if args.len() > 0 {
             diagnostics.push(

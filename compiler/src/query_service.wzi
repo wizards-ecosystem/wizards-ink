@@ -122,6 +122,7 @@ pub fn call(
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
+    try query_accounting.charge(&request, 1, 1)
     let entry =
         query_catalogue.lookup(name)
             ?? return Err(
@@ -144,6 +145,7 @@ pub fn call_entry(
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
+    try read(service, &request)
     try query_catalogue.validate(entry, params)
     match entry.question {
         Question.Open => {
@@ -185,7 +187,7 @@ pub fn call_entry(
             }
             var holes = List<json.Value>()
             for (_, program) in service.programs {
-                holes.extend(query_holes.all(program.snapshot))
+                holes.extend(try query_holes.all(program.snapshot, &request))
             }
             Ok(json.Value.Array(holes))
         }
@@ -290,7 +292,7 @@ pub fn call_entry(
             }
             var rows = List<diagnostics.Located>()
             for (_, program) in service.programs {
-                rows.extend(try tool_sarif.checked_rows(program.snapshot))
+                rows.extend(tool_sarif.checked_rows(program.snapshot))
             }
             let found = if rows.len() > 0 {
                 try explanations(caps, input.standard, &service)
@@ -429,6 +431,28 @@ fn explanations(
     let found = try query_explanations.load(caps, standard)
     service.explanations = Some(found)
     Ok(found)
+}
+
+/// What a question costs before any source is read again: one pass over the open programs,
+/// over the effects for each function whose authority an answer shows and over their sources.
+pub fn read(service: Service, request: inout Request) -> Result<(), String> {
+    var bytes = 0
+    var rows = 0
+    for (_, program) in service.programs {
+        let found = program.snapshot.analysis.program.world
+        rows += found.fns.len() * found.effects.len()
+        let analysis = program.snapshot.analysis.effects
+        for sources in analysis.function_sources {
+            rows += sources.len()
+        }
+        for sources in analysis.test_sources {
+            rows += sources.len()
+        }
+        for module in program.snapshot.modules {
+            bytes += module.outlined.text.byte_count()
+        }
+    }
+    query_accounting.charge(&request, 1 + bytes + rows, 1 + bytes)
 }
 
 pub fn answer(

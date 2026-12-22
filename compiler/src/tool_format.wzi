@@ -34,6 +34,8 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
     let paths = parsed.positionals
     let check = parsed.flags.contains("--check")
     let machine = parsed.flags.contains("--json")
+    let _ = budget.meter.charge(1, 1)
+    tool_limits.check(machine, budget)
     let tree = match toolchain.locate(caps, named) {
         Ok(tree) => tree
         Err(why) => {

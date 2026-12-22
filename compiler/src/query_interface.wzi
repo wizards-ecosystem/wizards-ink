@@ -48,19 +48,17 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
             "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
         )
     }
-    if let Some(what) = snapshot.analysis.pending {
-        return Err("not-yet {what}")
-    }
     let found = snapshot.analysis.program.world
     var functions = Map<(Int, Int), Int>()
     for id in 0..found.fns.len() {
         let def = found.fns[id]
         functions[(def.module, def.item)] = id
     }
-    var constants = Map<(Int, String), Int>()
+    let typed = query_symbols.constant_types(snapshot)
+    var constants = Map<(Int, String), types.TypeId>()
     for id in 0..found.consts.len() {
         let def = found.consts[id]
-        constants[(def.module, def.name)] = id
+        constants[(def.module, def.name)] = typed[id] ?? continue
     }
     let hashes = try def_hash.collect(snapshot)
     let surface = Surface(items: [], hashes, functions)
@@ -101,7 +99,7 @@ pub fn key(item: Item) -> (String, String, String) {
 fn exported(
     snapshot: Snapshot,
     surface: Surface,
-    constants: Map<(Int, String), Int>,
+    constants: Map<(Int, String), types.TypeId>,
     hash: DefinitionHash,
 ) -> Result<Item?, String> {
     let found = snapshot.analysis.program.world
@@ -217,9 +215,7 @@ fn exported(
                     )
                 }
                 ItemKind.ValueDecl => {
-                    let id = constants[(module, item.name)] ?? return Err(missing)
-                    let ty =
-                        query_symbols.constant_type(snapshot, id) ?? return Err(missing)
+                    let ty = constants[(module, item.name)] ?? return Err(missing)
                     Ok(Some(Item(..item, body: interface_model.constant(found, ty))))
                 }
                 ItemKind.EffectDecl => Ok(Some(item))

@@ -2,7 +2,7 @@
 import ThemeControl from "./ThemeControl.astro";
 import BrandLogo from "./BrandLogo.astro";
 import { sitePath } from "../lib/urls";
-import { sitePublicDocs } from "../../scripts/site-metadata.mjs";
+import { sitePublic, sitePublicDocs } from "../../scripts/site-metadata.mjs";
 
 const publicDocs = sitePublicDocs();
 ---
@@ -19,12 +19,8 @@ const publicDocs = sitePublicDocs();
     <nav class="primary-nav" aria-label="Primary">
       <a href={sitePath("learn/")}>Learn</a>
       <a href={sitePath("reference/")}>Docs</a>
-      {publicDocs && (
-        <>
-          <a href={sitePath("guides/agents/")}>AI</a>
-          <a href={sitePath("downloads/")}>Downloads</a>
-        </>
-      )}
+      {publicDocs && <a href={sitePath("guides/agents/")}>AI</a>}
+      {sitePublic() && <a href={sitePath("downloads/")}>Downloads</a>}
       <a href={sitePath("project/status/")}>Status</a>
       <a href={sitePath("community/")}>Community</a>
       <a href="https://github.com/wizards-ecosystem/wizards-ink">GitHub</a>

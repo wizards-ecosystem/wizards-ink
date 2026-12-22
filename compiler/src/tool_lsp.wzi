@@ -8,6 +8,7 @@ import lsp_paths
 import lsp_queue
 import lsp_wire
 import query_accounting
+import query_accounting.Request
 import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
@@ -23,6 +24,7 @@ import query_service
 import query_service.Service
 import tool_authority
 import tool_json
+import tool_limits
 import tool_locations
 import tool_locations.Location
 import tool_locations.Position
@@ -94,6 +96,13 @@ struct PublishDiagnostics {
 struct ShowMessage {
     kind: Int as "type"
     message: String
+}
+
+/// How a message that exceeds a limit is refused: the code of its reply, or what a notification
+/// failed to do.
+struct Stop {
+    code: Int
+    context: String
 }
 
 enum Event {
@@ -314,43 +323,42 @@ fn prepare(
 ) -> (Server, List<String>)
     uses env, fs.read
 {
+    var request = query_accounting.new(input.limits)
+    var stop = Stop(code: -32803, context: "diagnostics were not published")
     var candidate = base
-    dispatch(caps, input, &candidate, message, method)
-    let why = match encode_replies(input.limits, candidate.outbox) {
-        Ok(replies) => return (Server(..candidate, outbox: []), replies)
-        Err(why) => why
+    dispatch(caps, input, &candidate, message, method, &request, &stop)
+    let replies = encode_replies(&request, candidate.outbox)
+    let field = match request.meter.stopped {
+        Some(field) => field
+        None => return (Server(..candidate, outbox: []), replies)
     }
+    let (_, why) = query_accounting.failure(input.limits, field)
     if let Some(id) = message.id {
-        return (base, [tool_rpc.error(Some(id), -32803, why)])
+        let detail = tool_limits.detail(input.limits, field)
+        return (base, [tool_rpc.error_data(id, stop.code, why, detail)])
     }
     var previous = base
     if method == Method.Initialized {
         previous.phase = Phase.Ready
     }
-    let warning = ShowMessage(
-        kind: 1,
-        message: "Wizzy: diagnostics were not published: {why}",
-    )
+    let warning = ShowMessage(kind: 1, message: "Wizzy: {stop.context}: {why}")
     (previous, [encode(Outgoing.ShowMessage(warning))])
 }
 
-fn encode_replies(
-    limits: query_accounting.Limits,
-    replies: List<Outgoing>,
-) -> Result<List<String>, String> {
-    var remaining = limits.answer_bytes
+fn encode_replies(request: inout Request, replies: List<Outgoing>) -> List<String> {
+    var remaining = request.limits.answer_bytes
     var encoded = List<String>()
     for reply in replies {
         let text = encode(reply)
         let bytes = text.byte_count()
         if bytes > remaining {
-            let (code, message) = query_accounting.failure(limits, "answer_bytes")
-            return Err("{code}: {message}")
+            let _ = query_accounting.stop_field(&request, "answer_bytes")
+            break
         }
         remaining -= bytes
         encoded.push(text)
     }
-    Ok(encoded)
+    encoded
 }
 
 fn encode(reply: Outgoing) -> String {
@@ -473,6 +481,8 @@ fn dispatch(
     server: inout Server,
     message: Message,
     method: Method,
+    request: inout Request,
+    stop: inout Stop,
 )
     uses env, fs.read
 {
@@ -487,7 +497,9 @@ fn dispatch(
                     &server,
                     id,
                     message.params,
+                    &request,
                 ) {
+                    stop.code = code
                     error(&server, id, code, why)
                 }
             }
@@ -496,9 +508,19 @@ fn dispatch(
                 server.outbox.push(Outgoing.Answer(id, json.Value.Null))
             }
             Method.Feature => {
-                match feature(caps, input, &server, message.method, message.params) {
+                match feature(
+                    caps,
+                    input,
+                    &server,
+                    message.method,
+                    message.params,
+                    &request,
+                ) {
                     Ok(answer) => server.outbox.push(Outgoing.Answer(id, answer))
-                    Err((code, why)) => error(&server, id, code, why)
+                    Err((code, why)) => {
+                        stop.code = code
+                        error(&server, id, code, why)
+                    }
                 }
             }
             _ => error(&server, id, -32601, "no method `{message.method}`")
@@ -508,8 +530,11 @@ fn dispatch(
             Method.Initialized => {
                 if server.phase == Phase.AwaitingInitialized {
                     server.phase = Phase.Ready
+                    let _ = query_service.read(server.service, &request)
                     publish(&server)
                 } else {
+                    stop.context = "client initialization failed"
+                    let _ = query_accounting.charge(&request, 1, 1)
                     show(
                         &server,
                         "Wizzy: client initialization failed: the client sent `initialized` more than once",
@@ -517,7 +542,15 @@ fn dispatch(
                 }
             }
             Method.Document => {
-                match update(caps, input, &server, message.method, message.params) {
+                match update(
+                    caps,
+                    input,
+                    &server,
+                    message.method,
+                    message.params,
+                    &request,
+                    &stop,
+                ) {
                     Ok(()) => publish(&server)
                     Err(why) => show(&server, why)
                 }
@@ -567,16 +600,17 @@ fn initialize(
     server: inout Server,
     id: json.Value,
     params: json.Value,
+    request: inout Request,
 ) -> Result<(), (Int, String)>
     uses env, fs.read
 {
+    try failed(query_accounting.charge(&request, 1, 1))
     let chosen = match settings(params) {
         Ok(chosen) => chosen
         Err(why) => return Err((-32602, why))
     }
     var warning: String? = None
     if let Some(root) = chosen.root {
-        var request = query_accounting.new(input.limits)
         if let Err(why) = query_service.open(
             caps,
             input,
@@ -685,6 +719,8 @@ fn update(
     server: inout Server,
     method: String,
     params: json.Value,
+    request: inout Request,
+    stop: inout Stop,
 ) -> Result<(), String>
     uses env, fs.read
 {
@@ -694,6 +730,8 @@ fn update(
         "textDocument/didSave" => "saved"
         _ => "closed"
     }
+    stop.context = "document was not {refused}"
+    try query_accounting.charge(&request, 1, 1)
     let (document, uri, path) = match document(params) {
         Ok(found) => found
         Err(why) => return Err("Wizzy: document was not {refused}: {why}")
@@ -704,8 +742,9 @@ fn update(
         Ok(staged) => staged
         Err(why) => return Err("Wizzy: document was not {refused}: {why}")
     }
+    stop.context = failed
+    try query_service.read(server.service, &request)
     if let Some(text) = change {
-        var request = query_accounting.new(input.limits)
         if let Err(why) = query_service.change(
             caps,
             input,
@@ -834,18 +873,22 @@ fn feature(
     server: inout Server,
     method: String,
     params: json.Value,
+    request: inout Request,
 ) -> Result<json.Value, (Int, String)>
     uses env, fs.read
 {
-    var request = query_accounting.new(input.limits)
+    let read = query_service.read(server.service, &request)
     if method == "textDocument/codeAction" {
         if !server.quickfix {
+            try failed(read)
             return Ok(json.Value.Array([]))
         }
+        try invalid(read)
         let (_, _, path) = try invalid(document(params))
         let uri = document_uri(server, path)
         return invalid(lsp_actions.at(server.service, path, uri, params))
     }
+    try invalid(read)
     if method == "textDocument/formatting" {
         let (_, _, path) = try invalid(document(params))
         let args = tool_json.object([tool_json.member("file", json.Value.Text(path))])

@@ -5,6 +5,7 @@
 import tree.NodeId
 import types
 import types.Row
+import types.Run
 import types.Type
 import types.TypeId
 import types.Types
@@ -91,6 +92,45 @@ pub fn fresh_row(infer: inout Infer) -> Row {
     Open(infer.rows.len() - 1)
 }
 
+/// The row of a function type a body writes without one, until `numbered` gives it its own.
+pub let unread = Row.Open(-1)
+
+/// `ty`, with a fresh row for each function type written without one.
+pub fn numbered(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
+    if types.settled[ty.index] {
+        return ty
+    }
+    match types.kind(ty) {
+        Tuple(parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.tuple(items)
+        }
+        Container(name, parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.container(name, items)
+        }
+        Nominal(def, parts) => {
+            let items = numbered_all(&infer, &types, parts)
+            types.nominal(def, items)
+        }
+        Callable(parts, result, row) => {
+            let params = numbered_all(&infer, &types, parts)
+            let returned = numbered(&infer, &types, result)
+            let own = if row == unread { fresh_row(&infer) } else { row }
+            types.function(params, returned, own)
+        }
+        _ => ty
+    }
+}
+
+fn numbered_all(infer: inout Infer, types: inout Types, parts: Run) -> List<TypeId> {
+    var found = List<TypeId>()
+    for item in types.items(parts) {
+        found.push(numbered(&infer, &types, item))
+    }
+    found
+}
+
 /// A row as far as it is known.
 pub fn row(infer: Infer, written: Row) -> Row {
     var found = written
@@ -145,6 +185,9 @@ fn copy_rows(
     top: Bool,
     widens: Bool,
 ) -> TypeId {
+    if !types.meter.charge(1, 0) {
+        return types.failed()
+    }
     let found = shallow(infer, &types, ty)
     match types.kind(found) {
         Callable(parts, result, own) => {
@@ -216,6 +259,9 @@ pub fn shallow(infer: Infer, types: inout Types, ty: TypeId) -> TypeId {
 pub fn unsolved(infer: Infer, types: inout Types, ty: TypeId) -> Bool {
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return false
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -232,6 +278,9 @@ pub fn fail_unsolved(infer: inout Infer, types: inout Types, ty: TypeId) {
     let failed = types.failed()
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -256,6 +305,9 @@ pub fn settle_uninhabited(infer: inout Infer, types: inout Types, ty: TypeId) {
     let never = types.intern(Never)
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -302,6 +354,9 @@ pub fn resolved_in(
     var pending = [(ty, false)]
     var values = List<TypeId>()
     while let Some((next, built)) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return types.failed()
+        }
         let found = shallow(infer, &types, next)
         if !built {
             if types.settled[found.index] {
@@ -352,7 +407,9 @@ pub fn resolved_in(
         memo[found.index] = made
         values.push(made)
     }
-    values.get(0) ?? ty
+    // What reads a resolved type walks every repeat of a part it shares, so that walk is paid here.
+    let whole = values.get(0) ?? ty
+    if types.meter.charge(types.sizes[whole.index], 0) { whole } else { types.failed() }
 }
 
 /// The last `count` values, in order, taken off the list.
@@ -376,6 +433,9 @@ pub fn unify(
 ) -> Bool {
     var pending = [(left, right)]
     while let Some((one, other)) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return true
+        }
         let a = shallow(infer, &types, one)
         let b = shallow(infer, &types, other)
         if a == b {
@@ -450,6 +510,9 @@ fn bind(infer: inout Infer, index: Int, ty: TypeId) {
 fn occurs(infer: Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return true
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {

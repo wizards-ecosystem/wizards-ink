@@ -13,17 +13,8 @@ import report.FixIt
 import tool_json
 import utf8
 
-pub fn checked_rows(snapshot: Snapshot) -> Result<List<Located>, String> {
-    if let Some(what) = snapshot.analysis.pending {
-        return Err("not-yet {what}")
-    }
-    Ok(
-        diagnostics.located(
-            snapshot.units,
-            snapshot.analysis.issues,
-            snapshot.units.len(),
-        ),
-    )
+pub fn checked_rows(snapshot: Snapshot) -> List<Located> {
+    diagnostics.located(snapshot.units, snapshot.analysis.issues, snapshot.units.len())
 }
 
 pub fn check(
@@ -43,13 +34,7 @@ pub fn check(
             return false
         }
     }
-    let rows = match checked_rows(snapshot) {
-        Ok(rows) => rows
-        Err(why) => {
-            write(failure("not-yet", why, release))
-            return false
-        }
-    }
+    let rows = checked_rows(snapshot)
     bounded(caps, input.standard, release, rows, deny, input.limits)
 }
 

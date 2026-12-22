@@ -70,7 +70,7 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
         var candidate = service
         var budget = query_accounting.new(input.limits)
         let outcome = query_service.call(caps, input, &candidate, method, params, &budget)
-        if let Some(field) = budget.stopped {
+        if let Some(field) = budget.meter.stopped {
             tool_wire.write_line(failure(id, tool_limits.detail(input.limits, field)))
             continue
         }

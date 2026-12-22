@@ -134,6 +134,28 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
     let tested = wzi(&world.app, &["test"]);
     assert!(tested.status.success(), "{}", text(&tested));
 
+    std::fs::write(
+        world.app.join("world.json"),
+        r#"{"directories":["out"],"roots":["/"]}"#,
+    )
+    .unwrap();
+    let swept = sweep(&world.app, 12);
+    for call in [
+        "sqlite.put",
+        "sqlite.get",
+        "zstd.compress",
+        "zstd.decompress",
+    ] {
+        assert!(
+            swept.lines().any(|line| {
+                line.starts_with("  injected occurrence")
+                    && line.contains(&format!("call: \"{call}\""))
+            }),
+            "no fault at {call}"
+        );
+    }
+    assert_eq!(swept.matches("  guest failure:").count(), 1);
+
     // A binding's `uses ambient` row binds its callers, not the launch: the `native:` grant admits it (ADR-0237).
     let unmarked = wzi(
         &world.app,
@@ -160,6 +182,36 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
         "{}",
         text(&hops)
     );
+}
+
+/// The command fails unless every injected case ends, finishes its cleanup and replays alike.
+fn sweep(app: &Path, cases: usize) -> String {
+    let swept = wzi(
+        app,
+        &[
+            "test",
+            "--fault-matrix",
+            "--simulation",
+            "world.json",
+            "--matrix-report-bytes",
+            "268435456",
+        ],
+    );
+    let shown = text(&swept);
+    let summary: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.starts_with("fault matrix"))
+        .collect();
+    assert!(swept.status.success(), "{summary:?}");
+    let [line] = summary[..] else {
+        panic!("one summary line, not {summary:?}");
+    };
+    assert!(
+        line.contains(&format!(": {cases} cases;"))
+            && line.ends_with("execution and replay complete"),
+        "{line}"
+    );
+    shown
 }
 
 const HOPS: &str = r#"import sqlite_sys.sqlite_binding
@@ -396,4 +448,18 @@ fn a_package_holds_only_the_narrowed_capabilities_it_was_handed_in_both_modes() 
             "{mode}: only the permitted push reached the listener"
         );
     }
+}
+
+#[test]
+fn a_failure_at_any_host_operation_leaves_no_cleanup_of_the_narrowed_package_unfinished() {
+    let parent = std::env::temp_dir().join(format!("wzi-narrowed-{}-sweep", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    copy_tree(
+        &Path::new(INTEROP).join("registry"),
+        &parent.join("registry"),
+    );
+    let app = parent.join("narrowed");
+    copy_tree(&Path::new(INTEROP).join("narrowed"), &app);
+    sweep(&app, 10);
+    let _ = std::fs::remove_dir_all(&parent);
 }

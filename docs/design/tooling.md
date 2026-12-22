@@ -55,11 +55,10 @@ non-object values, and unsupported limits are rejected before source loading or
 server startup. Other commands retain the default profile and do not accept this
 option. No project manifest or environment variable sets compiler limits.
 
-Stage 0 enforces all nine fields. The [Wizzy driver](../../compiler/src/tool_limits.wzi)
-enforces the seven input and answer size limits. It accepts the default values
-of `work` and `storage` for profile compatibility, but does not yet meter either
-quantity. A custom value for either field stops the command with
-`compiler-unsupported-limits`. The guest execution limit `--max-memory` bounds
+Both compilers enforce all nine fields. They count `work` and `storage` in their own units, so one
+request can stop in one of them and finish in the other
+([ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)); a request that neither stops has the
+same answer in both. The guest execution limit `--max-memory` bounds
 live bytes during a run. It cannot bound a compiler request's cumulative allocation.
 
 | Field | Supported ceiling | Accounted quantity | Kind |
@@ -113,6 +112,16 @@ the usage a request reports, stops at or publishes with is exact. A cancellation
 another thread, is seen at the request's next poll or within one allowance of its charges
 ([ADR-0219](../decisions/0219-a-request-meter-is-charged-in-thread-local-batches.md)).
 
+In the Wizzy driver one [meter](../../compiler/src/meter.wzi) holds what a request has left. Reading a
+source text pays, by its bytes, for every pass that is linear in it: lexing, parsing, formatting and
+outlining. An editor question pays for one pass over the open programs and for each effect a function
+of them may have. The checker, the ownership and effect passes and the solvers behind them charge
+inside the loops that can outgrow the source. A refused charge refuses every later one. The
+stage it falls in, which is declaring, checking bodies or one analysis of checked bodies, gives up its
+remaining loops and reaches its end, a type it can no longer build is the failed type, no later stage
+starts, and the driver answers with the stop. Equal requests in equal states
+charge equally.
+
 Storage accounting measures cumulative logical allocation, not resident memory.
 The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the
 units and explains memoized charges. `check` includes its diagnostics and complete
@@ -156,7 +165,7 @@ meanings.
 | `behavior` | Derived facts such as `state`, `suspend` and `terminate`, separate from authority |
 | `unknown` | The summary is incomplete; reported inference and behavior are known lower bounds |
 | `origins` | Nominal authority origins and their capture provenance |
-| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, the end of a `scope` that started a task, a `supervise` that waits for its body, or a `retained` function value it returns, stores or passes on without calling it itself; a source of possible suspension has `behavior: "suspend"` in place of `effect`; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
+| `sources` | Where each effect enters the callable's own text, each `{effect, kind, name, reason, via, line}`: a `call` of `name`, an `argument` passed to `name`, which calls it, the `close` of resource `name` because the callable `owned` it, `borrowed` it `inout` and would close it on a panic, or made a `handoff` to the call `via`, the `contract` of the `binding` or `component` member it wraps, the end of a `scope` that started a task, a `supervise` that waits for its body, or a `retained` function value it returns, stores or passes on; a source of possible suspension has `behavior: "suspend"` in place of `effect`; one entry per distinct source at its first line, with the effect as it entered, where `inferred` is canonical (`fs` covers `fs.read`); `ambient` is a declaration and has no source, and a callable of another package has no `sources` ([ADR-0243](../decisions/0243-wzi-effects-says-where-each-effect-enters-a-function.md)) |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
 | `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `checked` |
@@ -824,23 +833,24 @@ editors connect a generic Language Server Protocol client as explained in
 ## Distribution
 
 This section covers how the toolchain reaches someone who has not cloned the repository.
-Today the commands above run only from a clone.
+Until the [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists a
+release, the commands above run only from a clone.
 
 crates.io is a *source* registry rather than a binary one: publishing to it publishes the
 compiler itself, permanently and publicly, because compiling on the user's machine is how it
-distributes. No channel here has run yet.
+distributes. The table below says where to see what each channel has published.
 
 crates.io has one global namespace, first-come and permanent, and claiming a name requires
-publishing something, which is why the names were claimed before any release. The four names are claimed as `0.0.0`
-placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. Each
-placeholder carries no implementation and says so in its own README. Trusted Publishing
-below needs a hand-published first version of every crate regardless, so these four
-publications are that bootstrap and not a separate errand.
+publishing something, which is why the names were claimed before any release. The ten names the release publishes were claimed as `0.0.0`
+placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06, and `wizir`,
+`wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm` on 2026-12-22. A placeholder carries no
+implementation. Trusted Publishing below needs a hand-published first version of every crate
+regardless, so these ten publications are that bootstrap and not a separate errand.
 
 | Channel | State |
 | --- | --- |
-| GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: the claimed names still hold `0.0.0` placeholders. |
+| GitHub Releases | Archives of the compiler written in Wizzy for x86-64 Linux, gnu and musl ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)), built on `v*` tags by `.github/workflows/release.yml`. The [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists what a tag has published. |
+| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: a `0.0.0` version is a placeholder, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
@@ -875,8 +885,8 @@ repository's access controls. This exercises the build without spending a versio
 
 On a public tag, the GitHub Release assets are published **before** the `crates-io` job.
 Only after both succeed can `approve-site` attest and retain the site archive in the
-`production` environment. That step does not deploy the site. A tag in a private
-repository skips both `crates-io` and `approve-site`; a manual rehearsal never tests
+`production` environment. That step does not deploy the site. Every
+release run in a private repository fails in its first job; a manual rehearsal never tests
 registry publication.
 
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
@@ -896,8 +906,10 @@ reproducibility still has to hold across candidate and release builds: a changed
 blocks promotion and requires a corrected candidate process. Neither archive metadata
 normalization nor the existing-release comparison permits replacing the rehearsed bytes.
 
-The CI matrix in `.github/workflows/ci.yml` runs three operating systems so a platform
-difference appears before a release tag does.
+`.github/workflows/ci.yml` checks x86-64 Linux, the one host a release offers, before anything is
+built. `.github/workflows/platforms.yml` runs the workspace tests, the standalone package and the
+runtime benchmarks on Windows and macOS on request, so a platform difference there blocks G-139 and
+not a release.
 
 The compiler also type-checks for `wasm32-unknown-unknown` with its native backend `cfg`'d
 out, which is what a browser playground would need, and CI runs `cargo clippy` on that target,

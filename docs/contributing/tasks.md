@@ -9,8 +9,9 @@ the core team is working.
 To take one, open a [task claim](https://github.com/wizards-ecosystem/wizards-ink/issues/new?template=task.yml)
 naming the card, then follow [CONTRIBUTING.md](../../CONTRIBUTING.md), including its policy
 for AI-assisted work. The maintainer answers a claim in its issue, and the integrator reviews
-and merges the pull request ([GOVERNANCE.md](../../GOVERNANCE.md#delegation)); no response
-time is stated yet.
+and merges the pull request ([GOVERNANCE.md](../../GOVERNANCE.md#delegation)). Both happen as
+time allows, with no promised time for a reply. You need not wait for an answer to start; if a
+claim or a pull request stays quiet, comment on it.
 
 Run every command from the checkout root in a POSIX shell. A corpus program is checked by the
 corpus runner, which `WIZZY_CASES` narrows to the programs whose path contains its value;

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use crate::ast;
-use crate::check::linear::{Crossing, Refusal, written_empty};
+use crate::check::linear::{Crossing, Drop, Refusal, written_empty};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
@@ -17,6 +17,7 @@ use wizir::foreign::evidence::EvidenceClass;
 use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
 use wizir::ids::{ExprId, Site};
 
+use super::slots::SlotKey;
 use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
@@ -93,6 +94,10 @@ pub(super) struct Walk<'budget> {
     callbacks: OrderedSet<u32>,
     /// The innermost `scope` around the walk.
     pub(super) waiting: Option<ExprId>,
+    /// The slots a `let` gave their value.
+    initialized: OrderedSet<SlotKey>,
+    /// The temporary a resource's own `close` holds its argument in once a `match` takes it.
+    argument: Option<u32>,
     cleanup_shapes: &'budget RefCell<CleanupShapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
@@ -122,6 +127,7 @@ impl<'budget> Walk<'budget> {
         let calls = OrderedSet::new_in(budget)?;
         let diagnostics = TransferredVec::new(budget)?;
         let callbacks = OrderedSet::new_in(budget)?;
+        let initialized = OrderedSet::new_in(budget)?;
         budget.poll()?;
         Ok(Self {
             budget,
@@ -143,6 +149,8 @@ impl<'budget> Walk<'budget> {
             erased: false,
             callbacks,
             waiting: None,
+            initialized,
+            argument: None,
             cleanup_shapes,
             root: None,
         })
@@ -233,6 +241,8 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         self.budget
             .work(self.callbacks.retirement_work_in(self.budget)?)?;
+        self.budget
+            .work(self.initialized.retirement_work_in(self.budget)?)?;
         self.budget.poll()?;
         let sources = OrderedSet::new_in(self.budget)?;
         let Self {
@@ -244,10 +254,12 @@ impl<'budget> Walk<'budget> {
             erased,
             scopes,
             callbacks,
+            initialized,
             ..
         } = self;
         drop(scopes);
         drop(callbacks);
+        drop(initialized);
         let sources = std::mem::replace(&mut effects.sources, sources);
         Ok(Outcome {
             effects,
@@ -693,26 +705,36 @@ impl<'budget> Walk<'budget> {
         if let Some(drops) = tables.drops(body, at) {
             for drop in drops {
                 self.budget.work(1)?;
-                let reason = self.drop_reason(drop.slot);
-                self.absorb_cleanup(&drop.ty, reason, drop.name.start)?;
+                self.absorb_drop(drop, false)?;
             }
         }
         self.budget.lookup(12)?;
         if let Some(drops) = tables.unwind_drops(body, at) {
-            let retiring = self
-                .scopes
-                .last()
-                .and_then(|scope| scope.fn_id)
-                .is_some_and(|id| self.world.is_own_close(id));
+            let retiring = self.in_own_close();
             for drop in drops {
                 self.budget.work(1)?;
-                if retiring && drop.slot == 0 {
-                    self.absorb_retiring_fields(&drop.ty, drop.name.start)?;
-                } else {
-                    let reason = self.drop_reason(drop.slot);
-                    self.absorb_cleanup(&drop.ty, reason, drop.name.start)?;
-                }
+                let argument = drop.slot == 0 || Some(drop.slot) == self.argument;
+                self.absorb_drop(drop, retiring && argument)?;
             }
+        }
+        Ok(())
+    }
+
+    fn in_own_close(&self) -> bool {
+        self.scopes
+            .last()
+            .and_then(|scope| scope.fn_id)
+            .is_some_and(|id| self.world.is_own_close(id))
+    }
+
+    /// Follows a `close`'s argument into the temporary that holds it while a `match` guard runs.
+    pub(super) fn take_argument(&mut self, scrutinee: ExprId) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if self.in_own_close()
+            && self.tables.name_resolutions.get(&scrutinee) == Some(&NameRes::Local(0))
+        {
+            self.budget.lookup(4)?;
+            self.argument = self.tables.linear_temp(scrutinee);
         }
         Ok(())
     }
@@ -736,18 +758,60 @@ impl<'budget> Walk<'budget> {
         }
     }
 
-    fn absorb_retiring_fields(&mut self, ty: &Ty, at: u32) -> Result<(), CompilerError> {
-        let Ty::Struct(id, args) = ty else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        };
-        let world = self.world;
-        for (_, field) in &world.struct_info(*id).fields {
-            self.budget.work(1)?;
-            let ty = field.instantiate_in(args, self.budget)?;
-            let absorbed = self.absorb_cleanup(&ty, CloseReason::Owned, at);
+    /// Cleans what the drop still owns: every part not moved out, and only the fields of a `close`'s own argument.
+    fn absorb_drop(&mut self, drop: &Drop, by_field: bool) -> Result<(), CompilerError> {
+        let reason = self.drop_reason(drop.slot);
+        let at = drop.name.start;
+        if drop.moved.is_empty() && !by_field {
+            return self.absorb_cleanup(&drop.ty, reason, at);
+        }
+        let moved = drop.moved.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let mut pending = self.parts(&drop.ty, &moved)?;
+        while let Some((ty, moved)) = pending.pop() {
+            let absorbed = if moved.is_empty() {
+                self.absorb_cleanup(&ty, reason, at)
+            } else if moved.iter().any(|path| path.is_empty()) {
+                Ok(())
+            } else {
+                self.parts(&ty, &moved).map(|parts| pending.extend(parts))
+            };
             retire::finish(self.budget, ty, absorbed)?;
         }
         Ok(())
+    }
+
+    /// The parts of a struct or tuple, each with the paths moved out below it.
+    fn parts<'paths>(
+        &self,
+        ty: &Ty,
+        moved: &[&'paths [u32]],
+    ) -> Result<Vec<(Ty, Vec<&'paths [u32]>)>, CompilerError> {
+        let types = match ty {
+            Ty::Struct(id, args) => self
+                .world
+                .struct_info(*id)
+                .fields
+                .iter()
+                .map(|(_, field)| field.instantiate_in(args, self.budget))
+                .collect::<Result<Vec<_>, _>>()?,
+            Ty::Tuple(parts) => parts
+                .iter()
+                .map(|part| part.copy_in(self.budget))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        let mut parts = Vec::with_capacity(types.len());
+        for (index, ty) in types.into_iter().enumerate() {
+            self.budget.work(1 + moved.len() as u64)?;
+            let below = moved
+                .iter()
+                .filter_map(|path| path.split_first())
+                .filter(|(first, _)| **first as usize == index)
+                .map(|(_, rest)| rest)
+                .collect();
+            parts.push((ty, below));
+        }
+        Ok(parts)
     }
 
     pub(super) fn absorb_cleanup(
@@ -839,14 +903,17 @@ impl<'budget> Walk<'budget> {
     }
 
     /// The callee as written: a name, the last name of a path, or the whole expression.
-    pub(super) fn written_name(&self, expr: ExprId) -> SourceName {
-        let expression = self.ast.expr(expr);
+    pub(super) fn written_name(&self, expr: ExprId) -> Result<SourceName, CompilerError> {
+        let mut expression = self.ast.expr(expr);
+        while let ast::ExprKind::Call { callee, .. } = &expression.kind {
+            self.budget.work(1)?;
+            expression = self.ast.expr(*callee);
+        }
         let span = match &expression.kind {
             ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => name.span,
-            ast::ExprKind::Call { callee, .. } => return self.written_name(*callee),
             _ => expression.span,
         };
-        SourceName::Written(span.start, span.end)
+        Ok(SourceName::Written(span.start, span.end))
     }
 
     pub(super) fn call_name(&self, call: ExprId) -> Result<SourceName, CompilerError> {
@@ -860,7 +927,7 @@ impl<'budget> Walk<'budget> {
             {
                 Some(CallTarget::Fn(id)) => SourceName::Fn(id),
                 Some(CallTarget::Builtin(id)) => SourceName::Builtin(id),
-                _ => self.written_name(call),
+                _ => self.written_name(call)?,
             },
         )
     }
@@ -941,10 +1008,16 @@ impl<'budget> Walk<'budget> {
         }
     }
 
+    pub(super) fn initialize_slot(&mut self, slot: u32) -> Result<(), CompilerError> {
+        let key = (self.scopes.last().and_then(|scope| scope.body), slot);
+        self.initialized.insert_in(self.budget, key)?;
+        Ok(())
+    }
+
     /// A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with once it is assigned.
     pub(super) fn keep_slot_row(&mut self, scope: usize, slot: u32) -> Result<(), CompilerError> {
         let key = (self.scopes[scope].body, slot);
-        if self.slots.effects_in(self.budget, &key)?.is_some() {
+        if self.initialized.contains_in(self.budget, key)? {
             return Ok(());
         }
         self.absorb_slot_row(scope, slot)
@@ -1144,7 +1217,7 @@ impl<'budget> Walk<'budget> {
             }
             Position::Callee => {
                 self.effects.absorb_in(self.budget, found)?;
-                let kind = SourceKind::Call(self.written_name(expr));
+                let kind = SourceKind::Call(self.written_name(expr)?);
                 self.note(&found.unplaced, found.suspends(), kind, self.start(expr))?;
             }
             Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {

@@ -1,17 +1,16 @@
 ---
 title: CLI reference
-description: Every command of the source-built wzi 0.3.0 binary, what it does, and the options that matter most.
+description: Every command of the wzi 0.3.0 binary, what it does, and the options that matter most.
 sidebar:
   order: 2
 ---
 
-`wzi` is the one toolchain binary. It is source-built and unreleased, and it reports
-version `0.3.0`. The table lists the commands in `wzi --help` order; run
+`wzi` is the one toolchain binary, and it reports version `0.3.0`. The table lists the commands in `wzi --help` order; run
 `wzi <command> --help` for the complete options at your revision.
 
-Use `wzi check --deny-warnings` to check a project. The [self-hosting compiler](../../project/status/)
-has a separate test driver for comparing compiler generations. The commands on this page
-belong to the Rust-built `wzi`.
+Use `wzi check --deny-warnings` to check a project. A source build installs the compiler written
+in Rust, and a [release archive](../../learn/release-archive/) holds the one written in Wizzy. Both
+take the commands on this page.
 
 Inside a project created by `wzi new`, commands with an optional file argument use project defaults:
 `run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the
@@ -33,7 +32,7 @@ rest take the whole project.
 | `key`                  | Write a new Ed25519 signing key to a file that must not exist yet (owner-only on Unix) and print its public key.                                                                                                                                                                                                                                                                                                                               |
 | `audit`                | Show every locked package's six facts under `[policy]`; `--json` for data. `--acknowledge <package@version> <fact> <digest>` records a review; `--trust` runs builds.                                                                                                                                                                                                                                                                          |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction that writes only the root package, never a dependency, and writes nothing if a fix would introduce an error; `--check` reports without writing; `--json` for data.                                                                                                                                                                         |
-| `effects`              | Print the effect tree: what every function can do and, under it, where each effect enters it (a call, an argument a callee calls, a resource's `close`, a foreign contract, or a function value it does not call) and where it can wait, with `--json` rows carrying each function's inferred `fip` clause and `sources`.                                                                                                                                            |
+| `effects`              | Print the effect tree: what every function can do and, under it, where each effect enters it (a call, an argument a callee calls, a resource's `close`, a foreign contract, or a function value it returns, stores or passes on) and where it can wait, with `--json` rows carrying each function's inferred `fip` clause and `sources`.                                                                                                                             |
 | `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                                                                                                                                                                                                                                                                                                        |
 | `interface`            | Print every `pub` item with its signature, `uses` ceiling, inferred `fip` clause and `def_hash`; `--json` for the same as data.                                                                                                                                                                                                                                                                                                                |
 | `interface-diff`       | Compare two programs' public interfaces: one verdict (`additive`, `compatible`, `clause-breaking{effect}` or `breaking`) and which clause moved; `--json` for data.                                                                                                                                                                                                                                                                            |

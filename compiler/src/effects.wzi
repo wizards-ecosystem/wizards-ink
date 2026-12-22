@@ -14,6 +14,7 @@ import holds
 import generated
 import outline
 import linear
+import meter.Meter
 import report
 import report.Diagnostic
 import storage
@@ -49,10 +50,6 @@ pub struct Summary {
     capture: crossing.Refused?
     behavior: Int
     origins: List<(Int, String)>
-    /// Where each effect, or for None a suspension, enters the body: its kind, name, reason, the
-    /// call a handoff goes through, and its byte offset. A known function's are its own, never its
-    /// callers'.
-    sources: List<(Int?, String, String, String, String, Int)>
     /// For a function value, the effects of a value it may be that no source places, so its
     /// call or argument does.
     unplaced: List<Int>
@@ -67,6 +64,20 @@ pub struct Analysis {
     functions: List<Summary>
     tests: List<Summary>
     main: List<Int>
+    /// Apart from the summaries, which callers read: a caller never changes because of them.
+    function_sources: List<List<EffectSource>>
+    test_sources: List<List<EffectSource>>
+}
+
+/// Where an effect, or for no id a suspension, enters a body.
+pub struct EffectSource {
+    id: Int?
+    kind: String
+    name: String
+    reason: String
+    /// The call a handoff goes through.
+    via: String
+    at: Int
 }
 
 /// The analysis and each unit's effect diagnostics, by unit.
@@ -87,25 +98,29 @@ pub fn check(
     shapes: crossing.Shapes,
     held: holds.Holds,
     reporting: Bool,
+    meter: inout Meter,
 ) -> Checked {
-    var p = program(found, units, modules, cleanup, shapes, held, reporting)
-    let graph = calls_of(p)
-    var functions = solve(&p, graph)
+    var p = program(found, units, modules, cleanup, shapes, held, reporting, &meter)
+    let graph = calls_of(p, &meter)
+    let (functions, function_sources) = solve(&p, graph, &meter)
     var tests = List<Summary>()
+    var test_sources = List<List<EffectSource>>()
     for at in 0..found.tests.len() {
-        tests.push(summarize_test(p, functions, at))
+        let (summary, sources) = summarize_test(p, functions, at, &meter)
+        tests.push(summary)
+        test_sources.push(sources)
     }
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
         None => []
     }
-    let analysis = Analysis(functions, tests, main)
+    let analysis = Analysis(functions, tests, main, function_sources, test_sources)
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
         var stored = units.map(fn(_) { List<Diagnostic>() })
-        let erased = stored_values(p, analysis, &stored)
-        clauses(p, analysis, erased, &diagnostics)
-        ceilings(p, analysis, &diagnostics)
+        let erased = stored_values(p, analysis, &stored, &meter)
+        clauses(p, analysis, erased, &diagnostics, &meter)
+        ceilings(p, analysis, &diagnostics, &meter)
         for unit in 0..stored.len() {
             diagnostics[unit].extend(stored[unit])
         }
@@ -222,6 +237,7 @@ fn program(
     shapes: crossing.Shapes,
     held: holds.Holds,
     reporting: Bool,
+    meter: inout Meter,
 ) -> Program {
     var p = Program(
         found,
@@ -248,6 +264,9 @@ fn program(
                 }
                 OfConstant(id) => {
                     for name in body.names {
+                        if !meter.charge(p.constants[id].functions.len(), 0) {
+                            break
+                        }
                         match name {
                             Some(ConstantRef(other)) => references[id].push(other)
                             _ => retain(&p.constants[id], found, name)
@@ -256,7 +275,7 @@ fn program(
                 }
             }
             let captures = if reporting {
-                crossing.stored(found, shapes, units[index].syntax, body)
+                crossing.stored(found, shapes, units[index].syntax, body, &meter)
             } else {
                 Map<Int, crossing.Refused>()
             }
@@ -306,9 +325,10 @@ fn program(
 
 /// Storing a function is distinct from exercising its authority. Its declared type
 /// supplies the row at the call, while its implementation identifies foreign code.
-fn held_evidence(r: Reading, held: Held) -> Summary {
+fn held_evidence(r: Reading, w: inout Walk, held: Held) -> Summary {
     var found = Summary(..nothing(), ambient: held.ambient)
     for id in held.functions {
+        w.joined += 1 + breadth(found) + breadth(r.summaries[id])
         found.ambient = union(found.ambient, r.summaries[id].ambient)
         found.evidence = merged(found.evidence, r.summaries[id].evidence)
     }
@@ -324,7 +344,6 @@ fn nothing() -> Summary {
         capture: None,
         behavior: 0,
         origins: [],
-        sources: [],
         unplaced: [],
         incomplete: false,
         allocating_defaults: [],
@@ -336,6 +355,12 @@ fn incomplete() -> Summary {
     Summary(..nothing(), incomplete: true)
 }
 
+fn breadth(found: Summary) -> Int {
+    found.ground.len() + found.ambient.len() + found.cleanup.len() + found.origins.len()
+        + found.unplaced.len()
+        + found.evidence.len()
+}
+
 fn join(left: Summary, right: Summary) -> Summary {
     Summary(
         ground: union(left.ground, right.ground),
@@ -345,7 +370,6 @@ fn join(left: Summary, right: Summary) -> Summary {
         capture: if left.capture.is_some() { left.capture } else { right.capture },
         behavior: left.behavior | right.behavior,
         origins: merged(left.origins, right.origins),
-        sources: merged(left.sources, right.sources),
         unplaced: union(left.unplaced, right.unplaced),
         incomplete: left.incomplete || right.incomplete,
         allocating_defaults: union(left.allocating_defaults, right.allocating_defaults),
@@ -362,7 +386,6 @@ fn direct(found: Summary) -> Summary {
         cleanup: [],
         capture: None,
         allocating_defaults: [],
-        sources: [],
         unplaced: found.ground,
     )
 }
@@ -519,14 +542,41 @@ struct Walk {
     slots: Map<(Int, Int), Summary>
     read: Set<(Int, Int)>
     again: Bool
+    /// The slots a `let` gave their value.
+    initialized: Set<(Int, Int)>
+    /// The sources written in each frame, in this pass.
+    entered: Map<Int, List<EffectSource>>
+    /// What each holder takes the sources of, in this pass.
+    leads: Map<Holder, List<Holder>>
+    /// The steps taken, the parts of every summary joined among them, since the meter was last
+    /// charged.
+    joined: Int
 }
 
-fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
+/// What sources travel through: a frame, the frame of a started task, a slot of a frame, a row
+/// variable and a node's value.
+enum Holder {
+    InFrame(Int)
+    InTask(Int)
+    InSlot(Int, Int)
+    InRow(Int)
+    InValue(Int)
+}
+
+fn site_of(
+    p: Program,
+    at: Int,
+    block: NodeId,
+    forwarded: List<Int>,
+    meter: inout Meter,
+) -> Site {
     let body = p.bodies[at]
     let s = p.units[body.module - p.found.hosts].syntax
-    var flags = List<Bool>()
-    for slot in 0..body.slots.len() {
-        flags.push(forwarded.contains(slot))
+    var flags = body.slots.map(fn(_) { false })
+    for slot in forwarded {
+        if slot < flags.len() {
+            flags[slot] = true
+        }
     }
     let frames = storage.frames(s, body)
     Site(
@@ -537,13 +587,16 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
-        waits: scope_ends(s, block),
+        waits: scope_ends(s, block, &meter),
     )
 }
 
 /// Children come before their parents, so going back each scope is met before what is in it.
-fn scope_ends(s: Syntax, block: NodeId) -> Map<Int, Int> {
+fn scope_ends(s: Syntax, block: NodeId, meter: inout Meter) -> Map<Int, Int> {
     var waits = Map<Int, Int>()
+    if !meter.charge(s.tree.size[block.index], 0) {
+        return waits
+    }
     var open = List<NodeId>()
     for back in 0..s.tree.size[block.index] {
         let node = NodeId(index: block.index - back)
@@ -643,7 +696,7 @@ fn assigned(s: Syntax, statement: NodeId) -> List<(NodeId, NodeId?)> {
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
 /// are read before it, repeated while a slot read in a pass grows later in it.
-fn walk(r: Reading) -> Walk {
+fn walk(r: Reading, meter: inout Meter) -> Walk {
     let block = r.site.block
     let low = block.index - r.site.s.tree.size[block.index] + 1
     var w = Walk(
@@ -653,16 +706,27 @@ fn walk(r: Reading) -> Walk {
         slots: Map<(Int, Int), Summary>(),
         read: Set<(Int, Int)>(),
         again: true,
+        initialized: Set<(Int, Int)>(),
+        entered: Map<Int, List<EffectSource>>(),
+        leads: Map<Holder, List<Holder>>(),
+        joined: 0,
     )
     while w.again {
         w.again = false
         w.values = []
-        for _ in 0..r.site.body.types.len() {
+        let rows = r.site.body.types.len()
+        for _ in 0..rows {
             w.values.push(None)
+        }
+        if !meter.charge(6 * rows, 64 * rows) {
+            break
         }
         w.frames = Map<Int, Summary>()
         w.read = Set<(Int, Int)>()
+        w.entered = Map<Int, List<EffectSource>>()
+        w.leads = Map<Holder, List<Holder>>()
         for frame in plans(r.p, r.site.body) {
+            w.joined += frame.causes.len()
             for (ty, at, borrowed) in frame.causes {
                 let reason = if borrowed { "borrowed" } else { "owned" }
                 abandon(r, &w, frame.row, TypeId(index: ty), (reason, "", at))
@@ -670,6 +734,10 @@ fn walk(r: Reading) -> Walk {
         }
         for index in low..block.index + 1 {
             visit(r, &w, NodeId(index))
+            if !meter.charge(w.joined, 0) {
+                return w
+            }
+            w.joined = 0
         }
     }
     w
@@ -711,10 +779,8 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
             // The task suspends inside its body, not the function that started it.
-            let sources = inner
-                .sources
-                .filter(fn((entering, _, _, _, _, _)) { entering.is_some() })
-            absorb(&w, frame, Summary(..inner, sources))
+            absorb(&w, frame, inner)
+            lead(&w, InFrame(frame), InTask(row))
             None
         }
     } else {
@@ -729,7 +795,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             match destination {
                 Some(Open(into)) => {
                     let before = w.rows[into] ?? nothing()
+                    w.joined += breadth(before) + breadth(value)
                     let after = join(before, value)
+                    lead(&w, InRow(into), InValue(row))
                     if before != after {
                         w.rows[into] = after
                         w.again = true
@@ -744,7 +812,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                         frame,
                         Summary(..nothing(), origins, evidence: value.evidence),
                     )
-                    for branch in value_branches(s, node) {
+                    let branches = value_branches(s, node)
+                    w.joined += branches.len()
+                    for branch in branches {
                         if let Some(held) = valued(r, w, Some(branch)) {
                             let at = view.start(s, branch)
                             let what = ("retained", "", "", "")
@@ -852,7 +922,7 @@ fn named(
         ConstantRef(id) =>
             join(
                 structural(r.p.found, ty, w.rows) ?? nothing(),
-                held_evidence(r, r.p.constants[id]),
+                held_evidence(r, &w, r.p.constants[id]),
             )
         LocalSlot(slot) => slot_value(r, &w, (frame, slot))
         CaptureIndex(index) => match captured(r.site, frame, index) {
@@ -880,16 +950,19 @@ fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
     w.slots[place] ?? slot_row(r, w, place)
 }
 
-fn slot_row(r: Reading, w: Walk, (frame, slot): (Int, Int)) -> Summary {
-    let ty = if frame < 0 {
-        r.site.body.slots.get(slot)
+fn slot_row(r: Reading, w: Walk, place: (Int, Int)) -> Summary {
+    structural(r.p.found, slot_type(r.site, place), w.rows) ?? nothing()
+}
+
+fn slot_type(site: Site, (frame, slot): (Int, Int)) -> TypeId? {
+    if frame < 0 {
+        site.body.slots.get(slot)
     } else {
-        match r.site.body.closures[frame] {
+        match site.body.closures[frame] {
             Some(closure) => closure.slots.get(slot)
             None => None
         }
     }
-    structural(r.p.found, ty, w.rows) ?? nothing()
 }
 
 /// The frame and slot a capture reads, followed out through each closure between.
@@ -920,10 +993,9 @@ fn place_of(site: Site, frame: Int, found: Resolution?) -> (Int, Int)? {
 }
 
 fn absorb(w: inout Walk, frame: Int, found: Summary) {
-    w.frames[frame] = join(
-        w.frames[frame] ?? nothing(),
-        Summary(..found, capture: None, unplaced: []),
-    )
+    let held = w.frames[frame] ?? nothing()
+    w.joined += breadth(held) + breadth(found)
+    w.frames[frame] = join(held, Summary(..found, capture: None, unplaced: []))
 }
 
 /// Each effect of `ground`, and a suspension if `found` may suspend.
@@ -944,37 +1016,138 @@ fn note(
     what: (String, String, String, String),
     at: Int,
 ) {
-    if effects.len() > 0 {
-        absorb(&w, frame, Summary(..nothing(), sources: entering(effects, what, at)))
+    if effects.len() == 0 {
+        return
     }
+    w.joined += effects.len()
+    var entered = w.entered.remove(frame) ?? []
+    entered.extend(entering(effects, what, at))
+    w.entered[frame] = entered
 }
 
 fn entering(
     effects: List<Int?>,
     (kind, name, reason, via): (String, String, String, String),
     at: Int,
-) -> List<(Int?, String, String, String, String, Int)> {
-    effects.map(fn(id) { (id, kind, name, reason, via, at) })
+) -> List<EffectSource> {
+    effects.map(fn(id) { EffectSource(id, kind, name, reason, via, at) })
+}
+
+fn lead(w: inout Walk, into: Holder, from: Holder) {
+    w.joined += 1
+    var leads = w.leads.remove(into) ?? []
+    leads.push(from)
+    w.leads[into] = leads
+}
+
+/// The sources of a settled walk's own frame: those written in it and in every closure whose value
+/// it used. What a task waits for suspends the task alone.
+fn gathered(r: Reading, w: Walk, meter: inout Meter) -> List<EffectSource> {
+    var found = Set<EffectSource>()
+    var seen = Set<(Holder, Bool)>()
+    var pending = [(InFrame(-1), false)]
+    while let Some((holder, inside)) = pending.pop() {
+        if seen.contains((holder, inside)) {
+            continue
+        }
+        seen.add((holder, inside))
+        let next = match holder {
+            InTask(row) => [InFrame(row)]
+            InValue(row) => value_leads(r, row)
+            InSlot(frame, slot) =>
+                w.leads[holder] ?? row_leads(r, slot_type(r.site, (frame, slot)))
+            _ => w.leads[holder] ?? []
+        }
+        let entered = match holder {
+            InFrame(frame) => w.entered[frame] ?? []
+            _ => []
+        }
+        if !meter.charge(1 + next.len() + 8 * entered.len(), 64 * entered.len()) {
+            return []
+        }
+        let task = match holder {
+            InTask(_) => true
+            _ => inside
+        }
+        pending.extend(next.map(fn(from) { (from, task) }))
+        for source in entered {
+            if source.id.is_some() || !task {
+                found.add(source)
+            }
+        }
+    }
+    found.to_list()
+}
+
+/// What the function value of a row takes its sources from, as `value_of` reads it.
+fn value_leads(r: Reading, row: Int) -> List<Holder> {
+    let body = r.site.body
+    if body.closures[row].is_some() {
+        return [InFrame(row)]
+    }
+    match body.names[row] {
+        Some(ConstantRef(_)) => row_leads(r, body.types[row])
+        Some(name) => match place_of(r.site, r.site.frames[row], Some(name)) {
+            Some((frame, slot)) => [InSlot(frame, slot)]
+            None => []
+        }
+        None => match value_parts(r.site.s, NodeId(index: body.first + row)) {
+            Some(parts) => parts.map(fn(part) { InValue(part.index - body.first) })
+            None => row_leads(r, body.types[row])
+        }
+    }
+}
+
+fn row_leads(r: Reading, ty: TypeId?) -> List<Holder> {
+    let known = ty ?? return []
+    match r.p.found.types.kind(known) {
+        Callable(_, _, Open(row)) => [InRow(row)]
+        _ => []
+    }
 }
 
 /// The callee as written: a name, the last name of a path, or the whole expression.
-fn written_name(s: Syntax, node: NodeId) -> String {
-    match view.kind(s, node) {
-        CallExpr | ParenExpr => match view.children(s, node).get(0) {
-            Some(callee) => written_name(s, callee)
-            None => view.text(s, node)
+fn written_name(s: Syntax, w: inout Walk, node: NodeId) -> String {
+    var named = node
+    loop {
+        w.joined += 1
+        match view.kind(s, named) {
+            CallExpr | ParenExpr => {
+                named = view.children(s, named).get(0) ?? break
+            }
+            FieldExpr => match view.words(s, named).last() {
+                Some(word) => return word.text
+                None => break
+            }
+            _ => break
         }
-        FieldExpr => match view.words(s, node).last() {
-            Some(word) => word.text
-            None => view.text(s, node)
-        }
-        _ => view.text(s, node)
     }
+    let written = view.text(s, named)
+    w.joined += written.byte_count()
+    written
+}
+
+/// The slot takes what its type's row admits: every pass, as the row may still grow.
+fn bind_row(r: Reading, w: inout Walk, place: (Int, Int)) {
+    let (frame, slot) = place
+    let found = slot_row(r, w, place)
+    bind(&w, place, found)
+    for from in row_leads(r, slot_type(r.site, place)) {
+        lead(&w, InSlot(frame, slot), from)
+    }
+}
+
+fn bind_value(w: inout Walk, place: (Int, Int), found: Summary, row: Int) {
+    let (frame, slot) = place
+    bind(&w, place, found)
+    lead(&w, InSlot(frame, slot), InValue(row))
 }
 
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
     let before = w.slots[place]
-    let after = join(before ?? nothing(), found)
+    let held = before ?? nothing()
+    w.joined += breadth(held) + breadth(found)
+    let after = join(held, found)
     if before != Some(after) {
         w.slots[place] = after
         if w.read.contains(place) {
@@ -990,23 +1163,27 @@ fn bind_let(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
     }
     let row = parts[0].index - r.site.body.first
     if let Some(BindsSlot(slot)) = r.site.body.matched[row] {
-        if let Some(found) = valued(r, w, parts.last()) {
-            bind(&w, (frame, slot), found)
+        let value = parts.last() ?? return
+        w.initialized.add((frame, slot))
+        if let Some(found) = valued(r, w, Some(value)) {
+            bind_value(&w, (frame, slot), found, value.index - r.site.body.first)
         }
     }
 }
 
 fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
     for (target, value) in assigned(r.site.s, node) {
+        w.joined += 1
         let row = target.index - r.site.body.first
         let place = place_of(r.site, frame, r.site.body.names[row]) ?? continue
         // A slot no `let` bound, such as an `inout` parameter's, may still hold what it came with,
         // and one part of a tuple value may hold whatever its type admits.
-        if value.is_none() || w.slots[place].is_none() {
-            bind(&w, place, slot_row(r, w, place))
+        if value.is_none() || !w.initialized.contains(place) {
+            bind_row(r, &w, place)
         }
+        let given = value ?? continue
         if let Some(found) = valued(r, w, value) {
-            bind(&w, place, found)
+            bind_value(&w, place, found, given.index - r.site.body.first)
         }
     }
 }
@@ -1067,7 +1244,8 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     if let Some(written) = r.p.defaults[(callee, param)] {
-                        absorb(&w, frame, held_evidence(r, written.held))
+                        let evidence = held_evidence(r, &w, written.held)
+                        absorb(&w, frame, evidence)
                     }
                 }
             }
@@ -1078,7 +1256,9 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             }
             for proof in call.evidence {
                 if let typed.Evidence.ByConformance(id) = proof {
-                    for implementation in r.p.found.conformances[id].implementations {
+                    let implementations = r.p.found.conformances[id].implementations
+                    w.joined += implementations.len()
+                    for implementation in implementations {
                         if let Some(index) = implementation {
                             absorb(
                                 &w,
@@ -1098,9 +1278,10 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 }
             }
             for param in reached.forwarded {
-                let found =
-                    argument(r, w, call.sources.get(param), args, receiver)
-                        ?? default_value(r, callee, param)
+                let found = match argument(call.sources.get(param), args, receiver) {
+                    Some(given) => used(r, &w, frame, given)
+                    None => default_value(r, callee, param)
+                }
                 absorb(&w, frame, found)
                 note(
                     &w,
@@ -1123,13 +1304,13 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
-            let name = written_name(s, node)
+            let name = written_name(s, &w, node)
             let row = supplied(signature.effects)
             absorb(&w, frame, Summary(..row, ambient: row.ground))
             note(&w, frame, entered(row, row.ground), ("call", name, "", ""), at)
             for param in forwarded_params(r.p.found, signature) {
-                let found =
-                    argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
+                let given = argument(call.sources.get(param), args, receiver) ?? continue
+                let found = used(r, &w, frame, given)
                 absorb(&w, frame, found)
                 note(
                     &w,
@@ -1146,13 +1327,22 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let value = valued(r, w, Some(callee))
             let row = structural(r.p.found, Some(ty), w.rows) ?? nothing()
             absorb(&w, frame, value ?? row)
-            for branch in value_branches(s, callee) {
+            if value.is_none() {
+                for from in row_leads(r, Some(ty)) {
+                    lead(&w, InFrame(frame), from)
+                }
+            } else {
+                lead(&w, InFrame(frame), InValue(callee.index - r.site.body.first))
+            }
+            let branches = value_branches(s, callee)
+            w.joined += branches.len()
+            for branch in branches {
                 let held = if value.is_none() {
                     row
                 } else {
                     valued(r, w, Some(branch)) ?? nothing()
                 }
-                let name = written_name(s, branch)
+                let name = written_name(s, &w, branch)
                 note(
                     &w,
                     frame,
@@ -1166,23 +1356,25 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
     }
 }
 
-/// The function value a parameter is given: a written argument or the receiver, where one the body
-/// pass left without a function type, after an error, does nothing; None for one the call leaves to
-/// its default.
+/// The value a parameter is given: a written argument or the receiver; None for one the call leaves
+/// to its default.
 fn argument(
-    r: Reading,
-    w: Walk,
     source: typed.Source?,
     args: List<(NodeId, Bool)>,
     receiver: NodeId?,
-) -> Summary? {
-    let given = match source {
+) -> NodeId? {
+    match source {
         Some(Given(index)) => args.get(index).map(fn((arg, _)) { arg })
         Some(FromReceiver) => receiver
-        Some(Defaulted(_, _)) | Some(Missing) => return None
-        None => None
+        _ => None
     }
-    Some(valued(r, w, given) ?? nothing())
+}
+
+/// The function value a call exercises in its frame, where one the body pass left without a
+/// function type, after an error, does nothing.
+fn used(r: Reading, w: inout Walk, frame: Int, node: NodeId) -> Summary {
+    lead(&w, InFrame(frame), InValue(node.index - r.site.body.first))
+    valued(r, w, Some(node)) ?? nothing()
 }
 
 /// What a parameter's default does when a call leaves it out; one the callee does not write does
@@ -1206,19 +1398,31 @@ fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId, ty: TypeId) {
     let row = place.index - r.site.body.first
     let target = place_of(r.site, frame, r.site.body.names[row]) ?? return
     if let Some(found) = structural(r.p.found, Some(ty), w.rows) {
+        let (into, slot) = target
         bind(&w, target, found)
+        for from in row_leads(r, Some(ty)) {
+            lead(&w, InSlot(into, slot), from)
+        }
     }
 }
 
 /// A function's summary: its typed body walked, or, for one with no body the checker typed, such as
 /// one written without a block, an incomplete one, as stage 0 reads a missing body.
-fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
+fn summarize_function(
+    p: Program,
+    summaries: List<Summary>,
+    function: Int,
+    meter: inout Meter,
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.fns[function]
-    var found = match (declared.body, p.functions[function]) {
-        (Some(block), Some(at)) => walked(p, summaries, declared, block, at)
-        _ => incomplete()
+    let (own, own_sources) = match (declared.body, p.functions[function]) {
+        (Some(block), Some(at)) => walked(p, summaries, declared, block, at, &meter)
+        _ => (incomplete(), [])
     }
-    found = join(found, wrapper_summary(p, declared))
+    let (wrapper, wrapper_sources) = wrapper_summary(p, declared, &meter)
+    var found = join(own, wrapper)
+    var sources = own_sources
+    sources.extend(wrapper_sources)
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -1226,7 +1430,7 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
             }
         }
     }
-    found
+    (found, sources)
 }
 
 fn walked(
@@ -1235,9 +1439,12 @@ fn walked(
     declared: world.Function,
     block: NodeId,
     at: Int,
-) -> Summary {
-    let site = site_of(p, at, block, forwarded_params(p.found, declared.signature))
-    let read = walk(Reading(p, site, summaries))
+    meter: inout Meter,
+) -> (Summary, List<EffectSource>) {
+    let forwarded = forwarded_params(p.found, declared.signature)
+    let site = site_of(p, at, block, forwarded, &meter)
+    let reading = Reading(p, site, summaries)
+    let read = walk(reading, &meter)
     var found = read.frames[-1] ?? nothing()
     for index in 0..declared.defaults.len() {
         if let Some(node) = declared.defaults[index] {
@@ -1250,14 +1457,19 @@ fn walked(
             }
         }
     }
-    found
+    (found, gathered(reading, read, &meter))
 }
 
 /// Foreign reach is keyed by the original declaration and member, as its primitive is.
-fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
+fn wrapper_summary(
+    p: Program,
+    declared: world.Function,
+    meter: inout Meter,
+) -> (Summary, List<EffectSource>) {
+    let none = (nothing(), List<EffectSource>())
     let unit = p.units[declared.module - p.found.hosts]
-    let built = outline.generated_at(unit.outline, declared.item) ?? return nothing()
-    let wrapper = built.wrapper ?? return nothing()
+    let built = outline.generated_at(unit.outline, declared.item) ?? return none
+    let wrapper = built.wrapper ?? return none
     let (item, member, method) = match wrapper {
         generated.Wrapper.Instantiate(item, _, _) => (item, -1, 0)
         generated.Wrapper.ComponentClose(item, kind, _) => (item, kind - 1, 0)
@@ -1267,6 +1479,9 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
             generated.Wrapper.NativeClose(item, member, _) => (item, member, 0)
     }
     let node = unit.outline.items.nodes[item]
+    if !meter.charge(unit.syntax.tree.size[node.index], 0) {
+        return (incomplete(), [])
+    }
     let def = foreign.read(unit.syntax, node)
     let (class, via, effects, slot) = if def.isolated {
         let via = match def.members.get(member) {
@@ -1301,22 +1516,19 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
             wrapper {
             ("{owned_type}.close", [])
         } else {
-            let entry = def.members.get(member) ?? return nothing()
+            let entry = def.members.get(member) ?? return none
             (entry.name.text, declared.signature.effects)
         }
         (class, "binding {def.name.text}.{via}", effects, member)
     }
     let row = with_origins(effects, "supplied")
-    Summary(
+    let summary = Summary(
         ..row,
-        sources: entering(
-            row.ground.map(Some),
-            ("contract", "", "", ""),
-            declared.name_start,
-        ),
         unplaced: [],
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
+    let ground = row.ground.map(Some)
+    (summary, entering(ground, ("contract", "", "", ""), declared.name_start))
 }
 
 fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<Int> {
@@ -1331,13 +1543,19 @@ fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<I
     effects
 }
 
-fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
+fn summarize_test(
+    p: Program,
+    summaries: List<Summary>,
+    index: Int,
+    meter: inout Meter,
+) -> (Summary, List<EffectSource>) {
     let declared = p.found.tests[index]
-    let at = p.tests[index] ?? return incomplete()
+    let at = p.tests[index] ?? return (incomplete(), [])
     let s = p.units[declared.module - p.found.hosts].syntax
-    let block = view.child(s, declared.node, Block) ?? return nothing()
-    let read = walk(Reading(p, site: site_of(p, at, block, []), summaries))
-    read.frames[-1] ?? nothing()
+    let block = view.child(s, declared.node, Block) ?? return (nothing(), [])
+    let reading = Reading(p, site: site_of(p, at, block, [], &meter), summaries)
+    let read = walk(reading, &meter)
+    (read.frames[-1] ?? nothing(), gathered(reading, read, &meter))
 }
 
 /// Function components in dependency order and their reverse edges.
@@ -1346,13 +1564,16 @@ struct Calls {
     callers: List<List<Int>>
 }
 
-fn calls_of(p: Program) -> Calls {
+fn calls_of(p: Program, meter: inout Meter) -> Calls {
     var closers = Map<Int, List<Int>>()
     var edges = List<List<Int>>()
     for body in p.functions {
+        if let Some(at) = body {
+            let _ = meter.charge(p.bodies[at].types.len(), 64)
+        }
         edges.push(
             match body {
-                Some(at) => reached_by(p, p.bodies[at], &closers)
+                Some(at) => reached_by(p, p.bodies[at], &closers, &meter)
                 None => []
             },
         )
@@ -1366,9 +1587,15 @@ fn calls_of(p: Program) -> Calls {
     Calls(groups: components(edges), callers)
 }
 
-fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> List<Int> {
+fn reached_by(
+    p: Program,
+    body: Body,
+    closers: inout Map<Int, List<Int>>,
+    meter: inout Meter,
+) -> List<Int> {
     var reached = Set<Int>()
     for frame in plans(p, body) {
+        let _ = meter.charge(frame.causes.len(), 0)
         for (ty, _, _) in frame.causes {
             dependencies(p.found, &closers, &reached, TypeId(index: ty))
         }
@@ -1377,6 +1604,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         match body.names[row] {
             Some(FunctionRef(callee)) => reached.add(callee)
             Some(ConstantRef(id)) => {
+                let _ = meter.charge(p.constants[id].functions.len(), 0)
                 for named in p.constants[id].functions {
                     reached.add(named)
                 }
@@ -1389,7 +1617,9 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         }
         for proof in call.evidence {
             if let typed.Evidence.ByConformance(id) = proof {
-                for implementation in p.found.conformances[id].implementations {
+                let implementations = p.found.conformances[id].implementations
+                let _ = meter.charge(implementations.len(), 0)
+                for implementation in implementations {
                     if let Some(index) = implementation {
                         reached.add(index)
                     }
@@ -1401,6 +1631,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
                     let written = p.defaults[(callee, param)] ?? continue
+                    let _ = meter.charge(written.held.functions.len(), 0)
                     for named in written.held.functions {
                         reached.add(named)
                     }
@@ -1413,7 +1644,11 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
 
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
-fn solve(p: inout Program, graph: Calls) -> List<Summary> {
+fn solve(
+    p: inout Program,
+    graph: Calls,
+    meter: inout Meter,
+) -> (List<Summary>, List<List<EffectSource>>) {
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
         if let Some(ClosedByBuiltin(id)) = info.close {
@@ -1425,12 +1660,14 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
                     def,
                     builtin.signature,
                     builtin.cleanup,
+                    &meter,
                 )
             }
         }
     }
     let count = graph.callers.len()
     var summaries = p.found.fns.map(fn(_) { nothing() })
+    var sources = p.found.fns.map(fn(_) { List<EffectSource>() })
     let groups = graph.groups
     var owner = List<Int>()
     var queued = List<Bool>()
@@ -1450,12 +1687,20 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
         }
         while let Some(member) = pending.pop() {
             queued[member] = false
-            let next = summarize_function(p, summaries, member)
+            let (next, entered) = summarize_function(p, summaries, member, &meter)
+            sources[member] = entered
             let grew = next != summaries[member]
             if next.cleanup != summaries[member].cleanup {
                 if let Some(def) = holds.retired_resource(p.found, member) {
                     let signature = p.found.fns[member].signature
-                    holds.require_cleanup(p.found, &p.held, def, signature, next.cleanup)
+                    holds.require_cleanup(
+                        p.found,
+                        &p.held,
+                        def,
+                        signature,
+                        next.cleanup,
+                        &meter,
+                    )
                 }
             }
             summaries[member] = next
@@ -1469,7 +1714,7 @@ fn solve(p: inout Program, graph: Calls) -> List<Summary> {
             }
         }
     }
-    summaries
+    (summaries, sources)
 }
 
 /// The strongly connected components of a graph, by Tarjan's algorithm on an explicit stack, in
@@ -1708,6 +1953,7 @@ fn clauses(
     analysis: Analysis,
     erased: Bool,
     diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
 ) {
     var carried = List<Int>()
     for builtin in p.found.builtins {
@@ -1720,6 +1966,10 @@ fn clauses(
         }
         let at = written(p, function) ?? continue
         let declared = p.found.fns[function]
+        let compared = found.ground.len() * declared.signature.effects.len()
+        if !meter.charge(2 * p.found.effects.len() + compared, 0) {
+            break
+        }
         let checked = if declared.public {
             public_clause(p.found, declared, found.ground, at)
         } else {
@@ -1936,7 +2186,12 @@ fn private_clause(
 
 /// Each implementation's ground set under its requirement's ceiling, reported at the
 /// implementation's name.
-fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnostic>>) {
+fn ceilings(
+    p: Program,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
+) {
     for conformance in p.found.conformances {
         let contract = conformance.conformed ?? continue
         let contract_info = p.found.interfaces[contract]
@@ -1951,6 +2206,9 @@ fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnos
             }
             let requirement = contract_info.requirements[index]
             let ceiling = requirement.signature.effects
+            if !meter.charge(ceiling.len() * found.ground.len(), 0) {
+                return
+            }
             let missing = effect_rows.outside(
                 p.found.effect_forest,
                 ceiling,
@@ -1983,6 +2241,7 @@ fn stored_values(
     p: Program,
     analysis: Analysis,
     diagnostics: inout List<List<Diagnostic>>,
+    meter: inout Meter,
 ) -> Bool {
     var erased = false
     for index in 0..p.bodies.len() {
@@ -2005,9 +2264,9 @@ fn stored_values(
             OfFunction(index) => forwarded_params(p.found, p.found.fns[index].signature)
             _ => []
         }
-        let site = site_of(p, index, body.root, forwarded)
+        let site = site_of(p, index, body.root, forwarded, &meter)
         let reading = Reading(p, site, summaries: analysis.functions)
-        let found = walk(reading)
+        let found = walk(reading, &meter)
         dirty_callbacks(reading, found, callbacks, &diagnostics)
         var reported = Set<Int>()
         for (source, ceiling) in flows {
@@ -2015,8 +2274,14 @@ fn stored_values(
                 if reported.contains(value.index) {
                     continue
                 }
+                let ground = valued(reading, found, Some(value)).map(breadth) ?? 0
+                let held = ceiling.map(fn(ids) { ids.len() }) ?? 0
+                if !meter.charge(ground * (1 + held), 0) {
+                    return erased
+                }
                 let issue = beyond_row(reading, found, value, ceiling) ?? continue
                 emit(&diagnostics, p.found, body.module, issue)
+                let _ = meter.charge(2 * p.found.effects.len(), 0)
                 reported.add(value.index)
                 erased = true
             }

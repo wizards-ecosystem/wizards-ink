@@ -30,13 +30,6 @@ import world.Closer
 import world.DefKind
 import world.World
 
-/// Why a program has no image yet: a checked program that breaks an invariant lowering relies on,
-/// or a part another pass has not produced.
-pub enum Unlowered {
-    Broken(String)
-    NotYet(String)
-}
-
 /// The world's tables in `program`, and its roots requested in the order the host enters them:
 /// `main`, every test, then each resource's `close` in type order. `modules` are the program's
 /// modules in declaration order, `root` the project directory their paths are shown from (none
@@ -47,7 +40,7 @@ pub fn lower_world(
     modules: List<Module>,
     root: String?,
     every: Bool,
-) -> Result<(), Unlowered> {
+) -> Result<(), String> {
     var names = List<String>()
     for at in 0..found.hosts {
         names.push(found.modules[at].name)
@@ -126,7 +119,7 @@ fn shown(module: Module, root: String?) -> String {
 /// The struct and enum tables in definition order, so the toolchain's built-in types, which the
 /// language source declares first, lead both; every definition has its place before any field
 /// type names one.
-fn type_tables(program: inout wirm.Program, found: World) -> Result<(), Unlowered> {
+fn type_tables(program: inout wirm.Program, found: World) -> Result<(), String> {
     var structs = 0
     var enums = 0
     for def in found.defs {
@@ -290,7 +283,7 @@ fn closer(
     program: inout wirm.Program,
     found: World,
     def: world.Def,
-) -> Result<Close?, Unlowered> {
+) -> Result<Close?, String> {
     if def.kind != ResourceDef {
         return Ok(None)
     }
@@ -300,7 +293,7 @@ fn closer(
         Some(Closer.ClosedByBuiltin(index)) => match found.builtins.get(index) {
             Some(builtin) =>
                 Ok(Some(Close.ClosedByBuiltin(wirm.builtin(&program, builtin.identity))))
-            None => Err(Broken("`{def.name}` closes by no built-in"))
+            None => Err("`{def.name}` closes by no built-in")
         }
         None => Ok(None)
     }
@@ -310,7 +303,7 @@ fn closer(
 fn prelude_types(
     program: wirm.Program,
     found: World,
-) -> Result<wirm.PreludeTypes, Unlowered> {
+) -> Result<wirm.PreludeTypes, String> {
     Ok(
         wirm.PreludeTypes(
             range: try struct_of(program, found, "", "Range"),
@@ -351,13 +344,13 @@ fn struct_of(
     found: World,
     host: String,
     name: String,
-) -> Result<wirm.StructId, Unlowered> {
+) -> Result<wirm.StructId, String> {
     match owned(found, host, name) {
         Some(def) => match program.nominals[def] {
             InStructs(id) => Ok(id)
-            InEnums(_) => Err(Broken("`{name}` is an enum"))
+            InEnums(_) => Err("`{name}` is an enum")
         }
-        None => Err(Broken("the language source declares no `{name}`"))
+        None => Err("the language source declares no `{name}`")
     }
 }
 
@@ -366,13 +359,13 @@ fn enum_of(
     found: World,
     host: String,
     name: String,
-) -> Result<wirm.EnumId, Unlowered> {
+) -> Result<wirm.EnumId, String> {
     match owned(found, host, name) {
         Some(def) => match program.nominals[def] {
             InEnums(id) => Ok(id)
-            InStructs(_) => Err(Broken("`{name}` is a struct"))
+            InStructs(_) => Err("`{name}` is a struct")
         }
-        None => Err(Broken("the language source declares no `{name}`"))
+        None => Err("the language source declares no `{name}`")
     }
 }
 

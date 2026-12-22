@@ -1,6 +1,6 @@
 name: pull request
 
-# Runs on GitHub-hosted runners with a read-only token and no secrets; the self-hosted runner never sees a pull request.
+# Runs with a read-only token and no secrets.
 # Hosted minutes are free only for a public repository, so a private one runs nothing here.
 on:
   pull_request:

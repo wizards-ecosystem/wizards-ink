@@ -12,7 +12,7 @@ use super::FnEffects;
 const KEY_BYTES: usize = 8;
 
 /// A bound function slot: the scope body that owns it and its local index.
-type SlotKey = (Option<ExprId>, u32);
+pub(super) type SlotKey = (Option<ExprId>, u32);
 
 /// What each bound function slot is known to do and what each row variable of the walked body holds.
 #[derive(Debug)]

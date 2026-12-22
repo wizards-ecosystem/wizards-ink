@@ -6,17 +6,19 @@ import parser.Parsed
 import report.Diagnostic
 
 pub fn diagnostics(lexed: Lexed, parsed: Parsed) -> List<Diagnostic> {
-    let unparsed = parsed.unparsed_holes.to_set()
+    // A hole nested in an unparsed one is unparsed too, and the lexer lists it later.
+    var unparsed = parsed.unparsed_holes.to_set()
     let reread = parsed.reread_colons.to_set()
-    var parents = Map<Int, Int?>()
     for hole in lexed.holes {
-        parents[hole.brace] = hole.parent
+        if within(unparsed, hole.parent) {
+            unparsed.add(hole.brace)
+        }
     }
     var found = List<Diagnostic>()
     for diagnostic in lexed.diagnostics {
         let colons =
             diagnostic.code == "no-path-colons" && reread.contains(diagnostic.start)
-        if !colons && !in_unparsed_hole(diagnostic.hole, parents, unparsed) {
+        if !colons && !within(unparsed, diagnostic.hole) {
             found.push(diagnostic)
         }
     }
@@ -25,14 +27,6 @@ pub fn diagnostics(lexed: Lexed, parsed: Parsed) -> List<Diagnostic> {
     found
 }
 
-/// Whether the hole a complaint was made in, or any hole the lexer nests it in, went unparsed.
-fn in_unparsed_hole(hole: Int?, parents: Map<Int, Int?>, unparsed: Set<Int>) -> Bool {
-    var brace = hole
-    while let Some(at) = brace {
-        if unparsed.contains(at) {
-            return true
-        }
-        brace = parents[at] ?? None
-    }
-    false
+fn within(holes: Set<Int>, hole: Int?) -> Bool {
+    hole.map(fn(brace) { holes.contains(brace) }) ?? false
 }

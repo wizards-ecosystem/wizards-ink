@@ -303,7 +303,10 @@ impl<'budget> Walk<'budget> {
                 pending.push(|| Step::Pattern(*target))?;
                 self.budget.lookup(4)?;
                 let position = match self.tables.pattern_resolutions.get(target) {
-                    Some(PatRes::Binding(slot)) => Position::Bind(self.scopes.len() - 1, *slot),
+                    Some(PatRes::Binding(slot)) => {
+                        self.initialize_slot(*slot)?;
+                        Position::Bind(self.scopes.len() - 1, *slot)
+                    }
                     _ => Position::Value,
                 };
                 pending.push(|| Step::Expr(*value, position))?;
@@ -477,7 +480,7 @@ impl<'budget> Walk<'budget> {
             }) => {
                 self.budget.work(1)?;
                 let found = self.requirement_summary(interface, requirement)?;
-                self.apply_call_summary(expr, &found, self.written_name(expr))?;
+                self.apply_call_summary(expr, &found, self.written_name(expr)?)?;
                 retire_effects(self.budget, found)?;
             }
             Some(
@@ -490,7 +493,7 @@ impl<'budget> Walk<'budget> {
                 } else if let Some(row) = self.method_field_row(expr, target)? {
                     let found = self.row_summary(&row)?;
                     self.effects.absorb_in(self.budget, &found)?;
-                    let kind = SourceKind::Call(self.written_name(expr));
+                    let kind = SourceKind::Call(self.written_name(expr)?);
                     self.note(&found.unplaced, found.suspends(), kind, self.start(expr))?;
                     retire_effects(self.budget, found)?;
                 } else {
@@ -733,6 +736,7 @@ impl<'budget> Walk<'budget> {
         arms: &[ast::MatchArm],
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
+        self.take_argument(scrutinee)?;
         let position = self.branch_position(expr, position)?;
         for arm in arms.iter().rev() {
             self.budget.work(1)?;

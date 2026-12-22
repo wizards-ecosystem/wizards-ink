@@ -266,7 +266,7 @@ files:
 
 The identity is the same after a clean rebuild, and it changes when anything it covers changes.
 That is `tested` on Linux only: the repository's CI builds a fixture package this way and compares
-the identities, and the comparison across operating systems waits for hosted runners (G-139).
+the identities, and the comparison across operating systems has not run yet (G-139).
 
 ## When the lock and the package file disagree
 
