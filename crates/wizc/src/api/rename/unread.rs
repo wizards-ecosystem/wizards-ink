@@ -216,7 +216,7 @@ fn written_name(module: &ast::Module, id: ExprId) -> Option<u32> {
     }
 }
 
-fn sort<T: Ord>(budget: &dyn Budget, values: &mut [T]) -> Result<(), CompilerError> {
+pub(super) fn sort<T: Ord>(budget: &dyn Budget, values: &mut [T]) -> Result<(), CompilerError> {
     let count = u64_len(budget, values.len())?;
     budget.sort(
         count,

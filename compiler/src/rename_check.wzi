@@ -2,6 +2,7 @@ import crossing
 import diagnostics
 import effects.Summary
 import query_inputs.Snapshot
+import report.Diagnostic
 import tree.NodeId
 import typed
 import typed.Body
@@ -21,7 +22,7 @@ pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
     let found = error_counts(after)
     for code in found.keys().sorted() {
         if (found[code] ?? 0) > (known[code] ?? 0) {
-            return Err(introduced(after, code))
+            return Err(introduced(before, after, code))
         }
     }
     if !equivalent(before, after) {
@@ -42,10 +43,20 @@ pub fn error_counts(snapshot: Snapshot) -> Map<String, Int> {
     counts
 }
 
-fn introduced(after: Snapshot, code: String) -> String {
+fn introduced(before: Snapshot, after: Snapshot, code: String) -> String {
     for index in 0..after.units.len() {
-        for issue in diagnostics.ordered(after.analysis.issues[index]) {
-            if issue.code == code {
+        let known = error_lines(before, index, code).map(
+            fn(entry) {
+                let (line, _) = entry
+                line
+            },
+        )
+        var passed = 0
+        for (line, issue) in error_lines(after, index, code) {
+            while passed < known.len() && known[passed] < line {
+                passed += 1
+            }
+            if passed == known.len() || known[passed] != line {
                 let text = after
                     .modules[index]
                     .outlined
@@ -53,9 +64,31 @@ fn introduced(after: Snapshot, code: String) -> String {
                     .byte_slice(issue.start..issue.end)
                 return "rename-collision: the rename would introduce `{code}` ({issue.message} at byte {issue.start} `{text}`); the project was left unchanged"
             }
+            passed += 1
         }
     }
-    panic("a counted error is listed")
+    panic("a rename that adds an error adds one to a line")
+}
+
+/// A module's errors with this code and the line of each, in line order. A rename never moves code to another line.
+fn error_lines(snapshot: Snapshot, index: Int, code: String) -> List<(Int, Diagnostic)> {
+    var found = List<(Int, Diagnostic)>()
+    for issue in snapshot.analysis.issues[index] {
+        if !issue.warning && issue.code == code {
+            let (line, _) = diagnostics.scalar_position(
+                snapshot.units[index],
+                issue.start,
+            )
+            found.push((line, issue))
+        }
+    }
+    found.sort_by_key(
+        fn(entry) {
+            let (_, issue) = entry
+            issue.start
+        },
+    )
+    found
 }
 
 fn equivalent(before: Snapshot, after: Snapshot) -> Bool {

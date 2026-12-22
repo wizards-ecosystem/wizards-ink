@@ -21,6 +21,7 @@ use wizir::ids::{ExprId, PatId};
 
 use super::edits::apply_edits;
 use super::retirement::push_slot;
+use super::unread::sort;
 use super::{
     Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
     failure_owned,
@@ -152,7 +153,13 @@ impl Session {
         let before = error_counts(budget, &self.checked)?;
         let after = error_counts(budget, checked)?;
         let compared = (|| -> Result<(), RenameError> {
-            require_no_new_errors(budget, &before, &after, view)?;
+            require_no_new_errors(
+                budget,
+                &before,
+                &after,
+                ProgramView::new(&self.modules, &self.checked),
+                view,
+            )?;
             if !same_semantics(budget, &self.checked, checked)? {
                 return Err(failure(
                     budget,
@@ -276,6 +283,7 @@ fn require_no_new_errors(
     budget: &dyn Budget,
     before: &ErrorCounts,
     after: &ErrorCounts,
+    old: ProgramView<'_>,
     view: ProgramView<'_>,
 ) -> Result<(), RenameError> {
     let mut ordered_after = Vec::new();
@@ -299,7 +307,7 @@ fn require_no_new_errors(
         budget.work(1)?;
         budget.lookup(u64_len(budget, code.len())?)?;
         if count > before.values.get(code).copied().unwrap_or(0) {
-            return Err(collision_failure(budget, code, view)?);
+            return Err(collision_failure(budget, code, old, view)?);
         }
     }
     Ok(())
@@ -340,27 +348,61 @@ fn project_dir_rank(path: &Path) -> u8 {
     }
 }
 
+/// The line of each of a module's errors with this code and its place among the diagnostics, in line order. A rename
+/// never moves code to another line.
+fn error_lines(
+    budget: &dyn Budget,
+    view: ProgramView<'_>,
+    index: usize,
+    code: &str,
+) -> Result<Vec<(usize, usize)>, CompilerError> {
+    let mut found = Vec::new();
+    let mut capacity = 0;
+    let diagnostics = &view.checked().module_tables[index].diagnostics;
+    for (slot, diagnostic) in diagnostics.iter().enumerate() {
+        budget.work(1)?;
+        if diagnostic.severity == Severity::Error && text_eq(budget, diagnostic.code, code)? {
+            let start = diagnostic.span.start as usize;
+            push_slot(budget, &mut found, &mut capacity, (start, slot))?;
+        }
+    }
+    charge_collection_retirement_walk(budget, capacity, found.len())?;
+    sort(budget, &mut found)?;
+    let (mut line, mut at) = (0, 0);
+    for (start, _) in &mut found {
+        let passed = &view.modules[index].source[at..*start];
+        budget.work(u64_len(budget, passed.len())?)?;
+        line += passed.matches('\n').count();
+        at = *start;
+        *start = line;
+    }
+    Ok(found)
+}
+
 fn collision_failure(
     budget: &dyn Budget,
     code: &str,
+    before: ProgramView<'_>,
     view: ProgramView<'_>,
 ) -> Result<RenameError, CompilerError> {
-    let checked = view.checked();
-    let mut found = None;
-    for (index, tables) in checked.module_tables.iter().enumerate() {
-        budget.work(1)?;
-        for diagnostic in &tables.diagnostics {
+    let mut introduced = None;
+    for index in 0..view.modules.len() {
+        let known = error_lines(budget, before, index, code)?;
+        let mut known = known.iter().map(|(line, _)| *line).peekable();
+        for (line, slot) in error_lines(budget, view, index, code)? {
             budget.work(1)?;
-            if text_eq(budget, diagnostic.code, code)? {
-                found = Some((index, diagnostic));
+            while known.next_if(|old| *old < line).is_some() {}
+            if known.next_if_eq(&line).is_none() {
+                introduced = Some((index, slot));
                 break;
             }
         }
-        if found.is_some() {
+        if introduced.is_some() {
             break;
         }
     }
-    let detail = if let Some((index, diagnostic)) = found {
+    let detail = if let Some((index, slot)) = introduced {
+        let diagnostic = &view.checked().module_tables[index].diagnostics[slot];
         format_prepaid_text(
             budget,
             format_args!(
