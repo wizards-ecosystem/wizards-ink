@@ -85,6 +85,8 @@ pub struct Lowering {
     session_main: Int?
     domains: lower_world.DomainAccess?
     held: Holds
+    /// Each module's assignment targets that hold what the moves of their linear parts left.
+    residues: List<Set<NodeId>>
     solved: traits.Solved
     /// The derived traits and the conformances by head, which a requirement's call reaches its
     /// implementation through.
@@ -131,6 +133,7 @@ pub fn lower(
     program: wirm.Program,
     found: World,
     held: Holds,
+    residues: List<Set<NodeId>>,
     solved: traits.Solved,
     units: List<Unit>,
     checked: List<typed.Body>,
@@ -164,6 +167,7 @@ pub fn lower(
         session_main,
         domains: lower_world.access(found),
         held,
+        residues,
         solved,
         known: entail.known(found, solved),
         units,
@@ -320,12 +324,7 @@ fn default_body(
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
     l.b.generics = if wanted.is_none() { f.generics.names.len() } else { 0 }
     l.b.result = shape(&l, f.signature.params[param].ty)
-    lower_cleanup.open(&l, node)
-    let result = l.b.temp()
-    let _ = expr(&l, node, Into(result)) ?? return
-    lower_cleanup.close(&l, node)
-    let _ = l.b.ret(result, at)
-    finish(&l, id)
+    initializer(&l, id, node, at)
 }
 
 /// A constant's initialiser, lowered once in its own module and `Return`ed.
@@ -350,11 +349,16 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
         t.slots.len(),
     )
     l.b.result = shape(&l, ty)
+    initializer(&l, id, node, span)
+}
+
+/// The value of a constant or a default, in a scope that holds its parts while it is built.
+fn initializer(l: inout Lowering, id: wirm.BodyId, node: NodeId, at: wirm.Span) {
     lower_cleanup.open(&l, node)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
     lower_cleanup.close(&l, node)
-    let _ = l.b.ret(result, span)
+    let _ = l.b.ret(result, at)
     finish(&l, id)
 }
 

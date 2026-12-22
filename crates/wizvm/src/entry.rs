@@ -246,9 +246,7 @@ impl<'program> Vm<'program> {
         let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
         for task in self.tasks.iter().flatten() {
             match &task.state {
-                TaskState::Ready(saved)
-                | TaskState::Blocked(saved, _)
-                | TaskState::Waiting(saved, _) => {
+                TaskState::Ready(saved) | TaskState::Blocked(saved, _) => {
                     bodies.extend(saved.frames.iter().map(|frame| frame.body.0));
                 }
                 TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
@@ -305,6 +303,7 @@ impl<'program> Vm<'program> {
                 state: TaskState::Running,
                 scope: None,
                 open: Vec::new(),
+                detached: VecDeque::new(),
                 joiners: VecDeque::new(),
                 child_slot: 0,
                 resume: None,
@@ -329,6 +328,7 @@ impl<'program> Vm<'program> {
             ready: wizexec::scheduler::Ready::default(),
             next_observation_wait: 0,
             fuel: FUEL,
+            checkpoint_due: None,
             const_frames: 0,
             saved_main: None,
             unwind: None,

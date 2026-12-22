@@ -1,0 +1,33 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+fn bump(c: inout Counter, by: Int) uses io {
+    c.n += by
+}
+
+fn hold(ready: Channel<()>, never: Channel<Int>) uses io {
+    var held = Counter(name: "held", n: 1)
+    ready.send(())
+    bump(&held, never.receive() ?? 5)
+    print("not reached")
+}
+
+fn main() uses io {
+    let ready: Channel<()> = channel(0)
+    let never: Channel<Int> = channel(0)
+    scope {
+        let task = spawn hold(ready, never)
+        let _: ()? = ready.receive()
+        task.cancel()
+    }
+    print("scope left")
+}

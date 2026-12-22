@@ -44,7 +44,7 @@ pub(crate) fn suppressed(program: &Program, failure: &Failure) -> Option<String>
         if let Kind::Terminate(code) = cause.kind {
             line(&mut text, &format!("suppressed exit({code})"));
             line(&mut text, &format!("  --> {}", site(program, cause.site)));
-        } else {
+        } else if cause.kind != Kind::Cancel {
             suppressed_cause(program, cause, &mut text);
         }
     }

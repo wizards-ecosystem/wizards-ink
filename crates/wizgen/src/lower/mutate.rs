@@ -19,7 +19,6 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         count: u32,
         writes: u32,
     ) -> Result<(), String> {
-        self.checkpoint();
         let declaration = self.compiler.program.world.builtins[id.0 as usize];
         let kind = declaration.row.kind;
         let writes = &self.compiler.program.writebacks[writes as usize];

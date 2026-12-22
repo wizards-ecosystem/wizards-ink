@@ -17,6 +17,13 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         )
     }
 
+    /// The site of a frame that has run nothing: its body.
+    pub(super) fn entry_site(&mut self) -> Value {
+        let guest = self.guest();
+        let site = guest.sites + guest.body.code.len() as u32;
+        self.b.ins().iconst(types::I32, i64::from(site))
+    }
+
     pub(super) fn plan(&mut self, plan: u32) -> Block {
         self.scoped_plan(plan, self.typing.scope(self.pc))
     }
@@ -128,7 +135,12 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().bor(failed, status)
     }
 
-    pub(super) fn collect_retired(&mut self, failed: Option<Value>) -> Option<Value> {
+    /// `unwinding` says the failure on its way out, not `self.pc`, names the site the closes run at.
+    pub(super) fn collect_retired(
+        &mut self,
+        failed: Option<Value>,
+        unwinding: bool,
+    ) -> Option<Value> {
         if !self.compiler.channels {
             return failed;
         }
@@ -138,14 +150,16 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         if failed.is_some() {
             self.b.append_block_param(done, types::I32);
         }
-        let previous = failed.map(Into::into);
+        let carried = failed.map(Into::into);
         self.b
             .ins()
-            .brif(pending, check, &[], done, previous.as_slice());
+            .brif(pending, check, &[], done, carried.as_slice());
         self.b.switch_to_block(check);
         self.b.set_cold_block(check);
+        let previous = if unwinding { None } else { self.link_caller() };
         let call = self.b.ins().call(self.runtime.collect, &[self.ctx]);
         let status = self.b.inst_results(call)[0];
+        self.unlink_caller(previous);
         if let Some(failed) = failed {
             let next = self.merge_status(failed, status);
             self.b.ins().jump(done, &[next.into()]);
@@ -178,7 +192,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             ),
             abi::ScopeAction::Unwind => unreachable!(),
         };
+        let previous = self.link_caller();
         let status = self.scope_call(action, self.pc);
+        self.unlink_caller(previous);
         let next = self.b.create_block();
         let refused = self.b.create_block();
         self.b.ins().brif(status, refused, &[], next, &[]);
@@ -219,7 +235,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let plan = &self.compiler.program.cleanups[plan as usize];
         let mut failed = self.b.ins().iconst(types::I32, i64::from(unwinding));
         for drop in &plan.entries {
-            failed = self.collect_retired(Some(failed)).expect("cleanup status");
+            failed = self
+                .collect_retired(Some(failed), unwinding)
+                .expect("cleanup status");
             failed = self.retire_scopes(&mut scope, Some(drop.slot), failed);
             for &place in &plan.vacancies {
                 if place.root == Root::Local(drop.slot) {
@@ -230,15 +248,21 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.release(binding);
             }
             if drop.holds_resource {
+                let previous = if unwinding { None } else { self.link_caller() };
                 failed = self.abandon(drop.slot, self.runtime.cleanup, failed);
+                self.unlink_caller(previous);
             } else {
                 self.release(drop.slot);
             }
         }
-        failed = self.collect_retired(Some(failed)).expect("cleanup status");
+        failed = self
+            .collect_retired(Some(failed), unwinding)
+            .expect("cleanup status");
         failed = self.retire_scopes(&mut scope, None, failed);
         if let Some(reg) = plan.retiring {
+            let previous = if unwinding { None } else { self.link_caller() };
             failed = self.abandon(reg, self.runtime.retire, failed);
+            self.unlink_caller(previous);
         }
         for &place in &plan.vacancies {
             if !plan

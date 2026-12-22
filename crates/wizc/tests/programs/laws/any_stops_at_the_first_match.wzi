@@ -1,0 +1,26 @@
+// run
+fn main() uses io {
+    let found = [1, 2, 3, 4].any(
+        fn(n) {
+            print("asked {n}")
+            n == 2
+        },
+    )
+    print("{found}")
+    let missed = any(
+        [5, 6],
+        fn(n) {
+            print("asked {n}")
+            n == 2
+        },
+    )
+    print("{missed}")
+    let empty = List<Int>().any(
+        fn(n) {
+            print("asked {n}")
+            true
+        },
+    )
+    print("{empty}")
+    print("{[1, 0].any(fn(n) { 1 / n == 1 })}")
+}

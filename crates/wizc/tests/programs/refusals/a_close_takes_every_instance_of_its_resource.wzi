@@ -1,0 +1,53 @@
+// check-fail
+resource Narrow<T> {
+    inner: T
+}
+
+fn close<T>(it: Narrow<T>) { //~ ERROR close-signature
+    let Narrow(inner: _) = it
+}
+
+resource Fixed<T> {
+    inner: T
+}
+
+fn close(it: Fixed<Int>) { //~ ERROR close-signature
+    let Fixed(inner: _) = it
+}
+
+resource Nested<T> {
+    inner: T
+}
+
+fn close<resource T>(it: Nested<Option<T>>) { //~ ERROR close-signature
+    let Nested(inner: _) = it
+}
+
+resource Twice<A, B> {
+    left: A
+    right: B
+}
+
+fn close<resource T>(it: Twice<T, T>) { //~ ERROR close-signature
+    let Twice(left: _, right: _) = it
+}
+
+resource Keyed<T: Eq> {
+    inner: T
+}
+
+fn close<T: Hash>(it: Keyed<T>) { //~ ERROR close-signature
+    let Keyed(inner: _) = it
+}
+
+resource Spare<T> {
+    inner: T
+}
+
+fn close<resource T, resource U>(it: Spare<T>) { //~ ERROR close-signature
+    let Spare(inner: _) = it
+}
+
+fn main() uses io {
+    print("not run")
+}

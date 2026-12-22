@@ -506,7 +506,13 @@ fn verify_candidate(
     moves: Map<Int, (String, String)>,
     request: inout Request,
 ) -> Result<Snapshot, String> {
-    let after = match query_inputs.recheck_workspace(snapshot, texts, moves, &request) {
+    let after = match query_inputs.recheck_workspace(
+        snapshot,
+        texts,
+        moves,
+        false,
+        &request,
+    ) {
         Ok(after) => after
         Err(why) if request.meter.stopped.is_some() => return Err(why)
         Err(why) => return Err("rename-collision: {why}")

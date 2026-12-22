@@ -299,6 +299,13 @@ The CI `miri` job is unchanged.
 > [runtime TCB record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime-tcb-sanitizers-2026-09-22.md). This note changes
 > nothing this record decides.
 
+> **Scope note, 2026-12-22.** The Miri job runs one test today,
+> `a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first` of
+> `crates/wizgen/tests/object.rs`, under both borrow models
+> ([`scripts/verify.py`](../../scripts/verify.py)). None of this record's tests is among
+> them, and `scripts/miri_scope.py` is gone. This note changes nothing this record
+> decides.
+
 ## Acceptance
 
 - `cargo miri test -p wizc --lib --locked interp:: -- --skip every_recursive_heap_payload_drops_iteratively_on_a_small_stack`

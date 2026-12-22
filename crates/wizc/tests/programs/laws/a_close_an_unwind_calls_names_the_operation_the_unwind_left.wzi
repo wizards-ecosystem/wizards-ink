@@ -1,0 +1,106 @@
+// run
+// rules: R-UNWIND, R-CALL, R-CONST, R-CANCEL, R-SCHEDULE
+let zero = 0
+
+let broken = 10 / zero
+
+resource Held {
+    name: String
+}
+
+fn fail(text: String) {
+    panic(text)
+}
+
+fn close(held: Held) uses io {
+    match held {
+        Held(name: name) => {
+            match supervise { fail(name) } {
+                Ok(_) => print("not reached")
+                Err(fault) => print("{fault.report()}")
+            }
+        }
+    }
+}
+
+fn divides(by: Int) -> Int uses io {
+    let held = Held(name: "the frame that failed")
+    1 / by
+}
+
+fn calls() -> Int uses io {
+    let held = Held(name: "the frame that called it")
+    divides(0)
+}
+
+fn reads() -> Int uses io {
+    let held = Held(name: "a constant's reader")
+    broken
+}
+
+fn given(number: Int = 1 / 0) -> Int {
+    number
+}
+
+fn defaults() -> Int uses io {
+    let held = Held(name: "a default's caller")
+    given()
+}
+
+resource Slow {
+    go: Channel<Int>
+}
+
+fn close(slow: Slow) {
+    match slow {
+        Slow(go: go) => {
+            let _: Int? = go.receive()
+        }
+    }
+}
+
+fn leaves(go: Channel<Int>) uses io {
+    let held = Held(name: "a cancelled close")
+    scope {
+        let slow = Slow(go: go)
+    }
+    print("not reached")
+}
+
+fn spins() uses io {
+    let held = Held(name: "a cancelled loop")
+    var turns = 0
+    loop {
+        turns += 1
+    }
+}
+
+fn keeps(held: Held) uses io {
+    print("not reached {held.name}")
+}
+
+fn main() uses io {
+    let _ = supervise { calls() }
+    let _ = supervise { reads() }
+    let _ = supervise { defaults() }
+    let go: Channel<Int> = channel(0)
+    let ready: Channel<Int> = channel(0)
+    scope {
+        let task = spawn leaves(go)
+        let _ = spawn ready.send(1)
+        let _ = ready.receive()
+        task.cancel()
+        go.send(1)
+    }
+    scope {
+        let task = spawn spins()
+        let _ = spawn ready.send(1)
+        let _ = ready.receive()
+        task.cancel()
+    }
+    scope {
+        let held = Held(name: "a task that never started")
+        let task = spawn keeps(held)
+        task.cancel()
+    }
+}

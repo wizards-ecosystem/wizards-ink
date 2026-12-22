@@ -1490,13 +1490,13 @@ fn seen_loaded(front: &Front<'_>, optimized: bool) -> Result<Seen, String> {
     } else {
         wizgen::load_unoptimized(&mono, &record)
     }?;
-    Ok(seen(|driver| loaded.run(driver)))
+    Ok(seen(&entry_arguments(), |driver| loaded.run(driver)))
 }
 
 #[cfg(not(target_family = "wasm"))]
 fn seen_on(front: &Front<'_>) -> Seen {
     let launch = wizexec::authority::Launch::unflagged_for(front.program);
-    seen(|driver| {
+    seen(&entry_arguments(), |driver| {
         vm::run_main_with_profile(
             front.checked,
             front.units,
@@ -1507,15 +1507,21 @@ fn seen_on(front: &Front<'_>) -> Seen {
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn entry_arguments() -> Vec<String> {
+    vec!["main.wzi".to_string()]
+}
+
 /// A run under a FIFO simulated host, as the corpus observes one.
 #[cfg(not(target_family = "wasm"))]
 fn seen(
+    arguments: &[String],
     run: impl FnOnce(&mut dyn wizexec::runtime::RuntimeDriver) -> wizexec::interp::RunOutcome,
 ) -> Seen {
     let profile = wizexec::execution::ExecutionProfile::default();
     let mut driver = wizexec::runtime::SimulationDriver::with_profile(interp::TEST_SEED, profile);
     driver.strategy = wizexec::runtime::ScheduleStrategy::Fifo;
-    driver.args = vec!["main.wzi".to_string()];
+    driver.args = arguments.to_vec();
     let outcome = catch_unwind(AssertUnwindSafe(|| run(&mut driver)));
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
@@ -1535,15 +1541,30 @@ fn seen(
 /// or unfinished machine is an answer of its own, so it shows as a disagreement and shrinks.
 #[cfg(not(target_family = "wasm"))]
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
-    let failed = |why: String| Some((Vec::new(), why, u8::MAX));
     let launch = wizexec::authority::Launch::unflagged_for(front.program);
-    let mut elaborated = match elaborate::elaborate(front.checked, front.modules, launch.root()) {
-        Ok(elaborated) => elaborated,
-        Err(elaborate::Refusal::Outside(_)) => return None,
-        Err(elaborate::Refusal::Stuck(why)) => {
-            return failed(format!("the oracle's elaboration is stuck: {why}"));
+    match elaborate::elaborate(front.checked, front.modules, launch.root()) {
+        Ok(mut elaborated) => {
+            oracle_run(&mut elaborated, front.modules, &launch, &entry_arguments())
         }
-    };
+        Err(elaborate::Refusal::Outside(_)) => None,
+        Err(elaborate::Refusal::Stuck(why)) => {
+            Some(failed(format!("the oracle's elaboration is stuck: {why}")))
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn failed(why: String) -> Seen {
+    (Vec::new(), why, u8::MAX)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn oracle_run(
+    elaborated: &mut elaborate::Elaborated<'_>,
+    modules: &[project::ModuleData],
+    launch: &wizexec::authority::Launch,
+    arguments: &[String],
+) -> Option<Seen> {
     let profile = wizexec::execution::ExecutionProfile::default();
     let input = wizcore::Input {
         limit: profile.max_call_depth(),
@@ -1551,8 +1572,8 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     };
     let mut simulated =
         wizexec::runtime::SimulationDriver::with_profile(interp::TEST_SEED, profile);
-    simulated.args = vec!["main.wzi".to_string()];
-    let mut world = world::World::new(simulated, front.modules, &launch);
+    simulated.args = arguments.to_vec();
+    let mut world = world::World::new(simulated, modules, launch);
     let budget = wizcore::Budget {
         steps: 5_000_000,
         watch: 0,
@@ -1560,17 +1581,87 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     match elaborated.run(&input, &mut world, budget) {
         Ok(run) => Some((run.stdout, run.stderr, run.exit)),
         Err(wizcore::Stop::Outside(_)) => None,
-        Err(wizcore::Stop::Budget { steps }) => {
-            failed(format!("the oracle did not finish within {steps} steps"))
-        }
-        Err(wizcore::Stop::Diverged { decision, .. }) => failed(format!(
+        Err(wizcore::Stop::Budget { steps }) => Some(failed(format!(
+            "the oracle did not finish within {steps} steps"
+        ))),
+        Err(wizcore::Stop::Diverged { decision, .. }) => Some(failed(format!(
             "the oracle's FIFO schedule diverged at decision {decision}"
-        )),
-        Err(wizcore::Stop::Stuck(stuck)) => failed(format!(
+        ))),
+        Err(wizcore::Stop::Stuck(stuck)) => Some(failed(format!(
             "the oracle is stuck: {:?} at {}: {}",
             stuck.monitor, stuck.rule, stuck.redex
-        )),
+        ))),
     }
+}
+
+/// The engines that schedule tasks, for a program run many times with different arguments.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Engine {
+    Vm,
+    Native,
+    Oracle,
+}
+
+/// A program compiled once for every engine.
+#[cfg(not(target_family = "wasm"))]
+pub(super) struct Launched<'program> {
+    modules: &'program [project::ModuleData],
+    program: &'program wizir::code::Program,
+    launch: wizexec::authority::Launch,
+    loaded: wizgen::Loaded<'program>,
+    elaborated: elaborate::Elaborated<'program>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Launched<'_> {
+    pub(super) fn seen(&mut self, engine: Engine, arguments: &[String]) -> Option<Seen> {
+        match engine {
+            Engine::Vm => Some(seen(arguments, |driver| {
+                vm::run_compiled_main(
+                    self.program,
+                    &self.launch,
+                    driver,
+                    wizexec::execution::ExecutionProfile::default(),
+                )
+            })),
+            Engine::Native => Some(seen(arguments, |driver| self.loaded.run(driver))),
+            Engine::Oracle => {
+                oracle_run(&mut self.elaborated, self.modules, &self.launch, arguments)
+            }
+        }
+    }
+}
+
+/// Compiles `source` for every engine and hands it to `run`, or says why it never ran.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn launched(
+    source: String,
+    run: &mut dyn FnMut(&mut Launched<'_>),
+) -> Result<(), String> {
+    let (modules, checked) = front(source)?;
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+    let mono = vm::compile_mono(&checked, &units).map_err(|error| error.to_string())?;
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: wizexec::authority::Launch::unflagged_for(&mono),
+        profile: wizexec::execution::ExecutionProfile::default(),
+    };
+    let launch = wizexec::authority::Launch::unflagged_for(&program);
+    let elaborated = elaborate::elaborate(&checked, &modules, launch.root()).map_err(
+        |refusal| match refusal {
+            elaborate::Refusal::Outside(why) => format!("lies outside the oracle: {why}"),
+            elaborate::Refusal::Stuck(why) => format!("the oracle cannot elaborate: {why}"),
+        },
+    )?;
+    run(&mut Launched {
+        modules: &modules,
+        program: &program,
+        loaded: wizgen::load(&mono, &record)?,
+        launch,
+        elaborated,
+    });
+    Ok(())
 }
 
 /// What every party made of one program, in `PARTIES` order, or why it never ran.
