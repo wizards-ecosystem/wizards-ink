@@ -262,7 +262,17 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 
     fn type_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
-        self.first_node(node, is_type_kind)
+        // What stands before the `:` is no type, though a missing name or pattern there is an error tree.
+        let at = self
+            .token_of(node, T::Colon)?
+            .map_or(0, |token| token.span.end);
+        let mut children = self.children(node)?;
+        while let Some(child) = children.next_node()? {
+            if is_type_kind(self.kind(child)?) && self.span(child)?.start >= at {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
     }
 
     fn pat_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {

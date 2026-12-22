@@ -27,7 +27,8 @@ impl Lowerer<'_, '_, '_> {
             N::RangePat => match self.pattern_ints(node)? {
                 None => PatKind::Missing(Vec::new()),
                 Some(ints) => {
-                    let inclusive = self.has(node, T::DotDotEq)?;
+                    // A range whose end is still to be written is no empty range.
+                    let inclusive = ints.len() < 2 || self.has(node, T::DotDotEq)?;
                     let lo = ints.first().copied().unwrap_or(Exact::new(false, 0));
                     let hi = ints.get(1).copied().unwrap_or(lo);
                     PatKind::Range { lo, hi, inclusive }

@@ -1,6 +1,7 @@
 // Bodies: every function, test and constant of a module typed by bidirectional inference, one
 // inference value per body, and each expression and pattern written down with its type by span.
 
+import codec_refusal
 import declare
 import declare.Unit
 import effect_rows
@@ -938,7 +939,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
-    uninferred(&c)
+    let unknown = uninferred(&c)
     let current = c.current ?? return
     let root = current.root
     let rows = c.s.tree.size[root.index]
@@ -988,6 +989,9 @@ fn finish(c: inout Checker) {
         )
         c.diagnostics.push(report.with_fix(issue, fix))
     }
+    for (start, end) in unknown {
+        cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
+    }
     var incomplete = c
         .typed
         .any(
@@ -1010,6 +1014,13 @@ fn finish(c: inout Checker) {
                 incomplete = true
             }
             FieldExpr if member_word(c, NodeId(index: at)).is_none() => {
+                incomplete = true
+            }
+            MatchArm if view
+                .children(c.s, NodeId(index: at))
+                .filter(fn(part) { view.is_expression(view.kind(c.s, part)) })
+                .len()
+                == 0 => {
                 incomplete = true
             }
             _ => {}
@@ -1613,6 +1624,10 @@ fn missing_interface(
     }
     let detail = match c.world.types.kind(subject) {
         Generic(_) => "`{shown}` is a type parameter without a `{wanted}` bound"
+        _ if Some(contract) == c.world.lang.json => {
+            let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
+            codec_refusal.why(&c.world, c.known, c.generics, subject, contract, held)
+        }
         _ => "no conformance of `{shown}` to `{wanted}` holds"
     }
     c
@@ -1654,7 +1669,7 @@ fn evidence_for(
 
 /// `cannot-infer` for each expression whose type is still unknown at the body's end, in the order
 /// they were typed, unless it holds one already reported; its unknowns then count as failed.
-fn uninferred(c: inout Checker) {
+fn uninferred(c: inout Checker) -> List<(Int, Int)> {
     var reported = List<(Int, Int)>()
     for typed in c.typed {
         if !typed.pattern && infer.unsolved(c.infer, &c.world.types, typed.ty) {
@@ -1667,12 +1682,6 @@ fn uninferred(c: inout Checker) {
             )
             if !holds_reported {
                 reported.push((typed.start, typed.end))
-                cannot_infer_at(
-                    &c,
-                    typed.start,
-                    typed.end,
-                    "the type here can't be inferred: annotate it",
-                )
             }
             infer.fail_unsolved(&c.infer, &c.world.types, typed.ty)
         }
@@ -1683,6 +1692,7 @@ fn uninferred(c: inout Checker) {
             infer.fail_unsolved(&c.infer, &c.world.types, typed.ty)
         }
     }
+    reported
 }
 
 fn cannot_infer(c: inout Checker, node: NodeId, message: String) {
@@ -1980,7 +1990,9 @@ fn infer_expr(
     if !c.world.types.meter.charge(8, 256) {
         return c.world.types.failed()
     }
-    if view.kind(c.s, node) == ParenExpr {
+    // An expression has no one-element tuple either: a refused `(e,)` is `e`.
+    if view.kind(c.s, node) == ParenExpr
+        || (view.kind(c.s, node) == TupleExpr && view.children(c.s, node).len() == 1) {
         return match view.children(c.s, node).get(0) {
             Some(inner) => infer_expr(&c, inner, expected, what)
             None => c.world.types.failed()
@@ -2320,13 +2332,7 @@ fn container_part(
 /// A numeric literal takes a fixed-width or raw domain from its context, else `Int` or `Float`.
 fn literal(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     match literal_token(c, node) ?? Error {
-        IntLiteral => {
-            let hint = match expected {
-                Some(want) => integer_kind(&c, want)
-                None => None
-            }
-            scalar(&c, hint ?? "Int")
-        }
+        IntLiteral => integer(&c, node, node, expected)
         FloatLiteral => {
             let hint = match expected {
                 Some(want) => {
@@ -2355,6 +2361,33 @@ fn literal(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
         True | False => scalar(&c, "Bool")
         _ => c.world.types.failed()
+    }
+}
+
+/// The literal at `digits`, negated when `node` is the `-` before it.
+fn integer(c: inout Checker, node: NodeId, digits: NodeId, expected: TypeId?) -> TypeId {
+    let token = view.tokens_of(c.s, digits)[0]
+    let magnitude = match lowering.int_literal(view.word_at(c.s, token).text) {
+        lowering.IntLiteral.Value(found) => found
+        _ => return c.world.types.failed()
+    }
+    let hint = match expected {
+        Some(want) => integer_kind(&c, want)
+        None => None
+    }
+    let kind = hint ?? "Int"
+    let value = if node == digits {
+        (true, magnitude)
+    } else {
+        exhaust.negated(magnitude)
+    }
+    in_range(&c, node, value, kind)
+    scalar(&c, kind)
+}
+
+fn in_range(c: inout Checker, node: NodeId, value: (Bool, Uint128), kind: String) {
+    if let Some(message) = exhaust.misfit(value, kind) {
+        error_at(&c, "int-literal-range", node, message)
     }
 }
 
@@ -2440,13 +2473,7 @@ fn unary(
         return missing(&c, [operand])
     }
     if negated_int(c, node) {
-        return scalar(
-            &c,
-            match expected {
-                Some(want) => integer_kind(&c, want) ?? "Int"
-                None => "Int"
-            },
-        )
+        return integer(&c, node, operand, expected)
     }
     let hint = if is_numeric_literal(c, operand) {
         literal_hint(&c, expected)
@@ -7511,7 +7538,13 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     let first = view.tokens_of(c.s, node).get(0)
                     match first.map(fn(token) { c.s.tokens.kinds[token] }) {
                         Some(True) | Some(False) => scalar(&c, "Bool")
-                        _ => scalar(&c, integer_kind(&c, ty) ?? "Int")
+                        _ => {
+                            let kind = integer_kind(&c, ty) ?? "Int"
+                            for value in exhaust.integers(c.s, node) ?? [] {
+                                in_range(&c, node, value, kind)
+                            }
+                            scalar(&c, kind)
+                        }
                     }
                 }
                 expect(&c, node, found, ty, "this pattern")
@@ -7520,6 +7553,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         RangePat => {
             refutable(&c, node)
             let kind = integer_kind(&c, ty) ?? "Int"
+            for value in exhaust.integers(c.s, node) ?? [] {
+                in_range(&c, node, value, kind)
+            }
             if exhaust.empty_range(c.s, node, kind) {
                 error_at(&c, "empty-range-pattern", node, "this range matches nothing")
             }
@@ -7686,6 +7722,11 @@ fn nominal_parts(
             return Some(nevers)
         }
         Failed => {}
+        Unsolved(_) if through_hole(&c, found) => {
+            let args = c.world.defs[def].generics.names.map(fn(_) { fresh(&c) })
+            let _ = unify(&c, c.world.types.nominal(def, args), found)
+            return Some(args)
+        }
         Unsolved(_) => {
             let message = "{wanted}, but the value's type is not known here"
             c.diagnostics.push(report.error("pattern-type", start, end, message))

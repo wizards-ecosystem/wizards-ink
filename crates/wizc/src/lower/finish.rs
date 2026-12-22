@@ -322,6 +322,17 @@ impl Lowerer<'_, '_, '_> {
                     self.meter.nodes(1)?;
                     self.module.mark_cut_short(expr);
                 }
+                let span = self.span(node)?;
+                let wrapped = self.node_of(node, N::ParenExpr)?.is_some()
+                    || self.node_of(node, N::TupleExpr)?.is_some();
+                if wrapped && self.module.expr(expr).span != span {
+                    self.module.record_parenthesized(
+                        self.meter,
+                        &mut self.capacity.parenthesized,
+                        expr,
+                        span,
+                    )?;
+                }
                 Some(StmtKind::Expr(expr))
             }
             N::ForStmt => {

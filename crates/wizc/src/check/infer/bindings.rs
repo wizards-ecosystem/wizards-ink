@@ -256,7 +256,10 @@ impl Checker<'_> {
             {
                 return Ok(());
             }
-            let span = tail.map_or(self.ast.expr(body).span, |tail| self.ast.expr(tail).span);
+            let span = match tail {
+                Some(tail) => self.ast.statement_span_in(self.budget, tail)?,
+                None => self.ast.expr(body).span,
+            };
             self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
             self.flow_into(

@@ -139,6 +139,9 @@ pub fn check(
         witness: [],
         undecided: false,
     )
+    let arms = arms.map(
+        fn(arm) { Arm(..arm, pattern: arm.pattern.map(fn(node) { bare(s, node) })) },
+    )
     for arm in arms {
         if let Some(pattern) = arm.pattern {
             if marked(&search, pattern) {
@@ -240,6 +243,15 @@ fn marked(search: inout Search, pattern: NodeId) -> Bool {
     false
 }
 
+/// A pattern has no one-element tuple: a refused `(p)` is `p`.
+fn bare(s: Syntax, pattern: NodeId) -> NodeId {
+    var node = pattern
+    while view.kind(s, node) == TuplePat && view.children(s, node).len() == 1 {
+        node = view.children(s, node)[0]
+    }
+    node
+}
+
 fn literal(s: Syntax, node: NodeId) -> Ctor? {
     if let Some(string) = view.children(s, node).get(0) {
         if view.kind(s, string) != StringExpr {
@@ -261,7 +273,7 @@ fn literal(s: Syntax, node: NodeId) -> Ctor? {
 
 /// Every integer a literal or range pattern writes, each sign applied, or None when one does
 /// not read.
-fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
+pub fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
     var found = List<(Bool, Uint128)>()
     var negative = false
     for at in view.tokens_of(s, node) {
@@ -283,21 +295,30 @@ fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
     Some(found)
 }
 
+/// Why the integer type `kind` cannot hold `value`.
+pub fn misfit(value: (Bool, Uint128), kind: String) -> String? {
+    let (least, greatest) = bounds(kind) ?? return None
+    if less(value, least) || less(greatest, value) {
+        Some(
+            "`{shown(value)}` does not fit in {kind}, which holds {shown(least)} to {shown(greatest)}",
+        )
+    } else {
+        None
+    }
+}
+
 /// Whether a range pattern over the integer type `kind` matches nothing, its bounds both in range.
 pub fn empty_range(s: Syntax, node: NodeId, kind: String) -> Bool {
     let found = integers(s, node) ?? return false
     let lo = found.get(0) ?? return false
     let hi = found.get(1) ?? return false
-    let (least, greatest) = bounds(kind) ?? return false
-    for bound in [lo, hi] {
-        if less(bound, least) || less(greatest, bound) {
-            return false
-        }
+    if misfit(lo, kind).is_some() || misfit(hi, kind).is_some() {
+        return false
     }
     if view.has_token(s, node, DotDotEq) { less(hi, lo) } else { !less(lo, hi) }
 }
 
-fn negated(magnitude: Uint128) -> (Bool, Uint128) {
+pub fn negated(magnitude: Uint128) -> (Bool, Uint128) {
     if magnitude == 0 { (true, zero) } else { (false, top - magnitude + 1) }
 }
 
@@ -340,7 +361,8 @@ fn normalize(search: inout Search, world: World, pattern: NodeId) -> Int {
     var pending = [(pattern, false)]
     var values = List<Int>()
     var frames = List<(Ctor?, Int, Int, List<Int>)>()
-    while let Some((node, done)) = pending.pop() {
+    while let Some((written, done)) = pending.pop() {
+        let node = bare(s, written)
         if done {
             let (ctor, start, arity, slots) = frames.pop() ?? continue
             var written = List<Int>()
