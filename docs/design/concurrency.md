@@ -65,24 +65,20 @@ and inherited spawn traces never consume child depth. Pending-child cancellation
 slot reuse retire/start exactly once. Parent calls stay occupied while parked; join and
 scope add none. This adds no live-task or total-created-task quota.
 
-Save/install, yield, wake and native continuation transfer retain the same permits. They
-are not another call or a fresh allowance. A native continuation that yields stays on its
-frame across the scheduler's turn with its nested calls, permits and tree arena; a
-checkpoint that delivers a cancellation or a failed scope first hands it to VM frames, so
-the failure starts at the innermost frame's program point and the unwind sees every frame.
+Save/install, yield, wake and native continuation transfer retain the same permits. They are
+not another call or a fresh allowance. Each native task runs on its own stack, which stays
+suspended across the scheduler's turn with its nested calls and permits; a checkpoint that
+delivers a cancellation or a failed scope resumes it with that failure, so the failure
+starts at the innermost frame's program point and the unwind sees every frame.
 
-Native code starts a task at `spawn` without leaving compiled code. A helper reserves the
-thunk's root permit in the child's own count, publishes the task handle to the parent, and
-queues the task; the VM registers queued tasks in spawn order before it acts on the chunk
-that started them, so no scheduler choice, checkpoint or failure falls between a spawn and
-its registration. A refused root starts nothing: the spawn leaves compiled code and the VM
-refuses it before publication, as for any spawn. Native code has no deferred-drop queue: a
-drop there frees the whole value in one step ([ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md),
-note of 2026-12-22). A first chunk that returns completes the task
-without a VM frame; any other outcome gives it its ordinary task frame, which takes that
-chunk's result at its next step. Ordinary guest helpers remain budgeted during
-shielded cleanup; implicit close entry is exempt, with no raised emergency budget.
-Entry admission/fuel follows Core's ownership-transfer boundary, including native summaries.
+A native `spawn` asks the native scheduler, which allocates the child's handle and stack,
+records the child in the spawner's innermost scope and queues it; a refusal starts nothing.
+The child runs when the scheduler chooses it, with its own depth count. Native code has no
+deferred-drop queue: a drop there frees the whole value in one step
+([ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md), note of
+2026-12-22). Ordinary guest helpers remain budgeted during shielded cleanup; implicit close
+entry is exempt, with no raised emergency budget. Entry admission/fuel follows Core's
+ownership-transfer boundary, including native summaries.
 
 A child resource limit takes the same first-failure/sibling-cancellation/quiescence route
 as panic, preserving its typed FD-08 cause and suppressed cleanup. It reaches the scope's
