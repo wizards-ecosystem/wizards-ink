@@ -307,31 +307,10 @@ fn told(outcome: Option<&Seen>) -> String {
     }
 }
 
-/// The oracle gives a `close` an unwind calls the site of its block, and the other two the site that failed.
-fn without_close_sites(seen: Option<&Seen>) -> Option<Seen> {
-    let (stdout, stderr, exit) = seen?;
-    let stdout = String::from_utf8_lossy(stdout);
-    let lines: Vec<&str> = stdout
-        .split('\n')
-        .map(|line| {
-            if line.starts_with("  in close at ") {
-                "  in close"
-            } else {
-                line
-            }
-        })
-        .collect();
-    Some((lines.join("\n").into_bytes(), stderr.clone(), *exit))
-}
-
 /// How the engines differ on one program; every generated form lies inside the oracle's fragment.
 fn disagreement(answered: &[Option<Seen>]) -> Option<String> {
-    let vm = without_close_sites(answered[VM].as_ref());
-    if vm.is_some()
-        && answered
-            .iter()
-            .all(|seen| without_close_sites(seen.as_ref()) == vm)
-    {
+    let vm = &answered[VM];
+    if vm.is_some() && answered.iter().all(|seen| seen == vm) {
         return None;
     }
     let reports: Vec<String> = ["VM", "native code", "oracle"]

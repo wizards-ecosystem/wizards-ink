@@ -450,7 +450,10 @@ suppressed panic: close of bad fails
   from 1, and the path as the program's own, relative to its project.
 - Then one `  in NAME at SITE` line per active call, innermost first: `NAME` is the function,
   `fn(..)` for a closure, and `close` for a cleanup the compiler called; `SITE` is where that
-  call was made, the block whose cleanup called a `close`, or, for `main`, the declaration. A
+  call was made, or, for `main`, the declaration. A `close` line names the block whose cleanup
+  called it when that block ended normally. When a failure or a cancellation unwinds the block, it
+  names the operation the unwind left in that frame: the one that failed or was cancelled in the
+  innermost frame, the call in an outer one. A
   spawned task's lines continue the lines its spawner had at the `spawn`, and the thunk a `spawn`
   or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
   the `supervise` expression, innermost. A stack deeper than seventeen calls shows its eight innermost and eight outermost lines with

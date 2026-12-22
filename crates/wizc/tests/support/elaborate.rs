@@ -1937,7 +1937,8 @@ impl<'checked> Elaborator<'checked> {
             NameRes::Const(constant) => {
                 let index = self.constant(constant)?;
                 body.constants.push(index);
-                term(Term::Const(index))
+                let site = self.site(body.module, body.ast.expr(id).span);
+                term(Term::Inline(term(Term::Const(index)), site))
             }
             NameRes::Fn(function) => {
                 let info = self.world.fn_info(function);
@@ -2917,6 +2918,7 @@ impl<'checked> Elaborator<'checked> {
                 ArgSource::Default(default) => {
                     self.fire(Rule::ESugar);
                     let value = self.default(body, &defaults, *default)?;
+                    let value = term(Term::Inline(value, site));
                     elaborated.push(Arg {
                         param: *param,
                         kind: match mode {

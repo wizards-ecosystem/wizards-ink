@@ -528,6 +528,7 @@ impl Machine<'_> {
                     kind: Kind::Terminate(130),
                     message: "interrupted".to_string(),
                     site,
+                    left: site,
                     stack,
                     suppressed: Vec::new(),
                 },
@@ -761,7 +762,8 @@ impl Machine<'_> {
         self.control = Control::Signal(Signal::Fail(failure));
     }
 
-    fn raise_holding(&mut self, held: Vec<Value>, failure: Box<Failure>, site: Site) {
+    fn raise_holding(&mut self, held: Vec<Value>, mut failure: Box<Failure>, site: Site) {
+        failure.left = site;
         self.raised(&failure);
         self.unwind_values(held, site, Pending::Signal(Signal::Fail(failure)));
     }
@@ -1236,7 +1238,7 @@ impl Machine<'_> {
             Some(failure) => {
                 self.fire(Rule::RDomainFail);
                 self.frames.push(Frame::ScopeBody(scope, site));
-                self.raise(failure);
+                self.raise_holding(Vec::new(), failure, site);
             }
         }
         Ok(())

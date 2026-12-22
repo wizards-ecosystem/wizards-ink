@@ -274,6 +274,8 @@ pub(crate) struct Failure {
     pub(crate) message: String,
     pub(crate) site: Site,
     pub(crate) stack: Vec<(Rc<str>, Site)>,
+    /// The operation the frame it is unwinding left, which is where a `close` that frame calls is called.
+    left: Site,
     pub(crate) suppressed: Vec<Self>,
 }
 
@@ -549,6 +551,7 @@ enum Frame {
         dep: usize,
     },
     ConstInit(u32),
+    Inline(Site),
     /// A spawned task's root: its result is delivered to its handle here.
     TaskRoot,
     Spawn(Site),
@@ -804,6 +807,7 @@ impl<'program> Machine<'program> {
             kind,
             message: crate::prim::redacted(&self.remembered, message),
             site,
+            left: site,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
         }
@@ -1048,6 +1052,10 @@ impl<'program> Machine<'program> {
                 }
             }
             Term::Const(id) => self.force(*id)?,
+            Term::Inline(body, site) => {
+                self.frames.push(Frame::Inline(*site));
+                self.control = Control::Eval(Rc::clone(body));
+            }
             Term::Spawn(thunk, site) => {
                 self.context(Frame::Spawn(*site));
                 self.control = Control::Eval(Rc::clone(thunk));
@@ -1345,6 +1353,7 @@ impl<'program> Machine<'program> {
                 self.next_argument(args)?;
             }
             Frame::Return(ret) => self.returned(ret, value)?,
+            Frame::Inline(_) => self.control = Control::Value(value),
             Frame::ReturnValue => {
                 self.fire(Rule::RControl);
                 self.control = Control::Signal(Signal::Return(value));
@@ -1475,7 +1484,7 @@ impl<'program> Machine<'program> {
         Ok(())
     }
 
-    fn propagate(&mut self, signal: Signal) -> Stepped {
+    fn propagate(&mut self, mut signal: Signal) -> Stepped {
         let Some(frame) = self.frames.pop() else {
             return Err(self.no_rule(Rule::RUnwind, "a signal with no context"));
         };
@@ -1542,6 +1551,12 @@ impl<'program> Machine<'program> {
                 self.constant_failed(id, signal);
             }
             Frame::Constant { id, .. } => self.constant_failed(id, signal),
+            Frame::Inline(site) => {
+                if let Signal::Fail(failure) = &mut signal {
+                    failure.left = site;
+                }
+                self.control = Control::Signal(signal);
+            }
             Frame::Seq { done, .. } => self.unwind_held(done, signal),
             Frame::BinaryRight(_, held) | Frame::RangeEnd(_, held) => {
                 self.unwind_held(vec![held], signal);
@@ -1607,9 +1622,12 @@ impl<'program> Machine<'program> {
     }
 
     fn run_plan(&mut self, plan: Vec<Entry>, site: Site, pending: Pending) {
-        let mode = match pending {
-            Pending::Signal(Signal::Fail(failure)) => CleanMode::Unwind(failure),
-            pending => CleanMode::Normal(pending),
+        let (mode, site) = match pending {
+            Pending::Signal(Signal::Fail(failure)) => {
+                let left = failure.left;
+                (CleanMode::Unwind(failure), left)
+            }
+            pending => (CleanMode::Normal(pending), site),
         };
         if plan.is_empty() {
             self.resume(mode);
@@ -2280,13 +2298,14 @@ impl<'program> Machine<'program> {
     }
 
     /// `[R-CALL]` step 6: nothing is written back; the callee's own cleanup has already run.
-    fn failed(&mut self, ret: Return, failure: Box<Failure>) {
+    fn failed(&mut self, ret: Return, mut failure: Box<Failure>) {
         let act = self.acts.pop().expect("a callee's activation");
         self.store.truncate(act.base);
         if ret.permit {
             self.calls -= 1;
         }
         let site = self.leave_frame(ret.root);
+        failure.left = site;
         self.fire(Rule::RCall);
         self.unwind_values(ret.temps, site, Pending::Signal(Signal::Fail(failure)));
     }

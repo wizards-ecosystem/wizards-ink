@@ -1,0 +1,54 @@
+// run
+// rules: R-UNWIND, R-CALL, R-CONST
+let zero = 0
+
+let broken = 10 / zero
+
+resource Held {
+    name: String
+}
+
+fn fail(text: String) {
+    panic(text)
+}
+
+fn close(held: Held) uses io {
+    match held {
+        Held(name: name) => {
+            match supervise { fail(name) } {
+                Ok(_) => print("not reached")
+                Err(fault) => print("{fault.report()}")
+            }
+        }
+    }
+}
+
+fn divides(by: Int) -> Int uses io {
+    let held = Held(name: "the frame that failed")
+    1 / by
+}
+
+fn calls() -> Int uses io {
+    let held = Held(name: "the frame that called it")
+    divides(0)
+}
+
+fn reads() -> Int uses io {
+    let held = Held(name: "a constant's reader")
+    broken
+}
+
+fn given(number: Int = 1 / 0) -> Int {
+    number
+}
+
+fn defaults() -> Int uses io {
+    let held = Held(name: "a default's caller")
+    given()
+}
+
+fn main() uses io {
+    let _ = supervise { calls() }
+    let _ = supervise { reads() }
+    let _ = supervise { defaults() }
+}

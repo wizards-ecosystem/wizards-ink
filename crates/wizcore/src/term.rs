@@ -133,6 +133,8 @@ pub enum Term {
     Continue,
     Loop(Loop, T),
     Const(u32),
+    /// A constant's read or a default argument: what fails inside it unwinds the reader from this site.
+    Inline(T, Site),
     /// `spawn(e)`: the thunk closure, made in the parent, which the child enters.
     Spawn(T, Site),
     Scope(T, Site),
