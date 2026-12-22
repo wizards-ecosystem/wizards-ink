@@ -67,13 +67,6 @@ def musl_identity() -> dict:
     }
 
 
-def machine() -> dict:
-    identity = Path("/etc/machine-id").read_bytes().strip()
-    if not identity:
-        raise ValueError("/etc/machine-id is empty, so the replay cannot say which machine it ran on")
-    return {"id_sha256": hashlib.sha256(identity).hexdigest(), "system": platform.platform()}
-
-
 def workflow_run() -> str | None:
     run = os.environ.get("GITHUB_RUN_ID")
     return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}" if run else None
@@ -317,7 +310,7 @@ def replay(manifest_path: Path, out: Path, reference: PinnedManifest | None, *, 
             "vendor_sha256": seed.vendor_sha256,
             "rust": RUST,
             "musl": musl_identity(),
-            "machine": machine(),
+            "system": platform.platform(),
             "run": workflow_run(),
             "seed_sha256": seed.sha256,
             "reference_sha256": reference.sha256 if reference else None,

@@ -1343,10 +1343,12 @@ read what they kept.
 
 ```sh
 gh workflow run verify.yml --ref main -f checks=fixed-point -f ref=<full commit SHA>
-gh run download <run id> --dir parts
-mkdir ../night && for part in parts/*/night.tar.gz; do tar -xzf "$part" -C ../night; done
-python3 scripts/verify.py fixed-point ../night --revision <full commit SHA>
+gh run download <run id> --dir ../parts/<run id>
+find ../parts -name night.tar.gz -execdir tar -xzf {} \;
+python3 scripts/verify.py fixed-point ../parts --revision <full commit SHA>
 ```
+
+Give each run its own directory. A part unpacked over an earlier run of the same job replaces that run's result.
 
 The jobs that decide the checks are jobs of the night, so a whole night at the commit
 holds them too, and `verify.py night --job NAME` runs one. `fixed-point` runs nothing. It reads the
@@ -1504,8 +1506,8 @@ runtime maps registry and versioned vendor source directories to the same virtua
 a reference made before that normalization needs to be rebuilt before comparison. So does one
 whose archives name the standard library's files by the directory of an installed `rust-src`. A successful
 comparison writes `replay.json` with the source identity, the digests of the
-seed, reference and rebuilt manifests, every artifact's digest, the musl compiler and a
-digest that identifies the machine.
+seed, reference and rebuilt manifests, every artifact's digest, the musl compiler, the
+host's system and the address of the workflow run, if there is one.
 
 The builds see only the host's `PATH`. Every other variable is dropped, `HOME` is an empty directory,
 and the replay refuses an output directory below a `.cargo/config.toml`, which Cargo
@@ -1535,12 +1537,12 @@ the repository is public. Download the file from that run and give it with the p
 night at the same commit. The file is not authenticated, so the command cannot tell an edited one.
 
 ```sh
-python3 scripts/verify.py fixed-point ../night --revision <full commit SHA> --replay ../replay.json
+python3 scripts/verify.py fixed-point ../parts --revision <full commit SHA> --replay ../replay.json
 ```
 
-Check 11 passes when the file names a workflow run, holds another machine id and has the same
-source, crates, Rust installers and artifact digests as the night's own replay. The result
-names the workflow run. One artifact may differ:
+Check 11 passes when the file names a workflow run other than the night's and has the same
+source, crates, Rust installers and artifact digests as the night's own replay. Every hosted job starts
+on a fresh machine, so another run is another machine. The result names the run. One artifact may differ:
 `libwizbin_component.a` holds an object that the host's musl compiler builds, and A, B and C
 do not link it. The result then names the archive and both compilers.
 

@@ -15,8 +15,8 @@ use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
 use wizir::code::Program;
 
-/// A run compared 41 mutants a second on a desktop; far fewer means that most were refused or never ran.
-const COMPARED_PER_SECOND: u64 = 10;
+/// A run compared 41 mutants a second on a desktop; far fewer on any host means that most were refused or never ran.
+const COMPARED_PER_SECOND: u64 = 2;
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);

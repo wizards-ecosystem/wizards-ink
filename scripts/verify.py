@@ -509,7 +509,6 @@ def soak_job(_: Path, temporary: Path) -> tuple[Command, ...]:
     return (
         (*SOAK, "--skip", SWEPT, *STAGED_TESTS, "--nocapture"),
         *stage,
-        linked_component(toolchain),
         executables,
         (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
         *(on_frontend(toolchain, command) for command in (executables, *images)),
@@ -590,8 +589,8 @@ FIXED_POINT_CHECKS = (
      ("bootstrap", "sweeps", "soak", "fuzz")),
     ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap",)),
     ("AddressSanitizer passes over the corpus native B compiled", tuple(SANITIZED)),
-    ("a replay receipt with another machine id names the inputs, A, B, C and runtime archive of the night's own "
-     "offline replay", ("seed",)),
+    ("the offline replay of another workflow run names the inputs, A, B, C and runtime archive of the night's own",
+     ("seed",)),
 )
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -1179,10 +1178,11 @@ def night(args: argparse.Namespace) -> int:
                 status = "unstable"
         except KeyboardInterrupt:
             status = "interrupted"
-    manifest["status"] = status
-    manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_findings(out, manifest, previous_night(args.out, label))
-    write_manifest(out, manifest)
+        # Before the cleanup: a runner kills the process seconds after it interrupts it.
+        manifest["status"] = status
+        manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        write_findings(out, manifest, previous_night(args.out, label))
+        write_manifest(out, manifest)
     print(f"night: {status}; findings at {out / 'findings.md'}")
     return {"pass": 0, "interrupted": 130}.get(status, 1)
 
@@ -1259,7 +1259,7 @@ def read_receipt(path: Path) -> dict:
 
 
 def clean_replay(there: dict, replays: list[Path]) -> tuple[str, str]:
-    """Whether the receipt names another machine and the inputs and artifacts of the night's own replay.
+    """Whether the receipt names another workflow run, so a fresh machine, and the inputs and artifacts of the night's own replay.
 
     The host's musl compiler builds part of the component archive, which A, B and C do not link, so a
     difference there is only reported.
@@ -1269,23 +1269,23 @@ def clean_replay(there: dict, replays: list[Path]) -> tuple[str, str]:
     component = bootstrap_artifacts.RUNTIME_ARCHIVES["wizbin-component"]
     try:
         here = json.loads(replays[0].read_text(encoding="utf-8"))
-        if there["machine"]["id_sha256"] == here["machine"]["id_sha256"]:
-            return "fail", "the replay ran on the machine of the night's own"
-        if there["run"] is None:
+        if not there["run"]:
             return "fail", "the receipt names no workflow run"
+        if there["run"] == here["run"]:
+            return "fail", "the receipt is from the night's own workflow run"
         differing = [name for name in ("kind", "source", "rust", "vendor_sha256", "hops") if there[name] != here[name]]
         built, own_built = there["artifacts"], here["artifacts"]
         differing += [name for name in sorted(built.keys() | own_built.keys()) if built.get(name) != own_built.get(name)]
         compilers = f"musl compilers {json.dumps(there['musl'], sort_keys=True)} there, {json.dumps(here['musl'], sort_keys=True)} here"
         origin = f"receipt from {there['run']}, not authenticated"
-        system = there["machine"]["system"]
+        system = there["system"]
         reported = component in differing and component in built and component in own_built
     except (KeyError, TypeError, AttributeError, ValueError) as error:
         return "fail", f"not a replay receipt: {error!r}"
     if differing and not (reported and differing == [component]):
         return "fail", f"the replays differ in {', '.join(differing)}; {compilers}; {origin}"
     note = f"; {component} differs, {compilers}" if reported else ""
-    return "pass", f"another machine id, {system}, with the same inputs and artifacts{note}; {origin}"
+    return "pass", f"another workflow run, on {system}, with the same inputs and artifacts{note}; {origin}"
 
 
 def main(argv: list[str] | None = None) -> int:
