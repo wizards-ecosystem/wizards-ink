@@ -492,6 +492,7 @@ fn declared<T>(
             prelude,
             modules: standard_modules,
             packages: packages.as_ref(),
+            session: false,
         };
         phase(request.control(), &named, standard)
     })

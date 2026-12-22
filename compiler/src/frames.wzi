@@ -944,15 +944,10 @@ fn derive(
             let body = w.program.constants[words[at + offsets[operand]]]
             return owned(w.program.bodies[body.index].result.index)
         }
-        OfBody(operand) =>
-            return owned(
-                result_at(
-                    &w,
-                    w.program.bodies[words[at + offsets[operand]]].result.index,
-                    [],
-                    known,
-                ),
-            )
+        OfBody(operand) => {
+            let template = w.program.bodies[words[at + offsets[operand]]].result.index
+            return owned(result_at(&w, template, unbound(w, template), known))
+        }
         OfCall(operand) =>
             return owned(call_result(&w, b, at, offsets, operand, state, known))
         OfDictionary(conformance, start, count) => {

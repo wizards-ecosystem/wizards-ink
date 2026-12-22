@@ -92,6 +92,18 @@ impl StagedModule {
     }
 }
 
+/// Sorts `values` by `place`, keeping the order of equals, and returns each old index's new one.
+fn renumber<T>(values: &mut [T], place: impl Fn(&T) -> usize) -> Vec<u32> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by_key(|&old| place(&values[old]));
+    let mut moved = vec![0; values.len()];
+    for (new, old) in order.into_iter().enumerate() {
+        moved[old] = new as u32;
+    }
+    values.sort_by_key(place);
+    moved
+}
+
 struct WorldCapacities {
     modules: u64,
     structs: u64,
@@ -121,6 +133,85 @@ impl World {
             storage,
             staged,
         )
+    }
+
+    /// Numbers a session's declarations in the order its entries brought them in, the prelude's first, so a later entry
+    /// moves no id a kept value holds. It runs while only names and functions hold one.
+    pub(in crate::check) fn number_session_in(
+        &mut self,
+        budget: &dyn Budget,
+        modules: &[(String, &ast::Module)],
+    ) -> Result<(), CompilerError> {
+        let hosts = wizir::language::std_modules();
+        let mut imported = vec![0; modules.len()];
+        for (index, item) in modules[0].1.registered_items().iter().enumerate() {
+            budget.work(1)?;
+            let mut pending: Vec<_> = self.standard_import(item).into_iter().collect();
+            while let Some(module) = pending.pop() {
+                let at = module.0 as usize - hosts;
+                if imported[at] != 0 {
+                    continue;
+                }
+                imported[at] = index + 1;
+                for item in modules[at].1.registered_items() {
+                    budget.work(1)?;
+                    pending.extend(self.standard_import(item));
+                }
+            }
+        }
+        let place = |module: ModuleId, item: u32| match (module.0 as usize).checked_sub(hosts) {
+            None => 0,
+            Some(0) => item as usize + 1,
+            Some(at) => imported[at],
+        };
+        budget.work(
+            4 * (self.structs.len()
+                + self.enums.len()
+                + self.interfaces.len()
+                + self.conformances.len()
+                + self.fns.len()) as u64,
+        )?;
+        let structs = renumber(&mut self.structs, |info| {
+            place(info.module, info.item.unwrap_or(0))
+        });
+        let enums = renumber(&mut self.enums, |info| {
+            place(info.module, info.item.unwrap_or(0))
+        });
+        let interfaces = renumber(&mut self.interfaces, |info| place(info.module, info.item));
+        let conformances = renumber(&mut self.conformances, |info| place(info.module, info.item));
+        for module in &mut self.modules {
+            for def in module.types.values_mut() {
+                match def {
+                    TypeDef::Struct(id) => id.0 = structs[id.0 as usize],
+                    TypeDef::Enum(id) => id.0 = enums[id.0 as usize],
+                }
+            }
+            for id in module.interfaces.values_mut() {
+                id.0 = interfaces[id.0 as usize];
+            }
+        }
+        for id in self
+            .fns
+            .iter_mut()
+            .filter_map(|info| info.conformance.as_mut())
+        {
+            id.0 = conformances[id.0 as usize];
+        }
+        budget.poll()
+    }
+
+    /// The standard module written in Wizzy that `item` imports.
+    fn standard_import(&self, item: &ast::Item) -> Option<ModuleId> {
+        let ast::Item::Import(import) = item else {
+            return None;
+        };
+        let [root, name, ..] = import.path.as_slice() else {
+            return None;
+        };
+        let at = crate::standard::MODULES
+            .iter()
+            .position(|source| source.imported_name() == name.text)?;
+        (root.text == "std").then_some(self.standard_modules[at]?)
     }
 
     fn register_module_with<M: DeclarationPolicy>(

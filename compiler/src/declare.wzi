@@ -108,6 +108,8 @@ struct Declarer {
     keyed: Map<ModuleKey, Int>
     /// The prelude's built-in function names, which no variant may take.
     builtins: Set<String>
+    session: Bool
+    registered: Set<Int>
 }
 
 pub struct Declared {
@@ -124,6 +126,7 @@ pub fn declare(
     units: List<Unit>,
     base: World,
     builtins: Set<String>,
+    session: Bool,
 ) -> (Declared, List<Unit>) {
     var d = Declarer(
         world: base,
@@ -135,29 +138,22 @@ pub fn declare(
         json: false,
         keyed: Map<ModuleKey, Int>(),
         builtins,
+        session,
+        registered: Set<Int>(),
     )
     for index in 0..d.units.len() {
         d.keyed[d.units[index].key] = index
+        d.diagnostics.push([])
+        d.world.modules.push(world.scope_named(d.units[index].name))
+        d.rows.push(no_rows())
+    }
+    if session {
+        if let Some(prelude) = unit_of(d, ModuleKey(package: "std", name: "prelude")) {
+            register_unit(&d, prelude)
+        }
     }
     for index in 0..d.units.len() {
-        d.at = index
-        d.diagnostics.push([])
-        register(&d)
-        let module = module_of(d, index)
-        if d.units[index].key == ModuleKey(package: "std", name: "prelude") {
-            d.world.prelude = module
-            d.world.lang.stride = public_type(d.world, module, "Stride")
-            d.world.lang.restart = public_type(d.world, module, "Restart")
-            d.world.lang.arena = public_type(d.world, module, "Arena")
-            d.world.lang.graph = public_type(d.world, module, "Graph")
-            d.world.lang.handle = public_type(d.world, module, "Handle")
-            d.world.lang.link = public_type(d.world, module, "Link")
-            d.world.lang.arena_new = module_function(d.world, module, "arena")
-            d.world.lang.graph_new = module_function(d.world, module, "graph")
-        }
-        if d.units[index].key == ModuleKey(package: "std", name: "json") {
-            d.world.lang.json = d.world.modules[module].interfaces["Json"]
-        }
+        register_unit(&d, index)
     }
     for index in 0..d.units.len() {
         d.at = index
@@ -283,25 +279,69 @@ fn complain(d: inout Declarer, code: String, start: Int, end: Int, message: Stri
     d.diagnostics[d.at].push(report.error(code, start, end, message))
 }
 
-fn register(d: inout Declarer) {
-    let found = unit(d)
-    let items = found.outline.items
-    let declared = found.outline.declared
-    let module = module_of(d, d.at)
-    var names = world.scope_named(found.name)
-    names.standard = found.key.package == "std"
-    var rows = Rows(
+fn no_rows() -> Rows {
+    Rows(
         defs: Map<Int, Int>(),
         fns: Map<Int, Int>(),
         consts: Map<Int, Int>(),
         interfaces: Map<Int, Int>(),
         conformances: Map<Int, Int>(),
     )
+}
+
+/// Registers a unit unless an import of a session already has. A session's declarations are numbered
+/// in the order its entries brought them in, the prelude's first, so a later entry moves no id a
+/// kept value holds.
+fn register_unit(d: inout Declarer, index: Int) {
+    if d.registered.contains(index) {
+        return
+    }
+    d.registered.add(index)
+    d.at = index
+    register(&d)
+    let module = module_of(d, index)
+    if d.units[index].key == ModuleKey(package: "std", name: "prelude") {
+        d.world.prelude = module
+        d.world.lang.stride = public_type(d.world, module, "Stride")
+        d.world.lang.restart = public_type(d.world, module, "Restart")
+        d.world.lang.arena = public_type(d.world, module, "Arena")
+        d.world.lang.graph = public_type(d.world, module, "Graph")
+        d.world.lang.handle = public_type(d.world, module, "Handle")
+        d.world.lang.link = public_type(d.world, module, "Link")
+        d.world.lang.arena_new = module_function(d.world, module, "arena")
+        d.world.lang.graph_new = module_function(d.world, module, "graph")
+    }
+    if d.units[index].key == ModuleKey(package: "std", name: "json") {
+        d.world.lang.json = d.world.modules[module].interfaces["Json"]
+    }
+}
+
+fn register(d: inout Declarer) {
+    let own = d.at
+    let found = unit(d)
+    let items = found.outline.items
+    let declared = found.outline.declared
+    let module = module_of(d, d.at)
+    var names = world.scope_named(found.name)
+    names.standard = found.key.package == "std"
+    var rows = no_rows()
     var seen_values = Map<String, Bool>()
     var conformance: Int? = None
+    var imported = 0
     for index in 0..items.kinds.len() {
         let name = items.names[index]
         match items.kinds[index] {
+            ImportDecl if d.session => {
+                let path = found.outline.imports[imported].path
+                imported += 1
+                if path.len() >= 2 && path[0].text == "std" {
+                    let key = ModuleKey(package: "std", name: path[1].text)
+                    if let Some(standard) = unit_of(d, key) {
+                        register_unit(&d, standard)
+                        d.at = own
+                    }
+                }
+            }
             StructDecl | ResourceDecl | EnumDecl => {
                 if name == "" || declared.types[name] == Some(index) {
                     let kind = match items.kinds[index] {
@@ -481,8 +521,8 @@ fn register(d: inout Declarer) {
             _ => {}
         }
     }
-    d.world.modules.push(names)
-    d.rows.push(rows)
+    d.world.modules[module] = names
+    d.rows[own] = rows
 }
 
 /// A row's type parameters after `leading` and its name: a written item's as written, and a

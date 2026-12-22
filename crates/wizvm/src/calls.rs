@@ -232,7 +232,7 @@ impl Vm<'_> {
         // A scheduling builtin behind a value parks and re-runs this
         // instruction, so its argument window must survive the retry.
         let restartable = matches!(&value, Value::Builtin(id)
-            if scheduling(self.program.world.builtins[id.0 as usize].row.kind));
+            if scheduling(wizir::language::function(*id).kind));
         let retain = if matches!(&value, Value::Builtin(_)) {
             self.retained_call_args(frame, callee, start, count, writebacks)
         } else {
@@ -240,7 +240,7 @@ impl Vm<'_> {
         };
         let mut args = self.collect(base, start, count, restartable);
         if let Value::Builtin(id) = &value
-            && let Some(wait) = wait_kind(self.program.world.builtins[id.0 as usize].row.kind)
+            && let Some(wait) = wait_kind(wizir::language::function(*id).kind)
         {
             let target = DeliveryTarget {
                 frame,
@@ -718,7 +718,7 @@ impl Vm<'_> {
                 Ok(None)
             }
             Value::Builtin(id) => {
-                let kind = self.program.world.builtins[id.0 as usize].row.kind;
+                let kind = wizir::language::function(id).kind;
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let Err(panic) = outcome else {
                         return outcome;

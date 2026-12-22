@@ -363,6 +363,26 @@
   "stdin": "let names = [\"a\", \"b\"]\nlet count = fn() { names.len() }\nlet copy = names\nprint(\"{count()} {copy.len()} {names.len()}\")\nnames\n:q\n"
 },
 {
+  "name": "the session refuses a declaration that changes a retained value",
+  "args": ["repl"],
+  "stdin": "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\nlet f = fn() { any([1], fn(v) { v > 0 }) }\nfn any(xs: List<Int>, holds: fn(Int) -> Bool) -> Int { 7 }\nf()\nlet g = fn() { max(1, 2) }\nfn max(a: Int, b: Int) -> Int { 9 }\ng()\nfn twice() -> Int { min(4, 5) * 2 }\nlet h = fn() { twice() }\nfn min(a: Int, b: Int) -> Int { 0 }\nh()\nfn size(n: Int) -> Int { abs(n) }\nlet k = size\nlet kept = [Some((size, 1))]\nfn abs(n: Int) -> Int { 5 }\nk(-3)\nif let Some((run, _)) = kept[0] { print(\"{run(-4)}\") }\n:q\n"
+},
+{
+  "name": "the session accepts a declaration no retained closure calls",
+  "args": ["repl"],
+  "stdin": "fn mine() -> Int { 1 }\nlet f = fn() { mine() }\nf()\nfn other(text: String) -> Int { text.len() }\nfn mine() -> Int { 2 }\nprint(\"{f()} {mine()} {other(\"abc\")}\")\nlet n = max(1, 2)\nfn max(a: Int, b: Int) -> Int { 9 }\nprint(\"{n} {max(1, 2)}\")\n:q\n"
+},
+{
+  "name": "the session keeps function values as later entries use them at other types",
+  "args": ["repl"],
+  "stdin": "let big = fn(xs: List<Int>) { xs.any(fn(x) { x > 1 }) }\n[\"a\"].any(fn(s) { s == \"a\" })\nbig([2])\nfn twice<T>(f: fn(T) -> T uses io) -> fn(T) -> T uses io { fn(x) { f(f(x)) } }\nlet t = twice(fn(n: Int) { n + 1 })\nlet u = twice(fn(s: String) { \"{s}!\" })\nprint(\"{t(1)} {u(\"a\")}\")\nlet s = (0..3).reversed()\nstruct P { a: Int }\nprint(\"{s.to_list()}\")\nlet say = print\nlet m = abs(-3)\nsay(\"hi\")\n:q\n"
+},
+{
+  "name": "the session keeps what it named when an entry adds a type, an import or a conformance",
+  "args": ["repl"],
+  "stdin": "struct P { a: Int }\nfn show<T: Show + Transfer>(x: T) -> fn() -> String { fn() { \"{x}\" } }\nlet f = show(P(a: 1))\nimport std.json\nprint(f())\nfn enc<T: json.Json + Transfer>(x: T) -> fn() -> String { fn() { json.write(x) } }\nlet v = show(json.Value.Null)\nenum Color {\n    Red\n    Blue\n}\nprint(v())\nlet g = enc(P(a: 4))\ninterface Area { fn area(value: Self) -> Int }\nprint(g())\nconform P to Area { fn area(value: P) -> Int { value.a } }\nprint(\"{f()} {g()}\")\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",

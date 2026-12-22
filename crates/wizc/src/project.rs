@@ -14,7 +14,7 @@ mod read;
 
 pub(super) use analysis::{
     PreviousCheck, charge_shown_diagnostics, check_loaded_recording, check_path_role_with_request,
-    check_role_with_request, module_input, prelude_with_request,
+    check_role_with_request, check_session_with_request, module_input, prelude_with_request,
 };
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,

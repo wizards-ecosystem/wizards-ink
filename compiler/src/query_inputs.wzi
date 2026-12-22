@@ -651,15 +651,16 @@ pub fn snapshot_for(
     every_body: Bool,
     request: inout Request,
 ) -> Result<Snapshot, String> {
-    analyze_loaded(loaded, language, selection, every_body, true, &request)
+    analyze_loaded(loaded, language, selection, every_body, false, &request)
 }
 
+/// A session's source as one entry would leave it, whose diagnostics are not yet an answer's.
 pub fn speculate(
     loaded: loader.Loaded,
     language: language.Language,
     request: inout Request,
 ) -> Result<Snapshot, String> {
-    analyze_loaded(loaded, language, Selection.Explicit, true, false, &request)
+    analyze_loaded(loaded, language, Selection.Explicit, true, true, &request)
 }
 
 fn analyze_loaded(
@@ -667,7 +668,7 @@ fn analyze_loaded(
     language: language.Language,
     selection: Selection,
     every_body: Bool,
-    published: Bool,
+    session: Bool,
     request: inout Request,
 ) -> Result<Snapshot, String> {
     var modules = loaded.modules
@@ -685,7 +686,8 @@ fn analyze_loaded(
         loaded.package,
         selection,
         every_body,
-        published,
+        !session,
+        session,
         Map<ModuleKey, resolve.Resolution>(),
         &request,
     )
@@ -700,6 +702,7 @@ fn checked(
     selection: Selection,
     every_body: Bool,
     published: Bool,
+    session: Bool,
     retained: Map<ModuleKey, resolve.Resolution>,
     request: inout Request,
 ) -> Result<Snapshot, String> {
@@ -718,6 +721,7 @@ fn checked(
         program,
         language,
         retained,
+        session,
         &request.meter,
     )
     try query_accounting.standing(request)
@@ -923,6 +927,7 @@ fn checked_replacement(
         snapshot.selection,
         snapshot.every_body,
         published,
+        false,
         retained,
         &request,
     )

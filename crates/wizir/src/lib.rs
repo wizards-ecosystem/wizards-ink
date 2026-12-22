@@ -40,6 +40,7 @@ pub mod numeric;
 pub mod prelude;
 pub mod reach;
 pub mod run_world;
+pub mod session;
 pub mod span;
 pub mod toml;
 pub mod types;

@@ -58,8 +58,12 @@ pub fn lower_world(
         }
     }
     if let Some(entry) = found.main {
-        let item = found.fns[entry.function].item
-        let function = wirm.function(&program, entry.function, Some([]), item)
+        let function = wirm.function(
+            &program,
+            entry.function,
+            Some([]),
+            site_item(found, entry.function),
+        )
         program.main = Some(wirm.Main(function, abi: entry.abi))
     }
     for index in 0..found.tests.len() {
@@ -274,7 +278,16 @@ fn container_shape(name: String, parts: List<wirm.ShapeId>) -> Shape {
 fn erased(program: inout wirm.Program, found: World, function: Int) -> wirm.FunctionId {
     let f = found.fns[function]
     let types = if f.generics.names.len() == 0 { Some([]) } else { None }
-    wirm.function(&program, function, types, f.item)
+    wirm.function(&program, function, types, site_item(found, function))
+}
+
+/// The item a function's site names: -1 for the program's `main`, which a session writes after every
+/// item it adds.
+pub fn site_item(found: World, function: Int) -> Int {
+    match found.main {
+        Some(entry) if entry.function == function => -1
+        _ => found.fns[function].item
+    }
 }
 
 /// What a resource is abandoned to: its module's `close`, requested as a root in its erased

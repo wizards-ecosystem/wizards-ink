@@ -416,7 +416,7 @@ fn closure_body(
         OfFunction(index) =>
             (
                 l.typed_functions[index],
-                l.world.fns[index].item,
+                lower_world.site_item(l.world, index),
                 l.world.fns[index].generics.bounds,
             )
         OfTest(index) => (l.typed_tests[index], l.world.tests[index].item, [])
@@ -899,20 +899,25 @@ pub fn store_cell(l: inout Lowering, slot: Int, from: Register, at: wirm.Span) -
     l.b.store(into, source, at)
 }
 
-/// A function instance's id, its body requested.
+/// A function instance's id, its body requested. A session is lowered erased, so that what a kept
+/// value names does not depend on which instances later entries ask for.
 pub fn function_id(
     l: inout Lowering,
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    let wanted = lower_instances.arguments(l.program, l.world.types, index, types)
-    wirm.function(&l.program, index, wanted, l.world.fns[index].item)
+    let wanted = if l.session_main.is_some() && types.len() > 0 {
+        None
+    } else {
+        lower_instances.arguments(l.program, l.world.types, index, types)
+    }
+    wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }
 
 pub fn erased_function(l: inout Lowering, index: Int) -> wirm.FunctionId {
     let f = l.world.fns[index]
     let wanted = if f.generics.names.len() == 0 { Some([]) } else { None }
-    wirm.function(&l.program, index, wanted, f.item)
+    wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }
 
 pub fn dictionary_param() -> wirm.Param {

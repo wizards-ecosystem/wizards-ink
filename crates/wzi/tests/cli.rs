@@ -284,26 +284,57 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-#[test]
-fn a_session_cannot_do_what_it_was_not_allowed() {
+fn repl(args: &[&str], input: &str) -> std::process::Output {
     use std::io::Write;
     use std::process::Stdio;
+    let mut child = std::process::Command::new(executable())
+        .arg("repl")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the repl starts");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input.as_bytes())
+        .expect("write");
+    child.wait_with_output().expect("the repl ends")
+}
+
+#[test]
+fn a_retained_local_keeps_its_type() {
+    let output = repl(
+        &[],
+        "let n = sum([1, 2])\nfn sum(xs: List<Int>) -> String {\n    \"mine\"\n}\nprint(\"after\")\nprint(\"{n}\")\n:q\n",
+    );
+    assert!(output.status.success(), "{}", text(&output));
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let (_, answer) = answer.split_once('\n').expect("the banner");
+    assert_eq!(
+        answer,
+        "> > ... ... error: a retained local's type changed\n> after\n> 3\n> "
+    );
+}
+
+#[test]
+fn a_retained_value_names_what_it_did() {
+    let output = repl(
+        &[],
+        "let say = print\nlet m = abs(-3)\nsay(\"hi\")\nimport std.json\nfn show<T: Show + Transfer>(x: T) -> fn() -> String { fn() { \"{x}\" } }\nlet f = show(json.Value.Null)\nenum Color {\n    Red\n    Blue\n}\nprint(f())\n:q\n",
+    );
+    assert!(output.status.success(), "{}", text(&output));
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let (_, answer) = answer.split_once('\n').expect("the banner");
+    assert_eq!(answer, "> > > hi\n> > > > ... ... ... > Null\n> ");
+}
+
+#[test]
+fn a_session_cannot_do_what_it_was_not_allowed() {
     let session = |args: &[&str]| {
-        let mut child = std::process::Command::new(executable())
-            .arg("repl")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the repl starts");
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(b"let x = 1 + 1\nprint(\"{x}\")\n")
-            .expect("write");
-        let output = child.wait_with_output().expect("the repl ends");
+        let output = repl(args, "let x = 1 + 1\nprint(\"{x}\")\n");
         (output.status, text(&output))
     };
     let (status, text) = session(&["--deny-all"]);

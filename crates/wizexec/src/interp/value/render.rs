@@ -200,7 +200,7 @@ impl<'value> Rendering<'_, 'value> {
             }
             Value::Builtin(id) => {
                 self.text.push_str("fn ");
-                self.text.push_str(world.builtin(*id));
+                self.text.push_str(&wizir::language::function(*id).name);
             }
             Value::StructCtor(id) => self.text.push_str(&world.struct_info(*id).name),
             Value::VariantCtor(id, variant) => self

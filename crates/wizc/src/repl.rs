@@ -10,10 +10,8 @@ use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
 use crate::authority::AuditReport;
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
-use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
-    text_eq, u64_len,
+    PrepaidTextBuffer, finish_owned, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
 use crate::db::SourceFile;
@@ -25,7 +23,6 @@ use crate::vm;
 use wizexec::authority::{Allowance, AllowanceError, AuditDriver, AuditLog, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::{ExecutionError, Panic};
-use wizir::code::Body as CompiledBody;
 use wizir::code::Program;
 use wizir::ids::FnId;
 use wizir::span::Span;
@@ -37,7 +34,8 @@ pub struct Repl {
     /// Statements inside `fn main()`.
     statements: Vec<String>,
     state: MainState,
-    closure_declarations: Vec<RetainedClosureDeclaration>,
+    /// The program of the last accepted entry.
+    previous: Option<Program>,
     /// Each candidate is first checked without this clause to infer it, then compiled with it.
     clause: String,
     /// One seed per session, so a session drawing from `std.random` replays the same way.
@@ -60,7 +58,7 @@ impl Repl {
             items: Vec::new(),
             statements: Vec::new(),
             state: MainState::default(),
-            closure_declarations: Vec::new(),
+            previous: None,
             clause: String::new(),
             seed: wizexec::runtime::fresh_seed(),
             allowance: Allowance::default(),
@@ -324,19 +322,18 @@ impl Repl {
     ) -> Result<EntryAnswer, CompilerError> {
         let kept_items = self.items.len();
         self.items.push(entry.to_string());
-        let (built, declarations) =
-            match self.prepare_candidate(request, db, kept_items, self.statements.len()) {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    self.items.truncate(kept_items);
-                    return refused_entry(error);
-                }
-            };
+        let built = match self.prepare_candidate(request, db, kept_items, self.statements.len()) {
+            Ok(built) => built,
+            Err(error) => {
+                self.items.truncate(kept_items);
+                return refused_entry(error);
+            }
+        };
         if let Err(error) = request.try_publish() {
             self.items.truncate(kept_items);
             return Err(error);
         }
-        self.closure_declarations = declarations;
+        self.previous = Some(built.program);
         self.commit_rename(built.renamed);
         self.clause = built.clause;
         Ok(EntryAnswer::Published(Answer::Quiet))
@@ -350,14 +347,13 @@ impl Repl {
     ) -> Result<EntryAnswer, CompilerError> {
         let kept_statements = self.statements.len();
         self.statements.extend(entries.iter().cloned());
-        let (built, declarations) =
-            match self.prepare_candidate(request, db, self.items.len(), kept_statements) {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    self.statements.truncate(kept_statements);
-                    return refused_entry(error);
-                }
-            };
+        let built = match self.prepare_candidate(request, db, self.items.len(), kept_statements) {
+            Ok(built) => built,
+            Err(error) => {
+                self.statements.truncate(kept_statements);
+                return refused_entry(error);
+            }
+        };
         let Built {
             modules,
             checked,
@@ -383,7 +379,7 @@ impl Repl {
         // An entry that compiles to nothing (a comment) has nothing to run.
         let Some(from) = from else {
             self.commit_rename(renamed);
-            self.closure_declarations = declarations;
+            self.previous = Some(program);
             self.clause = clause;
             return Ok(EntryAnswer::Published(Answer::Quiet));
         };
@@ -411,7 +407,7 @@ impl Repl {
         Ok(EntryAnswer::Published(match outcome {
             Ok(state) => {
                 self.commit_rename(renamed);
-                self.closure_declarations = declarations;
+                self.previous = Some(program);
                 self.state = state;
                 self.clause = clause;
                 if printed.is_empty() {
@@ -496,7 +492,7 @@ impl Repl {
             )?;
             return Err(Rejection::bare(text).into());
         }
-        let inferred = project::check_modules_with_request(request, db, modules, 0)?;
+        let inferred = project::check_session_with_request(request, db, modules)?;
         let inferred = inferred.prepare_temporary(request.control())?;
         let inferred_main = session_main(&inferred)?;
         let main_span = inferred.world.fn_info(inferred_main).span;
@@ -538,11 +534,12 @@ impl Repl {
         db: &RootDatabase,
         kept_items: usize,
         kept_statements: usize,
-    ) -> Result<(Built, Vec<RetainedClosureDeclaration>), CompileError> {
+    ) -> Result<Built, CompileError> {
         let built = self.prepare_entry(request, db, kept_items, kept_statements)?;
-        let declarations =
-            prepare_closure_declarations(request, &self.closure_declarations, &built.program)?;
-        Ok((built, declarations))
+        if let Some(previous) = &self.previous {
+            refuse_changed_session(request, previous, &built.program)?;
+        }
+        Ok(built)
     }
 
     fn commit_rename(&mut self, renamed: Option<Renamed>) {
@@ -826,13 +823,6 @@ impl Write for &Transcript {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
-}
-
-#[derive(Debug)]
-struct RetainedClosureDeclaration {
-    site: (wizir::ids::ModuleId, wizir::ids::ClosureId),
-    params: Vec<wizir::code::ParamDecl>,
-    captures: Vec<wizir::code::CaptureDecl>,
 }
 
 /// Why an entry was refused: the code the session decides on, and the prose a person reads.
@@ -1232,7 +1222,7 @@ fn check_with_clause(
     db: &RootDatabase,
     modules: &[ModuleData],
 ) -> Result<PreparedTemporaryChecked, CompileError> {
-    let checked = project::check_modules_with_request(request, db, modules, 0)?;
+    let checked = project::check_session_with_request(request, db, modules)?;
     let checked = checked.prepare_temporary(request.control())?;
     let mut complaints = checked.module_tables[0]
         .diagnostics
@@ -1381,39 +1371,6 @@ fn render_repl_diagnostics<'diagnostics>(
         })
     });
     source.retire().and(rendered)
-}
-
-fn prepare_closure_declarations(
-    request: &CompilerRequest,
-    previous: &[RetainedClosureDeclaration],
-    program: &Program,
-) -> Result<Vec<RetainedClosureDeclaration>, CompileError> {
-    let meter = request.control();
-    refuse_changed_declarations(request, previous, program)?;
-    meter.nodes(1)?;
-    let mut declarations = RetirementPermit::new(meter, 1)?.create(Vec::new);
-    reserve_vec(
-        meter,
-        declarations.as_mut(),
-        &mut 0,
-        program.closure_bodies.len(),
-    )?;
-    for body in program.bodies() {
-        meter.work(1)?;
-        // A session compiles erased, so each closure site has one body.
-        let Some((module, site, _)) = body.site else {
-            continue;
-        };
-        let declaration = retained_declaration(meter, (module, site), body)?;
-        meter.poll()?;
-        declarations.as_mut().push(declaration);
-    }
-    meter.work(2)?;
-    for declaration in previous.iter().chain(declarations.as_ref().iter()) {
-        meter.work(3 + declaration.params.len() as u64 + declaration.captures.len() as u64)?;
-    }
-    meter.poll()?;
-    Ok(declarations.into_inner())
 }
 
 fn session_of(
@@ -1666,61 +1623,17 @@ fn prepare_vm_compile_text(
     answer.finish()
 }
 
-fn refuse_changed_declarations(
+fn refuse_changed_session(
     request: &CompilerRequest,
-    previous: &[RetainedClosureDeclaration],
+    previous: &Program,
     program: &Program,
 ) -> Result<(), CompileError> {
-    let meter = request.control();
-    for declaration in previous {
-        meter.lookup(12)?;
-        meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
-        let compatible = program
-            .closure_bodies
-            .get(&(declaration.site.0.0, declaration.site.1, 0))
-            .is_some_and(|id| {
-                let body = program.body(*id);
-                body.params == declaration.params && body.captures == declaration.captures
-            });
-        if !compatible {
-            let text =
-                prepare_vm_compile_text(request, &"a retained closure's declaration changed")?;
-            return Err(Rejection::bare(text).into());
+    let instructions: usize = previous.bodies().iter().map(|body| body.code.len()).sum();
+    request.work((previous.types.len() + instructions) as u64)?;
+    wizir::session::verify_successor(previous, program).map_err(|changed| {
+        match prepare_vm_compile_text(request, &changed) {
+            Ok(text) => Rejection::bare(text).into(),
+            Err(error) => error.into(),
         }
-    }
-    Ok(())
-}
-
-fn retained_declaration(
-    meter: &(impl Budget + ?Sized),
-    site: (wizir::ids::ModuleId, wizir::ids::ClosureId),
-    body: &CompiledBody,
-) -> Result<RetainedClosureDeclaration, CompilerError> {
-    meter.nodes(3)?;
-    let owner = RetirementPermit::new(
-        meter,
-        3 + body.params.len() as u64 + body.captures.len() as u64,
-    )?;
-    let params = metered_copy(meter, &body.params)?;
-    let captures = metered_copy(meter, &body.captures)?;
-    Ok(owner
-        .create(|| RetainedClosureDeclaration {
-            site,
-            params,
-            captures,
-        })
-        .into_inner())
-}
-
-fn metered_copy<T: Copy>(
-    meter: &(impl Budget + ?Sized),
-    values: &[T],
-) -> Result<Vec<T>, CompilerError> {
-    let mut copied = RetirementPermit::new(meter, 1)?.create(Vec::new);
-    reserve_vec(meter, copied.as_mut(), &mut 0, values.len())?;
-    for &value in values {
-        meter.work(1)?;
-        copied.as_mut().push(value);
-    }
-    Ok(copied.into_inner())
+    })
 }
