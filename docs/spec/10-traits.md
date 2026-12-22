@@ -157,7 +157,8 @@ A function's or a conformance's type parameter is **copyable**: `<T>` admits onl
 types, so its body may duplicate a value freely. `<resource T>` admits every type, a
 resource included, and its body treats each value as possibly linear: it can be moved
 once, stored, returned, and matched, and not duplicated
-([chapter 12](12-resources.md)).
+([chapter 12](12-resources.md)). That holds at every type argument: passing a `resource T`
+value on moves it even where the argument is a copyable type such as `Channel<Int>`.
 
 ```wzi
 fn twice<T>(x: T) -> (T, T) {

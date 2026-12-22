@@ -34,15 +34,15 @@ impl Compiler<'_> {
     /// is no owner.
     pub(super) fn owner_drop(&self, drop: &crate::check::linear::Drop) -> Option<CleanupDrop> {
         let mut entry = CleanupDrop::from(drop);
-        if let Some(theta) = self
+        if self
             .instancing
             .theta
             .as_deref()
-            .filter(|theta| !theta.is_empty())
+            .is_some_and(|theta| !theta.is_empty())
         {
-            let ty = drop.ty.instantiate(theta);
-            let class = self.ownership_of_closed(self.module(), &ty, &self.frame().param_bounds);
-            if !class.is_linear() && self.checked.world.cleanup_hold(&ty) == CleanupHold::None {
+            let (module, bounds) = (self.module(), &self.frame().param_bounds);
+            let class = self.ownership_class(module, &drop.ty, bounds);
+            if !class.is_linear() && self.copy_hold(module, &drop.ty, bounds) == CleanupHold::None {
                 return None;
             }
             entry.holds_resource = class == OwnershipClass::Resource;

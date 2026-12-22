@@ -119,7 +119,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 }
                 emit.failed_delivery(&updates[i..], returned, source);
             };
-            let output = if self.compatible(update.returned, target.layout) {
+            // A register lent as a closure takes back any function value of its signature.
+            let output = if self.compatible(update.returned, target.layout)
+                || self.compatible(target.layout, update.returned)
+            {
                 None
             } else {
                 Some(self.adapt(update.returned, original, target.layout, failed)?)

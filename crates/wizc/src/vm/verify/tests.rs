@@ -270,6 +270,22 @@ fn a_call_window_past_the_register_range_is_refused() {
     );
 }
 
+#[test]
+fn a_callee_that_only_counts_takes_no_resource() {
+    let mut program = crate::vm::seeds::compile_source(
+        "resource Token {\n name: String\n}\n\
+         fn main() uses io {\n take(Token(name: \"a\"))\n}\n\
+         fn take(token: Token) uses io {\n print(token.name)\n}\n\
+         fn close(token: Token) {\n let Token(name: _) = token\n}\n",
+    );
+    assert_eq!(verify_program(&program), Ok(()));
+    body_named(&mut program, "take").params[0].ownership = OwnershipClass::Counted;
+    assert_eq!(
+        refused(&program),
+        "ownership declarations agree with transferred payloads"
+    );
+}
+
 /// A malformed image never panics the VM: the verifier refuses it, or the VM traps where the
 /// verifier cannot see a register's type.
 #[test]

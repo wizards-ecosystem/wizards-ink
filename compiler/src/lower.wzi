@@ -1071,7 +1071,8 @@ fn container_rep(name: String) -> Rep {
 
 /// How a value of a type of the body is owned in this instance: a scalar, `()` or nothing at all is
 /// plain, a copyable value counted, and anything else linear, searched for a resource at cleanup when
-/// it can hold one.
+/// it can hold one. A `resource T` moves at every instance, so it is linear where a program can
+/// observe its release.
 pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
     let at = closed(&l, ty)
     let plain = match types.kind(l.world.types, at) {
@@ -1083,7 +1084,12 @@ pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
     if plain {
         Plain
     } else if traits.holds(l.world, l.copies, at, l.bounds) {
-        Counted
+        if holds.release(l.world, l.held, at) != holds.Release.Unordered
+            && !traits.holds(l.world, l.copies, ty, l.bounds) {
+            Linear
+        } else {
+            Counted
+        }
     } else if holds.holds_resource(l.world, l.held, at, l.bounds) {
         Resource
     } else {

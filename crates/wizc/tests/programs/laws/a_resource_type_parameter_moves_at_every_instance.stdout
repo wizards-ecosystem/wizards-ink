@@ -1,0 +1,82 @@
+a resource
+used
+closed bound
+bound ends
+used
+closed second
+parted ends
+closed first
+used
+closed passed
+paths join
+kept
+closed not passed
+paths join
+closed passed down
+bottom
+back 0
+back 1
+used
+closed before the panic
+closed at the panic
+panicked
+a channel
+used
+closed bound
+bound ends
+used
+closed second
+parted ends
+closed first
+used
+closed passed
+paths join
+kept
+closed not passed
+paths join
+closed passed down
+bottom
+back 0
+back 1
+used
+closed before the panic
+closed at the panic
+panicked
+a function value
+used
+closed bound
+bound ends
+used
+closed second
+parted ends
+closed first
+used
+closed passed
+paths join
+kept
+closed not passed
+paths join
+closed passed down
+bottom
+back 0
+back 1
+used
+closed before the panic
+closed at the panic
+panicked
+a method of a bound
+closed replaced
+refill ends
+report ends
+closed refilled
+bound calls end
+a default
+default ends
+closed beside a default
+default ends
+closed beside a passed default
+passed on
+a copyable type parameter
+used
+kept ends
+closed kept

@@ -4,3 +4,6 @@ Some(2)
 4
 Some(8)
 10 12 double
+Some(5)
+Some("double")
+14 2

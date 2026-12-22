@@ -18,6 +18,8 @@
 - Amended on 2026-12-19 by its second note at the end: native code holds a tested binding whose
   type can hold a channel to its block's end and decides that from the type
   ([ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md))
+- Amended on 2026-12-22 by its third note at the end: a value whose type is a `resource` type
+  parameter moves at every instance, so its binding holds nothing once it is passed on
 
 ## Problem
 
@@ -261,3 +263,36 @@ resources early in five of this record's acceptance programs. One change.
   tested binding keeps the last-use release. A program with no channel type compiles as before.
   Holding a value that turns out to reach no channel is the lexical rule itself, so no program
   observes the difference from the VM's run-time test.
+
+**Amended 2026-12-22 by this note.** In a function over `<resource T>` called with a channel, this
+record could be read two ways, and the implementations had split on it. Stage 0's `run` moved the
+value, so the channel closed where its last taker ended. The Wizzy compiler, on both engines, and the
+Core oracle copied it, so the first binding held the channel to its block's end. Stage 0's `build`
+refused such bodies as malformed. On
+`crates/wizc/tests/programs/laws/a_resource_type_parameter_moves_at_every_instance.wzi` and on a
+program for each way of handing a value on, the oracle disagreed with stage 0's `run` before this
+note. Four changes.
+
+- The Decision's "for every value: passing or reading a named binding copies its value, so the
+  binding still holds it" reads: for every value whose type, as the function writes it, is `Copy`.
+  A value whose written type is a `resource` type parameter, or holds one, moves when it is passed,
+  returned, bound or taken out by a pattern, whatever the type argument is. Its binding then holds
+  nothing. A value never passed on is still released at its block's end.
+- The reasons. `check` already refuses a second use of such a value, so the body must not behave as
+  if a copy stayed behind. The same body then closes a resource and a channel holding that resource
+  at the same points. This record's sentence speaks of values that can be copied, which
+  `resource T` does not promise.
+- Passing such a value to a parameter whose written type is a copyable one, as a call through a bound
+  does when the implementation names its own type, makes that parameter its one owner. The parameter
+  is an ordinary by-value one, so it holds the value until its function returns, and the channel
+  closes there.
+- What changes. A function over a plain `<T>` is unchanged, and so is every type without a type
+  parameter. The language's own functions over `<resource T>` follow the rule too: `map` on a list,
+  a range, a stride and an `Option`; `remove`, `truncate` and `extend` on a list; `insert`, `remove`
+  and iteration of an `Arena`; `add_node`, `connect`, `disconnect` and `remove_node` of a `Graph`.
+  None of them was seen to close a channel at a different point: programs that call each of them
+  with a channel, a function value and a struct holding a channel printed the same with the old rule
+  and the new one (`tested`), because no code that prints runs between the two points inside them.
+- How the compilers decide. One question on the written type gives a value's ownership class, and
+  only a value of the copied class is ever held, so none is both moved and held. The Acceptance
+  gains the program named above.

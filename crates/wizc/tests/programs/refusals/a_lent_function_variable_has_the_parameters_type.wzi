@@ -1,0 +1,13 @@
+// check-fail
+fn set(slot: inout fn(String)) {
+    slot = fn(_text) {}
+}
+
+fn main() uses io {
+    var wider: fn(String) uses io = fn(text) { print(text) }
+    set(&wider) //~ ERROR type-mismatch
+    wider("a row the parameter does not allow")
+    var another: fn(Int) = fn(_number) {}
+    set(&another) //~ ERROR type-mismatch
+    another(1)
+}

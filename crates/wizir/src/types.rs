@@ -640,6 +640,19 @@ impl Walker<'_, '_> {
                 *slot = Type::Void;
             }
         }
+        // A callee may write any function value into the place it was lent.
+        if let Op::Call(_, _, _, _, writebacks) = op
+            && let Some(lent) = self.context.tables.writebacks.get(writebacks as usize)
+        {
+            for reg in lent
+                .iter()
+                .filter_map(|back| self.whole_local(back.source.place))
+            {
+                if let Some(Type::Owned(ty)) = state.get_mut(reg as usize) {
+                    *ty = self.widen(*ty);
+                }
+            }
+        }
         let reg = self.written(op)?;
         let slot = state.get_mut(reg as usize)?;
         *slot = derived.unwrap_or(Type::Void);
@@ -1242,13 +1255,32 @@ impl Walker<'_, '_> {
             .map(
                 |slot| match seated.iter().find(|writeback| writeback.param == slot) {
                     Some(writeback) => {
-                        let (_, ty) = self.place(writeback.source.place, state, true)?;
+                        let place = writeback.source.place;
+                        let (_, ty) = self.place(place, state, true)?;
+                        let ty = if self.whole_local(place).is_some() {
+                            self.widen(ty)
+                        } else {
+                            ty
+                        };
                         Ok((ty, true))
                     }
                     None => Self::value(state, start + slot).map(|ty| (ty, false)),
                 },
             )
             .collect()
+    }
+
+    /// The register a place is, when it is no part of one and no cell, whose type is fixed.
+    fn whole_local(&self, place: Place) -> Option<Reg> {
+        match place.root {
+            Root::Local(reg)
+                if self.path(place.path).is_ok_and(<[Proj]>::is_empty)
+                    && !self.body.cells.contains(&reg) =>
+            {
+                Some(reg)
+            }
+            _ => None,
+        }
     }
 
     /// Matches each argument against its parameter template, then requires it within the parameter

@@ -4,6 +4,8 @@
 - Date: 2026-10-09
 - Extends: [ADR-0145](0145-wir-m-states-every-move.md) sections 4 and 5, for interface dispatch across erased parameter types
 - Reaffirms: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) explicit conformance and ADR-0145's independent transfer and cleanup validation
+- Amended on 2026-12-22 by the note at the end: every call takes a linear value that can hold no
+  resource where the callee counts
 
 ## Problem
 
@@ -115,3 +117,27 @@ operational transfer and disposition remain independently checked.
 Dictionary dispatch needs a different runtime calling convention, portable export
 admits it, or a future typed bytecode can validate the erased-to-concrete classification
 without reconstructing source typing.
+
+**Amended 2026-12-22 by this note.** The first rejected alternative, linear arguments at a parameter
+that is not linear, is taken at every call for one class of value. When it was rejected, the linear
+class covered every value that might be a resource, so such a call could lose a `close`. The class has
+since been split: `Resource` is a value whose type can hold a resource, and `Linear` is one whose type
+cannot. A `resource T` value is `Linear` when its instance is a channel, a function value or a type that
+holds one ([ADR-0209](0209-observable-cleanup-is-lexical.md)). An instance calls the implementation of a
+bound directly, so this accepted program was refused as malformed:
+
+```wzi
+interface Report { fn report(value: Self) -> Int }
+struct Line { messages: Channel<Int> }
+conform Line to Report { fn report(value: Line) -> Int { 1 } }
+fn passed<resource T: Report>(value: T) -> Int { value.report() }
+```
+
+An argument, a place lent `inout` and a default argument's result may therefore go from `Linear` to
+`Counted`. The caller gives its whole value away, so the callee's count is the only one and its release
+is the close. A `Resource` value is still refused there, and so is copying a `Linear` one. The class
+an image states for a value stays a trusted fact, as above.
+
+Declaring the caller's class beside each such call, as a dictionary call does, was the alternative. It
+needs a declaration at bound calls, at `ConvertsTo` conversions and at defaults in both compilers, and
+it checks nothing more.

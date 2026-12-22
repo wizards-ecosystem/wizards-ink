@@ -1276,7 +1276,9 @@ is the binding of that field; a terminal `..` supplies wildcards.
 is a place extends it with `.field(i)` or `.index(E(index))`; index expressions elaborate
 once, left-to-right. Assignment targets and `&` arguments require this place form. In a
 value position, a place of type `tau` becomes `read(p)` when `Copy(tau)` and `move(p)`
-otherwise. Constants, functions, constructors, temporaries, and fields or indices rooted
+otherwise. `Copy(tau)` is asked of the type as the definition writes it, under its own
+bounds, and not of its instance: a `resource T` place is moved at every instance, a channel
+or a function value included. Constants, functions, constructors, temporaries, and fields or indices rooted
 in temporaries are expressions, not places.
 A graph domain (`Arena`, `Graph`, `Handle` and `Link`) is ordinary prelude data, and its
 `insert`, `remove`, `get` and constructors are ordinary prelude calls. An index `d[h]` of an
@@ -1539,7 +1541,8 @@ owner in reverse ownership-acquisition order. A binding acquires ownership at it
 declaration; a context-owner place acquires it when its operand becomes a value. Every
 named binding holds its value until its block ends and every by-value parameter until its
 function returns, whatever its type: reading, passing or destructuring a binding's `Copy` value
-copies it, so the binding still holds it
+copies it, so the binding still holds it, and a move (`[E-PLACE]`) leaves the binding nothing
+to hold
 ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). A `read` parameter holds
 nothing, and an `inout` parameter's final value goes back to its place (`[R-CALL]`). A context
 owner has no binding and goes with the reduction that takes its value: into a callee frame as a

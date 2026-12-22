@@ -1,0 +1,74 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(_ch: read Channel<Ledger>) -> Int {
+    1
+}
+
+fn swap(step: inout fn() uses io) uses io {
+    step()
+    step = fn() { print("swapped in") }
+    print("swap ends")
+}
+
+fn call(step: inout fn() uses io) uses io {
+    step()
+}
+
+fn name_all(name: inout fn(Int) -> String) {
+    let one = name(1)
+    name = fn(n) { "{one} and {n}" }
+}
+
+fn applied<T>(value: T, use: inout fn(T) -> String) -> String {
+    let text = use(value)
+    use = fn(_value) { "next" }
+    text
+}
+
+fn main() uses io {
+    var step: fn() uses io = fn() { print("literal") }
+    swap(&step)
+    step()
+    step = fn() { print("assigned after the call") }
+    call(&step)
+    if count(filled("a temporary")) == 1 {
+        swap(&step)
+    }
+    step()
+    for turn in 0..2 {
+        step = fn() { print("turn {turn}") }
+        call(&step)
+    }
+    var name: fn(Int) -> String = fn(n) { "number {n}" }
+    name.name_all()
+    print(name(2))
+    var shown: fn(Bool) -> String = fn(on) { "{on}" }
+    print("{applied(true, &shown)} {shown(true)}")
+    {
+        var holder: fn() uses io = fn() { print("replaced below") }
+        {
+            let ch = filled("captured")
+            holder = fn() { print("holds {count(ch)}") }
+        }
+        print("the closure alone holds the channel")
+        swap(&holder)
+        print("replaced")
+        holder()
+    }
+    print("main ends")
+}

@@ -48,4 +48,11 @@ fn main() uses io {
     print("{next}")
     print("{Some(4).map(fn(value) { (rule.apply)(value) })}")
     print("{applied(rule)(5)} {applied_in_a_task(rule)} {rule.name}")
+    messages.send(5)
+    print("{Some(messages).map(fn(channel) { channel }).map(received)}")
+    print("{Some(rule).map(fn(held) { held.name })}")
+    var rules = [rule]
+    rules.extend([rule, rule])
+    let first = rules.remove(0)
+    print("{(first.apply)(7)} {rules.len()}")
 }

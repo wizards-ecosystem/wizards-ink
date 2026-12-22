@@ -76,7 +76,8 @@ impl Compiler<'_> {
                 .expr_tys
                 .get(&iterable)
                 .is_some_and(|ty| {
-                    self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
+                    self.copy_hold(self.module(), ty, &self.frame().param_bounds)
+                        != CleanupHold::None
                 });
         let for_loop = ForLoop {
             pat,

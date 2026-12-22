@@ -846,7 +846,7 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
                     .is_some_and(|classes: &Vec<Class>| {
                         classes
                             .iter()
-                            .all(|&class| compatible(class, body.result_ownership[pc]))
+                            .all(|&class| hands_over(class, body.result_ownership[pc]))
                     });
                 CodeLocation::in_body(index).at(pc).require(fits, CLASS)?;
             }
@@ -1087,6 +1087,12 @@ fn compatible(actual: Class, declared: Class) -> bool {
     actual <= declared
 }
 
+/// A linear value given to a callee that counts it has one owner there, whose release is its close.
+/// One that can hold a resource needs an owner that closes it.
+fn hands_over(given: Class, declared: Class) -> bool {
+    compatible(given, declared) || (given == Class::Linear && declared == Class::Counted)
+}
+
 /// A linear part lies only inside a linear whole, and one that can hold a resource only inside one that can.
 fn projects(whole: Class, part: Class) -> bool {
     !part.is_linear() || (whole.is_linear() && part <= whole)
@@ -1250,7 +1256,7 @@ fn call(
         product = product.max(value.class);
         if let Some(parameters) = program.call_params(callee) {
             site.require(
-                compatible(value.class, parameters[parameter as usize].ownership),
+                hands_over(value.class, parameters[parameter as usize].ownership),
                 CLASS,
             )?;
         }

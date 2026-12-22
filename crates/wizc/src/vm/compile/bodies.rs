@@ -464,7 +464,7 @@ impl Compiler<'_> {
             // The checker's plans name a generically tested copy from its declaration on, which
             // only a shadow, filled when it is written, can own.
             let declared = self.checked.world.cleanup_hold(ty);
-            let closed = self.checked.world.cleanup_hold(&self.close(ty));
+            let closed = self.copy_hold(module, ty, bounds);
             if params
                 .get(slot)
                 .is_some_and(|param| param.mode == ParamMode::Inout)

@@ -50,7 +50,7 @@ impl<'checked> Compiler<'checked> {
                     self.set_scalar_hint(dst, scalar);
                     let hold = match ty {
                         Some(ty) if dst >= self.frame().temps_start() => {
-                            self.checked.world.cleanup_hold(&self.close(ty))
+                            self.copy_hold(module, ty, &self.frame().param_bounds)
                         }
                         _ => CleanupHold::None,
                     };

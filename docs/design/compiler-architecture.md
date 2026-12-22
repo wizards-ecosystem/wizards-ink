@@ -136,8 +136,10 @@ compares sets and moved paths, not order.
 specifies an explicit dictionary-call declaration for interface dispatch. It pairs one
 concrete function with the requirement's parameter modes and ownership classes in the
 generic caller's context. Those classes remain trusted typed facts; the validator checks
-actual transfers against them without downgrading caller ownership. Ordinary direct
-function calls retain their existing compatibility rule. This declaration is `implemented`
+actual transfers against them. At every call an argument, a written-back place and a default
+argument's result may go from a linear owner to one that counts, which then holds the value alone
+and whose release is its close. A value that can hold a resource goes only to an owner that closes
+it. This declaration is `implemented`
 with [focused tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
 the coupled stage-5 corpus, runtime and measured declaration costs are `tested`
 in [the final semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
@@ -708,7 +710,8 @@ type, whoever wrote the image. Generic bodies are typed once over their type par
 call, builtin call and construction by instantiation, one matcher binding the callee's variables
 from the arguments; an annotation only instantiates what the operands leave unbound. No type is
 within another but `Never` and a closure within its own function type, and an `inout` place's type
-equals its parameter's. Every write is typed: path writes, tuple leaves, capture stores, closure
+equals its parameter's. A register that holds a closure and is lent whole counts as that function type, and
+has it after the call. Every write is typed: path writes, tuple leaves, capture stores, closure
 captures, map keys, arguments and writebacks; a cell keeps one type. A dictionary has a type, built
 by `Dictionary` from the conformance table, and a bound call takes its requirement's types at the
 dictionary's arguments, each arm checked once against its conformance. Iteration requires a
