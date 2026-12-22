@@ -1472,7 +1472,8 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             patterns.push(pattern)
         }
     }
-    expr(&w, scrutinee, destructuring(w, scrutinee, patterns))
+    let usage = destructuring(w, scrutinee, patterns)
+    expr(&w, scrutinee, usage)
     let mark = w.moves.mark()
     let entered = w.diverged
     var arms = List<Arm>()
@@ -1485,6 +1486,9 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         if let Some(guard) = sides.get(1) {
             if view.kind(w.s, guard) == MatchGuard {
                 body_at = 2
+                if usage == Value {
+                    release_value(&w, scrutinee)
+                }
                 if let Some(condition) = view.children(w.s, guard).get(0) {
                     w.scopes.push(w.live.len())
                     lend_pattern(&w, pattern)
@@ -1740,11 +1744,11 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let loans = w.loans.len()
     let field = view.kind(w.s, callee) == FieldExpr
     let optional = field && view.has_token(w.s, callee, QuestionDot)
-    let reads_field = match found.callee {
+    let calls_value = match found.callee {
         CallsValue(_) => true
         _ => false
     }
-    let base = if field && (receiver.is_some() || optional || reads_field) {
+    let base = if field && (receiver.is_some() || optional || calls_value) {
         view.children(w.s, callee).get(0)
     } else {
         None
@@ -1789,7 +1793,8 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 release_value(&w, taken)
             }
         }
-        _ if !field => expr(&w, callee, Borrow)
+        _ if calls_value && !field => expr(&w, callee, Borrow)
+        _ if !field && w.observe_at.is_some() => observe_from(&w, view.start(w.s, callee))
         _ => {}
     }
     for arg in args {
