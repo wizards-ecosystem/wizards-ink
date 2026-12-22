@@ -301,7 +301,7 @@ fn register(d: inout Declarer) {
         let name = items.names[index]
         match items.kinds[index] {
             StructDecl | ResourceDecl | EnumDecl => {
-                if declared.types[name] == Some(index) {
+                if name == "" || declared.types[name] == Some(index) {
                     let kind = match items.kinds[index] {
                         StructDecl => StructDef
                         ResourceDecl => ResourceDef
@@ -332,14 +332,18 @@ fn register(d: inout Declarer) {
                     )
                     let id = world.add_def(&d.world, def)
                     rows.defs[index] = id
-                    names.types[name] = id
+                    if name != "" {
+                        names.types[name] = id
+                    }
                 }
             }
             InterfaceDecl => {
-                if declared.interfaces[name] == Some(index) {
+                if name == "" || declared.interfaces[name] == Some(index) {
                     let (s, node) = (found.syntax, items.nodes[index])
                     rows.interfaces[index] = d.world.interfaces.len()
-                    names.interfaces[name] = d.world.interfaces.len()
+                    if name != "" {
+                        names.interfaces[name] = d.world.interfaces.len()
+                    }
                     d
                         .world
                         .interfaces
