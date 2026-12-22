@@ -42,6 +42,7 @@ jobs:
           name: test-${{ matrix.os }}
           path: test.log
           if-no-files-found: error
+          retention-days: 30
 
   standalone:
     name: standalone (${{ matrix.os }})
@@ -66,6 +67,7 @@ jobs:
           name: identity-${{ matrix.os }}
           path: target/check/identities/
           if-no-files-found: error
+          retention-days: 30
 
   identity:
     needs: standalone
@@ -104,3 +106,4 @@ jobs:
           name: runtime-bench-${{ matrix.os }}
           path: ~/wizzy-bench/
           if-no-files-found: error
+          retention-days: 30
