@@ -146,12 +146,7 @@ impl Projection<'_, '_> {
             &requirement.return_type,
             &names,
         )?);
-        let declared = if requirement.uses_span.is_some() {
-            Some(self.render_effects(&requirement.declared_effects)?)
-        } else {
-            None
-        };
-        let callable = Some(self.empty_callable(true, declared)?);
+        let callable = Some(self.requirement_facts(requirement)?);
         let docs = copy_prepaid_text(meter, &requirement.docs)?;
         let span = self.openable(info.module, requirement.name_span)?;
         self.hover_value(what, ty, callable, docs, span)

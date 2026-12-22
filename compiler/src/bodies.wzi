@@ -7052,17 +7052,16 @@ pub fn receiver_candidates(
     candidates
 }
 
-/// Whether the receiver's type has every trait the target's parameters ask of it.
+/// Whether the target takes the receiver, whose type has every trait its parameters ask of it.
 fn bounds_hold(c: inout Checker, target: Target, receiver: TypeId) -> Bool {
     let bounds = match target {
         Declared(id) => c.world.fns[id].generics.bounds
         Provided(id) => c.world.builtins[id].generics.bounds
-        _ => return true
+        _ => []
     }
     let before = mark(c)
     let (slots, _, args) = signature(&c, target)
-    let _ = infer.unify(&c.infer, &c.world.types, receiver, slots[0].ty)
-    var held = true
+    var held = infer.unify(&c.infer, &c.world.types, receiver, slots[0].ty)
     for at in 0..bounds.len() {
         let ty = infer.resolved(c.infer, &c.world.types, args[at])
         for wanted in world.traits_of(bounds[at]) {

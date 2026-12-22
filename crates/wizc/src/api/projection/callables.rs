@@ -3,7 +3,7 @@ use crate::api::{CallableFacts, CaptureOrigin, EvidenceFact, module_id};
 use crate::ast;
 use crate::check::effects::BehaviorFacet;
 use crate::check::types::{Row, Ty};
-use crate::check::world::ValueDef;
+use crate::check::world::{RequirementInfo, ValueDef};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -78,6 +78,19 @@ impl Projection<'_, '_> {
             evidence: Vec::new(),
             row: None,
         })
+    }
+
+    /// What a call through a bound may do: its implementation is unknown, its written row is not.
+    pub(super) fn requirement_facts(
+        &self,
+        requirement: &RequirementInfo,
+    ) -> Result<CallableFacts, CompilerError> {
+        let declared = if requirement.uses_span.is_some() {
+            Some(self.render_effects(&requirement.declared_effects)?)
+        } else {
+            None
+        };
+        self.empty_callable(true, declared)
     }
 
     /// A function value's row bounds a call; what it holds and captured is unknown.

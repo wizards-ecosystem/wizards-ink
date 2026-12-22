@@ -573,8 +573,9 @@ pub fn callable(snapshot: Snapshot, meaning: Meaning) -> json.Value {
         Meaning.Variant(id, index) if found.defs[id].variants[index].payload.len() > 0 =>
             Some(query_authority.unknown_facts(false, None))
         Meaning.Variant(_, _) => None
-        Meaning.Requirement(_, _) | Meaning.Overloads(_, _) =>
-            Some(query_authority.unknown_facts(true, None))
+        Meaning.Requirement(id, index) =>
+            Some(query_facts.requirement_facts(snapshot, id, index))
+        Meaning.Overloads(_, _) => Some(query_authority.unknown_facts(true, None))
     }
     facts.map(fn(known) { tool_json.object(query_authority.callable_json(known)) })
         ?? json.Value.Null

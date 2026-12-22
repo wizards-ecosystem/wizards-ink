@@ -433,7 +433,10 @@ fn methods(
                         kind: "function",
                         meaning: Meaning.Requirement(id, index),
                         assignable: false,
-                        required: [],
+                        required: query_facts.effect_names(
+                            found,
+                            found.interfaces[id].requirements[index].signature.effects,
+                        ),
                         location: query_facts.requirement_location(snapshot, id, index),
                     ),
                 )

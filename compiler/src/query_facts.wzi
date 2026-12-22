@@ -707,6 +707,23 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     Some(Hover(what, ty, callable, docs: "", at: Some(at)))
 }
 
+/// What a call through a bound may do: its implementation is unknown, its written row is not.
+pub fn requirement_facts(snapshot: Snapshot, id: Int, index: Int) -> Callable {
+    let found = snapshot.analysis.program.world
+    let contract = found.interfaces[id]
+    let requirement = contract.requirements[index]
+    let written = match requirement_node(snapshot, contract, requirement) {
+        Some((syntax, node)) => view.child(syntax, node, NodeKind.UsesClause).is_some()
+        None => false
+    }
+    let declared = if written {
+        Some(effect_names(found, requirement.signature.effects))
+    } else {
+        None
+    }
+    query_authority.unknown_facts(true, declared)
+}
+
 fn callee_hover(snapshot: Snapshot, callee: typed.Callee) -> Hover? {
     let found = snapshot.analysis.program.world
     let known = match callee {
@@ -719,21 +736,11 @@ fn callee_hover(snapshot: Snapshot, callee: typed.Callee) -> Hover? {
         typed.Callee.CallsRequirement(id, index, _) => {
             let contract = found.interfaces[id]
             let requirement = contract.requirements[index]
-            let written = match requirement_node(snapshot, contract, requirement) {
-                Some((syntax, node)) =>
-                    view.child(syntax, node, NodeKind.UsesClause).is_some()
-                None => false
-            }
-            let declared = if written {
-                Some(effect_names(found, requirement.signature.effects))
-            } else {
-                None
-            }
             Some(
                 Hover(
                     what: "fn {contract.name}.{requirement.name}",
                     ty: None,
-                    callable: Some(query_authority.unknown_facts(true, declared)),
+                    callable: Some(requirement_facts(snapshot, id, index)),
                     docs: docs_of(snapshot, contract.module, requirement.start),
                     at: None,
                 ),

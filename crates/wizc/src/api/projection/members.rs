@@ -6,9 +6,8 @@ use crate::api::retirement::retire_symbol;
 use crate::api::retirement::retire_text_collection;
 use crate::api::{Symbol, SymbolKind, module_id};
 use crate::ast;
-use crate::check::traits::TraitSet;
-use crate::check::types::{Row, Ty};
-use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::check::types::{InterfaceId, Row, Ty};
+use crate::check::world::{ReceiverUse, RequirementNames, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -276,13 +275,7 @@ impl Projection<'_, '_> {
             if types.is_empty() {
                 return Ok(false);
             }
-            let caller_bounds = match self.fn_at(index, offset)? {
-                Some(id) => {
-                    meter.work(1)?;
-                    self.view.checked.world.fn_info(id).bounds.as_slice()
-                }
-                None => &[],
-            };
+            let caller = self.fn_at(index, offset)?;
             for ty in &types {
                 meter.work(1)?;
                 self.append_ufcs_candidates(
@@ -291,7 +284,7 @@ impl Projection<'_, '_> {
                         ty,
                         usage: ReceiverUse::Read,
                     },
-                    caller_bounds,
+                    caller,
                     output,
                     capacity,
                 )?;
@@ -345,23 +338,16 @@ impl Projection<'_, '_> {
         &mut self,
         module: ModuleId,
         receiver: DotReceiver<'_>,
-        caller_bounds: &[TraitSet],
+        caller: Option<FnId>,
         output: &mut Vec<Symbol>,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
-        let names = self.ufcs_names(module, receiver.ty)?;
+        let names = self.ufcs_names(module, receiver.ty, caller)?;
         let result = (|| {
             for name in &names {
                 meter.work(1)?;
-                self.append_dot_candidates(
-                    module,
-                    name,
-                    receiver,
-                    caller_bounds,
-                    output,
-                    capacity,
-                )?;
+                self.append_dot_candidates(module, name, receiver, caller, output, capacity)?;
             }
             meter.poll()
         })();
@@ -536,7 +522,12 @@ impl Projection<'_, '_> {
         }
     }
 
-    fn ufcs_names(&self, module: ModuleId, receiver: &Ty) -> Result<Vec<String>, CompilerError> {
+    fn ufcs_names(
+        &self,
+        module: ModuleId,
+        receiver: &Ty,
+        caller: Option<FnId>,
+    ) -> Result<Vec<String>, CompilerError> {
         let meter = self.meter();
         let world = &self.view.checked.world;
         let mut names = HashSet::new();
@@ -586,6 +577,10 @@ impl Projection<'_, '_> {
                 insert_text(meter, &mut names, &mut names_capacity, name)?;
             }
         }
+        for (interface, requirement) in self.bound_requirements(module, receiver, caller)? {
+            let name = &world.interface_info(interface).requirements[requirement].name;
+            insert_text(meter, &mut names, &mut names_capacity, name)?;
+        }
         let mut output = Vec::new();
         let mut capacity = 0;
         let mut key_bytes = 0u64;
@@ -612,12 +607,26 @@ impl Projection<'_, '_> {
         module: ModuleId,
         name: &str,
         receiver: DotReceiver<'_>,
-        caller_bounds: &[TraitSet],
+        caller: Option<FnId>,
         output: &mut Vec<Symbol>,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         let meter = self.request.control();
         let world = &self.view.checked.world;
+        let mut required = false;
+        for (interface, requirement) in self.bound_requirements(module, receiver.ty, caller)? {
+            meter.work(1)?;
+            let info = &world.interface_info(interface).requirements[requirement];
+            if text_eq(meter, &info.name, name)? && receiver.usage.accepts(info.params[0].inout) {
+                required = true;
+                let symbol = self.requirement_member(interface, requirement)?;
+                push_admitting_shell(meter, output, capacity, symbol)?;
+            }
+        }
+        if required {
+            return Ok(());
+        }
+        let caller_bounds = caller.map_or(&[][..], |id| world.fn_info(id).bounds.as_slice());
         let found = world.ufcs_candidates_for_use_in(
             meter,
             module,
@@ -655,6 +664,74 @@ impl Projection<'_, '_> {
                 push_admitting_shell(meter, output, capacity, symbol)?;
             }
             meter.poll()
+        })
+    }
+
+    /// What the caller's bounds let a value of one of its type parameters answer.
+    fn bound_requirements(
+        &self,
+        module: ModuleId,
+        receiver: &Ty,
+        caller: Option<FnId>,
+    ) -> Result<Vec<(InterfaceId, usize)>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.view.checked.world;
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        if let (Ty::Param(param), Some(caller)) = (receiver, caller) {
+            for witness in &world.fn_info(caller).witnesses {
+                meter.work(1)?;
+                if witness.param != *param
+                    || !world.requirements_callable_in(witness.interface, module)
+                {
+                    continue;
+                }
+                let info = world.interface_info(witness.interface);
+                for (index, requirement) in info.requirements.iter().enumerate() {
+                    meter.work(1)?;
+                    let receives = requirement
+                        .params
+                        .first()
+                        .is_some_and(|first| first.ty == Ty::Param(info.generics));
+                    if receives {
+                        push_slot(meter, &mut found, &mut capacity, (witness.interface, index))?;
+                    }
+                }
+            }
+        }
+        retire_scalar_collection(meter, &found)?;
+        Ok(found)
+    }
+
+    fn requirement_member(
+        &mut self,
+        interface: InterfaceId,
+        requirement: usize,
+    ) -> Result<Symbol, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.view.checked.world;
+        let info = world.interface_info(interface);
+        let requirement = &info.requirements[requirement];
+        let names = RequirementNames {
+            world,
+            interface: info,
+        };
+        let ty = self.show_signature(
+            requirement.params.iter().map(|parameter| &parameter.ty),
+            &requirement.return_type,
+            &names,
+        )?;
+        let callable = self.requirement_facts(requirement)?;
+        let required = self.render_effects(&requirement.declared_effects)?;
+        admit_aggregate_owner(meter)?;
+        Ok(Symbol {
+            name: copy_prepaid_text(meter, &requirement.name)?,
+            kind: SymbolKind::Function,
+            ty: Some(ty),
+            assignable: false,
+            required,
+            callable: Some(callable),
+            declared_at: self.openable(info.module, requirement.name_span)?,
         })
     }
 
