@@ -1,10 +1,10 @@
 # Wizzy website operations
 
-Cloudflare Workers Builds publishes the documentation site of `wizzylang-site` from `main`,
-built in `SITE_PUBLIC=docs` mode. The apex `wizzylang.org` was attached on 2026-12-17 and has
-served the documentation site built from `main` since then. The first promotion turns those builds
-off ([step 4](#4-promote)). The release operator promotes
-the attested site archive for a reviewed release tag.
+Until the first release is promoted, Cloudflare Workers Builds publishes the documentation site
+of `wizzylang-site` from `main`, built in `SITE_PUBLIC=docs` mode. The apex `wizzylang.org` was
+attached on 2026-12-17 and has served that build since then. From the first release on, those
+builds are off, and the site changes only when the release operator promotes the attested archive
+of a reviewed release tag.
 The [release checklist](readiness.md#gate-2-public-preview) governs public launch.
 
 ## Worker configuration
@@ -53,26 +53,31 @@ further routing change before making it.
    x86-64 Linux. Retain the original `dist/SHA256SUMS`, `candidate-build.json` and the
    bootstrap's `manifest.json` with the evidence in E.
    Review the prompts, transcripts, project snapshots, and graders before pushing E.
-3. From a clean checkout at C, upload the downloaded `wizzy-site-preview` directory
+3. Dispatch the workflow again at C with the same tag and `evidence_commit` set to the full SHA of
+   E. This run validates E and requires every rebuilt archive to equal the rehearsed one, which a
+   tag would otherwise try first in public.
+4. From a clean checkout at C, upload the downloaded `wizzy-site-preview` directory
    with the Wrangler upload command below and a candidate message. Run the preview
    probe below with the candidate directory and omit `--public`. Confirm sign-in
    using the maintainer's browser.
-4. Confirm the tag and advertised language levels match C. Prepare the 1200 by 630
+5. Confirm the tag and advertised language levels match C. Prepare the 1200 by 630
    site social card and set the repository's 1280 by 640 social preview. Complete the
    repository publication checklist and rotate any broader deployment credentials.
 
 ### 2. Approve the public archive
 
 1. Restrict GitHub's `production` environment to `main` and `v*`. Add the release owner
-   as required reviewer and disable administrator bypass when available. Require review
-   for the `release` environment used by crates.io Trusted Publishing.
+   as required reviewer and disable administrator bypass when available. Create the
+   `release` environment used by crates.io Trusted Publishing with a required reviewer: a pushed
+   tag fails in its first job without one.
 2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
    to C, to the exact rehearsal archives and to the bootstrap of C.
 3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
    Review and approve the `approve-site` job after the GitHub Release and crates.io
    jobs finish and the candidate preview passes. This job attests and retains
-   `wizzy-site`.
+   `wizzy-site`. The archives pass between jobs as artifacts that last one day, so after that
+   re-run all jobs: "Re-run failed jobs" finds no inputs.
 
 ### 3. Upload and probe the exact archive
 
@@ -100,10 +105,9 @@ node site/scripts/probe-deployment.mjs --origin "$preview" \
 
 ### 4. Promote
 
-1. Disable the Worker's Git builds in Cloudflare, before anything else in this step, and leave them
-   off. A push to `main` would otherwise replace the promoted site, its `/versions/` pages included,
-   with an unreleased documentation build. After a release, only a promoted release artifact changes
-   the site.
+1. Turn off the Worker's Git builds under **Settings**, **Builds** in Cloudflare. A later build
+   from `main` would replace the release and drop the `/versions/<semver>/` snapshot that the
+   released skill names.
 2. Promote the version ID checked in step 3 at 100 percent in the Worker deployment
    history. Verify the apex and both redirect schemes.
 
@@ -115,7 +119,7 @@ node site/scripts/probe-deployment.mjs --origin "$preview" \
      --redirect-origin https://www.wizzylang.org
    ```
 
-3. Confirm the Git builds are still off and the preview URL still requires Access. Set the repository homepage to
+3. Confirm the preview URL still requires Access. Set the repository homepage to
    `https://wizzylang.org`. Retain the promoted and preceding version IDs, tested
    source SHA, deployment time, and probe results in the launch record.
 

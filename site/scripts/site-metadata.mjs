@@ -81,7 +81,7 @@ export function releaseStatus(env = process.env) {
   const { released, version } = documentationIdentity(env);
   return released
     ? `Wizzy ${version} is an experimental preview release, not for production use.`
-    : "No release has been published yet. Until one is, build Wizzy from source.";
+    : "Wizzy is experimental, not for production use. GitHub Releases lists every published version; while it lists none, build Wizzy from source.";
 }
 
 // Major social crawlers do not render SVG previews.

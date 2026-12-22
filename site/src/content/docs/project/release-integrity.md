@@ -7,7 +7,8 @@ sidebar:
 
 A Wizzy toolchain release on GitHub carries a `SHA256SUMS` file and a GitHub artifact
 attestation for each of its files. There is no separate signing key.
-[Downloads](../../downloads/) says whether a release exists; this page describes what
+[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases) lists every published
+version; this page describes what
 the [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
 is written to produce.
 

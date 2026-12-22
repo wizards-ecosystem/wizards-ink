@@ -7,8 +7,8 @@ sidebar:
 
 A release archive is one directory holding the `wzi` toolchain for x86-64 Linux. You
 install it by extracting it and putting its `bin` directory on your `PATH`, and remove it by
-deleting the directory. [Downloads](../../downloads/) says whether a release exists; without
-one, build from source as [Installation](../installation/#build-from-source) describes. This
+deleting the directory. [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
+lists every published version; while it lists none, build from source as [Installation](../installation/#build-from-source) describes. This
 page describes the archives the [release workflow](https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/release.yml)
 builds.
 

@@ -22,7 +22,7 @@ each mechanism comes from.
 The compiler, the bytecode VM behind `wzi run` and `wzi test`, the formatter, the language
 server and the package tools work. `wzi build` produces standalone
 native executables on x86-64 Linux. Packages resolve against a directory registry on your
-own disk; nothing fetches packages over a network. [Downloads](../../downloads/) says whether a release exists, the
+own disk; nothing fetches packages over a network. [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases) lists every published version, the
 latest milestone is held on one Linux host, and [project status](../status/) lists every
 limitation. The [language tour](../../learn/writing-wizzy/) shows the language through
 programs from the compiler's test corpus.
