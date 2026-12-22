@@ -211,19 +211,26 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
         let tick = self.b.ins().uextend(types::I32, tick);
         self.bind_environment()?;
-        self.consume_fuel(tick, charge);
+        self.consume_fuel(tick, admission);
         Ok(())
     }
 
     pub(super) fn checkpoint(&mut self) {
         let zero = self.b.ins().iconst(types::I32, 0);
-        self.consume_fuel(zero, zero);
+        self.reach_checkpoint(zero);
     }
 
     pub(super) fn charge_iteration(&mut self) {
-        let zero = self.b.ins().iconst(types::I32, 0);
         let one = self.b.ins().iconst(types::I32, 1);
-        self.consume_fuel(one, zero);
+        self.reach_checkpoint(one);
+    }
+
+    fn reach_checkpoint(&mut self, tick: Value) {
+        let inside = self
+            .b
+            .ins()
+            .iconst(types::I32, abi::Admission::Cleanup as i64);
+        self.consume_fuel(tick, inside);
     }
 
     fn consume_fuel(&mut self, tick: Value, entry: Value) {

@@ -18,6 +18,10 @@ fn spin() -> Int {
     total
 }
 
+fn raised(base: Int, by: Int = 40 + 2) -> Int {
+    base + by
+}
+
 fn tick(times: Int, ms: Int) uses time {
     for _ in 0..times {
         time.sleep_ms(ms)

@@ -130,7 +130,8 @@ impl Scheduler<'_, '_> {
             return Progress::Resume(if scope.boundary == Boundary::Domain && raised.is_none() {
                 Reply::Domain(scope.handles, scope.failure)
             } else {
-                Reply::Retired(scope.handles, suppressing(raised, scope.failure))
+                let failure = scope.undelivered();
+                Reply::Retired(scope.handles, suppressing(raised, failure))
             });
         }
         let mut deadlock = Failure::new(Cause::Deadlock);
@@ -163,9 +164,10 @@ impl Scheduler<'_, '_> {
             }
             let mut scope = task.detached.remove(&at).expect("a detached scope");
             if !live {
-                return Progress::Resume(Reply::Retired(scope.handles, scope.failure));
+                let failure = scope.undelivered();
+                return Progress::Resume(Reply::Retired(scope.handles, failure));
             }
-            let failure = scope.failure.take();
+            let failure = scope.undelivered();
             let (owner, place) = match (next, &task.parent) {
                 (Some(next), _) => (task.key, Place::Detached(next)),
                 (None, Some(parent)) => (parent.owner, parent.place),
@@ -189,7 +191,11 @@ impl Scheduler<'_, '_> {
     fn leave_children(&mut self, task: &mut Runnable, at: usize) -> Progress {
         let scope = task.scope_at(Place::Detached(at));
         let finished = scope.take_finished();
-        let failure = scope.failure.take_if(|_| finished.is_empty());
+        let failure = if finished.is_empty() {
+            scope.undelivered()
+        } else {
+            None
+        };
         let live = scope.ledger();
         self.attach(&live, task.key, Place::Detached(at));
         if !finished.is_empty() || failure.is_some() {

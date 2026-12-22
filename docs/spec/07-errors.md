@@ -328,7 +328,10 @@ anything inside it.
 
 `supervise` contains a panic and a resource limit, and a component trap. It does not contain cancellation, process termination, a deadlock, a capability
 denial or a native crash. Cancellation delivered to the supervisor reaches the body as it
-reaches a sibling, and the expression yields no value. `supervise` is not an effect, and
+reaches a sibling, and the expression yields no value. A fault the body already ended with is
+dropped with it: `supervise` contained the failure, so nothing reports it. A `close` that panics
+while the cancelled body unwinds is reported, as in any cancelled task
+([chapter 11](11-concurrency.md#failure-and-cancellation)). `supervise` is not an effect, and
 the body's effects count against the enclosing function as a `scope` body's do.
 
 ### Policy

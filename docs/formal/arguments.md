@@ -1304,7 +1304,7 @@ cancels the body and retires `d` under `[R-UNWIND]` with no value, and a termina
 
 **(3)** A failure signal of `[G-SIGNAL]` becomes a guest value only where a rule makes it one.
 `[R-DOMAIN-FAIL]` builds `Fault`. Every other rule that receives a signal propagates it or
-stores it: `[R-CALL]` step 6 and `[R-UNWIND]` propagate after cleanup, `[R-CHILD-FAIL]` stores
+stores it, except that `[R-SCOPE]` drops a fault whose owner unwinds before taking it: `[R-CALL]` step 6 and `[R-UNWIND]` propagate after cleanup, `[R-CHILD-FAIL]` stores
 the first failure for the owner to raise, `[R-JOIN]` returns only a successful task's result and
 gives a cancelled handle no result, `[R-CONST]` caches a panic and raises it again, `[R-DIRTY]`
 hands it to the foreign call, which raises it at its own site on return, `[P-COMPONENT]` turns an

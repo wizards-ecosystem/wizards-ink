@@ -970,7 +970,7 @@ impl Vm<'_> {
     }
 
     fn suppress_undelivered(&mut self, scope: usize) {
-        if let Some(failure) = self.scope_mut(scope).failure.take() {
+        if let Some(failure) = self.scope_mut(scope).undelivered() {
             self.suppress_on_primary(*failure);
         }
     }

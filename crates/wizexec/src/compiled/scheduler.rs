@@ -163,6 +163,8 @@ struct Scope {
     children: BTreeMap<usize, TaskKey>,
     handles: Vec<Handle>,
     failure: Option<Failure>,
+    /// Whether `failure` is a fault its `supervise` contains, which only the supervisor can be given.
+    contained: bool,
     /// Its owner's cleanup depth when it opened.
     opened: CleanupDepth,
     /// A failure of its owner is leaving it, so its children were cancelled.
@@ -170,12 +172,18 @@ struct Scope {
 }
 
 impl Scope {
-    fn record(&mut self, failure: Failure) {
+    fn record(&mut self, failure: Failure, contained: bool) {
         if let Some(first) = self.failure.as_mut() {
             first.suppress(failure);
         } else {
+            self.contained = contained;
             self.failure = Some(failure);
         }
+    }
+
+    /// What an owner that leaves this scope without its failure reports of it.
+    fn undelivered(&mut self) -> Option<Failure> {
+        self.failure.take().filter(|_| !self.contained)
     }
 }
 
@@ -251,6 +259,7 @@ impl Runnable {
     /// A host operation stays outstanding while cleanup runs.
     fn keeps_host_wait(&self) -> bool {
         matches!(self.request, Request::Wait(_))
+            && self.held.is_none()
             && self.completion.is_none()
             && self.state.unwind.shielded()
     }
@@ -731,6 +740,7 @@ impl Scheduler<'_, '_> {
 
     fn retire(&mut self, parent: &Parent, key: TaskKey, outcome: Result<(), Failure>) {
         let done = outcome.is_ok();
+        let fault = matches!(&outcome, Err(error) if error.cause.fault_kind().is_some());
         let mut failures: Vec<_> = match outcome {
             Ok(()) => Vec::new(),
             Err(error) if self.exit.is_none() && matches!(error.cause, Cause::Interrupted) => {
@@ -763,12 +773,12 @@ impl Scheduler<'_, '_> {
             if let Some(exit) = &mut self.exit {
                 exit.retire(key, error);
             } else {
-                scope.record(error);
+                scope.record(error, fault && scope.boundary == Boundary::Domain);
             }
         }
-        let siblings: Vec<_> = scope.children.values().copied().collect();
-        let quiescent = siblings.is_empty();
+        let quiescent = scope.children.is_empty();
         if failed {
+            let siblings: Vec<_> = scope.children.values().copied().collect();
             for sibling in siblings {
                 self.cancel(sibling);
             }

@@ -11,7 +11,7 @@ use wizexec::interp::value::{
 use wizexec::interp::{Panic, StackEntry, heap};
 use wizexec::runtime::host::{Completion, OpId};
 use wizexec::runtime::observations::CrossingSite;
-use wizexec::scheduler::{ScopeResult, ScopeResults};
+use wizexec::scheduler::{ScopeResult, ScopeResults, is_contained};
 
 pub(super) use wizexec::scheduler::TaskHandle as SchedulerTaskHandle;
 use wizir::code::{BodyId, Reg};
@@ -180,6 +180,8 @@ pub(super) struct Scope {
     pub(super) retired: usize,
     pub(super) live: usize,
     pub(super) failure: Option<Box<Panic>>,
+    /// Whether `failure` is a fault its `supervise` contains, which only the supervisor can be given.
+    contained: bool,
     /// Every child's result in spawn order, less those already settled.
     pub(super) results: ScopeResults,
     /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
@@ -192,6 +194,20 @@ impl Scope {
     /// A failed child raises at its owner's next checkpoint, unless a supervisor takes it as a value.
     fn raises_failure(&self) -> bool {
         self.failure.is_some() && self.domain.is_none()
+    }
+
+    fn record(&mut self, failure: Box<Panic>, contained: bool) {
+        if let Some(first) = &mut self.failure {
+            attach_failure(first, *failure);
+        } else {
+            self.contained = contained;
+            self.failure = Some(failure);
+        }
+    }
+
+    /// What an owner that leaves this scope without its failure reports of it.
+    pub(super) fn undelivered(&mut self) -> Option<Box<Panic>> {
+        self.failure.take().filter(|_| !self.contained)
     }
 
     pub(super) fn living_children(&self) -> Vec<TaskKey> {
@@ -370,6 +386,7 @@ impl Vm<'_> {
             retired: 0,
             live: 0,
             failure: None,
+            contained: false,
             results: ScopeResults::default(),
             domain: None,
             site,
@@ -553,14 +570,16 @@ impl Vm<'_> {
         } else {
             let scope = self.task(id).scope.expect("a spawned task has a scope");
             // A cancelled child is no failure of its scope; only what its cleanup raised is.
+            let entry = self.scope_mut(scope);
             let failed = if panic.cause.is_cancellation() {
                 let failed = !panic.suppressed.is_empty();
                 for failure in panic.suppressed {
-                    Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
+                    entry.record(Box::new(failure), false);
                 }
                 failed
             } else {
-                Self::append_failure(&mut self.scope_mut(scope).failure, panic);
+                let contained = entry.domain.is_some() && is_contained(&panic);
+                entry.record(panic, contained);
                 true
             };
             if failed {
@@ -734,13 +753,6 @@ impl Vm<'_> {
         // Pay a budget here too, so the queue drains at the rate tasks retire.
         drain_deferred(DEFERRED_DROP_BUDGET);
         self.tasks.retire(id);
-    }
-
-    fn append_failure(primary: &mut Option<Box<Panic>>, failure: Box<Panic>) {
-        match primary {
-            Some(primary) => attach_failure(primary, *failure),
-            None => *primary = Some(failure),
-        }
     }
 
     /// Nothing is raised inside a cleanup, so a task there waits for its host operation's completion.

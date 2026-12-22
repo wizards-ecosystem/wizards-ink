@@ -840,8 +840,12 @@ pub unsafe extern "C" fn wizzy_suppress(context: *mut Context) {
 pub unsafe extern "C" fn wizzy_checkpoint(
     context: *mut Context,
     site: SiteId,
-    entry: u32,
+    entry: abi::Admission,
 ) -> Status {
+    // A constant or a default argument is no function entry: what is pending waits for the next checkpoint.
+    if matches!(entry, abi::Admission::Synthetic) {
+        return abi::RETURNED;
+    }
     // SAFETY: No guest code runs while the active task is borrowed.
     unsafe {
         if (*context).dirty {
@@ -853,10 +857,15 @@ pub unsafe extern "C" fn wizzy_checkpoint(
             (*context).fuel = FUEL;
         }
         if !(*context).yielder.is_null() {
-            (*context).interrupt = 0;
-            let before_call =
-                entry != 0 && !yield_turn && active(context, |task| task.state.scope_failed);
-            let site = if before_call { SiteId::CALLER } else { site };
+            let before_call = std::mem::take(&mut (*context).interrupt) != 0
+                && matches!(entry, abi::Admission::Guest)
+                && active(context, |task| task.state.scope_failed);
+            if before_call {
+                let status = super::tasks::checkpoint(context, SiteId::CALLER, false);
+                if status != abi::RETURNED || !yield_turn {
+                    return status;
+                }
+            }
             return super::tasks::checkpoint(context, site, yield_turn);
         }
         active(context, |task| {

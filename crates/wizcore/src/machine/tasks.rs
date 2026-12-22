@@ -150,6 +150,8 @@ pub(super) struct ScopeState {
     live: usize,
     failure: Option<Box<Failure>>,
     domain: bool,
+    /// Whether `failure` is a fault its `supervise` contains, which only the supervisor can be given.
+    contained: bool,
 }
 
 #[derive(Debug)]
@@ -298,6 +300,14 @@ fn carried(pending: Pending) -> Vec<Value> {
         Pending::Value(value) | Pending::Signal(Signal::Return(value)) => vec![value],
         Pending::Eval(_) | Pending::Signal(_) => Vec::new(),
     }
+}
+
+/// `[R-DOMAIN-FAIL]`: what a `supervise` contains.
+fn is_fault(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Panic | Kind::Limit { .. } | Kind::ComponentTrap | Kind::ComponentFuel(_)
+    )
 }
 
 /// A primary that is, or already carries, the deadlock.
@@ -917,6 +927,7 @@ impl Machine<'_> {
                 live: 0,
                 failure: None,
                 domain,
+                contained: false,
             },
         );
         self.task_mut(owner).open.push(id);
@@ -1003,10 +1014,12 @@ impl Machine<'_> {
         plan
     }
 
-    /// A left scope goes, and a failure it stored joins the primary; its children, if any, are the caller's.
+    /// A left scope goes, and a failure it stored joins the primary unless its `supervise` contains it; its
+    /// children, if any, are the caller's.
     fn free_scope(&mut self, scope: u32, pending: &mut Pending) -> Vec<u32> {
         let state = self.scopes[scope as usize].take().expect("a left scope");
         if let Some(failure) = state.failure
+            && !state.contained
             && let Pending::Signal(Signal::Fail(primary)) = pending
         {
             primary.suppress(*failure);
@@ -1205,12 +1218,7 @@ impl Machine<'_> {
                     self.raise(failure);
                 }
             }
-            Some(failure)
-                if matches!(
-                    failure.kind,
-                    Kind::Panic | Kind::Limit { .. } | Kind::ComponentTrap | Kind::ComponentFuel(_)
-                ) =>
-            {
+            Some(failure) if is_fault(failure.kind) => {
                 self.fire(Rule::RDomainFail);
                 if restarts < limit {
                     self.fire(Rule::RRestart);
@@ -1268,11 +1276,12 @@ impl Machine<'_> {
             let failed = if failure.kind == Kind::Cancel {
                 let failed = !failure.suppressed.is_empty();
                 for cause in failure.suppressed {
-                    self.store_failure(scope, Box::new(cause));
+                    self.store_failure(scope, Box::new(cause), false);
                 }
                 failed
             } else {
-                self.store_failure(scope, failure);
+                let contained = self.scope(scope).domain && is_fault(failure.kind);
+                self.store_failure(scope, failure, contained);
                 true
             };
             if first && failed {
@@ -1290,11 +1299,14 @@ impl Machine<'_> {
         Ok(())
     }
 
-    fn store_failure(&mut self, scope: u32, failure: Box<Failure>) {
+    fn store_failure(&mut self, scope: u32, failure: Box<Failure>, contained: bool) {
         let state = self.scope_mut(scope);
         match &mut state.failure {
             Some(primary) => primary.suppress(*failure),
-            None => state.failure = Some(failure),
+            None => {
+                state.contained = contained;
+                state.failure = Some(failure);
+            }
         }
     }
 

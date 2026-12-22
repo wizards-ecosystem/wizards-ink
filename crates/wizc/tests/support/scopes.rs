@@ -58,7 +58,16 @@ impl<C: Choices> Writer<'_, C> {
             self.nodes += 1;
             let at = self.nodes;
             let statement = match kind {
-                2 => format!("print(\"line {at} at {{time.monotonic_ms()}}\")"),
+                2 => match self.rng.below(3) {
+                    0 => format!("print(\"line {at} at {{time.monotonic_ms()}}\")"),
+                    1 => {
+                        let name = format!("K{}_{at}", self.index);
+                        let item = format!("const {name}: Int = 40 + {at}\n\n");
+                        self.items.push_str(&item);
+                        format!("print(\"constant {{{name}}}\")")
+                    }
+                    _ => format!("print(\"default {{raised({at})}}\")"),
+                },
                 3 => format!("note(\"note {at}\")"),
                 4 | 5 => format!("time.sleep_ms({})", self.delay()),
                 6 => format!(

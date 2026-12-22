@@ -1611,7 +1611,8 @@ an exempt implicit close included; a refused entry consumes none. Function entri
 `[R-CALL]`'s atomic ownership/admission boundary. Fuel is renewable scheduling state, not
 the immutable depth allowance; resumption keeps a task's remaining fuel and never
 re-admits an already-live semantic call. A synthetic constant or default evaluation is not a
-function entry and consumes none. A child starts with a full slice, and the root entry
+function entry, consumes none and is no checkpoint, so what is pending waits for the next one.
+A child starts with a full slice, and the root entry
 `[R-SPAWN]` admitted at registration consumes one unit of it at the child's first step. Being
 chosen is a suspension point: a chosen task that was not parked in an operation takes a pending
 cancellation, deadlock or scope failure where it resumes, and one parked in an operation takes it
@@ -1669,7 +1670,11 @@ cleaned, newest first, when the exit leaves them too. A scope that a cleanup pla
 `close` opens delivers its children's
 failures to that `close` like any scope, and `[R-UNWIND]` suppresses the resulting
 failure on the primary; a failure stored by a scope the unwind retires before delivering
-it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while an
+it is appended to the primary's suppressed list, a scope whose owner is cancelled before it was
+given the failure included. A domain is the exception: when what it stores is a fault
+(`[R-DOMAIN-FAIL]`), an owner that unwinds before it takes the fault drops it with everything
+suppressed on it, because `supervise` contained it. What a cancelled child of the domain left
+under `[R-CANCEL]` is no fault and is appended. If `[R-DEADLOCK]` fires while an
 unwinding owner waits for its children, its panic is suppressed on the
 primary; the results already delivered are
 still abandoned at this point before the older owners are cleaned, and the scope is
@@ -1731,8 +1736,9 @@ checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup. A cancellation still pending where a cleanup plan of a normal exit ends
 and the shield falls to zero is delivered there, before the value that exit carries. A child that retires with `cancel(site, s*)` is no failure of its scope: the
 scope swallows the cancellation, cancels no sibling, and its owner sees only a child retired.
-The entries of `s*` that are not cancellations, which only shielded cleanup can raise, are a
-child failure: when the scope stores none, the first is stored under `[R-CHILD-FAIL]`, with its
+The entries of `s*` that are not cancellations, which its shielded cleanup raised or a scope it
+left had stored (`[R-SCOPE]`), are a child failure:
+when the scope stores none, the first is stored under `[R-CHILD-FAIL]`, with its
 sibling cancellation and the owner's wait, and the rest are suppressed on it; otherwise each is
 appended to the stored failure's suppressed list. Process termination keeps its own accounting
 (`[R-TERMINATE]`).
@@ -1772,7 +1778,9 @@ site pushed on its stack. The failed stack is never resumed and no value of the 
 incarnation survives except the fault. A primary that is cancellation, termination or
 deadlock is not a fault and is raised at the owner as `[R-CHILD-FAIL]` raises it. A
 cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, the domain
-retires under `[R-UNWIND]`, and the expression has no value.
+retires under `[R-UNWIND]`, dropping a fault it already stored (`[R-SCOPE]`), and the expression
+has no value. Only the failure a child of the domain itself ends with is a fault; what a cancelled
+child left is not.
 
 `[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
 increments the count, starts the thunk again as a fresh child of the same domain scope as
