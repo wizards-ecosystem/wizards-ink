@@ -320,6 +320,18 @@ fn a_retained_local_keeps_its_type() {
 }
 
 #[test]
+fn a_retained_value_names_what_it_did() {
+    let output = repl(
+        &[],
+        "let say = print\nlet m = abs(-3)\nsay(\"hi\")\nimport std.json\nfn show<T: Show + Transfer>(x: T) -> fn() -> String { fn() { \"{x}\" } }\nlet f = show(json.Value.Null)\nenum Color {\n    Red\n    Blue\n}\nprint(f())\n:q\n",
+    );
+    assert!(output.status.success(), "{}", text(&output));
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let (_, answer) = answer.split_once('\n').expect("the banner");
+    assert_eq!(answer, "> > > hi\n> > > > ... ... ... > Null\n> ");
+}
+
+#[test]
 fn a_session_cannot_do_what_it_was_not_allowed() {
     let session = |args: &[&str]| {
         let output = repl(args, "let x = 1 + 1\nprint(\"{x}\")\n");

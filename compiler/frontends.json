@@ -373,6 +373,16 @@
   "stdin": "fn mine() -> Int { 1 }\nlet f = fn() { mine() }\nf()\nfn other(text: String) -> Int { text.len() }\nfn mine() -> Int { 2 }\nprint(\"{f()} {mine()} {other(\"abc\")}\")\nlet n = max(1, 2)\nfn max(a: Int, b: Int) -> Int { 9 }\nprint(\"{n} {max(1, 2)}\")\n:q\n"
 },
 {
+  "name": "the session keeps function values as later entries use them at other types",
+  "args": ["repl"],
+  "stdin": "let big = fn(xs: List<Int>) { xs.any(fn(x) { x > 1 }) }\n[\"a\"].any(fn(s) { s == \"a\" })\nbig([2])\nfn twice<T>(f: fn(T) -> T uses io) -> fn(T) -> T uses io { fn(x) { f(f(x)) } }\nlet t = twice(fn(n: Int) { n + 1 })\nlet u = twice(fn(s: String) { \"{s}!\" })\nprint(\"{t(1)} {u(\"a\")}\")\nlet s = (0..3).reversed()\nstruct P { a: Int }\nprint(\"{s.to_list()}\")\nlet say = print\nlet m = abs(-3)\nsay(\"hi\")\n:q\n"
+},
+{
+  "name": "the session keeps what it named when an entry adds a type, an import or a conformance",
+  "args": ["repl"],
+  "stdin": "struct P { a: Int }\nfn show<T: Show + Transfer>(x: T) -> fn() -> String { fn() { \"{x}\" } }\nlet f = show(P(a: 1))\nimport std.json\nprint(f())\nfn enc<T: json.Json + Transfer>(x: T) -> fn() -> String { fn() { json.write(x) } }\nlet v = show(json.Value.Null)\nenum Color {\n    Red\n    Blue\n}\nprint(v())\nlet g = enc(P(a: 4))\ninterface Area { fn area(value: Self) -> Int }\nprint(g())\nconform P to Area { fn area(value: P) -> Int { value.a } }\nprint(\"{f()} {g()}\")\n:q\n"
+},
+{
   "name": "new project",
   "tree": true,
   "cwd": "{dir}",
