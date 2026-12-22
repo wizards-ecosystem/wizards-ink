@@ -210,7 +210,7 @@ is none; `a?.f()` calls through an `Option` and gives `None` when
 `a` is `None`, and `unwrap`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and, on a
 `Result`, `unwrap_or` complete the set:
 
-[examples/v0.1/options.wzi](../examples/v0.1/options.wzi#find_user)
+[examples/v0.1/options.wzi](../examples/v0.1/options.wzi#User,display_name)
 
 `main` may return `Result<(), E>`: an `Err` prints the error's `Show` text and a newline to
 standard error, such as `Missing("x.txt")` for an enum, and exits with code 1. `env.args()`
@@ -377,9 +377,9 @@ Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (a
 channel panics, so the producer closes the channel after its last `send`, and the consumer
 reads with `while let` until `None`:
 
-[crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi](../crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi)
+[examples/site/channel.wzi](../examples/site/channel.wzi)
 
-It prints `sum of first 10: 55`.
+It prints `[3, 2, 1]`.
 
 The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing

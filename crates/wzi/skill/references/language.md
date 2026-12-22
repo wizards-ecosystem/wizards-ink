@@ -11,17 +11,17 @@ Sections, by the line of this file each starts on:
 - 445: Structs, enums and `match`
 - 550: Collections
 - 673: Errors: `Result`, `Option` and `try`
-- 730: Closures
-- 759: Interfaces and generics
-- 817: Effects and `uses`
-- 867: Capabilities and `main(caps: Caps)`
-- 977: Resources and cleanup
-- 1100: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1266: Tests
-- 1307: Modules and packages
-- 1368: The standard library
-- 1526: The command line
-- 1542: Habits from other languages
+- 733: Closures
+- 762: Interfaces and generics
+- 820: Effects and `uses`
+- 870: Capabilities and `main(caps: Caps)`
+- 980: Resources and cleanup
+- 1103: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1262: Tests
+- 1303: Modules and packages
+- 1364: The standard library
+- 1522: The command line
+- 1538: Habits from other languages
 
 # Writing Wizzy
 
@@ -713,13 +713,16 @@ is none; `a?.f()` calls through an `Option` and gives `None` when
 `Result`, `unwrap_or` complete the set:
 
 ```wzi title="examples/v0.1/options.wzi"
-fn find_user(users: List<User>, name: String) -> User? {
-    for u in users {
-        if u.name == name {
-            return Some(u)
-        }
+struct User {
+    name: String
+    nickname: String?
+}
+
+fn display_name(u: User) -> String {
+    match u.nickname {
+        Some(nick) => nick
+        None => u.name
     }
-    None
 }
 ```
 
@@ -1134,42 +1137,35 @@ Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (a
 channel panics, so the producer closes the channel after its last `send`, and the consumer
 reads with `while let` until `None`:
 
-```wzi title="crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi"
-fn produce(out: Channel<Int>, count: Int) {
-    for n in 1..=count {
-        out.send(n)
+```wzi title="examples/site/channel.wzi"
+fn countdown(ticks: Channel<Int>, from: Int) {
+    var left = from
+    while left > 0 {
+        ticks.send(left)
+        left -= 1
     }
-    out.close()
+    ticks.close()
 }
 
-fn consume(input: Channel<Int>) -> Int {
-    var total = 0
-    while let Some(n) = input.receive() {
-        total += n
+fn collect(ticks: Channel<Int>) -> List<Int> {
+    var seen: List<Int> = []
+    while let Some(tick) = ticks.receive() {
+        seen.push(tick)
     }
-    total
-}
-
-fn first_sum(count: Int) -> Int {
-    let numbers: Channel<Int> = channel(4)
-    scope {
-        let producer = spawn produce(numbers, count)
-        let consumer = spawn consume(numbers)
-        producer.join()
-        consumer.join()
-    }
+    seen
 }
 
 fn main() uses io {
-    print("sum of first 10: {first_sum(10)}")
-}
-
-test "the consumer reads until the producer closes" {
-    assert first_sum(4) == 10
+    let ticks: Channel<Int> = channel(1)
+    let seen = scope {
+        let _ = spawn countdown(ticks, 3)
+        collect(ticks)
+    }
+    print("{seen}")
 }
 ```
 
-It prints `sum of first 10: 55`.
+It prints `[3, 2, 1]`.
 
 The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing

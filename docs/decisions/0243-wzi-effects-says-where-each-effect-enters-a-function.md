@@ -70,7 +70,8 @@ which is local: which line of this function brings the effect in.
    `argument`, a `close`, a `scope` or a `supervise`. A started task or supervised body
    suspends on its own stack, so what it waits for is left out and the `scope` or `supervise`
    that waits for it is named. No other behavior has sources: nothing asks a reader to predict
-   them.
+   them. One wait can be listed twice, when a closure that waits is passed to a function that calls
+   it, because a value does not record which of its suspensions a source already places.
 5. **One mechanism feeds every frontend.** The field belongs to the callable facts that
    `wzi effects`, `wzi capabilities`, the authority transition, hover, symbols, hole fits and
    the MCP and service `effects` query already share. `wzi effects` prints one indented line
