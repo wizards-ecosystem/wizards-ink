@@ -803,9 +803,11 @@ def replay_seed(args: argparse.Namespace) -> int:
     require_unfiltered()
     if args.out.exists():
         raise VerifyError(f"{args.out} already exists; choose a new directory")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     try:
         revision = bootstrap_artifacts.read_manifest(args.against)["source"]["revision"]
-        with TemporaryDirectory(prefix="wizzy-seed-") as temporary:
+        # The replay builds gigabytes, and /tmp may be memory.
+        with TemporaryDirectory(prefix="wizzy-seed-", dir=args.out.resolve().parent) as temporary:
             inputs, rebuilt = Path(temporary) / "inputs", Path(temporary) / "replay"
             seed_inputs.collect(inputs, revision)
             manifest = inputs / "seed.json"
@@ -813,7 +815,7 @@ def replay_seed(args: argparse.Namespace) -> int:
                 manifest, rebuilt, args.against, manifest_sha256=seed.digest(manifest),
                 reference_sha256=seed.digest(args.against), hops=[], record=None,
             )
-            args.out.mkdir(parents=True)
+            args.out.mkdir()
             shutil.copyfile(manifest, args.out / "seed.json")
             shutil.copyfile(rebuilt / "replay.json", args.out / "replay.json")
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
