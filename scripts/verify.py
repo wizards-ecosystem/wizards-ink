@@ -6,8 +6,9 @@
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
-with the previous night. `ci --job NAME` runs the CI jobs by name; the workflows install toolchains and
-check nothing of their own. `--dry` prints a plan and runs nothing.
+with the previous night. `ci --job NAME` runs the CI jobs by name and `deep --job NAME` the deep checks;
+the workflows install toolchains and check nothing of their own. `plan` prints the checks verify.yml runs,
+one hosted runner each. `--dry` prints a plan and runs nothing.
 """
 
 from __future__ import annotations
@@ -533,6 +534,10 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
+# A benchmark needs a quiet named machine (ADR-0171).
+HOSTED_NIGHT = tuple(name for name in NIGHT if name != "bench")
+HOSTED = ("changed", "land", "night", *DEEP, *HOSTED_NIGHT)
+
 PASSED = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;", re.MULTILINE)
 CUSTOM_PASSED = re.compile(r"^test \S+ \.\.\. ok$", re.MULTILINE)
 FAILURE_LINE = re.compile(r"panicked|FAILED|^failures:|^error|^test result: FAILED|timed out|AddressSanitizer|Undefined Behavior")
@@ -653,6 +658,23 @@ def changed(args: argparse.Namespace) -> int:
         return 0
     require_unfiltered()
     return execute("changed", plan)
+
+
+def plan(args: argparse.Namespace) -> int:
+    chosen: dict[str, str] = {}
+    for name in args.checks:
+        if name == "changed":
+            paths = changed_paths(args.since)
+            if not paths:
+                raise VerifyError(f"nothing changed since {args.since}; name the checks or another --since")
+            named = tuple(deep_checks(paths))
+            print(f"{len(paths)} changed path(s); deep checks: {', '.join(named) or 'none'}", file=sys.stderr)
+        else:
+            named = HOSTED_NIGHT if name == "night" else (name,)
+        for check in named:
+            chosen[check] = "land" if check == "land" else f"{'deep' if check in DEEP else 'night'} --job {check}"
+    print(json.dumps([{"check": check, "command": command} for check, command in chosen.items()]))
+    return 0
 
 
 def linked_component(toolchain: Path) -> Command:
@@ -1034,6 +1056,10 @@ def main(argv: list[str] | None = None) -> int:
         one = moments.add_parser(moment, parents=[dry], help=about)
         one.add_argument("--job", choices=tuple(table), action="append", required=True, help="repeatable")
         one.set_defaults(run=named_jobs, table=table)
+    one = moments.add_parser("plan", help="the hosted jobs of the named checks, as JSON for verify.yml")
+    one.add_argument("--since", default="origin/main", help="what `changed` compares with (default origin/main)")
+    one.add_argument("checks", nargs="+", choices=HOSTED, metavar="CHECK", help=", ".join(HOSTED))
+    one.set_defaults(run=plan)
     args = parser.parse_args(argv)
     try:
         return args.run(args)
