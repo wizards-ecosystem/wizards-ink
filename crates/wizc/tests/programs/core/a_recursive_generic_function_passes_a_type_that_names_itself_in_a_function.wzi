@@ -1,0 +1,24 @@
+// run
+// rules: E-PROGRAM
+struct Menu {
+    show: fn(List<Menu>?) -> Int
+}
+
+fn grow<U>(v: U, n: Int, g: fn(U) -> Int) -> Int {
+    if n == 0 { g(v) } else { 1 + grow([v], n - 1, fn(xs) { g(xs[0]) }) }
+}
+
+fn main() uses io {
+    let menu = Menu(show: fn(m) {
+        match m {
+            Some(all) => all.len()
+            None => 0
+        }
+    })
+    print("{grow(Some(menu), 3, fn(o) {
+        match o {
+            Some(m) => (m.show)(Some([m, m]))
+            None => 0
+        }
+    })}")
+}
