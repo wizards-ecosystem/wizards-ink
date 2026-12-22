@@ -1026,8 +1026,7 @@ fn finish(c: inout Checker) {
             BinaryExpr => misspelled(c, node)
             _ => false
         }
-        // A foreign member's root is its declaration, which has no body to lack.
-        if broken || at < root.index && view.lacks_part(c.s, node) {
+        if broken || !view.generated(c.s, node) && view.lacks_part(c.s, node) {
             body.broken[at - first] = true
         }
         if at > before {
