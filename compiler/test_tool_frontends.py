@@ -230,7 +230,7 @@ def main():
             actual = replay(case, directory, [*launcher, *fill(mine, names)], names, dict(os.environ), framed, reference)
             if arguments.transcripts is not None and actual == expected:
                 received = json.loads(expected.replace(str(directory), "{dir}"))
-                replies = received["messages"] if "messages" in received else [received["stdout"]]
+                replies = received["messages"] if "messages" in received else [json.loads(received["stdout"])]
                 lines = [
                     {"command": ["wzi", *args], "files": case["files"]}, *case.get("steps", []),
                     *({"reply": reply} for reply in replies), {"status": received["status"]},
