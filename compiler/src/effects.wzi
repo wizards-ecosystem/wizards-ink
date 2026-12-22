@@ -1256,7 +1256,9 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             } else {
                 lead(&w, InFrame(frame), InValue(callee.index - r.site.body.first))
             }
-            for branch in value_branches(s, callee) {
+            let branches = value_branches(s, callee)
+            w.joined += branches.len()
+            for branch in branches {
                 let held = if value.is_none() {
                     row
                 } else {
