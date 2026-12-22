@@ -5,6 +5,7 @@
 // region inference and Verona's regions, applied to the structured concurrency of Swift's task
 // groups and Kotlin's coroutine scopes, where no child task outlives the scope that owns it.
 
+import meter.Meter
 import report
 import report.Diagnostic
 import storage
@@ -83,6 +84,7 @@ pub fn check(
     s: Syntax,
     module: Int,
     bodies: List<Body>,
+    meter: inout Meter,
 ) -> List<Diagnostic> {
     let table = traits.table(solved, Trait.Transfer, module)
     var reported = List<Diagnostic>()
@@ -107,14 +109,17 @@ pub fn check(
             slots: Map<(Int, Int), Slot>(),
             reported: [],
         )
-        run(&w)
+        run(&w, &meter)
         reported.extend(w.reported)
     }
     reported
 }
 
-fn run(w: inout Walk) {
+fn run(w: inout Walk, meter: inout Meter) {
     while let Some(step) = w.steps.pop() {
+        if !meter.charge(1, 32) {
+            return
+        }
         match step {
             Expr(node) => expr(&w, node)
             Statement(node) => statement(&w, node)

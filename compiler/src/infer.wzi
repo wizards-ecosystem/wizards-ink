@@ -146,6 +146,9 @@ fn copy_rows(
     widens: Bool,
 ) -> TypeId {
     let found = shallow(infer, &types, ty)
+    if !types.meter.charge(1, 0) {
+        return found
+    }
     match types.kind(found) {
         Callable(parts, result, own) => {
             var params = List<TypeId>()
@@ -216,6 +219,9 @@ pub fn shallow(infer: Infer, types: inout Types, ty: TypeId) -> TypeId {
 pub fn unsolved(infer: Infer, types: inout Types, ty: TypeId) -> Bool {
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return false
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -232,6 +238,9 @@ pub fn fail_unsolved(infer: inout Infer, types: inout Types, ty: TypeId) {
     let failed = types.failed()
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -256,6 +265,9 @@ pub fn settle_uninhabited(infer: inout Infer, types: inout Types, ty: TypeId) {
     let never = types.intern(Never)
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
@@ -302,6 +314,9 @@ pub fn resolved_in(
     var pending = [(ty, false)]
     var values = List<TypeId>()
     while let Some((next, built)) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return types.failed()
+        }
         let found = shallow(infer, &types, next)
         if !built {
             if types.settled[found.index] {
@@ -352,7 +367,9 @@ pub fn resolved_in(
         memo[found.index] = made
         values.push(made)
     }
-    values.get(0) ?? ty
+    // What reads a resolved type walks every repeat of a part it shares, so that walk is paid here.
+    let whole = values.get(0) ?? ty
+    if types.meter.charge(types.sizes[whole.index], 0) { whole } else { types.failed() }
 }
 
 /// The last `count` values, in order, taken off the list.
@@ -376,6 +393,9 @@ pub fn unify(
 ) -> Bool {
     var pending = [(left, right)]
     while let Some((one, other)) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return true
+        }
         let a = shallow(infer, &types, one)
         let b = shallow(infer, &types, other)
         if a == b {
@@ -450,6 +470,9 @@ fn bind(infer: inout Infer, index: Int, ty: TypeId) {
 fn occurs(infer: Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
     var pending = [ty]
     while let Some(next) = pending.pop() {
+        if !types.meter.charge(1, 0) {
+            return true
+        }
         let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {

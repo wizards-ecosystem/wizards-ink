@@ -169,7 +169,7 @@ pub fn declare(
         d.json = d.units[index].key == ModuleKey(package: "std", name: "json")
         lower_signatures(&d)
     }
-    let solved = traits.solve(d.world)
+    let solved = traits.solve(d.world, &d.world.types.meter)
     for index in 0..d.units.len() {
         d.at = index
         let module = module_of(d, index)
@@ -204,7 +204,7 @@ pub fn declare(
         derive_codecs(&d, json, solved)
     }
     number_conformances(&d.world)
-    for (module, diagnostic) in inhabited.check(d.world) {
+    for (module, diagnostic) in inhabited.check(d.world, &d.world.types.meter) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
     (Declared(world: d.world, diagnostics: d.diagnostics, solved), d.units)
@@ -830,6 +830,7 @@ fn binding_names(d: inout Declarer) {
         }
         if let Some(error) = header_word(def, "error") {
             let called = generated.from_code(def, found.outline.imports)
+            let _ = d.world.types.meter.charge(d.world.fns.len(), 0)
             if let Some(message) = error_refusal(d.world, module, error.text, called) {
                 complain(&d, "foreign-clause-name", error.start, error.end, message)
             }

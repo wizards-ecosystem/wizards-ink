@@ -19,6 +19,7 @@ import loader
 import loader.Module
 import lower_world
 import manifest
+import meter
 import program_image
 import report
 import syntax
@@ -317,12 +318,14 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
         }
     }
     let d = driver.declared_units(opened.modules, opened.program, opened.language)
+    var spent = meter.unlimited()
     let analysis = match driver.analyze(
         d,
         entry.Selection.ProjectMain,
         opened.language,
         0,
         Reached(opened.count),
+        &spent,
     ) {
         Ok(analysis) => analysis
         Err(why) => {
@@ -575,8 +578,9 @@ fn source_issues(
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
     let d = driver.declared_units(modules, program, found)
+    var spent = meter.unlimited()
     Ok(
-        match driver.analyze(d, entry.Selection.Explicit, found, 0, Reached(1)) {
+        match driver.analyze(d, entry.Selection.Explicit, found, 0, Reached(1), &spent) {
             Ok(analysis) => {
                 for index in 1..modules.len() {
                     for issue in analysis.issues[index] {
@@ -629,12 +633,14 @@ fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
 
 /// The body dump of the first `shown` modules, with the built-ins read from the language source.
 fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
+    var spent = meter.unlimited()
     let analysis = match driver.analyze(
         d,
         entry.Selection.ProjectMain,
         source,
         shown,
         Reached(shown),
+        &spent,
     ) {
         Ok(analysis) => analysis
         Err(why) => return [why]
@@ -730,7 +736,8 @@ fn image_of(
     } else {
         entry.Selection.Explicit
     }
-    let analysis = try driver.analyze(d, selection, source, 0, Every)
+    var spent = meter.unlimited()
+    let analysis = try driver.analyze(d, selection, source, 0, Every, &spent)
     for diagnostics in analysis.issues {
         for error in diagnostics {
             if !error.warning {

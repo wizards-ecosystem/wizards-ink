@@ -55,11 +55,10 @@ non-object values, and unsupported limits are rejected before source loading or
 server startup. Other commands retain the default profile and do not accept this
 option. No project manifest or environment variable sets compiler limits.
 
-Stage 0 enforces all nine fields. The [Wizzy driver](../../compiler/src/tool_limits.wzi)
-enforces the seven input and answer size limits. It accepts the default values
-of `work` and `storage` for profile compatibility, but does not yet meter either
-quantity. A custom value for either field stops the command with
-`compiler-unsupported-limits`. The guest execution limit `--max-memory` bounds
+Both compilers enforce all nine fields. They count `work` and `storage` in their own units, so one
+request can stop in one of them and finish in the other
+([ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)); a request that neither stops has the
+same answer in both. The guest execution limit `--max-memory` bounds
 live bytes during a run. It cannot bound a compiler request's cumulative allocation.
 
 | Field | Supported ceiling | Accounted quantity | Kind |
@@ -112,6 +111,13 @@ falls on the same charge and names the same field as it would if every unit went
 the usage a request reports, stops at or publishes with is exact. A cancellation, or any stop raised on
 another thread, is seen at the request's next poll or within one allowance of its charges
 ([ADR-0219](../decisions/0219-a-request-meter-is-charged-in-thread-local-batches.md)).
+
+In the Wizzy driver one [meter](../../compiler/src/meter.wzi) holds what a request has left. Reading a
+source text pays, by its bytes, for every pass that is linear in it: lexing, parsing, formatting and
+outlining. An editor question pays for one pass over the open programs. The checker, the ownership
+and effect passes and the solvers behind them charge inside each loop that can outgrow the source. A
+refused charge refuses every later one, those loops give up, and the driver answers with the stop
+before it reads what they left. Equal requests in equal states charge equally.
 
 Storage accounting measures cumulative logical allocation, not resident memory.
 The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the

@@ -1,5 +1,6 @@
 // Authority a value may hold across task boundaries (ADR-0184 and ADR-0211).
 
+import meter.Meter
 import shape_reach.Reach
 import report
 import report.Diagnostic
@@ -40,7 +41,11 @@ pub struct Shapes {
     functions: List<Reach>
 }
 
-pub fn solve(found: World, readers: List<List<Int>>) -> Shapes {
+pub fn solve(
+    found: World,
+    readers: List<List<Int>>,
+    meter: inout Meter,
+) -> Shapes {
     var delegated = Set<Int>()
     var authority = Set<Int>()
     for builtin in found.builtins {
@@ -89,8 +94,15 @@ pub fn solve(found: World, readers: List<List<Int>>) -> Shapes {
             readers,
             leaves,
             shape_reach.Kind.Capability,
+            &meter,
         ),
-        functions: shape_reach.solve(found, readers, leaves, shape_reach.Kind.Function),
+        functions: shape_reach.solve(
+            found,
+            readers,
+            leaves,
+            shape_reach.Kind.Function,
+            &meter,
+        ),
     )
 }
 
@@ -126,7 +138,13 @@ fn context(found: World, shapes: Shapes, s: Syntax, body: Body) -> Context {
     Context(world: found, shapes, s, body, frames, bounds, immutable)
 }
 
-pub fn stored(found: World, shapes: Shapes, s: Syntax, body: Body) -> Map<Int, Refused> {
+pub fn stored(
+    found: World,
+    shapes: Shapes,
+    s: Syntax,
+    body: Body,
+    meter: inout Meter,
+) -> Map<Int, Refused> {
     let candidates = closures(s, body, task: false)
     if candidates.len() == 0 {
         return Map<Int, Refused>()
@@ -134,6 +152,9 @@ pub fn stored(found: World, shapes: Shapes, s: Syntax, body: Body) -> Map<Int, R
     let context = context(found, shapes, s, body)
     var refused = Map<Int, Refused>()
     for row in candidates {
+        if !meter.charge(s.tree.size[body.first + row], 0) {
+            break
+        }
         if let Some((name, why)) = inspect(
             context,
             row,
@@ -151,6 +172,7 @@ pub fn tasks(
     shapes: Shapes,
     s: Syntax,
     bodies: List<Body>,
+    meter: inout Meter,
 ) -> List<Diagnostic> {
     var diagnostics = List<Diagnostic>()
     for body in bodies {
@@ -161,6 +183,9 @@ pub fn tasks(
         let context = context(found, shapes, s, body)
         for row in candidates {
             let node = NodeId(index: body.first + row)
+            if !meter.charge(s.tree.size[node.index], 0) {
+                return diagnostics
+            }
             let kind = view.kind(s, node)
             for (name, why) in inspect(
                 context,

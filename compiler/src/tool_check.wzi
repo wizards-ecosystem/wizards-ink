@@ -62,7 +62,7 @@ pub fn run(caps: Caps, named: String?, words: tool_args.Invocation)
             &budget,
         )
     }
-    if let Some(field) = budget.stopped {
+    if let Some(field) = budget.meter.stopped {
         if format == Format.Sarif {
             let (code, message) = tool_limits.failure(limits, field)
             fail(format, code, message, release)

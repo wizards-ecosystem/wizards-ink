@@ -445,7 +445,7 @@ fn verify_candidate(
 ) -> Result<Snapshot, String> {
     let after = match query_inputs.recheck_workspace(snapshot, texts, moves, &request) {
         Ok(after) => after
-        Err(why) if request.stopped.is_some() => return Err(why)
+        Err(why) if request.meter.stopped.is_some() => return Err(why)
         Err(why) => return Err("rename-collision: {why}")
     }
     try rename_check.verify(snapshot, after)

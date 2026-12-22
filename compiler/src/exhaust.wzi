@@ -153,7 +153,7 @@ pub fn check(
             None => 0
         }
         ask(&search, &found, normalized, scrutinee)
-        if search.undecided {
+        if search.undecided || found.types.meter.stopped.is_some() {
             return out
         }
         if !search.useful {
@@ -185,7 +185,7 @@ pub fn check(
             }
         }
         if !arm.guarded {
-            cover(&search, 0, [normalized])
+            cover(&search, &found, 0, [normalized])
         }
     }
     ask(&search, &found, 0, scrutinee)
@@ -445,6 +445,9 @@ fn ask(search: inout Search, world: inout World, pattern: Int, ty: TypeId) {
     search.witness = []
     search.steps = [Eval(0, [pattern], [ty])]
     while let Some(step) = search.steps.pop() {
+        if !world.types.meter.charge(4, 64) {
+            return
+        }
         run(&search, &world, step)
     }
 }
@@ -485,7 +488,7 @@ fn run(search: inout Search, world: inout World, step: Step) {
             }
             let ctor = if truth { Truth(next != 0) } else { VariantCtor(next) }
             let fields = field_types(&world, ty, ctor)
-            let specialized = child(&search, node, Some(ctor), fields.len())
+            let specialized = child(&search, &world, node, Some(ctor), fields.len())
             search
                 .steps
                 .push(TryFinite(node, patterns, types, ty, count, truth, next + 1))
@@ -505,7 +508,7 @@ fn run(search: inout Search, world: inout World, step: Step) {
                 return
             }
             let (lo, hi) = atoms[next]
-            let specialized = child(&search, node, Some(Span(lo, hi)), 0)
+            let specialized = child(&search, &world, node, Some(Span(lo, hi)), 0)
             search.steps.push(TryRanges(node, patterns, types, atoms, next + 1))
             search.steps.push(Prefix(shown(lo)))
             search.steps.push(Eval(specialized, patterns, types))
@@ -521,6 +524,9 @@ fn eval(
     types: List<TypeId>,
 ) {
     search.useful = false
+    if !world.types.meter.charge(patterns.len(), 16 * patterns.len()) {
+        return
+    }
     let head =
         patterns.get(0)
             ?? {
@@ -544,7 +550,7 @@ fn eval(
         }
         Built(ctor, args) => {
             let fields = field_types(&world, ty, ctor)
-            let specialized = child(&search, node, Some(ctor), fields.len())
+            let specialized = child(&search, &world, node, Some(ctor), fields.len())
             var next = args
             next.extend(tail(patterns))
             search.steps.push(Wrap(ty, ctor, fields.len()))
@@ -565,10 +571,13 @@ fn wild(
     match domain(search, world, ty) {
         Finite(count, truth) => {
             for index in 0..count {
+                if !world.types.meter.charge(search.nodes[node].rows.len(), 0) {
+                    return
+                }
                 let ctor = if truth { Truth(index != 0) } else { VariantCtor(index) }
                 if !heads_with(&search, node, ctor) {
                     let arity = field_types(&world, ty, ctor).len()
-                    let rest = child(&search, node, None, 0)
+                    let rest = child(&search, &world, node, None, 0)
                     search.steps.push(Missing(ty, ctor, arity))
                     search.steps.push(Eval(rest, tail(patterns), tail(types)))
                     return
@@ -579,9 +588,12 @@ fn wild(
                 .push(TryFinite(node, tail(patterns), tail(types), ty, count, truth, 0))
         }
         Integers(min, max) => {
+            if !world.types.meter.charge(search.nodes[node].rows.len(), 0) {
+                return
+            }
             let ranges = heads_ranges(&search, node)
             match first_gap(ranges, (min, max)) {
-                Some(gap) => uncovered(&search, node, patterns, types, shown(gap))
+                Some(gap) => uncovered(&search, &world, node, patterns, types, shown(gap))
                 None => {
                     let atoms = atoms_of(ranges, (min, max))
                     search
@@ -592,7 +604,7 @@ fn wild(
         }
         Single => {
             let fields = field_types(&world, ty, Product)
-            let specialized = child(&search, node, Some(Product), fields.len())
+            let specialized = child(&search, &world, node, Some(Product), fields.len())
             search.steps.push(Wrap(ty, Product, fields.len()))
             search
                 .steps
@@ -604,25 +616,32 @@ fn wild(
                     ),
                 )
         }
-        Domain.Opaque => uncovered(&search, node, patterns, types, "_")
+        Domain.Opaque => uncovered(&search, &world, node, patterns, types, "_")
     }
 }
 
 fn uncovered(
     search: inout Search,
+    world: inout World,
     node: Int,
     patterns: List<Int>,
     types: List<TypeId>,
     text: String,
 ) {
-    let rest = child(&search, node, None, 0)
+    let rest = child(&search, &world, node, None, 0)
     search.steps.push(Prefix(text))
     search.steps.push(Eval(rest, tail(patterns), tail(types)))
 }
 
 /// The node specializing `node` by `ctor` of `arity` fields, or its default matrix for None;
 /// made from the parent's rows the first time it is asked for.
-fn child(search: inout Search, node: Int, ctor: Ctor?, arity: Int) -> Int {
+fn child(
+    search: inout Search,
+    world: inout World,
+    node: Int,
+    ctor: Ctor?,
+    arity: Int,
+) -> Int {
     let known = match ctor {
         Some(built) => search.nodes[node].children[built]
         None => search.nodes[node].default
@@ -635,8 +654,13 @@ fn child(search: inout Search, node: Int, ctor: Ctor?, arity: Int) -> Int {
         .nodes
         .push(Node(rows: [], ctor, arity, children: Map<Ctor, Int>(), default: None))
     for row in search.nodes[node].rows {
+        if !world.types.meter.charge(1, 0) {
+            break
+        }
         if let Some(next) = specialized_row(&search, row, ctor, arity) {
-            add_row(&search, made, next)
+            for added in expanded(&search, &world, next) {
+                search.nodes[made].rows.push(added)
+            }
         }
     }
     match ctor {
@@ -651,10 +675,10 @@ fn child(search: inout Search, node: Int, ctor: Ctor?, arity: Int) -> Int {
 }
 
 /// Adds a covered arm to `node` and to every node made below it so far.
-fn cover(search: inout Search, node: Int, row: List<Int>) {
+fn cover(search: inout Search, world: inout World, node: Int, row: List<Int>) {
     var pending = [(node, row)]
     while let Some((at, given)) = pending.pop() {
-        for added in expanded(&search, given) {
+        for added in expanded(&search, &world, given) {
             search.nodes[at].rows.push(added)
             var below = List<Int>()
             for (_, made) in search.nodes[at].children {
@@ -671,13 +695,6 @@ fn cover(search: inout Search, node: Int, row: List<Int>) {
                 }
             }
         }
-    }
-}
-
-/// A row added to a node that has no children yet, its head's or-patterns expanded.
-fn add_row(search: inout Search, node: Int, row: List<Int>) {
-    for added in expanded(&search, row) {
-        search.nodes[node].rows.push(added)
     }
 }
 
@@ -733,13 +750,18 @@ fn is_undecidable(world: World, ty: TypeId) -> Bool {
 }
 
 /// A row as rows whose heads are no or-patterns: one per alternative, in order.
-fn expanded(search: inout Search, row: List<Int>) -> List<List<Int>> {
+fn expanded(
+    search: inout Search,
+    world: inout World,
+    row: List<Int>,
+) -> List<List<Int>> {
     let first = row.get(0) ?? return [row]
     var found = List<List<Int>>()
     var pending = [first]
     while let Some(head) = pending.pop() {
         match search.patterns[head] {
             Alternatives(alternatives) => pending.extend(alternatives.reversed())
+            _ if !world.types.meter.charge(row.len(), 32 + 8 * row.len()) => return found
             _ => {
                 var expanded_row = [head]
                 expanded_row.extend(tail(row))

@@ -1,3 +1,5 @@
+import meter
+import meter.Meter
 import tool_paths
 import tool_paths.SourceKey
 
@@ -74,7 +76,7 @@ pub struct Request {
     admitted: Map<SourceKey, List<String>>
     operation_source_bytes: Int
     targets: List<(Int, List<ModuleVersion>)>
-    stopped: String?
+    meter: Meter
 }
 
 pub fn new(limits: Limits) -> Request {
@@ -83,9 +85,31 @@ pub fn new(limits: Limits) -> Request {
         admitted: Map<SourceKey, List<String>>(),
         operation_source_bytes: 0,
         targets: [],
-        stopped: None,
+        meter: Meter(work: limits.work, storage: limits.storage, stopped: None),
     )
 }
+
+/// Takes `work` and `storage` from what the request has left, or stops it.
+pub fn charge(request: inout Request, work: Int, storage: Int) -> Result<(), String> {
+    let _ = request.meter.charge(work, storage)
+    standing(request)
+}
+
+/// The stop of a request that has one.
+pub fn standing(request: Request) -> Result<(), String> {
+    match request.meter.stopped {
+        Some(field) => {
+            let (code, message) = failure(request.limits, field)
+            Err("{code}: {message}")
+        }
+        None => Ok(())
+    }
+}
+
+/// What reading one byte of a source costs, through its outline and its layout again.
+let work_per_byte = 4
+
+let storage_per_byte = 16
 
 pub fn admit(request: inout Request, file: String, source: String) -> Result<(), String> {
     let _ = try source_version(&request, file, source)
@@ -108,13 +132,16 @@ pub fn admit_source(
     file: String,
     source: String,
 ) -> Result<Int, (String, String)> {
-    if let Some(field) = request.stopped {
-        return Err(failure(request.limits, field))
-    }
     let bytes = source.byte_count()
-    let source_limit = request.limits.source_bytes
-    if bytes > source_limit {
+    if request.meter.stopped.is_none() && bytes > request.limits.source_bytes {
         return Err(stop(&request, "source_bytes"))
+    }
+    let _ = request.meter.charge(
+        1 + work_per_byte * bytes,
+        1 + storage_per_byte * bytes,
+    )
+    if let Some(field) = request.meter.stopped {
+        return Err(failure(request.limits, field))
     }
     let key = tool_paths.source_key(file)
     var versions = request.admitted[key] ?? List<String>()
@@ -134,9 +161,7 @@ pub fn admit_source(
 
 /// Counts a single published version's diagnostics. Speculations do not call this.
 pub fn diagnostics(request: inout Request, count: Int) -> Result<(), String> {
-    if let Some(field) = request.stopped {
-        return stop_field(&request, field)
-    }
+    try standing(request)
     if count > request.limits.diagnostics {
         return stop_field(&request, "diagnostics")
     }
@@ -164,7 +189,7 @@ pub fn stop_field(request: inout Request, field: String) -> Result<(), String> {
 }
 
 fn stop(request: inout Request, field: String) -> (String, String) {
-    let first = request.stopped ?? field
-    request.stopped = Some(first)
+    let first = request.meter.stopped ?? field
+    request.meter.stopped = Some(first)
     failure(request.limits, first)
 }

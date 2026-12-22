@@ -314,6 +314,7 @@ pub fn check_program(
     order: List<Int>,
     demand: Demand,
 ) -> Program {
+    var found = found
     let catalog = catalog(found)
     let known = entail.known(found, solved)
     var declared = Definitions(
@@ -334,6 +335,10 @@ pub fn check_program(
         let module = found.fns[at].module - hosts
         if let (Some(body), Some(unit)) = (found.fns[at].body, units.get(module)) {
             let names = found.fns[at].signature.params.map(fn(param) { param.label })
+            let size = unit.syntax.tree.size[body.index]
+            if !found.types.meter.charge(size * names.len(), 0) {
+                break
+            }
             nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
         }
     }
@@ -353,6 +358,9 @@ pub fn check_program(
     for id in order {
         let index = c.world.consts[id].module - hosts
         let node = constant_node(units, index, c.world.consts[id]) ?? continue
+        if !c.world.types.meter.charge(units[index].outline.items.nodes.len(), 0) {
+            break
+        }
         if entered != Some(index) {
             if let Some(left) = entered {
                 written[left] = kept(c)
@@ -933,7 +941,9 @@ fn finish(c: inout Checker) {
     uninferred(&c)
     let current = c.current ?? return
     let root = current.root
-    let first = root.index - c.s.tree.size[root.index] + 1
+    let rows = c.s.tree.size[root.index]
+    let _ = c.world.types.meter.charge(4 * rows, 128 * rows)
+    let first = root.index - rows + 1
     var body = typed.empty(current.owner, c.module, first, root)
     body.bounds = c.witnesses
     for node in unreached {
@@ -1180,6 +1190,8 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    let closures = c.closures.entries.len()
+    let _ = c.world.types.meter.charge(closures * closures, 0)
     let lending = lending_closures(c, recovered)
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
@@ -1964,6 +1976,9 @@ fn infer_expr(
     expected: TypeId?,
     what: String = "this expression",
 ) -> TypeId {
+    if !c.world.types.meter.charge(8, 256) {
+        return c.world.types.failed()
+    }
     if view.kind(c.s, node) == ParenExpr {
         return match view.children(c.s, node).get(0) {
             Some(inner) => infer_expr(&c, inner, expected, what)
@@ -3789,7 +3804,7 @@ fn unknown_name(c: inout Checker, word: view.Word) -> TypeId {
         Some(help) => help
         None => match enum_with_variant(c, word.text) {
             Some(owner) => ". Did you mean `{owner}.{word.text}`?"
-            None => match suggestion(c, word.text) {
+            None => match suggestion(&c, word.text) {
                 Some(near) => ". Did you mean `{near}`?"
                 None => ""
             }
@@ -3840,7 +3855,11 @@ fn enum_with_variant(c: Checker, written: String) -> String? {
 
 /// The name in reach nearest to `written`, a nearer scope winning at equal distance: locals, the
 /// module's functions and constants, its variants, the prelude's values, then its functions.
-fn suggestion(c: Checker, written: String) -> String? {
+fn suggestion(c: inout Checker, written: String) -> String? {
+    let names = c.locals.names.len() + c.catalog.fns.len() + c.catalog.consts.len()
+    if !c.world.types.meter.charge(names, 0) {
+        return None
+    }
     var ranks = Map<String, Int>()
     for held in c.locals.names {
         offer(&ranks, held, 0)
@@ -6527,6 +6546,9 @@ fn unknown_method(
 }
 
 fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> String? {
+    if !c.world.types.meter.charge(c.catalog.fns.len(), 0) {
+        return None
+    }
     let home = home_module(&c, receiver)
     var candidates = Set<String>()
     for ((module, name), ids) in c.catalog.fns {
@@ -7332,6 +7354,9 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
 
 /// Binds a pattern against the type of what it matches, writing down every pattern node.
 fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
+    if !c.world.types.meter.charge(8, 128) {
+        return
+    }
     let parts = view.children(c.s, node)
     // A pattern has no one-element tuple: a refused `(p)` is `p`.
     if view.kind(c.s, node) == TuplePat && parts.len() == 1 {

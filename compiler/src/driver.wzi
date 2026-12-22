@@ -16,6 +16,8 @@ import linear
 import loader
 import loader.Module
 import manifest
+import meter
+import meter.Meter
 import names
 import report
 import resolve
@@ -201,11 +203,13 @@ pub fn declared_units(
     program: Program,
     source: language.Language,
 ) -> Declaration {
+    var spent = meter.unlimited()
     declare_with_imports(
         modules,
         program,
         source,
         Map<resolve.ModuleKey, resolve.Resolution>(),
+        &spent,
     )
 }
 
@@ -214,6 +218,7 @@ pub fn declare_with_imports(
     program: Program,
     source: language.Language,
     retained: Map<resolve.ModuleKey, resolve.Resolution>,
+    spent: inout Meter,
 ) -> Declaration {
     var units = List<Unit>()
     var resolutions = List<resolve.Resolution>()
@@ -233,7 +238,10 @@ pub fn declare_with_imports(
             ),
         )
     }
-    let (declared, checked_units) = declare.declare(units, source.world, source.prelude)
+    var base = source.world
+    base.types.meter = spent
+    let (declared, checked_units) = declare.declare(units, base, source.prelude)
+    spent = declared.world.types.meter
     Declaration(modules, units: checked_units, resolutions, declared)
 }
 
@@ -271,15 +279,18 @@ pub struct Analysis {
     issues: List<List<report.Diagnostic>>
 }
 
-/// Dumps and images accept the same program. Only a dump needs the rendered types.
+/// Dumps and images accept the same program. Only a dump needs the rendered types. What a stopped
+/// meter leaves is unfinished.
 pub fn analyze(
     d: Declaration,
     selection: entry.Selection,
     source: language.Language,
     dump_count: Int,
     demand: bodies.Demand,
+    spent: inout Meter,
 ) -> Result<Analysis, String> {
     var found = d.declared.world
+    found.types.meter = spent
     if let Err(why) = language.read(source, &found) {
         return Err("language.toml:{why}")
     }
@@ -300,6 +311,10 @@ pub fn analyze(
         ordered.order.order,
         demand,
     )
+    if program.world.types.meter.stopped.is_some() {
+        spent = program.world.types.meter
+        return Err("the analysis stopped")
+    }
     let entry_unit = entry.module_of(d.units, selection)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
     var settled = refused
@@ -310,7 +325,11 @@ pub fn analyze(
     // refused.
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
-    let shapes = crossing.solve(program.world, solved.storage.readers)
+    let shapes = crossing.solve(
+        program.world,
+        solved.storage.readers,
+        &program.world.types.meter,
+    )
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -336,9 +355,18 @@ pub fn analyze(
                 syntax,
                 hosts + index,
                 module.bodies,
+                &program.world.types.meter,
             ),
         )
-        refusals.extend(crossing.tasks(program.world, shapes, syntax, module.bodies))
+        refusals.extend(
+            crossing.tasks(
+                program.world,
+                shapes,
+                syntax,
+                module.bodies,
+                &program.world.types.meter,
+            ),
+        )
         escaped.push(refusals)
     }
     let reporting =
@@ -354,7 +382,10 @@ pub fn analyze(
         shapes,
         solved.storage,
         reporting,
+        &program.world.types.meter,
     )
+    spent = program.world.types.meter
+    program.world.types.meter = meter.unlimited()
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
         let checked = program.modules[index]

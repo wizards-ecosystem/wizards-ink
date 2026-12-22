@@ -578,6 +578,10 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
     if w.diverged {
         return
     }
+    if !w.found.types.meter.charge(4, 64) {
+        w.diverged = true
+        return
+    }
     if w.observe_at.is_some() {
         observe_from(&w, view.start(w.s, node))
     }
@@ -851,6 +855,15 @@ fn refuse(
     w.diagnostics.push(report.with_fix(refused, report.suggest(help, [])))
 }
 
+fn join(w: inout Walk, arms: List<Arm>) -> List<Int> {
+    var touched = 0
+    for arm in arms {
+        touched += arm.ends.len()
+    }
+    let _ = w.found.types.meter.charge(touched * arms.len(), 64 * touched)
+    w.moves.join(w.places, arms)
+}
+
 /// After a join, each place moved on some of its paths only: refused at the move, then counted
 /// as moved, since no cleanup could know whether to release it.
 fn refuse_maybe(w: inout Walk, places: List<Int>) {
@@ -968,6 +981,7 @@ fn rewind(w: inout Walk, mark: Int) -> Arm {
 fn leaving(w: inout Walk, node: NodeId, from: Int) {
     let closed = argument(w)
     var at = w.live.len()
+    let _ = w.found.types.meter.charge(at - from, 0)
     while at > from {
         at -= 1
         let place = w.live[at]
@@ -1301,6 +1315,7 @@ fn run_loop(
             touched.add(place)
         }
     }
+    let _ = w.found.types.meter.charge(touched.len() * passes.len(), 0)
     var restored = Map<Int, (Int, Int)>()
     for index in ended.restored..w.restored.len() {
         let (place, start, end) = w.restored[index]
@@ -1358,7 +1373,7 @@ fn run_loop(
         index -= 1
         arms.push(ended.breaks[index])
     }
-    let joined = w.moves.join(w.places, arms)
+    let joined = join(&w, arms)
     for (place, start, end) in flagged {
         w.moves.set(w.places, place, Status.Moved(start, end))
     }
@@ -1373,7 +1388,10 @@ fn loop_exit(w: inout Walk, node: NodeId, breaks: Bool) {
     }
     let top = w.loops.len() - 1
     leaving(&w, node, w.loops[top].floor)
-    let arm = w.moves.since(w.loops[top].head)
+    let head = w.loops[top].head
+    let moved = w.moves.trail.len() - head
+    let _ = w.found.types.meter.charge(moved, 64 * moved)
+    let arm = w.moves.since(head)
     if breaks {
         w.loops[top].breaks.push(arm)
     } else {
@@ -1418,7 +1436,7 @@ fn if_expr(w: inout Walk, parts: List<NodeId>) {
             arms.push(arm)
         }
     }
-    refuse_maybe(&w, w.moves.join(w.places, arms))
+    refuse_maybe(&w, join(&w, arms))
     w.diverged = arms.len() == 0
 }
 
@@ -1467,7 +1485,7 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             arms.push(closed)
         }
     }
-    refuse_maybe(&w, w.moves.join(w.places, arms))
+    refuse_maybe(&w, join(&w, arms))
     w.diverged = arms.len() == 0
 }
 
@@ -1501,7 +1519,7 @@ fn maybe(w: inout Walk, node: NodeId) {
 fn rejoin(w: inout Walk, mark: Int, entered: Bool) {
     let arm = rewind(&w, mark)
     if !w.diverged {
-        refuse_maybe(&w, w.moves.join(w.places, [Arm(ends: Map<Int, Status>()), arm]))
+        refuse_maybe(&w, join(&w, [Arm(ends: Map<Int, Status>()), arm]))
     }
     w.diverged = entered
 }
@@ -1810,7 +1828,12 @@ fn lint_send(w: inout Walk, call: NodeId, payload: NodeId) {
     let unbounded = match w.unbounded {
         Some(shapes) => shapes
         None => {
-            let found = shape_reach.unbounded(w.found, w.readers, w.body.module)
+            let found = shape_reach.unbounded(
+                w.found,
+                w.readers,
+                w.body.module,
+                &w.found.types.meter,
+            )
             w.unbounded = Some(found)
             found
         }

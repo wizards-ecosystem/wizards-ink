@@ -1,6 +1,9 @@
 // Types as interned ids: two equal types are one id, and a type's parts are a run of one shared
 // column, so every `Type` is a small value and comparing types compares integers.
 
+import meter
+import meter.Meter
+
 pub struct TypeId {
     index: Int
 }
@@ -40,22 +43,29 @@ pub struct Types {
     kinds: List<Type>
     /// Whether each type holds no unsolved type or row, so inference never needs to look inside it.
     settled: List<Bool>
+    /// How many types each is written with, every repeat counted.
+    sizes: List<Int>
     parts: List<TypeId>
     index: Map<Type, TypeId>
     runs: Map<List<TypeId>, Run>
+    /// What the request analysing with these types has left, for every pass that takes them.
+    meter: Meter
 }
 
 pub fn new() -> Types {
     Types(
         kinds: [],
         settled: [],
+        sizes: [],
         parts: [],
         index: Map<Type, TypeId>(),
         runs: Map<List<TypeId>, Run>(),
+        meter: meter.unlimited(),
     )
 }
 
 pub fn intern(types: inout Types, ty: Type) -> TypeId {
+    let _ = types.meter.charge(1, 0)
     if let Some(found) = types.index[ty] {
         return found
     }
@@ -69,8 +79,16 @@ pub fn intern(types: inout Types, ty: Type) -> TypeId {
             types.settled[result.index] && all_settled(types, parts)
         _ => true
     }
+    let size = match ty {
+        Tuple(parts) | Container(_, parts) | Nominal(_, parts) => size_of(types, parts)
+        Callable(parts, result, _) =>
+            grown(size_of(types, parts), types.sizes[result.index])
+        _ => 1
+    }
+    let _ = types.meter.charge(0, 160)
     types.kinds.push(ty)
     types.settled.push(settled)
+    types.sizes.push(size)
     types.index[ty] = id
     id
 }
@@ -84,10 +102,26 @@ fn all_settled(types: Types, parts: Run) -> Bool {
     true
 }
 
+fn size_of(types: Types, parts: Run) -> Int {
+    var size = 1
+    for at in parts.start..parts.start + parts.count {
+        size = grown(size, types.sizes[types.parts[at].index])
+    }
+    size
+}
+
+/// A sum of sizes, held where doubling can no longer overflow.
+fn grown(size: Int, more: Int) -> Int {
+    let held = 4611686018427387904
+    if size >= held - more { held } else { size + more }
+}
+
 pub fn run(types: inout Types, items: List<TypeId>) -> Run {
+    let _ = types.meter.charge(1 + items.len(), 0)
     if let Some(found) = types.runs[items] {
         return found
     }
+    let _ = types.meter.charge(0, 80 + 16 * items.len())
     let found = Run(start: types.parts.len(), count: items.len())
     types.parts.extend(items)
     types.runs[items] = found
@@ -153,6 +187,9 @@ pub fn is_unit(types: Types, ty: TypeId) -> Bool {
 
 /// The type with every parameter replaced by its argument; a parameter beyond them fails.
 pub fn instantiate(types: inout Types, ty: TypeId, args: List<TypeId>) -> TypeId {
+    if !types.meter.charge(1, 0) {
+        return ty
+    }
     match types.kind(ty) {
         Generic(index) => args.get(index) ?? types.failed()
         Tuple(parts) => {

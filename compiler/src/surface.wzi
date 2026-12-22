@@ -69,7 +69,7 @@ pub fn check(
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
     opaque_contracts(found, own, traits.table(solved, Trait.Copy, module), &out)
-    overloads(found, module, own, json, &out)
+    overloads(&found, module, own, json, &out)
     public_surface(found, module, own, &out)
     conformances(&found, module, own, packages, json, &out)
     holds.closes(&found, module, own.defs, own.fns, json, &out)
@@ -104,7 +104,7 @@ fn opaque_contracts(
 }
 
 fn overloads(
-    found: World,
+    found: inout World,
     module: Int,
     own: Rows,
     json: Int,
@@ -127,6 +127,9 @@ fn overloads(
     }
     for group in groups {
         for later in 1..group.len() {
+            if !found.types.meter.charge(later, 0) {
+                return
+            }
             for earlier in 0..later {
                 overload_pair(
                     found,
@@ -526,6 +529,9 @@ fn first_overlap(found: inout World, index: Int) -> Int? {
     let (target, contract) = match (info.target, info.conformed) {
         (Some(target), Some(contract)) => (target, contract)
         _ => return None
+    }
+    if !found.types.meter.charge(found.conformances.len(), 0) {
+        return None
     }
     let head = head_of(found, target)
     for other_index in 0..found.conformances.len() {

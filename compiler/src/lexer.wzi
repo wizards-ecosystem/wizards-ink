@@ -199,8 +199,21 @@ fn name_end(bytes: Bytes, from: Int) -> Int {
 }
 
 /// The rest of the line after `from`, trimmed of whitespace at both ends.
-fn rest_of_line(bytes: Bytes, from: Int) -> String {
-    text_of(bytes, from, line_end(bytes, from)).trim()
+/// The first character after `from` on its line that is no space, or None when none is left.
+fn next_on_line(bytes: Bytes, from: Int) -> Int? {
+    var at = from
+    while at < bytes.len() && !is_line_end(byte(bytes, at)) {
+        let next = at + step(bytes, at)
+        if text_of(bytes, at, next).trim() != "" {
+            return Some(at)
+        }
+        at = next
+    }
+    None
+}
+
+fn starts_comment(bytes: Bytes, at: Int) -> Bool {
+    byte(bytes, at) == 0x2f && byte(bytes, at + 1) == 0x2f
 }
 
 fn emit(lx: inout Lexer, kind: TokenKind, start: Int) {
@@ -935,9 +948,12 @@ fn dot(lx: inout Lexer, start: Int, next: Int) {
 }
 
 fn semicolon(lx: inout Lexer, start: Int) {
-    let after = rest_of_line(lx.bytes, lx.at)
+    let clear = match next_on_line(lx.bytes, lx.at) {
+        Some(at) => starts_comment(lx.bytes, at) || byte(lx.bytes, at) == 0x7d
+        None => true
+    }
     // Removed before more code on its line, it would join two statements.
-    if after == "" || after.starts_with("//") || after.starts_with("}}") {
+    if clear {
         refuse_extra(
             &lx,
             "no-semicolons",
@@ -988,8 +1004,10 @@ fn comment(lx: inout Lexer, start: Int) {
 fn block_comment(lx: inout Lexer, start: Int) {
     lx.at += 1
     var closed = false
+    var one_line = true
     while !closed && lx.at < lx.bytes.len() {
         let lead = byte(lx.bytes, lx.at)
+        one_line = one_line && !is_line_end(lead)
         bump(&lx)
         if lead == 0x2a && byte(lx.bytes, lx.at) == 0x2f {
             lx.at += 1
@@ -1002,10 +1020,12 @@ fn block_comment(lx: inout Lexer, start: Int) {
         "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
     }
     var diagnostic = report.error("no-block-comments", start, lx.at, message)
-    let after = rest_of_line(lx.bytes, lx.at)
+    let clear = match next_on_line(lx.bytes, lx.at) {
+        Some(at) => starts_comment(lx.bytes, at)
+        None => true
+    }
     // `//` runs to the end of the line, so it can stand for the comment only where no code follows.
-    if closed && line_end(lx.bytes, start) >= lx.at
-        && (after == "" || after.starts_with("//")) {
+    if closed && one_line && clear {
         let inner = text_of(lx.bytes, start + 2, lx.at - 2).trim()
         diagnostic = report.with_fix(
             diagnostic,

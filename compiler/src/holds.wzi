@@ -3,6 +3,7 @@
 // parameters, the least fixed point since a definition may hold itself; how a value that is no
 // resource is released (ADR-0209); and the `close` cleanup runs for each resource.
 
+import meter.Meter
 import report
 import report.Diagnostic
 import shape_reach
@@ -36,7 +37,11 @@ pub struct Holds {
 /// Both least fixed points, found by a worklist that revisits a definition only when one it reads
 /// changed; a release only rises, at most twice, so each definition is settled a bounded number of
 /// times.
-pub fn solve(found: World, readers: List<List<Int>>) -> Holds {
+pub fn solve(
+    found: World,
+    readers: List<List<Int>>,
+    meter: inout Meter,
+) -> Holds {
     var held = Holds(
         readers,
         resources: [],
@@ -48,7 +53,7 @@ pub fn solve(found: World, readers: List<List<Int>>) -> Holds {
         held.resources.push(Reach(ground, params: []))
         pending.push(index)
     }
-    propagate(found, &held, pending)
+    propagate(found, &held, pending, &meter)
     held
 }
 
@@ -60,6 +65,7 @@ pub fn require_cleanup(
     def: Int,
     closer: Signature,
     params: List<Int>,
+    meter: inout Meter,
 ) {
     let first = closer.params.get(0) ?? return
     let args = match found.types.kind(first.ty) {
@@ -77,11 +83,16 @@ pub fn require_cleanup(
     if required != held.resources[def].params {
         held.resources[def].params = required
         let readers = held.readers[def]
-        propagate(found, &held, readers)
+        propagate(found, &held, readers, &meter)
     }
 }
 
-fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
+fn propagate(
+    found: World,
+    held: inout Holds,
+    inputs: List<Int>,
+    meter: inout Meter,
+) {
     var pending = inputs
     var queued = found.defs.map(fn(_) { false })
     for index in inputs {
@@ -91,6 +102,9 @@ fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
         queued[index] = false
         let def = found.defs[index]
         let parts = world.parts(def)
+        if !meter.charge(1 + parts.len(), 32) {
+            return
+        }
         let reach = if def.kind == ResourceDef {
             held.resources[index]
         } else {

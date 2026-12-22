@@ -713,14 +713,24 @@ fn checked(
         }
     }
     try program_limits.admit(&request, modules, program, entry)
-    let declaration = driver.declare_with_imports(modules, program, language, retained)
-    let analysis = try driver.analyze(
+    let declaration = driver.declare_with_imports(
+        modules,
+        program,
+        language,
+        retained,
+        &request.meter,
+    )
+    try query_accounting.standing(request)
+    let analyzed = driver.analyze(
         declaration,
         selection,
         language,
         0,
         if every_body { Every } else { Reached(count) },
+        &request.meter,
     )
+    try query_accounting.standing(request)
+    let analysis = try analyzed
     if published {
         var total = 0
         for index in 0..count {

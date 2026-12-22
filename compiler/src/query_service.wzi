@@ -144,6 +144,7 @@ pub fn call_entry(
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
+    try read(service, &request)
     try query_catalogue.validate(entry, params)
     match entry.question {
         Question.Open => {
@@ -185,7 +186,7 @@ pub fn call_entry(
             }
             var holes = List<json.Value>()
             for (_, program) in service.programs {
-                holes.extend(query_holes.all(program.snapshot))
+                holes.extend(try query_holes.all(program.snapshot, &request))
             }
             Ok(json.Value.Array(holes))
         }
@@ -429,6 +430,17 @@ fn explanations(
     let found = try query_explanations.load(caps, standard)
     service.explanations = Some(found)
     Ok(found)
+}
+
+/// What a question costs before any source is read again: one pass over the open programs.
+pub fn read(service: Service, request: inout Request) -> Result<(), String> {
+    var bytes = 0
+    for (_, program) in service.programs {
+        for module in program.snapshot.modules {
+            bytes += module.outlined.text.byte_count()
+        }
+    }
+    query_accounting.charge(&request, 1 + bytes, 1 + bytes)
 }
 
 pub fn answer(
