@@ -408,7 +408,7 @@ fn closure_body(
         OfFunction(index) =>
             (
                 l.typed_functions[index],
-                l.world.fns[index].item,
+                lower_world.site_item(l.world, index),
                 l.world.fns[index].generics.bounds,
             )
         OfTest(index) => (l.typed_tests[index], l.world.tests[index].item, [])
@@ -898,13 +898,13 @@ pub fn function_id(
     types: List<TypeId>,
 ) -> wirm.FunctionId {
     let wanted = lower_instances.arguments(l.program, l.world.types, index, types)
-    wirm.function(&l.program, index, wanted, l.world.fns[index].item)
+    wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }
 
 pub fn erased_function(l: inout Lowering, index: Int) -> wirm.FunctionId {
     let f = l.world.fns[index]
     let wanted = if f.generics.names.len() == 0 { Some([]) } else { None }
-    wirm.function(&l.program, index, wanted, f.item)
+    wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }
 
 pub fn dictionary_param() -> wirm.Param {
