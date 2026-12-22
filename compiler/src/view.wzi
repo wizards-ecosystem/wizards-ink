@@ -333,7 +333,8 @@ pub fn value_after(s: Syntax, node: NodeId, marker: TokenKind) -> NodeId? {
 
 /// Whether a node leaves out an expression or a pattern its form needs.
 pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
-    let count = expressions(s, node).len()
+    let written = fn(part) { start(s, part) < end(s, part) }
+    let count = expressions(s, node).filter(written).len()
     lacks_expression(s, node) || lacks_pattern(s, node)
         || match kind(s, node) {
             UnaryExpr |
@@ -343,7 +344,11 @@ pub fn lacks_part(s: Syntax, node: NodeId) -> Bool {
                 ScopeExpr |
                 CallExpr |
                 MatchExpr |
-                LetCondition => count == 0
+                LetCondition |
+                ParenExpr |
+                ExprStmt |
+                LoopStmt => count == 0
+            PatArg => !patterns(s, node).any(written)
             BinaryExpr | IndexExpr | RangeExpr => count < 2
             IfExpr => count < if child(s, node, LetCondition).is_some() { 1 } else { 2 }
             ClosureExpr => child(s, node, Block).is_none()

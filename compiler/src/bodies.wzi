@@ -1017,10 +1017,6 @@ fn finish(c: inout Checker) {
                 true
             }
             FieldExpr => member_word(c, node).is_none()
-            LoopStmt | PatArg =>
-                view
-                    .children(c.s, node)
-                    .any(fn(part) { view.kind(c.s, part) == ErrorTree })
             RangePat => exhaust.integers(c.s, node).is_none()
             UnaryExpr => !negates(operator(c, node))
             BinaryExpr => misspelled(c, node)
@@ -1735,6 +1731,7 @@ fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
                     return
                 }
             }
+            _ if start <= from && to <= end && view.lacks_part(c.s, node) => return
             _ => {}
         }
     }
