@@ -127,7 +127,7 @@ fn overloads(
     }
     for group in groups {
         for later in 1..group.len() {
-            if !found.types.meter.charge(later, 0) {
+            if !found.types.meter.charge(4 * later, 0) {
                 return
             }
             for earlier in 0..later {

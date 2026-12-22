@@ -3905,6 +3905,9 @@ fn suggestion(c: inout Checker, written: String) -> String? {
     var best_distance = 0
     var best_rank = 0
     for (name, rank) in offered {
+        if !charge_nearness(&c, name, written) {
+            return None
+        }
         if let Some(distance) = names.nearness(name, written) {
             let nearer =
                 distance < best_distance
@@ -3917,6 +3920,10 @@ fn suggestion(c: inout Checker, written: String) -> String? {
         }
     }
     best
+}
+
+fn charge_nearness(c: inout Checker, name: String, written: String) -> Bool {
+    c.world.types.meter.charge(name.byte_count() * written.byte_count(), 0)
 }
 
 fn offer(ranks: inout Map<String, Int>, name: String, rank: Int) {
@@ -4573,6 +4580,7 @@ fn field_type(
             }
             let args = c.world.types.items(run)
             let fields = c.world.defs[def].fields
+            let _ = c.world.types.meter.charge(fields.len(), 0)
             for at in 0..fields.len() {
                 if fields[at].name == member.text {
                     put(&c.fields, &c.writes, node.index, at)
@@ -5868,6 +5876,7 @@ fn argument_slot(
     written: Int,
     seen_label: Bool,
 ) -> Int? {
+    let _ = c.world.types.meter.charge(slots.len(), 0)
     let positional = if arg.at < slots.len() { Some(arg.at) } else { None }
     match shape {
         Parameters => {
@@ -6567,6 +6576,9 @@ fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> Str
     }
     var best: (Int, String)? = None
     for candidate in candidates.to_list().sorted() {
+        if !charge_nearness(&c, candidate, written) {
+            return None
+        }
         if let Some(distance) = names.nearness(candidate, written) {
             if best.map(fn((old, _)) { distance < old }) != Some(false)
                 && dot_targets(&c, candidate, receiver).len() > 0 {
@@ -7200,6 +7212,9 @@ fn home_module(c: inout Checker, ty: TypeId) -> Int? {
 fn viable(c: inout Checker, targets: List<Target>, receiver: TypeId) -> List<Target> {
     var found = List<Target>()
     for target in targets {
+        if !c.world.types.meter.charge(16, 64) {
+            break
+        }
         let before = mark(c)
         let (slots, _, _) = signature(&c, target)
         if let Some(first) = slots.get(0) {
@@ -7993,6 +8008,7 @@ fn field_patterns(
             mark_names(&c, inner)
             continue
         }
+        let _ = c.world.types.meter.charge(fields.len() + slots.len(), 0)
         var index: Int? = None
         for at in 0..fields.len() {
             let (name, _) = fields[at]
