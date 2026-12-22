@@ -1,34 +1,62 @@
-// Compiled without specialising, a bounded body takes a dictionary for each bound after its parameters.
-// Its first local, a held list here, has a register of its own.
-fn lines<T: Show>(items: List<T>) -> List<String> {
-    let texts = items.map(fn(item) { "<{item}>" })
-    texts
+// run
+// Compiled without specialising, a bounded body takes a dictionary for each interface after its parameters.
+// Its first local, the list a loop holds here, has a register of its own.
+interface Named {
+    fn name(value: Self) -> String
 }
 
-fn ranked<K: Ord, V: Show>(pairs: List<(K, V)>, least: K) -> List<String> {
-    var kept = List<String>()
-    let keep = fn(key: K, value: V) { if key > least { Some("{value}") } else { None } }
-    for (key, value) in pairs {
-        if let Some(text) = keep(key, value) {
-            kept.push(text)
-        }
+interface Ranked {
+    fn rank(value: Self) -> Int
+}
+
+struct Card {
+    text: String
+}
+
+conform Card to Named {
+    fn name(value: Card) -> String {
+        value.text
     }
-    kept
 }
 
-fn labelled<T: Show>(items: List<T>, label: String = "all: {["none"]}") -> String {
-    var parts = [label]
+conform Card to Ranked {
+    fn rank(value: Card) -> Int {
+        value.text.len()
+    }
+}
+
+fn lines<T: Named>(items: List<T>, out: inout List<String>) {
     for item in items {
-        parts.push("{item}")
+        out.push(item.name())
     }
-    parts.join(" ")
+}
+
+fn ranked<T: Named + Ranked>(items: List<T>, out: inout List<String>) {
+    for item in items {
+        out.push("{item.name()} {item.rank()}")
+    }
+}
+
+fn wrapped<T: Named>(items: List<T>, out: inout List<String>) {
+    for item in items {
+        let texts = [1, 2].map(fn(count) { "{item.name()} x {count}" })
+        out.push(texts.join(", "))
+    }
+}
+
+fn labelled<T: Named>(items: List<T>, out: inout List<String>, label: String = "{[1]}") {
+    for item in items {
+        out.push("{label} {item.name()}")
+    }
 }
 
 fn shown() -> List<String> {
-    var out = lines([1, 2])
-    out.extend(ranked([("a", 1), ("b", 2), ("c", 3)], "a"))
-    out.push(labelled([true, false]))
-    out.push(labelled(["x"], label: "one:"))
+    var out = List<String>()
+    lines([Card(text: "a")], &out)
+    ranked([Card(text: "bb")], &out)
+    wrapped([Card(text: "c")], &out)
+    labelled([Card(text: "d")], &out)
+    labelled([Card(text: "e")], &out, label: "one")
     out
 }
 
@@ -39,5 +67,5 @@ fn main() uses io {
 }
 
 test "each bounded body reads its own dictionaries" {
-    assert shown().len() == 6
+    assert shown().len() == 5
 }

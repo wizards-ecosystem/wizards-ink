@@ -1,6 +1,5 @@
-<1>
-<2>
-2
-3
-all: ["none"] true false
-one: x
+a
+bb 2
+c x 1, c x 2
+[1] d
+one e

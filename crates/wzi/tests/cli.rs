@@ -55,7 +55,11 @@ fn coverage_runs_bounded_bodies_that_no_type_specialised() {
     );
     let tested = wzi(
         program.parent().expect("a directory"),
-        &["test", "--coverage", program.to_str().expect("a UTF-8 path")],
+        &[
+            "test",
+            "--coverage",
+            program.to_str().expect("a UTF-8 path"),
+        ],
     );
     assert!(tested.status.success(), "{}", text(&tested));
     assert!(text(&tested).contains("1 passed"), "{}", text(&tested));
