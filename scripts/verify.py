@@ -30,7 +30,6 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -414,6 +413,7 @@ LAND: tuple[Step, ...] = (
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
+GENERATED = "generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus"
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
 GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 
@@ -421,32 +421,54 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
-def soak_commands(directory: Path) -> tuple[Command, ...]:
-    toolchain = directory / "toolchain"
+def soak(toolchain: Path) -> tuple[Command, ...]:
+    executables = ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES)
+    generated = (*TEST, "-p", "wizc", "--test", "differential", "--", "--ignored", "--exact", GENERATED)
     return (
         (
             *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
             "--skip", BOOTSTRAP, "--skip", GENERATIONS, "--nocapture",
         ),
-        (PY, "scripts/toolchain.py", str(toolchain)),
         linked_component(toolchain),
-        ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
+        executables,
         (*TEST, "-p", "wizc", "--test", "differential", "--features", "rehearsal-level", "--", "--ignored", "migration::"),
+        *(on_frontend(toolchain, command) for command in (executables, generated)),
     )
 
 
-def bootstrap_commands(directory: Path) -> tuple[Command, ...]:
-    out = str(directory / "bootstrap")
+def fuzz(toolchain: Path) -> Command:
+    return on_frontend(toolchain, (PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"))
+
+
+def stage_frontend(toolchain: Path) -> Command:
+    return (PY, "scripts/toolchain.py", str(toolchain), "--frontend", "wizzy")
+
+
+def soak_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain = temporary / "soak"
+    return (stage_frontend(toolchain), *soak(toolchain), *frontend_gates(toolchain), image_mutants(toolchain, 3000))
+
+
+def fuzz_job(_: Path, temporary: Path) -> tuple[Command, ...]:
+    toolchain = temporary / "fuzz"
+    return (stage_frontend(toolchain), fuzz(toolchain))
+
+
+def bootstrap_job(evidence: Path, _: Path) -> tuple[Command, ...]:
+    out = str(evidence / "bootstrap")
     return (
         (PY, "scripts/verify.py", "bootstrap", "--out", out),
         (PY, "scripts/verify.py", "generations", out, "--asan"),
     )
 
 
-NIGHT: dict[str, tuple[Command, ...] | Callable[[Path], tuple[Command, ...]]] = {
-    "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"),),
-    "soak": soak_commands,
-    "bootstrap": bootstrap_commands,
+# A job that writes files takes the retained evidence directory and the run's temporary one.
+Job = tuple[Command, ...] | Callable[[Path, Path], tuple[Command, ...]]
+
+NIGHT: dict[str, Job] = {
+    "fuzz": fuzz_job,
+    "soak": soak_job,
+    "bootstrap": bootstrap_job,
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -621,11 +643,12 @@ def frontend_gates(toolchain: Path) -> tuple[Command, ...]:
         (*TEST, "-p", "wizc", "--test", "native_binding", "--test", "component", "--test", "package_interop"),
         linked_component(toolchain),
     )
-    return (*(on_frontend(toolchain, command) for command in tests), image_mutants(toolchain, 120))
+    return tuple(on_frontend(toolchain, command) for command in tests)
 
 
 def gates(args: argparse.Namespace) -> int:
-    plan = frontend_gates(args.toolchain.resolve())
+    toolchain = args.toolchain.resolve()
+    plan = (*frontend_gates(toolchain), image_mutants(toolchain, 120))
     if args.dry:
         for step in plan:
             print(shown(step))
@@ -891,7 +914,7 @@ def night(args: argparse.Namespace) -> int:
     if args.dry:
         for name, commands in jobs.items():
             if callable(commands):
-                commands = commands(Path("<evidence>" if name == "bootstrap" else "<temporary>"))
+                commands = commands(Path("<evidence>"), Path("<temporary>"))
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
@@ -927,15 +950,11 @@ def night(args: argparse.Namespace) -> int:
         "status": "running",
     }
     status = "pass"
-    resources = ExitStack()
+    temporary = TemporaryDirectory(prefix="wizzy-night-")
     try:
         for job, commands in jobs.items():
             if callable(commands):
-                if job == "bootstrap":
-                    commands = commands(out.resolve())
-                else:
-                    directory = resources.enter_context(TemporaryDirectory(prefix=f"wizzy-{job}-"))
-                    commands = commands(Path(directory))
+                commands = commands(out.resolve(), Path(temporary.name))
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
             for path in retained(job):
@@ -965,7 +984,7 @@ def night(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         status = "interrupted"
     finally:
-        resources.close()
+        temporary.cleanup()
     manifest["status"] = status
     manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     write_findings(out, manifest, previous_night(args.out, label))

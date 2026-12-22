@@ -1385,8 +1385,22 @@ toolchain and bootstrap manifest under `bootstrap/` beside the run logs.
 The outer manifest includes the digest of the bootstrap manifest. The separate
 stage 0 sanitizer job still covers the corpus and generated programs.
 
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
-Use `WIZZY_CASES` with Cargo directly to debug a subset.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER`, `WIZZY_BLESS` and `WIZZY_FRONTEND`
+during checks. Use `WIZZY_CASES` with Cargo directly to debug a subset.
+
+`WIZZY_FRONTEND` names a toolchain staged with `--frontend wizzy`. The checks that
+read it take every image from that toolchain's `bin/wzi` and run its `wzi` where they
+start the CLI. Without it they use stage 0.
+
+```sh
+python3 scripts/toolchain.py ../wizzy-toolchain --frontend wizzy
+python3 scripts/verify.py gates ../wizzy-toolchain
+```
+
+`gates` runs the CLI, language server, package, native library and component tests
+this way, then two minutes of random image mutants. A mutant the verifier accepts
+must end the same way on the VM and as native code. The night adds the executable
+comparison, the generated programs and the fuzz seeds.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
