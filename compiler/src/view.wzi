@@ -242,7 +242,7 @@ pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
     children(s, callee).get(0)
 }
 
-/// A constant's value: the first expression after its `=`.
+/// A constant's value, or a parameter's default: the first expression after its `=`.
 pub fn constant_value(s: Syntax, node: NodeId) -> NodeId? {
     if generated(s, node) {
         return children(s, node)

@@ -126,6 +126,8 @@ struct Checker {
     module: Int
     s: Syntax
     generics: List<String>
+    /// The names a written type may use of them, an empty one where it may not.
+    visible: List<String>
     infer: Infer
     locals: Locals
     returns: TypeId
@@ -517,6 +519,7 @@ fn checker(
         module,
         s,
         generics: [],
+        visible: [],
         infer: infer.new(),
         locals: Locals(names: [], held: Map<String, List<Held>>()),
         returns,
@@ -723,6 +726,7 @@ fn begin(
     c.recovering = false
     c.typed = []
     c.generics = generics
+    c.visible = generics
     c.returns = returns
 }
 
@@ -1129,12 +1133,13 @@ fn finish(c: inout Checker) {
     }
     body.marks = c.marks
     for (index, pending) in c.calls.entries {
+        let site = NodeId(index)
+        let settled = settled_call(&c, &memo, pending, site)
         if recovered.contains(index) {
             continue
         }
-        let site = NodeId(index)
         if let Some(at) = typed.row(body, site) {
-            body.calls[at] = Some(settled_call(&c, &memo, pending, site))
+            body.calls[at] = Some(settled)
         }
     }
     for (node, written) in c.infer.flows {
@@ -1905,13 +1910,8 @@ fn definition(
                         bind_param(&c, pattern, ty, at, passing == Passing.Inout)
                     }
                 }
-                // Stage 0 reads a default as the first expression a parameter holds, which is an
-                // unreadable pattern itself.
-                for side in sides {
-                    if view.is_expression(view.kind(c.s, side)) {
-                        defaults.push((side, ty))
-                        break
-                    }
+                if let Some(default) = view.constant_value(c.s, written[at]) {
+                    defaults.push((default, ty))
                 }
             }
         }
@@ -2900,14 +2900,25 @@ fn rejected_function(c: inout Checker, node: NodeId) {
         }
     }
     let body = view.child(c.s, node, Block) ?? return
-    let outer_generics = c.generics
-    if let Some(list) = view.child(c.s, node, GenericParamList) {
-        for param in view.children_of(c.s, list, GenericParam) {
-            if let Some(word) = view.words(c.s, param).get(0) {
-                c.generics.push(word.text)
-            }
-        }
+    var visible = c.visible
+    let leading = world.Generics(names: visible, bounds: c.bounds, witnesses: c.witnesses)
+    let own = declare.local_generics(
+        &c.world,
+        c.s,
+        node,
+        leading,
+        c.module,
+        c.known.traits,
+        &c.diagnostics,
+    )
+    // A body's types are met after it ends, so its parameters stay, and only their names end here.
+    for at in visible.len()..own.names.len() {
+        c.generics.push(own.names[at])
+        visible.push("")
     }
+    c.visible = own.names
+    c.bounds = own.bounds
+    c.witnesses = own.witnesses
     var params = List<(TypeId, Passing)>()
     if let Some(list) = view.child(c.s, node, ParamList) {
         for param in view.children_of(c.s, list, Param) {
@@ -2950,7 +2961,7 @@ fn rejected_function(c: inout Checker, node: NodeId) {
     c.recovering = outer_recovering
     close_scope(&c, entered)
     let _ = c.frames.pop()
-    c.generics = outer_generics
+    c.visible = visible
 }
 
 fn let_statement(
@@ -5624,8 +5635,9 @@ fn choose(
         }
     }
     let unknown = infer.unsolved(c.infer, &c.world.types, ty)
+    let blind = unknown && qualified && !tiers.all(fn(tier) { tier.all(provided) })
     var matching = List<List<Target>>()
-    if !qualified || !unknown {
+    if !blind {
         for tier in tiers {
             let labeled = tier.filter(
                 fn(target) {
@@ -5658,7 +5670,7 @@ fn choose(
     }
     let message =
         "the type here isn't known yet, so `{name}` can't be resolved: annotate it"
-    let refused = !(qualified && unknown) && first_matching_tier(matching).is_none()
+    let refused = !blind && first_matching_tier(matching).is_none()
     if !refused && (through_hole(&c, ty) || is_never(&c, ty)) {
         return unreached_call(&c, node, ty, message, rest)
     }
@@ -7298,6 +7310,7 @@ pub fn receiver_candidates(
     if let Some(id) = enclosing {
         let generics = found.fns[id].generics
         c.generics = generics.names
+        c.visible = generics.names
         c.witnesses = generics.witnesses
         c.bounds = generics.bounds
     }
@@ -7796,7 +7809,7 @@ fn frame(escaping: Bool) -> Frame {
 /// A type written inside a body, read as a signature reads it.
 /// A type written in the body, held to its arguments' bounds at once as stage 0 holds a body's.
 fn lower(c: inout Checker, node: NodeId) -> TypeId {
-    let generics = world.Generics(names: c.generics, bounds: c.bounds, witnesses: [])
+    let generics = world.Generics(names: c.visible, bounds: c.bounds, witnesses: [])
     let reading = declare.Reading(module: c.module, generics, now: Some(c.known.traits))
     var postponed = List<declare.Check>()
     let ty = declare.lower_written(
@@ -8524,7 +8537,10 @@ fn field_patterns(
             rest = true
             continue
         }
-        let inner = view.children(c.s, argument).get(0) ?? continue
+        var inner = view.children(c.s, argument).get(0) ?? continue
+        while view.kind(c.s, inner) == TuplePat && view.children(c.s, inner).len() == 1 {
+            inner = view.children(c.s, inner)[0]
+        }
         let words = view.words(c.s, inner)
         let label = if view.has_token(c.s, argument, Colon) {
             view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""

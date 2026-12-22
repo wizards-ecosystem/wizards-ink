@@ -1510,6 +1510,47 @@ fn conformed_interface(
     }
 }
 
+/// The type parameters a refused local function writes after `leading`, a repeated name its own.
+pub fn local_generics(
+    found: inout World,
+    s: Syntax,
+    node: NodeId,
+    leading: Generics,
+    module: Int,
+    solved: traits.Solved,
+    diagnostics: inout List<Diagnostic>,
+) -> Generics {
+    let offset = leading.names.len()
+    var generics = generics_of(s, node, leading.names, leading.bounds, true)
+    for at in offset..generics.names.len() {
+        if let Some(hidden) = leading.names.index_of(generics.names[at]) {
+            generics.names[hidden] = ""
+        }
+    }
+    var d = Declarer(
+        world: found,
+        units: [],
+        rows: [],
+        diagnostics: [[]],
+        checks: [[]],
+        at: 0,
+        json: false,
+        keyed: Map<ModuleKey, Int>(),
+        builtins: Set<String>(),
+    )
+    let reading = Reading(module, generics, now: Some(solved))
+    generics.witnesses = leading.witnesses
+    generics.witnesses.extend(interface_bounds(&d, s, node, offset, true, reading))
+    found = d.world
+    diagnostics.extend(d.diagnostics[0])
+    for check in d.checks[0] {
+        if let Some(refused) = unmet(&found, solved, module, check) {
+            diagnostics.push(refused)
+        }
+    }
+    generics
+}
+
 /// The interface bounds written on a declaration's type parameters, the first of them
 /// parameter `offset`; where interface bounds are refused, each is reported.
 fn interface_bounds(
