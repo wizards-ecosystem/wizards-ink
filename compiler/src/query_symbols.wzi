@@ -243,6 +243,7 @@ fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
             offered.push(id)
         }
     }
+    let meanings = bare_variants(found, module)
     var symbols = List<Symbol>()
     var seen = Set<String>()
     for id in offered {
@@ -252,9 +253,9 @@ fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
             }
             seen.add(row.name)
             symbols.push(
-                match bare_variant(found, module, row.name) {
-                    Bare.OneOf(id, index) => variant(snapshot, id, index)
-                    Bare.Unknown | Bare.Several => named(row.name, "variant")
+                match meanings[row.name] {
+                    Some(Bare.OneOf(id, index)) => variant(snapshot, id, index)
+                    _ => named(row.name, "variant")
                 },
             )
         }
@@ -263,37 +264,34 @@ fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
 }
 
 pub enum Bare {
-    Unknown
     Several
     OneOf(Int, Int)
 }
 
-/// What a variant's name means bare: every enum the module declares, imports by name or has from
+/// What each variant's name means bare: every enum the module declares, imports by name or has from
 /// the prelude offers its variants, except a sealed one of another module.
-pub fn bare_variant(found: World, module: Int, name: String) -> Bare {
+pub fn bare_variants(found: World, module: Int) -> Map<String, Bare> {
     var enums = world.variant_enums(found)
     for (_, id) in found.modules[module].types {
         enums.push(id)
     }
-    var known: (Int, Int)? = None
+    var known = Map<String, Bare>()
     for id in enums {
         let def = found.defs[id]
         if def.sealed && def.module != module {
             continue
         }
         for index in 0..def.variants.len() {
-            if def.variants[index].name == name {
-                if known.is_some() && known != Some((id, index)) {
-                    return Bare.Several
-                }
-                known = Some((id, index))
+            let name = def.variants[index].name
+            let meaning = Bare.OneOf(id, index)
+            known[name] = if (known[name] ?? meaning) == meaning {
+                meaning
+            } else {
+                Several
             }
         }
     }
-    match known {
-        Some((id, index)) => Bare.OneOf(id, index)
-        None => Bare.Unknown
-    }
+    known
 }
 
 pub fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {

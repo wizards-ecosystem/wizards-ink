@@ -199,8 +199,8 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
                 named = None
             }
         }
-        match query_symbols.bare_variant(found, module, word.text) {
-            Bare.Several => {}
+        match query_symbols.bare_variants(found, module)[word.text] {
+            Some(Bare.Several) => {}
             bare => {
                 if let Some(id) = named {
                     if found.defs[id].kind != world.DefKind.EnumDef
@@ -208,7 +208,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
                         values.push(Meaning.Constructor(id))
                     }
                 }
-                if let Bare.OneOf(id, index) = bare {
+                if let Some(Bare.OneOf(id, index)) = bare {
                     values.push(Meaning.Variant(id, index))
                 }
             }
