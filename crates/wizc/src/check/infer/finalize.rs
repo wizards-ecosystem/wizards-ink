@@ -444,6 +444,15 @@ impl Checker<'_> {
                 Entailment::Holds(steps) => steps,
                 // The call's own obligation reports a missing conformance.
                 Entailment::Missing => return Ok(()),
+                // A parameter whose type was refused leaves an unknown that its report explains.
+                Entailment::Unknown
+                    if info
+                        .params
+                        .iter()
+                        .any(|param| matches!(param.ty, Ty::Error)) =>
+                {
+                    return Ok(());
+                }
                 Entailment::Unknown => {
                     return self.report_unsettled_witness(expr, &info.name, witness, written);
                 }

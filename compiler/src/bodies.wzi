@@ -1134,7 +1134,7 @@ fn finish(c: inout Checker) {
     body.marks = c.marks
     for (index, pending) in c.calls.entries {
         let site = NodeId(index)
-        let settled = settled_call(&c, &memo, pending, site)
+        let settled = settled_call(&c, &memo, pending, site, ended: true)
         if recovered.contains(index) {
             continue
         }
@@ -1399,12 +1399,14 @@ fn call_text(c: Checker, found: typed.Call) -> String {
     parts.join(" ")
 }
 
-/// A call's facts with its types resolved, and the evidence for each of its target's bounds.
+/// A call's facts with its types resolved, and the evidence for each of its target's bounds; a
+/// body that `ended` learns nothing more about a type still unknown.
 fn settled_call(
     c: inout Checker,
     memo: inout Map<Int, TypeId>,
     pending: Pending,
     site: NodeId,
+    ended: Bool,
 ) -> typed.Call {
     var type_args = List<TypeId>()
     for ty in pending.type_args {
@@ -1424,6 +1426,16 @@ fn settled_call(
     }
     let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
     var evidence = List<typed.Evidence>()
+    // A parameter whose type was refused leaves an unknown that its report explains.
+    var asking = match pending.callee {
+        CallsFunction(id) if !c
+            .world
+            .fns[id]
+            .signature
+            .params
+            .any(fn(param) { is_failed(&c, param.ty) }) => Some(c.world.fns[id].name)
+        _ => None
+    }
     for witness in pending.witnesses {
         let subject = type_args.get(witness.param) ?? c.world.types.failed()
         let wanted = witness
@@ -1451,7 +1463,29 @@ fn settled_call(
                 )
                 evidence.push(typed.Evidence.Unmet)
             }
-            entail.Entailment.Unknown => evidence.push(typed.Evidence.Unmet)
+            entail.Entailment.Unknown => {
+                let open =
+                    ended
+                        && (
+                            infer.unsolved(c.infer, &c.world.types, subject)
+                                || wanted.any(
+                                    fn(arg) {
+                                        infer.unsolved(c.infer, &c.world.types, arg)
+                                    },
+                                )
+                        )
+                if let (true, Some(name)) = (open, asking) {
+                    let interface_name = c.world.interfaces[witness.wanted].name
+                    error_at(
+                        &c,
+                        "cannot-infer",
+                        site,
+                        "the type here can't be inferred, and `{name}` needs it to choose a conformance to `{interface_name}`: annotate it",
+                    )
+                    asking = None
+                }
+                evidence.push(typed.Evidence.Unmet)
+            }
         }
     }
     let callee = match pending.callee {
@@ -2861,7 +2895,7 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
             false
         }
         LoopStmt => {
-            let body = view.child(c.s, statement, Block) ?? return false
+            let body = view.child(c.s, statement, Block) ?? return true
             let ty = loop_body(&c, body)
             discard_body(&c, body, ty)
             !breaks_out(c, body)
@@ -6781,7 +6815,7 @@ fn settles(c: inout Checker, node: NodeId, before: Mark) -> Bool {
     }
     var memo = Map<Int, TypeId>()
     if let Some(pending) = c.calls.entries[node.index] {
-        let _ = settled_call(&c, &memo, pending, node)
+        let _ = settled_call(&c, &memo, pending, node, ended: false)
     }
     check_requirements(&c, &memo, before.requirements)
     check_interpolations(&c, &memo, before.interpolations)

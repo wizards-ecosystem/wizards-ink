@@ -667,7 +667,7 @@ impl Checker<'_> {
             let mut ambient = set.iter().copied().filter(|id| {
                 !matches!(
                     world.builtin(*id).written.kind,
-                    wizir::builtin::Builtin::Cap(_)
+                    wizir::builtin::Builtin::Cap(op) if !op.is_ambient()
                 )
             });
             if let (Some(only), None) = (ambient.next(), ambient.next()) {
