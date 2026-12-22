@@ -1296,12 +1296,11 @@ impl Machine<'_> {
 
     fn store_failure(&mut self, scope: u32, failure: Box<Failure>, contained: bool) {
         let state = self.scope_mut(scope);
-        match &mut state.failure {
-            Some(primary) => primary.suppress(*failure),
-            None => {
-                state.contained = contained;
-                state.failure = Some(failure);
-            }
+        if let Some(primary) = &mut state.failure {
+            primary.suppress(*failure);
+        } else {
+            state.contained = contained;
+            state.failure = Some(failure);
         }
     }
 
