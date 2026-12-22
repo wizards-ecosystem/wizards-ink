@@ -1,0 +1,72 @@
+// run
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+fn grown(values: List<Int>) -> List<Int> {
+    var values = values
+    values.push(values.len())
+    values
+}
+
+fn passed<resource T>(value: T, f: fn(T) -> T) -> T {
+    let held = value
+    f(held)
+}
+
+fn by_field<resource T>(pair: Pair<T>, f: fn(T) -> T) -> Pair<T> {
+    let first = f(pair.first)
+    let second = f(pair.second)
+    Pair(first: second, second: first)
+}
+
+fn by_pattern<resource T>(pair: Pair<T>, f: fn(T) -> T) -> Pair<T> {
+    match pair {
+        Pair(first: first, second: second) => Pair(first: f(second), second: f(first))
+    }
+}
+
+fn by_default<resource T>(value: T?, made: fn() -> T, f: fn(T) -> T) -> T {
+    let found = value ?? made()
+    f(found)
+}
+
+fn by_loop<resource T>(values: List<T>, f: fn(T) -> T) -> List<T> {
+    var found = List<T>()
+    for value in values {
+        found.push(f(value))
+    }
+    found
+}
+
+fn by_try<resource T, resource E>(value: Result<T, E>, f: fn(T) -> T) -> Result<T, E> {
+    let found = try value
+    Ok(f(found))
+}
+
+fn by_task<resource T: Transfer>(value: T) -> T {
+    scope {
+        let task = spawn passed(value, fn(value) { value })
+        task.join()
+    }
+}
+
+fn main() uses io {
+    print("{passed([1], grown)}")
+    let base = [1]
+    let longer = passed(base, grown)
+    print("{longer} {base}")
+    print("{by_task(base)}")
+    let pair = by_field(Pair(first: [1], second: [2, 2]), grown)
+    print("{pair.first} {pair.second}")
+    let turned = by_pattern(pair, grown)
+    print("{turned.first} {turned.second}")
+    print("{by_default(Some([3]), fn() { [4] }, grown)}")
+    print("{by_default(None, fn() { [4] }, grown)}")
+    print("{by_loop([[1], [2, 2]], grown)}")
+    let kept: Result<List<Int>, List<String>> = Ok([5])
+    let lost: Result<List<Int>, List<String>> = Err(["lost"])
+    print("{by_try(kept, grown)} {by_try(lost, grown)}")
+    print("{grown(by_task([6]))}")
+}

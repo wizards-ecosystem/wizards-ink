@@ -503,22 +503,40 @@ pub fn strengthen_inout_seating(
     }
 }
 
-/// A by-value argument may be lent when the callee only reads it; a parameter the callee's
-/// cleanup releases, one held to its return ([ADR-0209]), owns its argument.
+/// A by-value argument may be lent when the callee only reads it; a parameter the callee moves
+/// out of, or one its cleanup releases at its return ([ADR-0209]), owns its argument.
 pub(crate) fn borrowable_params(bodies: &[Body], tables: Tables<'_>) -> Vec<Vec<bool>> {
     bodies
         .iter()
         .map(|body| {
-            let cleaned = cleaned_slots(body, tables);
+            let owned = consumed_slots(body, tables);
             body.params
                 .iter()
                 .enumerate()
                 .map(|(reg, param)| {
                     !param.ownership.is_linear()
                         && param.mode == ParamMode::ByValue
-                        && !cleaned.contains(&(reg as Reg))
+                        && !owned.contains(&(reg as Reg))
                 })
                 .collect()
+        })
+        .collect()
+}
+
+/// The registers a body's cleanup releases or its code moves a value or a part out of.
+fn consumed_slots(body: &Body, tables: Tables<'_>) -> Vec<Reg> {
+    body.code
+        .iter()
+        .flat_map(|op| {
+            let cleanup = matches!(op, Op::Cleanup(..));
+            op.effects(tables)
+                .accesses
+                .into_iter()
+                .filter(move |(_, access)| {
+                    matches!(access, Access::Take(_) | Access::Update(_))
+                        || cleanup && access.reads()
+                })
+                .map(|(reg, _)| reg)
         })
         .collect()
 }
