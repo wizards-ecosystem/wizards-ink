@@ -874,8 +874,8 @@ repository's access controls. This exercises the build without spending a versio
 
 On a public tag, the GitHub Release assets are published **before** the `crates-io` job.
 Only after both succeed can `approve-site` attest and retain the site archive in the
-`production` environment. That step does not deploy the site. A tag in a private
-repository skips both `crates-io` and `approve-site`; a manual rehearsal never tests
+`production` environment. That step does not deploy the site. Every
+release run in a private repository fails in its first job; a manual rehearsal never tests
 registry publication.
 
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
@@ -895,8 +895,10 @@ reproducibility still has to hold across candidate and release builds: a changed
 blocks promotion and requires a corrected candidate process. Neither archive metadata
 normalization nor the existing-release comparison permits replacing the rehearsed bytes.
 
-The CI matrix in `.github/workflows/ci.yml` runs three operating systems so a platform
-difference appears before a release tag does.
+`.github/workflows/ci.yml` checks x86-64 Linux, the one host a release offers, before anything is
+built. `.github/workflows/platforms.yml` runs the workspace tests, the standalone package and the
+runtime benchmarks on Windows and macOS on request, so a platform difference there blocks G-139 and
+not a release.
 
 The compiler also type-checks for `wasm32-unknown-unknown` with its native backend `cfg`'d
 out, which is what a browser playground would need, and CI runs `cargo clippy` on that target,

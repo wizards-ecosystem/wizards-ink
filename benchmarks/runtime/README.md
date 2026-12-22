@@ -54,7 +54,7 @@ samples beside it, so the cost of parsing, checking and compiling is visible.
 suite ([benchmarks/README.md](../README.md)). A row where Wizzy loses is published with its cause. A VM
 sample is one run minus parse and check: it includes compiling the program to bytecode, and the Rust
 sample has no such step. `zstd_binding` builds `libzstd` from the vendored sources in
-`crates/wizc/tests/fixtures/native/zstd` with `cc`, on Linux only. Actors wait on M6.
+`crates/wizc/tests/fixtures/native/zstd` with `cc`, or with MinGW's `gcc` on Windows. Actors wait on M6.
 
 Each workload outside `host/` takes its size as an optional argument and runs the full workload
 without one. The corpus runs each once at the small size its `// args:` line names,

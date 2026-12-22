@@ -46,12 +46,12 @@ toolchain runs. A crate version names the gate it corresponds to
 | Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-one semantic and thirty-three ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity and effect result, with flat byte and owner floors across seven workloads; the [retention soak](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c) and the nightly compiler-memory job qualify them at `80cf76c`, within one release run on one machine, the laptop runner |
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/os-userland.md#scalar-compiler-handoff) names the evidence its qualification needs, and the runner for it is not built | The pinned two-clean-build qualification and its runner, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate and Foundation Gate 1 remain open |
 
-[CI](.github/workflows/ci.yml) runs on request or at release. Its test and standalone
-jobs run on self-hosted Linux and add GitHub-hosted Windows and macOS only in a public
-repository. [Pull request checks](.github/workflows/pr.yml) run only in a public repository.
-The [site build](.github/workflows/site.yml) runs on self-hosted Linux on request. No
-self-hosted runner has been online since 2026-12-14, so the Linux jobs do not start.
-These definitions do not qualify a host.
+Every workflow runs on GitHub's standard runners, and only while the repository is public.
+[CI](.github/workflows/ci.yml) runs the Linux checks on request or at release,
+[platforms](.github/workflows/platforms.yml) reruns the host-dependent checks on Windows and macOS on
+request, the [site build](.github/workflows/site.yml) runs on request, and
+[pull request checks](.github/workflows/pr.yml) run on each pull request. The platforms workflow has
+not run yet. These definitions do not qualify a host.
 
 The [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and
 the Linux reference host's retained compiler-memory, AddressSanitizer, soak, coverage,

@@ -44,7 +44,8 @@ further routing change, including the `www` redirect, before making it.
 
 ### 1. Rehearse the candidate
 
-1. Dispatch the manual release workflow at C with the intended tag. Download
+1. Make the repository public if it is not: the release workflow, a rehearsal included, stops in
+   its first job while it is private. Dispatch the manual release workflow at C with the intended tag. Download
    `release-rehearsal-v<version>` and `wizzy-site-preview` from that run.
 2. Complete the installation and agent rehearsals using those exact archives, and run
    `python3 scripts/verify.py bootstrap --out <new-directory>` at C from a clean checkout on
@@ -66,8 +67,7 @@ further routing change, including the `www` redirect, before making it.
    for the `release` environment used by crates.io Trusted Publishing.
 2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
    to C, to the exact rehearsal archives and to the bootstrap of C.
-3. Make the repository public if it is not: a release tag pushed while it is private fails in
-   the first job. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
+3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
    archive set with the rehearsal manifest before public attestation and publication.
    Review and approve the `approve-site` job after the GitHub Release and crates.io
    jobs finish and the candidate preview passes. This job attests and retains

@@ -166,8 +166,8 @@ A manual `workflow_dispatch` run uses its optional `evidence_commit` input, inde
 of the public-tag variable. Without one, the job succeeds with the explicit status
 `not-required-unverified` and the build-only rehearsal remains available. Manual runs
 never publish GitHub Releases, crates, or public attestations. Providing E to a manual run
-validates it fully and compares the resulting archives. A tag pushed to a private repository
-fails in the first job. Skipping archive comparison requires the explicit unverified mode wired
+validates it fully and compares the resulting archives. In a private repository
+every release run, manual or tagged, fails in its first job. Skipping archive comparison requires the explicit unverified mode wired
 only to manual runs; summary content cannot grant it.
 
 Archive metadata is normalized, but that does not prove native binaries rebuild

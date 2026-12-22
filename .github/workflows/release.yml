@@ -40,10 +40,10 @@ jobs:
       language-level: ${{ steps.release.outputs.language_level }}
       previous-language-level: ${{ steps.release.outputs.previous_language_level }}
     steps:
-      - name: refuse a tag pushed to a private repository
-        if: github.event_name == 'push' && github.event.repository.private
+      - name: refuse a private repository
+        if: github.event.repository.private
         run: |
-          echo "::error::a release tag needs a public repository: GitHub cannot attest a private release. Delete the tag, make the repository public and push the tag again. To rehearse, run this workflow by hand."
+          echo "::error::a release and its rehearsal need a public repository: ci.yml runs only there, and GitHub cannot attest a private release. Make the repository public and start again; delete a pushed tag first and push it again."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7

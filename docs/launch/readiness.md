@@ -268,7 +268,7 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 - [ ] README, CONTRIBUTING, SECURITY, SUPPORT, the code of conduct and the templates are present.
 - [ ] Every claim in `README.md`, `STATUS.md` and the site is true at that commit, and none says the
   repository is private or that publication waits on a gate.
-- [ ] A pull request never runs on the self-hosted runner.
+- [ ] A pull request runs only on GitHub's own runners, with a read-only token and no secret.
 - [ ] The owner has inspected the retained synthetic agent tasks and approved publication
   of their prompts, transcripts, project snapshots, and graders before they are pushed.
   Evidence branches share the repository's visibility.

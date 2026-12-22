@@ -22,7 +22,7 @@ is written to produce.
 `VERSION` is the toolchain's version without the tag's `v`, and `TARGET` is one of the
 two targets on [Downloads](../../downloads/). The release workflow attests every file in the
 table, `SHA256SUMS` included, through GitHub's artifact attestations. It does so only for a
-tag pushed while the repository is public. A tag pushed to a private repository fails, and a
+tag pushed while the repository is public. The workflow fails in a private repository, and a
 manual rehearsal publishes and attests nothing.
 
 On a public tag the workflow refuses to attest or publish unless every archive is byte for
