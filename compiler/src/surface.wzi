@@ -66,12 +66,13 @@ pub fn check(
     packages: List<String>,
     json: Int,
     solved: traits.Solved,
+    nonescaping: Map<Int, List<Bool>>,
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
     opaque_contracts(found, own, traits.table(solved, Trait.Copy, module), &out)
     overloads(&found, module, own, json, &out)
     public_surface(found, module, own, &out)
-    conformances(&found, module, own, packages, json, &out)
+    conformances(&found, module, own, packages, json, nonescaping, &out)
     holds.closes(&found, module, own.defs, own.fns, json, &out)
     out
 }
@@ -423,6 +424,7 @@ fn conformances(
     own: Rows,
     packages: List<String>,
     json: Int,
+    nonescaping: Map<Int, List<Bool>>,
     out: inout List<Diagnostic>,
 ) {
     for index in own.conformances {
@@ -468,7 +470,16 @@ fn conformances(
         let requirements = found.interfaces[contract].requirements
         for at in 0..requirements.len() {
             if let Some(Some(implementation)) = info.implementations.get(at) {
-                mismatch(&found, info, target, contract, at, implementation, &out)
+                mismatch(
+                    &found,
+                    info,
+                    target,
+                    contract,
+                    at,
+                    implementation,
+                    nonescaping[implementation] ?? [],
+                    &out,
+                )
             }
         }
     }
@@ -612,6 +623,7 @@ fn mismatch(
     contract: Int,
     at: Int,
     implementation: Int,
+    nonescaping: List<Bool>,
     out: inout List<Diagnostic>,
 ) {
     let requirement = found.interfaces[contract].requirements[at]
@@ -662,6 +674,12 @@ fn mismatch(
                     let shown_given = found.display(function.generics.names, param.ty)
                     found_message = Some(
                         "{lead}: its parameter `{label}` is `{shown_given}`, and the requirement's, read for this conformance, is `{shown_wanted}`",
+                    )
+                } else if found.types.callable(expected.ty)
+                    && found.types.callable(param.ty)
+                    && !(nonescaping.get(index) ?? false) {
+                    found_message = Some(
+                        "{lead}: its parameter `{label}` is a function the requirement lends for the call, and this stores, returns or captures it",
                     )
                 }
             }

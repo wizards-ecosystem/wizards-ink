@@ -5,6 +5,7 @@ import codecs
 import effect_rows
 import entail
 import entail.Entailment
+import escape
 import generated
 import foreign
 import foreign_trees
@@ -113,6 +114,8 @@ pub struct Declared {
     diagnostics: List<List<Diagnostic>>
     /// The derived traits, solved once over the declarations.
     solved: traits.Solved
+    /// Which parameters of each function written with a body do not escape it, by function.
+    nonescaping: Map<Int, List<Bool>>
 }
 
 pub fn declare(
@@ -190,10 +193,19 @@ pub fn declare(
             json = module_of(d, index)
         }
     }
+    let nonescaping = lent_parameters(&d)
     let rows = surface.rows(d.world)
     for index in 0..d.units.len() {
         let module = module_of(d, index)
-        let found = surface.check(&d.world, module, rows[module], packages, json, solved)
+        let found = surface.check(
+            &d.world,
+            module,
+            rows[module],
+            packages,
+            json,
+            solved,
+            nonescaping,
+        )
         d.diagnostics[index].extend(found)
     }
     for index in 0..d.units.len() {
@@ -207,7 +219,24 @@ pub fn declare(
     for (module, diagnostic) in inhabited.check(d.world, &d.world.types.meter) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
-    (Declared(world: d.world, diagnostics: d.diagnostics, solved), d.units)
+    (Declared(world: d.world, diagnostics: d.diagnostics, solved, nonescaping), d.units)
+}
+
+fn lent_parameters(d: inout Declarer) -> Map<Int, List<Bool>> {
+    var found = Map<Int, List<Bool>>()
+    for at in 0..d.world.fns.len() {
+        let function = d.world.fns[at]
+        let module = function.module - d.world.hosts
+        if let (Some(body), Some(unit)) = (function.body, d.units.get(module)) {
+            let names = function.signature.params.map(fn(param) { param.label })
+            let size = unit.syntax.tree.size[body.index]
+            if !d.world.types.meter.charge(size * names.len(), 0) {
+                break
+            }
+            found[at] = escape.nonescaping(unit.syntax, body, names)
+        }
+    }
+    found
 }
 
 /// Each conformance's place among its interface's, in declaration order.

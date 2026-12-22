@@ -6,7 +6,6 @@ import declare
 import declare.Unit
 import effect_rows
 import entail
-import escape
 import exclusivity
 import exhaust
 import exhaust.Arm
@@ -312,6 +311,7 @@ pub fn check_program(
     units: List<Unit>,
     dump_count: Int,
     solved: traits.Solved,
+    nonescaping: Map<Int, List<Bool>>,
     order: List<Int>,
     demand: Demand,
 ) -> Program {
@@ -331,18 +331,6 @@ pub fn check_program(
         declared.tests[(found.tests[at].module, found.tests[at].node.index)] = at
     }
     let hosts = found.hosts
-    var nonescaping = Map<Int, List<Bool>>()
-    for at in 0..found.fns.len() {
-        let module = found.fns[at].module - hosts
-        if let (Some(body), Some(unit)) = (found.fns[at].body, units.get(module)) {
-            let names = found.fns[at].signature.params.map(fn(param) { param.label })
-            let size = unit.syntax.tree.size[body.index]
-            if !found.types.meter.charge(size * names.len(), 0) {
-                break
-            }
-            nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
-        }
-    }
     let first = units.get(0) ?? return Program(world: found, modules: [], nonescaping)
     var c = checker(
         found,
@@ -6165,10 +6153,15 @@ fn ordinal(count: Int) -> String {
     "{count}{suffix}"
 }
 
-/// Whether parameter `slot` of `target` does not escape, so a closure passed to it is lent.
+/// Whether a closure passed to parameter `slot` of `target` is lent for the call.
 fn lends(c: Checker, target: Target, slot: Int) -> Bool {
     match target {
         Declared(id) => (c.nonescaping[id] ?? []).get(slot) ?? false
+        Required(contract, requirement, _, _) => {
+            let signature =
+                c.world.interfaces[contract].requirements[requirement].signature
+            c.world.types.callable(signature.params[slot].ty)
+        }
         _ => false
     }
 }
