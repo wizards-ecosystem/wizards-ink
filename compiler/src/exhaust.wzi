@@ -445,7 +445,7 @@ fn ask(search: inout Search, world: inout World, pattern: Int, ty: TypeId) {
     search.witness = []
     search.steps = [Eval(0, [pattern], [ty])]
     while let Some(step) = search.steps.pop() {
-        if !world.types.meter.charge(4, 64) {
+        if !world.types.meter.charge(16, 128) {
             return
         }
         run(&search, &world, step)
@@ -524,7 +524,7 @@ fn eval(
     types: List<TypeId>,
 ) {
     search.useful = false
-    if !world.types.meter.charge(patterns.len(), 16 * patterns.len()) {
+    if !world.types.meter.charge(4 * patterns.len(), 32 * patterns.len()) {
         return
     }
     let head =
@@ -649,12 +649,13 @@ fn child(
     if let Some(found) = known {
         return found
     }
+    let _ = world.types.meter.charge(64, 512)
     let made = search.nodes.len()
     search
         .nodes
         .push(Node(rows: [], ctor, arity, children: Map<Ctor, Int>(), default: None))
     for row in search.nodes[node].rows {
-        if !world.types.meter.charge(1, 0) {
+        if !world.types.meter.charge(4 + arity, 0) {
             break
         }
         if let Some(next) = specialized_row(&search, row, ctor, arity) {
@@ -757,7 +758,8 @@ fn expanded(search: inout Search, world: inout World, row: List<Int>) -> List<Li
     while let Some(head) = pending.pop() {
         match search.patterns[head] {
             Alternatives(alternatives) => pending.extend(alternatives.reversed())
-            _ if !world.types.meter.charge(row.len(), 32 + 8 * row.len()) => return found
+            _ if !world.types.meter.charge(8 + 4 * row.len(), 64 + 32 * row.len()) =>
+                return found
             _ => {
                 var expanded_row = [head]
                 expanded_row.extend(tail(row))
