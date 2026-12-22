@@ -49,7 +49,8 @@ Every workflow runs on GitHub's standard runners, and only while the repository 
 [CI](.github/workflows/ci.yml) runs the Linux checks on request or at release,
 [platforms](.github/workflows/platforms.yml) reruns the host-dependent checks on Windows and macOS on
 request, the [site build](.github/workflows/site.yml) runs on request, and
-[pull request checks](.github/workflows/pr.yml) run on each pull request. The
+[pull request checks](.github/workflows/pr.yml) run on each pull request.
+[Verify](.github/workflows/verify.yml) runs the landing check, the deep checks and the night on request. The
 [run list](https://github.com/wizards-ecosystem/wizards-ink/actions) shows which have run. These
 definitions do not qualify a host.
 
@@ -57,7 +58,7 @@ The [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows
 the Linux reference host's retained compiler-memory, AddressSanitizer, soak, coverage,
 fuzz and Miri results at `80cf76c`. No Actions run is bound to that revision. Coverage
 has since retired ([ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)).
-Current [overnight checks](CONTRIBUTING.md#checks-run-in-tiers) run outside Actions.
+Current [overnight checks](CONTRIBUTING.md#checks-run-in-tiers) run on a Linux build host or in Actions, except the benchmarks.
 Hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete

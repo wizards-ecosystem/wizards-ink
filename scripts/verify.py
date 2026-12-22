@@ -9,9 +9,10 @@ a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
-with the previous night. `fixed-point` does the same for the eleven checks of ADR-0225 item 1 and lists
-each one's result. `ci --job NAME` runs the CI jobs by name; the workflows install toolchains and
-check nothing of their own. `--dry` prints a plan and runs nothing.
+with the previous night. `fixed-point` does the same for the eleven
+checks of ADR-0225 item 1 and lists each one's result. `ci --job NAME` runs the CI jobs by name and `deep --job NAME` the deep checks;
+the workflows install toolchains and check nothing of their own. `plan` prints the checks verify.yml runs,
+one hosted runner each. `--dry` prints a plan and runs nothing.
 """
 
 from __future__ import annotations
@@ -262,6 +263,24 @@ def tool_frontends(root: Path) -> str | None:
     return None
 
 
+def staged_wizzy(root: Path) -> str | None:
+    """The toolchain a release ships, whose `wzi` the Wizzy compiler built, checks its own source and drives the package interop."""
+    with TemporaryDirectory(prefix="wizzy-staged-") as directory:
+        toolchain = Path(directory) / "toolchain"
+        for step in (
+            (PY, "scripts/toolchain.py", str(toolchain), "--frontend", "wizzy"),
+            (str(toolchain / "bin" / "wzi"), "check", "--deny-warnings", "compiler"),
+            (
+                "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wzi", "--test", "package_interop",
+                "--", "run_and_test", "a_failure_at_any",
+            ),
+        ):
+            print(f"$ {shown(step)}", flush=True)
+            if run_step(step):
+                return f"failed: {shown(step)}"
+    return None
+
+
 def sweep(*names: str) -> Command:
     return (*TEST, "-p", "wizc", "--test", "corpus", "--", "--ignored", *names)
 
@@ -318,6 +337,14 @@ DEEP: dict[str, tuple[Step, ...]] = {
     "packages": (
         (*TEST, "-p", "wizc", "--test", "packages", "--test", "package_interop"),
         (*TEST, "-p", "wzi", "--test", "packages", "--test", "package_interop", "--test", "package_diff", "--test", "supply_chain"),
+    ),
+    "portable-runtime": JOBS["portable-runtime"],
+    "staged-wizzy": (staged_wizzy,),
+    # A release builds the site with a version, which the public documentation build refuses, so CI's `site` job leaves it out.
+    "site": (
+        *JOBS["site"],
+        ("env", "SITE_PUBLIC=docs", "pnpm", "--dir", "site", "build"),
+        ("env", "SITE_PUBLIC=docs", "pnpm", "--dir", "site", "links:internal"),
     ),
 }
 
@@ -396,8 +423,21 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("compiler/src/entail.wzi", ("bodies-stage",)),
     ("compiler/src/exhaust.wzi", ("bodies-stage",)),
     ("compiler/src/inhabited.wzi", ("bodies-stage",)),
-    ("Cargo.toml", ("seam",)),
-    ("crates/*/Cargo.toml", ("seam",)),
+    ("crates/wzi/src/*", ("frontends",)),
+    ("crates/wizc/src/api*", ("frontends",)),
+    ("crates/wizc/src/service*", ("frontends",)),
+    ("crates/wizhost/*", ("frontends", "staged-wizzy")),
+    ("crates/wizbin*", ("staged-wizzy",)),
+    ("compiler/src/*", ("staged-wizzy",)),
+    ("scripts/toolchain.py", ("staged-wizzy",)),
+    ("crates/*.rs", ("portable-runtime",)),
+    ("Cargo.lock", ("portable-runtime",)),
+    ("Cargo.toml", ("seam", "portable-runtime")),
+    ("crates/*/Cargo.toml", ("seam", "portable-runtime")),
+    ("site/*", ("site",)),
+    ("examples/site/*", ("site",)),
+    ("editors/vscode/*", ("site",)),
+    ("*.md", ("site",)),
     ("crates/wizc/src/package*", ("packages",)),
     ("crates/wizexec/src/package.rs", ("packages",)),
     ("crates/wizhost/src/registry.rs", ("packages",)),
@@ -441,15 +481,21 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
-def soak(toolchain: Path) -> tuple[Command, ...]:
+# `sweeps` runs the ignored tests whose name holds SWEPT and `soak` all the others, so together they run every one.
+SWEPT = "every_"
+STAGED_TESTS = tuple(
+    word for name in (LINKED_EXECUTABLES, LINKED_COMPONENT, BOOTSTRAP, GENERATIONS) for word in ("--skip", name)
+)
+
+
+def soak(toolchain: Path, *skipped: str) -> tuple[Command, ...]:
     executables = ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES)
     images = tuple(
         (*TEST, "-p", "wizc", "--test", target, "--", "--ignored", "--exact", name) for target, name in IMAGE_SOAKS
     )
     return (
         (
-            *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
-            "--skip", BOOTSTRAP, "--skip", GENERATIONS, "--nocapture",
+            *SOAK, *skipped, *STAGED_TESTS, "--nocapture",
         ),
         linked_component(toolchain),
         executables,
@@ -459,7 +505,7 @@ def soak(toolchain: Path) -> tuple[Command, ...]:
 
 
 def fuzz(toolchain: Path) -> Command:
-    return on_frontend(toolchain, (PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"))
+    return on_frontend(toolchain, (PY, "scripts/fuzz_matrix.py", "--jobs", str(min(8, os.cpu_count() or 1)), "--seconds-per-target", "3000"))
 
 
 def stage_frontend(toolchain: Path) -> Command:
@@ -468,7 +514,7 @@ def stage_frontend(toolchain: Path) -> Command:
 
 def soak_job(_: Path, temporary: Path) -> tuple[Command, ...]:
     toolchain = temporary / "soak"
-    return (stage_frontend(toolchain), *soak(toolchain), *frontend_gates(toolchain), image_mutants(toolchain, 3000))
+    return (stage_frontend(toolchain), *soak(toolchain, "--skip", SWEPT), *frontend_gates(toolchain), image_mutants(toolchain, 3000))
 
 
 def fuzz_job(_: Path, temporary: Path) -> tuple[Command, ...]:
@@ -480,7 +526,19 @@ def bootstrap_job(evidence: Path, _: Path) -> tuple[Command, ...]:
     out = str(evidence / "bootstrap")
     return (
         (PY, "scripts/verify.py", "bootstrap", "--out", out),
-        (PY, "scripts/verify.py", "generations", out, "--asan"),
+        (PY, "scripts/verify.py", "generations", out),
+    )
+
+
+# Under the sanitizer the comparison runs in parts, each on its own bootstrap, to stay inside a hosted runner's six hours.
+ASAN_PARTS = 3
+
+
+def sanitized_part(part: int, directory: Path, _: Path) -> tuple[Command, ...]:
+    out = str(directory / "bootstrap")
+    return (
+        (PY, "scripts/verify.py", "bootstrap", "--out", out),
+        (PY, "scripts/verify.py", "generations", out, "--asan", "--part", f"{part}/{ASAN_PARTS}"),
     )
 
 
@@ -503,8 +561,13 @@ Job = tuple[Command, ...] | Callable[[Path, Path], tuple[Command, ...]]
 
 NIGHT: dict[str, Job] = {
     "fuzz": fuzz_job,
+    "sweeps": ((*SOAK, SWEPT, *STAGED_TESTS, "--nocapture"),),
     "soak": soak_job,
     "bootstrap": bootstrap_job,
+    **{
+        f"bootstrap-asan-{part}": functools.partial(sanitized_part, part)
+        for part in range(1, ASAN_PARTS + 1)
+    },
     "seed": seed_job,
     "asan": (ASAN,),
     "miri": MIRI,
@@ -564,6 +627,10 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
         ),
     ),
 }
+
+# A benchmark needs a quiet named machine (ADR-0171).
+HOSTED_NIGHT = tuple(name for name in NIGHT if name != "bench")
+HOSTED = ("changed", "land", "night", *DEEP, *HOSTED_NIGHT)
 
 PASSED = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;", re.MULTILINE)
 CUSTOM_PASSED = re.compile(r"^test \S+ \.\.\. ok$", re.MULTILINE)
@@ -646,7 +713,7 @@ def run_step(step: Step) -> int:
 
 
 def require_unfiltered() -> None:
-    for name in ("WIZZY_CASES", "WIZZY_COMPILER", "WIZZY_BLESS", "WIZZY_FRONTEND"):
+    for name in ("WIZZY_CASES", "WIZZY_PART", "WIZZY_COMPILER", "WIZZY_BLESS", "WIZZY_FRONTEND"):
         if name in os.environ:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
@@ -685,6 +752,23 @@ def changed(args: argparse.Namespace) -> int:
         return 0
     require_unfiltered()
     return execute("changed", plan)
+
+
+def plan(args: argparse.Namespace) -> int:
+    chosen: dict[str, str] = {}
+    for name in args.checks:
+        if name == "changed":
+            paths = changed_paths(args.since)
+            if not paths:
+                raise VerifyError(f"nothing changed since {args.since}; name the checks or another --since")
+            named = tuple(deep_checks(paths))
+            print(f"{len(paths)} changed path(s); deep checks: {', '.join(named) or 'none'}", file=sys.stderr)
+        else:
+            named = HOSTED_NIGHT if name == "night" else (name,)
+        for check in named:
+            chosen[check] = "land" if check == "land" else f"{'deep' if check in DEEP else 'night'} --job {check}"
+    print(json.dumps([{"check": check, "command": command} for check, command in chosen.items()]))
+    return 0
 
 
 def linked_component(toolchain: Path) -> Command:
@@ -799,8 +883,9 @@ def generations(args: argparse.Namespace) -> int:
         (*ASAN_ENV, *ASAN_CORPUS, "--profile", "fuzz") if args.asan
         else (*TEST, "--workspace", "--test", "corpus")
     )
+    part = (f"WIZZY_PART={args.part}",) if args.part else ()
     compare = (
-        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}", *runner,
+        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}", *part, *runner,
         "--", "--ignored", "--exact", GENERATIONS, "--nocapture",
     )
     host = out / "toolchain" / "bin" / f"wzi{bootstrap_artifacts.EXE}"
@@ -809,7 +894,7 @@ def generations(args: argparse.Namespace) -> int:
          str(out / "builds" / directory / f"{stage}{bootstrap_artifacts.EXE}"))
         for directory, stage in (("first", "A"), ("first", "B"), ("second", "C"))
     )
-    plan = (*frontends, compare)
+    plan = (compare,) if args.part else (*frontends, compare)
     if args.dry:
         for step in plan:
             print(shown(step))
@@ -865,8 +950,8 @@ def land(args: argparse.Namespace) -> int:
     return execute("land", LAND)
 
 
-def ci(args: argparse.Namespace) -> int:
-    plan = tuple(step for job in args.job for step in JOBS[job])
+def named_jobs(args: argparse.Namespace) -> int:
+    plan = tuple(step for job in args.job for step in args.table[job])
     if args.dry:
         for step in plan:
             print(shown(step))
@@ -1011,7 +1096,9 @@ def described(check: dict) -> str:
 def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None:
     previous = json.loads((previous_dir / "manifest.json").read_text(encoding="utf-8")) if previous_dir else None
     before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
-    lines = [f"# {manifest['kind'].capitalize()} {manifest['revision'][:12]}: {manifest['status']}", ""]
+    names = [job["name"] for job in manifest["jobs"]]
+    only = "" if manifest["kind"] == "fixed-point" or set(names) == set(NIGHT) else f", only {', '.join(names)}"
+    lines = [f"# {manifest['kind'].capitalize()} {manifest['revision'][:12]}{only}: {manifest['status']}", ""]
     lines.append(f"{manifest['host']}, {manifest['started']} to {manifest['finished']}.")
     if previous:
         lines.append(f"Previous run: {previous['revision'][:12]} ({previous['status']}), {previous['finished']}.")
@@ -1162,7 +1249,7 @@ def gather(kind: str, jobs: dict[str, Job], suffix: str, args: argparse.Namespac
     out = args.out / label
     if (out / "manifest.json").exists() and not args.force:
         if json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("status") == "pass":
-            print(f"{kind}: {revision} already passed; nothing to run")
+            print(f"{kind}: {label} already passed; nothing to run")
             return 0
     if "seed" in jobs:
         try:
@@ -1248,6 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
     one = moments.add_parser("generations", parents=[dry], help="compare retained A, B, C and B on the VM")
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
+    one.add_argument("--part", help="compare only part K of N of the corpus, as K/N, and no frontend session")
     one.set_defaults(run=generations)
     one = moments.add_parser("seed", parents=[dry], help="rebuild the bootstrap offline from verified archives")
     one.add_argument("--against", type=Path, help="manifest.json of a clean bootstrap to match; without it, HEAD is rebuilt and recorded")
@@ -1269,9 +1357,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     one.add_argument("--replay", type=Path, help="replay.json of a clean machine, also accepted once the other checks passed")
     one.set_defaults(run=fixed_point)
-    one = moments.add_parser("ci", parents=[dry], help="run CI jobs by name")
-    one.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
-    one.set_defaults(run=ci)
+    for moment, table, about in (("ci", JOBS, "run CI jobs by name"), ("deep", DEEP, "run deep checks by name")):
+        one = moments.add_parser(moment, parents=[dry], help=about)
+        one.add_argument("--job", choices=tuple(table), action="append", required=True, help="repeatable")
+        one.set_defaults(run=named_jobs, table=table)
+    one = moments.add_parser("plan", help="the hosted jobs of the named checks, as JSON for verify.yml")
+    one.add_argument("--since", default="origin/main", help="what `changed` compares with (default origin/main)")
+    one.add_argument("checks", nargs="+", choices=HOSTED, metavar="CHECK", help=", ".join(HOSTED))
+    one.set_defaults(run=plan)
     args = parser.parse_args(argv)
     try:
         return args.run(args)
