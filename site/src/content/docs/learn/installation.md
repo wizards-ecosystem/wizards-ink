@@ -7,9 +7,10 @@ sidebar:
 
 ## Install a release archive
 
-Once a release is published, choose a platform archive on [Downloads](../../downloads/). Extract the whole
-folder and add its `bin` directory to your `PATH`. Keep any bundled libraries
-with the executables. On Windows, the files are `wzi.exe` and `wizrun.exe`.
+[GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases) lists every published
+version, and [Downloads](../../downloads/) names the archives, which are for x86-64 Linux only. While
+no version is listed, build from source as below. Extract the whole folder and add its `bin` directory to your `PATH`. Keep `bin`
+and `lib` together.
 Run `wzi --version` in a new terminal, then follow [Your first project](../first-project/).
 [Release archives](../release-archive/) lists what an archive holds and how to upgrade and remove it.
 

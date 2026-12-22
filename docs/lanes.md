@@ -33,7 +33,7 @@ The owner may overturn any holding by a record.
 - G-137: the agent comparison runs on the rehearsal's hosts and models, which the owner
   operates.
 - G-111: the baseline is a gate record the integrator holds under ADR-0218.
-- G-139: the Windows and macOS runs need hosted runners the project does not have yet
+- G-139: the Windows and macOS runs of `platforms.yml` need GitHub's runners, free once the repository is public
   ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)).
 - G-123, G-130 and G-131: launch copy waits on the content it describes.
 

@@ -18,7 +18,12 @@ import wirm.Span
 /// A copy can move only when the old value is dead on every successor. The
 /// instruction still reads it, so that change cannot alter any live-in set.
 /// A split that needs the value on only one edge releases it on the other.
+/// A shadowed binding is never moved, and neither it nor a temporary keeps a value past its last
+/// read: each is released wherever its value dies.
 pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) {
+    if b.ops.len() == 0 {
+        return
+    }
     let owners = strengthen.owners(program, b, movable)
     let kept = strengthen.retained(b, owners)
     let copies = strengthen.sites(b, kept)
@@ -26,15 +31,15 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
     let next = ownership_flow.control_edges(b)
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
     let projections = projected_bases(b)
-    let edges = splits.len() != 0 || projections.len() != 0
-    if !edges && copies.len() == 0 && snapshots.len() == 0 {
-        return
-    }
+    let shadowed = (0..b.shadows.len())
+        .to_list()
+        .filter(fn(reg) { b.shadows[reg] >= 0 })
+        .to_set()
     var flows = ownership_flow.flows_with_plans(program, b)
-    var drops = Set<Int>()
-    if edges {
-        ownership_flow.read_borrowed_roots(b, next, &flows)
-        drops = candidates(program, b, flows, owners)
+    ownership_flow.read_borrowed_roots(b, next, &flows)
+    var drops = candidates(program, b, flows, owners)
+    for reg in shadowed {
+        drops.add(reg)
     }
     var registers = drops
     for reg in copies.keys() {
@@ -57,13 +62,16 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
         let reads = projections[reg] ?? []
         let sites = copies[reg] ?? []
         let captured = snapshots[reg] ?? []
-        if splits.len() + reads.len() + sites.len() + captured.len() == 0 {
+        let dies = shadowed.contains(reg) || reg >= b.shadow_end
+        if splits.len() + reads.len() + sites.len() + captured.len() == 0 && !dies {
             continue
         }
         let live = ownership_flow.live_in(indexed, reg)
+        var moved = Set<Int>()
         for (pc, at) in captured {
             if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 move_snapshot(&program, &b, pc, at)
+                moved.add(pc)
             }
         }
         let replacements = if reg < b.params.len() {
@@ -80,17 +88,46 @@ pub fn last_uses(program: inout wirm.Program, b: inout Body, movable: Set<Int>) 
             }
             if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 wirm.set_operand_mode(&b, word, Moved)
+                if wirm.operand_at(b.words, word).place.path.index == 0 {
+                    moved.add(pc)
+                }
             }
         }
         if !drops.contains(reg) {
             continue
         }
-        for pc in reads {
-            if !live.contains(pc + 1) {
-                fallthrough[pc].push(reg)
+        let counted = if reg >= b.shadow_end {
+            Some(counted_after(b, indexed, next, reg))
+        } else {
+            None
+        }
+        let releasable =
+            fn(pc: Int) -> Bool {
+                match counted {
+                    Some(found) => found[pc]
+                    None => true
+                }
+            }
+        if dies {
+            for pc in 0..b.ops.len() {
+                if next[pc].len() == 1 && next[pc][0] == pc + 1 && !live.contains(pc + 1)
+                    && !moved.contains(pc)
+                    && holds_after(program, b, indexed.flows[pc], pc, reg)
+                    && releasable(pc) {
+                    fallthrough[pc].push(reg)
+                }
+            }
+        } else {
+            for pc in reads {
+                if !live.contains(pc + 1) {
+                    fallthrough[pc].push(reg)
+                }
             }
         }
         for pc in splits {
+            if !releasable(pc) {
+                continue
+            }
             match (live.contains(next[pc][0]), live.contains(next[pc][1])) {
                 (true, false) => taken[pc].push(reg)
                 (false, true) => fallthrough[pc].push(reg)
@@ -112,6 +149,72 @@ fn move_snapshot(program: inout wirm.Program, b: inout Body, pc: Int, at: Int) {
         list[at] = CaptureSource.Snapshot(wirm.Operand(..source, mode: Moved))
     }
     b.words[word] = wirm.capture_list(&program, list).index
+}
+
+/// Per instruction, whether temporary `reg` holds a counted value after it on every path: the
+/// value an instruction writes as its result has that instruction's class, a change to a part
+/// keeps it, and any other write leaves a value this does not know.
+fn counted_after(
+    b: Body,
+    indexed: ownership_flow.Liveness,
+    next: List<List<Int>>,
+    reg: Int,
+) -> List<Bool> {
+    let unknown = -2
+    var after = b.ops.map(fn(_) { -1 })
+    var pending = (0..b.ops.len()).to_list().reversed()
+    var queued = b.ops.map(fn(_) { true })
+    while let Some(pc) = pending.pop() {
+        queued[pc] = false
+        var held = -1
+        for previous in indexed.previous[pc] {
+            let incoming = after[previous]
+            if held == -1 {
+                held = incoming
+            } else if incoming != -1 && incoming != held {
+                held = unknown
+            }
+        }
+        let flow = indexed.flows[pc]
+        let row = b.table.rows[b.ops[pc]]
+        if row.operands.len() > 0 && row.operands[0].kind == RegArg
+            && b.words[b.starts[pc]] == reg
+            && strengthen.writes_whole(b, pc, reg) {
+            held = b.classes[pc]
+        } else if flow.replaced.contains(reg) {
+            held = unknown
+        }
+        if held != after[pc] {
+            after[pc] = held
+            for successor in next[pc] {
+                if !queued[successor] {
+                    queued[successor] = true
+                    pending.push(successor)
+                }
+            }
+        }
+    }
+    after.map(fn(code) { code == wirm.class_code(Counted) })
+}
+
+/// Whether instruction `pc` reads or writes `reg` and leaves a value in it.
+fn holds_after(program: wirm.Program, b: Body, flow: Flow, pc: Int, reg: Int) -> Bool {
+    let touched =
+        flow.reads.contains(reg) || flow.replaced.contains(reg)
+            || flow.updated.contains(reg)
+    touched
+        && (
+            !flow.replaced.contains(reg) || strengthen.writes_whole(b, pc, reg)
+                || assigns_whole(program, b, pc, reg)
+        )
+}
+
+/// Whether `pc` writes `reg` whole through a place, as a tuple assignment does.
+fn assigns_whole(program: wirm.Program, b: Body, pc: Int, reg: Int) -> Bool {
+    let operands = disposition.derived(b, pc, "assign-place") ?? return false
+    let root = wirm.root_at(b.words, disposition.word_of(b, pc, operands[0]))
+    let path = b.words[disposition.word_of(b, pc, operands[1])]
+    root == Local(Register(index: reg)) && program.paths.items[path].len() == 0
 }
 
 /// A field move can leave a shared aggregate holding the projected value. Retire the
@@ -136,6 +239,8 @@ fn projected_bases(b: Body) -> Map<Int, List<Int>> {
     found
 }
 
+/// The registers some instruction leaves counted and nothing pins. A temporary holds one value
+/// after another, so a linear one it holds elsewhere does not pin it.
 fn candidates(
     program: wirm.Program,
     b: Body,
@@ -150,7 +255,9 @@ fn candidates(
     for pc in 0..b.ops.len() {
         let plan = program.plans.items[b.unwind[pc]]
         for entry in plan.entries {
-            pinned.add(entry.slot.index)
+            if entry.slot.index < b.shadow_end {
+                pinned.add(entry.slot.index)
+            }
         }
         if let Some(reg) = plan.retiring {
             pinned.add(reg.index)
@@ -164,7 +271,9 @@ fn candidates(
             }
             Linear | Resource => {
                 for reg in ownership_flow.changes(flows[pc]) {
-                    pinned.add(reg)
+                    if reg < b.shadow_end {
+                        pinned.add(reg)
+                    }
                 }
             }
         }

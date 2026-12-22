@@ -141,6 +141,5 @@ Bootstrap Baseline and the self-hosting fixed point. The
 manual steps and approvals. Repository CI cannot perform the external account setup.
 
 Add package, playground, news, binary-install, and release-download pages only when the
-underlying systems and public artifacts exist. Enable Discussions only after deciding
-its moderation and ownership; the current community page routes people to the contribution
+underlying systems and public artifacts exist. GitHub Discussions stays off; the community page routes people to the contribution
 process and the support path.

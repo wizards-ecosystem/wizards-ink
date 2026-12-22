@@ -12,6 +12,7 @@ use wizexec::package::{PACKAGE_FILE, is_digest, portable, tree_digest};
 use crate::Refusal;
 
 const MAX_TREE_FILES: usize = 4096;
+const MAX_TREE_ENTRIES: usize = 4 * MAX_TREE_FILES;
 const MAX_TREE_BYTES: usize = 64 << 20;
 const SOURCE_DIR: &str = "src";
 pub const CACHE_DIR: &str = ".wzi/cache";
@@ -100,6 +101,7 @@ fn read_files<E: From<Refusal>>(
         ("invalid-output", "invalid-output")
     };
     let mut files = Vec::new();
+    let mut entered = 0usize;
     let mut bytes = 0usize;
     let mut pending = vec![(
         String::new(),
@@ -121,6 +123,15 @@ fn read_files<E: From<Refusal>>(
             let top = tree && prefix.is_empty();
             if top && name != PACKAGE_FILE && name != SOURCE_DIR {
                 continue;
+            }
+            entered += 1;
+            if entered > MAX_TREE_ENTRIES {
+                return Err(Refusal::new(
+                    "program-limit",
+                    label,
+                    format_args!("a package holds at most {MAX_TREE_ENTRIES} files and directories"),
+                )
+                .into());
             }
             let path = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(|error| io_at(label, &error))?;

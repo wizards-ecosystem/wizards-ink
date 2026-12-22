@@ -12,7 +12,7 @@ export const siteDescription =
   "An experimental language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
 
 export function socialImageAlt() {
-  return "The Wizard's Ink, home of Wizzy. Experimental, source-only.";
+  return "The Wizard's Ink, home of Wizzy. Experimental.";
 }
 
 export const socialImageWidth = 1200;
@@ -75,6 +75,13 @@ export function documentationIdentity(env = process.env) {
   }
 
   return { version, languageLevel, sourceCommit, released };
+}
+
+export function releaseStatus(env = process.env) {
+  const { released, version } = documentationIdentity(env);
+  return released
+    ? `Wizzy ${version} is an experimental preview release, not for production use.`
+    : "Wizzy is experimental, not for production use. GitHub Releases lists every published version; while it lists none, build Wizzy from source.";
 }
 
 // Major social crawlers do not render SVG previews.

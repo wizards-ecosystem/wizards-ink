@@ -203,7 +203,8 @@ the release at its last use, which asks the value's cached answer to "reaches a 
 bits of each heap object's count word, forgotten whenever `make_mut` hands out the payload for
 writing), and a value that reaches one stays in a shadow register that the block's cleanup
 releases; until any shadow has been filled, a block end whose only owners are shadows is one
-instruction that tests one flag. The VM's unwind, call and cleanup plans name these owners with
+instruction that tests one flag. A failure before that last use finds the value still in the
+binding's own register, and unwinding releases it in the shadow's place. The VM's unwind, call and cleanup plans name these owners with
 the linear ones, and with each evaluated temporary that may reach a channel from its write to its
 last use, in acquisition order, and the WIR-M verifier rejects a body whose plans
 disagree with one order or leave out a held binding at any exit. Every other binding is compiled

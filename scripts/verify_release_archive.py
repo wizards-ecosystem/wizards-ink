@@ -4,21 +4,22 @@
 The archive a binary user downloads is the only copy of Wizzy some of them will
 ever hold, so both licence texts, the NOTICE, the trademark policy the NOTICE
 points at, the third-party inventory and notices, and the README must be inside
-it and identical to the repository copies. This reads the final archive, not the
-directory it was packaged from. macOS executables must also match the CPU
-architecture named by the download.
+it and identical to the repository copies. So must the standard library and the
+agent skill, which the compiler reads from the tree beside it. This reads the
+final archive, not the directory it was packaged from.
 """
 
 from __future__ import annotations
 
 import argparse
 import stat
-import struct
 import sys
 import tarfile
-import zipfile
 from pathlib import Path
 
+from toolchain import RUNTIME_ARCHIVES, TARGETS, standard_sources
+
+LINK_TARGET = TARGETS["Linux", "x86_64"]
 REQUIRED = (
     "README.md",
     "LICENSE-MIT",
@@ -29,132 +30,80 @@ REQUIRED = (
     "third-party-notices.txt",
 )
 
-DARWIN_CPU_TYPES = {
-    "x86_64-apple-darwin": 0x01000007,
-    "aarch64-apple-darwin": 0x0100000C,
-}
-MACH_O_HEADER64 = struct.Struct("<8I")
-MH_MAGIC_64 = 0xFEEDFACF
-MH_EXECUTE = 2
+# Panic locations keep the source paths of the frontend an executable was built from.
+RUST_FRONTEND = b"crates/wizc/src/"
+WIZZY_FRONTEND = b"compiler/src/main.wzi"
+EXECUTABLES = ("bin/wzi", "bin/wizrun", "bin/wizfiles", "lib/wizzy/bin/wizhost", "lib/wizzy/bin/rust-lld")
+TOOLCHAIN = (
+    "lib/wizzy/toolchain.toml",
+    "lib/wizzy/COPYRIGHT.html",
+    "lib/wizzy/COPYRIGHT-library.html",
+    *(f"lib/wizzy/{LINK_TARGET}/{name}" for name in RUNTIME_ARCHIVES.values()),
+)
 
 
 class VerificationError(Exception):
     pass
 
 
-class Archive:
-    """The regular files of a ZIP or tar.gz archive, read one member at a time."""
-
-    def __init__(self, path: Path):
-        self.path = path
-        if path.name.endswith(".zip"):
-            self.opened = zipfile.ZipFile(path)
-            self.names = [info.filename for info in self.opened.infolist() if not info.is_dir()]
-        elif path.name.endswith(".tar.gz"):
-            self.opened = tarfile.open(path, "r:gz")
-            self.names = []
-            for member in self.opened.getmembers():
-                if member.isfile():
-                    self.names.append(member.name)
-                elif not member.isdir():
-                    raise VerificationError(f"{path.name} contains a non-regular member: {member.name}")
-        else:
-            raise VerificationError(f"unsupported archive name: {path.name}")
-
-    def read(self, name: str) -> bytes:
-        if isinstance(self.opened, zipfile.ZipFile):
-            return self.opened.read(name)
-        with self.opened.extractfile(name) as source:
-            return source.read()
-
-    def verify_executable(self, name: str) -> None:
-        if isinstance(self.opened, tarfile.TarFile) and not (
-            self.opened.getmember(name).mode & stat.S_IXUSR
-        ):
-            raise VerificationError(f"{self.path.name}: {name} is not executable by its owner")
-
-    def close(self) -> None:
-        self.opened.close()
+def canonical(source: Path) -> dict[str, Path]:
+    """The members an archive must hold, each with its repository copy."""
+    skill = source / "crates" / "wzi" / "skill"
+    return {
+        **{name: source / name for name in REQUIRED},
+        **{f"lib/wizzy/std/{path.name}": path for path in standard_sources(source)},
+        **{f"lib/wizzy/skill/{path.relative_to(skill).as_posix()}": path
+           for path in sorted(skill.rglob("*")) if path.is_file()},
+    }
 
 
-def darwin_target(archive_name: str) -> str | None:
-    if not archive_name.startswith("wzi-"):
-        return None
-    return next(
-        (target for target in DARWIN_CPU_TYPES if archive_name.endswith(f"-{target}.tar.gz")),
-        None,
-    )
-
-
-def verify_darwin_binary(label: str, data: bytes, target: str) -> None:
-    if len(data) < MACH_O_HEADER64.size:
-        raise VerificationError(f"{label} has a truncated Mach-O header")
-    magic, cpu, _, kind, commands, command_bytes, _, _ = MACH_O_HEADER64.unpack_from(data)
-    if magic != MH_MAGIC_64 or kind != MH_EXECUTE:
-        raise VerificationError(f"{label} is not a thin 64-bit Mach-O executable for {target}")
-    if cpu != DARWIN_CPU_TYPES[target]:
-        raise VerificationError(f"{label} has Mach-O CPU 0x{cpu:08x}, expected {target}")
-    if not commands or not 8 * commands <= command_bytes <= len(data) - MACH_O_HEADER64.size:
-        raise VerificationError(f"{label} has an invalid Mach-O load-command table")
-
-
-def verify(archive_path: Path, stem: str, source: Path, binaries: tuple[str, ...]) -> list[str]:
-    """Returns the members verified; raises VerificationError at the first defect."""
-    target = darwin_target(archive_path.name)
-    if target and archive_path.name != f"{stem}.tar.gz":
+def verify(archive_path: Path, stem: str, source: Path) -> int:
+    """Returns the number of members verified; raises VerificationError at the first defect."""
+    if archive_path.name != f"{stem}.tar.gz":
         raise VerificationError(f"{archive_path.name} does not match archive stem {stem}")
-    archive = Archive(archive_path)
-    try:
-        found = set(archive.names)
-        verified = []
-        for name in REQUIRED:
-            member = f"{stem}/{name}"
-            if member not in found:
-                raise VerificationError(f"{archive_path.name} lacks {member}")
-            if archive.read(member) != (source / name).read_bytes():
-                raise VerificationError(
-                    f"{archive_path.name}: {member} differs from the repository copy of {name}"
-                )
-            verified.append(member)
-        for binary in binaries:
-            member = f"{stem}/{binary}"
-            if member not in found:
-                raise VerificationError(f"{archive_path.name} lacks the binary {member}")
-            archive.verify_executable(member)
-            data = archive.read(member)
-            label = f"{archive_path.name}: {member}"
-            if not data:
-                raise VerificationError(f"{label} is empty")
-            if target:
-                verify_darwin_binary(label, data, target)
-            verified.append(member)
-        outside = sorted(name for name in found if not name.startswith(f"{stem}/"))
-        if outside:
-            raise VerificationError(f"{archive_path.name} has members outside {stem}/: {outside}")
-        return verified
-    finally:
-        archive.close()
+    with tarfile.open(archive_path, "r:gz") as archive:
+        members = {}
+        for member in archive.getmembers():
+            if not member.isdir() and not member.isfile():
+                raise VerificationError(f"{archive_path.name} contains a non-regular member: {member.name}")
+            if member.name != stem and not member.name.startswith(f"{stem}/"):
+                raise VerificationError(f"{archive_path.name} has a member outside {stem}/: {member.name}")
+            if member.isfile():
+                members[member.name.removeprefix(f"{stem}/")] = member
+        copies = canonical(source)
+        for name in (*copies, *EXECUTABLES, *TOOLCHAIN):
+            if name not in members:
+                raise VerificationError(f"{archive_path.name} lacks {name}")
+            if not members[name].size:
+                raise VerificationError(f"{archive_path.name}: {name} is empty")
+        for name, path in copies.items():
+            if archive.extractfile(members[name]).read() != path.read_bytes():
+                raise VerificationError(f"{archive_path.name}: {name} differs from the repository copy")
+        for name in EXECUTABLES:
+            if not members[name].mode & stat.S_IXUSR:
+                raise VerificationError(f"{archive_path.name}: {name} is not executable by its owner")
+            content = archive.extractfile(members[name]).read()
+            if RUST_FRONTEND in content:
+                raise VerificationError(f"{archive_path.name}: {name} holds the Rust frontend")
+            if name == "bin/wzi" and WIZZY_FRONTEND not in content:
+                raise VerificationError(f"{archive_path.name}: {name} is not the compiler written in Wizzy")
+    return len(copies) + len(EXECUTABLES) + len(TOOLCHAIN)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="verify the legal files and binaries inside a native release archive"
-    )
-    parser.add_argument("--archive", type=Path, required=True, help="the final .zip or .tar.gz")
+    parser = argparse.ArgumentParser(description="verify the required files inside a native release archive")
+    parser.add_argument("--archive", type=Path, required=True, help="the final .tar.gz")
     parser.add_argument("--stem", required=True, help="the archive's single top-level directory")
     parser.add_argument(
         "--source", type=Path, default=Path("."), help="the repository root holding the canonical files"
     )
-    parser.add_argument(
-        "--binary", action="append", default=[], dest="binaries", help="a binary the archive must carry"
-    )
     arguments = parser.parse_args(argv)
     try:
-        verified = verify(arguments.archive, arguments.stem, arguments.source, tuple(arguments.binaries))
+        verified = verify(arguments.archive, arguments.stem, arguments.source)
     except VerificationError as error:
         sys.stderr.write(f"error: {error}\n")
         return 1
-    sys.stdout.write(f"verified {len(verified)} members of {arguments.archive.name}\n")
+    sys.stdout.write(f"verified {verified} members of {arguments.archive.name}\n")
     return 0
 
 

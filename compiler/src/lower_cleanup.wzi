@@ -54,7 +54,7 @@ pub fn needs_release(l: inout Lowering, ty: TypeId) -> Bool {
 
 /// Binds a slot to the innermost scope, which releases it at its end, once instruction `at` has
 /// written its value (-1 for a parameter): a linear value, or a copyable one that may reach a
-/// channel.
+/// channel, through the slot's shadow when it has one.
 pub fn own(l: inout Lowering, slot: Int, at: Int) {
     let innermost = l.scopes.len() - 1
     if innermost < 0 {
@@ -71,10 +71,20 @@ pub fn own(l: inout Lowering, slot: Int, at: Int) {
             return
         }
     }
-    l.b.bindings.push(wirm.ScopeBinding(slot, at, held, temporary: false))
-    if !l.scopes[innermost].bound.contains(slot) {
-        l.scopes[innermost].bound.push(slot)
+    let owner = owner_of(l, slot)
+    l.b.bindings.push(wirm.ScopeBinding(slot: owner, at, held, temporary: false))
+    if !l.scopes[innermost].bound.contains(owner) {
+        l.scopes[innermost].bound.push(owner)
     }
+}
+
+/// The register a scope releases for `slot`: its shadow when it has one.
+pub fn owner_of(l: Lowering, slot: Int) -> Int {
+    if slot < 0 {
+        return slot
+    }
+    let shadow = l.b.shadows.get(slot) ?? -1
+    if shadow >= 0 { shadow } else { slot }
 }
 
 /// Makes the innermost scope release what is left of the owned value in temporary `reg` at its

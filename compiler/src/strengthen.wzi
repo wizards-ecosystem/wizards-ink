@@ -82,7 +82,7 @@ pub fn capture_sites(
     candidates
 }
 
-fn writes_whole(b: Body, pc: Int, reg: Int) -> Bool {
+pub fn writes_whole(b: Body, pc: Int, reg: Int) -> Bool {
     let row = b.table.rows[b.ops[pc]]
     for written in row.effects {
         if let Plain(at, Write) = written {
@@ -157,7 +157,7 @@ pub fn retained(b: Body, owners: Set<Int>) -> Set<Int> {
 }
 
 /// The registers that keep their value past its last use: the parameters a body may not consume,
-/// cells, shadows and what a cleanup releases.
+/// cells, shadows and the bindings a cleanup releases.
 pub fn owners(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
     var kept = Set<Int>()
     if movable.len() > 0 {
@@ -184,7 +184,9 @@ pub fn owners(program: wirm.Program, b: Body, movable: Set<Int>) -> Set<Int> {
         let cleanup = disposition.derived(b, pc, "cleanup") ?? continue
         let plan = b.words[disposition.word_of(b, pc, cleanup[0])]
         for entry in program.plans.items[plan].entries {
-            kept.add(entry.slot.index)
+            if entry.slot.index < b.shadow_end {
+                kept.add(entry.slot.index)
+            }
         }
     }
     kept

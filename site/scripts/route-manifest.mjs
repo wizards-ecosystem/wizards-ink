@@ -20,6 +20,7 @@ const exactRoutes = [
   ["docs/README.md", "project/documentation", "Documentation map"],
   ["docs/contributing/tasks.md", "project/starter-tasks", "Starter tasks"],
   ["docs/wizzy.md", "learn/writing-wizzy", "Language tour"],
+  ["docs/evaluate.md", "learn/evaluate", "Evaluate Wizzy"],
   ["docs/writing.md", "project/writing", "Writing documentation"],
   ["docs/vision.md", "design/vision", "Vision"],
   [
@@ -53,6 +54,7 @@ const exactRoutes = [
   ["docs/launch/README.md", "project/launch/index", "Launch strategy"],
   ["docs/launch/claims.md", "project/launch/claims", "Public claims matrix"],
   ["docs/launch/positioning.md", "project/launch/positioning", "Positioning"],
+  ["docs/launch/press.md", "project/launch/press", "Press and evidence"],
   ["docs/launch/readiness.md", "project/launch/readiness", "Launch readiness"],
   ["benchmarks/memory/README.md", "design/evidence/memory", "Memory evidence"],
   [
