@@ -33,7 +33,8 @@
     ],
     "candidate": {
       "checksumsFile": "candidate/SHA256SUMS",
-      "provenanceFile": "candidate/workflow.json"
+      "provenanceFile": "candidate/workflow.json",
+      "bootstrapFile": "candidate/bootstrap.json"
     },
     "runs": [
       {
@@ -77,6 +78,7 @@
     "files": {
       "build.json": "380df32f86b902cc85054b40e27566cf4dbd3921ce6d43acff8f26cb713fd9eb",
       "candidate/SHA256SUMS": "09ec414c36e4a47a770802952b9742d94d1150300ae72b5e31412b99338f64ec",
+      "candidate/bootstrap.json": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
       "candidate/workflow.json": "fa1827f90c6a251f934a69ca4a65eff51fd0d7a50a7f60dac79e045d6bb10dc4",
       "initial/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
       "logs/build-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

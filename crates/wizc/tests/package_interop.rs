@@ -1,5 +1,5 @@
-//! The M2 crucible: a content-addressed note store over packages from one registry, run under simulation twins,
-//! under single faults at the native twins and the plugin, and once against real zstd and `SQLite`.
+//! The M2 crucible: a content-addressed note store over packages from one registry, run under simulation twins
+//! and once against real zstd and `SQLite`.
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeSet;
@@ -18,7 +18,7 @@ use wizexec::authority::{Enforcer, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::foreign::sources::Sources;
 use wizexec::interp::RunOutcome;
-use wizexec::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
+use wizexec::runtime::{ProductionDriver, SimulationDriver};
 use wizir::code::Program;
 
 #[path = "support/image_source.rs"]
@@ -209,8 +209,9 @@ fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
     held
 }
 
+#[derive(Clone, Copy)]
 enum Host<'path> {
-    Simulated(Option<ScriptedFault>),
+    Simulated,
     Real(&'path Path),
 }
 
@@ -234,25 +235,22 @@ fn serve(opened: &Opened, sources: Sources, host: Host<'_>, requests: &[String])
     let Opened { session, program } = opened;
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
     let launch = Launch::unflagged_for(program).with_components(sources);
-    let (database, out) = match &host {
+    let (database, out) = match host {
         Host::Real(dir) => (
             dir.join("notes.db").display().to_string(),
             dir.join("out").display().to_string(),
         ),
-        Host::Simulated(_) => ("/notes.db".to_string(), "/out".to_string()),
+        Host::Simulated => ("/notes.db".to_string(), "/out".to_string()),
     };
     let mut args = vec!["notes".to_string(), database, out];
     args.extend(requests.iter().cloned());
     let mut log = AuditLog::new(Mode::Open, &units);
     let (stdout, outcome) = match host {
-        Host::Simulated(fault) => {
+        Host::Simulated => {
             let mut driver = SimulationDriver::new(7);
             driver.args = args;
             driver.directories.insert("/out".to_string());
             driver.roots.insert("/".to_string());
-            if let Some(fault) = fault {
-                driver.script_fault(fault);
-            }
             let outcome = audited(&mut driver, Some(&mut log), |driver| {
                 vm::run_compiled_main(program, &launch, driver, ExecutionProfile::default())
             });
@@ -312,8 +310,6 @@ fn flow() -> (Vec<String>, Vec<String>) {
     .to_vec();
     (requests, answers)
 }
-
-// Faults at the twins' native calls, the twins' files and the plugin's log callable, one at a time.
 
 struct Stop {
     operation: &'static str,
@@ -466,7 +462,7 @@ fn each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins
     on_thread(|| {
         let world = world("stops");
         let opened = open(&world);
-        run_stops(&world, &opened, || Host::Simulated(None));
+        run_stops(&world, &opened, || Host::Simulated);
     });
 }
 
@@ -518,12 +514,7 @@ fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() 
         );
         assert_eq!(real.outcome.failure, None, "{}", real.stdout);
         assert_eq!(real.answers(requests.len()), answers);
-        let twin = serve(
-            &opened,
-            locked(&world, None),
-            Host::Simulated(None),
-            &requests,
-        );
+        let twin = serve(&opened, locked(&world, None), Host::Simulated, &requests);
         assert_eq!(twin.answers(requests.len()), real.answers(requests.len()));
         assert!(
             databases.join("notes.db").is_file(),

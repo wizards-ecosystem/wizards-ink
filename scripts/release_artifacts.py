@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
 
 import argparse
+import hashlib
 import json
 import re
 import stat
+import tarfile
 from pathlib import Path
 
+import bootstrap_artifacts
 from agent_rehearsal_evidence import COMMIT, SHA256, Evidence, digest, read_json, require
 from release_version import parse_version
 
 
 WORKFLOW = ".github/workflows/release.yml"
+TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl")
 
 
-def artifact_name(name: str, version: str) -> bool:
-    return isinstance(name, str) and (
-        name == f"wizzy-language-skill-{version}.zip"
-        or re.fullmatch(rf"wzi-{re.escape(version)}-[a-z0-9_-]+(?:\.tar\.gz|\.zip)", name) is not None
-    )
+def toolchain_archives(version: str) -> dict:
+    return {f"wzi-{version}-{target}.tar.gz": f"wzi-{version}-{target}/bin/wzi" for target in TARGETS}
+
+
+def artifact_names(version: str) -> set:
+    return {f"wizzy-language-skill-{version}.zip", *toolchain_archives(version)}
 
 
 def artifact_manifest(value: dict, version: str) -> dict:
     require(isinstance(value, dict) and bool(value), "missing candidate archive manifest")
     for name, sha in value.items():
-        require(artifact_name(name, version), f"unexpected candidate archive name: {name}")
+        require(name in artifact_names(version), f"unexpected candidate archive name: {name}")
         require(isinstance(sha, str) and SHA256.fullmatch(sha), f"invalid candidate archive digest: {name}")
     return value
 
@@ -35,7 +40,7 @@ def archives(root: Path, version: str) -> dict:
         require(stat.S_ISREG(path.lstat().st_mode) and not path.is_junction(), "archive directory contains a non-regular file")
         if path.name == "SHA256SUMS":
             continue
-        require(artifact_name(path.name, version), f"unexpected release artifact: {path.name}")
+        require(path.name in artifact_names(version), f"unexpected release artifact: {path.name}")
         result[path.name] = digest(path)
     return artifact_manifest(result, version)
 
@@ -67,7 +72,7 @@ def workflow_identity(value: dict, version: str, commit: str, levels: list[str],
 
 
 def retained_candidate(record: dict, evidence: Evidence, version: str, commit: str,
-                       levels: list[str], repository: str, skill_sha256: str) -> dict:
+                       levels: list[str], repository: str, skill_sha256: str, checkout: Path) -> dict:
     candidate = record.get("candidate", {})
     manifest_file = candidate.get("checksumsFile")
     manifest_sha = evidence.use(manifest_file, "candidate", nonempty=True)
@@ -77,8 +82,19 @@ def retained_candidate(record: dict, evidence: Evidence, version: str, commit: s
     require(provenance.get("checksumsSha256") == manifest_sha, "candidate provenance checksum digest mismatch")
     skill_name = f"wizzy-language-skill-{version}.zip"
     require(expected.get(skill_name) == skill_sha256, "candidate skill archive differs from trusted source packaging")
-    require(any(name.startswith(f"wzi-{version}-") for name in expected), "candidate has no compiler archive")
-    return {"expectedArtifacts": expected, "candidateWorkflow": provenance}
+    require(set(expected) == artifact_names(version), "candidate does not hold exactly the released archives")
+    bootstrap = candidate.get("bootstrapFile")
+    require(bool(bootstrap), "missing bootstrap manifest: retain the manifest.json of verify.py bootstrap at the release commit")
+    bootstrap_sha = evidence.use(bootstrap, "candidate", nonempty=True)
+    compiler = bootstrap_artifacts.released_compiler(evidence.root / bootstrap, commit, checkout)
+    require(isinstance(compiler, str) and SHA256.fullmatch(compiler), "invalid bootstrap compiler digest")
+    return {"expectedArtifacts": expected, "candidateWorkflow": provenance,
+            "bootstrapManifestSha256": bootstrap_sha, "compilerSha256": compiler}
+
+
+def shipped_compiler(archive: Path, member: str) -> str:
+    with tarfile.open(archive, "r:gz") as opened, opened.extractfile(member) as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def capture(root: Path, output: Path, version: str, commit: str, levels: list[str],
@@ -117,7 +133,8 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
     require(record.get("version") == version, "archive summary version mismatch")
     if record.get("status") == "not-required-unverified":
         require(allow_unverified and not evidence_commit, "unverified evidence cannot authorize public archive promotion")
-        require(all(record.get(key) is None for key in ("evidenceCommit", "archiveSha256", "expectedArtifacts", "candidateWorkflow")),
+        require(all(record.get(key) is None for key in ("evidenceCommit", "archiveSha256", "expectedArtifacts", "candidateWorkflow",
+                                                        "bootstrapManifestSha256", "compilerSha256")),
                 "unverified summary contains verified evidence claims")
         return False
     require(record.get("status") == "verified", "unknown rehearsal verification status")
@@ -125,12 +142,18 @@ def compare(root: Path, summary: Path, version: str, commit: str, evidence_commi
             "archive summary evidence commit mismatch")
     require(isinstance(record.get("archiveSha256"), str) and SHA256.fullmatch(record["archiveSha256"]),
             "missing retained evidence archive digest")
+    require(all(isinstance(record.get(key), str) and SHA256.fullmatch(record[key])
+                for key in ("bootstrapManifestSha256", "compilerSha256")), "missing bootstrap manifest digests")
     expected = artifact_manifest(record.get("expectedArtifacts"), version)
     actual = archives(root, version)
     require(set(actual) <= set(expected) if subset else set(actual) == set(expected),
             f"candidate archive set mismatch: unexpected={sorted(set(actual) - set(expected))}, missing={sorted(set(expected) - set(actual)) if not subset else []}")
     for name, sha in actual.items():
         require(sha == expected[name], f"candidate archive bytes differ: {name}; rebuild differences cannot be promoted")
+    for name, member in toolchain_archives(version).items():
+        if name in actual:
+            require(shipped_compiler(root / name, member) == record["compilerSha256"],
+                    f"the compiler in {name} is not the one the bootstrap manifest reproduced")
     return True
 
 

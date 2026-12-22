@@ -216,6 +216,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "seam": ((sys.executable, "scripts/os_handoff_gate.py"),),
     "corpus": (RELEASE_WZI, examples_check, reproducible_artifact),
     "standalone": (RELEASE_WZI, standalone),
+    "runtime-bench": ((sys.executable, "benchmarks/run.py", "runtime", "--time", "--any-load"),),
     "package": (
         ("cargo", "package", "--locked", *(flag for crate in PUBLISHED for flag in ("-p", crate))),
         licence_texts,
@@ -507,15 +508,15 @@ NIGHT: dict[str, Job] = {
 
 
 def fixed_point_bootstrap(evidence: Path, temporary: Path) -> tuple[Command, ...]:
-    out, tree = evidence / "bootstrap", temporary / "toolchain"
+    out, toolchain = evidence / "bootstrap", temporary / "toolchain"
     return (
         (PY, "scripts/verify.py", "bootstrap", "--out", str(out)),
-        ("cp", "-a", str(out / "toolchain"), str(tree)),
-        ("cp", str(out / "builds" / "first" / "B"), str(tree / "bin" / "wzi")),
+        stage_frontend(toolchain),
+        ("cmp", str(out / "builds" / "first" / "B"), str(toolchain / "bin" / "wzi")),
     )
 
 
-# Every job after `bootstrap` tests the B it built, installed in a copy of its toolchain.
+# Every job after `bootstrap` tests a staged toolchain whose compiler is the B it built, byte for byte.
 FIXED_POINT: dict[str, Job] = {
     "bootstrap": fixed_point_bootstrap,
     "generations": lambda evidence, _: ((PY, "scripts/verify.py", "generations", str(evidence / "bootstrap"), "--asan"),),

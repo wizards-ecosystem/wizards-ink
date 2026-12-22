@@ -42,7 +42,7 @@ license already permits.
 
 A distinct name identifies which compiler a program, bug report, benchmark, or security
 advisory concerns. The rationale is recorded in
-[ADR-0141](docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md).
+[ADR-0141](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md).
 
 ## Crediting Wizzy
 
@@ -69,12 +69,12 @@ Wizzy's code, such as its runtime, and then only for that copy.
 
 ## Asking
 
-Describe the proposed use in an issue once public issue tracking opens. Before then, or
-for a private request, use the owner channel in
-[GOVERNANCE.md](GOVERNANCE.md#releases-and-publication).
+Describe the proposed use in an
+[issue](https://github.com/wizards-ecosystem/wizards-ink/issues/new/choose).
 
 ## Changes
 
-The owner amends this policy through the process in [GOVERNANCE.md](GOVERNANCE.md).
+The owner amends this policy through the process in
+[GOVERNANCE.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/GOVERNANCE.md).
 Permission already granted in writing for a specific use is not withdrawn by a later
 amendment.

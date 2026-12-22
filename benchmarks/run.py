@@ -3,7 +3,8 @@
 Counters the toolchain reports (VM instructions, allocations, retains, copy-on-write clones, image
 bytes, the compiler's work units) do not depend on the machine's load: they are the regression
 signal, and `compare` flags any that moved by more than half a percent. Wall time, peak RSS and
-binary size are information, measured only with `--time` on a quiet host (ADR-0171, ADR-0176).
+binary size are information, measured with `--time` on a quiet host (ADR-0171, ADR-0176), or with
+`--any-load` on a host that is never quiet, which the record then says.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 EXE = ".exe" if os.name == "nt" else ""
+LIBRARY = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release"
 DEFAULT_OUT = Path.home() / "wizzy-bench"
 FLAG = 0.005
@@ -101,12 +103,15 @@ def golden(row: dict, expected: Path) -> None:
 
 
 def build_zstd(directory: Path) -> Path | None:
-    if sys.platform != "linux" or shutil.which("cc") is None:
+    compiler = "gcc" if os.name == "nt" else "cc"
+    if shutil.which(compiler) is None:
         return None
+    # A loaded DLL finds only what lies beside it or in System32, so it links MinGW's own libraries statically.
+    host = ["-static", "-Wl,--export-all-symbols"] if os.name == "nt" else []
     sources = [str(path) for part in ("common", "compress", "decompress") for path in sorted((ZSTD_SOURCES / part).glob("*.c"))]
     includes = [f"-I{ZSTD_SOURCES / part}" for part in ("common", "compress", "decompress", ".")]
-    library = directory / "libzstd.so"
-    capture(["cc", "-shared", "-fPIC", "-w", "-O2", "-DZSTD_DISABLE_ASM", "-DXXH_NAMESPACE=ZSTD_", *includes, *sources, "-o", str(library)])
+    library = directory / f"libzstd{LIBRARY}"
+    capture([compiler, "-shared", "-fPIC", "-w", "-O2", *host, "-DZSTD_DISABLE_ASM", "-DXXH_NAMESPACE=ZSTD_", *includes, *sources, "-o", str(library)])
     return library
 
 
@@ -170,9 +175,11 @@ def runtime(args: argparse.Namespace) -> list[dict]:
                 name = f"{directory}/{source.stem}"
                 if args.only and source.stem not in args.only:
                     continue
-                row = {"name": name, **counted([str(source)], stdin_of(source))}
+                stdin = stdin_of(source)
+                row = {"name": name, **counted([str(source)], stdin)}
                 golden(row, source.with_suffix(".stdout"))
-                if args.timing:
+                # Every sample runs in one process, so only the first would find its standard input.
+                if args.timing and not stdin:
                     row["time"] = {"vm": timed_vm([str(source)], args)}
                 rows.append(row)
                 print(describe(row), flush=True)
@@ -182,7 +189,7 @@ def runtime(args: argparse.Namespace) -> list[dict]:
             arguments = [str(HERE / "runtime" / file) for file in files]
             if needs_library:
                 if library is None:
-                    rows.append({"name": f"runtime/{name}", "skipped": "libzstd builds on Linux with `cc` only"})
+                    rows.append({"name": f"runtime/{name}", "skipped": "no C compiler to build libzstd with"})
                     continue
                 arguments += ["--library", f"libzstd={library}"]
             row = {"name": f"runtime/{name}"}
@@ -191,6 +198,8 @@ def runtime(args: argparse.Namespace) -> list[dict]:
                 row.update(counted(arguments))
             if args.timing:
                 row["time"] = {"vm": timed_vm(arguments, args, ("latency",) if name == "http" else ())}
+                if row["time"]["vm"]["checksums"] == [None]:
+                    raise BenchError(f"{name} printed no checksum line")
                 if baseline:
                     row["time"]["rust"] = timed_rust(baseline, args)
                     if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:
@@ -311,7 +320,7 @@ def record(args: argparse.Namespace) -> int:
     if not args.no_build:
         build()
     noisy = quiet() if args.time else "not asked for (--time)"
-    args.timing = noisy is None
+    args.timing = noisy is None or (args.time and args.any_load)
     commit = git("rev-parse", "HEAD")
     clean = not git("status", "--porcelain")
     started = time.time()
@@ -330,7 +339,7 @@ def record(args: argparse.Namespace) -> int:
             "load_average": os.getloadavg() if hasattr(os, "getloadavg") else None,
         },
         "toolchain": capture(["rustc", "--version"]).strip(),
-        "time": "measured" if args.timing else f"skipped: {noisy}",
+        "time": f"{'measured' if args.timing else 'skipped'}{f': {noisy}' if noisy else ''}",
         "go": args.go or "unavailable: no go on PATH and no --go",
         "parameters": {"samples": args.samples, "warmups": args.warmups, "processes": args.processes, "lines": args.lines},
         "binaries": {name: file_record(path) for name, path in (("wzi", binary("wzi")), ("runtime_bench", bench()))},
@@ -418,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         one.set_defaults(run=record, suite=suite)
         one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="record root, outside the tree")
         one.add_argument("--time", action="store_true", help="also time, when the host is quiet")
+        one.add_argument("--any-load", action="store_true", help="with --time, time a host that is not quiet; the record says so")
         one.add_argument("--only", action="append", help="only this program (repeatable)")
         one.add_argument("--samples", type=int, default=7)
         one.add_argument("--warmups", type=int, default=2)

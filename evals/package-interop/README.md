@@ -25,4 +25,17 @@ and their digests in the scratch workspace to exercise refusal cases.
 cargo test -p wizc --test package_interop
 ```
 
-It has three tests: each misbehaving request is stopped by the class that owns it under the simulation twins (language check, host enforcement, component isolation, trusted native, unsupported boundary), one production run against real zstd and SQLite gives the twins' answers, and an effect the declaration omits is stopped by the language check. Nothing at the moment runs the single-fault sweep over every native call, twin file and plugin callback, or the lock and acknowledgment checks this page used to list.
+It has three tests: each misbehaving request is stopped by the class that owns it under the simulation twins (language check, host enforcement, component isolation, trusted native, unsupported boundary), one production run against real zstd and SQLite gives the twins' answers, and an effect the declaration omits is stopped by the language check.
+
+`crates/wzi/tests/package_interop.rs` (Linux) also sweeps faults over the `test` block of each program. `wzi test --fault-matrix` fails one host operation or native call at a time, once for each that the run without a fault makes, and it reports an error unless every case ends, finishes its cleanup and replays alike:
+
+```text
+cd narrowed
+wzi test --fault-matrix --simulation world.json
+```
+
+In `narrowed/` that covers the package's reads, its network push, the revocation, and the cancelled task with its resource. In `notes/` it covers two stores and one read: every plugin callback, zstd and SQLite call and twin file. The sweep has limits:
+
+- It runs against the simulated host and the twins, so it injects nothing into real zstd or SQLite. The injected failure is always one `PermissionDenied` per run, never two together.
+- It covers the operations those two tests reach. `export` and a refused request are outside it, and the tests above cover them without injected faults.
+- A run of `notes/` needs `--matrix-report-bytes 268435456`, because the default report limit stops it early.

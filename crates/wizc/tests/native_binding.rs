@@ -1,5 +1,4 @@
-//! The native boundary end to end: vendored C built with `cc`, declared in Wizzy, called through the shape table.
-#![cfg(target_os = "linux")]
+//! The native boundary end to end: vendored C built on the host, declared in Wizzy, called through the shape table.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,16 +32,25 @@ fn scratch() -> &'static Path {
 }
 
 fn build(name: &str, sources: &[PathBuf], flags: &[String]) -> PathBuf {
-    let out = scratch().join(format!("{name}.so"));
-    let status = Command::new("cc")
+    let out = scratch().join(format!("{name}{}", std::env::consts::DLL_SUFFIX));
+    // A loaded DLL finds only what lies beside it or in System32, so it links MinGW's own libraries statically.
+    let (compiler, host): (_, &[&str]) = if cfg!(windows) {
+        ("gcc", &["-static", "-Wl,--export-all-symbols"])
+    } else {
+        ("cc", &[])
+    };
+    let status = Command::new(compiler)
         .args(["-shared", "-fPIC", "-w"])
+        .args(host)
         .args(flags)
         .args(sources)
         .arg("-o")
         .arg(&out)
         .status()
-        .expect("a C compiler named `cc` is needed to build the native fixtures");
-    assert!(status.success(), "cc failed building {name}");
+        .unwrap_or_else(|error| {
+            panic!("the native fixtures need a C compiler named `{compiler}`: {error}")
+        });
+    assert!(status.success(), "{compiler} failed building {name}");
     out
 }
 
@@ -698,7 +706,10 @@ fn a_library_loads_only_for_a_binding_the_launch_runs_and_binds_only_its_own_sym
     let touch = build(
         "touch",
         &c_files(&Path::new(FIXTURES).join("touch")),
-        &[format!("-DTOUCH_PATH=\"{}\"", marker.display())],
+        &[format!(
+            "-DTOUCH_PATH=\"{}\"",
+            marker.display().to_string().replace('\\', "/")
+        )],
     );
     let lock = || vec![locked("libtouch", &touch)];
     let idle = [(
@@ -727,9 +738,16 @@ fn a_library_loads_only_for_a_binding_the_launch_runs_and_binds_only_its_own_sym
     assert!(marker.exists(), "the granted binding's library was loaded");
 
     let ran = run(&[("main", PID.to_string())], cb_lock());
+    // Windows looks a name up in the library alone; elsewhere the lookup reaches the C library it links.
+    let refusal = if cfg!(windows) {
+        "has no symbol"
+    } else {
+        "does not define"
+    };
     assert!(
-        ran.failure()
-            .contains("error[native-symbol-missing]: `cbx` does not define `getpid`"),
+        ran.failure().contains(&format!(
+            "error[native-symbol-missing]: `cbx` {refusal} `getpid`"
+        )),
         "{}",
         ran.failure()
     );

@@ -125,3 +125,9 @@ compiled code, foreign call or host I/O, under Stacked and then Tree Borrows (`s
 job `miri`). Decision 6's reason for the retirement, a scope of unit tests that no longer existed,
 no longer holds for this set. The AddressSanitizer job and the fuzz targets keep the rest of the
 unsafe runtime. G-026 stays held as its record states.
+
+**Amended 2026-12-21 (decision 3).** [platforms.yml](../../.github/workflows/platforms.yml) runs what G-139 names on
+Windows Server 2025 (x86-64) and macOS 26 (Arm64), at one revision per run, and keeps the records as artifacts. The
+workspace tests hold the package graph, the library loaders and the target matrix; the standalone job runs
+the pinned package without Rust and compares its identity with Linux's; the benchmark job writes the runtime
+record. It runs on request once the repository is public.

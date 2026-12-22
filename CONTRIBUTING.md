@@ -46,6 +46,7 @@ You need five things:
     its own linker, so nothing else is needed. The MSVC host needs the build tools the rustup
     installer offers, and it has not been run. Without them the failure should name `link.exe`; under Git Bash that
     name is Git's own `link` command, so expect ``linking with `link.exe` failed``.
+    The native binding tests also need `gcc` on `PATH`, from a MinGW-w64 distribution.
   - **macOS:** `xcode-select --install`, which opens an installer that must finish before you
     build. macOS has never been exercised. Without the Command Line Tools, expect
     ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
@@ -126,14 +127,16 @@ prose to code. A change adds at most one focused test, and only when it fixes a 
 delete a test that restates the implementation.
 
 [Pull request checks](.github/workflows/pr.yml) run only for a public repository.
-GitHub-hosted runners run `verify.py land` and check sign-offs on contributions from
-outside the project. Pull requests never use a self-hosted runner.
+They run `verify.py land` and check sign-offs on contributions from outside the project,
+with a read-only token and no secret.
 
-[CI](.github/workflows/ci.yml) runs on request or from the release workflow.
-Linux jobs select `[self-hosted, Linux, X64, wizzy-ci]`. In a public repository,
-the test and standalone matrices also cover Windows and macOS on GitHub-hosted runners.
-The [site build](.github/workflows/site.yml) uses the self-hosted Linux runner on
-request. Run `verify.py night` separately from Actions.
+Every job of every workflow runs on GitHub's standard runners, which are free only for a
+public repository, so in a private one the jobs are skipped and a release stops in its first job.
+[CI](.github/workflows/ci.yml) runs the Linux checks on request or from the release workflow.
+[Platforms](.github/workflows/platforms.yml) runs on request and reruns the workspace tests, the
+standalone package and the runtime benchmarks on Windows and macOS, and keeps their records as
+artifacts; [G-139](ROADMAP.md#v05-first-public-preview-m5) holds on one such run, and a release does not wait for it.
+The [site build](.github/workflows/site.yml) runs on request. Run `verify.py night` separately from Actions.
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A landing-check failure blocks moving `main`. A night's or a deep check's finding is fixed by the lane whose
