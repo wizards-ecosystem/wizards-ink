@@ -65,6 +65,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
             },
             Form::Sequence { .. } => (Kind::Sequence, None),
             Form::Callable
+            | Form::Bridge
             | Form::Environment
             | Form::Channel { .. }
             | Form::Task { .. }

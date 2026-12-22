@@ -94,10 +94,11 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     3,
                 ));
                 let out = self.b.ins().stack_addr(types::I64, slot, 0);
-                let call = self
-                    .b
-                    .ins()
-                    .call(self.runtime.channel_receive, &[self.ctx, channel, out]);
+                let layout = self.b.ins().iconst(types::I32, i64::from(option.0));
+                let call = self.b.ins().call(
+                    self.runtime.channel_receive,
+                    &[self.ctx, channel, layout, out],
+                );
                 let status = self.b.inst_results(call)[0];
                 self.channel_status(status);
                 let packet = self

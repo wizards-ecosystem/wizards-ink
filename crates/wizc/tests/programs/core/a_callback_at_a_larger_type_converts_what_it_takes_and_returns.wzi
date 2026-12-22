@@ -1,0 +1,83 @@
+// run
+// rules: E-PROGRAM
+resource Ledger {
+    id: Int
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(id: id) => print("closed {id}")
+    }
+}
+
+struct Calls<U> {
+    made: fn() -> U
+    mixed: fn(U, Int128, Float32) -> Int128
+    many: fn(U) -> List<U>
+}
+
+fn grow<U>(n: Int, calls: Calls<U>) -> Int128 {
+    let v = (calls.made)()
+    let factor: Float32 = 1.5
+    let total: Int128 = (calls.mixed)(v, 170141183460469231731687303715884105000, factor)
+    if n == 0 {
+        return total
+    }
+    let made = fn() { (calls.many)((calls.made)()) }
+    let mixed = fn(vs: List<U>, k: Int128, f: Float32) { (calls.mixed)(vs[vs.len() - 1], k, f) }
+    let many = fn(vs: List<U>) { [vs, vs] }
+    let below: Int128 = grow(n - 1, Calls(made: made, mixed: mixed, many: many))
+    if total > below { below } else { below + 1 }
+}
+
+fn hold<resource U>(v: U, n: Int, take: fn(U)) uses io {
+    if n == 0 {
+        take(v)
+    } else {
+        hold((v, n), n - 1, fn(pair) {
+            let (inside, _) = pair
+            take(inside)
+        })
+    }
+    print("back {n}")
+}
+
+fn wait(ready: Channel<()>, never: Channel<()>) uses io {
+    hold(Ledger(id: 2), 2, fn(l) {
+        ready.send(())
+        let _ = never.receive()
+        print("woke {l.id}")
+    })
+}
+
+fn stop(ready: Channel<()>) {
+    let _ = ready.receive()
+    panic("cancel the waiter")
+}
+
+fn main() uses io {
+    let calls = Calls(
+        made: fn() { "ab" },
+        mixed: fn(s: String, k: Int128, f: Float32) {
+            if "{f}" == "1.5" { k + 7 } else { k }
+        },
+        many: fn(s: String) { [s, s, s] },
+    )
+    print("{grow(3, calls)}")
+    match supervise { hold(Ledger(id: 1), 2, fn(l) { panic("take {l.id}") }) } {
+        Ok(_) => print("returned")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    let ready: Channel<()> = channel(0)
+    let never: Channel<()> = channel(0)
+    let outcome = supervise {
+        scope {
+            let _ = spawn wait(ready, never)
+            let _ = spawn stop(ready)
+        }
+    }
+    match outcome {
+        Ok(_) => print("returned")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+}

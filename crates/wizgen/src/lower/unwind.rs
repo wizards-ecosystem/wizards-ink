@@ -1,6 +1,6 @@
 use cranelift::codegen::ir::FuncRef;
 use cranelift::module::Module;
-use cranelift::prelude::{Block, InstBuilder, Value, types};
+use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, Type as Machine, Value, types};
 use wizexec::compiled::abi;
 use wizir::code::{ParamMode, Reg, Root};
 
@@ -326,14 +326,17 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let mut results = vec![self.b.ins().iconst(types::I32, i64::from(abi::UNWINDING))];
         for index in 1..self.b.func.signature.returns.len() {
             let ty = self.b.func.signature.returns[index].value_type;
-            let zero = match ty {
-                types::F32 => self.b.ins().f32const(0.0),
-                types::F64 => self.b.ins().f64const(0.0),
-                _ => self.b.ins().iconst(ty, 0),
-            };
-            results.push(zero);
+            results.push(zero(&mut self.b, ty));
         }
         self.leave(&results);
         self.finish_owners()
+    }
+}
+
+pub(super) fn zero(b: &mut FunctionBuilder<'_>, ty: Machine) -> Value {
+    match ty {
+        types::F32 => b.ins().f32const(0.0),
+        types::F64 => b.ins().f64const(0.0),
+        _ => b.ins().iconst(ty, 0),
     }
 }

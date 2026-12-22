@@ -909,7 +909,7 @@ pub fn function_id(
     let wanted = if l.session_main.is_some() && types.len() > 0 {
         None
     } else {
-        lower_instances.arguments(l.program, l.world.types, index, types)
+        lower_instances.arguments(&l.program, l.world.types, index, types)
     }
     wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }

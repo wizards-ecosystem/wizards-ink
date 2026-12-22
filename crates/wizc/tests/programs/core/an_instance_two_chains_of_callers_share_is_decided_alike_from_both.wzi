@@ -1,0 +1,17 @@
+// run
+// rules: E-PROGRAM
+fn grow<U>(v: U, n: Int) -> Int {
+    if n == 0 { other(0) } else { 1 + grow([v], n - 1) + other(n - 1) }
+}
+
+fn other(n: Int) -> Int {
+    if n == 0 { 0 } else { grow(["a"], n - 1) }
+}
+
+fn wrap() -> Int {
+    other(1)
+}
+
+fn main() uses io {
+    print("{grow("a", 2) + wrap()}")
+}

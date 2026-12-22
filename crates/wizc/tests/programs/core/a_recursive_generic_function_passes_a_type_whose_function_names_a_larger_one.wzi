@@ -1,0 +1,14 @@
+// run
+// rules: E-PROGRAM
+struct Chain<U> {
+    next: fn(Chain<List<U>>) -> Int
+}
+
+fn grow<U>(v: U, n: Int) -> Int {
+    if n == 0 { 0 } else { 1 + grow([v], n - 1) }
+}
+
+fn main() uses io {
+    let chain: Chain<Int> = Chain(next: fn(_c) { 1 })
+    print("{grow(chain, 2)}")
+}

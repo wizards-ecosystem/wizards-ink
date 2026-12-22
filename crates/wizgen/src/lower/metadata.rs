@@ -16,7 +16,7 @@ use super::layouts::{Field, Form, Layouts};
 pub struct Metadata {
     layouts: Vec<Layout>,
     pub(super) closers: Vec<(u32, TypeId)>,
-    pub(super) callbacks: Vec<(u32, TypeId)>,
+    pub(super) callbacks: Vec<u32>,
     payloads: Vec<Payload>,
     offsets: Vec<u32>,
     slots: Vec<Slot>,
@@ -38,9 +38,9 @@ impl Metadata {
         Ok(data)
     }
 
-    pub(super) fn link_callbacks(&mut self, mut resolve: impl FnMut(TypeId) -> CallbackEntry) {
-        for &(index, ty) in &self.callbacks {
-            self.layouts[index as usize].callback = Some(resolve(ty));
+    pub fn link_callbacks(&mut self, mut resolve: impl FnMut(u32) -> CallbackEntry) {
+        for &index in &self.callbacks {
+            self.layouts[index as usize].callback = Some(resolve(index));
         }
     }
 
@@ -105,9 +105,15 @@ impl Metadata {
                     data.payload(entry.object_size, &[], &[], name)?;
                     Kind::Handle
                 }
-                Form::Task { .. } => {
-                    data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
+                Form::Task { result } => {
+                    let slot = value_slot(layouts, result)?;
+                    data.payload(entry.object_size, &entry.counted, &[slot], Name::default())?;
                     Kind::Task
+                }
+                Form::Bridge => {
+                    data.callbacks.push(index(data.layouts.len())?);
+                    data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
+                    Kind::Bridge
                 }
                 Form::Dictionary => {
                     data.payload(entry.object_size, &entry.counted, &[], Name::default())?;
@@ -163,20 +169,9 @@ impl Metadata {
                             return Err("native callback has no callable signature".to_owned());
                         };
                         for &ty in params.iter().chain(std::iter::once(result)) {
-                            let shape = layouts
-                                .types()
-                                .get(ty)
-                                .ok_or("native callback parameter type is missing")?;
-                            slots.push(Slot {
-                                layout: layouts.defined(ty).ok_or_else(|| {
-                                    format!("native callback type {} has no layout", ty.0)
-                                })?,
-                                offset: 0,
-                                repr: representation(shape)?,
-                                label: Name::default(),
-                            });
+                            slots.push(value_slot(layouts, ty)?);
                         }
-                        data.callbacks.push((id.0, entry.ty));
+                        data.callbacks.push(id.0);
                     }
                     data.payload(entry.object_size, &entry.counted, &slots, name)?;
                     Kind::Callable
@@ -253,6 +248,7 @@ impl Metadata {
             data.layouts.push(Layout {
                 repr,
                 boxed: layouts.box_layout(entry.ty).unwrap_or(LayoutId::ABSENT),
+                bridge: layouts.bridge_layout(entry.ty).unwrap_or(LayoutId::ABSENT),
                 kind,
                 first,
                 variants: index(data.payloads.len())? - first,
@@ -340,6 +336,24 @@ impl Metadata {
             })
             .collect()
     }
+}
+
+/// A value of `ty` on its own. No value of Never exists, so it has no layout.
+fn value_slot(layouts: &Layouts, ty: TypeId) -> Result<Slot, String> {
+    let shape = layouts
+        .types()
+        .get(ty)
+        .ok_or_else(|| format!("native metadata names unknown type {}", ty.0))?;
+    Ok(Slot {
+        layout: layouts.defined(ty).unwrap_or(LayoutId::ABSENT),
+        offset: 0,
+        repr: if *shape == Shape::Never {
+            Repr::Unit
+        } else {
+            representation(shape)?
+        },
+        label: Name::default(),
+    })
 }
 
 pub(super) fn representation(shape: &Shape) -> Result<Repr, String> {

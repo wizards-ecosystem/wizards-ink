@@ -3,7 +3,7 @@ mod adapt;
 mod alloc;
 pub mod bridge;
 pub mod bytes;
-mod callbacks;
+pub mod callbacks;
 pub mod channel;
 pub mod characters;
 pub mod columns;

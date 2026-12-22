@@ -37,8 +37,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         on_failure: impl FnOnce(&mut Self),
     ) -> Result<Vec<Value>, String> {
         let world = &self.compiler.program.world;
-        self.compiler.layouts.prepare_bridge(world, source)?;
-        self.compiler.layouts.prepare_bridge(world, target)?;
+        self.compiler
+            .layouts
+            .prepare_conversion(world, source, target)?;
         let src = self.inline_slot(source);
         let dst = self.inline_slot(target);
         self.store_element(src, source, input)?;

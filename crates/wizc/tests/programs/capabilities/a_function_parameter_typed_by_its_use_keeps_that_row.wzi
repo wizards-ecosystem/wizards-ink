@@ -1,0 +1,23 @@
+// run
+fn seen(run: fn() -> Int uses io) -> Int uses io {
+    run()
+}
+
+fn each<U>(option: Option<U>, g: fn(U) uses io) uses io {
+    if let Some(x) = option { g(x) } else { print("none") }
+}
+
+fn given<U>(g: fn(U) uses io, x: U) uses io {
+    g(x)
+}
+
+fn main() uses io {
+    each(None, fn(x) { print("{seen(x)}") })
+    given(fn(x) {
+        let kept = [x]
+        for run in kept { print("{seen(run)}") }
+    }, fn() {
+        print("ran")
+        1
+    })
+}

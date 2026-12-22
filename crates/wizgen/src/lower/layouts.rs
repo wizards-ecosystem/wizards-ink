@@ -4,12 +4,12 @@
 //! and sequence element `TypeId`s therefore keep recursive declarations finite; callers define
 //! those entries only when their own code needs them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::{align_of, size_of};
 
 use super::Instance;
 use wizexec::compiled::abi::{
-    self, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
+    self, Bridge, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
 };
 use wizexec::compiled::layouts::Kind;
 use wizir::code::{
@@ -42,6 +42,7 @@ pub enum Form {
     Sequence { element: TypeId },
     Store(Kind),
     Callable,
+    Bridge,
     Environment,
     Cell,
     Erased,
@@ -122,8 +123,13 @@ pub struct Layouts {
     substitutions: HashMap<(TypeId, TypeId), TypeId>,
     by_cell: HashMap<TypeId, LayoutId>,
     by_boxed: HashMap<TypeId, LayoutId>,
+    by_bridge: HashMap<TypeId, LayoutId>,
     by_dictionary: HashMap<(TypeId, u32), LayoutId>,
     callback_types: HashSet<TypeId>,
+    described: HashSet<LayoutId>,
+    conversions: BTreeSet<(TypeId, TypeId)>,
+    boxes: Vec<TypeId>,
+    unboxed: Vec<TypeId>,
     entries: Vec<Layout>,
     reference_names: Vec<Option<String>>,
 }
@@ -138,8 +144,13 @@ impl Layouts {
             substitutions: HashMap::new(),
             by_cell: HashMap::new(),
             by_boxed: HashMap::new(),
+            by_bridge: HashMap::new(),
             by_dictionary: HashMap::new(),
             callback_types: HashSet::new(),
+            described: HashSet::new(),
+            conversions: BTreeSet::new(),
+            boxes: Vec::new(),
+            unboxed: Vec::new(),
             entries: Vec::new(),
             reference_names: Vec::new(),
         }
@@ -267,6 +278,25 @@ impl Layouts {
         Ok(layout)
     }
 
+    /// The object that holds another function type's value at `ty`.
+    fn bridge(&mut self, ty: TypeId) -> Result<(), String> {
+        if !self.by_bridge.contains_key(&ty) {
+            let layout = self.push(
+                Layout {
+                    form: Form::Bridge,
+                    object_size: size_of::<Bridge>() as u32,
+                    object_align: align_of::<Bridge>() as u32,
+                    counted: vec![abi::BRIDGE_TARGET],
+                    ..Self::callable(ty)
+                },
+                None,
+            )?;
+            self.by_bridge.insert(ty, layout);
+            self.callback_types.insert(ty);
+        }
+        Ok(())
+    }
+
     pub fn dictionary(&mut self, ty: TypeId, bounds: u32) -> Result<LayoutId, String> {
         if let Some(&layout) = self.by_dictionary.get(&(ty, bounds)) {
             return Ok(layout);
@@ -307,70 +337,175 @@ impl Layouts {
         Ok(layout)
     }
 
-    pub(super) fn prepare_bridge(
+    /// Defines the layout of every value that data of the layout `root` can hold.
+    pub(super) fn describe(&mut self, world: &RunWorld, root: LayoutId) -> Result<(), String> {
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            if !self.described.insert(id) {
+                continue;
+            }
+            let layout = self.layout(id).clone();
+            self.bounded(world, layout.ty)?;
+            let mut children = Vec::new();
+            if let Form::Sequence { element } = layout.form {
+                children.push(element);
+            }
+            children.extend(layout.fields.iter().map(|field| field.ty));
+            for variant in layout.variants.iter().flatten() {
+                children.extend(variant.fields.iter().map(|field| field.ty));
+            }
+            for ty in children {
+                pending.push(self.define(world, ty)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepares the boxes, bridges and layouts that hold a value of the layout `source` at `target`.
+    /// A box can be opened, a bridge unwrapped and a channel or task shared at any other conversion.
+    pub fn prepare_conversion(
         &mut self,
         world: &RunWorld,
-        root: LayoutId,
+        source: LayoutId,
+        target: LayoutId,
     ) -> Result<(), String> {
-        enum Visit {
-            Enter(LayoutId),
-            Leave,
-        }
-
-        let mut pending = vec![Visit::Enter(root)];
-
-        let mut active = Vec::new();
-        while let Some(visit) = pending.pop() {
-            let Visit::Enter(id) = visit else {
-                active.pop();
-                continue;
-            };
-            let layout = self
-                .entries
-                .get(id.0 as usize)
-                .cloned()
-                .ok_or_else(|| format!("native bridge names unknown layout {}", id.0))?;
-            let shape = self
-                .types
-                .get(layout.ty)
-                .ok_or_else(|| format!("native bridge names unknown type {}", layout.ty.0))?;
-            if self.by_boxed.contains_key(&layout.ty)
-                || matches!(shape, Shape::Param(_) | Shape::Dict(..))
-            {
+        let mut pending = vec![(self.layout(source).ty, self.layout(target).ty)];
+        while let Some((source, target)) = pending.pop() {
+            if self.types.is_never(source) || self.types.is_never(target) {
                 continue;
             }
-            if self.expands(layout.ty, &active) {
-                return Err(format!("native bridge recursively expands type {shape:?}"));
+            let [from, to] = [self.define(world, source)?, self.define(world, target)?];
+            if source == target || !self.conversions.insert((source, target)) {
+                continue;
             }
-            self.boxed(layout.ty)?;
-            active.push(layout.ty);
-            pending.push(Visit::Leave);
-            let mut children = Vec::new();
-            match layout.form {
-                Form::Sequence { element } => children.push(element),
-                Form::Callable
-                | Form::Erased
-                | Form::Dictionary
-                | Form::Task { .. }
-                | Form::Channel { .. }
-                | Form::Fault
-                | Form::Handle { .. }
-                | Form::Scalar(_)
-                | Form::Text => {}
+            self.bounded(world, source)?;
+            self.bounded(world, target)?;
+            let [from, to] = [self.layout(from).clone(), self.layout(to).clone()];
+            match (from.form, to.form) {
+                (Form::Erased, Form::Erased) => {}
+                (_, Form::Erased) => {
+                    if !self.by_boxed.contains_key(&source) {
+                        self.boxed(source)?;
+                        self.boxes.push(source);
+                        let opened = self.unboxed.iter().map(|&target| (source, target));
+                        pending.extend(opened.filter(|&(a, b)| self.meets(a, b)));
+                    }
+                }
+                (Form::Erased, _) => {
+                    if !self.unboxed.contains(&target) {
+                        self.unboxed.push(target);
+                        let opened = self.boxes.iter().map(|&source| (source, target));
+                        pending.extend(opened.filter(|&(a, b)| self.meets(a, b)));
+                    }
+                }
+                (Form::Callable, Form::Callable) => {
+                    self.bridge(source)?;
+                    self.bridge(target)?;
+                    pending.extend(self.through(source, target));
+                    let [from, to] = [source, target]
+                        .map(|ty| self.types.shape(ty).components().collect::<Vec<_>>());
+                    let result = from.len() - 1;
+                    pending.extend(
+                        to[..result]
+                            .iter()
+                            .copied()
+                            .zip(from[..result].iter().copied()),
+                    );
+                    pending.push((from[result], to[result]));
+                }
+                (Form::Task { result: from }, Form::Task { result: to }) => {
+                    pending.push((target, source));
+                    pending.extend(self.through(source, target));
+                    pending.push((from, to));
+                }
+                (Form::Channel { element: from }, Form::Channel { element: to }) => {
+                    pending.push((target, source));
+                    pending.extend(self.through(source, target));
+                    let [from, to] =
+                        [from, to].map(|ty| self.types.intern(Shape::Enum(world.option, vec![ty])));
+                    pending.push((from, to));
+                }
+                (Form::Sequence { element: from }, Form::Sequence { element: to }) => {
+                    pending.push((from, to));
+                }
                 _ => {
-                    children.extend(layout.fields.iter().map(|field| field.ty));
-                    for variant in layout.variants.iter().flatten() {
-                        children.extend(variant.fields.iter().map(|field| field.ty));
+                    let variants = from.variants.iter().zip(&to.variants);
+                    let fields = variants
+                        .filter_map(|(from, to)| from.as_ref().zip(to.as_ref()))
+                        .map(|(from, to)| (&from.fields, &to.fields))
+                        .chain([(&from.fields, &to.fields)]);
+                    for (from, to) in fields {
+                        pending.extend(from.iter().zip(to).map(|(from, to)| (from.ty, to.ty)));
                     }
                 }
             }
-            let layouts = children
-                .into_iter()
-                .map(|ty| self.define(world, ty))
-                .collect::<Result<Vec<_>, _>>()?;
-            pending.extend(layouts.into_iter().rev().map(Visit::Enter));
         }
         Ok(())
+    }
+
+    /// The conversions that a new one makes with those before and after it.
+    fn through(&self, source: TypeId, target: TypeId) -> Vec<(TypeId, TypeId)> {
+        self.conversions
+            .iter()
+            .filter_map(|&(from, to)| {
+                if to == source {
+                    Some((from, target))
+                } else if from == target {
+                    Some((source, to))
+                } else {
+                    None
+                }
+            })
+            .filter(|&(from, to)| self.meets(from, to))
+            .collect()
+    }
+
+    /// Whether one value can be at both types, when a type parameter stands for any type.
+    fn meets(&self, left: TypeId, right: TypeId) -> bool {
+        let mut pending = vec![(left, right)];
+        let mut seen = HashSet::new();
+        while let Some((left, right)) = pending.pop() {
+            if left == right || !seen.insert((left, right)) {
+                continue;
+            }
+            let (left, right) = (self.types.shape(left), self.types.shape(right));
+            match (left, right) {
+                (Shape::Param(_) | Shape::Never, _) | (_, Shape::Param(_) | Shape::Never) => {
+                    continue;
+                }
+                (
+                    Shape::Closure(left, _) | Shape::Callable(left, _),
+                    Shape::Closure(right, _) | Shape::Callable(right, _),
+                ) if left.len() == right.len() => {}
+                _ if left.same_constructor(right) => {}
+                _ => return false,
+            }
+            pending.extend(left.components().zip(right.components()));
+        }
+        true
+    }
+
+    fn bounded(&self, world: &RunWorld, ty: TypeId) -> Result<(), String> {
+        if self.types.depth(ty) <= MAX_TYPE_DEPTH {
+            return Ok(());
+        }
+        let mut pending = vec![ty];
+        let mut name = None;
+        while let Some(ty) = pending.pop() {
+            name = match self.types.shape(ty) {
+                Shape::Struct(id, _) => Some(&world.structs[id.0 as usize].name),
+                Shape::Enum(id, _) if *id != world.option => Some(&world.enums[id.0 as usize].name),
+                shape => {
+                    pending.extend(shape.components());
+                    continue;
+                }
+            };
+            break;
+        }
+        let name = name.map_or("a type", String::as_str);
+        Err(format!(
+            "{name} has parts of ever larger types, so native code cannot prepare all of them"
+        ))
     }
 
     pub(super) fn prepare_callbacks(
@@ -401,9 +536,6 @@ impl Layouts {
             if self.layout(layout).form != Form::Callable {
                 continue;
             }
-            if self.callback_types.contains(&callback) {
-                continue;
-            }
             let signature = self
                 .types
                 .get(callback)
@@ -415,10 +547,11 @@ impl Layouts {
             };
             for ty in params.into_iter().chain(std::iter::once(result)) {
                 let layout = self.define(world, ty)?;
-                self.prepare_bridge(world, layout)?;
+                self.describe(world, layout)?;
             }
-            self.callback_types.insert(callback);
-            found.push(callback);
+            if self.callback_types.insert(callback) {
+                found.push(callback);
+            }
         }
         Ok(found)
     }
@@ -429,6 +562,10 @@ impl Layouts {
 
     pub(super) fn defined(&self, ty: TypeId) -> Option<LayoutId> {
         self.by_type.get(&ty).copied()
+    }
+
+    pub(super) fn bridge_layout(&self, ty: TypeId) -> Option<LayoutId> {
+        self.by_bridge.get(&ty).copied()
     }
 
     pub(super) fn box_layout(&self, ty: TypeId) -> Option<LayoutId> {
@@ -448,48 +585,6 @@ impl Layouts {
     pub(super) fn fault(&mut self, world: &RunWorld) -> Result<LayoutId, String> {
         let ty = self.types.intern(Shape::Struct(FAULT, Vec::new()));
         self.define(world, ty)
-    }
-
-    fn expands(&self, ty: TypeId, active: &[TypeId]) -> bool {
-        let Some(shape) = self.types.get(ty) else {
-            return false;
-        };
-        active.iter().any(|&ancestor| {
-            let Some(previous) = self.types.get(ancestor) else {
-                return false;
-            };
-            let (older, newer) = match (previous, shape) {
-                (Shape::Struct(left, older), Shape::Struct(right, newer)) if left == right => {
-                    (older, newer)
-                }
-                (Shape::Enum(left, older), Shape::Enum(right, newer)) if left == right => {
-                    (older, newer)
-                }
-                _ => return false,
-            };
-            older.len() == newer.len()
-                && older != newer
-                && older
-                    .iter()
-                    .zip(newer)
-                    .all(|(&old, &new)| self.contains_type(new, old))
-        })
-    }
-
-    fn contains_type(&self, whole: TypeId, part: TypeId) -> bool {
-        let mut pending = vec![whole];
-        let mut seen = HashSet::new();
-        while let Some(ty) = pending.pop() {
-            if ty == part {
-                return true;
-            }
-            if seen.insert(ty)
-                && let Some(shape) = self.types.get(ty)
-            {
-                pending.extend(shape.components());
-            }
-        }
-        false
     }
 
     pub(super) fn reference(&mut self, ty: TypeId, name: String) -> Result<LayoutId, String> {

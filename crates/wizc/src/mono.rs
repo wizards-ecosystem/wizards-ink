@@ -80,15 +80,20 @@ pub fn discover(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Discovery
     loop {
         if let Some(id) = walk.instances.next_unwalked() {
             walk.instance(id)?;
-        } else if let Some(&id) = walk.consts.get(next_const) {
-            next_const += 1;
-            let info = world.const_info(id);
-            let context = Context {
-                unit: Unit::Const(id),
-                module: info.module,
-                instance: None,
-            };
-            walk.body(context, [info.value])?;
+        } else if next_const < walk.consts.len() {
+            walk.instances.begin_roots();
+            let due = next_const..walk.consts.len();
+            next_const = due.end;
+            for index in due {
+                let id = walk.consts[index];
+                let info = world.const_info(id);
+                let context = Context {
+                    unit: Unit::Const(id),
+                    module: info.module,
+                    instance: None,
+                };
+                walk.body(context, [info.value])?;
+            }
         } else {
             break;
         }

@@ -1269,11 +1269,15 @@ impl<'budget> Walk<'budget> {
         if let Some(row) = self.tables.fn_flows.get(&expr) {
             return Ok(Some(row.clone()));
         }
-        let (Position::Flow(inherited) | Position::BindFlow(_, _, inherited)) = position else {
-            return Ok(None);
-        };
         self.budget.lookup(4)?;
-        Ok(self.tables.fn_flows.get(&inherited).cloned())
+        if let Position::Flow(inherited) | Position::BindFlow(_, _, inherited) = position {
+            return Ok(self.tables.fn_flows.get(&inherited).cloned());
+        }
+        // A type known only after the value flowed was unified with the position's, so its row is the position's.
+        Ok(match self.tables.expr_tys.get(&expr) {
+            Some(Ty::Fn(_, _, row @ (Row::Uses(_) | Row::Var(_)))) => Some(row.clone()),
+            _ => None,
+        })
     }
 
     /// A function value held to its position's row: it exercises what fits, forwards nothing it cannot name, nothing about it is unknown, and a row written empty holds no capability.

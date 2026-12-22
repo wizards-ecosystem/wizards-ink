@@ -339,8 +339,8 @@ NaN-boxing, which serve dynamic languages. Dispatch is a structured loop over a 
 tail-call dispatch behind the same handler interface waits for Rust's `become` to
 stabilize. VM generics execute **type-erased**, and a call through an interface bound goes
 through a dictionary ([ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)).
-The frontend monomorphizes for ahead-of-time output. A polymorphically recursive
-function keeps one erased instance with dictionaries
+The frontend monomorphizes for ahead-of-time output. A function that would call
+itself at ever larger types keeps one erased instance with dictionaries
 ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)).
 
 **VM tasks are plain data.** Guest frames live on heap-allocated VM stacks, and a
@@ -357,7 +357,10 @@ later instruction. The lowering reads the verifier's type at each use and
 passes machine scalars, including 128-bit integers, or pointers to counted
 objects. Lists and bytes carry a buffer, a start and a length. A write to
 shared storage separates it first. An erased call adapts its arguments and
-results at the call boundary.
+results at the call boundary. A function value whose types are laid out differently
+on the other side is held in a bridge, a closure that converts at each call. A
+channel or a task is shared by both sides, so it keeps its layout and a value is
+converted when it is received or joined.
 
 Each frame reserves one pointer slot for each register that can own a counted
 object. Moving an owner clears its slot. Cleanup plans close resources in
@@ -395,8 +398,8 @@ The process entry and every runtime helper share a version suffix from
 `wizexec::compiled_symbol!`. The object writer and in-process compiler import
 the same names. An incompatible change to a layout, helper signature or calling
 convention requires a new suffix so the linker rejects an older archive.
-The core archive exports `wizbin_core_main_abi2`. An object that declares a
-component names `wizbin_component_main_abi2` and links `libwizbin_component.a`.
+The core archive exports `wizbin_core_main_abi3`. An object that declares a
+component names `wizbin_component_main_abi3` and links `libwizbin_component.a`.
 An import calls its typed adapter on the current
 task. The adapter borrows the callable from the running session and consumes
 guest call depth. A foreign call that needs more stack can borrow a separate

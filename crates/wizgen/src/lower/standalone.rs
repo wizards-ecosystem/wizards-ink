@@ -38,12 +38,12 @@ pub fn object(
         closers.push((index, code.closers[&target]));
     }
     let mut callbacks = Vec::new();
-    for &(index, ty) in &metadata.callbacks {
+    for &index in &metadata.callbacks {
         let function = code
             .callbacks
-            .get(&ty)
+            .get(&index)
             .copied()
-            .ok_or_else(|| format!("native callback type {} has no thunk", ty.0))?;
+            .ok_or_else(|| format!("native layout {index} has no packed entry"))?;
         callbacks.push((index, function));
     }
     metadata.sites = locations(program, &code.sites, &mut metadata)?;

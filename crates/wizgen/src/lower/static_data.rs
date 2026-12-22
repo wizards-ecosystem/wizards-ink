@@ -53,6 +53,11 @@ pub(super) fn define(
         write_u32(&mut layouts, base + offset_of!(Layout, boxed), row.boxed.0);
         write_u32(
             &mut layouts,
+            base + offset_of!(Layout, bridge),
+            row.bridge.0,
+        );
+        write_u32(
+            &mut layouts,
             base + offset_of!(Layout, kind),
             row.kind as u32,
         );

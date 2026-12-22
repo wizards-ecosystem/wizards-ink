@@ -144,7 +144,7 @@ impl Shape {
     }
 
     /// Whether two shapes are one constructor, so their components correspond one to one.
-    fn same_constructor(&self, other: &Self) -> bool {
+    pub fn same_constructor(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Struct(id, _), Self::Struct(other, _)) => id == other,
             (Self::Enum(id, _), Self::Enum(other, _)) => id == other,

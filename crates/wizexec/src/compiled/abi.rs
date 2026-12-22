@@ -9,7 +9,7 @@ use std::mem::{offset_of, size_of};
 #[macro_export]
 macro_rules! compiled_symbol {
     ($name:ident) => {
-        concat!(stringify!($name), "_abi2")
+        concat!(stringify!($name), "_abi3")
     };
 }
 
@@ -55,6 +55,18 @@ pub struct Closure {
     pub header: Header,
     pub code: *const (),
 }
+
+/// A function value at a type other than its own: a call converts between `source`, the type of
+/// `target`, and the type it is held at.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Bridge {
+    pub closure: Closure,
+    pub target: *mut Closure,
+    pub source: LayoutId,
+}
+
+pub const BRIDGE_TARGET: u32 = offset_of!(Bridge, target) as u32;
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

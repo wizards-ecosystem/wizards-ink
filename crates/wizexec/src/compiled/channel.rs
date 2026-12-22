@@ -86,11 +86,13 @@ pub unsafe extern "C" fn wizzy_channel_send_with_transfer(
 }
 
 /// # Safety
-/// The caller keeps the channel live and supplies a writable result pointer.
+/// The caller keeps the channel live and supplies a writable result pointer for a packet of the
+/// given layout. A sender may have seen the element at another type.
 #[unsafe(export_name = crate::compiled_symbol!(wizzy_channel_receive))]
 pub unsafe extern "C" fn wizzy_channel_receive(
     context: *mut Context,
     channel: NonNull<Channel>,
+    layout: LayoutId,
     out: *mut *mut Header,
 ) -> Status {
     // SAFETY: The scheduler transfers one packet or marks the closed channel with null.
@@ -102,6 +104,12 @@ pub unsafe extern "C" fn wizzy_channel_receive(
                     let status = start::deliver(context, error);
                     let released = start::wizzy_cleanup(context, packet);
                     start::merge(context, status, released)
+                } else if let Some(sent) = message
+                    .map(|packet| packet.as_ref().layout)
+                    .filter(|&sent| sent != layout)
+                {
+                    let packet = ptr::from_ref(&packet).cast();
+                    start::transfer(context, sent, packet, layout, out.cast())
                 } else {
                     out.write(packet);
                     abi::RETURNED

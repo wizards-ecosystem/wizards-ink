@@ -147,8 +147,8 @@ pub fn load(program: &Program, launch: &Launch, optimized: bool) -> Result<Execu
         // SAFETY: This body takes only the concrete resource object and returns status.
         Ok(unsafe { mem::transmute::<*const u8, abi::Close>(address) })
     })?;
-    metadata.link_callbacks(|ty| {
-        let address = module.get_finalized_function(code.callbacks[&ty]);
+    metadata.link_callbacks(|layout| {
+        let address = module.get_finalized_function(code.callbacks[&layout]);
         // SAFETY: Each adapter receives this signature's closure and packed argument slots.
         unsafe { mem::transmute::<*const u8, abi::CallbackEntry>(address) }
     });
@@ -203,7 +203,7 @@ struct Instance {
 struct Code {
     layouts: Layouts,
     closers: BTreeMap<TypeId, FuncId>,
-    callbacks: BTreeMap<TypeId, FuncId>,
+    callbacks: BTreeMap<u32, FuncId>,
     sites: Vec<(BodyId, u32)>,
     entry: FuncId,
     frame: usize,
@@ -228,7 +228,7 @@ struct Compiler<'module, M> {
     references: BTreeMap<(references::Reference, u32), (LayoutId, FuncId)>,
     dispatch: BTreeMap<(u32, Vec<TypeId>, TypeId), DataId>,
     task_entries: BTreeMap<TypeId, FuncId>,
-    callbacks: BTreeMap<TypeId, FuncId>,
+    callbacks: BTreeMap<u32, FuncId>,
     channels: bool,
     holders: BTreeMap<TypeId, bool>,
     tasks: bool,
@@ -299,6 +299,12 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
         .map_err(|error| format!("native body {}: {error}", body.name))?;
         frame = frame.max(bytes);
         while checked < compiler.layouts.entries().len() {
+            if compiler.layouts.entries()[checked].form == Form::Bridge {
+                let ty = compiler.layouts.entries()[checked].ty;
+                compiler.callback(ty)?;
+                let bridge = tasks::define_bridge(&mut compiler, ty)?;
+                compiler.callbacks.insert(checked as u32, bridge);
+            }
             if let Form::Struct { declaration } = compiler.layouts.entries()[checked].form
                 && let Some(target) = program.world.structs[declaration.0 as usize].close
             {
@@ -322,9 +328,16 @@ fn lower(verified: VerifiedLaunch<'_>, module: &mut impl Module) -> Result<Code,
             checked += 1;
         }
     }
+    // A bridged call runs the bridge, a packed entry and perhaps a reference's adapter before its body.
+    let bridged = compiler
+        .layouts
+        .entries()
+        .iter()
+        .any(|layout| layout.form == Form::Bridge);
+    let adapters = if bridged { 3 } else { 1 };
     Ok(Code {
         frame: frame
-            .checked_add(compiler.adapter_frame)
+            .checked_add(compiler.adapter_frame * adapters)
             .ok_or("native adapter and body frame sizes overflow")?,
         layouts: compiler.layouts,
         callbacks: compiler.callbacks,
@@ -364,6 +377,16 @@ impl<M: Module> Compiler<'_, M> {
 
     fn layout(&mut self, ty: TypeId) -> Result<LayoutId, String> {
         self.layouts.define(&self.program.world, ty)
+    }
+
+    /// The entry that calls a value of a function type with packed arguments.
+    fn callback(&mut self, ty: TypeId) -> Result<(), String> {
+        let layout = self.layout(ty)?.0;
+        if !self.callbacks.contains_key(&layout) {
+            let entry = tasks::define_callback(self, ty)?;
+            self.callbacks.insert(layout, entry);
+        }
+        Ok(())
     }
 
     /// Whether a value of `ty` can hold a channel: one is a part of it, or a part is a function

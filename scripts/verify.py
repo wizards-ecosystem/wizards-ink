@@ -304,6 +304,7 @@ ASAN: Command = ("env", *ASAN_ENV, *ASAN_CORPUS, "--test", "differential")
 MIRI_TEST: Command = (
     "cargo", NIGHTLY, "miri", "test", "-p", "wizgen", "--test", "object", "--locked",
     "--", "--exact", "a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first",
+    "a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused",
 )
 MIRI: tuple[Command, ...] = (
     ("cargo", NIGHTLY, "miri", "setup"),

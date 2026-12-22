@@ -1,0 +1,57 @@
+// run
+// rules: E-PROGRAM
+resource Ledger {
+    id: Int
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(id: id) => print("closed {id}")
+    }
+}
+
+fn nest<resource U: Transfer>(
+    n: Int,
+    queue: Channel<U>,
+    task: Task<U>,
+    make: fn(Int) -> U,
+    take: fn(U),
+) uses io {
+    queue.send(make(n * 10))
+    queue.send(make(n * 10 + 1))
+    if let Some(v) = queue.receive() {
+        take(v)
+    }
+    take(task.join())
+    if n == 0 {
+        panic("stop")
+    }
+    scope {
+        let inner: Channel<(U, Int)> = channel(2)
+        let v = make(n * 10 + 2)
+        let held = spawn (v, n)
+        nest(n - 1, inner, held, fn(id) { (make(id), id) }, fn(pair) {
+            let (inside, id) = pair
+            print("with {id}")
+            take(inside)
+        })
+    }
+}
+
+fn main() uses io {
+    let queue: Channel<Ledger> = channel(2)
+    let outcome = supervise {
+        scope {
+            let first = spawn Ledger(id: 99)
+            nest(2, queue, first, fn(id) { Ledger(id: id) }, fn(l) { print("took {l.id}") })
+        }
+    }
+    match outcome {
+        Ok(_) => print("returned")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    while let Some(l) = queue.receive() {
+        print("left {l.id}")
+        queue.close()
+    }
+}

@@ -1,7 +1,7 @@
 use std::ptr::{self, NonNull};
 
 use super::Refused;
-use super::abi::{Buffer, Header, LayoutId, Sequence, Store, TrapKind};
+use super::abi::{Bridge, Buffer, Closure, Header, LayoutId, Sequence, Store, TrapKind};
 use super::failure::Cause;
 use super::layouts::{Kind, Repr, Slot};
 use super::object::Objects;
@@ -105,6 +105,58 @@ impl Objects<'_> {
         }
     }
 
+    /// Moves an owned value to another type. On refusal the caller still owns it.
+    pub(super) unsafe fn transfer(
+        &mut self,
+        source: LayoutId,
+        src: *const u8,
+        target: LayoutId,
+        dst: *mut u8,
+    ) -> Result<(), Cause> {
+        // SAFETY: The converted value holds its own counts before the original gives up its owner.
+        unsafe {
+            self.adapt(source, src, target, dst)?;
+            if let Some(owner) = owner(self.table().layouts[source.0 as usize].repr, src) {
+                self.consume(owner);
+            }
+        }
+        Ok(())
+    }
+
+    unsafe fn bridge(
+        &mut self,
+        source: LayoutId,
+        closure: NonNull<Closure>,
+        target: LayoutId,
+    ) -> Result<NonNull<Closure>, Cause> {
+        let layouts = self.table().layouts;
+        // SAFETY: The borrowed closure is live and its header names its form.
+        unsafe {
+            let held = closure.as_ref().header.layout;
+            let (source, closure) = if layouts[held.0 as usize].kind == Kind::Bridge {
+                let bridge = closure.cast::<Bridge>().as_ref();
+                (bridge.source, NonNull::new(bridge.target).ok_or(INVALID)?)
+            } else {
+                (source, closure)
+            };
+            if source == target {
+                retain(closure.as_ptr().cast());
+                return Ok(closure);
+            }
+            let id = layouts[target.0 as usize].bridge;
+            let code = layouts
+                .get(id.0 as usize)
+                .and_then(|row| row.callback)
+                .ok_or(INVALID)?;
+            let object = self.empty(id, size_of::<Bridge>())?.cast::<Bridge>();
+            (*object).closure.code = code as *const ();
+            (*object).source = source;
+            retain(closure.as_ptr().cast());
+            (*object).target = closure.as_ptr();
+            Ok(NonNull::new_unchecked(object).cast())
+        }
+    }
+
     unsafe fn convert(&mut self, root: Value) -> Result<(), Cause> {
         let table = self.table();
         let mut stack = Vec::new();
@@ -170,7 +222,11 @@ impl Objects<'_> {
                 let a = table.layouts.get(source.0 as usize).ok_or(INVALID)?;
                 let b = table.layouts.get(target.0 as usize).ok_or(INVALID)?;
                 if source == target
-                    || a.kind == b.kind && matches!(a.kind, Kind::Dictionary | Kind::Erased)
+                    || a.kind == b.kind
+                        && matches!(
+                            a.kind,
+                            Kind::Dictionary | Kind::Erased | Kind::Channel | Kind::Task
+                        )
                 {
                     copy(a.repr, src, dst);
                 } else if a.kind == Kind::Erased {
@@ -199,6 +255,10 @@ impl Objects<'_> {
                     copy(a.repr, src, object.cast::<u8>().add(field.offset as usize));
                 } else if a.kind != b.kind {
                     return Err(INVALID);
+                } else if b.kind == Kind::Callable {
+                    let closure = src.cast::<NonNull<Closure>>().read_unaligned();
+                    let bridged = self.bridge(source, closure, target)?;
+                    dst.cast::<NonNull<Closure>>().write_unaligned(bridged);
                 } else {
                     match b.kind {
                         Kind::Buffer | Kind::Bytes => {
@@ -292,6 +352,13 @@ impl Objects<'_> {
         }
         Ok(())
     }
+}
+
+pub(super) unsafe fn owner(repr: Repr, src: *const u8) -> Option<NonNull<Header>> {
+    // SAFETY: An initialized counted value begins with its single owned pointer.
+    matches!(repr, Repr::Pointer | Repr::Sequence)
+        .then(|| unsafe { NonNull::new(src.cast::<*mut Header>().read_unaligned()) })
+        .flatten()
 }
 
 pub(super) fn width(repr: Repr) -> usize {
