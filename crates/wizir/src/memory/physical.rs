@@ -228,6 +228,7 @@ impl PhysicalState {
         if let Some((dst, mut temp)) = moved {
             temp.drop.slot = dst;
             self.temps.push(temp);
+            return self.retain_live(input, pc);
         }
         for &reg in input.held_temps.get(&pc).into_iter().flatten() {
             self.temps.retain(|temp| temp.drop.slot != reg);
@@ -236,6 +237,10 @@ impl PhysicalState {
                 acquired: input.body.params.len() + pc + 1,
             });
         }
+        self.retain_live(input, pc);
+    }
+
+    fn retain_live(&mut self, input: &PhysicalInput<'_>, pc: usize) {
         self.temps
             .retain(|temp| input.live_out[pc][temp.drop.slot as usize]);
     }

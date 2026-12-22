@@ -1018,7 +1018,7 @@ impl<'checked> Compiler<'checked> {
             ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.clone(),
             _ => unreachable!("an update is a call"),
         };
-        self.seat_call_arg(pending, dst, given[0], false, at);
+        self.seat_call_arg(pending, dst, given[0], true, at);
         for (field, source) in sources.iter().enumerate() {
             let ArgSource::Given(index) = *source else {
                 unreachable!("an update field is given or kept")
