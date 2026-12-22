@@ -1077,14 +1077,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
     }
     let parts = view.children(w.s, node)
     match view.kind(w.s, node) {
-        ExprStmt => {
-            for part in parts {
-                if is_linear_node(&w, part) {
-                    panic("a statement discards a linear value `unused-result` refuses")
-                }
-                expr(&w, part, Value)
-            }
-        }
+        ExprStmt => each(&w, parts, Value)
         AssertStmt => {
             let condition = parts.get(0) ?? return
             expr(&w, condition, Value)
