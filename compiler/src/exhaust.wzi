@@ -254,7 +254,8 @@ fn bare(s: Syntax, pattern: NodeId) -> NodeId {
 
 fn literal(s: Syntax, node: NodeId) -> Ctor? {
     if let Some(string) = view.children(s, node).get(0) {
-        if view.kind(s, string) != StringExpr {
+        if view.kind(s, string) != StringExpr
+            || view.child(s, string, StringHole).is_some() {
             return None
         }
         return Some(Str(string_text.plain(s, string)))
