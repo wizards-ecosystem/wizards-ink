@@ -62,7 +62,10 @@ inferred = "deny"
   leading zeros and no prerelease.
 - `level` names the language level the package's modules are read at
   ([ADR-0217](../decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md)). Absent, it is
-  the first level, `2026`. A level this toolchain does not read is `unsupported-level`, naming the level, the
+  the first level, `2026`. A level holds every form and every `prelude` and `std` declaration that compiles at
+  it ([ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md)); `2026` therefore holds the graph
+  domains `Arena`, `Handle`, `Graph` and `Link` with their operations, and an incompatible change to them is
+  owed the same supported migration as any other. A level this toolchain does not read is `unsupported-level`, naming the level, the
   toolchain and the levels it reads. `toolchain` is the oldest release that builds the package, written as a
   version is; a newer toolchain builds it, and an older one is `toolchain-too-old`, naming both releases. Both
   refusals come before anything compiles, for the root and every dependency. `wzi new` writes both keys.
@@ -387,9 +390,6 @@ it writes anything: it then places the artifact, then any new owner list, and wr
 creating the entry's directory with it. A refused publish leaves the registry as it was, and a publish that stops
 leaves no row naming a tree the registry lacks.
 
-## Integrity and provenance
-
-A release is identified by its tree digest and, when signed, attested by an Ed25519 detached signature
 ### A release is held to the one before it
 
 `wzi publish` compares the public interface of the new release with that of the release before it, the greatest
@@ -429,6 +429,9 @@ before it, and stops with `registry-changed` otherwise.
 
 A behaviour change that leaves the interface alone passes, and no version number says otherwise.
 
+## Integrity and provenance
+
+A release is identified by its tree digest and, when signed, attested by an Ed25519 detached signature
 ([ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md)). A key is
 `ed25519:` and the base64 of 32 bytes, a signature the same of 64.
 

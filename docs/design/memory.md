@@ -149,9 +149,10 @@ state, and therefore its equality and its encoded slot table, does not depend on
 earlier removals.
 
 **Where the work goes.** Releasing a domain's last owner retires it in one step and counts
-`domains_retired`. Its slots then drain through the per-task deferred queue as a cursor, one budget
-unit per occupied slot, counted in `domain_slots_reclaimed`, on scheduler turns and ADR-0140's
-synthetic turns alike. A linear domain closes its live payloads in descending slot order when it is
+`domains_retired` and, when no copy still shares the slot list, its slots in `domain_slots_reclaimed`.
+The payloads then drain through the per-task deferred queue as any list's do, on scheduler turns and
+ADR-0140's synthetic turns alike; ADR-0206's per-slot cursor, which would count each slot as it is
+reclaimed, is not built. A linear domain closes its live payloads in descending slot order when it is
 abandoned.
 
 **Persistence.** `snapshot()` turns a domain into plain records, its tag and every slot with its

@@ -22,7 +22,9 @@ The compiler builds nominal capture summaries, whole-effect launch checks, capab
 reporting, opaque representation boundaries, the unified production/simulation/replay
 driver, and the **root capability handed to `main`**, narrowed by the module functions that
 own `fs.Dir`, `env.Vars`, `time.Clock`, `random.Source`, `io.Console` and `net.Host`, with scoped
-grants for `fs`, `env`, `process` and `net`. The audit report is unbuilt M2 work.
+grants for `fs`, `env`, `process` and `net`. `wzi audit` reports
+the facts of each locked package ([chapter 14](../spec/14-packages.md#the-install-diff)), and `--audit`
+reports what one run exercised ([chapter 15](../spec/15-foreign-boundaries.md#evidence)).
 
 The [capability-runtime threat model](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-threat-model-2026-10-07.md)
 and [paired fixture contracts](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-adversarial-fixtures-2026-10-07.md)

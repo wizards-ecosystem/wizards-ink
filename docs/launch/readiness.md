@@ -63,9 +63,12 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 - [x] Every decision D01 to D18 is represented by a current ADR or an explicit
   reaffirmation.
 - [ ] Spec, design documents, Core, examples, generated corpus, and formatter agree.
-- [ ] The six changes of decision D17
+- [x] The six changes of decision D17
   ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)) are
-  implemented and migration-tested.
+  implemented and migration-tested: G-040 to G-045 and G-055 are held at `80cf76c`
+  ([declaration](../declarations/m1.md)), `compiler/` uses all six, and the one automatic
+  rewrite the record asks for, removing a redundant import alias, is the corpus program
+  [`fixits/redundant_alias.wzi`](../../crates/wizc/tests/programs/fixits/redundant_alias.wzi).
 - [ ] Interfaces, effect rows, systems numerics, `Bytes`, and `Transfer` are usable in
   real programs.
 - [ ] No unresolved foundational question is hidden in a shipping feature.

@@ -27,7 +27,8 @@ the current stage's row is promised.
 A language level is a named version of the source language. The first is `2026`, and it is
 the only one this toolchain reads; `wzi levels` lists the levels a toolchain reads. A
 package names its level in `wzi.toml`, and a package with no `level` is read at `2026`
-permanently. Source with no package file is read at the toolchain's current level. `wzi new`
+permanently. Source with no package file is read at the toolchain's current level. A level
+holds everything that compiles at it, the graph types `Arena` and `Graph` included. `wzi new`
 writes both keys, as in this package file from the compiler's test corpus:
 
 ```toml

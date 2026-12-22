@@ -166,8 +166,11 @@ the bytes through that handle (`error[native-digest-mismatch]` names the library
 digests), then loads what it hashed. On Linux it copies the hashed bytes into a sealed anonymous file (`memfd_create`, then
 sealed against writing, growing and shrinking) and calls `dlopen(RTLD_NOW | RTLD_LOCAL)` on
 `/proc/self/fd/<n>` for that copy, so the bytes mapped are the bytes whose digest was checked. On other
-Unix systems it loads `/dev/fd/<n>` for the descriptor it hashed, which pins the file but not its
-contents, so a process that can write the library in place can still change what is mapped. On Windows
+Unix systems it writes the hashed bytes to a new file with mode 0400 in the temporary directory and loads
+that copy, so another user can neither write it nor, in a sticky or private temporary directory, replace it
+before it loads; a process of the same user can. A temporary directory mounted `noexec` refuses the load.
+On every Unix system the loaded file is a copy, so a dependency the library names by `$ORIGIN` or
+`@loader_path` is looked for beside the copy, not beside the original. On Windows
 it calls `LoadLibraryExW` with the handle still held open without write or delete sharing, searching
 only the library's own directory and System32. The launcher then looks up every `symbol`, every
 resource's `cleanup` (`error[native-symbol-missing]`), and checks that each address lies in the verified
@@ -226,7 +229,7 @@ Signature types are the canonical ABI forms: numbers by width, `Bool`, `String`,
 
 ## Instantiating a component
 
-A component is a Wasm component run by wasmtime 48 without WASI
+A component is a Wasm component run by wasmtime without WASI
 ([ADR-0196](../decisions/0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)).
 The declaration generates ordinary Wizzy items beside it, so `component formatter` above is
 used like this:

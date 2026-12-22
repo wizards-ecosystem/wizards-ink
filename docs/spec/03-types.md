@@ -506,8 +506,9 @@ operator works on `Result`; failure handling belongs to `try`
 ## Collections
 
 - `List<T>`: growable random-access array (a "vector" in C++/Rust terms), with value
-  semantics. Fixed-size arrays are deferred to the native/FFI milestone as an
-  optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
+  semantics. There is no fixed-size array type; it is
+  [deferred from active scope](../../ROADMAP.md#roadmap-subtraction)
+  ([ADR-0022](../decisions/0022-shortcuts.md)).
   Literal: `[1, 2, 3]`; empty `[]` (needs
   an inferable or annotated element type). Indexing `xs[i]` panics on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; panics on out-of-bounds);
