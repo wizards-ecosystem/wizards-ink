@@ -523,6 +523,8 @@ struct Site {
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
     binding_values: Set<Int>
+    /// The ranges a `for` counts through, which build no value.
+    counted: Set<Int>
 }
 
 struct Reading {
@@ -579,7 +581,20 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
         frames,
         captured: p.captured[at],
         binding_values: bound_values(s, body, block),
+        counted: counted_ranges(s, block),
     )
+}
+
+fn counted_ranges(s: Syntax, block: NodeId) -> Set<Int> {
+    var counted = Set<Int>()
+    for index in block.index - s.tree.size[block.index] + 1..block.index {
+        if view.kind(s, NodeId(index)) == ForStmt {
+            if let Some(iterable) = view.children(s, NodeId(index)).get(1) {
+                counted.add(crossing.unwrapped(s, iterable).index)
+            }
+        }
+    }
+    counted
 }
 
 /// Local bindings keep their actual function value facts. A return or argument flowing into a
@@ -715,9 +730,11 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     match view.kind(s, node) {
         LetStmt => bind_let(r, &w, node, frame)
         AssignStmt => assign(r, &w, node, frame)
+        ForStmt if walks_map(r, node) => absorb(&w, frame, allocation())
         _ => {}
     }
-    if builds_heap(r.p.found, s, body, node) {
+    let counted = view.kind(s, node) == RangeExpr && r.site.counted.contains(node.index)
+    if !counted && builds_heap(r.p.found, s, body, node) {
         absorb(&w, frame, allocation())
     }
     if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
@@ -778,6 +795,16 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                 _ => {}
             }
         }
+    }
+}
+
+/// Each entry a `for` takes from a map is a new tuple.
+fn walks_map(r: Reading, node: NodeId) -> Bool {
+    let iterable = view.children(r.site.s, node).get(1) ?? return false
+    let ty = r.site.body.types[iterable.index - r.site.body.first] ?? return false
+    match r.p.found.types.kind(ty) {
+        Container(name, _) => name == "Map"
+        _ => false
     }
 }
 

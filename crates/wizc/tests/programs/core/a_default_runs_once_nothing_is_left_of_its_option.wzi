@@ -18,12 +18,15 @@ fn pick(o: Loud?) -> Loud {
     o ?? make()
 }
 
-fn first(o: Loud?, p: Loud?) -> Loud {
-    o ?? p ?? make()
+fn kept(o: Loud?) -> Loud? {
+    Some(o ?? return None)
 }
 
 fn main() uses io {
     let a = pick(None)
     let b = pick(Some(Loud(name: "given")))
-    let c = first(None, Some(Loud(name: "second")))
+    match kept(None) {
+        Some(_) => print("kept")
+        None => print("none kept")
+    }
 }
