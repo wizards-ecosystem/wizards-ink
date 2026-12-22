@@ -79,9 +79,9 @@ named.
 
 ## Releases and publication
 
-Only the owner publishes an artifact, places a `v*` tag, or makes a release claim; the
-repository becomes public when the integrator finds the checklist of
-[ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) true. Planned behavior is never published as shipped behavior.
+Only the owner publishes an artifact, places a `v*` tag, or makes a release claim. The
+repository became public under the checklist of
+[ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md). Planned behavior is never published as shipped behavior.
 
 From M3 on, the integrator named in [docs/lanes.md](docs/lanes.md) holds roadmap rows,
 delivery stages, milestones and gates, with no separate owner declaration
