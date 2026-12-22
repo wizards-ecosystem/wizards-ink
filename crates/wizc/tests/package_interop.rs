@@ -196,6 +196,7 @@ fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
     held
 }
 
+#[derive(Clone, Copy)]
 enum Host<'path> {
     Simulated,
     Real(&'path Path),
@@ -222,7 +223,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
     let launch = Launch::unflagged(&session.checked, &units)
         .unwrap()
         .with_components(sources);
-    let (database, out) = match &host {
+    let (database, out) = match host {
         Host::Real(dir) => (
             dir.join("notes.db").display().to_string(),
             dir.join("out").display().to_string(),
