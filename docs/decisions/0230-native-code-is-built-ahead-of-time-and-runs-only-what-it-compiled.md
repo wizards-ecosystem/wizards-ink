@@ -61,6 +61,12 @@ The owner confirmed items 1 and 5 as written on 2026-12-07.
    body runs on the VM today, and native code compiles its erased registers as values. The VM keeps
    running erased images. The Wizzy compiler monomorphizes by the same rule, since the fixed point
    compares its executables.
+   Amended 2026-12-22: only an instance that does not exist yet can grow, so a call at the type
+   arguments of an existing instance uses that instance, and a function that calls itself at its own
+   types is never erased. Where a call meets the erased instance, a function value whose types are
+   laid out differently on the two sides is held in a bridge: a closure that converts the arguments,
+   calls the original and converts its result. A channel and a task are shared, not copied, so each
+   keeps its own layout and a value is converted when it is received or joined.
 4. **What an executable is.** Cranelift lowers the mono image through `cranelift-object` into one
    relocatable object. Every instruction of every body compiles, or `wzi build` refuses the program and
    names the instruction class and its source site; no interpreter is linked and nothing falls back at run

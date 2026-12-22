@@ -83,10 +83,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                     .layouts
                     .prepare_callbacks(&self.compiler.program.world, layout)?;
                 for ty in signatures {
-                    if !self.compiler.callbacks.contains_key(&ty) {
-                        let adapter = super::tasks::define_callback(self.compiler, ty)?;
-                        self.compiler.callbacks.insert(ty, adapter);
-                    }
+                    self.compiler.callback(ty)?;
                 }
             }
             let offset = i64::from(index) * size_of::<Argument>() as i64;

@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::{MemFlagsData, UserFuncName};
+use cranelift::codegen::ir::{MemFlagsData, StackSlotData, StackSlotKind, UserFuncName};
 use cranelift::module::{FuncId, Linkage, Module};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
@@ -10,6 +10,7 @@ use wizir::code::{Reg, Shape, Type, TypeId};
 
 use super::body::Emit;
 use super::layouts::Form;
+use super::unwind::zero;
 use super::{Compiler, indirect, signatures};
 
 impl<M: Module> Emit<'_, '_, '_, M> {
@@ -114,12 +115,14 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let Form::Task { result } = self.compiler.layouts.layout(layout).form else {
             return Err("task operation needs a task handle".to_owned());
         };
-        let entry = if join {
-            self.runtime.join
+        let call = if join {
+            let held = self.b.ins().iconst(types::I32, i64::from(layout.0));
+            self.b
+                .ins()
+                .call(self.runtime.join, &[self.ctx, handle, held])
         } else {
-            self.runtime.cancel
+            self.b.ins().call(self.runtime.cancel, &[self.ctx, handle])
         };
-        let call = self.b.ins().call(entry, &[self.ctx, handle]);
         let status = self.b.inst_results(call)[0];
         let failed = self.b.create_block();
         let ready = self.b.create_block();
@@ -281,9 +284,6 @@ pub(super) fn define_callback(
         }
         _ => return Err("a callback needs a callable type".to_owned()),
     };
-    if compiler.layouts.types().is_never(result) {
-        return Err("a callback needs an ordinary result type".to_owned());
-    }
     define_adapter(compiler, closure_ty, &params, result, AdapterKind::Callback)
 }
 
@@ -395,6 +395,117 @@ fn define_adapter<M: Module>(
     builder.ins().return_(&[status]);
     builder.seal_all_blocks();
     builder.finalize(compiler.module.target_config());
+    finish_adapter(compiler, function, context)
+}
+
+/// The code of a function value held at a type other than its own.
+pub(super) fn define_bridge(
+    compiler: &mut Compiler<'_, impl Module>,
+    held: TypeId,
+) -> Result<FuncId, String> {
+    let (params, result) = match compiler.layouts.types().get(held) {
+        Some(Shape::Closure(params, result) | Shape::Callable(params, result)) => {
+            (params.clone(), *result)
+        }
+        _ => return Err("a bridge needs a callable type".to_owned()),
+    };
+    let signature = indirect::signature(
+        compiler.module,
+        &mut compiler.layouts,
+        compiler.program,
+        &params,
+        result,
+        &[],
+    )?;
+    let function = compiler
+        .module
+        .declare_function(
+            &format!("wizzy_bridge_{}", held.0),
+            Linkage::Local,
+            &signature,
+        )
+        .map_err(|error| error.to_string())?;
+    let mut context = compiler.module.make_context();
+    context.func.signature = signature;
+    context.func.name = UserFuncName::user(0, function.as_u32());
+    let bridge = compiler
+        .module
+        .declare_func_in_func(compiler.runtime.bridge, &mut context.func);
+    let mut frontend = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    let supplied = builder.block_params(entry).to_vec();
+    let bytes = params
+        .len()
+        .checked_mul(24)
+        .and_then(|bytes| i32::try_from(bytes).ok())
+        .ok_or("bridged arguments exceed i32")?;
+    let [input, output] = [bytes as u32, 24].map(|size| {
+        let slot = builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            size,
+            3,
+        ));
+        builder.ins().stack_addr(types::I64, slot, 0)
+    });
+    let mut values = supplied[2..].iter();
+    for (index, &ty) in params.iter().enumerate() {
+        if compiler.layouts.types().is_never(ty) {
+            continue;
+        }
+        let layout = compiler.layout(ty)?;
+        let mut at = index as i32 * 24;
+        for machine in signatures::parts(compiler.layouts.layout(layout)) {
+            let &value = values.next().ok_or("a bridged argument is missing")?;
+            builder
+                .ins()
+                .store(MemFlagsData::trusted(), value, input, at);
+            at += machine.bytes() as i32;
+        }
+    }
+    let layout = compiler.layout(held)?;
+    let layout = builder.ins().iconst(types::I32, i64::from(layout.0));
+    let call = builder
+        .ins()
+        .call(bridge, &[supplied[0], supplied[1], layout, output, input]);
+    let status = builder.inst_results(call)[0];
+    let failed = builder.create_block();
+    let ready = builder.create_block();
+    builder.ins().brif(status, failed, &[], ready, &[]);
+    let results = if compiler.layouts.types().is_never(result) {
+        Vec::new()
+    } else {
+        let layout = compiler.layout(result)?;
+        signatures::parts(compiler.layouts.layout(layout))
+    };
+    for block in [failed, ready] {
+        builder.switch_to_block(block);
+        let mut at = 0;
+        let mut returned = vec![status];
+        for &machine in &results {
+            returned.push(if block == ready {
+                builder
+                    .ins()
+                    .load(machine, MemFlagsData::trusted(), output, at)
+            } else {
+                zero(&mut builder, machine)
+            });
+            at += machine.bytes() as i32;
+        }
+        builder.ins().return_(&returned);
+    }
+    builder.seal_all_blocks();
+    builder.finalize(compiler.module.target_config());
+    finish_adapter(compiler, function, context)
+}
+
+fn finish_adapter(
+    compiler: &mut Compiler<'_, impl Module>,
+    function: FuncId,
+    mut context: cranelift::codegen::Context,
+) -> Result<FuncId, String> {
     compiler
         .module
         .define_function(function, &mut context)

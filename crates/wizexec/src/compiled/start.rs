@@ -463,6 +463,35 @@ pub unsafe extern "C" fn wizzy_adapt(
     }
 }
 
+/// Moves an owned value to another type, or closes it and reports the failure.
+pub(super) unsafe fn transfer(
+    context: *mut Context,
+    source: LayoutId,
+    src: *const u8,
+    target: LayoutId,
+    dst: *mut u8,
+) -> Status {
+    // SAFETY: The caller owns the source value and writable storage for the target.
+    unsafe {
+        let refused = access(context, |memory, _, _| {
+            let result = memory.transfer(source, src, target, dst);
+            let repr = memory.table().layouts[source.0 as usize].repr;
+            result.err().map(|cause| (cause, repr))
+        });
+        let Some((cause, repr)) = refused else {
+            return abi::RETURNED;
+        };
+        let status = deliver(context, Failure::new(cause));
+        match super::adapt::owner(repr, src) {
+            Some(owner) => {
+                let next = wizzy_cleanup(context, owner.as_ptr());
+                merge(context, status, next)
+            }
+            None => status,
+        }
+    }
+}
+
 /// # Safety
 /// The context is active. The requested size includes the full header and matches the
 /// layout and tag the caller will initialize before any use of the returned object.

@@ -9,7 +9,7 @@ use std::mem::{align_of, size_of};
 
 use super::Instance;
 use wizexec::compiled::abi::{
-    self, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
+    self, Bridge, Buffer, Closure, Header, LayoutId, Sequence, Task as TaskObject, Text,
 };
 use wizexec::compiled::layouts::Kind;
 use wizir::code::{
@@ -42,6 +42,7 @@ pub enum Form {
     Sequence { element: TypeId },
     Store(Kind),
     Callable,
+    Bridge,
     Environment,
     Cell,
     Erased,
@@ -122,6 +123,7 @@ pub struct Layouts {
     substitutions: HashMap<(TypeId, TypeId), TypeId>,
     by_cell: HashMap<TypeId, LayoutId>,
     by_boxed: HashMap<TypeId, LayoutId>,
+    by_bridge: HashMap<TypeId, LayoutId>,
     by_dictionary: HashMap<(TypeId, u32), LayoutId>,
     callback_types: HashSet<TypeId>,
     entries: Vec<Layout>,
@@ -138,6 +140,7 @@ impl Layouts {
             substitutions: HashMap::new(),
             by_cell: HashMap::new(),
             by_boxed: HashMap::new(),
+            by_bridge: HashMap::new(),
             by_dictionary: HashMap::new(),
             callback_types: HashSet::new(),
             entries: Vec::new(),
@@ -267,6 +270,25 @@ impl Layouts {
         Ok(layout)
     }
 
+    /// The object that holds another function type's value at `ty`.
+    fn bridge(&mut self, ty: TypeId) -> Result<(), String> {
+        if !self.by_bridge.contains_key(&ty) {
+            let layout = self.push(
+                Layout {
+                    form: Form::Bridge,
+                    object_size: size_of::<Bridge>() as u32,
+                    object_align: align_of::<Bridge>() as u32,
+                    counted: vec![abi::BRIDGE_TARGET],
+                    ..Self::callable(ty)
+                },
+                None,
+            )?;
+            self.by_bridge.insert(ty, layout);
+            self.callback_types.insert(ty);
+        }
+        Ok(())
+    }
+
     pub fn dictionary(&mut self, ty: TypeId, bounds: u32) -> Result<LayoutId, String> {
         if let Some(&layout) = self.by_dictionary.get(&(ty, bounds)) {
             return Ok(layout);
@@ -333,6 +355,7 @@ impl Layouts {
             let shape = self
                 .types
                 .get(layout.ty)
+                .cloned()
                 .ok_or_else(|| format!("native bridge names unknown type {}", layout.ty.0))?;
             if self.by_boxed.contains_key(&layout.ty)
                 || matches!(shape, Shape::Param(_) | Shape::Dict(..))
@@ -348,11 +371,17 @@ impl Layouts {
             let mut children = Vec::new();
             match layout.form {
                 Form::Sequence { element } => children.push(element),
-                Form::Callable
-                | Form::Erased
+                Form::Callable => {
+                    self.bridge(layout.ty)?;
+                    children.extend(shape.components());
+                }
+                Form::Task { result } => children.push(result),
+                Form::Channel { element } => {
+                    children.push(self.types.intern(Shape::Enum(world.option, vec![element])));
+                }
+                Form::Erased
                 | Form::Dictionary
-                | Form::Task { .. }
-                | Form::Channel { .. }
+                | Form::Bridge
                 | Form::Fault
                 | Form::Handle { .. }
                 | Form::Scalar(_)
@@ -365,6 +394,9 @@ impl Layouts {
                 }
             }
             let layouts = children
+                .into_iter()
+                .filter(|&ty| !self.types.is_never(ty))
+                .collect::<Vec<_>>()
                 .into_iter()
                 .map(|ty| self.define(world, ty))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -429,6 +461,10 @@ impl Layouts {
 
     pub(super) fn defined(&self, ty: TypeId) -> Option<LayoutId> {
         self.by_type.get(&ty).copied()
+    }
+
+    pub(super) fn bridge_layout(&self, ty: TypeId) -> Option<LayoutId> {
+        self.by_bridge.get(&ty).copied()
     }
 
     pub(super) fn box_layout(&self, ty: TypeId) -> Option<LayoutId> {

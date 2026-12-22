@@ -70,6 +70,7 @@ pub(super) fn parts(layout: &Layout) -> Vec<Type> {
             Scalar::Unit => Vec::new(),
         },
         Form::Callable
+        | Form::Bridge
         | Form::Environment
         | Form::Channel { .. }
         | Form::Task { .. }

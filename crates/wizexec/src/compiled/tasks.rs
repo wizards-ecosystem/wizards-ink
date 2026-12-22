@@ -143,11 +143,41 @@ pub unsafe extern "C" fn wizzy_spawn(
 }
 
 /// # Safety
-/// The caller holds the task handle until this returns, then moves the result on success.
+/// The caller holds the task handle until this returns, then moves the result on success. The
+/// layout is the task's at the type the caller holds it, which the result is left at.
 #[unsafe(export_name = crate::compiled_symbol!(wizzy_join))]
-pub unsafe extern "C" fn wizzy_join(context: *mut Context, handle: NonNull<Task>) -> Status {
-    // SAFETY: The caller owns a handle throughout the wait.
-    unsafe { perform(context, Request::Join(handle)) }
+pub unsafe extern "C" fn wizzy_join(
+    context: *mut Context,
+    handle: NonNull<Task>,
+    layout: LayoutId,
+) -> Status {
+    // SAFETY: The caller owns a handle throughout the wait, and a settled task's result with it.
+    unsafe {
+        let status = perform(context, Request::Join(handle));
+        let task = handle.as_ptr();
+        let held = (*task).header.layout;
+        if status != abi::RETURNED || held == layout {
+            return status;
+        }
+        let [from, to] = start::access(context, |memory, _, _| {
+            [held, layout].map(|id| memory.table().slots(id, 0)[0].layout)
+        });
+        if from == LayoutId::ABSENT {
+            return status;
+        }
+        let result = ptr::replace(
+            ptr::addr_of_mut!((*task).result),
+            [std::mem::MaybeUninit::zeroed(); 3],
+        );
+        (*task).header.layout = layout;
+        start::transfer(
+            context,
+            from,
+            result.as_ptr().cast(),
+            to,
+            ptr::addr_of_mut!((*task).result).cast(),
+        )
+    }
 }
 
 /// # Safety

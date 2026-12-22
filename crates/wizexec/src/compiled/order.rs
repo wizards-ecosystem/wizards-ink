@@ -587,6 +587,7 @@ unsafe fn pair<'data>(
                     | Kind::Handle
                     | Kind::Fault
                     | Kind::Callable
+                    | Kind::Bridge
                     | Kind::Erased
                     | Kind::Dictionary
                     | Kind::Scalar

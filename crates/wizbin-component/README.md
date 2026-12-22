@@ -1,7 +1,7 @@
 # wizbin-component
 
 The linker selects this archive for a compiled program that declares a component.
-It exports `wizbin_component_main_abi2`, which forwards the object's
+It exports `wizbin_component_main_abi3`, which forwards the object's
 launch descriptor to the shared compiled entry with the component
 runtime. Component imports call compiled functions on the current task. The archive
 links neither the compiler nor a bytecode VM.

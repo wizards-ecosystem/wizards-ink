@@ -173,6 +173,12 @@ impl<'data> Renderer<'data> {
                     Kind::Handle => emit!(self.out, "{}", payload.name.text(self.table.names)),
                     Kind::Fault => emit!(self.out, "fault"),
                     Kind::Callable => emit!(self.out, "{}", payload.name.text(self.table.names)),
+                    Kind::Bridge => self.push(Step::Value {
+                        repr: Repr::Pointer,
+                        address: object
+                            .cast::<u8>()
+                            .wrapping_add(super::abi::BRIDGE_TARGET as usize),
+                    })?,
                     Kind::Text => {
                         // SAFETY: Text bytes following the prefix are initialized UTF-8.
                         let text = unsafe { text_str(object.cast::<Text>()) };

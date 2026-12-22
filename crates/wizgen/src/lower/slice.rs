@@ -36,6 +36,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 Form::Scalar(_)
                 | Form::Text
                 | Form::Struct { .. }
+                | Form::Bridge
                 | Form::Environment
                 | Form::Handle { .. }
                 | Form::Fault

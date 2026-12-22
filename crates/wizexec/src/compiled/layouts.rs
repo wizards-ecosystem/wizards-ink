@@ -23,6 +23,7 @@ pub enum Kind {
     Deque,
     Heap,
     Callable,
+    Bridge,
     Task,
     Channel,
     Fault,
@@ -65,12 +66,15 @@ pub struct Slot {
 pub struct Layout {
     pub repr: Repr,
     pub boxed: LayoutId,
+    /// The bridge that holds another function type's value at this one.
+    pub bridge: LayoutId,
     pub kind: Kind,
     pub first: u32,
     pub variants: u32,
     pub nominal: u32,
     pub host_release: u32,
     pub close: Option<Close>,
+    /// How a function type's value is called with packed arguments, or a bridge's own code.
     pub callback: Option<CallbackEntry>,
 }
 

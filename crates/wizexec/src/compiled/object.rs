@@ -236,6 +236,7 @@ impl<'data> Extent<'data> {
             | Kind::Handle
             | Kind::Fault
             | Kind::Callable
+            | Kind::Bridge
             | Kind::Boxed
             | Kind::Dictionary
             | Kind::Block

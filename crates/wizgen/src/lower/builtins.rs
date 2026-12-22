@@ -8,6 +8,7 @@ use cranelift::prelude::{
 use wizexec::compiled::{
     bridge::{wizzy_host_call, wizzy_outcome, wizzy_root},
     bytes::{wizzy_byte_error, wizzy_decode_utf8, wizzy_encode_utf8, wizzy_list_to_bytes},
+    callbacks::wizzy_bridge,
     channel::{
         wizzy_channel_close, wizzy_channel_open, wizzy_channel_receive,
         wizzy_channel_send_with_transfer,
@@ -99,7 +100,7 @@ runtime! {
     rem_float: wizzy_float_rem(F64, F64) -> F64;
     channel_open: wizzy_channel_open(I64, I32, I64) -> I64;
     channel_send: wizzy_channel_send_with_transfer(I64, I64, I64, I64) -> I32;
-    channel_receive: wizzy_channel_receive(I64, I64, I64) -> I32;
+    channel_receive: wizzy_channel_receive(I64, I64, I32, I64) -> I32;
     channel_close: wizzy_channel_close(I64, I64) -> I32;
     supervise: wizzy_supervise(I64, I64, I64, I32, I32, I64, I32) -> I64;
     fault_kind: wizzy_fault_kind(I64) -> I32;
@@ -110,8 +111,9 @@ runtime! {
     spawn: wizzy_spawn(I64, I64, I64, I32, I32) -> I64;
     collect: wizzy_collect(I64) -> I32;
     scope: wizzy_scope(I64, I32, I32) -> I32;
-    join: wizzy_join(I64, I64) -> I32;
+    join: wizzy_join(I64, I64, I32) -> I32;
     cancel: wizzy_cancel(I64, I64) -> I32;
+    bridge: wizzy_bridge(I64, I64, I32, I64, I64) -> I32;
     adapt: wizzy_adapt(I64, I32, I64, I32, I64) -> I32;
     alloc: wizzy_alloc(I64, I32, I64) -> I64;
     index_error: wizzy_index_error(I64, I64, I64, I32) -> I32;
