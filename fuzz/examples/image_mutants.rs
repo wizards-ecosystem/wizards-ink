@@ -2,7 +2,8 @@
 //! runs each accepted mutant whose `main` ended on the VM as native code, which must show the same. It reports
 //! each panic: with `--features type-oracle`, an accepted mutant whose run puts a value of another type in a
 //! register is a verifier defect. The images are stage 0's, or those of the compiler `WIZZY_FRONTEND` selects.
-//! `cargo run --manifest-path fuzz/Cargo.toml --features type-oracle --example image_mutants -- SECONDS [SOURCE...]`
+//! SEED is up to 16 hexadecimal digits; `verify.py` takes them from the revision, so each one tries other mutants.
+//! `cargo run --manifest-path fuzz/Cargo.toml --features type-oracle --example image_mutants -- SECONDS SEED [SOURCE...]`
 
 use std::collections::BTreeMap;
 use std::panic::catch_unwind;
@@ -14,12 +15,20 @@ use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
 use wizir::code::Program;
 
+/// A run compared 41 mutants a second on a desktop; far fewer means that most were refused or never ran.
+const COMPARED_PER_SECOND: u64 = 10;
+
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
     let seconds: u64 = args
         .next()
         .and_then(|seconds| seconds.parse().ok())
-        .ok_or_else(|| std::io::Error::other("usage: image_mutants SECONDS [SOURCE...]"))?;
+        .ok_or_else(usage)?;
+    let seed = args
+        .next()
+        .and_then(|seed| u64::from_str_radix(&seed, 16).ok())
+        .filter(|seed| *seed != 0)
+        .ok_or_else(usage)?;
     let mut bases: Vec<(String, Vec<u8>)> = wizards_ink_fuzz::image_seeds();
     for path in args {
         let source = std::fs::read_to_string(&path)?;
@@ -43,11 +52,14 @@ fn main() -> std::io::Result<()> {
         std::env::temp_dir().join(format!("wizzy-image-mutants-{}", std::process::id()));
     std::fs::create_dir(&directory)?;
     let running = directory.join("running.wzm");
-    println!("the mutant being checked: {}", running.display());
+    println!(
+        "seed {seed:x}; the mutant being checked: {}",
+        running.display()
+    );
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let deadline = Instant::now() + Duration::from_secs(seconds);
-    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut state = seed;
     let mut random = move || {
         state ^= state << 13;
         state ^= state >> 7;
@@ -113,10 +125,16 @@ fn main() -> std::io::Result<()> {
         return Err(std::io::Error::other("an accepted mutant broke an engine"));
     }
     std::fs::remove_dir_all(&directory)?;
-    if compared == 0 {
-        return Err(std::io::Error::other("no mutant ran on both engines"));
+    if compared < seconds * COMPARED_PER_SECOND {
+        return Err(std::io::Error::other(format!(
+            "only {compared} mutants ran on both engines in {seconds} seconds"
+        )));
     }
     Ok(())
+}
+
+fn usage() -> std::io::Error {
+    std::io::Error::other("usage: image_mutants SECONDS SEED [SOURCE...]")
 }
 
 fn native_shows(program: &Program, vm: &Shown) {

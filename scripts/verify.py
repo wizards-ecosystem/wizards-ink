@@ -470,7 +470,7 @@ LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
 IMAGE_SOAKS = (
     ("corpus", "emi::every_program_runs_alike_without_code_its_run_never_reaches"),
     ("corpus", "every_slow_benchmark_behaves_as_recorded"),
-    ("differential", "generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus"),
+    ("differential", "a_long_soak_finds_nothing_either"),
     ("differential", "native_regions_agree_on_a_larger_generated_corpus"),
     ("metamorphic", "every_relation_holds_over_the_full_population"),
 )
@@ -794,8 +794,9 @@ MUTANT_SOURCES = (
 def image_mutants(toolchain: Path, seconds: int) -> Command:
     # A mutant can ask for more memory than the machine has, which must end this step alone.
     return on_frontend(toolchain, (
-        "prlimit", f"--data={3 << 30}", "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
-        "--example", "image_mutants", "--", str(seconds), *MUTANT_SOURCES,
+        "prlimit", f"--data={3 << 30}",
+        "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
+        "--example", "image_mutants", "--", str(seconds), git("rev-parse", "HEAD")[:16], *MUTANT_SOURCES,
     ))
 
 
