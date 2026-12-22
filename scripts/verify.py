@@ -3,6 +3,7 @@
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
 `generations` compares retained compilers with each other and with the VM.
+`gates` runs the `wzi` suites and the native, component and package gates against a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
@@ -545,7 +546,7 @@ def run_step(step: Step) -> int:
 
 
 def require_unfiltered() -> None:
-    for name in ("WIZZY_CASES", "WIZZY_COMPILER", "WIZZY_BLESS"):
+    for name in ("WIZZY_CASES", "WIZZY_COMPILER", "WIZZY_BLESS", "WIZZY_FRONTEND"):
         if name in os.environ:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
@@ -591,6 +592,29 @@ def linked_component(toolchain: Path) -> Command:
         "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wizc", "--test", "component",
         "--", "--ignored", "--exact", LINKED_COMPONENT, "--nocapture",
     )
+
+
+def on_frontend(toolchain: Path, command: Command) -> Command:
+    """The command with the compiler installed in a staged toolchain, not stage 0, making its images."""
+    return ("env", f"WIZZY_FRONTEND={toolchain}", *command)
+
+
+def frontend_gates(toolchain: Path) -> tuple[Command, ...]:
+    return tuple(on_frontend(toolchain, command) for command in (
+        (*TEST, "-p", "wzi", "--test", "*"),
+        (*TEST, "-p", "wizc", "--test", "native_binding", "--test", "component", "--test", "package_interop"),
+        linked_component(toolchain),
+    ))
+
+
+def gates(args: argparse.Namespace) -> int:
+    plan = frontend_gates(args.toolchain.resolve())
+    if args.dry:
+        for step in plan:
+            print(shown(step))
+        return 0
+    require_unfiltered()
+    return execute("gates", plan)
 
 
 def bootstrap(args: argparse.Namespace) -> int:
@@ -950,6 +974,9 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
     one.add_argument("--asan", action="store_true", help="run the corpus comparison under AddressSanitizer on Linux")
     one.set_defaults(run=generations)
+    one = moments.add_parser("gates", parents=[dry], help="run stage 0's CLI, LSP, package, native and component gates on the Wizzy compiler")
+    one.add_argument("toolchain", type=Path, help="toolchain staged by scripts/toolchain.py --frontend wizzy")
+    one.set_defaults(run=gates)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
     one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")

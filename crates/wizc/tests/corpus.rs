@@ -31,7 +31,8 @@
 //! an exact replay.
 //! The ignored executable mode, given a toolchain in `WIZZY_TOOLCHAIN`, links every run program the object backend
 //! accepts as `wzi build` does, runs it with only its recorded inputs and no environment, and requires what `wzi run`
-//! reports of it on the VM; it lists each refused program with its instruction classes.
+//! reports of it on the VM; it lists each refused program with its instruction classes. `WIZZY_FRONTEND`, naming a
+//! toolchain staged with `--frontend wizzy`, links the images its compiler writes in place of stage 0's.
 //!
 //! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. Every id of
@@ -101,6 +102,7 @@ mod settings;
 #[path = "shrink/mod.rs"]
 mod shrink;
 
+use generated::image_source;
 use oracle::{
     Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,
 };
@@ -1920,9 +1922,19 @@ fn executable_against_vm(
             return Err(ExecutableError::NoMain);
         }
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
-            ExecutableError::Failed(format!("mono image does not compile: {error}"))
-        })?;
+        let image = match &case.project {
+            Some(root) => {
+                let disk = materialized(root).expect("a loaded project is on disk");
+                let image = image_source::of_project(&disk);
+                if disk != *root {
+                    std::fs::remove_dir_all(&disk)?;
+                }
+                image
+            }
+            None => image_source::of_source(&case.file, &case.source),
+        };
+        let mono = image_source::program(image, || vm::compile_mono(&built.checked, &units))
+            .map_err(|error| ExecutableError::Failed(format!("no mono image: {error}")))?;
         let launch = if let StandaloneWorld::Network { listeners, .. } = &world {
             let mut grants = vec!["io".into(), "time".into()];
             for listener in listeners {

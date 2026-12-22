@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
-use wizc::authority::CheckedLaunch;
 
 #[path = "support/component.rs"]
 mod component;
 use component::assemble;
+#[path = "support/image_source.rs"]
+mod image_source;
 
 use wizc::project;
 use wizc::vm;
@@ -112,28 +113,27 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
             checked.module_tables()[0].diagnostics
         );
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let launch = Launch::unflagged(&checked, &units)
-            .unwrap()
-            .with_components(sources.clone());
+        let program =
+            image_source::program(image_source::of_source("main.wzi", units[0].source), || {
+                if native {
+                    vm::compile_mono(&checked, &units)
+                } else {
+                    vm::compile(&checked, &units)
+                }
+            })
+            .unwrap();
+        let record = wizexec::authority::record::LaunchRecord {
+            launch: Launch::unflagged_for(&program).with_components(sources),
+            profile: ExecutionProfile::default(),
+        };
         let mut printed = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
         let outcome = if native {
-            let mono = vm::compile_mono(&checked, &units).unwrap();
-            let record = wizexec::authority::record::LaunchRecord {
-                launch: Launch::unflagged_for(&mono).with_components(sources.clone()),
-                profile: ExecutionProfile::default(),
-            };
-            let loaded = wizgen::load(&mono, &record).unwrap();
+            let loaded = wizgen::load(&program, &record).unwrap();
             loaded.run_with::<wizcomp::compiled::Runtime>(&mut driver)
         } else {
-            vm::run_main_with_profile(
-                &checked,
-                &units,
-                &launch,
-                &mut driver,
-                ExecutionProfile::default(),
-            )
+            vm::run_compiled_main(&program, &record.launch, &mut driver, record.profile)
         };
         drop(driver);
         Ran {
@@ -198,7 +198,10 @@ fn build_standalone(source: String, files: &Artifacts) -> String {
         }],
         libraries: Vec::new(),
     };
-    let mono = vm::compile_mono(&checked, &units).expect("the source compiles");
+    let mono = image_source::program(image_source::of_source("main.wzi", units[0].source), || {
+        vm::compile_mono(&checked, &units)
+    })
+    .expect("the source compiles");
     let record = LaunchRecord {
         launch: Launch::unflagged_for(&mono).with_components(sources),
         profile: ExecutionProfile::default(),
@@ -470,7 +473,11 @@ fn an_image_cannot_move_a_component_resource_outside_its_export() {
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let compiled = vm::compile(&checked, &units).unwrap();
+    let compiled =
+        image_source::program(image_source::of_source("main.wzi", units[0].source), || {
+            vm::compile(&checked, &units)
+        })
+        .unwrap();
     let bytes = image::encode(&compiled).unwrap();
     for case in 0..4 {
         let mut changed = image::decode(&bytes).unwrap();

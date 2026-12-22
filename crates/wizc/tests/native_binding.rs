@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
-use wizc::authority::CheckedLaunch;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "support/image_source.rs"]
+mod image_source;
 
 use wizc::project;
 use wizc::vm;
@@ -15,6 +18,8 @@ use wizexec::foreign::native::libraries::host_triple;
 use wizexec::foreign::sources::{LockedLibrary, Sources};
 use wizexec::interp::RunOutcome;
 use wizexec::runtime::ProductionDriver;
+use wizir::code::Program;
+use wizvm::testing::Tests;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/native");
 
@@ -150,6 +155,30 @@ fn checked_modules(modules: &[Module]) -> (Vec<project::ModuleData>, wizc::check
     (modules, checked)
 }
 
+/// What the compiler under test makes of `modules`, the Wizzy frontend reading them as a project.
+fn compiled(modules: &[Module]) -> Program {
+    static PROJECTS: AtomicUsize = AtomicUsize::new(0);
+    let (loaded, checked) = checked_modules(modules);
+    let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+    let project = scratch().join(format!(
+        "project-{}",
+        PROJECTS.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(
+        project.join("wzi.toml"),
+        "[package]\nname = \"native\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for (name, source) in modules {
+        std::fs::write(project.join(format!("src/{name}.wzi")), source).unwrap();
+    }
+    image_source::program(image_source::of_project(&project), || {
+        vm::compile(&checked, &units)
+    })
+    .unwrap()
+}
+
 /// `main` on a production driver: unflagged, or with `--deny-all` and an `--allow` for each of `allow`.
 fn run_with(modules: &[Module], libraries: Vec<LockedLibrary>, allow: Option<&[&str]>) -> Ran {
     let modules = modules.to_vec();
@@ -157,28 +186,19 @@ fn run_with(modules: &[Module], libraries: Vec<LockedLibrary>, allow: Option<&[&
     let allow: Option<Vec<String>> =
         allow.map(|flags| flags.iter().map(ToString::to_string).collect());
     std::thread::spawn(move || {
-        let (modules, checked) = checked_modules(&modules);
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = compiled(&modules);
         let launch = match &allow {
-            None => Launch::unflagged(&checked, &units).unwrap(),
+            None => Launch::unflagged_for(&program),
             Some(flags) => {
-                let allowance = Allowance::parse(flags, true).unwrap();
-                Launch::authorize(&checked, &modules, &allowance)
-                    .unwrap()
-                    .unwrap()
+                Launch::derive(&program, &Allowance::parse(flags, true).unwrap()).unwrap()
             }
         }
         .with_components(sources);
         let mut printed = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
-        let outcome = vm::run_main_with_profile(
-            &checked,
-            &units,
-            &launch,
-            &mut driver,
-            ExecutionProfile::default(),
-        );
+        let outcome =
+            vm::run_compiled_main(&program, &launch, &mut driver, ExecutionProfile::default());
         drop(driver);
         Ran {
             stdout: String::from_utf8(printed).unwrap(),
@@ -194,25 +214,17 @@ fn test_denied(modules: &[Module], libraries: Vec<LockedLibrary>) -> Vec<(String
     let modules = modules.to_vec();
     let sources = sources(libraries);
     std::thread::spawn(move || {
-        let (modules, checked) = checked_modules(&modules);
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = compiled(&modules);
         let allowance = Allowance::parse(&[], true)
             .unwrap()
             .with_locked(Some(sources));
-        vm::run_tests_launched(
-            &checked,
-            &units,
-            7,
-            None,
-            ExecutionProfile::default(),
-            &allowance,
-            None,
-        )
-        .unwrap()
-        .tests
-        .into_iter()
-        .map(|test| (test.name, test.failure))
-        .collect()
+        Tests::select(&program, None)
+            .run_bounded(7, ExecutionProfile::default(), &allowance, None)
+            .unwrap()
+            .tests
+            .into_iter()
+            .map(|test| (test.name, test.failure))
+            .collect()
     })
     .join()
     .unwrap()

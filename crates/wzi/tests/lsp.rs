@@ -3,6 +3,8 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+mod support;
+
 const URI: &str = "file:///main.wzi";
 const PROGRAM: &str = "fn greet(name: String) uses io {\n    print(\"hello, {name}\")\n}\n\nfn main() uses io {\n    greet(\"world\")\n}\n";
 
@@ -26,7 +28,7 @@ fn send(input: &[u8]) -> Output {
     ));
     std::fs::write(&path, input).expect("a script for the server to read");
     let stdin = std::fs::File::open(&path).expect("reopen");
-    let output = Command::new(env!("CARGO_BIN_EXE_wzi"))
+    let output = Command::new(support::executable())
         .arg("lsp")
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::piped())

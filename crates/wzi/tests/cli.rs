@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 mod support;
 
-use support::{text, wzi};
+use support::{executable, text, wzi};
 
 fn project(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("wizzy-cli-{}-{name}", std::process::id()));
@@ -187,7 +187,7 @@ fn a_reader_that_stops_reading_ends_the_command_quietly() {
     page.push_str("fn main() uses io {\n    for line in 0..5000 {\n        print(\"line {line} of what the program prints\")\n    }\n}\n");
     write_main(&root, &page);
     for args in [&["doc", "src/main.wzi"][..], &["run"][..]] {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wzi"))
+        let mut child = std::process::Command::new(executable())
             .current_dir(&root)
             .args(args)
             .stdout(std::process::Stdio::piped())
@@ -272,7 +272,7 @@ fn a_session_cannot_do_what_it_was_not_allowed() {
     use std::io::Write;
     use std::process::Stdio;
     let session = |args: &[&str]| {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wzi"))
+        let mut child = std::process::Command::new(executable())
             .arg("repl")
             .args(args)
             .stdin(Stdio::piped())
@@ -563,7 +563,7 @@ fn a_program_reduces_to_the_lines_that_keep_its_diagnostic() {
     let root = scratch("reduce", &[("bug.wzi", program)]);
     let still = format!(
         "{} check \"$1\" | grep -q missing-effect",
-        env!("CARGO_BIN_EXE_wzi")
+        executable().display()
     );
     let reduced = wzi(
         &root,

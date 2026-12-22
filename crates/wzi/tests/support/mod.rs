@@ -3,11 +3,23 @@
     reason = "each test binary that includes this module uses a different part of it"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The `wzi` under test: this build's, or the one in the staged toolchain `WIZZY_FRONTEND` names.
+pub(super) fn executable() -> PathBuf {
+    std::env::var_os("WIZZY_FRONTEND").map_or_else(
+        || env!("CARGO_BIN_EXE_wzi").into(),
+        |toolchain| {
+            Path::new(&toolchain)
+                .join("bin")
+                .join(format!("wzi{}", std::env::consts::EXE_SUFFIX))
+        },
+    )
+}
+
 pub(super) fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
+    Command::new(executable())
         .current_dir(dir)
         .args(args)
         .output()

@@ -19,6 +19,8 @@ use wizc::{project, vm};
 #[cfg(not(target_family = "wasm"))]
 #[path = "elaborate.rs"]
 pub(crate) mod elaborate;
+#[path = "image_source.rs"]
+pub(crate) mod image_source;
 #[cfg(not(target_family = "wasm"))]
 #[path = "world.rs"]
 pub(crate) mod world;
@@ -1480,7 +1482,10 @@ pub(super) const PARTIES: &[(&str, Party)] = &[
 /// `main` as its executable's code, loaded in process, under the simulated host the VM party runs on.
 #[cfg(not(target_family = "wasm"))]
 fn seen_loaded(front: &Front<'_>, optimized: bool) -> Result<Seen, String> {
-    let mono = vm::compile_mono(front.checked, front.units).map_err(|error| error.to_string())?;
+    let mono = image_source::program(
+        image_source::of_source("main.wzi", front.units[0].source),
+        || vm::compile_mono(front.checked, front.units),
+    )?;
     let record = wizexec::authority::record::LaunchRecord {
         launch: wizexec::authority::Launch::unflagged_for(&mono),
         profile: wizexec::execution::ExecutionProfile::default(),
