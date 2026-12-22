@@ -702,8 +702,9 @@ MUTANT_SOURCES = (
 
 
 def image_mutants(toolchain: Path, seconds: int) -> Command:
+    # A mutant can ask for more memory than the machine has, which must end this step alone.
     return on_frontend(toolchain, (
-        "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
+        "prlimit", f"--data={3 << 30}", "cargo", "run", "--manifest-path", "fuzz/Cargo.toml", "--locked", "--profile", "fuzz", "--features", "type-oracle",
         "--example", "image_mutants", "--", str(seconds), *MUTANT_SOURCES,
     ))
 
@@ -719,7 +720,16 @@ def frontend_gates(toolchain: Path) -> tuple[Command, ...]:
 
 def gates(args: argparse.Namespace) -> int:
     toolchain = args.toolchain.resolve()
-    plan = (*frontend_gates(toolchain), image_mutants(toolchain, 120))
+    mutants = image_mutants(toolchain, 120)
+
+    def mutant_step(_: Path) -> str | None:
+        log = target_directory() / "image-mutants.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        code = run_command(mutants, log, 3600)
+        print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]))
+        return None if code == 0 else f"image mutants ended with {code}; {log}"
+
+    plan = (*frontend_gates(toolchain), mutants if args.dry else mutant_step)
     if args.dry:
         for step in plan:
             print(shown(step))
