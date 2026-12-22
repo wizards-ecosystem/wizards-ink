@@ -138,12 +138,13 @@ pub fn release(found: World, held: Holds, ty: TypeId) -> Release {
 /// dependency graph needs every possible edge. Afterwards only the arguments selected
 /// by the closer contribute, and a definition without ground resources has no more
 /// concrete closers in its fields. Generic positions are translated by reach_of.
-pub fn closers(found: World, solved: Holds?, ty: TypeId) -> List<Int> {
+pub fn closers(found: World, solved: Holds?, ty: TypeId, steps: inout Int) -> List<Int> {
     var resources = Set<Int>()
     var seen = Set<Int>()
     var pending = [ty]
     var visited = Set<Int>()
     while let Some(next) = pending.pop() {
+        steps += 1
         if visited.contains(next.index) {
             continue
         }

@@ -183,14 +183,17 @@ impl SourceAccess for HashedSources {
 
 pub(super) struct AmbientSourceAccess;
 
-/// The project on the disk, loading the dependencies of a graph resolved but not yet locked.
+/// A project's own sources, loading the dependencies of a graph resolved but not yet locked.
 #[cfg(not(target_family = "wasm"))]
-pub(super) struct StagedGraphAccess<'graph>(pub(super) &'graph crate::package::Loaded);
+pub(super) struct StagedGraphAccess<'graph> {
+    pub(super) graph: &'graph crate::package::Loaded,
+    pub(super) own: &'graph dyn SourceAccess,
+}
 
 #[cfg(not(target_family = "wasm"))]
 impl SourceAccess for StagedGraphAccess<'_> {
     fn staged_graph(&self) -> Option<&crate::package::Loaded> {
-        Some(self.0)
+        Some(self.graph)
     }
 
     fn visit_source_paths(
@@ -201,7 +204,8 @@ impl SourceAccess for StagedGraphAccess<'_> {
         invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError> {
-        AmbientSourceAccess.visit_source_paths(request, directory, failure, invalid, visit)
+        self.own
+            .visit_source_paths(request, directory, failure, invalid, visit)
     }
 
     fn read_source(
@@ -210,7 +214,7 @@ impl SourceAccess for StagedGraphAccess<'_> {
         path: &Path,
         failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
-        AmbientSourceAccess.read_source(request, path, failure)
+        self.own.read_source(request, path, failure)
     }
 }
 

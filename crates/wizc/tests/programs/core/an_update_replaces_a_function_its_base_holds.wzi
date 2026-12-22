@@ -1,0 +1,25 @@
+// run
+// rules: R-CLEAN
+struct Hook {
+    run: fn() uses io
+    times: Int
+}
+
+fn old() uses io {
+    print("old")
+}
+
+fn new() uses io {
+    print("new")
+}
+
+fn replaced(hook: Hook) uses io {
+    let changed = Hook(..hook, run: new)
+    changed.run()
+    print("{changed.times}")
+    hook.run()
+}
+
+fn main() uses io {
+    replaced(Hook(run: old, times: 2))
+}

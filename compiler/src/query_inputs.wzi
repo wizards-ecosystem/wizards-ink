@@ -235,7 +235,7 @@ pub fn open_standard(
     analyzed(loaded, language, Selection.Explicit, true, &request)
 }
 
-fn standard_sources(
+pub fn standard_sources(
     caps: Caps,
     input: Input,
 ) -> Result<(fs.Dir, language.Language), OpenError>

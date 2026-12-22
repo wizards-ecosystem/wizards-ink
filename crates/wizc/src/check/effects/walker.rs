@@ -103,6 +103,9 @@ pub(super) struct Walk<'budget> {
     root: Option<ExprId>,
 }
 
+/// A part's type and the paths moved out below it.
+type Part<'paths> = (Ty, Vec<&'paths [u32]>);
+
 impl<'budget> Walk<'budget> {
     pub(super) fn new(
         inputs: WalkInputs<'budget>,
@@ -785,7 +788,7 @@ impl<'budget> Walk<'budget> {
         &self,
         ty: &Ty,
         moved: &[&'paths [u32]],
-    ) -> Result<Vec<(Ty, Vec<&'paths [u32]>)>, CompilerError> {
+    ) -> Result<Vec<Part<'paths>>, CompilerError> {
         let types = match ty {
             Ty::Struct(id, args) => self
                 .world

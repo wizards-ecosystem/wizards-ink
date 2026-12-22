@@ -305,7 +305,8 @@ cycle detector, no cycle collector, ever
 ([ADR-0032](docs/decisions/0032-shared-acyclic.md)). Identity that must cycle lives in an
 owned graph domain with typed generational handles
 ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)), whose design
-is fixed before the Foundation Baseline by [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) and whose implementation is here;
+is fixed before the Foundation Baseline by [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) and whose
+remaining work is here: the types already compile, so level `2026` holds them;
 the M4 compiler's route to it is [ADR-0207](docs/decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md). Supervision
 matures from the minimal boundary M2 ships into the operability tooling a long-running
 service needs. Package-manager integrations start only after G-115 has proved the
@@ -489,6 +490,8 @@ item re-enters only when identity-level evidence changes, which the identity reg
   later takes nothing from anyone
   ([ADR-0122](docs/decisions/0122-the-freeze-covers-what-compiles.md),
   [sketch](examples/future/tagged_strings.wzi))
+- a fixed-size array type ([ADR-0022](docs/decisions/0022-shortcuts.md))
+- `query fn`, whose word stays reserved ([ADR-0035](docs/decisions/0035-query-fn.md))
 - partial execution around typed holes ([ADR-0029](docs/decisions/0029-marked-core.md))
 - broad metaprogramming, with typed derives first if it returns
   ([ADR-0024](docs/decisions/0024-derived-traits.md))

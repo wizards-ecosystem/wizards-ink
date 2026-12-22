@@ -393,7 +393,10 @@ impl<'budget> Walk<'budget> {
             };
             match status.ownership {
                 Ownership::Held => {}
-                Ownership::Live { .. } => own_argument |= slot == 0 && self.closing.is_some(),
+                Ownership::Live { .. } => {
+                    own_argument |=
+                        self.closing.is_some() && (slot == 0 || self.retiring == Some(slot));
+                }
                 _ => continue,
             }
             push_drop(self.budget, &mut live, self.admit_drop(slot, status)?)?;

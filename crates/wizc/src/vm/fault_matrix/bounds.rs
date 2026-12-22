@@ -473,19 +473,12 @@ impl Payload for wizvm::coverage::CleanupObservation {
     }
 }
 
-impl Payload for wizexec::runtime::StdinLine {
-    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
-        self.0.extra(weight)
-    }
-}
-
 impl Payload for wizvm::coverage::HostResult {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Unit => Ok(()),
             Self::Text { value } => value.extra(weight),
             Self::Bytes { value } => value.extra(weight),
-            Self::Line { value } => value.extra(weight),
             Self::Directory { entries } => entries.extra(weight),
             Self::Error {
                 category, message, ..

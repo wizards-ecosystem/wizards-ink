@@ -203,10 +203,10 @@ impl Compiler<'_> {
             let jump_end = this.emit(Op::Jump(0), at);
             let default_at = this.here();
             this.patch(to_default, default_at);
+            if mode == OperandMode::Move {
+                this.dispose_residue(left, Vec::new(), at);
+            }
             this.after_expr(rhs, dst, move |this| {
-                if mode == OperandMode::Move {
-                    this.dispose_residue(left, Vec::new(), at);
-                }
                 let end = this.here();
                 this.patch(jump_end, end);
                 this.release(mark);

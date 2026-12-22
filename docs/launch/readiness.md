@@ -63,9 +63,12 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 - [x] Every decision D01 to D18 is represented by a current ADR or an explicit
   reaffirmation.
 - [ ] Spec, design documents, Core, examples, generated corpus, and formatter agree.
-- [ ] The six changes of decision D17
+- [x] The six changes of decision D17
   ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)) are
-  implemented and migration-tested.
+  implemented and migration-tested: G-040 to G-045 and G-055 are held at `80cf76c`
+  ([declaration](../declarations/m1.md)), `compiler/` uses all six, and the one automatic
+  rewrite the record asks for, removing a redundant import alias, is the corpus program
+  [`fixits/redundant_alias.wzi`](../../crates/wizc/tests/programs/fixits/redundant_alias.wzi).
 - [ ] Interfaces, effect rows, systems numerics, `Bytes`, and `Transfer` are usable in
   real programs.
 - [ ] No unresolved foundational question is hidden in a shipping feature.
@@ -96,7 +99,7 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   The `backend_differential` fuzz target it also names left the tree on 2026-12-12. The Gate 1
   record lists this reading for the owner. A small-step Core reference returned on 2026-11-21: the oracle in
   `crates/wizcore` runs Core's rules and the corpus requires the VM's output from every program
-  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 472
+  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 543
   corpus `run` programs, the floor the oracle's full sweep holds, and on every distinct PCT schedule of at least 48 concurrent programs; native code stays checked by the VM-versus-native differential and the
   engine-settings sweep, and this reading widens as the oracle's coverage does
   ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).

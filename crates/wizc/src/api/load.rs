@@ -188,12 +188,14 @@ impl Session {
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
 
-    /// Opens a project whose `src/` is `files` held in memory, by file name; nothing is read from the disk.
+    /// Opens a project whose `src/` is `files` held in memory, by file name, over `graph` when it has dependencies;
+    /// nothing is read from the disk.
     #[cfg(not(target_family = "wasm"))]
     pub fn open_project_hashed_with_request(
         request: &CompilerRequest,
         root: &Path,
         files: &[(String, String)],
+        graph: Option<&crate::package::Loaded>,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_path_role_with_request(request, root)?;
@@ -202,6 +204,7 @@ impl Session {
             request,
             root,
             files,
+            graph,
             &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, entry, true)

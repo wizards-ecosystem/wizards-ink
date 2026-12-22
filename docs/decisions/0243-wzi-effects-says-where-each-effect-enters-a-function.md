@@ -140,7 +140,14 @@ which is local: which line of this function brings the effect in.
     needs no `io`; the value a `match` tests is owned while a guard runs, so a guard makes the
     function need the authority of its `close`.
 - **Checking, in the Rust compiler:** a value moved out in part closes only what is left of it, so
-  `fn part(both: Both) -> Loud { both.a }` needs the authority of `both.b`'s `close` alone.
+  `fn part(both: Both) -> Loud { both.a }` needs the authority of `both.b`'s `close` alone. The
+  right side of `??` runs only when nothing is left of the option, so
+  `fn pick(o: Loud?) -> Loud { o ?? make() }` needs no `io`.
+- **Checking, in both compilers:** a `return`, `try`, `break` or `continue` in a guard that leaves
+  a resource's own `close` before its argument is taken apart is `resource-close-escape`.
+- **Emitted code, in the Rust compiler only:** a struct update that replaces a function field keeps
+  the age of its base when it moves it, so the program runs. The compiler written in Wizzy still
+  builds an invalid image for most such updates.
 - **Soundness:** a variable that no `let` gave its value may hold whatever its type's row
   admits once it is assigned, and both compilers read that row again on every pass, since a
   later line may still add to it.

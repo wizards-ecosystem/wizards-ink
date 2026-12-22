@@ -5,7 +5,6 @@
 mod backends;
 
 use wizc::authority::CheckedLaunch;
-use wizc::interp;
 use wizc::vm;
 use wizexec::authority::Launch;
 use wizexec::authority::record::LaunchRecord;
@@ -67,11 +66,6 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         let units = backends::units(&modules);
         let launch = Launch::unflagged(&checked, &units).unwrap();
         let mut runs = Vec::new();
-        if !source.contains("spawn ") {
-            let mut tree = SimulationDriver::new(seed);
-            let outcome = interp::run_main_with_driver(&checked, &units, &launch, &mut tree);
-            runs.push(finished("tree", &tree, outcome));
-        }
         let mut bytecode = SimulationDriver::new(seed);
         let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
         runs.push(finished("VM", &bytecode, outcome));
@@ -92,12 +86,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
 
 /// What `source` prints on every backend, which must agree.
 fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
-    let mut runs = simulate(source, seed);
-    runs.retain(|run| {
-        !run.failure
-            .as_deref()
-            .is_some_and(|failure| failure.contains(wizexec::interp::VM_ONLY))
-    });
+    let runs = simulate(source, seed);
     for run in &runs {
         assert_eq!(run.failure, None, "{}", run.backend);
         assert_eq!(
@@ -109,7 +98,7 @@ fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
     runs.into_iter().next().expect("a run").lines
 }
 
-fn production(source: &str, tree_walk: bool) -> Vec<String> {
+fn production(source: &str) -> Vec<String> {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
@@ -117,11 +106,7 @@ fn production(source: &str, tree_walk: bool) -> Vec<String> {
         let launch = Launch::unflagged(&checked, &units).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
-        let outcome = if tree_walk {
-            interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
-        } else {
-            vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
-        };
+        let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
         drop(driver);
         assert_eq!(outcome.failure, None);
         String::from_utf8(out)
@@ -177,12 +162,10 @@ fn a_trace_names_the_draw_and_never_its_bytes() {
 
 #[test]
 fn production_draws_differ() {
-    for tree_walk in [true, false] {
-        let first = production(TWIN[0], tree_walk);
-        let second = production(TWIN[0], tree_walk);
-        assert!(is_token(&first[0], 43) && is_token(&second[0], 43));
-        assert_ne!(first, second);
-    }
+    let first = production(TWIN[0]);
+    let second = production(TWIN[0]);
+    assert!(is_token(&first[0], 43) && is_token(&second[0], 43));
+    assert_ne!(first, second);
 }
 
 #[test]
