@@ -2,35 +2,29 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(test), warn(clippy::too_many_lines))]
 
-mod audit;
 mod authority;
 mod check;
 mod compiler;
-mod console;
 mod doc;
 mod edit;
 mod explain;
 mod fix;
 mod fmt;
-mod host;
 mod interface;
 mod lsp;
 mod mcp;
 mod merge;
-mod observations;
 mod package;
 mod query;
 mod reduce;
+mod registry;
 mod repl;
 mod run;
 mod scaffold;
 mod serve;
 mod skill;
 mod testing;
-pub mod transaction;
 mod wire;
-
-pub use host::host;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,12 +33,12 @@ use clap::{Parser, Subcommand};
 use wizc::api::{RetireWithRequest, Session};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::project;
-use wizexec::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
+use wizhost::console::{self, WriteFailure, outln};
+use wizhost::{ExecutionArgs, VERSION, exit_code, parse_call_depth, plural};
 
 use authority::{authority_transition, capabilities, effects};
 use check::{Analyzed, analyze, check, render_diagnostics_into_with_request, units};
 use compiler::CompilerArgs;
-use console::{WriteFailure, outln};
 use doc::doc;
 use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
@@ -53,18 +47,9 @@ use fmt::fmt;
 use interface::{def_hash, diff_certificate, interface, interface_diff};
 use merge::merge;
 use repl::repl;
-use run::{Emit, RunSettings, allowance_error, build, locked_sources, run};
+use run::{Emit, RunSettings, build, locked_sources, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
-
-#[cfg(not(feature = "rehearsal-level"))]
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-// A build that reads the test-only level says so wherever its version is shown.
-#[cfg(feature = "rehearsal-level")]
-const VERSION: &str = concat!(
-    env!("CARGO_PKG_VERSION"),
-    " (rehearsal-level: test-only, never shipped)"
-);
 
 #[derive(Parser)]
 #[command(name = "wzi", version = VERSION, about = "The Wizzy language toolchain")]
@@ -149,11 +134,11 @@ impl From<project::LoadError> for Failure {
     }
 }
 
-impl From<ConfigurationError> for Failure {
-    fn from(error: ConfigurationError) -> Self {
-        Self::Message {
-            code: "execution-configuration",
-            message: error.to_string(),
+impl From<wizhost::Failure> for Failure {
+    fn from(failure: wizhost::Failure) -> Self {
+        match failure {
+            wizhost::Failure::Message { code, message } => Self::Message { code, message },
+            wizhost::Failure::Output(failure) => Self::Output(failure),
         }
     }
 }
@@ -216,26 +201,6 @@ impl PreparedFailure {
             Self::Output(output) => output.print(),
             Self::Sarif(output) => outln!("{output}"),
         }
-    }
-}
-
-#[derive(clap::Args)]
-struct ExecutionArgs {
-    /// Maximum simultaneous guest calls per task
-    #[arg(long, default_value_t = ExecutionOptions::DEFAULT_MAX_CALL_DEPTH, value_parser = parse_call_depth)]
-    max_call_depth: u32,
-    /// Maximum guest memory in bytes
-    #[arg(long, default_value_t = ExecutionOptions::DEFAULT_MAX_MEMORY, value_parser = parse_max_memory)]
-    max_memory: u64,
-}
-
-impl ExecutionArgs {
-    fn profile(&self) -> Result<ExecutionProfile, ConfigurationError> {
-        ExecutionOptions {
-            max_call_depth: self.max_call_depth,
-            max_memory: self.max_memory,
-        }
-        .validate()
     }
 }
 
@@ -733,41 +698,6 @@ fn levels(json: bool) -> ExitCode {
     console::exit(written, ExitCode::SUCCESS)
 }
 
-fn toolchain_root() -> Result<PathBuf, String> {
-    let wzi = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(|error| format!("cannot locate this wzi: {}", wizexec::io::io_reason(&error)))?;
-    wzi.parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .ok_or_else(|| format!("{} is not inside a toolchain", wzi.display()))
-}
-
-fn parse_call_depth(text: &str) -> Result<u32, String> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("max-call-depth must be a nonnegative decimal u32".to_string());
-    }
-    text.parse()
-        .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
-}
-
-fn parse_max_memory(text: &str) -> Result<u64, String> {
-    let invalid = || {
-        format!(
-            "max-memory must be a nonnegative decimal u64 from 0 through {}",
-            ExecutionOptions::MAX_SUPPORTED_MEMORY
-        )
-    };
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    let memory = text.parse().map_err(|_| invalid())?;
-    if memory > ExecutionOptions::MAX_SUPPORTED_MEMORY {
-        return Err(invalid());
-    }
-    Ok(memory)
-}
-
 // A failure renders under the default limits; one too large for them is answered by the limit it hit, in the same format.
 fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
     let failure = failure.into();
@@ -947,16 +877,4 @@ fn prepare_request_failure(
             prepared.map(PreparedFailure::Sarif)
         }
     }
-}
-
-fn exit_code(succeeded: bool) -> ExitCode {
-    if succeeded {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }

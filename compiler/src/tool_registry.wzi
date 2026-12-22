@@ -1,6 +1,7 @@
 import std.fs
 import std.io
 import std.json
+import std.secrets
 import entry.Selection
 import interface_diff
 import loader
@@ -18,13 +19,12 @@ import tool_args.Requirement
 import tool_args.Spec
 import tool_cli
 import tool_files
-import tool_json
 import tool_package
 import tool_paths
 import toolchain
 
 pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocation)
-    uses env, fs.read, io, proc, process
+    uses env, fs.read, io, proc, process, secrets
 {
     let supplied = match command {
         "key" => tool_args.parse(key_spec, words)
@@ -71,130 +71,186 @@ pub fn run(caps: Caps, named: String?, command: String, words: tool_args.Invocat
     }
 }
 
+/// How often a change is decided again when another writer changes the registry first.
+let attempts = 100
+
 fn key(caps: Caps, tree: toolchain.Tree, file: String) -> Result<String, String>
-    uses process
+    uses process, secrets
 {
-    let reply = try tool_files.registry(
-        caps,
-        tree,
-        tool_json.object(
-            [
-                tool_json.member("action", json.Value.Text("key")),
-                tool_json.member("file", json.Value.Text(file)),
-            ],
-        ),
+    let seed = secrets.bytes(32)
+    match tool_files.publish(caps, tree, file, registry.seed_text(seed), None, true) {
+        Ok(()) => Ok("wrote {file} (public key {registry.signer_of(seed).public})")
+        Err(failure) => Err("cannot-write-key: {failure.message}")
+    }
+}
+
+fn signer(
+    caps: Caps,
+    tree: toolchain.Tree,
+    file: String,
+) -> Result<registry.Signer, String>
+    uses fs.read, process
+{
+    let invalid = fn(why: String) { "invalid-key: {file}: {why}" }
+    let windows = tree.running.target == "windows"
+    let named = tool_files.FileName(path: file, listed_in: None)
+    let target = match (try tool_files.resolve(caps, tree, [named]))[0].target {
+        Ok(target) => target
+        Err(why) => return Err(invalid(why))
+    }
+    let (parent, name) = tool_paths.split(tool_paths.slashed(target.path, windows))
+    let read = match fs.read_only(caps, tool_paths.native_path(parent, windows)) {
+        Ok(folder) => fs.read_bytes(folder, name)
+        Err(error) => Err(error)
+    }
+    let bytes = match read {
+        Ok(bytes) => bytes
+        Err(error) => return Err(invalid(manifest.reason(error)))
+    }
+    let text = match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(invalid(manifest.not_utf8))
+    }
+    Ok(
+        registry.signer(text)
+            ?? return Err(
+                invalid(
+                    "a key file holds `ed25519-seed:` and the base64 of a 32-byte seed",
+                ),
+            ),
     )
-    let key =
-        tool_json.text(reply, "public")
-            ?? return Err("the signing key has no public identifier")
-    Ok("wrote {file} (public key {key})")
+}
+
+fn opened(caps: Caps, path: String) -> Result<registry.Registry, String> uses fs.read {
+    let folder = match fs.read_only(caps, path) {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(path, manifest.reason(error)).message)
+    }
+    match registry.open(folder, path, None) {
+        Ok(found) => Ok(found)
+        Err(error) => Err(error.message)
+    }
 }
 
 fn publish(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
     uses fs.read, process
 {
-    let folder = match fs.read_only(caps, ".") {
-        Ok(folder) => folder
-        Err(error) => return Err(loader.cannot_read(".", manifest.reason(error)).message)
+    let publisher = match parsed.values["--key"] {
+        Some(file) => Some(try signer(caps, tree, file))
+        None => None
     }
-    let files = match loader.package_tree(folder, ".", ".") {
-        Ok(files) => files
+    let operator = match parsed.values["--registry-key"] {
+        Some(file) => Some(try signer(caps, tree, file))
+        None => None
+    }
+    let keys = publisher.map(fn(key) { registry.Keys(publisher: key, operator) })
+    let (folder, file, files) = match package_here(caps, tree) {
+        Ok(found) => found
         Err(error) => return Err(error.message)
     }
-    let path = "./wzi.toml"
-    let entry =
-        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
-            ?? return Err(loader.cannot_read(path, "not found").message)
-    let text = match entry.content.decode_utf8() {
-        Ok(text) => text
-        Err(_) => return Err(loader.cannot_read(path, manifest.not_utf8).message)
-    }
-    let file = match manifest.read(path, text, false, tree.running) {
-        Ok(file) => file
-        Err(error) => return Err(error.message)
-    }
-    let digest = loader.tree_digest(files)
+    let release = registry.Candidate(
+        label: package_label,
+        name: file.name,
+        version: file.version,
+        tree: loader.tree_digest(files),
+        manifest: loader.manifest_digest(files),
+    )
     let destination = parsed.values["--registry"].unwrap()
-    let after = match judged(caps, tree, folder, destination, file, files) {
-        Err(error) => return Err(error.message)
-        Ok(Some(row)) =>
-            tool_json.object(
-                [
-                    tool_json.member(
-                        "version",
-                        json.Value.Text(manifest.shown(row.version)),
-                    ),
-                    tool_json.member("tree", json.Value.Text(row.tree)),
-                ],
-            )
-        Ok(None) => json.Value.Null
+    try tool_files.open_registry(caps, tree, destination, registry.definition())
+    let held = try opened(caps, destination)
+    var compared_with: String? = None
+    for _ in 0..attempts {
+        let index = match registry.index(held, file.name) {
+            Ok(index) => index
+            Err(error) => return Err(error.message)
+        }
+        if let Some(row) = registry.before(index.rows, file.version) {
+            let listed = index.rows.any(fn(row) { row.version == file.version })
+            if !listed && compared_with != Some(row.tree) {
+                if let Err(error) = judged(caps, tree, folder, held, row, file, files) {
+                    return Err(error.message)
+                }
+                compared_with = Some(row.tree)
+            }
+        }
+        let answer = match registry.publish(held, index, release, keys) {
+            Ok(answer) => answer
+            Err(error) => return Err(error.message)
+        }
+        let (action, signed) = match answer {
+            registry.Publication.Already(signed) => ("already published", signed)
+            registry.Publication.Decided(change) => {
+                if !(
+                    try tool_files.change_registry(caps, tree, destination, change, files)
+                ) {
+                    continue
+                }
+                ("published", publisher.map(fn(key) { key.public }))
+            }
+        }
+        var report =
+            "{action} {release.name} {manifest.shown(release.version)} ({release.tree})"
+        if let Some(key) = signed {
+            report = "{report} signed by {key}"
+        }
+        if let Some(key) = operator {
+            report = "{report} (registry key {key.public})"
+        }
+        return Ok(report)
     }
-    var fields = [
-        tool_json.member("action", json.Value.Text("publish")),
-        tool_json.member("registry", json.Value.Text(destination)),
-        tool_json.member("tree", json.Value.Text(digest)),
-        tool_json.member("after", after),
-    ]
-    if let Some(key) = parsed.values["--key"] {
-        fields.push(tool_json.member("key", json.Value.Text(key)))
-    }
-    if let Some(operator) = parsed.values["--registry-key"] {
-        fields.push(tool_json.member("registry_key", json.Value.Text(operator)))
-    }
-    let reply = try tool_files.registry(caps, tree, tool_json.object(fields))
-    let action = if try flag(reply, "already") {
-        "already published"
-    } else {
-        "published"
-    }
-    var report = "{action} {file.name} {manifest.shown(file.version)} ({digest})"
-    if let Some(key) = tool_json.text(reply, "publisher") {
-        report = "{report} signed by {key}"
-    }
-    if let Some(key) = tool_json.text(reply, "operator") {
-        report = "{report} (registry key {key})"
-    }
-    Ok(report)
+    Err(busy(destination))
 }
 
-/// The release before this one in the registry, refused when the version is smaller than the
-/// interface difference from it needs. A new major satisfies every difference.
+let package_label = "./wzi.toml"
+
+fn package_here(
+    caps: Caps,
+    tree: toolchain.Tree,
+) -> Result<(fs.Dir, PackageFile, List<loader.TreeFile>), LoadError>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, ".") {
+        Ok(folder) => folder
+        Err(error) => return Err(loader.cannot_read(".", manifest.reason(error)))
+    }
+    let files = try loader.package_tree(folder, ".", ".")
+    let entry =
+        files.filter(fn(file) { file.path == "wzi.toml" }).get(0)
+            ?? return Err(loader.cannot_read(package_label, "not found"))
+    let text = match entry.content.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(loader.cannot_read(package_label, manifest.not_utf8))
+    }
+    let file = try manifest.read(package_label, text, false, tree.running)
+    Ok((folder, file, files))
+}
+
+/// Refuses a version smaller than the interface difference from the release before it needs. A new
+/// major satisfies every difference.
 fn judged(
     caps: Caps,
     tree: toolchain.Tree,
     folder: fs.Dir,
-    destination: String,
+    from: registry.Registry,
+    before: registry.Release,
     file: PackageFile,
     files: List<loader.TreeFile>,
-) -> Result<registry.Release?, LoadError>
+) -> Result<(), LoadError>
     uses fs.read
 {
-    let held = match fs.read_only(caps, destination) {
-        Ok(held) => held
-        Err(fs.Error.NotFound(_)) => return Ok(None)
-        Err(error) => return Err(loader.cannot_read(destination, manifest.reason(error)))
-    }
-    if let Err(fs.Error.NotFound(_)) = fs.stat(held, "registry.toml") {
-        return Ok(None)
-    }
-    let opened = try registry.open(held, destination, None)
-    let rows = try registry.releases(opened, file.name)
-    let before =
-        rows.filter(fn(row) { row.version < file.version }).last() ?? return Ok(None)
-    if rows.any(fn(row) { row.version == file.version })
-        || before.version.major != file.version.major {
-        return Ok(Some(before))
+    if before.version.major != file.version.major {
+        return Ok(())
     }
     let previous = manifest.shown(before.version)
     let proposed = manifest.shown(file.version)
-    match compared(caps, tree, folder, opened, before, file, files) {
-        Ok(_) => Ok(Some(before))
+    match compared(caps, tree, folder, from, before, file, files) {
+        Ok(_) => Ok(())
         Err(interface_diff.Refusal.Mislabelled(why)) =>
-            Err(LoadError(code: "mislabelled-version", path: "./wzi.toml", message: why))
+            Err(LoadError(code: "mislabelled-version", path: package_label, message: why))
         Err(interface_diff.Refusal.Unread(why)) => {
             let shown =
                 "`{file.name}` {proposed} (the patch) cannot be compared with {previous} (the base), so only a new major version can follow it: {why}"
-            Err(manifest.refusal("incomparable-release", "./wzi.toml", None, shown))
+            Err(manifest.refusal("incomparable-release", package_label, None, shown))
         }
     }
 }
@@ -260,44 +316,33 @@ fn unread<T>(found: Result<T, LoadError>) -> Result<T, String> {
     }
 }
 
-fn yank(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
-    uses process
-{
-    let name = parsed.positionals[0]
-    let version = parsed.positionals[1]
-    if manifest.parse_version(version).is_none() {
-        return Err("`{version}` is not a version: write `major.minor.patch`")
-    }
-    let undo = parsed.flags.contains("--undo")
-    let reply = try tool_files.registry(
-        caps,
-        tree,
-        tool_json.object(
-            [
-                tool_json.member("action", json.Value.Text("yank")),
-                tool_json.member(
-                    "registry",
-                    json.Value.Text(parsed.values["--registry"].unwrap()),
-                ),
-                tool_json.member("name", json.Value.Text(name)),
-                tool_json.member("version", json.Value.Text(version)),
-                tool_json.member("undo", json.Value.Bool(undo)),
-            ],
-        ),
-    )
-    let verb = if undo { "unyanked" } else { "yanked" }
-    if try flag(reply, "changed") {
-        Ok("{verb} {name} {version}")
-    } else {
-        Ok("{name} {version} was already {verb}")
-    }
+fn busy(path: String) -> String {
+    "registry-busy: {path}: other writers changed the registry {attempts} times while this change was decided"
 }
 
-fn flag(reply: json.Value, name: String) -> Result<Bool, String> {
-    match tool_json.get(reply, name) {
-        Some(json.Value.Bool(value)) => Ok(value)
-        _ => Err("missing `{name}` in the registry reply")
+fn yank(caps: Caps, tree: toolchain.Tree, parsed: Parsed) -> Result<String, String>
+    uses fs.read, process
+{
+    let name = parsed.positionals[0]
+    let written = parsed.positionals[1]
+    let version =
+        manifest.parse_version(written)
+            ?? return Err("`{written}` is not a version: write `major.minor.patch`")
+    let undo = parsed.flags.contains("--undo")
+    let verb = if undo { "unyanked" } else { "yanked" }
+    let path = parsed.values["--registry"].unwrap()
+    let held = try opened(caps, path)
+    for _ in 0..attempts {
+        let change = match registry.yank(held, name, version, !undo) {
+            Ok(Some(change)) => change
+            Ok(None) => return Ok("{name} {written} was already {verb}")
+            Err(error) => return Err(error.message)
+        }
+        if try tool_files.change_registry(caps, tree, path, change, []) {
+            return Ok("{verb} {name} {written}")
+        }
     }
+    Err(busy(path))
 }
 
 let key_spec =
@@ -313,7 +358,7 @@ let key_spec =
         conflicts: [],
     )
 
-let registry_choice =
+let registry_option =
     Choice(name: "--registry", shown: "--registry <REGISTRY>", values: [])
 
 let publish_spec =
@@ -323,7 +368,7 @@ let publish_spec =
         brief: None,
         flags: [],
         options: [
-            registry_choice,
+            registry_option,
             Choice(name: "--key", shown: "--key <KEY>", values: []),
             Choice(
                 name: "--registry-key",
@@ -343,7 +388,7 @@ let yank_spec =
         help: "Stop new resolutions from choosing a published version; a locked one still builds\n\nUsage: wzi yank [OPTIONS] --registry <REGISTRY> <NAME> <VERSION>\n\nArguments:\n  <NAME>     \n  <VERSION>  \n\nOptions:\n      --registry <REGISTRY>  \n      --undo                 Allow the version again\n  -h, --help                 Print help\n",
         brief: None,
         flags: ["--undo"],
-        options: [registry_choice],
+        options: [registry_option],
         required: ["<NAME>", "<VERSION>"],
         tail: tool_args.Tail.End,
         usage: "[OPTIONS] --registry <REGISTRY> <NAME> <VERSION>",

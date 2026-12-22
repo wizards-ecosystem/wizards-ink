@@ -2,6 +2,11 @@
 
 - Status: accepted
 - Date: 2026-12-12
+- Amended on 2026-12-22: the frontend, not the image host, reads the lock for a launch. It checks the
+  package file and lock, then states each locked library and component as a digest and a path. The host
+  refuses an artifact whose bytes do not match the stated digest, and does not compare that digest with
+  `wzi.lock`: the frontend answers for it, as it does for the image. A launch still grants only what the
+  verified image reaches
 - Supersedes: [ADR-0223](0223-eight-corrections-close-the-security-audit.md) item 8's third limitation
   ("an image carries no native evidence") and item 6 for launches (a verified image holds no code whose
   effects are unknown, so a launch has nothing to refuse for it), [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)

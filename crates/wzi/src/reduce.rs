@@ -18,9 +18,9 @@ use wizexec::io::io_reason;
 use wizexec::runtime::host::{ExitStatus, HostIo, HostOp, Reply, SpawnSpec, Stdio};
 use wizir::span::Span;
 
-use super::console::{self, eoutln, outln};
-use super::transaction::scaffold::ClaimedPath;
 use super::{Format, edit, fail, plural};
+use wizhost::console::{self, eoutln, outln};
+use wizhost::transaction::scaffold::ClaimedPath;
 
 const LITERALS: [&str; 3] = ["0", "false", "\"\""];
 
@@ -761,7 +761,7 @@ impl Test {
 
     fn file(&mut self, text: &str) -> Result<bool, Stop> {
         self.ready()?;
-        crate::transaction::publish(&self.candidate, text.as_bytes(), None)
+        wizhost::transaction::publish(&self.candidate, text.as_bytes(), None)
             .map_err(|failure| Stop::Failed(failure.message))?;
         self.execute()
     }
