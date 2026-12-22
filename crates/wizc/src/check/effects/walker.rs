@@ -915,9 +915,7 @@ impl<'budget> Walk<'budget> {
         self.budget.lookup(4)?;
         let slot = match self.tables.name_resolutions.get(&expr).copied() {
             Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, slot)),
-            Some(NameRes::Capture(index)) => {
-                self.resolve_capture(self.scopes.len() - 1, index)?
-            }
+            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, index)?,
             _ => None,
         };
         match slot {
