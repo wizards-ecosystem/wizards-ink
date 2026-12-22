@@ -1,0 +1,9 @@
+panic: a child of the close fails
+  --> a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:45:5
+  in fails at a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:55:31
+  in close at a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:65:5
+  in closes at a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:80:29
+  in main at a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:74:1
+suppressed panic: closing the first child's fails
+  --> a_second_failure_in_a_scope_does_not_hold_its_owner_again.wzi:32:31
+

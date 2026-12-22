@@ -142,6 +142,11 @@ impl Body {
         self.params.len() as u32
     }
 
+    /// The span at `pc`, and past the last instruction the body's own.
+    pub fn span_at(&self, pc: usize) -> Span {
+        self.spans.get(pc).copied().unwrap_or(self.span)
+    }
+
     /// A shadow is an optional owner: it holds a copy only when the run-time test filled it.
     pub fn is_shadow(&self, reg: Reg) -> bool {
         (self.shadow_start..self.shadow_end).contains(&reg)

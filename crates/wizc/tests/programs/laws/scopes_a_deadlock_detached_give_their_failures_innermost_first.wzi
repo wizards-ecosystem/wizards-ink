@@ -1,0 +1,56 @@
+// run
+// rules: R-SCOPE, R-CHILD-FAIL, R-DEADLOCK
+// Each of two nested scopes holds a child stuck in a close when the deadlock detaches both from the owner's unwind.
+// An older owner's close then lets them go, and the outer scope's child fails first. The unwind retires the scopes
+// innermost first, whatever the order their children failed in, and neither failure enters the close that let them go.
+import std.time
+
+resource Release {
+    outer: Channel<Int>
+    inner: Channel<Int>
+}
+
+fn close(release: Release) uses io, time {
+    match release {
+        Release(outer: outer, inner: inner) => {
+            outer.send(1)
+            inner.send(1)
+            time.sleep_ms(9)
+            print("released both")
+        }
+    }
+}
+
+resource Stuck {
+    until: Channel<Int>
+    name: String
+    ms: Int
+}
+
+fn close(stuck: Stuck) uses time {
+    match stuck {
+        Stuck(until: until, name: name, ms: ms) => {
+            let _ = until.receive()
+            time.sleep_ms(ms)
+            panic(name)
+        }
+    }
+}
+
+fn hold(until: Channel<Int>, name: String, ms: Int) uses time {
+    let stuck = Stuck(until: until, name: name, ms: ms)
+}
+
+fn main() uses io, time {
+    let outer: Channel<Int> = channel(1)
+    let inner: Channel<Int> = channel(1)
+    let release = Release(outer: outer, inner: inner)
+    scope {
+        let _ = spawn hold(outer, "the outer child", 1)
+        scope {
+            let _ = spawn hold(inner, "the inner child", 5)
+        }
+        print("not reached")
+    }
+    print("not reached either")
+}

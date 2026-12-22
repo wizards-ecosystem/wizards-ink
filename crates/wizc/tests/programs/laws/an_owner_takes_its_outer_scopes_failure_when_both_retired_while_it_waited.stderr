@@ -1,0 +1,7 @@
+panic: the outer child
+  --> an_owner_takes_its_outer_scopes_failure_when_both_retired_while_it_waited.wzi:28:5
+  in fail_after at an_owner_takes_its_outer_scopes_failure_when_both_retired_while_it_waited.wzi:34:23
+  in main at an_owner_takes_its_outer_scopes_failure_when_both_retired_while_it_waited.wzi:31:1
+suppressed panic: the inner child
+  --> an_owner_takes_its_outer_scopes_failure_when_both_retired_while_it_waited.wzi:28:5
+

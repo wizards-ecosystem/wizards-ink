@@ -88,7 +88,7 @@ pub(super) fn locations(
         let body = program.body(id);
         let offsets = positions.entry(body.module.0).or_default();
         offsets.insert(body.span.start as usize);
-        offsets.insert(body.spans[pc as usize].start as usize);
+        offsets.insert(body.span_at(pc as usize).start as usize);
     }
     let mut locations = BTreeMap::new();
     for (module, offsets) in positions {
@@ -141,7 +141,7 @@ pub(super) fn locations(
             } else {
                 metadata.intern_name(&body.name)?
             },
-            location: location(body.spans[pc as usize].start as usize),
+            location: location(body.span_at(pc as usize).start as usize),
             declaration: location(body.span.start as usize),
         });
     }

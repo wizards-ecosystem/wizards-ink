@@ -127,9 +127,9 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 self.call(dst, body, 0, count, 0)?;
             }
             Forward::Builtin(id) => {
+                self.checkpoint();
                 let kind = program.world.builtins[id as usize].row.kind;
                 if kind == Builtin::Panic {
-                    self.checkpoint();
                     return self.panic(0);
                 }
                 self.builtin(dst, BuiltinId(id), 0, count, 0)?;

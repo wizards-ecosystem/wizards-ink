@@ -1,0 +1,7 @@
+panic: a child of the close fails
+  --> a_task_cancelled_while_a_failed_scope_holds_it_in_a_close_is_ready_at_once.wzi:28:5
+  in fails at a_task_cancelled_while_a_failed_scope_holds_it_in_a_close_is_ready_at_once.wzi:37:31
+  in close at a_task_cancelled_while_a_failed_scope_holds_it_in_a_close_is_ready_at_once.wzi:47:5
+  in closes at a_task_cancelled_while_a_failed_scope_holds_it_in_a_close_is_ready_at_once.wzi:62:29
+  in main at a_task_cancelled_while_a_failed_scope_holds_it_in_a_close_is_ready_at_once.wzi:56:1
+

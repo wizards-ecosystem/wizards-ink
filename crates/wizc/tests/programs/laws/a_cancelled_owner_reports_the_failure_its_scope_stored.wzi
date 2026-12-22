@@ -1,0 +1,26 @@
+// run
+// rules: R-SCOPE, R-CHILD-FAIL, R-CANCEL, R-CANCEL-TASK
+fn boom() {
+    panic("boom")
+}
+
+fn own(never: Channel<Int>) uses io {
+    scope {
+        let _ = spawn boom()
+        let _: Int? = never.receive()
+        print("not reached")
+    }
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    scope {
+        let owner = spawn own(never)
+        let _ = spawn ready.send(1)
+        let _ = ready.receive()
+        owner.cancel()
+        print("cancelled")
+    }
+    print("not reached")
+}
