@@ -99,11 +99,12 @@ fn rank(
     itself: String?,
 ) -> List<Fit> {
     let expected = expected ?? return []
+    let admitted = allowed.to_set()
     var pool = found.types
     var ranked = List<((Int, Int, Int, String), Fit)>()
     for symbol in candidates {
         if Some(symbol.name) == itself
-            || !symbol.required.all(fn(item) { allowed.contains(item) }) {
+            || !symbol.required.all(fn(item) { admitted.contains(item) }) {
             continue
         }
         let ty = value_type(found, &pool, symbol.meaning) ?? continue

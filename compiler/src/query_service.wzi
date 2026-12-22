@@ -433,15 +433,19 @@ fn explanations(
     Ok(found)
 }
 
-/// What a question costs before any source is read again: one pass over the open programs.
+/// What a question costs before any source is read again: one pass over the open programs,
+/// and over the effects for each function whose authority an answer shows.
 pub fn read(service: Service, request: inout Request) -> Result<(), String> {
     var bytes = 0
+    var rows = 0
     for (_, program) in service.programs {
+        let found = program.snapshot.analysis.program.world
+        rows += found.fns.len() * found.effects.len()
         for module in program.snapshot.modules {
             bytes += module.outlined.text.byte_count()
         }
     }
-    query_accounting.charge(&request, 1 + bytes, 1 + bytes)
+    query_accounting.charge(&request, 1 + bytes + rows, 1 + bytes)
 }
 
 pub fn answer(

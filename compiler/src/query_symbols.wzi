@@ -110,12 +110,13 @@ pub fn module_values(
     located: Bool,
 ) -> List<Symbol> {
     let found = snapshot.analysis.program.world
+    let constants = constant_types(snapshot)
     var symbols = List<Symbol>()
     for id in 0..found.consts.len() {
         let definition = found.consts[id]
         if definition.module == module && visible(definition.name)
             && (!public || definition.public) {
-            let ty = constant_type(snapshot, id)
+            let ty = constants[id]
             symbols.push(
                 Symbol(
                     name: definition.name,
@@ -145,23 +146,27 @@ pub fn module_values(
     symbols
 }
 
-pub fn constant_type(snapshot: Snapshot, id: Int) -> TypeId? {
-    let found = snapshot.analysis.program.world
-    let definition = found.consts[id]
-    if definition.annotation.is_some() {
-        return definition.annotation
-    }
-    let index = definition.module - found.hosts
-    let module = snapshot.analysis.program.modules.get(index) ?? return None
-    let syntax = snapshot.modules[index].outlined.syntax
-    for body in module.bodies {
-        if body.owner == typed.Owner.OfConstant(id) {
-            let value = view.constant_value(syntax, body.root) ?? return None
-            let row = typed.row(body, value) ?? return None
-            return body.types[row]
+pub fn constant_types(snapshot: Snapshot) -> Map<Int, TypeId> {
+    let program = snapshot.analysis.program
+    var found = Map<Int, TypeId>()
+    for id in 0..program.world.consts.len() {
+        if let Some(ty) = program.world.consts[id].annotation {
+            found[id] = ty
         }
     }
-    None
+    for index in 0..program.modules.len() {
+        let syntax = snapshot.modules[index].outlined.syntax
+        for body in program.modules[index].bodies {
+            let id = match body.owner {
+                typed.Owner.OfConstant(id) if !found.contains_key(id) => id
+                _ => continue
+            }
+            let value = view.constant_value(syntax, body.root) ?? continue
+            let row = typed.row(body, value) ?? continue
+            found[id] = body.types[row] ?? continue
+        }
+    }
+    found
 }
 
 pub fn function(snapshot: Snapshot, id: Int, include_location: Bool) -> Symbol {
