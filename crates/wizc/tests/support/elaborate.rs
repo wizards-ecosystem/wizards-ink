@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
+use wizc::check::traits::{Trait, TraitSet};
 use wizc::check::types::{InterfaceId, MAX_TYPE_NODES, Ty, display};
 use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
@@ -132,8 +133,9 @@ enum InstanceKey {
 
 /// One body being elaborated: its module's tables, the instance it belongs to, the next slot free
 /// for elaboration's own owners, and the result `try` returns into as written. Every other type it
-/// reads is closed under the instance. A closure body knows its captures' types; a task's thunk moves its linear
-/// captures into slots of its own.
+/// reads is closed under the instance, but whether a value moves is read from its type as written.
+/// A closure body knows its captures' written types; a task's thunk moves its linear captures into
+/// slots of its own.
 struct Body<'checked> {
     module: ModuleId,
     key: ExprId,
@@ -161,6 +163,13 @@ impl Body<'_> {
     fn fresh(&mut self) -> u32 {
         self.next_slot += 1;
         self.next_slot - 1
+    }
+
+    fn bounds(&self) -> &[TraitSet] {
+        self.tables
+            .bodies
+            .get(&self.key)
+            .map_or(&[], |info| info.param_bounds.as_slice())
     }
 }
 
@@ -960,18 +969,29 @@ impl<'checked> Elaborator<'checked> {
         Site(site)
     }
 
-    /// `Linear(tau)` of `[S-TRAITS]`, computed from `Delta`: a resource, or anything that can hold one.
-    fn linear(&mut self, ty: &Ty) -> bool {
+    /// `Linear(tau)` of `[S-TRAITS]` for a type as the body writes it, computed from `Delta`: a
+    /// resource, a `resource T` whatever its instance, or anything that can hold one. A default is
+    /// written under its own function's parameters, so its types are read closed.
+    fn linear(&mut self, body: &Body<'checked>, ty: &Ty) -> bool {
         self.fire(Rule::EType);
         self.fire(Rule::GType);
-        self.linear_in(ty, &mut Vec::new())
+        if body.default {
+            self.linear_in(&body.instance.close(ty), &[], &mut Vec::new())
+        } else {
+            self.linear_in(ty, body.bounds(), &mut Vec::new())
+        }
     }
 
-    fn linear_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+    fn linear_in(&self, ty: &Ty, bounds: &[TraitSet], seen: &mut Vec<Ty>) -> bool {
         match ty {
-            Ty::Tuple(items) => items.iter().any(|item| self.linear_in(item, seen)),
+            Ty::Param(index) => !bounds
+                .get(*index as usize)
+                .is_some_and(|bounds| bounds.contains(&Trait::Copy)),
+            Ty::Tuple(items) => items.iter().any(|item| self.linear_in(item, bounds, seen)),
             Ty::Task(_) => true,
-            Ty::List(item) | Ty::Deque(item) | Ty::Map(_, item) => self.linear_in(item, seen),
+            Ty::List(item) | Ty::Deque(item) | Ty::Map(_, item) => {
+                self.linear_in(item, bounds, seen)
+            }
             Ty::Struct(id, args) => {
                 let info = self.world.struct_info(*id);
                 if info.resource {
@@ -983,7 +1003,7 @@ impl<'checked> Elaborator<'checked> {
                 seen.push(ty.clone());
                 info.fields
                     .iter()
-                    .any(|(_, field)| self.linear_in(&substitute(field, args), seen))
+                    .any(|(_, field)| self.linear_in(&substitute(field, args), bounds, seen))
             }
             Ty::Enum(id, args) => {
                 if seen.contains(ty) {
@@ -997,15 +1017,15 @@ impl<'checked> Elaborator<'checked> {
                     .any(|(_, payload)| {
                         payload
                             .iter()
-                            .any(|field| self.linear_in(&substitute(field, args), seen))
+                            .any(|field| self.linear_in(&substitute(field, args), bounds, seen))
                     })
             }
             _ => false,
         }
     }
 
-    fn copy(&mut self, ty: Option<&Ty>) -> bool {
-        ty.is_none_or(|ty| !self.linear(ty))
+    fn copy(&mut self, body: &Body<'checked>, ty: Option<&Ty>) -> bool {
+        ty.is_none_or(|ty| !self.linear(body, ty))
     }
 
     fn data_struct(&mut self, id: StructId) -> Done<u32> {
@@ -1258,7 +1278,7 @@ impl<'checked> Elaborator<'checked> {
         let mut entry = Vec::new();
         if thunk {
             for (index, ty) in captures.iter().enumerate() {
-                if ty.as_ref().is_some_and(|ty| self.linear(ty)) {
+                if ty.as_ref().is_some_and(|ty| self.linear(&scope, ty)) {
                     let slot = scope.fresh();
                     scope.moved.insert(index as u32, slot);
                     entry.push((index as u32, slot));
@@ -1367,14 +1387,15 @@ impl<'checked> Elaborator<'checked> {
         Ok(index)
     }
 
-    fn ty(body: &Body<'checked>, expr: ExprId) -> Option<Ty> {
-        if let Some((_, ty)) = body.bound.get(&expr) {
-            return Some(ty.clone());
+    fn written<'body>(body: &'body Body<'checked>, expr: ExprId) -> Option<&'body Ty> {
+        match body.bound.get(&expr) {
+            Some((_, ty)) => Some(ty),
+            None => body.tables.expr_tys.get(&expr),
         }
-        body.tables
-            .expr_tys
-            .get(&expr)
-            .map(|ty| body.instance.close(ty))
+    }
+
+    fn ty(body: &Body<'checked>, expr: ExprId) -> Option<Ty> {
+        Self::written(body, expr).map(|ty| body.instance.close(ty))
     }
 
     fn written_args(body: &Body<'checked>, call: ExprId) -> &'checked [Ty] {
@@ -1577,7 +1598,7 @@ impl<'checked> Elaborator<'checked> {
                     let Some(field) = body.tables.field_resolutions.get(&id).copied() else {
                         return outside("an unresolved field");
                     };
-                    if self.copy(Self::ty(body, *base).as_ref()) {
+                    if self.copy(body, Self::written(body, *base)) {
                         let base = self.expr(body, *base)?;
                         term(Term::Field(base, field))
                     } else {
@@ -1793,7 +1814,7 @@ impl<'checked> Elaborator<'checked> {
         inner: impl FnOnce(&mut Self, &mut Body<'checked>) -> Done<T>,
     ) -> Done<T> {
         let option = self.world.option;
-        let Some(payload) = Self::payload(option, Self::ty(body, base).as_ref()) else {
+        let Some(payload) = Self::payload(option, Self::written(body, base)) else {
             return outside("an optional receiver that is no Option");
         };
         let data = self.data_enum(option);
@@ -1806,7 +1827,7 @@ impl<'checked> Elaborator<'checked> {
             }
         };
         let none = term(Term::Ctor(data, 1, Vec::new()));
-        if !self.copy(Self::ty(body, base).as_ref())
+        if !self.copy(body, Self::written(body, base))
             && let Some(place) = self.place(body, base)?
             && !matches!(place.path.last(), Some(Proj::Key(..)))
         {
@@ -1915,7 +1936,7 @@ impl<'checked> Elaborator<'checked> {
         if matches!(place.path.last(), Some(Proj::Key(..))) {
             return term(Term::Read(Rc::new(place)));
         }
-        if self.copy(Self::ty(body, id).as_ref()) {
+        if self.copy(body, Self::written(body, id)) {
             term(Term::Read(Rc::new(place)))
         } else {
             term(Term::Move(Rc::new(place)))
@@ -2449,7 +2470,7 @@ impl<'checked> Elaborator<'checked> {
                         root: Root::Local(*slot),
                         path: Vec::new(),
                     });
-                    let part = if self.copy(Self::ty(body, *item).as_ref()) {
+                    let part = if self.copy(body, Self::written(body, *item)) {
                         term(Term::Read(local))
                     } else {
                         term(Term::Move(local))
@@ -2715,7 +2736,7 @@ impl<'checked> Elaborator<'checked> {
             .map(|source| match source {
                 CaptureSource::Local(slot) => slot_tys
                     .and_then(|types| types.get(*slot as usize))
-                    .map(|ty| body.instance.close(ty)),
+                    .cloned(),
                 CaptureSource::Capture(index) => {
                     body.captures.get(*index as usize).cloned().flatten()
                 }
@@ -2723,7 +2744,10 @@ impl<'checked> Elaborator<'checked> {
             .collect();
         let mut captures = Vec::with_capacity(info.captures.len());
         for (index, source) in info.captures.iter().enumerate() {
-            let moved = thunk && types[index].as_ref().is_some_and(|ty| self.linear(ty));
+            let moved = thunk
+                && types[index]
+                    .as_ref()
+                    .is_some_and(|ty| self.linear(body, ty));
             captures.push(Capture {
                 from: match source {
                     CaptureSource::Local(slot) => Root::Local(*slot),
@@ -2774,7 +2798,7 @@ impl<'checked> Elaborator<'checked> {
             path: Vec::new(),
         };
         let value = self.read_or_move(body, id, local(ok));
-        let error = if self.copy(Some(&from)) {
+        let error = if self.copy(body, Some(written_from)) {
             term(Term::Read(Rc::new(local(err))))
         } else {
             term(Term::Move(Rc::new(local(err))))
@@ -2930,7 +2954,7 @@ impl<'checked> Elaborator<'checked> {
             let kind = match mode {
                 Mode::Value => ArgKind::Value(self.operand(body, expr)?),
                 Mode::Read => {
-                    let linear = !self.copy(Self::ty(body, expr).as_ref());
+                    let linear = !self.copy(body, Self::written(body, expr));
                     match (linear, Self::field_path(body, expr)) {
                         (true, true) => {
                             let place = self.place(body, expr)?.expect("a field path is a place");
@@ -2949,9 +2973,9 @@ impl<'checked> Elaborator<'checked> {
                         .inout_sources
                         .iter()
                         .find(|source| source.param == *param)
-                        .map(|source| body.instance.close(&source.ty))
-                        .or_else(|| Self::ty(body, expr));
-                    let copy = self.copy(ty.as_ref());
+                        .map(|source| &source.ty)
+                        .or_else(|| Self::written(body, expr));
+                    let copy = self.copy(body, ty);
                     ArgKind::Inout(Rc::new(place), copy)
                 }
             };
@@ -3132,7 +3156,7 @@ impl<'checked> Elaborator<'checked> {
         if info.resource {
             return outside("an update of a resource");
         }
-        let type_args = match Self::ty(body, id).as_ref() {
+        let type_args = match Self::written(body, id) {
             Some(Ty::Struct(_, type_args)) => type_args.clone(),
             _ => Vec::new(),
         };
@@ -3181,7 +3205,7 @@ impl<'checked> Elaborator<'checked> {
                     substitute(ty, &type_args),
                 ),
             };
-            let taken = if self.copy(Some(&ty)) {
+            let taken = if self.copy(body, Some(&ty)) {
                 term(Term::Read(Rc::new(place)))
             } else {
                 term(Term::Move(Rc::new(place)))

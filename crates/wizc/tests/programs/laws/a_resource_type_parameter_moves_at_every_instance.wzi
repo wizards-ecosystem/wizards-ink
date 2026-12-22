@@ -1,0 +1,97 @@
+// run
+// rules: E-PLACE, R-CLEAN
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(_ch: read Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() { count(ch) }
+}
+
+fn bound<resource T>(value: T, use: fn(T) uses io) uses io {
+    let held = value
+    use(held)
+    print("bound ends")
+}
+
+fn parted<resource T>(pair: (T, T), use: fn(T) uses io) uses io {
+    let (first, second) = pair
+    use(second)
+    print("parted ends")
+}
+
+fn on_one_path<resource T>(value: T, passes: Bool, use: fn(T) uses io) uses io {
+    if passes {
+        use(value)
+    } else {
+        let held = value
+        print("kept")
+    }
+    print("paths join")
+}
+
+fn down<resource T>(value: T, depth: Int) uses io {
+    let held = value
+    if depth > 0 {
+        down(held, depth - 1)
+    } else {
+        let _ = held
+        print("bottom")
+    }
+    print("back {depth}")
+}
+
+fn stopped<resource T>(value: T, other: T, use: fn(T) uses io) uses io {
+    let held = value
+    let kept = other
+    use(held)
+    panic("stop")
+}
+
+fn kept<T>(value: T, use: fn(T) uses io) uses io {
+    let held = value
+    use(held)
+    print("kept ends")
+}
+
+fn every<resource T>(made: fn(String) -> T uses io, use: fn(T) uses io) uses io {
+    bound(made("bound"), use)
+    parted((made("first"), made("second")), use)
+    on_one_path(made("passed"), true, use)
+    on_one_path(made("not passed"), false, use)
+    down(made("passed down"), 1)
+    let outcome = supervise {
+        stopped(made("before the panic"), made("at the panic"), use)
+    }
+    match outcome {
+        Ok(_) => print("finished")
+        Err(_) => print("panicked")
+    }
+}
+
+fn main() uses io {
+    print("a resource")
+    every(fn(name) { Ledger(name: name) }, fn(_ledger) { print("used") })
+    print("a channel")
+    every(filled, fn(_ch) { print("used") })
+    print("a function value")
+    every(fn(name) { keeper(filled(name)) }, fn(_holds) { print("used") })
+    print("a copyable type parameter")
+    kept(filled("kept"), fn(_ch) { print("used") })
+}

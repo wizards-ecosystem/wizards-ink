@@ -157,7 +157,7 @@ impl<'checked> Compiler<'checked> {
             CleanupHold::None
         } else {
             self.expr_ty(base).map_or(CleanupHold::None, |ty| {
-                self.checked.world.cleanup_hold(&self.close(ty))
+                self.copy_hold(module, ty, &self.frame().param_bounds)
             })
         };
         if receiver_hold != CleanupHold::None {
@@ -898,11 +898,10 @@ impl<'checked> Compiler<'checked> {
         state.none_jump = Some((jump, (mode == OperandMode::Move).then_some(reg)));
         let payload = self.temp();
         let ty = self.optional_receiver_ty(base);
-        let ownership = self.declare_value(payload, module, ty);
+        self.declare_value(payload, module, ty);
         let pc = self.emit_field(payload, reg, mode, Proj::Payload(0, 0), at);
         if mode == OperandMode::Copy
-            && !ownership.is_linear()
-            && self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
+            && self.copy_hold(module, ty, &self.frame().param_bounds) != CleanupHold::None
         {
             self.frame_mut().held_temps.push((pc, payload));
         }

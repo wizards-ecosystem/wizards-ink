@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use crate::ast::{self, ExprKind};
 use crate::check::traits::TraitSet;
 use crate::check::types::Ty;
+use crate::check::world::CleanupHold;
 use crate::check::{Checked, ModuleTables, NameRes};
 use crate::interp::ModuleUnit;
 use crate::mono::Unit;
@@ -264,9 +265,29 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// The class of a type of the body being lowered, read at its instance's arguments.
+    /// The class of a type of the body being lowered, read at its instance's arguments. A `resource T`
+    /// moves at every instance, so its release is a move's where a program can observe one ([ADR-0209]).
     fn ownership_class(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> OwnershipClass {
-        self.ownership_of_closed(module, &self.close(ty), bounds)
+        let closed = self.close(ty);
+        let class = self.ownership_of_closed(module, &closed, bounds);
+        if class == OwnershipClass::Counted
+            && self.checked.world.cleanup_hold(&closed) != CleanupHold::None
+            && self.checked.world.is_linear(module, ty, bounds)
+        {
+            OwnershipClass::Linear
+        } else {
+            class
+        }
+    }
+
+    /// How long a binding of a type of the body holds its value past its last use ([ADR-0209]). A value
+    /// that moves is held by nothing.
+    fn copy_hold(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> CleanupHold {
+        if self.ownership_class(module, ty, bounds) == OwnershipClass::Counted {
+            self.checked.world.cleanup_hold(&self.close(ty))
+        } else {
+            CleanupHold::None
+        }
     }
 
     /// The class of a type already read where it belongs.

@@ -191,6 +191,8 @@ post-migration op would hit the slow path).
 its value until its block ends and a by-value parameter until its function returns, while a
 `read` or `inout` parameter is the caller's; a temporary goes with what takes it, so a temporary
 argument is released when the callee returns and an iterated temporary when its loop ends;
+a value whose written type is a `resource` type parameter is moved on, and its binding then holds
+nothing;
 values are released newest first in the same sequence that closes resources, on every way out of
 a block ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). The one release a program can
 observe is the one that retires a channel, because the channel then closes the values still
