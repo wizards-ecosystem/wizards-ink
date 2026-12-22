@@ -69,7 +69,7 @@ The strategy makes the following recommendations. Each remains the maintainer's 
 | ID | Decision | Recommendation |
 | --- | --- | --- |
 | ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. Repository visibility needs only the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md). See the [readiness rationale](readiness.md#timing-decision). |
-| ATTN-2 | Should Wizzy build in public before then? | No teaser track. Development is visible once the repository is public; public engineering logs begin at Beat 1. |
+| ATTN-2 | Should Wizzy build in public before then? | No teaser track. Development is visible in the public repository; public engineering logs begin at Beat 1. |
 | ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. |
 | ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. |
 | ATTN-5 | Which public identities should exist? | Repository identity plus the author's personal LinkedIn and video presence. No full branded-network suite at launch; X is optional. |

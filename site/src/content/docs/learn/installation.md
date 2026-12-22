@@ -16,8 +16,6 @@ Run `wzi --version` in a new terminal, then follow [Your first project](../first
 
 ## Build from source
 
-The source repository is not public yet. Until it is, these steps are for contributors who already have access.
-
 Use the Rust toolchain pinned in `rust-toolchain.toml`. Do not use `cargo install wzi` yet: until
 the first release, the [crates.io](https://crates.io/crates/wzi) name holds an empty `0.0.0`
 placeholder.

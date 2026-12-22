@@ -347,9 +347,7 @@ The [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/ev
 retained source and evidence under
 [ADR-0160](docs/decisions/0160-private-progress-snapshots-preserve-incubation.md).
 Its release is withdrawn and only its tag, `progress-2026-10-11`, remains; it establishes no
-compatibility baseline. The repository is public once the checklist of
-[ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
-holds. The first promoted release waits on
+compatibility baseline. The first promoted release waits on
 [Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes
 after Gate 1 (the Foundation and Bootstrap Baseline) and after the v0.4 self-hosting fixed
 point; every Gate 2 blocker passes at one immutable candidate SHA before release. The claim-by-claim position for public copy is

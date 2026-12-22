@@ -4,8 +4,6 @@ Four programs show what Wizzy does today: a backend service, a package that hold
 than its caller, an algorithm suite, and the compiler written in Wizzy. Each section gives the
 command and the output a run printed. Nothing here needs an account.
 
-The source repository is not public yet. Until it is, this page is for people who already have access.
-
 You need x86-64 Linux, Git, Python 3, `curl` and the `wzi` command. Every command runs from the
 root of the checkout unless a line changes directory:
 
