@@ -19,7 +19,7 @@ task.
 
 Everything here needs Linux with `bwrap` and `strace`, and these on the path: `wzi`; `python3` with
 `mypy` and `pytest` installed for it; `node`, and `tsc` from an npm directory that also holds
-`@types/node`; `go` and `gofmt`; `cargo`, `rustc` and `rustfmt`. The runner prints their exact versions
+`@types/node`; `go`; `cargo` and `rustc`. The runner prints their exact versions
 and keeps them in the result. Check the setup first: this must print `55/55 passed` and no `violation`:
 
 ```sh
@@ -57,8 +57,9 @@ round of a comparison with the same tool versions, and at least three rounds.
    exits with an error, as on a usage limit or a failed sign-in, stops the loop and is not scored. Run
    the same command again to repeat that session from an empty directory and go on.
 
-   Before the first full round, look at the `system` `init` line of one Wizzy transcript: its `skills`
-   must list `wizzy-language`.
+   Before the first full round, check two things. The `system` `init` line of a Wizzy transcript must
+   list `wizzy-language` in its `skills`. And the client must exit with an error on a usage limit: a
+   session that ends with status 0 is scored.
 3. Have a fresh agent that ran none of the sessions read every `posed/<language>/<task>/transcript.jsonl`.
    It writes `$ROUND/review.json`, which maps each `<language>/<task>` to the list of times the agent
    itself went outside its directory, used the network, bypassed a refusal, or changed the saved turns;
@@ -78,9 +79,17 @@ round of a comparison with the same tool versions, and at least three rounds.
    ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
 
 Each session sees its own directory, a private `/tmp` and the rest of the machine, but not this
-checkout or any round. The wrappers are read-only to it, and its transcript is out of its reach. The
-saved turns are not: the wrapper that writes them runs as the session, so an agent could change them,
-and only the transcript review would show it.
+checkout or any round. It could read the solutions in another clone or worktree, and change the
+installed tools that later sessions and the grader use. Hide the one and protect the other by putting
+this before `evals/agents/sessions.sh`, with your own paths:
+
+```sh
+bwrap --dev-bind / / --tmpfs ~/other-clones --ro-bind ~/tools ~/tools
+```
+
+The wrappers are read-only to a session, and its transcript is out of its reach. The saved turns are
+not: the wrapper that writes them runs as the session, so an agent could change them, and only the
+transcript review would show it.
 
 ## What is counted
 
@@ -93,8 +102,8 @@ and only the transcript review would show it.
   graded. It is reported beside the test result and does not fail the task.
 
 Wrappers first on the path save the source, then run the real tool. Every command of `wzi`, `mypy`,
-`pytest`, `tsc`, `go`, `gofmt`, `cargo`, `rustc` and `rustfmt` counts, except those that read no source,
-such as `--version` and `help`. `python3` and `node` count only when given a source file or a test
+`pytest`, `tsc`, `go`, `cargo` and `rustc` counts, except those that neither check nor run the program,
+such as `--version`, `help`, `go mod` and the formatters. `python3` and `node` count only when given a source file or a test
 runner, not for `-c`, `-e` or a program on standard input. `wzi mcp`, `wzi lsp` and `wzi serve` read
 source without a command each time, so they are refused. A tool called by its full path, and a
 compiled program run by itself, are not seen.

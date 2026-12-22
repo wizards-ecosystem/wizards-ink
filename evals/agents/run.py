@@ -136,7 +136,8 @@ def turn_state(turn: Path, language: dict) -> dict[str, bytes]:
 def written(state: dict[str, bytes], task: dict, language: dict) -> bool:
     if task["command"] == "run":
         return language["file"] in state
-    return any(PurePosixPath(name).name == language["manifest"] for name in state)
+    return (any(PurePosixPath(name).name == language["manifest"] for name in state)
+            and any(name.endswith(PurePosixPath(language["file"]).suffix) for name in state))
 
 
 def session_status(attempts: Path, language: str, task: dict) -> str:

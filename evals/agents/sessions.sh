@@ -9,7 +9,7 @@ case "$HOME/" in "$rounds"/*) echo "$rounds is hidden from the sessions, so it c
 while read -r session <&3; do
   posed=$round/posed/$session
   [ "$(cat "$posed/exit" 2>/dev/null)" = 0 ] && continue
-  rm -rf "${round:?}/$session" "$posed/turns" "$posed/exit"
+  rm -rf "${round:?}/${session:?}" "$posed/turns" "$posed/exit"
   mkdir -p "$round/${session%/*}" "$posed/turns"
   cp -a "$posed/start" "$round/$session"
   bwrap --die-with-parent --unshare-pid --dev-bind / / --proc /proc --tmpfs /tmp \

@@ -101,7 +101,7 @@ def reached(record: Path, installations: list[Path], cwd: str) -> set[str]:
     for process, name, rest in calls[start + 1:]:
         if process in own:
             continue
-        directory = directories[process]
+        directory = directories.setdefault(process, [cwd])
         if name in ("execve", "execveat"):
             events.add("launch " + PATH.search(rest).group(2))
         elif name in LAUNCHES:

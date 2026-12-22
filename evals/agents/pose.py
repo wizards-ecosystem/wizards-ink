@@ -20,16 +20,23 @@ exec {tool} "$@"
 """
 COUNTED = """counted=
 for argument; do
-  case "$argument" in -c|-e|-p|-) break ;; {counted}) counted=1; break ;; esac
+  case "$argument" in -c|-e|-p|-|*/npm|*/npx) break ;; {counted}) counted=1; break ;; esac
 done
 [ "$counted" ] || exec {tool} "$@"
 """
 
 
-def wrap(tool: str, turns: dict, folder: Path) -> None:
+def visible(tool: str, hidden: list[Path]) -> str:
     found = shutil.which(tool)
     if found is None:
         raise SystemExit(f"{tool} is not on the path")
+    for path in (Path(found).absolute(), Path(found).resolve()):
+        if any(path.is_relative_to(place) for place in hidden):
+            raise SystemExit(f"{tool} is {path}, which is hidden from the sessions: install it elsewhere")
+    return found
+
+
+def wrap(tool: str, found: str, turns: dict, folder: Path) -> None:
     real = shlex.quote(found)
     when = ""
     if "refused" in turns:
@@ -66,12 +73,13 @@ def main() -> None:
         parser.error("the sessions must be outside the repository, whose solutions they must not see")
     if root.exists():
         parser.error(f"{root} exists: every round of sessions starts from a new directory")
+    found = {tool: visible(tool, [HERE.parent.parent, root.parent]) for details in LANGUAGES.values() for tool in details["tools"]}
     tasks = load_tasks(HERE / "tasks")
     for language, details in LANGUAGES.items():
         folder = root / "posed/bin" / language
         folder.mkdir(parents=True)
         for tool, turns in details["tools"].items():
-            wrap(tool, turns, folder)
+            wrap(tool, found[tool], turns, folder)
         if language == "python":
             (folder / "python").symlink_to("python3")
         for task in tasks:
