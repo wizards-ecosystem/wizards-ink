@@ -766,9 +766,10 @@ fn fill_defaults(
                 args.push(lower.closed(&l, arg))
             }
         }
+        let erased = args.len() > 0 && (l.erased || l.session_main.is_some())
         let wanted = wirm.Request(
             definition: Definition.DefaultDef(index, param),
-            types: Some(args),
+            types: if erased { None } else { Some(args) },
         )
         let body = wirm.request(&l.program, wanted)
         let slot = Register(index: window.index + param)

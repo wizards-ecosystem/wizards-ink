@@ -891,13 +891,18 @@ pub fn store_cell(l: inout Lowering, slot: Int, from: Register, at: wirm.Span) -
     l.b.store(into, source, at)
 }
 
-/// A function instance's id, its body requested.
+/// A function instance's id, its body requested. A session is lowered erased, so that what a kept
+/// value names does not depend on which instances later entries ask for.
 pub fn function_id(
     l: inout Lowering,
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    let wanted = lower_instances.arguments(l.program, l.world.types, index, types)
+    let wanted = if l.session_main.is_some() && types.len() > 0 {
+        None
+    } else {
+        lower_instances.arguments(l.program, l.world.types, index, types)
+    }
     wirm.function(&l.program, index, wanted, lower_world.site_item(l.world, index))
 }
 
