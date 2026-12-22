@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::api::{CallableFacts, Hover, Location};
-use crate::ast::{ExprKind, PatKind};
+use crate::ast::{ExprKind, PatKind, StmtKind};
 use crate::check::types::{InterfaceId, Ty, WithParams};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
@@ -280,7 +280,7 @@ impl Projection<'_, '_> {
         })
     }
 
-    /// Who closes what the name or `_` at `named` holds, where the types settle it; nothing inside a closure, whose slots are its own.
+    /// Who closes what the name or `_` at `named` holds, where the types settle it; nothing inside a closure or a refused nested function, whose slots are their own.
     fn ownership(
         &self,
         index: usize,
@@ -290,12 +290,26 @@ impl Projection<'_, '_> {
         discards: bool,
     ) -> Result<&'static str, CompilerError> {
         let world = &self.view.checked.world;
-        for expr in &self.view.modules[index].lowered.module.exprs {
+        let module = &self.view.modules[index].lowered.module;
+        let around = |span: Span| span.start <= named.start && named.end <= span.end;
+        for expr in &module.exprs {
             self.meter().work(1)?;
-            if matches!(expr.kind, ExprKind::Closure { .. })
-                && expr.span.start <= named.start
-                && named.end <= expr.span.end
-            {
+            let within = match &expr.kind {
+                // One without parameters may be a `supervise` body, whose policy is outside it.
+                ExprKind::Closure { params, body, .. } if params.is_empty() => {
+                    around(module.expr(*body).span)
+                }
+                ExprKind::Closure { .. } => around(expr.span),
+                ExprKind::Block(block) => {
+                    self.meter().work(block.statements.len() as u64)?;
+                    block.statements.iter().any(|statement| {
+                        matches!(statement.kind, StmtKind::RejectedFunction(_))
+                            && around(statement.span)
+                    })
+                }
+                _ => false,
+            };
+            if within {
                 return Ok("");
             }
         }

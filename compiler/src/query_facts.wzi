@@ -608,7 +608,7 @@ let task_result =
     "A task. If no `join` takes its result, the scope closes the resources in it once every task it started has finished."
 
 /// Who closes what the name or `_` under the cursor holds, where the types settle it; nothing
-/// inside a closure, whose slots are its own.
+/// inside a closure or a refused nested function, whose slots are their own.
 fn ownership(
     snapshot: Snapshot,
     syntax: view.Syntax,
