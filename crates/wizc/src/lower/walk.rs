@@ -558,7 +558,15 @@ impl Lowerer<'_, '_, '_> {
                 let blocks = self.nodes(node, |kind| kind == N::Block)?;
                 inputs.add_body(blocks.last().copied())?;
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
-                inputs.add(Role::Expr, self.expr_after(node, T::In)?)?;
+                // Without its `in`, what was read last before the body is what it walks, not an unread pattern.
+                let iterable = if self.has(node, T::In)? {
+                    self.expr_after(node, T::In)?
+                } else {
+                    self.nodes(node, |kind| kind != N::Block && is_expr_kind(kind))?
+                        .last()
+                        .copied()
+                };
+                inputs.add(Role::Expr, iterable)?;
             }
             N::WhileStmt if let Some(condition) = self.node_of(node, N::LetCondition)? => {
                 inputs.add_body(self.node_of(node, N::Block)?)?;

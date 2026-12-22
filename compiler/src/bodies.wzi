@@ -1765,9 +1765,19 @@ fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
 /// The parts of a body the parser could not read, or that leave out a part their form needs.
 fn quiet_marks(s: Syntax, root: NodeId) -> List<NodeId> {
     var found = List<NodeId>()
-    for index in root.index - s.tree.size[root.index] + 1..root.index + 1 {
+    var junk = Set<NodeId>()
+    for index in (root.index - s.tree.size[root.index] + 1..root.index + 1).reversed() {
         let node = NodeId(index)
         match view.kind(s, node) {
+            // Junk between statements says nothing about the ones that were read.
+            Block => {
+                for part in view.children(s, node) {
+                    if view.kind(s, part) == ErrorTree {
+                        junk.add(part)
+                    }
+                }
+            }
+            ErrorTree if junk.contains(node) => {}
             ErrorTree | RejectedFunction | RejectedStringExpr => found.push(node)
             LiteralExpr if !lowering.literal_lowers(s, node) => found.push(node)
             _ if view.lacks_part(s, node) => found.push(node)
