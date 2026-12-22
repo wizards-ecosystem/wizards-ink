@@ -15,7 +15,7 @@ macro_rules! compiled_symbol {
 
 /// An object's entry in the executable's layout table.
 #[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct LayoutId(pub u32);
 
 pub const DICTIONARY_SLOT: i32 = size_of::<Header>() as i32;

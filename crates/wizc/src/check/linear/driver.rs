@@ -223,106 +223,111 @@ impl<'budget> Walk<'budget> {
         work.push(|| Frame::Expr(expr, Use::Value))?;
         while let Some(frame) = work.pop()? {
             self.budget.work(1)?;
-            match frame {
-                Frame::Expr(expr, usage) => self.observe_and_start(expr, usage, &mut work)?,
-                Frame::AfterExpr(expr, own) => self.finish_expr(expr, own, &mut work)?,
-                Frame::Flow(flow) => work.flow = flow,
-                Frame::Consume(expr) => self.consume_result(expr)?,
-                Frame::ReadLoan(expr) => self.open_read_loan(expr)?,
-                Frame::EndReadLoan => self.end_read_loan()?,
-                Frame::Discard(expr, site) => self.discard_result(expr, site)?,
-                Frame::Unwind(site) => self.record_unwind(site)?,
-                Frame::Drops(site) => self.record_drops(site, 0)?,
-                Frame::Maybe(expr, usage) => self.start_maybe(expr, usage, &mut work)?,
-                Frame::Rejoin(entry, flow) => {
-                    self.rejoin(entry, work.flow)?;
-                    work.flow = flow;
-                }
-                Frame::PreCall(expr) => self.before_call(expr)?,
-                Frame::Writebacks(expr) => self.record_writebacks(expr)?,
-                Frame::Arguments(expr, args) => self.start_arguments(expr, args, &mut work)?,
-                Frame::Method {
-                    expr,
-                    base,
-                    args,
-                    optional,
-                } => self.start_method_arguments(expr, base, args, optional, &mut work)?,
-                Frame::CallableField {
-                    expr,
-                    base,
-                    name,
-                    optional,
-                } => self.read_callable_field(expr, base, name, optional)?,
-                Frame::IfThen {
-                    then_branch,
-                    else_branch,
-                } => self.start_then(then_branch, else_branch, &mut work)?,
-                Frame::IfElse {
-                    entry,
-                    else_branch,
-                    flow,
-                } => self.start_else(entry, else_branch, flow, &mut work)?,
-                Frame::IfJoin {
-                    then_state,
-                    then_flow,
-                } => work.flow = self.join(then_state, then_flow, work.flow)?,
-                Frame::Match(scrutinee, arms) => self.start_match(scrutinee, arms, &mut work)?,
-                Frame::MatchNext(state) => self.next_arm(state, &mut work)?,
-                Frame::MatchAfter(state) => self.after_arm(state, &mut work)?,
-                Frame::Guard {
-                    outer,
-                    scrutinee,
-                    pat,
-                } => self.finish_guard(outer, scrutinee, pat)?,
-                Frame::BlockNext(state) => self.next_statement(state, &mut work)?,
-                Frame::LeaveBlock(body) => self.leave_block(work.flow, Site::Expr(body), None)?,
-                Frame::Closure { body, outer, flow } => {
-                    self.finish_closure(body, *outer, work.flow)?;
-                    work.flow = flow;
-                }
-                Frame::Spawn(spawned, restarted) => {
-                    self.in_spawn = spawned;
-                    self.in_restart = restarted;
-                }
-                Frame::SuperviseBody(thunk, restart) => {
-                    self.start_supervise_body(thunk, restart, &mut work)?;
-                }
-                Frame::Statement(site, statement) => {
-                    self.start_statement(site, statement, &mut work)?;
-                }
-                Frame::Let {
-                    target,
-                    value,
-                    site,
-                } => self.finish_let(target, value, site)?,
-                Frame::Assignment {
-                    target,
-                    value,
-                    site,
-                } => self.finish_assignment(target, value, site, work.flow)?,
-                Frame::AssignTarget {
-                    target,
-                    gives_linear,
-                    source,
-                } => self.start_assign_target(target, gives_linear, source, &mut work)?,
-                Frame::AssignDelivered {
-                    target,
-                    value,
-                    path,
-                } => self.deliver_assignment(target, value, path, work.flow)?,
-                Frame::Loop { kind, site } => self.start_loop(kind, site, &mut work)?,
-                Frame::LoopBody {
-                    kind,
-                    site,
-                    entry,
-                    restores,
-                } => self.start_loop_body(kind, site, entry, restores, &mut work)?,
-                Frame::LoopFinish(state) => work.flow = self.finish_loop(state, work.flow)?,
-            }
+            self.step(frame, &mut work)?;
         }
         let flow = work.flow;
         work.finish()?;
         Ok(flow)
+    }
+
+    fn step(&mut self, frame: Frame<'budget>, work: &mut Work<'budget>) -> Result<()> {
+        match frame {
+            Frame::Expr(expr, usage) => self.observe_and_start(expr, usage, work)?,
+            Frame::AfterExpr(expr, own) => self.finish_expr(expr, own, work)?,
+            Frame::Flow(flow) => work.flow = flow,
+            Frame::Consume(expr) => self.consume_result(expr)?,
+            Frame::ReadLoan(expr) => self.open_read_loan(expr)?,
+            Frame::EndReadLoan => self.end_read_loan()?,
+            Frame::Discard(expr, site) => self.discard_result(expr, site)?,
+            Frame::Unwind(site) => self.record_unwind(site)?,
+            Frame::Drops(site) => self.record_drops(site, 0)?,
+            Frame::Maybe(expr, usage) => self.start_maybe(expr, usage, work)?,
+            Frame::Rejoin(entry, flow) => {
+                self.rejoin(entry, work.flow)?;
+                work.flow = flow;
+            }
+            Frame::PreCall(expr) => self.before_call(expr)?,
+            Frame::Writebacks(expr) => self.record_writebacks(expr)?,
+            Frame::Arguments(expr, args) => self.start_arguments(expr, args, work)?,
+            Frame::Method {
+                expr,
+                base,
+                args,
+                optional,
+            } => self.start_method_arguments(expr, base, args, optional, work)?,
+            Frame::CallableField {
+                expr,
+                base,
+                name,
+                optional,
+            } => self.read_callable_field(expr, base, name, optional)?,
+            Frame::IfThen {
+                then_branch,
+                else_branch,
+            } => self.start_then(then_branch, else_branch, work)?,
+            Frame::IfElse {
+                entry,
+                else_branch,
+                flow,
+            } => self.start_else(entry, else_branch, flow, work)?,
+            Frame::IfJoin {
+                then_state,
+                then_flow,
+            } => work.flow = self.join(then_state, then_flow, work.flow)?,
+            Frame::Match(scrutinee, arms) => self.start_match(scrutinee, arms, work)?,
+            Frame::MatchNext(state) => self.next_arm(state, work)?,
+            Frame::MatchAfter(state) => self.after_arm(state, work)?,
+            Frame::Guard {
+                outer,
+                scrutinee,
+                pat,
+            } => self.finish_guard(outer, scrutinee, pat)?,
+            Frame::BlockNext(state) => self.next_statement(state, work)?,
+            Frame::LeaveBlock(body) => self.leave_block(work.flow, Site::Expr(body), None)?,
+            Frame::Closure { body, outer, flow } => {
+                self.finish_closure(body, *outer, work.flow)?;
+                work.flow = flow;
+            }
+            Frame::Spawn(spawned, restarted) => {
+                self.in_spawn = spawned;
+                self.in_restart = restarted;
+            }
+            Frame::SuperviseBody(thunk, restart) => {
+                self.start_supervise_body(thunk, restart, work)?;
+            }
+            Frame::Statement(site, statement) => {
+                self.start_statement(site, statement, work)?;
+            }
+            Frame::Let {
+                target,
+                value,
+                site,
+            } => self.finish_let(target, value, site)?,
+            Frame::Assignment {
+                target,
+                value,
+                site,
+            } => self.finish_assignment(target, value, site, work.flow)?,
+            Frame::AssignTarget {
+                target,
+                gives_linear,
+                source,
+            } => self.start_assign_target(target, gives_linear, source, work)?,
+            Frame::AssignDelivered {
+                target,
+                value,
+                path,
+            } => self.deliver_assignment(target, value, path, work.flow)?,
+            Frame::Loop { kind, site } => self.start_loop(kind, site, work)?,
+            Frame::LoopBody {
+                kind,
+                site,
+                entry,
+                restores,
+            } => self.start_loop_body(kind, site, entry, restores, work)?,
+            Frame::LoopFinish(state) => work.flow = self.finish_loop(state, work.flow)?,
+        }
+        Ok(())
     }
 
     fn start_supervise_body(
