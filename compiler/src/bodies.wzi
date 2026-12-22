@@ -186,6 +186,8 @@ struct Checker {
     discarded: List<(NodeId, TypeId)>
     /// The types of written holes and unknowns derived from them.
     hole_roots: List<TypeId>
+    /// The locals read in a rejected function, and the names of such functions, and where each is declared.
+    marks: Map<Int, view.Word>
     scope_depth: Int
     /// How many loops enclose the expression being typed in its frame.
     loop_depth: Int
@@ -263,6 +265,7 @@ struct Held {
     at: Int
     depth: Int
     slot: Int
+    word: view.Word?
     use_index: Int?
     assignable: Bool
     /// A rejected function's name, which reads as the error type alone.
@@ -552,6 +555,7 @@ fn checker(
         used: [],
         discarded: [],
         hole_roots: [],
+        marks: Map<Int, view.Word>(),
         scope_depth: 0,
         loop_depth: 0,
         scope_start: 0,
@@ -709,6 +713,7 @@ fn begin(
     c.used = []
     c.discarded = []
     c.hole_roots = []
+    c.marks = Map<Int, view.Word>()
     c.scope_depth = 0
     c.loop_depth = 0
     c.scope_start = 0
@@ -1116,6 +1121,7 @@ fn finish(c: inout Checker) {
             body.names[at] = Some(found)
         }
     }
+    body.marks = c.marks
     for (index, pending) in c.calls.entries {
         if recovered.contains(index) {
             continue
@@ -3037,7 +3043,7 @@ fn require_writable(c: inout Checker, node: NodeId) {
     let word = view.words(c.s, root).get(0) ?? return
     let written = word.text
     if let Some(held) = local_held(c, written) {
-        if marked(c, held) {
+        if marked(&c, root, held) {
             return
         }
         if !held.assignable {
@@ -3522,7 +3528,7 @@ fn use_local(c: inout Checker, index: Int) {
 /// What a name read at `node` means when it is a local: a slot of the current frame, or a
 /// capture of it, made as each closure between reaches out.
 fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
-    if marked(c, held) {
+    if marked(&c, node, held) {
         return
     }
     if let Some(index) = held.use_index {
@@ -3539,8 +3545,13 @@ fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
 
 /// Whether a local read here, inside a rejected function, lies outside the current frame, which
 /// stage 0 reads as its type alone: no capture, no use and no check of where it may be written.
-fn marked(c: Checker, held: Held) -> Bool {
-    held.marked || c.recovering && held.depth < c.frames.len() - 1
+/// A tool still answers where such a function's names are declared.
+fn marked(c: inout Checker, node: NodeId, held: Held) -> Bool {
+    let outside = held.marked || c.recovering && held.depth < c.frames.len() - 1
+    if let (true, Some(word)) = (held.marked || c.recovering, held.word) {
+        c.marks[node.index] = word
+    }
+    outside
 }
 
 /// The index of frame `at`'s capture of slot `slot` of frame `depth`, made where it is not yet.
@@ -3625,7 +3636,9 @@ fn name_slot(
     let at = c.locals.names.len()
     c.locals.names.push(name)
     var held = c.locals.held[name] ?? []
-    held.push(Held(ty, at, depth, slot, use_index, assignable, marked: false))
+    held.push(
+        Held(ty, at, depth, slot, word: written, use_index, assignable, marked: false),
+    )
     c.locals.held[name] = held
 }
 

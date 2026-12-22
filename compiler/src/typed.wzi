@@ -156,6 +156,8 @@ pub struct Body {
     holes: Map<Int, Hole>
     /// What each name read as a value resolved to.
     names: List<Resolution?>
+    /// Where a name is declared that a rejected function keeps from meaning more.
+    marks: Map<Int, view.Word>
     calls: List<Call?>
     /// Each function value's destinations. None means the position erases its row.
     row_flows: Map<Int, List<Row?>>
@@ -196,6 +198,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         unreached: no,
         broken: no,
         holes: Map<Int, Hole>(),
+        marks: Map<Int, view.Word>(),
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),
         row_flows: Map<Int, List<Row?>>(),

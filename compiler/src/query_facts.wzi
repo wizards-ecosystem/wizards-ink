@@ -380,6 +380,9 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
             }
         }
     }
+    if let Some(declared) = marked(snapshot, cursor, under) {
+        return Some(declared)
+    }
     if let Some(pattern) = under.patterns.get(0) {
         let (body, row) = body_of(snapshot, cursor.index, pattern.node) ?? return None
         return match body.matched[row] {
@@ -414,6 +417,14 @@ pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
         Some(name) => local(snapshot, cursor, body, row, name)
         None => None
     }
+}
+
+/// Where the name under the cursor is declared, when a rejected function keeps it from meaning more.
+fn marked(snapshot: Snapshot, cursor: Cursor, under: Under) -> Location? {
+    let spot = under.expressions.get(0) ?? return None
+    let (body, _) = body_of(snapshot, cursor.index, spot.node) ?? return None
+    let word = body.marks[spot.node.index] ?? return None
+    Some(Location(source: snapshot.units[cursor.index], start: word.start, end: word.end))
 }
 
 fn local(
@@ -636,6 +647,14 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     let ty = typed_expression(snapshot, cursor.index, under).map(
         fn((_, ty)) { found.display(names_at(snapshot, cursor), ty) },
     )
+    if let Some(at) = marked(snapshot, cursor, under) {
+        let ty = type_of(snapshot, cursor.index, spot.node).map(
+            fn(ty) { found.display(names_at(snapshot, cursor), ty) },
+        )
+        return Some(
+            Hover(what: "marked name", ty, callable: None, docs: "", at: Some(at)),
+        )
+    }
     let at = Location(
         source: snapshot.units[cursor.index],
         start: spot.start,
