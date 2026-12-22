@@ -96,11 +96,25 @@ impl<'session> Projection<'session, '_> {
             let (module, name, name_span, docs, public, opaque) = match id {
                 TypeDef::Struct(id) => {
                     let info = world.struct_info(id);
-                    (info.module, &info.name, info.name_span, &info.docs, info.public, info.opaque)
+                    (
+                        info.module,
+                        &info.name,
+                        info.name_span,
+                        &info.docs,
+                        info.public,
+                        info.opaque,
+                    )
                 }
                 TypeDef::Enum(id) => {
                     let info = world.enum_info(id);
-                    (info.module, &info.name, info.name_span, &info.docs, info.public, info.opaque)
+                    (
+                        info.module,
+                        &info.name,
+                        info.name_span,
+                        &info.docs,
+                        info.public,
+                        info.opaque,
+                    )
                 }
             };
             if module != observer && !public {
