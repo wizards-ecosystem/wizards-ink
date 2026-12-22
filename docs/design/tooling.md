@@ -116,9 +116,10 @@ In the Wizzy driver one [meter](../../compiler/src/meter.wzi) holds what a reque
 source text pays, by its bytes, for every pass that is linear in it: lexing, parsing, formatting and
 outlining. An editor question pays for one pass over the open programs and for each effect a function
 of them may have. The checker, the ownership and effect passes and the solvers behind them charge
-inside the loops that can outgrow the source. A refused charge refuses every later one. The pass it
-falls in gives up its remaining loops and reaches its end, a type it can no longer build is the failed
-type, no later pass starts, and the driver answers with the stop. Equal requests in equal states
+inside the loops that can outgrow the source. A refused charge refuses every later one. The
+stage it falls in, which is declaring, checking bodies or one analysis of checked bodies, gives up its
+remaining loops and reaches its end, a type it can no longer build is the failed type, no later stage
+starts, and the driver answers with the stop. Equal requests in equal states
 charge equally.
 
 Storage accounting measures cumulative logical allocation, not resident memory.

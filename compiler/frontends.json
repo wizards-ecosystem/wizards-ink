@@ -685,6 +685,19 @@
   ]
 },
 {
+  "name": "serve lists symbols and members beside a binding",
+  "args": ["serve"],
+  "files": {"src/main.wzi": "import clocks\n\nfn main() {\n    let failure = clocks.from_code(1)\n    let _ = failure\n}\n", "src/clocks.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError {\n    ClockError.Failed(code)\n}\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n    resource Timer cleanup \"clock_timer_free\" transfer yes\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/src/main.wzi"}, "id": 1}},
+    {"send": {"method": "symbols", "params": {"file": "{dir}/src/main.wzi", "line": 4, "column": 4}, "id": 2}},
+    {"send": {"method": "members", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 25}, "id": 3}},
+    {"send": {"method": "symbols", "params": {"file": "{dir}/src/clocks.wzi", "line": 5, "column": 4}, "id": 4}},
+    {"send": {"method": "publicInterface", "params": {"file": "{dir}/src/main.wzi"}, "id": 5}},
+    {"send": {"method": "shutdown", "id": 6}}
+  ]
+},
+{
   "name": "lsp keeps the last checked document after a work stop",
   "args": ["lsp", "--compiler-limits", "{\"work\":40000000}"],
   "files": {"entry.wzi": "fn main() {\n    let total = 1\n    let _ = total\n}\n"},

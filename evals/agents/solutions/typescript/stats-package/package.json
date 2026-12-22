@@ -1,0 +1,9 @@
+{
+  "name": "stats",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./.build/src/stats.js",
+  "scripts": {
+    "test": "tsc -p . && node --test \".build/tests/*.test.js\""
+  }
+}
