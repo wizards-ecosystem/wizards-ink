@@ -18,9 +18,9 @@ Run `wzi --version` in a new terminal, then follow [Your first project](../first
 
 The source repository is not public yet. Until it is, these steps are for contributors who already have access.
 
-Use the Rust toolchain pinned in `rust-toolchain.toml`. The distribution
-locations are [GitHub Releases](https://github.com/wizards-ecosystem/wizards-ink/releases)
-and [wzi on crates.io](https://crates.io/crates/wzi).
+Use the Rust toolchain pinned in `rust-toolchain.toml`. Do not use `cargo install wzi` yet: until
+the first release, the [crates.io](https://crates.io/crates/wzi) name holds an empty `0.0.0`
+placeholder.
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
    installer, because it asks about the linker. Choose a shallow checkout path on Windows.

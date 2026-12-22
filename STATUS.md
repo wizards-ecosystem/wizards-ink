@@ -49,8 +49,9 @@ Every workflow runs on GitHub's standard runners, and only while the repository 
 [CI](.github/workflows/ci.yml) runs the Linux checks on request or at release,
 [platforms](.github/workflows/platforms.yml) reruns the host-dependent checks on Windows and macOS on
 request, the [site build](.github/workflows/site.yml) runs on request, and
-[pull request checks](.github/workflows/pr.yml) run on each pull request. The platforms workflow has
-not run yet. These definitions do not qualify a host.
+[pull request checks](.github/workflows/pr.yml) run on each pull request. The
+[run list](https://github.com/wizards-ecosystem/wizards-ink/actions) shows which have run. These
+definitions do not qualify a host.
 
 The [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and
 the Linux reference host's retained compiler-memory, AddressSanitizer, soak, coverage,
@@ -114,6 +115,7 @@ programmers predict Wizzy.
   ([owner observation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations));
   those ordinary observations do not refresh historical soak qualification. On the laptop
   reference machine the regular 100K workload measured inside Tier A's values at `80cf76c`
+  except cold open, which took 7.246 s against 5 s
   ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine));
   the values are information
   ([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and no
@@ -169,8 +171,9 @@ programmers predict Wizzy.
   executed it. The retained-state plateau G-024 requires is `tested`, within one release
   run on one machine, by the
   [editor-retention soak at `80cf76c`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c)
-  on the laptop runner, and the laptop's scale matrix at the same revision records inference reuse
-  inside Tier A's values ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
+  on the laptop runner, and the laptop's scale matrix at the same revision records the one-token
+  edit at 0.747 s against Tier A's 1 s
+  ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
   held on that evidence ([declaration](docs/declarations/m1.md));
   a current 1M-line measurement has yet to be reported.
 
@@ -249,8 +252,26 @@ plugins, `supervise` and graph domains.
   the external executables a step pins come from the Rust host.
   The migration rehearsal exercises both directions
   of an import across levels. It checks and lowers a `???` whether or not its type is inferred.
-  Its effect analysis answers every program stage 0 analyses, and like stage 0 it counts a
-  function value of unknown row, or a function with no checked body, as having unknown authority.
+  Apart from the constants in the next item, its effect analysis answers every program stage 0
+  analyses, and like stage 0 it counts a function value of unknown row, or a function with no checked
+  body, as having unknown authority.
+- **The compiler written in Wizzy fails on some constants.** A constant that holds functions inside a
+  list, map or `Some` makes it fail, and it can accept a caller that does not declare their effects.
+  The Rust compiler, which a build from source installs, checks and runs them.
+- **A closure kept during a call can copy a variable the call holds.** The checker refuses a closure
+  argument that uses a place the call holds `inout`. It does not yet refuse one that, while it runs,
+  stores a closure or starts a task that copies another field of the same variable. Native code writes
+  through an address it took before the call, so such a program is not known to be safe as native
+  code. Bind the field before the call instead.
+- **Some nested failures are reported wrongly.** When a task has several open scopes, is cancelled, or
+  is inside a `close`, a failure one of its scopes stored can be dropped or reported in another order,
+  and the VM and native code can disagree.
+- **Some programs that check do not run.** A call that lends a variable holding a function literal,
+  such as `swap(&step)`, passes `wzi check` and is then refused by the image verifier. A `<resource T>`
+  function called with a channel or a function value may not build, and the two compilers can close
+  that channel at different points.
+- **Some generic programs do not build.** `wzi build` refuses some recursive generic functions that
+  carry callbacks, channels or tasks.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
@@ -316,8 +337,8 @@ Go, and it says nothing about variance across machines. Every retained run is at
 The [release workflow](.github/workflows/release.yml) publishes eleven crates: `wzi`, `wizc`, `wizrt`,
 `wizrun`, `wizir`, `wizexec`, `wizcomp`, `wizgen`, `wizvm`, `wizwasm` and `wizhost`. All eleven names were claimed
 on crates.io by 2026-12-22 with `0.0.0` placeholders, which are not released toolchains;
-[the crate page](https://crates.io/crates/wzi) shows the current version. The crates hold the Rust compiler. `wizbin` and `wizbin-component`, the static process
-entries a standalone executable links, ship inside the x86-64 Linux archives and are not published to crates.io.
+[the crate page](https://crates.io/crates/wzi) shows the current version. From the first release the crates
+will hold the Rust compiler. `wizbin` and `wizbin-component`, the static process entries a standalone executable links, ship inside the x86-64 Linux archives and are not published to crates.io.
 The release archives hold the compiler written in Wizzy and exist for x86-64 Linux only, GNU and musl:
 nothing is built for Arm64 Linux, macOS or Windows
 ([ADR-0244](docs/decisions/0244-the-first-preview-offers-x86-64-linux-only.md)). The workflow

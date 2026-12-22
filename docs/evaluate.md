@@ -109,9 +109,9 @@ error: this program uses fs.read, fs.write, net.connect, which you did not allow
 
 Stop the listener with `kill %1`, remove `data/port.txt` and return to the root of the checkout.
 
-**Change.** An update that gives a dependency more authority is a decision for you. Make a package,
-an app that refuses new inferred authority, and then a version of the package that reads the
-program's arguments:
+**Change.** An update that gives a dependency more authority is a decision for you. Make a package whose
+public function reserves `env` without using it, an app that refuses new inferred authority, and then a
+version of the package that reads the program's arguments:
 
 ```sh
 mkdir -p /tmp/wizzy-demo/kit/src
@@ -122,7 +122,7 @@ name = "kit"
 version = "1.0.0"
 END
 cat > kit/src/kit.wzi <<'END'
-pub fn greet(name: String) -> String {
+pub fn greet(name: String) -> String uses env {
     "hello, {name}"
 }
 END
@@ -153,9 +153,8 @@ END
 
 ```text
 kit 1.1.0 (was 1.0.0)  required by: app -> kit
-  declared   +env  WARN
   inferred   +env  DENY
-  artifacts  +tree 6791da9ea862b8135f2d6c43c4c24cc2a01c6a17856a14be88b314b4b3840cbd, -tree 5b56e18ff049371229486a46ce02dcb86b388244366f0ed51d31c772efc0a976
+  artifacts  +tree 6791da9ea862b8135f2d6c43c4c24cc2a01c6a17856a14be88b314b4b3840cbd, -tree 5965a613ecc17e930af326ed84aff081261cdac3cd46ace284c5dc62e90a952f
 unchanged permissions never imply benign behavior
 error: policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:
   wzi audit --acknowledge kit@1.1.0 inferred ef102849d5b497830d24ae027ff3199b4fa3a0d27e7f529a48c4946dbb82b126
@@ -163,6 +162,9 @@ error: policy-denied: a `deny` policy refuses these changes until each is acknow
 
 The lock still names 1.0.0. The registry here is a directory; nothing is fetched over a network.
 Delete `/tmp/wizzy-demo` and return to the root of the checkout.
+
+A version that widened the public `uses` clause itself would need a new major version: `wzi publish`
+refuses a smaller one with `mislabelled-version`.
 
 **Fail.** The test runner can fail one host operation at a time and check what is left behind. In
 `evals/package-interop/narrowed`:
