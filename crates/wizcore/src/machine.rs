@@ -793,7 +793,7 @@ impl<'program> Machine<'program> {
     }
 
     /// A loop back-edge: one unit of fuel, and level-triggered cancellation is checked.
-    fn back_edge(&mut self, site: Site) -> Option<Box<Failure>> {
+    fn back_edge(&mut self, site: Site) -> Option<tasks::Delivery> {
         self.tick();
         self.checkpoint(site)
     }
@@ -1410,9 +1410,10 @@ impl<'program> Machine<'program> {
                 self.pass(&term, iter)?;
             }
             Frame::Iterate(term, iter) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
                     self.frames.push(Frame::Iterate(term, iter));
-                    self.raise(failure);
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.pass(&term, iter)?;
@@ -1434,8 +1435,9 @@ impl<'program> Machine<'program> {
                 }
             }
             Frame::WhileBody(term) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
-                    self.raise(failure);
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
@@ -1447,8 +1449,9 @@ impl<'program> Machine<'program> {
                 self.control = Control::Eval(condition);
             }
             Frame::Forever(term) => {
-                if let Some(failure) = self.back_edge(loop_site(&term)) {
-                    self.raise(failure);
+                let site = loop_site(&term);
+                if let Some(delivery) = self.back_edge(site) {
+                    self.stop(delivery, Vec::new(), site);
                     return Ok(());
                 }
                 self.fire(Rule::RControl);
@@ -1698,7 +1701,7 @@ impl<'program> Machine<'program> {
         self.fire(Rule::RUnwind);
         clean.mode = match clean.mode {
             CleanMode::Unwind(mut primary) => {
-                primary.suppressed.push(*failure);
+                primary.suppress(*failure);
                 CleanMode::Unwind(primary)
             }
             CleanMode::Normal(pending) => {
@@ -2082,10 +2085,10 @@ impl<'program> Machine<'program> {
             _ => unreachable!("arguments belong to a call"),
         };
         if matches!(&*term, Term::Call(..))
-            && let Some(failure) = self.checkpoint(site)
+            && let Some(delivery) = self.checkpoint(site)
         {
             self.frames.push(Frame::Args(args));
-            self.raise(failure);
+            self.stop(delivery, Vec::new(), site);
             return Ok(());
         }
         let invalid = args.got.iter().find_map(|(_, got)| match got {

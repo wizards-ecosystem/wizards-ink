@@ -235,8 +235,7 @@ impl Vm<'_> {
         self.task_by_key(key).is_some_and(|task| {
             matches!(
                 &task.state,
-                TaskState::Blocked(_, reason) | TaskState::Waiting(_, reason)
-                    if reason.token() == token
+                TaskState::Blocked(_, reason) if reason.token() == token
             )
         })
     }
@@ -255,6 +254,17 @@ impl Vm<'_> {
     }
 
     pub(super) fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
+        let yielded = reason.is_none();
+        self.park_as(reason, yielded, site)
+    }
+
+    /// Parks the task; `yielded` says it is in no operation.
+    pub(super) fn park_as(
+        &mut self,
+        reason: Option<WaitReason>,
+        yielded: bool,
+        site: Site,
+    ) -> Trap<()> {
         if !self.dirty.is_empty() {
             return Err(self.raise_boxed(site.module, site.span, CALLBACK_PARKED.to_string()));
         }
@@ -272,7 +282,7 @@ impl Vm<'_> {
         self.observe_transition(self.current_key(), kind, Some(site));
         drain_deferred(DEFERRED_DROP_BUDGET);
         let mut saved = self.take_state();
-        saved.yielded = reason.is_none();
+        saved.yielded = yielded;
         let current = self.current;
         self.task_mut(current).state = if let Some(reason) = reason {
             TaskState::Blocked(saved, reason)
@@ -315,9 +325,9 @@ impl Vm<'_> {
             if self.global_exit.is_none() {
                 let code = signals::INTERRUPT_EXIT;
                 let (frames, stack) = match &self.task(0).state {
-                    TaskState::Ready(saved)
-                    | TaskState::Blocked(saved, _)
-                    | TaskState::Waiting(saved, _) => (&saved.frames, &saved.stack),
+                    TaskState::Ready(saved) | TaskState::Blocked(saved, _) => {
+                        (&saved.frames, &saved.stack)
+                    }
                     _ => (&self.frames, &self.stack),
                 };
                 let site = frames.last().map_or(site, |frame| self.frame_site(frame));
@@ -400,9 +410,13 @@ impl Vm<'_> {
                 return Ok(());
             }
             let shielded = cancelling && self.cleanup_shielded();
+            let leaving = self
+                .unwind
+                .as_ref()
+                .is_some_and(|unwind| unwind.waiting.is_none());
             // A task woken into cancellation or a deadlock inside a handoff takes
             // it at that operation, which hands back what the operation still owns.
-            if (deadlocked || cancelling && !shielded) && self.parked_in_handoff() {
+            if (deadlocked || cancelling && !shielded) && !leaving && self.parked_in_handoff() {
                 return Ok(());
             }
             let mut anchor = None;
@@ -419,11 +433,7 @@ impl Vm<'_> {
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
                 self.drop_host_wait();
-                if self
-                    .unwind
-                    .as_ref()
-                    .is_some_and(|unwind| unwind.waiting.is_none())
-                {
+                if leaving {
                     // The unwind's own wait for its children takes the deadlock when it parks again.
                     self.task_mut(id).stalled = true;
                 } else {
@@ -432,8 +442,14 @@ impl Vm<'_> {
             } else if self.cancellation_checkpoint(site, anchor) {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
-            } else if yielded && let Some(failure) = self.scope_failure(site, anchor) {
-                self.fail_resumed(failure);
+            } else if yielded {
+                match self.scope_failure(site, anchor) {
+                    Ok(None) => {}
+                    Ok(Some(scope)) => {
+                        return self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site);
+                    }
+                    Err(failure) => self.fail_resumed(failure),
+                }
             }
             return Ok(());
         }
@@ -447,14 +463,11 @@ impl Vm<'_> {
         let stuck = !self.host_ops.is_empty();
         if let Some(root) = self.tasks.first_mut().and_then(Option::as_mut) {
             // A stuck machine's root, or one held by a failed scope, takes the deadlock where it resumes.
-            if let TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) = &root.state
-                && saved.unwind.is_none()
-            {
-                root.deadlocked = true;
-            }
-            if stuck {
-                root.deadlocked = true;
-            }
+            root.deadlocked |= stuck
+                || matches!(
+                    root.state,
+                    TaskState::Blocked(_, WaitReason::ScopeFailure(_))
+                );
             let (root, deadlocked) = (root.key, root.deadlocked);
             let woken = if deadlocked {
                 self.abandon_wait(root)
@@ -522,11 +535,7 @@ impl Vm<'_> {
             };
             let state = std::mem::replace(&mut task.state, TaskState::Running);
             let saved = match state {
-                TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason)
-                    if reason.token() == token =>
-                {
-                    saved
-                }
+                TaskState::Blocked(saved, reason) if reason.token() == token => saved,
                 state => {
                     task.state = state;
                     return false;
@@ -635,8 +644,7 @@ impl Vm<'_> {
             .filter(|task| {
                 Some(task.key) == joining
                     || match &task.state {
-                        TaskState::Blocked(saved, WaitReason::Scope(_))
-                        | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
+                        TaskState::Blocked(saved, WaitReason::Scope(_)) => saved
                             .unwind
                             .as_ref()
                             .is_some_and(|unwind| unwind.waiting.is_none()),
@@ -668,7 +676,7 @@ impl Vm<'_> {
             frames: std::mem::take(&mut self.frames),
             regs: std::mem::take(&mut self.regs),
             stack: std::mem::take(&mut self.stack),
-            fuel: self.fuel,
+            fuel: self.fuel + self.checkpoint_due.take().unwrap_or(0),
             unwind: self.unwind.take(),
             yielded: false,
         }

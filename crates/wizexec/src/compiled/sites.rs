@@ -102,7 +102,7 @@ pub fn render(failure: &Failure, sites: &[Site], names: &str) -> String {
                 .rev()
                 .map(|failure| (failure, false)),
         );
-        if matches!(suppressed.cause, Cause::Interrupted) {
+        if termination_view && matches!(suppressed.cause, Cause::Interrupted) {
             continue;
         }
         if flush && direct && matches!(suppressed.cause, Cause::Termination(0)) {

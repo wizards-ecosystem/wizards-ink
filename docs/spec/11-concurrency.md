@@ -47,8 +47,10 @@ the checkpoint that delivers it starts the owner's unwind, and the results are c
 this same position, after the body's owners. If every task blocks while a scope waits for
 its children on the way out, the deadlock is suppressed on the failure that started the
 unwind and reported once, and the results the children already delivered are still
-closed before the older owners. If a task's children still cannot run when the task
-itself finishes unwinding, they pass to the scope that started that task, which owns
+closed before the older owners. Such a scope is waited for again once the task has closed
+everything it owns, nested scopes innermost first. If the children still cannot run then,
+they pass to the next scope the task left this way, and from the last one to the scope that
+started that task, which owns
 them from then on: its owner waits for them and reports their failures. The root's own
 scopes close the results their children delivered while they still hold the scope, and wait
 again if a close lets a child run; only when nothing can run and no delivered result is
@@ -158,12 +160,19 @@ A task that panics does not just kill itself. A task that reaches the
 
 1. Its scope records the failure.
 2. Every sibling in that scope, and everything they started, is **cancelled**.
-3. The scope's owner observes the failure at its next **checkpoint**, waits for every
-   structural child to retire, and propagates the typed cause from the `scope` expression.
+3. The scope's owner waits for every child of the scope to retire and raises the failure at
+   its next **checkpoint**, so it propagates the typed cause from the `scope` expression.
+
+An owner that is inside a `close`, or already unwinding, when a scope it opened earlier fails
+is not interrupted: the cleanup finishes first, waits on channels and the host included. A
+scope the `close` itself opened fails into that `close` in the usual way. When several of an
+owner's scopes have failed, it raises the failure of the outermost one whose children have
+all retired, and the others are attached as suppressed reasons as their scopes retire,
+innermost first.
 
 Cancellation is **level-triggered**: it is delivered at every suspension point *and* at
 every fuel check, so a task in an authority-free computational loop that never blocks is still
-cancelled. Nothing a cancelled task could do can discard the cancellation.
+cancelled. A cancellation that arrives while a `close` runs is delivered when that cleanup ends. Nothing a cancelled task could do can discard the cancellation.
 
 A foreign call is not a checkpoint: a call into a [component](15-foreign-boundaries.md#instantiating-a-component),
 and every callable it enters, runs to completion on its task, and a cancellation requested

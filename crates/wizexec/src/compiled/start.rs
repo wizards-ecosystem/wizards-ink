@@ -21,22 +21,14 @@ pub(super) struct State {
     pending: Vec<PendingClose>,
     retired: Vec<NonNull<Header>>,
     pub(super) unwind: Unwind,
-    closes: u32,
     pub(super) discarding: bool,
+    /// Whether an open scope stores a failure, in reach or not, which only changes while the task is suspended.
+    pub(super) scope_failed: bool,
 }
 
 impl State {
     pub(super) fn cancellation_due(&self) -> bool {
-        self.identity.is_some_and(|(_, cancelling)| cancelling) && !self.shielded()
-    }
-
-    pub(super) fn shielded(&self) -> bool {
-        self.unwind.active() || self.closes != 0
-    }
-
-    /// Whether the task unwinds and how many closes it is inside, which a scope records when it opens.
-    pub(super) fn cleanup_depth(&self) -> (bool, u32) {
-        (self.unwind.active(), self.closes)
+        self.identity.is_some_and(|(_, cancelling)| cancelling) && !self.unwind.shielded()
     }
 }
 
@@ -636,15 +628,23 @@ unsafe fn run_close(context: *mut Context, close: abi::Close, value: NonNull<Hea
     // SAFETY: The closer consumes this layout’s owner. Reacquire the active task
     // after the call because the closer may have suspended and resumed.
     unsafe {
-        active(context, |task| task.state.closes += 1);
+        let previous = (*context).caller;
+        let site = active(context, |task| task.state.unwind.enter_close());
+        let link = site.map(|site| abi::Caller { previous, site });
+        if let Some(link) = &link {
+            (*context).caller = link;
+        }
         let status = close(context, value.as_ptr());
+        (*context).caller = previous;
         active(context, |task| {
-            task.state.closes -= 1;
+            task.state.unwind.leave_close(status);
             if status == abi::RETURNED && !(*context).dirty && task.state.cancellation_due() {
-                task.state.unwind.raise(Cause::Interrupted, None)
-            } else {
-                status
+                return task.state.unwind.raise(Cause::Interrupted, None);
             }
+            if task.state.scope_failed {
+                (*context).interrupt = 1;
+            }
+            status
         })
     }
 }
@@ -810,13 +810,15 @@ pub unsafe extern "C" fn wizzy_checkpoint(context: *mut Context, site: SiteId) -
             return abi::RETURNED;
         }
         let yield_turn = (*context).fuel == 0;
-        (*context).fuel = FUEL;
+        if yield_turn {
+            (*context).fuel = FUEL;
+        }
         if !(*context).yielder.is_null() {
             (*context).interrupt = 0;
             return super::tasks::checkpoint(context, site, yield_turn);
         }
         active(context, |task| {
-            if (*context).interrupt == 0 || task.state.shielded() {
+            if (*context).interrupt == 0 || task.state.unwind.shielded() {
                 abi::RETURNED
             } else {
                 (*context).interrupt = 0;

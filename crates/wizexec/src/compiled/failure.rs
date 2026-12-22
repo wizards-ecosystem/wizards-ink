@@ -159,6 +159,12 @@ impl Failure {
         self.suppressed.push(failure);
     }
 
+    fn pass(&mut self, site: SiteId) {
+        if self.supervisors.is_empty() && self.parents.is_empty() {
+            self.trace.push(site);
+        }
+    }
+
     fn contains_deadlock(&self) -> bool {
         if self.suppressed.is_empty() {
             return matches!(self.cause, Cause::Deadlock);
@@ -200,30 +206,89 @@ impl Failure {
     }
 }
 
+/// How many failures a task unwinds and how many closes it is inside. A scope records it when it opens.
+pub(super) type CleanupDepth = (usize, u32);
+
+/// A failure on its way out, how many closes contain the frame it has reached, and where it is there.
+#[derive(Debug)]
+struct Raised {
+    failure: Failure,
+    closes: u32,
+    site: SiteId,
+}
+
 #[derive(Default, Debug)]
-pub(super) struct Unwind(Vec<Failure>);
+pub(super) struct Unwind {
+    raised: Vec<Raised>,
+    closes: u32,
+}
 
 impl Unwind {
-    pub(super) fn active(&self) -> bool {
-        !self.0.is_empty()
+    pub(super) fn shielded(&self) -> bool {
+        self.depth() != CleanupDepth::default()
+    }
+
+    pub(super) fn depth(&self) -> CleanupDepth {
+        (self.raised.len(), self.closes)
+    }
+
+    /// Whether a failure raised after a scope opened at `depth` has left every close begun since.
+    pub(super) fn left(&self, depth: CleanupDepth) -> bool {
+        self.raised
+            .get(depth.0)
+            .is_some_and(|raised| raised.closes == depth.1)
+    }
+
+    /// The site a close runs at when an unwinding frame runs it.
+    pub(super) fn enter_close(&mut self) -> Option<SiteId> {
+        self.closes += 1;
+        self.raised
+            .last()
+            .filter(|raised| raised.closes + 1 == self.closes && raised.site != SiteId::CALLER)
+            .map(|raised| raised.site)
+    }
+
+    pub(super) fn leave_close(&mut self, status: Status) {
+        self.closes -= 1;
+        if status == UNWINDING {
+            let raised = self
+                .raised
+                .last_mut()
+                .expect("a failed close has a failure");
+            raised.closes = self.closes;
+            raised.site = SiteId::CALLER;
+        }
+    }
+
+    fn push(&mut self, failure: Failure, site: SiteId) {
+        self.raised.push(Raised {
+            failure,
+            closes: self.closes,
+            site,
+        });
+    }
+
+    fn pop(&mut self) -> Option<Failure> {
+        self.raised.pop().map(|raised| raised.failure)
     }
 
     pub(super) fn raise(&mut self, cause: Cause, site: Option<SiteId>) -> Status {
         let mut failure = Failure::new(cause);
+        let at = site.unwrap_or(SiteId::CALLER);
         if let Some(site) = site.filter(|&id| id != SiteId::CALLER) {
             failure.trace.push(site);
         }
-        self.0.push(failure);
+        self.push(failure, at);
         UNWINDING
     }
 
     pub(super) fn deliver(&mut self, failure: Failure) -> Status {
-        self.0.push(failure);
+        self.push(failure, SiteId::CALLER);
         UNWINDING
     }
 
     pub(super) fn permanent(&self) -> Option<Failure> {
-        let top = self.0.last()?;
+        let top = &self.raised.last()?.failure;
         if !matches!(top.cause, Cause::Panic(_) | Cause::Trap(_)) {
             return None;
         }
@@ -235,35 +300,43 @@ impl Unwind {
     }
 
     pub(super) fn replay(&mut self, failure: &Failure) {
-        self.0.push(failure.clone());
+        self.push(failure.clone(), SiteId::CALLER);
     }
 
     pub(super) fn trace(&mut self, site: SiteId) {
         if site == SiteId::CALLER {
             return;
         }
-        let error = self.0.last_mut().expect("a failure is unwinding");
-        if !error.supervisors.is_empty() || !error.parents.is_empty() {
-            return;
+        let raised = self.raised.last_mut().expect("a failure is unwinding");
+        raised.site = site;
+        let error = &mut raised.failure;
+        error.pass(site);
+        // Its scope swallows a cancellation and stores what cleanup suppressed on it, which left the same frames.
+        if matches!(error.cause, Cause::Interrupted) {
+            for secondary in &mut error.suppressed {
+                secondary.pass(site);
+            }
         }
-        error.trace.push(site);
     }
 
     pub(super) fn take(&mut self) -> Failure {
-        self.0.pop().expect("a failed callback")
+        self.pop().expect("a failed callback")
     }
 
     pub(super) fn suppress(&mut self) {
-        let secondary = self.0.pop().expect("a failed cleanup");
-        self.0
-            .last_mut()
-            .expect("a primary failure")
-            .suppress(secondary);
+        let mut secondary = self.pop().expect("a failed cleanup");
+        let primary = &mut self.raised.last_mut().expect("a primary failure").failure;
+        if matches!(primary.cause, Cause::Interrupted)
+            && let Some(&site) = primary.trace.last()
+        {
+            secondary.pass(site);
+        }
+        primary.suppress(secondary);
     }
 
     pub(super) fn finish(mut self, status: Status) -> Result<(), Failure> {
-        assert_eq!(self.0.len(), usize::from(status == UNWINDING));
-        if let Some(failure) = self.0.pop() {
+        assert_eq!(self.raised.len(), usize::from(status == UNWINDING));
+        if let Some(failure) = self.pop() {
             Err(failure)
         } else {
             assert_eq!(status, super::abi::RETURNED);

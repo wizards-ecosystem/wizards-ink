@@ -8,7 +8,6 @@ use wizir::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_
 use wizir::ids::Close;
 use wizir::ids::FnId;
 
-use super::supervise::is_contained;
 use super::tasks::WaitReason;
 use super::tasks::retire_results;
 use super::{DEFERRED_DROP_BUDGET, Invocation, Site, Slot, Trap, Vm, parameter_drops};
@@ -42,7 +41,22 @@ pub(super) struct Unwind {
     primary: Box<Panic>,
     contexts: Vec<UnwindContext>,
     pub(super) waiting: Option<usize>,
-    pub(super) shield_depth: usize,
+}
+
+impl Unwind {
+    /// The count of open scopes its innermost signal is leaving.
+    pub(super) fn shield(&self) -> usize {
+        self.contexts.last().expect("unwind context").shield
+    }
+
+    /// The shield of the cleanup its innermost signal was raised in.
+    pub(super) fn outer_shield(&self) -> Option<usize> {
+        self.contexts
+            .iter()
+            .rev()
+            .nth(1)
+            .map(|context| context.shield)
+    }
 }
 
 struct UnwindContext {
@@ -50,6 +64,7 @@ struct UnwindContext {
     target_depth: usize,
     resume: UnwindResume,
     cursor: FrameUnwind,
+    shield: usize,
 }
 
 /// A cleanup failure as coverage reports it; suppressing it on the chain may drop its deadlock
@@ -102,7 +117,6 @@ impl Vm<'_> {
             self.consts.remember_panic(id, &panic);
         }
         self.begin_termination(&panic);
-        self.cancel_open_children(self.current);
         let site = Site {
             module: panic.unwind_module,
             span: panic.unwind_span,
@@ -137,10 +151,11 @@ impl Vm<'_> {
                 target_depth,
                 resume,
                 cursor,
+                shield: self.task(self.current).open.len(),
             }],
             waiting: None,
-            shield_depth: self.task(self.current).open.len(),
         });
+        self.cancel_left_children(None, self.frames.len());
     }
 
     fn begin_termination(&mut self, failure: &Panic) {
@@ -270,6 +285,8 @@ impl Vm<'_> {
                     }
                     Close::Builtin(release) => {
                         if let Err(failure) = self.run_release(release, value, site) {
+                            let outer = self.unwind.as_ref().map(Unwind::shield);
+                            self.cancel_left_children(outer, index);
                             match &mut self.frames[index].deferred {
                                 Some(primary) => attach_failure(primary, *failure),
                                 deferred => *deferred = Some(failure),
@@ -288,10 +305,7 @@ impl Vm<'_> {
                 .expect("active frame cleanup");
             self.observe_cleanup_end(index, &cleanup);
             let value = self.finish_frame_cleanup(index, cleanup.after)?;
-            if self.global_exit.is_some()
-                && self.task(self.current).cancelling
-                && !self.cancellation_held()
-            {
+            if self.task(self.current).cancelling && !self.cancellation_held() {
                 let frame = &mut self.frames[index];
                 let body = self.program.body(frame.body);
                 let span = body.spans.get(frame.pc).copied().unwrap_or(body.span);
@@ -304,6 +318,7 @@ impl Vm<'_> {
                     return Err(self.cancellation(site));
                 }
             }
+            self.make_checkpoint_due();
             return Ok(value);
         }
     }
@@ -505,10 +520,9 @@ impl Vm<'_> {
         let frame = self.frames.len().checked_sub(1)?;
         self.task(self.current)
             .open
-            .iter()
-            .rev()
+            .last()
             .copied()
-            .find(|scope| self.scope(*scope).frame == Some(frame))
+            .filter(|scope| self.scope(*scope).frame == frame)
     }
 
     fn active_cursor(&self) -> &FrameUnwind {
@@ -526,21 +540,15 @@ impl Vm<'_> {
                 // Every task is blocked, so no child retires.
                 Err(failure) => {
                     self.suppress_on_primary(*failure);
-                    self.scope_mut(scope).frame = None;
+                    self.leave_unwound_scope();
+                    self.task_mut(self.current).detached.push_back(scope);
                     let results = self.scope_mut(scope).results.finished_results();
                     self.close_unwound_results(results);
                     return true;
                 }
             }
         }
-        let current = self.current;
-        let at = self
-            .task(current)
-            .open
-            .iter()
-            .rposition(|open| *open == scope)
-            .expect("an unwound scope is open");
-        self.leave_unwound_scope(at);
+        self.leave_unwound_scope();
         self.free_left_scope(scope);
         true
     }
@@ -609,17 +617,12 @@ impl Vm<'_> {
         true
     }
 
-    /// Before a task's last frame goes, waits for a scope a deadlock detached while any task can
-    /// run; children that still cannot run pass to this task's own scope. `None` means no detached
-    /// scope, `Some(false)` that the task parked.
+    /// Before a task's last frame goes, waits for the next scope a deadlock detached while any task
+    /// can run; children that still cannot run pass to the one after it, or else to this task's own
+    /// scope. `None` means no detached scope, `Some(false)` that the task parked.
     fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
         let current = self.current;
-        let at = self
-            .task(current)
-            .open
-            .iter()
-            .rposition(|scope| self.scope(*scope).frame.is_none())?;
-        let scope = self.task(current).open[at];
+        let scope = *self.task(current).detached.front()?;
         if self.scope(scope).live > 0 && !self.nothing_can_run(Some(self.current_key())) {
             if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
                 self.suppress_on_primary(*failure);
@@ -629,19 +632,22 @@ impl Vm<'_> {
         }
         // The wait a deadlock ended is over, so the next park, a result's close included, waits.
         self.task_mut(current).stalled = false;
-        if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
+        let task = self.task(current);
+        let next = task.detached.get(1).copied().or(task.scope);
+        if self.scope(scope).live > 0 && next.is_none() {
             let results = self.scope_mut(scope).results.finished_results();
             if !results.is_empty() {
                 self.close_unwound_results(results);
                 return Some(true);
             }
         }
-        self.leave_unwound_scope(at);
+        self.task_mut(current).detached.pop_front();
         if self.scope(scope).live > 0 {
-            let Some(parent) = self.task(current).scope else {
+            let Some(next) = next else {
+                self.suppress_undelivered(scope);
                 return Some(true);
             };
-            self.hand_over_children(scope, parent);
+            self.hand_over_children(scope, next);
         }
         self.free_left_scope(scope);
         Some(true)
@@ -685,6 +691,7 @@ impl Vm<'_> {
                 primary.unwind_module = frame.call_site.module;
                 primary.unwind_span = frame.call_site.span;
                 self.frames.last_mut().expect("cleanup owner").deferred = Some(primary);
+                self.cancel_left_children(None, self.frames.len() - 1);
                 Some(Ok(None))
             }
             UnwindResume::Escape => {
@@ -891,16 +898,19 @@ impl Vm<'_> {
             .as_ref()
             .map(|_| ObservedFailure::of(&failure));
         self.suppress_above(failure, target_depth);
-        self.cancel_open_children(self.current);
         let cursor = self.entry_unwind_cursor(site);
+        let shield = self.task(self.current).open.len();
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
             observed_failure,
             target_depth,
             resume: UnwindResume::Cursor,
             cursor,
+            shield,
         });
         unwind.waiting = None;
+        let outer = unwind.outer_shield();
+        self.cancel_left_children(outer, self.frames.len());
         self.adopt_frame_cleanup(target_depth);
     }
 
@@ -923,31 +933,28 @@ impl Vm<'_> {
         }
     }
 
-    /// Takes the open scope at `at` off the unwinding task, suppressing its failure on the primary.
-    fn leave_unwound_scope(&mut self, at: usize) {
-        let current = self.current;
-        let scope = self.task_mut(current).open.remove(at);
-        let scope_entry = self.scope_mut(scope);
-        let contained = scope_entry
-            .domain
-            .as_ref()
-            .is_some_and(|domain| !domain.cleanup_failed);
-        let failure = scope_entry
-            .failure
-            .take()
-            .filter(|failure| !(contained && is_contained(failure)));
-        let unwind = self.unwind.as_mut().expect("active unwind");
-        // The shield counts the scopes open when the unwind began.
-        if at < unwind.shield_depth {
-            unwind.shield_depth -= 1;
-        }
-        if let Some(failure) = failure {
-            attach_failure(&mut unwind.primary, *failure);
+    /// Takes the innermost open scope off the unwinding task.
+    fn leave_unwound_scope(&mut self) {
+        let open = &mut self.task_mut(self.current).open;
+        open.pop();
+        let shield = open.len();
+        self.unwind
+            .as_mut()
+            .and_then(|unwind| unwind.contexts.last_mut())
+            .expect("unwind context")
+            .shield = shield;
+    }
+
+    fn suppress_undelivered(&mut self, scope: usize) {
+        if let Some(failure) = self.scope_mut(scope).failure.take() {
+            self.suppress_on_primary(*failure);
         }
     }
 
-    /// Frees a left scope, closing the results no join took before the frame's next owner.
+    /// Frees a left scope: its undelivered failure joins the primary, and the results no join took
+    /// close before the frame's next owner.
     fn free_left_scope(&mut self, scope: usize) {
+        self.suppress_undelivered(scope);
         let results = self.scope_mut(scope).results.exit_results();
         self.free_scope(scope);
         self.close_unwound_results(results);
@@ -990,6 +997,8 @@ impl Vm<'_> {
             return;
         };
         let deferred = frame.deferred.take();
+        let outer = self.unwind.as_ref().and_then(Unwind::outer_shield);
+        self.cancel_left_children(outer, self.frames.len());
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, cleanup.pending_call) {
             let unwind = self.unwind.as_ref().expect("active unwind");
             let context = unwind.contexts.last().expect("unwind context");

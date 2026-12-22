@@ -28,8 +28,13 @@ impl Vm<'_> {
         if !scheduling(kind) {
             return None;
         }
-        if let Some(panic) = self.pending_failure(site) {
-            return Some(Err(panic));
+        if kind == Builtin::ChanNew {
+            return Some(self.new_chan(&args[0], site));
+        }
+        match self.passes_checkpoint(site) {
+            Ok(true) => {}
+            Ok(false) => return Some(Ok(None)),
+            Err(panic) => return Some(Err(panic)),
         }
         match kind {
             Builtin::TaskJoin => Some(self.join_task(&args[0], site)),
@@ -37,7 +42,6 @@ impl Vm<'_> {
                 self.cancel_handle(&args[0], site);
                 Some(Ok(Some(Value::unit())))
             }
-            Builtin::ChanNew => Some(self.new_chan(&args[0], site)),
             Builtin::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
             Builtin::ChanReceive => Some(self.chan_receive(&args[0], site)),
             Builtin::ChanClose => {

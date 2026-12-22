@@ -56,7 +56,7 @@ use wizir::expr::BinOp;
 use wizir::ids::{ConstId, ModuleId};
 use wizir::span::Span;
 
-use tasks::{Scope, Task};
+use tasks::{Scope, Task, WaitReason};
 use unwind::{Cleanup, CleanupAfter, Unwind};
 use wizexec::execution::FUEL;
 
@@ -240,6 +240,8 @@ pub struct Vm<'program> {
     ready: wizexec::scheduler::Ready,
     next_observation_wait: u64,
     fuel: u32,
+    /// The fuel left behind while the next unit spent is a checkpoint for a failure a cleanup kept out of reach.
+    checkpoint_due: Option<u32>,
     /// Constant evaluation stays atomic even though its frames are data.
     const_frames: usize,
     /// The logical locals an outermost resumed frame left behind.
@@ -429,6 +431,21 @@ impl Vm<'_> {
                     span,
                     "matrix execution step limit reached".to_string(),
                 ));
+            }
+        }
+        if self.fuel == 0
+            && let Some(left) = self.checkpoint_due.take()
+        {
+            self.fuel = left;
+            if self.const_frames != 0 || !self.dirty.is_empty() {
+                self.make_checkpoint_due();
+            } else {
+                let site = self.current_site(Site { module, span });
+                if let Some(scope) = self.checkpoint(site)? {
+                    self.fuel = FUEL;
+                    self.park_as(Some(WaitReason::ScopeFailure(scope)), true, site)?;
+                    return Ok(Step::Leave(None));
+                }
             }
         }
         if self.fuel == 0 {
@@ -1458,10 +1475,8 @@ impl Vm<'_> {
     /// The scheduler's turn, where a scope that lost a child delivers that failure to its owner.
     fn scheduler_turn(&mut self, site: Site) -> Trap<Option<Value>> {
         let failure_site = self.current_site(site);
-        if let Some(panic) = self.pending_failure(failure_site) {
-            return Err(panic);
-        }
-        self.park(None, site)?;
+        let held = self.checkpoint(failure_site)?;
+        self.park_as(held.map(WaitReason::ScopeFailure), true, site)?;
         Ok(None)
     }
 

@@ -43,7 +43,6 @@ pub(super) enum TaskState {
     ReadyStart(PendingTask),
     Ready(Saved),
     Blocked(Saved, WaitReason),
-    Waiting(Saved, WaitReason),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,6 +128,8 @@ pub(super) struct Task {
     pub(super) scope: Option<usize>,
     /// Scopes this task has opened, innermost last.
     pub(super) open: Vec<usize>,
+    /// Scopes a deadlock detached from its unwind, in the order the unwind left them.
+    pub(super) detached: VecDeque<usize>,
     /// Tasks parked in `join()` on this one.
     pub(super) joiners: VecDeque<TaskKey>,
     /// This task's place in its scope's ledger.
@@ -164,8 +165,6 @@ pub(super) struct Domain {
     /// The thunk a restart enters again, kept only when there is a restart to make.
     pub(super) thunk: Option<Heap<ClosureValue>>,
     pub(super) handle: Heap<RefCell<TaskResult>>,
-    /// The recorded failure is a cancelled body's cleanup failure, not the body's own fault.
-    pub(super) cleanup_failed: bool,
 }
 
 /// One `scope { }` block. A retiring child clears its own place, and holes are compacted once they
@@ -173,8 +172,8 @@ pub(super) struct Domain {
 /// bounded.
 pub(super) struct Scope {
     pub(super) owner: TaskKey,
-    /// The frame whose unwinding retires it; a deadlock leaves it to the task's last frame.
-    pub(super) frame: Option<usize>,
+    /// The frame whose unwinding retires it.
+    pub(super) frame: usize,
     /// The owners that frame held on entry, which it closes only after the scope.
     pub(super) entry: Vec<Reg>,
     pub(super) children: Vec<Option<TaskKey>>,
@@ -198,6 +197,12 @@ impl Scope {
     pub(super) fn living_children(&self) -> Vec<TaskKey> {
         self.children.iter().flatten().copied().collect()
     }
+}
+
+enum Delivery {
+    Clear,
+    Raise(usize),
+    Hold(usize),
 }
 
 impl Vm<'_> {
@@ -302,6 +307,7 @@ impl Vm<'_> {
             state,
             scope: Some(scope),
             open: Vec::new(),
+            detached: VecDeque::new(),
             joiners: VecDeque::new(),
             child_slot: 0,
             resume: None,
@@ -354,7 +360,7 @@ impl Vm<'_> {
         let frame = self.frames.len() - 1;
         let scope = Scope {
             owner: self.current_key(),
-            frame: Some(frame),
+            frame,
             entry: self.program.cleanups[self.frames[frame].plan as usize]
                 .entries
                 .iter()
@@ -386,8 +392,8 @@ impl Vm<'_> {
     /// Leaves the innermost scope once its tasks finish; `false` means the task parked and the op
     /// will run again.
     pub(super) fn close_scope(&mut self, site: Site) -> Trap<bool> {
-        if let Some(panic) = self.pending_failure(site) {
-            return Err(panic);
+        if !self.passes_checkpoint(site)? {
+            return Ok(false);
         }
         let current = self.current;
         let scope = *self.task(current).open.last().expect("a scope to close");
@@ -408,90 +414,77 @@ impl Vm<'_> {
         self.free_scope(scope);
     }
 
-    /// The scope still running under a failed scope, whose raise waits until it ends.
-    pub(super) fn awaited_failure_scope(&self) -> Option<usize> {
+    /// Delivers what the current task takes at a checkpoint, or answers the failed scope that holds it there.
+    pub(super) fn checkpoint(&mut self, site: Site) -> Trap<Option<usize>> {
         if !self.dirty.is_empty() {
-            return None;
-        }
-        let open = &self.task(self.current).open;
-        let floor = self.cleanup_floor().min(open.len());
-        let failed = open[floor..]
-            .iter()
-            .position(|scope| self.scope(*scope).raises_failure())?;
-        open[floor + failed..]
-            .iter()
-            .copied()
-            .find(|scope| self.scope(*scope).live > 0)
-    }
-
-    /// A scope whose child failed raises at its owner's next checkpoint, so a task parked
-    /// elsewhere learns of it.
-    pub(super) fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
-        if !self.dirty.is_empty() {
-            return None;
+            return Ok(None);
         }
         if std::mem::take(&mut self.task_mut(self.current).deadlocked) {
-            return Some(self.deadlock(site));
+            return Err(self.deadlock(site));
         }
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
         if self.cancellation_checkpoint(site, anchor) {
-            return Some(self.cancellation(site));
+            return Err(self.cancellation(site));
         }
         self.scope_failure(site, anchor)
     }
 
-    /// The failure of a scope the current task owns outside any cleanup that shields it from it.
+    /// The checkpoint of an op; `false` means the task parked and the op will run again.
+    pub(super) fn passes_checkpoint(&mut self, site: Site) -> Trap<bool> {
+        let Some(scope) = self.checkpoint(site)? else {
+            return Ok(true);
+        };
+        self.retry();
+        self.park(Some(WaitReason::ScopeFailure(scope)), site)?;
+        Ok(false)
+    }
+
+    /// Makes the next function entry or back-edge a checkpoint when a scope failed out of reach and is now in it.
+    pub(super) fn make_checkpoint_due(&mut self) {
+        if self.fuel > 0
+            && self.checkpoint_due.is_none()
+            && !matches!(self.delivery(), Delivery::Clear)
+        {
+            self.checkpoint_due = Some(self.fuel - 1);
+            self.fuel = 1;
+        }
+    }
+
+    /// What `[R-CHILD-FAIL]` gives the current task at a checkpoint.
+    fn delivery(&self) -> Delivery {
+        let mut failed = reach(
+            &self.task(self.current).open,
+            self.unwind.as_ref(),
+            &self.frames,
+        )
+        .iter()
+        .copied()
+        .filter(|scope| self.scope(*scope).raises_failure());
+        let Some(outermost) = failed.clone().next() else {
+            return Delivery::Clear;
+        };
+        failed
+            .find(|scope| self.scope(*scope).live == 0)
+            .map_or(Delivery::Hold(outermost), Delivery::Raise)
+    }
+
+    /// Raises the scope failure this checkpoint delivers, or answers the scope that holds the task.
     pub(super) fn scope_failure(
         &mut self,
         site: Site,
         anchor: Option<crate::coverage::CodeAnchor>,
-    ) -> Option<Box<Panic>> {
-        if !self.dirty.is_empty() {
-            return None;
-        }
-        let open = &self.task(self.current).open;
-        let floor = self.cleanup_floor().min(open.len());
-        let Some(failed) = open[floor..]
-            .iter()
-            .position(|scope| self.scope(*scope).raises_failure())
-        else {
-            self.observe_transition(
-                self.current_key(),
-                wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
-                    outcome: wizexec::runtime::observations::Checkpoint::Clear,
-                },
-                Some(site),
-            );
-            if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
-                collector.observe(
-                    anchor,
-                    wizir::code::FailureSiteKind::ChildTaskFailure,
-                    Phase::Boundary,
-                    Outcome::Clear,
-                );
-            }
-            return None;
+    ) -> Trap<Option<usize>> {
+        use wizexec::runtime::observations::{Checkpoint, Kind};
+        let delivery = self.delivery();
+        let (checkpoint, outcome) = match delivery {
+            Delivery::Clear => (Checkpoint::Clear, Outcome::Clear),
+            Delivery::Raise(_) => (Checkpoint::Delivered, Outcome::Failed),
+            Delivery::Hold(_) => (Checkpoint::Deferred, Outcome::Deferred),
         };
-        let open = open[floor + failed..].to_vec();
-        // Leaving through a failed scope abandons everything nested in it.
-        for scope in &open {
-            for child in self.scope(*scope).living_children() {
-                self.cancel_task(child);
-            }
-        }
-        let delivered = open.iter().copied().find(|scope| {
-            let scope = self.scope(*scope);
-            scope.raises_failure() && scope.live == 0
-        });
-        let deferred = delivered.is_none();
         self.observe_transition(
             self.current_key(),
-            wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
-                outcome: if deferred {
-                    wizexec::runtime::observations::Checkpoint::Deferred
-                } else {
-                    wizexec::runtime::observations::Checkpoint::Delivered
-                },
+            Kind::ScopeFailureCheckpoint {
+                outcome: checkpoint,
             },
             Some(site),
         );
@@ -500,22 +493,23 @@ impl Vm<'_> {
                 anchor,
                 wizir::code::FailureSiteKind::ChildTaskFailure,
                 Phase::Boundary,
-                if deferred {
-                    Outcome::Deferred
-                } else {
-                    Outcome::Failed
-                },
+                outcome,
             );
         }
-        // The unwind leaves these scopes as their frames go, like any other exit.
-        self.scope_mut(delivered?)
-            .failure
-            .take()
-            .map(|mut failure| {
+        match delivery {
+            Delivery::Clear => Ok(None),
+            Delivery::Hold(scope) => Ok(Some(scope)),
+            Delivery::Raise(scope) => {
+                let mut failure = self
+                    .scope_mut(scope)
+                    .failure
+                    .take()
+                    .expect("a failed scope stores its failure");
                 failure.unwind_module = site.module;
                 failure.unwind_span = site.span;
-                failure
-            })
+                Err(failure)
+            }
+        }
     }
 
     pub(super) fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
@@ -533,7 +527,7 @@ impl Vm<'_> {
         let id = self.current;
         let key = self.current_key();
         debug_assert!(
-            self.task(id).open.is_empty(),
+            self.task(id).open.is_empty() && self.task(id).detached.is_empty(),
             "the child unwound its scopes"
         );
         self.regs.clear();
@@ -561,9 +555,6 @@ impl Vm<'_> {
             // A cancelled child is no failure of its scope; only what its cleanup raised is.
             let failed = if panic.cause.is_cancellation() {
                 let failed = !panic.suppressed.is_empty();
-                if failed && let Some(domain) = &mut self.scope_mut(scope).domain {
-                    domain.cleanup_failed = true;
-                }
                 for failure in panic.suppressed {
                     Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
                 }
@@ -579,7 +570,7 @@ impl Vm<'_> {
                     }
                 }
                 let owner = self.scope(scope).owner;
-                self.wait_for_failure(owner, scope);
+                self.hold_owner(owner, scope);
             }
         }
         self.task(id).handle.set_cancelled();
@@ -607,7 +598,7 @@ impl Vm<'_> {
             self.task_by_key_mut(key)
                 .expect("the task stays live")
                 .cancelling = true;
-            if !self.host_wait_holds(key, None) {
+            if !self.keeps_host_wait(key) {
                 self.abandon_wait(key);
             }
             for scope in scopes.into_iter().rev() {
@@ -645,9 +636,7 @@ impl Vm<'_> {
             std::mem::replace(&mut task.state, TaskState::Running)
         };
         let (state, old_wait) = match state {
-            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
-                (TaskState::Ready(saved), Some(reason))
-            }
+            TaskState::Blocked(saved, reason) => (TaskState::Ready(saved), Some(reason)),
             state => (state, None),
         };
         self.task_by_key_mut(key)
@@ -670,11 +659,12 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn cancel_open_children(&mut self, id: usize) {
-        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
-            return;
-        };
-        for scope in task.open.clone() {
+    /// `[R-UNWIND]`: a signal first cancels the children of the scopes it leaves, which are those opened
+    /// since the cleanup it was raised in began: one the frames below `frame` run, or the unwind outside it.
+    pub(super) fn cancel_left_children(&mut self, outer: Option<usize>, frame: usize) {
+        let floor = shield_floor(outer, &self.frames[..frame]).unwrap_or(0);
+        let scopes = self.task(self.current).open[floor..].to_vec();
+        for scope in scopes {
             for child in self.scope(scope).living_children() {
                 self.cancel_task(child);
             }
@@ -703,10 +693,6 @@ impl Vm<'_> {
             holds_resource,
         );
         Ok(())
-    }
-
-    fn cleanup_floor(&self) -> usize {
-        shield_floor(self.unwind.as_ref(), &self.frames).unwrap_or(0)
     }
 
     fn retire_from_scope(&mut self, key: TaskKey) {
@@ -757,82 +743,49 @@ impl Vm<'_> {
         }
     }
 
-    /// Whether `key` keeps its host wait: nothing can be raised where it is parked, so it waits for the completion.
-    fn host_wait_holds(&self, key: TaskKey, scope: Option<usize>) -> bool {
-        let Some(task) = self.task_by_key(key) else {
-            return false;
-        };
-        let TaskState::Blocked(saved, WaitReason::Host(_)) = &task.state else {
-            return false;
-        };
-        let floor = shield_floor(saved.unwind.as_ref(), &saved.frames);
-        match scope {
-            None => floor.is_some(),
-            Some(scope) => {
-                !self.scope(scope).raises_failure()
-                    || floor.is_some_and(|floor| {
-                        task.open
-                            .iter()
-                            .position(|open| *open == scope)
-                            .is_none_or(|at| at < floor)
-                    })
-            }
-        }
-    }
-
-    /// Already held for the scope whose child failed first, which it waits out before a later failure.
-    fn is_held(&self, key: TaskKey) -> bool {
+    /// Nothing is raised inside a cleanup, so a task there waits for its host operation's completion.
+    fn keeps_host_wait(&self, key: TaskKey) -> bool {
         self.task_by_key(key).is_some_and(|task| {
-            matches!(
-                task.state,
-                TaskState::Waiting(_, WaitReason::ScopeFailure(_))
-            )
+            matches!(&task.state, TaskState::Blocked(saved, WaitReason::Host(_))
+                if shield_floor(saved.unwind.as_ref().map(Unwind::shield), &saved.frames).is_some())
         })
     }
 
-    fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
-        if self.host_wait_holds(key, Some(scope)) || self.is_held(key) {
+    /// `[R-CHILD-FAIL]`: a failed scope within its owner's reach takes the owner from its wait or `ready`.
+    fn hold_owner(&mut self, key: TaskKey, scope: usize) {
+        if !self.scope(scope).raises_failure() {
             return;
         }
-        let Some(task) = self.task_by_key_mut(key) else {
-            return;
-        };
-        let state = std::mem::replace(&mut task.state, TaskState::Running);
-        let was_ready = matches!(state, TaskState::Ready(_));
-        let (state, old_wait, parked) = match state {
-            TaskState::Ready(saved) => (
-                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
-                None,
-                true,
-            ),
-            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => (
-                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
-                Some(reason),
-                true,
-            ),
-            other => (other, None, false),
-        };
+        let task = self.task_by_key_mut(key).expect("a scope's owner is live");
+        match &task.state {
+            TaskState::Blocked(_, WaitReason::ScopeFailure(_)) => return,
+            TaskState::Ready(saved) | TaskState::Blocked(saved, _)
+                if reach(&task.open, saved.unwind.as_ref(), &saved.frames).contains(&scope) => {}
+            _ => return,
+        }
         // A resume already delivered stays: the owner wakes into the failure at the same operation.
-        self.task_by_key_mut(key)
-            .expect("the owner stays live")
-            .state = state;
-        if let Some(reason) = old_wait {
+        let (saved, wait) = match std::mem::replace(&mut task.state, TaskState::Running) {
+            TaskState::Ready(saved) => (saved, None),
+            TaskState::Blocked(saved, reason) => (saved, Some(reason)),
+            TaskState::Running | TaskState::ReadyStart(_) => {
+                unreachable!("the owner is ready or parked")
+            }
+        };
+        task.state = TaskState::Blocked(saved, WaitReason::ScopeFailure(scope));
+        if let Some(reason) = wait {
             self.leave_wait(key, &reason);
-        }
-        if was_ready {
+        } else {
             self.remove_ready(key.slot as usize);
         }
-        if parked {
-            let instance = self.begin_observed_wait(key);
-            self.observe_transition(
-                key,
-                wizexec::runtime::observations::Kind::Parked {
-                    wait: wizexec::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
-                    instance,
-                },
-                None,
-            );
-        }
+        let instance = self.begin_observed_wait(key);
+        self.observe_transition(
+            key,
+            wizexec::runtime::observations::Kind::Parked {
+                wait: wizexec::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
+                instance,
+            },
+            None,
+        );
     }
 
     fn leave_wait(&mut self, key: TaskKey, reason: &WaitReason) {
@@ -864,14 +817,19 @@ impl Vm<'_> {
     }
 }
 
-/// The count of scopes a running cleanup found open, or `None` when no cleanup runs.
-fn shield_floor(unwind: Option<&Unwind>, frames: &[Frame]) -> Option<usize> {
-    unwind.map(|unwind| unwind.shield_depth).or_else(|| {
+/// The count of scopes the innermost running cleanup found open, or `None` when no cleanup runs.
+fn shield_floor(unwind: Option<usize>, frames: &[Frame]) -> Option<usize> {
+    unwind.max(
         frames
             .iter()
             .rev()
-            .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
-    })
+            .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth)),
+    )
+}
+
+/// The scopes of `open` a failure can be delivered from: those opened since the innermost running cleanup began.
+fn reach<'open>(open: &'open [usize], unwind: Option<&Unwind>, frames: &[Frame]) -> &'open [usize] {
+    &open[shield_floor(unwind.map(Unwind::shield), frames).unwrap_or(0)..]
 }
 
 /// Hands a scope exit's results to the machine, which closes them in order before the task's next

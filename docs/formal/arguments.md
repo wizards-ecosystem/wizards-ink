@@ -876,7 +876,8 @@ The two propositions this case adds to [core.md section 8](core.md#8-stated-prop
   every linear leaf built during the run has been retired exactly once, through normal
   return, panic, resource limit, cancellation, refused admission, termination, a scope's
   results no join took, or a retiring channel's queue. The exception is a leaf owned by a
-  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
+  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or by a task it
+  waits for in a scope that plan opened, or queued
   in a channel only such a task reaches: cancellation cannot reach that task, `[R-SCOPE]`
   leaves it where it is, and the leaf is never retired.
 
@@ -1085,7 +1086,8 @@ cancelled task blocked in a channel or join operation is made runnable and unwin
 closing what it holds. A task whose cancellation is not delivered is one running a cleanup
 plan, where `cleanup-shield > 0` keeps every checkpoint from delivering it (`[R-CANCEL]`).
 So a task left behind is one blocked inside a shielded cleanup plan, typically a `close`
-that waits on a channel nobody will serve, and its owners, including the retiring argument
+that waits on a channel nobody will serve, or one started in a scope that plan opened, which no
+signal cancels while the plan waits for it, and its owners, including the retiring argument
 of that `close`, are never retired. That is the exception T11 states. ∎
 
 ### What the argument does not cover
@@ -1164,8 +1166,9 @@ The two propositions of [core.md section 8](core.md#8-stated-propositions) this 
 - **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
   or process result is produced only after every structural child and cleanup plan it
   owns has retired. The exception is a task blocked inside a shielded cleanup plan once
-  nothing can run: `[R-SCOPE]` passes it, unretired, to the enclosing scope, and the root
-  leaves it where it is, which is T11's exception.
+  nothing can run, with every task it waits for in a scope that plan opened: `[R-SCOPE]` passes
+  it, unretired, to the enclosing scope, and the root leaves it where it is, which is T11's
+  exception.
 - **T12 Fault containment.** Let `supervise(p?, e)` with restart limit `n` run in task `t`.
   (1) Its value is produced only when its domain scope is quiescent as T7 says, and an
   incarnation starts only when the domain holds no task. (2) A value it produces is
@@ -1270,8 +1273,8 @@ leaves where they are), and every cleanup plan `s`'s exit runs has finished.
   after the plan empties"; `[R-UNWIND]`: the primary resumes "when the last affected frame/scope
   is quiescent"). ∎
 
-T7 follows. A scope result is a delivery. A propagated failure is the stored one, raised "after
-every child retires" (`[R-CHILD-FAIL]`), or an abrupt signal resuming past the scope, both
+T7 follows. A scope result is a delivery. A propagated failure is the stored one, raised
+only from a scope "whose children have all retired" (`[R-CHILD-FAIL]`), or an abrupt signal resuming past the scope, both
 deliveries. A cancellation is produced at the delivery of the scope that requested it. The
 process result is produced after the root's body has finished, so by Lemma Q2 every scope the
 root opened was delivered; every other task belongs to `D(s)` for one of them, by Lemma Q1 and
