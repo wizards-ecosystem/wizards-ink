@@ -11,7 +11,7 @@ fn close(it: Loud) uses io {
 }
 
 fn make() -> Loud {
-    Loud("made")
+    Loud(name: "made")
 }
 
 fn pick(o: Loud?) -> Loud {
@@ -24,6 +24,6 @@ fn first(o: Loud?, p: Loud?) -> Loud {
 
 fn main() uses io {
     let a = pick(None)
-    let b = pick(Some(Loud("given")))
-    let c = first(None, Some(Loud("second")))
+    let b = pick(Some(Loud(name: "given")))
+    let c = first(None, Some(Loud(name: "second")))
 }

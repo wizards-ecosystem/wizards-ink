@@ -262,7 +262,7 @@
 },
 {
   "name": "check names the parameter a call closes",
-  "files": {"passed.wzi": "resource Loud { name: String }\n\nfn close(it: Loud) uses io { match it { Loud(name) => print(\"loud {name}\") } }\n\nstruct Pair { a: Loud, n: Int }\n\nfn count() -> Int { 1 }\n\nfn tried(n: Int) -> Result<Int, String> { if n > 0 { Ok(n) } else { Err(\"low\") } }\n\nfn both(a: Loud, n: Int) -> Loud { a }\n\nfn hold(a: Loud, n: Int) -> Loud {\n    match a {\n        kept if n > count() => kept\n        other => other\n    }\n}\n\nfn passed(a: Loud) -> Loud { both(a, count()) }\n\nfn paired(a: Loud) -> Pair { Pair(a, n: count()) }\n\nfn wrapped(a: Loud) -> Result<(Loud, Int), String> { Ok((a, try tried(1))) }\n\nfn held(a: Loud) -> Loud { hold(a, 1) }\n\nfn make() -> Loud { Loud(\"made\") }\n\nfn pick(o: Loud?) -> Loud { o ?? make() }\n"},
+  "files": {"passed.wzi": "resource Loud { name: String }\n\nfn close(it: Loud) uses io { match it { Loud(name) => print(\"loud {name}\") } }\n\nstruct Pair { a: Loud, n: Int }\n\nfn count() -> Int { 1 }\n\nfn tried(n: Int) -> Result<Int, String> { if n > 0 { Ok(n) } else { Err(\"low\") } }\n\nfn both(a: Loud, n: Int) -> Loud { a }\n\nfn hold(a: Loud, n: Int) -> Loud {\n    match a {\n        kept if n > count() => kept\n        other => other\n    }\n}\n\nfn passed(a: Loud) -> Loud { both(a, count()) }\n\nfn paired(a: Loud) -> Pair { Pair(a, n: count()) }\n\nfn wrapped(a: Loud) -> Result<(Loud, Int), String> { Ok((a, try tried(1))) }\n\nfn held(a: Loud) -> Loud { hold(a, 1) }\n\nfn make() -> Loud { Loud(name: \"made\") }\n\nfn pick(o: Loud?) -> Loud { o ?? make() }\n"},
   "args": ["check", "{dir}/passed.wzi"]
 },
 {

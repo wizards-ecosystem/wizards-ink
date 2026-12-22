@@ -39,5 +39,5 @@ fn close(it: Soft) uses io {
 }
 
 fn main() uses io {
-    let s = Soft(inner: Loud("in"), n: 2)
+    let s = Soft(inner: Loud(name: "in"), n: 2)
 }
