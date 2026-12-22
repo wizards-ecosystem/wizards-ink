@@ -78,8 +78,9 @@ level.
 
 The `wzi.toml` schema is closed: an unknown key is refused, never ignored. `wzi.lock`
 starts with `lock = "wizzy.lock-v1"`, and a directory registry identifies its protocol as
-`wizzy.registry-v1`. Each is at its first version, and no policy for reading a later version
-of either has been written yet. A lock records the toolchain that wrote it, and a new
+`wizzy.registry-v1`. Each is at its first version. A toolchain reads only the version it knows
+and refuses a lock or a registry of any other; it never guesses at a later format. A lock
+records the toolchain that wrote it, and a new
 toolchain does not make it stale.
 
 A package's own version follows its public interface. `wzi interface-diff` reports whether
@@ -89,6 +90,6 @@ ceiling needs a major one. Nothing yet refuses a mislabelled version bump at pub
 ## Security fixes
 
 A security fix lands on `main` and is disclosed through a GitHub security advisory once the
-fix exists. Only `main` and the latest release are fixed, and the project makes no promise
-about timing. A fix to a published release ships as a patch release.
+fix exists. Only `main` and the latest release are fixed, and no time is promised for a reply
+or a fix. A fix to a published release ships as a patch release.
 [Security reporting](../security/) gives the private route for a report.

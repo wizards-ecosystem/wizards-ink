@@ -317,10 +317,14 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 ### Contributor and community readiness
 
 - [ ] CONTRIBUTING, code of conduct, governance and decision process, issue templates,
-  support boundaries, release ownership, and maintainer contact are public and coherent.
+  support boundaries, release ownership, and the contact route are public and coherent. The
+  route is public issues, and GitHub's private reporting form for a security report or a private
+  conduct concern; no contact address is published.
 - [ ] A first contribution can pass CI with documented tool versions and no private
   service dependency.
-- [ ] Security reports have a private route with an acknowledgement expectation.
+- [ ] Security reports have a private route, GitHub's private vulnerability reporting, and
+  [SECURITY.md](../../SECURITY.md) says what a reporter can expect: one maintainer, no promised
+  time for a reply or a fix, and fixes only on `main` and the latest release.
 - [ ] The project publishes its own policy for AI-assisted incoming contributions:
   what is accepted, what review and disclosure it requires, and how low-effort
   generated submissions are handled. AI-heavy projects attract AI-generated pull
