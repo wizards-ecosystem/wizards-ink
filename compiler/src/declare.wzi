@@ -1072,7 +1072,7 @@ fn lower_function(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     reading.generics.witnesses = witnesses
     d.world.fns[id].generics.witnesses = witnesses
     var defaults = List<NodeId?>()
-    d.world.fns[id].signature = lower_signature(&d, s, node, reading, false, &defaults)
+    d.world.fns[id].signature = lower_signature(&d, s, node, reading, None, &defaults)
     d.world.fns[id].defaults = defaults
     d.world.fns[id].body = view.child(s, node, Block)
 }
@@ -1118,22 +1118,22 @@ fn implement(d: inout Declarer, s: Syntax, node: NodeId, conformance: Int, id: I
     }
 }
 
+/// `receiver` is the parameter `Self` is in a requirement's own signature.
 fn lower_signature(
     d: inout Declarer,
     s: Syntax,
     node: NodeId,
     reading: Reading,
-    requirement: Bool,
+    receiver: Int?,
     defaults: inout List<NodeId?>,
 ) -> Signature {
     var params = List<Param>()
     if let Some(list) = view.child(s, node, ParamList) {
         for param in view.children_of(s, list, NodeKind.Param) {
-            params.push(lower_param(&d, s, param, reading, requirement, &defaults))
+            params.push(lower_param(&d, s, param, reading, receiver.is_some(), &defaults))
         }
     }
-    if requirement && !d.json {
-        let receiver = reading.generics.names.len() - 1
+    if let (Some(receiver), false) = (receiver, d.json) {
         let receives = match params.get(0) {
             Some(first) => {
                 match d.world.types.kind(first.ty) {
@@ -1284,7 +1284,14 @@ fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
         requirements.push(
             Requirement(
                 name,
-                signature: lower_signature(&d, s, written, widened, true, &refused),
+                signature: lower_signature(
+                    &d,
+                    s,
+                    written,
+                    widened,
+                    Some(generics.names.len() - 1),
+                    &refused,
+                ),
                 start: view.start(s, written),
                 end: view.end(s, written),
             ),
