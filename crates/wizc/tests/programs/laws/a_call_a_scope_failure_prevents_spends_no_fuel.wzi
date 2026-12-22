@@ -82,7 +82,9 @@ fn main() uses io, time {
         let wake: Channel<Int> = channel(0)
         scope {
             let _ = spawn other(wake)
-            match supervise { attempt(wake, turns) } {
+            match supervise {
+                attempt(wake, turns)
+            } {
                 Ok(_) => print("not reached")
                 Err(fault) => print("{turns}: {fault.message()}")
             }
@@ -91,7 +93,9 @@ fn main() uses io, time {
     let wake: Channel<Int> = channel(0)
     scope {
         let _ = spawn other(wake)
-        match supervise { spawns_late(wake) } {
+        match supervise {
+            spawns_late(wake)
+        } {
             Ok(_) => print("not reached")
             Err(fault) => print("a late child: {fault.message()}")
         }

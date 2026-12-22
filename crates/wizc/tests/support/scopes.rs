@@ -65,7 +65,7 @@ impl<C: Choices> Writer<'_, C> {
                 2 => match self.rng.below(3) {
                     0 => format!("print(\"line {at} at {{time.monotonic_ms()}}\")"),
                     1 => {
-                        let name = format!("K{}_{at}", self.index);
+                        let name = format!("k{}_n{at}", self.index);
                         let item = format!("let {name}: Int = 40 + {at}\n\n");
                         self.items.push_str(&item);
                         format!("print(\"constant {{{name}}}\")")

@@ -24,7 +24,8 @@ fn grow<U>(n: Int, calls: Calls<U>) -> Int128 {
         return total
     }
     let made = fn() { (calls.many)((calls.made)()) }
-    let mixed = fn(vs: List<U>, k: Int128, f: Float32) { (calls.mixed)(vs[vs.len() - 1], k, f) }
+    let mixed =
+        fn(vs: List<U>, k: Int128, f: Float32) { (calls.mixed)(vs[vs.len() - 1], k, f) }
     let many = fn(vs: List<U>) { [vs, vs] }
     let below: Int128 = grow(n - 1, Calls(made: made, mixed: mixed, many: many))
     if total > below { below } else { below + 1 }
@@ -34,20 +35,28 @@ fn hold<resource U>(v: U, n: Int, take: fn(U)) uses io {
     if n == 0 {
         take(v)
     } else {
-        hold((v, n), n - 1, fn(pair) {
-            let (inside, _) = pair
-            take(inside)
-        })
+        hold(
+            (v, n),
+            n - 1,
+            fn(pair) {
+                let (inside, _) = pair
+                take(inside)
+            },
+        )
     }
     print("back {n}")
 }
 
 fn wait(ready: Channel<()>, never: Channel<()>) uses io {
-    hold(Ledger(id: 2), 2, fn(l) {
-        ready.send(())
-        let _ = never.receive()
-        print("woke {l.id}")
-    })
+    hold(
+        Ledger(id: 2),
+        2,
+        fn(l) {
+            ready.send(())
+            let _ = never.receive()
+            print("woke {l.id}")
+        },
+    )
 }
 
 fn stop(ready: Channel<()>) {
@@ -64,7 +73,9 @@ fn main() uses io {
         many: fn(s: String) { [s, s, s] },
     )
     print("{grow(3, calls)}")
-    match supervise { hold(Ledger(id: 1), 2, fn(l) { panic("take {l.id}") }) } {
+    match supervise {
+        hold(Ledger(id: 1), 2, fn(l) { panic("take {l.id}") })
+    } {
         Ok(_) => print("returned")
         Err(fault) => print("failed: {fault.message()}")
     }

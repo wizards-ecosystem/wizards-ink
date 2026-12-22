@@ -16,10 +16,11 @@ fn nest<U: Transfer>(v: U, n: Int, step: Step<U>, out: Channel<U>, task: Task<U>
     scope {
         let inner: Channel<List<U>> = channel(n)
         let held = spawn [v, v]
-        let run = fn(xs: List<U>) {
-            print("{step.label} {n} {xs.len()}")
-            (step.run)(xs[0]) + xs.len()
-        }
+        let run =
+            fn(xs: List<U>) {
+                print("{step.label} {n} {xs.len()}")
+                (step.run)(xs[0]) + xs.len()
+            }
         let below = nest([v], n - 1, Step(run: run, label: "{step.label}+"), inner, held)
         inner.close()
         while let Some(xs) = inner.receive() {

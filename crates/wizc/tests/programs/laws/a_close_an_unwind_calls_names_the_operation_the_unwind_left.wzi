@@ -15,7 +15,9 @@ fn fail(text: String) {
 fn close(held: Held) uses io {
     match held {
         Held(name: name) => {
-            match supervise { fail(name) } {
+            match supervise {
+                fail(name)
+            } {
                 Ok(_) => print("not reached")
                 Err(fault) => print("{fault.report()}")
             }
@@ -80,9 +82,15 @@ fn keeps(held: Held) uses io {
 }
 
 fn main() uses io {
-    let _ = supervise { calls() }
-    let _ = supervise { reads() }
-    let _ = supervise { defaults() }
+    let _ = supervise {
+        calls()
+    }
+    let _ = supervise {
+        reads()
+    }
+    let _ = supervise {
+        defaults()
+    }
     let go: Channel<Int> = channel(0)
     let ready: Channel<Int> = channel(0)
     scope {

@@ -18,7 +18,9 @@ fn main() uses io {
     print("{nest("a", 10_000, fn(s) { s.len() })}")
     let run = build("a", 65_000, fn(s) { s.len() })
     print("{run()}")
-    match supervise { nest("a", 40_000, fn(s) { s.len() }) } {
+    match supervise {
+        nest("a", 40_000, fn(s) { s.len() })
+    } {
         Ok(total) => print("{total}")
         Err(why) => print(why.message())
     }

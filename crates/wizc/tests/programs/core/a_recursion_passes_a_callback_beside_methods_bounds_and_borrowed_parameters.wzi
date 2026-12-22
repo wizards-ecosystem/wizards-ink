@@ -5,24 +5,34 @@ struct Box<U> {
 }
 
 fn visit<U>(b: Box<U>, n: Int, g: fn(U) uses io) uses io {
-    if n > 0 { b.visit(n - 1, g) }
+    if n > 0 {
+        b.visit(n - 1, g)
+    }
     g(b.held)
 }
 
 fn nest<U>(b: Box<U>, n: Int, g: fn(U) uses io) uses io {
-    if n > 0 { Box(held: b).nest(n - 1, fn(inner) { g(inner.held) }) }
+    if n > 0 {
+        Box(held: b).nest(n - 1, fn(inner) { g(inner.held) })
+    }
     g(b.held)
 }
 
 fn lent<U>(v: read U, seen: inout List<Int>, n: Int, g: fn(U) -> Int) {
-    if n > 0 { lent(v, &seen, n - 1, g) }
+    if n > 0 {
+        lent(v, &seen, n - 1, g)
+    }
     seen.push(g(v) + n)
 }
 
 fn deep<U>(v: U, seen: inout List<U>, n: Int, g: fn(U) -> Int) -> Int {
     seen.push(v)
     var inner = [seen]
-    let below = if n > 0 { deep(seen, &inner, n - 1, fn(xs) { xs.map(g).sum() }) } else { 0 }
+    let below = if n > 0 {
+        deep(seen, &inner, n - 1, fn(xs) { xs.map(g).sum() })
+    } else {
+        0
+    }
     below * 100 + seen.len() * 10 + g(v)
 }
 
@@ -31,26 +41,47 @@ interface Size {
 }
 
 conform Int to Size {
-    fn size(self: Int) -> Int { self }
+    fn size(self: Int) -> Int {
+        self
+    }
 }
 
 conform List<T: Size> to Size {
     fn size(self: List<T>) -> Int {
         var total = 0
-        for x in self { total += x.size() }
+        for x in self {
+            total += x.size()
+        }
         total
     }
 }
 
 fn sizes<T: Size + Show>(v: T, n: Int, g: fn(T, Int) uses io) uses io {
-    if n > 0 { sizes([v, v], n - 1, fn(xs, m) { g(xs[0], m * 10) }) }
+    if n > 0 {
+        sizes([v, v], n - 1, fn(xs, m) { g(xs[0], m * 10) })
+    }
     g(v, v.size())
 }
 
-fn wide<U>(v: U, w: List<Int8>, b: Bool, k: Int128, n: Int, g: fn(U, List<Int8>, Bool, Int128, Float) -> (List<U>, Int128)) -> Int {
+fn wide<U>(
+    v: U,
+    w: List<Int8>,
+    b: Bool,
+    k: Int128,
+    n: Int,
+    g: fn(U, List<Int8>, Bool, Int128, Float) -> (List<U>, Int128),
+) -> Int {
     let (xs, big) = g(v, w, b, k, 1.5)
     if n > 0 {
-        return wide(xs, w, !b, big, n - 1, fn(ys, _w, _b, m, q) { ([ys, ys], if q > 1.0 { m } else { k }) }) + xs.len()
+        return wide(
+            xs,
+            w,
+            !b,
+            big,
+            n - 1,
+            fn(ys, _w, _b, m, q) { ([ys, ys], if q > 1.0 { m } else { k }) },
+        )
+            + xs.len()
     }
     xs.len()
 }

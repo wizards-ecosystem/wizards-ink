@@ -1,17 +1,27 @@
 // run
 // rules: E-PROGRAM
 fn even<U>(v: U, n: Int, g: fn(U) uses io) uses io {
-    if n > 0 { odd(v, n - 1, g) } else { g(v) }
+    if n > 0 {
+        odd(v, n - 1, g)
+    } else {
+        g(v)
+    }
     print("even {n}")
 }
 
 fn odd<U>(v: U, n: Int, g: fn(U) uses io) uses io {
-    if n > 0 { even(v, n - 1, g) } else { g(v) }
+    if n > 0 {
+        even(v, n - 1, g)
+    } else {
+        g(v)
+    }
     print("odd {n}")
 }
 
 fn both<A, B>(a: A, n: Int, make: fn(A) -> B, show: fn(B) uses io) uses io {
-    if n > 0 { both(a, n - 1, make, show) }
+    if n > 0 {
+        both(a, n - 1, make, show)
+    }
     show(make(a))
 }
 
@@ -24,12 +34,16 @@ fn count(xs: List<String>) uses io {
 }
 
 fn again<U>(v: U, n: Int, g: fn(U) uses io) uses io {
-    if n > 0 { again(v, n - 1, g) }
+    if n > 0 {
+        again(v, n - 1, g)
+    }
     g(v)
 }
 
 fn deep<U>(v: U, n: Int, g: fn(U) uses io, h: fn(List<U>) uses io) uses io {
-    if n > 0 { deep([v], n - 1, h, fn(xs) { print("outer {xs.len()}") }) }
+    if n > 0 {
+        deep([v], n - 1, h, fn(xs) { print("outer {xs.len()}") })
+    }
     g(v)
 }
 
@@ -40,10 +54,26 @@ struct Holder<U> {
 
 fn held<U>(v: U, n: Int, h: Holder<U>, o: Option<fn(U) uses io>) uses io {
     if n > 0 {
-        held(Some(v), n - 1, Holder(run: fn(x: Option<U>) { if let Some(y) = x { (h.run)(y) } }, label: "{h.label}+"), None)
+        held(
+            Some(v),
+            n - 1,
+            Holder(
+                run: fn(x: U?) {
+                    if let Some(y) = x {
+                        (h.run)(y)
+                    }
+                },
+                label: "{h.label}+",
+            ),
+            None,
+        )
     }
     (h.run)(v)
-    if let Some(g) = o { g(v) } else { print("no callback") }
+    if let Some(g) = o {
+        g(v)
+    } else {
+        print("no callback")
+    }
     print(h.label)
 }
 
@@ -76,7 +106,12 @@ fn main() uses io {
     both(3, 2, fn(x) { "<{x}>" }, fn(s) { print(s) })
     again("a", 1, shout)
     deep("b", 3, shout, count)
-    held("a", 2, Holder(run: fn(x) { print("run {x}") }, label: "h"), Some(fn(x) { print("opt {x}") }))
+    held(
+        "a",
+        2,
+        Holder(run: fn(x) { print("run {x}") }, label: "h"),
+        Some(fn(x) { print("opt {x}") }),
+    )
     for make in build("a", 3, fn(s) { "<{s}>" }) {
         print(make())
     }

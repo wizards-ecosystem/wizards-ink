@@ -11,7 +11,9 @@ fn fail(text: String) {
 fn close(held: Held) uses io {
     match held {
         Held(name: name) => {
-            match supervise { fail(name) } {
+            match supervise {
+                fail(name)
+            } {
                 Ok(_) => print("not reached")
                 Err(fault) => print("{fault.report()}")
             }

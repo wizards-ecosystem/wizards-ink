@@ -25,14 +25,18 @@ fn main() uses io {
     let ready: Channel<Int> = channel(0)
     let never: Channel<Int> = channel(0)
     scope {
-        let supervisor = spawn supervise { boom() }
+        let supervisor = spawn supervise {
+            boom()
+        }
         let _ = spawn ready.send(1)
         let _ = ready.receive()
         supervisor.cancel()
     }
     print("the contained panic is dropped")
     scope {
-        let supervisor = spawn supervise { hold(never) }
+        let supervisor = spawn supervise {
+            hold(never)
+        }
         let _ = spawn ready.send(1)
         let _ = ready.receive()
         supervisor.cancel()
