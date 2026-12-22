@@ -1,4 +1,11 @@
 {
-  "prompt": "A weather report is one of three kinds: clear sky; rain, carrying the millimetres that fell; snow, carrying the centimetres that fell. Write a function that turns a report into advice: `sunglasses` for clear sky, `umbrella` for rain under 10 millimetres, `raincoat` for 10 or more, and `boots, <n> cm` for snow. Write it so that adding a fourth kind of report later makes the compiler point at this function instead of silently falling through to a default. The program prints the advice, one line each, for: clear sky, 4 mm of rain, 25 mm of rain, 12 cm of snow. Put the program in `main.wzi`.",
+  "prompt": "A weather report is one of three kinds: clear sky; rain, carrying the millimetres that fell; snow, carrying the centimetres that fell. Write a function that turns a report into advice: `sunglasses` for clear sky, `umbrella` for rain under 10 millimetres, `raincoat` for 10 or more, and `boots, <n> cm` for snow. Write it so that adding a fourth kind of report later {fourth} instead of silently falling through to a default. The program prints the advice, one line each, for: clear sky, 4 mm of rain, 25 mm of rain, 12 cm of snow. Put the program in `{file}`.{checked}",
+  "parts": {
+    "fourth": {
+      "python": "makes the type checker point at this function",
+      "go": "makes this function panic",
+      "else": "makes the compiler point at this function"
+    }
+  },
   "stdout": "sunglasses\numbrella\nraincoat\nboots, 12 cm\n"
 }

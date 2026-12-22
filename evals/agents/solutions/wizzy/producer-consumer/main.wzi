@@ -1,0 +1,46 @@
+struct Group {
+    gate: String
+    size: Int
+}
+
+struct Count {
+    visitors: Int
+    groups: Int
+}
+
+fn admit(gate: String, sizes: List<Int>, out: Channel<Group>) {
+    for size in sizes {
+        out.send(Group(gate: gate, size: size))
+    }
+}
+
+fn count(arrivals: Channel<Group>) -> Map<String, Count> {
+    var counts = Map<String, Count>()
+    while let Some(group) = arrivals.receive() {
+        let so_far = counts[group.gate] ?? Count(visitors: 0, groups: 0)
+        counts[group.gate] = Count(
+            visitors: so_far.visitors + group.size,
+            groups: so_far.groups + 1,
+        )
+    }
+    counts
+}
+
+fn describe(gate: String, counts: Map<String, Count>) -> String {
+    let count = counts[gate] ?? Count(visitors: 0, groups: 0)
+    "{gate} {count.visitors} in {count.groups} groups"
+}
+
+fn main() uses io {
+    let arrivals: Channel<Group> = channel(2)
+    let counts = scope {
+        let counter = spawn count(arrivals)
+        let north = spawn admit("north", [3, 5, 2], arrivals)
+        let south = spawn admit("south", [4, 1, 6, 7], arrivals)
+        north.join()
+        south.join()
+        arrivals.close()
+        counter.join()
+    }
+    print("{describe("north", counts)}, {describe("south", counts)}")
+}

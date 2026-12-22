@@ -1,0 +1,5 @@
+{
+  "prompt": "Write a program that reads words, one per line, from standard input until it ends and prints the groups of anagrams among them. Two words are anagrams when they are made of the same letters, ignoring case. Print one line per group, its words as given, in the order they were read and separated by single spaces. Leave out every word that has no anagram. The largest group comes first; groups of equal size come in the alphabetical order of their first words. Put the program in `{file}`.{checked}",
+  "stdin": "listen\ngarden\nsilent\nsteal\nDanger\nenlist\nstale\ntiger\nranged\n",
+  "stdout": "garden Danger ranged\nlisten silent enlist\nsteal stale\n"
+}
