@@ -1168,17 +1168,7 @@ fn bind_value(w: inout Walk, place: (Int, Int), found: Summary, row: Int) {
     lead(&w, InSlot(frame, slot), InValue(row))
 }
 
-/// Whether calling the value does nothing but perhaps allocate. A slot it is bound to answers with
-/// its type's row, which is all the program says of it.
-fn pure(found: Summary) -> Bool {
-    found.behavior | effect_rows.allocates == effect_rows.allocates
-        && Summary(..found, behavior: 0, allocating_defaults: []) == nothing()
-}
-
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
-    if pure(found) {
-        return
-    }
     let before = w.slots[place]
     let held = before ?? nothing()
     w.joined += breadth(held) + breadth(found)
