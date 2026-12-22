@@ -164,11 +164,7 @@ impl<'checked> Compiler<'checked> {
             self.frame_mut().holds_channels |= receiver_hold == CleanupHold::Lexical;
         }
         let field = self.tables(module).field_resolutions[&expr];
-        let call = move |this: &mut Self,
-                         function,
-                         pc,
-                         receiver,
-                         none_jump: Option<(usize, Option<Reg>)>| {
+        let call = move |this: &mut Self, function, pc, receiver, none_jump: Option<usize>| {
             let holder = if optional {
                 this.optional_receiver_ty(base).clone()
             } else {
