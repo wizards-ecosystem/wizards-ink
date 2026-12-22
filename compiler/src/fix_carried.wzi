@@ -1,0 +1,111 @@
+import loader.Outlined
+import token.TokenKind
+import tree
+
+pub struct Tokens {
+    source: Bytes
+    kinds: List<TokenKind>
+    starts: List<Int>
+    ends: List<Int>
+}
+
+/// The tokens formatting keeps: newlines and trivia are layout.
+pub fn tokens(outlined: Outlined) -> Tokens {
+    let syntax = outlined.syntax
+    var found = Tokens(
+        source: syntax.source,
+        kinds: List<TokenKind>(),
+        starts: List<Int>(),
+        ends: List<Int>(),
+    )
+    for index in 0..syntax.written_tokens {
+        let kind = syntax.tokens.kinds[index]
+        if !tree.is_trivia(kind) && kind != Newline && kind != Eof {
+            found.kinds.push(kind)
+            found.starts.push(syntax.tokens.starts[index])
+            found.ends.push(syntax.tokens.starts[index + 1])
+        }
+    }
+    found
+}
+
+/// The token an offset falls in or before, or the end.
+pub fn at(found: Tokens, offset: Int) -> Int {
+    var low = 0
+    var high = found.ends.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if found.ends[middle] <= offset {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    low
+}
+
+/// For each token of `after`, and its end, the token of `before` it was kept from: aligned by
+/// kind through a shortest edit script, and kept only where its text is unchanged.
+pub fn kept_from(before: Tokens, after: Tokens) -> List<Int?> {
+    let (n, m) = (before.kinds.len(), after.kinds.len())
+    var kept = List<Int?>()
+    for _ in 0..m + 1 {
+        kept.push(None)
+    }
+    kept[m] = Some(n)
+    // Myers' greedy search: `rows[d][i]` is the furthest `before` index on diagonal `2i - d`.
+    var rows = List<List<Int>>()
+    var edits = 0
+    loop {
+        var row = List<Int>()
+        for i in 0..edits + 1 {
+            var x = started(rows, edits, i)
+            var y = x - (2 * i - edits)
+            while x < n && y < m && before.kinds[x] == after.kinds[y] {
+                x += 1
+                y += 1
+            }
+            row.push(x)
+        }
+        rows.push(row)
+        let last = n - m + edits
+        if last >= 0 && last % 2 == 0 && last / 2 <= edits && row[last / 2] >= n {
+            break
+        }
+        edits += 1
+    }
+    var (x, y) = (n, m)
+    loop {
+        let i = (x - y + edits) / 2
+        let from = started(rows, edits, i)
+        while x > from {
+            x -= 1
+            y -= 1
+            let old = before.source[before.starts[x]..before.ends[x]]
+            if old == after.source[after.starts[y]..after.ends[y]] {
+                kept[y] = Some(x)
+            }
+        }
+        if edits == 0 {
+            return kept
+        }
+        if inserted(rows[edits - 1], edits, i) {
+            y -= 1
+        } else {
+            x -= 1
+        }
+        edits -= 1
+    }
+}
+
+fn started(rows: List<List<Int>>, edits: Int, i: Int) -> Int {
+    if edits == 0 {
+        return 0
+    }
+    let previous = rows[edits - 1]
+    if inserted(previous, edits, i) { previous[i] } else { previous[i - 1] + 1 }
+}
+
+fn inserted(previous: List<Int>, edits: Int, i: Int) -> Bool {
+    i == 0 || (i < edits && previous[i - 1] < previous[i])
+}

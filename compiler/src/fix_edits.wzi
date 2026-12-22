@@ -8,7 +8,7 @@ pub fn apply(text: String, edits: List<Edit>) -> Result<String, String> {
     var at = 0
     for edit in ordered {
         if edit.start < at || edit.end < edit.start || edit.end > original.len() {
-            return Err("overlapping-fixes")
+            return Err("overlapping fixes")
         }
         output.extend(original[at..edit.start])
         output.extend(edit.replacement.encode_utf8())

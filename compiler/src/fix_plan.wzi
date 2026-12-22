@@ -1,5 +1,6 @@
 import diagnostics
 import driver
+import fix_carried
 import fix_edits
 import format_check
 import query_accounting.Request
@@ -59,7 +60,7 @@ pub fn make(
                 continue
             }
             var edits = List<Edit>()
-            for issue in diagnostics.ordered(current.analysis.issues[index]) {
+            for issue in fixable(current, index) {
                 for fix in issue.fixits {
                     if fix.machine {
                         edits.extend(fix.edits)
@@ -181,14 +182,12 @@ pub fn make(
                 touched.add(index)
             }
         } else {
-            let issues = diagnostics
-                .ordered(current.analysis.issues[index])
-                .filter(
-                    fn(issue) {
-                        issue.code == "noncanonical-name"
-                            || issue.fixits.any(fn(fix) { fix.machine })
-                    },
-                )
+            let issues = fixable(current, index).filter(
+                fn(issue) {
+                    issue.code == "noncanonical-name"
+                        || issue.fixits.any(fn(fix) { fix.machine })
+                },
+            )
             if issues.len() > 0 {
                 withheld.push(
                     Withheld(
@@ -236,46 +235,66 @@ pub fn make(
     Ok(Plan(changes, withheld))
 }
 
+/// The issues whose fixes apply: in a module that does not parse or lower, only those that say so.
+fn fixable(snapshot: Snapshot, index: Int) -> List<Diagnostic> {
+    let shown = snapshot.modules[index].outlined.shown
+    diagnostics.ordered(
+        if shown.len() > 0 { shown } else { snapshot.analysis.issues[index] },
+    )
+}
+
 fn safe(before: Snapshot, after: Snapshot, complete: Bool) -> Result<(), Refusal> {
     for index in 0..after.count {
-        if after.modules[index].key.package != "" {
+        let module = after.modules[index]
+        if module.key.package == ""
+            && fixable(after, index).any(
+                fn(issue) { issue.fixits.any(fn(fix) { fix.machine }) },
+            ) {
+            return Err(
+                refused(
+                    "fixes-do-not-settle",
+                    "formatting reintroduced a machine-applicable fix; nothing was written",
+                ),
+            )
+        }
+    }
+    for index in 0..after.count {
+        let module = after.modules[index]
+        if module.key.package != "" {
             continue
         }
-        let changed =
-            after.modules[index].outlined.text != before.modules[index].outlined.text
-        var previous = Set<(String, Int, Int)>()
-        if !changed {
-            for issue in diagnostics.ordered(before.analysis.issues[index]) {
-                if !issue.warning {
-                    previous.add((issue.code, issue.start, issue.end))
-                }
+        let issues = diagnostics.ordered(after.analysis.issues[index])
+        if complete && issues.any(fn(issue) { issue.code == "noncanonical-name" }) {
+            return Err(
+                refused(
+                    "not-renamable",
+                    "the noncanonical name in {module.path} has no safe canonical spelling. Nothing was written.",
+                ),
+            )
+        }
+        let errors = issues.filter(fn(issue) { !issue.warning })
+        if errors.len() == 0 {
+            continue
+        }
+        let old = fix_carried.tokens(before.modules[index].outlined)
+        let new = fix_carried.tokens(module.outlined)
+        let kept = fix_carried.kept_from(old, new)
+        var known = Set<(String, Int?)>()
+        for issue in before.analysis.issues[index] {
+            if !issue.warning {
+                known.add((issue.code, Some(fix_carried.at(old, issue.start))))
             }
         }
-        for issue in diagnostics.ordered(after.analysis.issues[index]) {
-            if !issue.warning
-                && (changed || !previous.contains((issue.code, issue.start, issue.end))) {
+        for issue in errors {
+            if !known.contains((issue.code, kept[fix_carried.at(new, issue.start)])) {
+                let (line, column) = diagnostics.scalar_position(
+                    after.units[index],
+                    issue.start,
+                )
                 return Err(
                     refused(
                         "fix-left-an-error",
-                        "the fixes would leave error[{issue.code}] in {after.modules[index].path}. Nothing was written.",
-                    ),
-                )
-            }
-            if complete && issue.code == "noncanonical-name" {
-                return Err(
-                    refused(
-                        "not-renamable",
-                        "the noncanonical name in {after.modules[index].path} has no safe canonical spelling. Nothing was written.",
-                    ),
-                )
-            }
-        }
-        for issue in diagnostics.ordered(after.analysis.issues[index]) {
-            if issue.fixits.any(fn(fix) { fix.machine }) {
-                return Err(
-                    refused(
-                        "fixes-do-not-settle",
-                        "formatting reintroduced a machine-applicable fix; nothing was written",
+                        "the fixes would leave error[{issue.code}] at {module.path}:{line + 1}:{column + 1}, which the file did not have there: a fix-it is wrong. Nothing was written.",
                     ),
                 )
             }
