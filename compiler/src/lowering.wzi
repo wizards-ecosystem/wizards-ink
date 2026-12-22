@@ -20,10 +20,10 @@ struct Lowering {
     found: List<Diagnostic>
 }
 
-/// Every lowering complaint about a tree with no syntax diagnostics, in tree order.
 pub let invalid_assign_target =
     "only a variable, a field path, an index, or a tuple of those can be assigned"
 
+/// Every lowering complaint about a tree with no syntax diagnostics, in tree order.
 pub fn diagnostics(s: Syntax) -> List<Diagnostic> {
     var l = Lowering(s, found: [])
     for index in 0..l.s.tree.kinds.len() {
