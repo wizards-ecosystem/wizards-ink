@@ -7,6 +7,7 @@ use crate::code::{
 use crate::ids::{Close, MainAbi, StructId};
 use crate::types::{Context, Event, falls_through, frame_points, walk};
 
+use super::traits::{Found, Trait};
 use super::{Body, CodeLocation, InvalidBytecode, Program};
 
 /// Each body's frames checked in one pass, every operand against its types ([ADR-0228] item 3), and
@@ -14,7 +15,8 @@ use super::{Body, CodeLocation, InvalidBytecode, Program};
 pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode> {
     let context = program.context();
     entries(program, &context)?;
-    dictionaries(program, &context)?;
+    let mut found = Found::default();
+    dictionaries(program, &context, &mut found)?;
     #[cfg(not(target_family = "wasm"))]
     let declared = super::hosts::Declared::new(program);
     let typings = program
@@ -23,12 +25,13 @@ pub(super) fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidB
         .enumerate()
         .map(|(id, body)| {
             let site = CodeLocation::in_body(id);
-            let typing = body_types(&context, body, site)?;
+            let typing = body_types(&context, body, site, &mut found)?;
             #[cfg(not(target_family = "wasm"))]
             declared.check(program, &context, body, &typing, site)?;
             Ok::<_, InvalidBytecode>(typing)
         })
         .collect::<Result<_, _>>()?;
+    super::traits::verify(program, &context, found)?;
     Ok((typings, context.types.into_inner()))
 }
 
@@ -216,7 +219,11 @@ fn takes(
 /// every bound call's arm is its interface's conformance in slot order, and its implementation,
 /// matched against the requirement at that conformance's arguments and then its bounds'
 /// dictionaries, returns the requirement's result there.
-fn dictionaries(program: &Program, context: &Context<'_>) -> Result<(), InvalidBytecode> {
+fn dictionaries(
+    program: &Program,
+    context: &Context<'_>,
+    found: &mut Found,
+) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     let mut arities: HashMap<u32, usize> = HashMap::new();
     let mut by_interface: HashMap<u32, Vec<usize>> = HashMap::new();
@@ -265,13 +272,13 @@ fn dictionaries(program: &Program, context: &Context<'_>) -> Result<(), InvalidB
             "a bound call has an arm for each conformance of its interface",
         )?;
         for (&arm, &conformance) in declared.arms.iter().zip(conformances) {
-            arm_matches(program, context, declared, arm, conformance).map_err(|invariant| {
-                InvalidBytecode {
+            let (body, binding) = arm_matches(program, context, declared, arm, conformance)
+                .map_err(|invariant| InvalidBytecode {
                     body: None,
                     pc: None,
                     invariant,
-                }
-            })?;
+                })?;
+            found.arms.push((conformance, body, binding));
         }
     }
     Ok(())
@@ -283,7 +290,7 @@ fn arm_matches(
     declared: &crate::code::BoundCallDecl,
     arm: u32,
     conformance: usize,
-) -> Result<(), &'static str> {
+) -> Result<(BodyId, Binding), &'static str> {
     const MISMATCH: &str = "a bound call's arm takes and returns its requirement's types";
     let conformance = &program.conformances[conformance];
     let function = program
@@ -291,11 +298,12 @@ fn arm_matches(
         .get(arm as usize)
         .ok_or("a bound call's arms name existing declarations")?
         .function;
-    let body = program
+    let id = *program
         .fns
         .get(function.0 as usize)
-        .and_then(|body| program.bodies.get(body.0 as usize))
+        .filter(|id| (id.0 as usize) < program.bodies.len())
         .ok_or("a dictionary declaration names an existing function")?;
+    let body = program.body(id);
     let mut types = context.types.borrow_mut();
     let at = Binding::of(&conformance.args);
     let mut expected = declared
@@ -337,7 +345,7 @@ fn arm_matches(
     }
     let returned = types.instantiate(body.result, &binding).ok_or(MISMATCH)?;
     if types.within(returned, result) {
-        Ok(())
+        Ok((id, binding))
     } else {
         Err(MISMATCH)
     }
@@ -347,7 +355,9 @@ fn body_types(
     context: &Context<'_>,
     body: &Body,
     site: CodeLocation,
+    found: &mut Found,
 ) -> Result<Typing, InvalidBytecode> {
+    let id = BodyId(site.body.expect("a body's site"));
     let points = frame_points(&body.code);
     let required = points
         .into_iter()
@@ -357,12 +367,19 @@ fn body_types(
         body.frames.iter().map(|frame| frame.pc).eq(required),
         "frames name every branch target and instruction after an end",
     )?;
+    let mut asked = Vec::new();
     let walked = walk(
         context,
         body,
         &body.frames,
         |event| match event {
-            Event::Before(pc, state) => operands(context, body, state, pc),
+            Event::Before(pc, state) => {
+                super::traits::asked(&context.types.borrow(), body.code[pc], state, &mut asked);
+                found
+                    .asked
+                    .extend(asked.drain(..).map(|(ty, wanted)| (id, pc, ty, wanted)));
+                operands(context, body, state, pc)
+            }
             Event::Arrives(state, frame) => within(context, body, state, frame)
                 .then_some(())
                 .ok_or("the types that fall into a frame are within it"),
@@ -388,6 +405,18 @@ fn body_types(
             "non-results and scalar results have no ownership",
         )?;
     }
+    for (pc, op) in body.code.iter().enumerate() {
+        if let Op::MapLit(..) | Op::Set(_) = op
+            && let Some(made) = walked.typing.results[pc].and_then(Type::id)
+            && let Shape::Map(key, _) | Shape::Set(key) = context.types.borrow().shape(made)
+        {
+            found.asked.push((id, pc, *key, Trait::Hash));
+        }
+    }
+    let uses = walked.uses.into_iter();
+    found
+        .uses
+        .extend(uses.map(|(pc, generic, binding)| (id, pc, generic, binding)));
     Ok(walked.typing)
 }
 

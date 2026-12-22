@@ -890,6 +890,15 @@ fn step(
             produced = state.take(program, source.place.root, &[], &[], site)?;
         }
         Op::Assign(_, source) | Op::Load(_, source) | Op::ReadPath(_, source) => {
+            site.require(
+                source.mode != Mode::Move
+                    || class != Class::None
+                    || !matches!(
+                        program.paths[source.place.path as usize].last(),
+                        Some(Proj::Index(_))
+                    ),
+                "a move out of a list takes an element that owns something",
+            )?;
             let value = state.operand(program, source, class, site)?;
             site.require(value.class == class, CLASS)?;
             produced = value;

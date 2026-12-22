@@ -9,12 +9,14 @@ use crate::ids::{BuiltinId, EnumId, StructId};
 use crate::language::{self, Nominal};
 use crate::numeric::{FloatKind, IntKind, NumKind};
 use crate::prelude::OPTION;
-use crate::run_world::{RunEnum, RunStruct};
+use crate::run_world::{RunDomains, RunEnum, RunStruct};
 
 /// A builtin's declared signature: how many type variables, and its parameters and result over them.
 #[derive(Clone, Debug)]
 pub struct Signature {
     pub generics: u32,
+    /// The trait each bounded type variable has.
+    pub bounds: Vec<(u32, &'static str)>,
     pub params: Vec<TypeId>,
     pub result: TypeId,
 }
@@ -53,8 +55,13 @@ fn catalogue() -> &'static Catalogue {
                 let mut read =
                     |written: &str| parse(&mut types, row.line, written, &vars, row.module);
                 let params = row.params.iter().map(|param| read(param)).collect();
+                let bounds = (0..)
+                    .zip(&row.generics)
+                    .filter_map(|(index, generic)| Some((index, generic.split_once(':')?.1.trim())))
+                    .collect();
                 Signature {
                     generics: vars.len() as u32,
+                    bounds,
                     params,
                     result: read(&row.result),
                 }
@@ -121,6 +128,7 @@ pub fn signature(types: &mut Types, builtin: usize) -> Option<Signature> {
     let mut copied = HashMap::new();
     Some(Signature {
         generics: declared.generics,
+        bounds: declared.bounds.clone(),
         params: declared
             .params
             .iter()
@@ -169,6 +177,35 @@ pub fn world(types: &mut Types) -> (Vec<RunStruct>, Vec<RunEnum>) {
         }
     }
     (structs, enums)
+}
+
+/// Whether the prelude's `Arena` and `Graph`, which show as domains, have the shapes showing reads.
+pub fn holds_domains(types: &mut Types, structs: &[RunStruct], domains: RunDomains) -> bool {
+    let of = |id: StructId, names: &[&str], generics: u32, fields: &[TypeId]| {
+        structs.get(id.0 as usize).is_some_and(|info| {
+            info.generics == generics && info.fields == names && info.field_types == fields
+        })
+    };
+    let int = types.intern(Shape::Int);
+    let ints = types.intern(Shape::List(int));
+    let lists = types.intern(Shape::List(ints));
+    let tag = types.intern(Shape::Fixed(IntKind::U32));
+    let [first, second] = [0, 1].map(|index| types.intern(Shape::Param(index)));
+    let slot = types.intern(Shape::Enum(OPTION, vec![first]));
+    let values = types.intern(Shape::List(slot));
+    let [nodes, links] =
+        [first, second].map(|value| types.intern(Shape::Struct(domains.arena, vec![value])));
+    of(
+        domains.arena,
+        &["tag", "marks", "values", "vacant", "live"],
+        1,
+        &[tag, ints, values, ints, int],
+    ) && of(
+        domains.graph,
+        &["nodes", "links", "ends", "outgoing", "incoming"],
+        2,
+        &[nodes, links, ints, lists, lists],
+    )
 }
 
 /// The catalogue's entry `id` as an entry of `types`.

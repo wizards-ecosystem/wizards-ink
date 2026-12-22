@@ -2,8 +2,8 @@ use wizir::verify::{InvalidBytecode, verify};
 
 use wizir::builtin::Builtin;
 use wizir::code::{
-    Body, BodyId, Callee, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
-    FailureSiteKind, Frame, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
+    Body, BodyId, Callee, CaptureSrc, CleanupDrop, CleanupPlan, FailureProbe, FailureProbePhase,
+    FailureSiteKind, Frame, Mode, Op, Operand, OwnershipClass, ParamMode, Place, PlanKind, Program, Proj,
     Reg, Root, Shape, Type, TypeId, Types, Typing, local_operand, local_place,
 };
 use wizir::ids::{BuiltinId, Close, FnId, ModuleId};
@@ -739,7 +739,7 @@ fn stored_task(program: &mut Program) {
                 root: Root::Local(closure),
                 path: 0,
             },
-            mode: wizir::code::Mode::Move,
+            mode: Mode::Move,
         },
     );
     replace(program, ("main", at), store);
@@ -861,7 +861,7 @@ fn stale_cell(program: &mut Program) {
                     root: Root::Local(cell),
                     path: 0,
                 },
-                mode: wizir::code::Mode::Copy,
+                mode: Mode::Copy,
             },
         ),
         plan,
@@ -910,6 +910,123 @@ const SPAWNED: &str = "resource Token {\n name: String\n}\n\
      fn main() uses io {\n let t = Token(name: \"a\")\n scope {\n let _ = spawn hold(t)\n }\n print(\"after\")\n}\n";
 const SCOPED: &str = "fn work() -> Int {\n 7\n}\n\
      fn main() uses io {\n scope {\n let _ = spawn work()\n }\n print(\"after\")\n}\n";
+
+const TWO_PLACES: &str = "fn both(a: inout List<Int>, b: inout Int) {\n a.push(1)\n b = 2\n}\n\
+     fn main() uses io {\n var xs = [1]\n var ys = [1]\n both(&xs, &ys[0])\n print(\"{xs} {ys}\")\n}\n";
+const SHARED_CALL: &str = "fn bump(x: inout Int, f: fn()) {\n f()\n x = 5\n}\n\
+     fn main() uses io {\n var xs = [1]\n var ys = [1]\n bump(&ys[0], fn() { xs.push(2) })\n\
+     print(\"{xs} {ys}\")\n}\n";
+const SHARED_READ: &str = "fn total(xs: read List<Int>) -> Int {\n xs.len()\n}\n\
+     fn twice(f: fn() uses io) uses io {\n f()\n f()\n}\n\
+     fn main() uses io {\n var xs = [1, 2]\n twice(fn() { print(\"{total(xs)}\") })\n\
+     twice(fn() { xs.push(3) })\n print(\"{total(xs)}\")\n}\n";
+const TWICE_SHARED: &str = "fn twice(f: fn()) {\n f()\n f()\n}\n\
+     fn keep(f: fn()) {\n let kept = [f]\n let _ = kept.len()\n}\n\
+     fn main() uses io {\n var n = 0\n twice(fn() { n = n + 1 })\n keep(fn() { let _ = 1 })\n print(\"{n}\")\n}\n";
+const CALLBACK: &str = "pub enum BindError {\n Failed(Int64)\n}\n\
+     pub fn from_code(code: Int64) -> BindError {\n BindError.Failed(code)\n}\n\
+     binding lib from \"libx\" {\n abi c\n trust trusted-native\n affinity any\n twin none\n error BindError\n\n\
+     fn each(visit: fn(Int) -> Int) -> Int\n symbol \"lib_each\"\n returns value\n callbacks visit via 1 abort 1\n reentrancy none\n}\n\
+     fn main() uses io {\n print(\"{lib.each(fn(n: Int) -> Int { n + 1 })}\")\n}\n";
+const METER: &str = "resource Meter {\n counts: List<Int>\n}\n\
+     fn close(m: Meter) uses io {\n match m {\n Meter(counts: counts) => print(\"closed {counts.len()}\")\n }\n}\n\
+     fn main() uses io {\n let m = Meter(counts: [1, 2])\n let i = 0\n print(\"{m.counts[i]}\")\n}\n";
+const LABELLED: &str = "struct Label {\n text: String\n}\n\
+     fn label(limit: Int) -> Label {\n Label(text: \"at {limit}\")\n}\n\
+     fn main() uses io {\n print(label(1).text)\n match supervise restart(limit: 2) {\n 7\n } {\n\
+     Ok(value) => print(\"{value}\")\n Err(fault) => print(fault.summary())\n }\n}\n";
+const COMPARED: &str = "fn noop(n: Int) -> Int {\n n\n}\n\
+     fn same<T: Eq>(a: T, b: T) -> Bool {\n a == b\n}\n\
+     fn main() uses io {\n print(\"{noop(1)} {same(7, 8)}\")\n let xs = [17, 18]\n print(\"{xs.sorted().len()}\")\n}\n";
+const SIBLINGS: &str = "struct Pair {\n left: List<Int>\n right: List<Int>\n}\n\
+     fn both(a: inout List<Int>, b: inout Int, f: fn()) {\n f()\n a.push(1)\n b = 2\n}\n\
+     fn main() uses io {\n var p = Pair(left: [1], right: [2])\n var ys = [5]\n\
+     both(&p.left, &ys[0], fn() { p.right.push(p.right.len()) })\n print(\"{p.left} {p.right} {ys}\")\n}\n";
+
+/// The function an image's code calls by `name`.
+fn function_of(program: &Program, name: &str) -> FnId {
+    let named = |&body: &BodyId| program.bodies[body.0 as usize].name == name;
+    let index = program.fns.iter().position(named);
+    FnId(index.unwrap_or_else(|| panic!("no function {name}")) as u32)
+}
+
+/// `main`'s call of `from` calls `to` instead.
+fn call_instead(program: &mut Program, from: &str, to: &str) {
+    let (from, to) = (function_of(program, from), function_of(program, to));
+    for op in &mut body_named(program, "main").code {
+        if let Op::Call(_, Callee::Fn(id), ..) = op
+            && *id == from
+        {
+            *id = to;
+        }
+    }
+}
+
+/// The first whole counted value the first closure body loads from a capture, or `main` from a
+/// cell, is loaded by `mode`.
+fn load_cell(program: &mut Program, captured: bool, mode: Mode) {
+    let whole = |body: &Body, operand: Operand| {
+        operand.has_empty_path()
+            && match operand.place.root {
+                Root::Capture(_) => captured,
+                Root::Local(reg) => !captured && body.cells.contains(&reg),
+            }
+    };
+    for body in &mut program.bodies {
+        for pc in 0..body.code.len() {
+            if let Op::Load(dst, mut operand) = body.code[pc]
+                && whole(body, operand)
+                && body.result_ownership[pc] == OwnershipClass::Counted
+            {
+                operand.mode = mode;
+                body.code[pc] = Op::Load(dst, operand);
+                return;
+            }
+        }
+    }
+    panic!("no load of a cell");
+}
+
+/// Each integer literal of `from` in `main` is a function value instead.
+fn functions_for(program: &mut Program, from: [i64; 2]) {
+    let function = function_of(program, "noop");
+    let main = body_named(program, "main");
+    for (op, class) in main.code.iter_mut().zip(&mut main.result_ownership) {
+        if let Op::Int(dst, value) = *op
+            && from.contains(&value)
+        {
+            *op = Op::FnRef(dst, function);
+            *class = OwnershipClass::Counted;
+        }
+    }
+}
+
+/// An `Int` element of a resource's list moves out and is written back, the write's plan naming
+/// the vacancy the move leaves.
+fn scalar_vacancy(program: &mut Program) {
+    let main = index_of(program, "main");
+    let body = &program.bodies[main];
+    let indexed = |place: Place| {
+        matches!(program.paths[place.path as usize].last(), Some(Proj::Index(_)))
+    };
+    let at = body
+        .code
+        .iter()
+        .position(|op| matches!(*op, Op::Load(_, operand) if indexed(operand.place)))
+        .expect("the element's load");
+    let Op::Load(dst, mut operand) = body.code[at] else {
+        unreachable!()
+    };
+    let mut plan = program.cleanups[body.unwind[at] as usize].clone();
+    plan.vacancies.push(operand.place);
+    program.cleanups.push(plan);
+    let plan = program.cleanups.len() as u32 - 1;
+    operand.mode = Mode::Move;
+    replace(program, ("main", at), Op::Load(dst, operand));
+    let source = Operand::new(Root::Local(dst), Mode::Copy);
+    let write = Op::WritePath(operand.place, source);
+    insert(program, ("main", at + 1), write, plan, None);
+}
 
 enum Change {
     Program(fn(&mut Program)),
@@ -1470,67 +1587,222 @@ fn every_route_to_a_mistyped_register_is_refused() {
             Refused("a spawn runs inside a scope its body entered"),
         ),
         (
+            "a borrow of a whole shared capture",
+            SHARED_READ,
+            Changes(|program| load_cell(program, true, Mode::Borrow)),
+            Refused("a borrow names a local place"),
+        ),
+        (
+            "a shared capture moved out by a closure that runs twice",
+            SHARED_READ,
+            Changes(|program| load_cell(program, true, Mode::Move)),
+            Refused("a move never takes a whole shared cell"),
+        ),
+        (
+            "a shared cell moved out by the body that made it",
+            SHARED_READ,
+            Changes(|program| load_cell(program, false, Mode::Move)),
+            Refused("a move never takes a whole shared cell"),
+        ),
+        (
+            "two inout places of one call, one inside the other",
+            TWO_PLACES,
+            Changes(|program| {
+                let pair = program.writebacks.iter_mut().find(|places| places.len() == 2);
+                let pair = pair.expect("the call's places");
+                pair[1].source.place.root = pair[0].source.place.root;
+            }),
+            Refused("the inout places of one call do not overlap"),
+        ),
+        (
+            "an inout place in a cell the call's closure writes",
+            SHARED_CALL,
+            Changes(|program| {
+                let cell = body_named(program, "main").cells[0];
+                let places = program.writebacks.iter_mut().flatten();
+                let element = places
+                    .map(|writeback| &mut writeback.source.place)
+                    .find(|place| {
+                        matches!(program.paths[place.path as usize].last(), Some(Proj::Index(_)))
+                    })
+                    .expect("the element's place");
+                element.root = Root::Local(cell);
+            }),
+            Refused("no closure a call takes reaches one of the call's inout places"),
+        ),
+        (
+            "a closure that shares a cell passed to a function that keeps it",
+            TWICE_SHARED,
+            Changes(|program| call_instead(program, "twice", "keep")),
+            Refused("a closure that shares a cell is only called, or passed to a function that only calls it, while the cell lives"),
+        ),
+        (
+            "a closure that writes its own copy of a cell",
+            SHARED_CALL,
+            Changes(|program| {
+                for source in program.captures.iter_mut().flatten() {
+                    if let CaptureSrc::Shared(root) = *source {
+                        *source = CaptureSrc::Boxed(root);
+                    }
+                }
+            }),
+            Refused("a closure never writes a cell that holds its own copy"),
+        ),
+        (
+            "a callback whose declaration passes another type",
+            CALLBACK,
+            Changes(|program| {
+                use wizir::foreign::binding::{Cross, Scalar};
+                let binding = std::sync::Arc::make_mut(&mut program.bindings[0].binding);
+                let Cross::Callback(callback) = &mut binding.functions[0].params[0] else {
+                    panic!("a callback");
+                };
+                callback.params[0] = Scalar::Float;
+            }),
+            Refused("a host call's operands are what its declaration member takes"),
+        ),
+        (
+            "a user struct named as the prelude's arena",
+            BOXED,
+            Changes(|program| {
+                let holder = |info: &wizir::run_world::RunStruct| info.name.ends_with("Holder");
+                let holder = program.world.structs.iter().position(holder);
+                let id = wizir::ids::StructId(holder.expect("the struct") as u32);
+                program.world.domains.as_mut().expect("the prelude's domains").arena = id;
+            }),
+            Malformed("the image's domains are the prelude's Arena and Graph"),
+        ),
+        (
+            "a vacancy left by an element that owns nothing",
+            METER,
+            Changes(scalar_vacancy),
+            Refused("a move out of a list takes an element that owns something"),
+        ),
+        (
+            "a restart policy that is another struct",
+            LABELLED,
+            Changes(|program| call_instead(program, "restart", "label")),
+            Refused("a restart policy is one Int limit"),
+        ),
+        (
+            "function values compared by generic code",
+            COMPARED,
+            Changes(|program| functions_for(program, [7, 8])),
+            Refused("a value that is compared, ordered, hashed or shown has the trait for it"),
+        ),
+        (
+            "function values sorted by a builtin",
+            COMPARED,
+            Changes(|program| functions_for(program, [17, 18])),
+            Refused("a value that is compared, ordered, hashed or shown has the trait for it"),
+        ),
+        (
+            "a call's closure reaches a sibling of its inout place",
+            SIBLINGS,
+            Changes(|_| {}),
+            Prints("[1, 1] [2, 1] [2]\n"),
+        ),
+        (
             "an image runs to its output",
             "fn main() uses io {\n print(\"hello\")\n}\n",
             Changes(|_| {}),
             Prints("hello\n"),
         ),
     ];
-    for (name, source, change, outcome) in rows {
-        let mut program = crate::vm::seeds::compile_source(source);
-        assert_eq!(verify_program(&program), Ok(()), "{name} before");
+    let failures: Vec<String> = rows
+        .iter()
+        .filter_map(|(name, source, change, outcome)| {
+            let wrong = outcome_differs(source, change, outcome)?;
+            Some(format!("{name}: {wrong}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// How the mutated image fares other than `outcome` says; one that runs does so on the VM and as
+/// native code.
+fn outcome_differs(source: &str, change: &Change, outcome: &Outcome) -> Option<String> {
+    let mutated = |mut program: Program| {
+        assert_eq!(verify_program(&program), Ok(()), "{source}");
         let bytes = match change {
-            Changes(mutate) => {
+            Change::Program(mutate) => {
                 mutate(&mut program);
-                wizir::image::encode(&program).unwrap_or_else(|error| panic!("{name}: {error}"))
+                wizir::image::encode(&program).unwrap_or_else(|error| panic!("{error}: {source}"))
             }
-            Bytes(corrupt) => {
+            Change::Bytes(corrupt) => {
                 let (mut bytes, fields) = wizir::image::encode_fields(&program).unwrap();
                 corrupt(&mut bytes, &fields);
                 bytes
             }
         };
-        let decoded = wizir::image::decode(&bytes);
-        match (outcome, decoded) {
-            (Refused(invariant), Err(ImageError::Unverified(error))) => {
-                assert_eq!(error.invariant, *invariant, "{name}");
-            }
-            (Malformed(expected), Err(ImageError::Malformed { reason, .. })) => {
-                assert_eq!(reason, *expected, "{name}");
-            }
-            (UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
-                assert_eq!(version, *expected, "{name}");
-            }
-            (Traps(_) | Prints(_), Ok(decoded)) => {
-                let launch = wizexec::authority::Launch::unflagged_for(&decoded);
-                let mut driver = wizexec::runtime::SimulationDriver::with_profile(
-                    crate::interp::eval::TEST_SEED,
-                    wizexec::execution::ExecutionProfile::default(),
-                );
-                let run = crate::vm::run_compiled_main(
-                    &decoded,
-                    &launch,
-                    &mut driver,
-                    wizexec::execution::ExecutionProfile::default(),
-                );
-                match outcome {
-                    Traps(message) => assert!(
-                        run.failure
-                            .as_deref()
-                            .is_some_and(|failure| failure.contains(message)),
-                        "{name}: {:?}",
-                        run.failure
-                    ),
-                    Prints(expected) => {
-                        assert!(run.failure.is_none(), "{name}: {:?}", run.failure);
-                        assert_eq!(driver.stdout_text(), *expected, "{name}");
-                    }
-                    _ => unreachable!("a run outcome"),
-                }
-            }
-            (_, other) => panic!("{name}: {:?}", other.map(drop)),
+        wizir::image::decode(&bytes)
+    };
+    let decoded = mutated(crate::vm::seeds::compile_source(source));
+    let expected = match (outcome, &decoded) {
+        (Outcome::Refused(expected), Err(ImageError::Unverified(error))) => {
+            return (error.invariant != *expected).then(|| error.to_string());
         }
-    }
+        (Outcome::Malformed(expected), Err(ImageError::Malformed { reason, .. })) => {
+            return (reason != expected).then(|| (*reason).to_string());
+        }
+        (Outcome::UnknownVersion(expected), Err(ImageError::UnknownVersion(version))) => {
+            return (version != expected).then(|| format!("version {version}"));
+        }
+        (Outcome::Traps(_) | Outcome::Prints(_), Ok(_)) => outcome,
+        (_, Ok(_)) => return Some("accepted".to_string()),
+        (_, Err(error)) => return Some(format!("{error:?}")),
+    };
+    let vm = ran(|driver, profile| {
+        let program = decoded.as_ref().expect("an accepted image");
+        let launch = wizexec::authority::Launch::unflagged_for(program);
+        crate::vm::run_compiled_main(program, &launch, driver, profile)
+    });
+    #[cfg(target_family = "wasm")]
+    let runs = [("the VM", vm)];
+    #[cfg(not(target_family = "wasm"))]
+    let runs = [
+        ("the VM", vm),
+        (
+            "native code",
+            ran(|driver, profile| {
+                let program = mutated(crate::vm::seeds::compile_mono_source(source))
+                    .expect("an accepted monomorphized image");
+                let record = wizexec::authority::record::LaunchRecord {
+                    launch: wizexec::authority::Launch::unflagged_for(&program),
+                    profile,
+                };
+                let loaded = wizgen::load(&program, &record).expect("native code");
+                loaded.run(driver)
+            }),
+        ),
+    ];
+    runs.into_iter()
+        .find(|(_, (stdout, failure))| match expected {
+            Outcome::Traps(message) => !failure
+                .as_ref()
+                .is_some_and(|failure| failure.contains(*message)),
+            Outcome::Prints(expected) => failure.is_some() || stdout != *expected,
+            _ => unreachable!("a run outcome"),
+        })
+        .map(|(engine, ran)| format!("{engine} {ran:?}"))
+}
+
+fn ran(
+    run: impl FnOnce(
+        &mut wizexec::runtime::SimulationDriver,
+        wizexec::execution::ExecutionProfile,
+    ) -> wizexec::interp::RunOutcome,
+) -> (String, Option<String>) {
+    let profile = wizexec::execution::ExecutionProfile::default();
+    let mut driver = wizexec::runtime::SimulationDriver::with_profile(
+        crate::interp::eval::TEST_SEED,
+        profile,
+    );
+    let outcome = run(&mut driver, profile);
+    (
+        driver.stdout_text(),
+        outcome.failure.or(outcome.entry_error),
+    )
 }
 
 #[test]

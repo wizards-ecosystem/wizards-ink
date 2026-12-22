@@ -120,7 +120,7 @@ pub type Reg = u32;
 pub struct BodyId(pub u32);
 
 /// Where a place is rooted.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Root {
     Local(u32),
     Capture(u32),
@@ -176,7 +176,7 @@ impl Operand {
 }
 
 /// One step of a place: `p.x`, `xs[i]`, `m[k]`, `xs[a..b]`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Proj {
     Field(u32),
     /// A payload of an enum value of that variant, which the engine checks it is.

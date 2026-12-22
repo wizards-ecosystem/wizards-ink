@@ -412,10 +412,7 @@ fn references(program: &Program) -> Result<(), &'static str> {
                 world.fault_kind,
             ]
             .into_iter()
-            .all(|id| (id.0 as usize) < enums)
-            && world
-                .domains
-                .is_none_or(|domains| struct_id(domains.arena) && struct_id(domains.graph)),
+            .all(|id| (id.0 as usize) < enums),
         "the prelude's types are in the type tables",
     )?;
     require(
@@ -841,6 +838,11 @@ impl Reader<'_> {
             )
         {
             return self.fail("the prelude's type ids are this toolchain's");
+        }
+        if let Some(domains) = world.domains
+            && !crate::types::catalogue::holds_domains(&mut self.types, &world.structs, domains)
+        {
+            return self.fail("the image's domains are the prelude's Arena and Graph");
         }
         Ok(world)
     }

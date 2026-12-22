@@ -5,6 +5,8 @@ pub(crate) mod hosts;
 mod initialization;
 mod ownership;
 mod places;
+mod sharing;
+mod traits;
 mod types;
 
 use std::cell::RefCell;
@@ -12,9 +14,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::code::{
-    Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
+    Access, Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Types, Typing,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Types, Typing,
     Writeback, binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries,
     is_panic_boundary, local_operand, operand, unary,
 };
@@ -566,6 +568,35 @@ impl BodyVerifier<'_> {
         )
     }
 
+    /// Another holder of a cell reads it at any later call, so a move never empties one.
+    fn keeps_cells(&self, op: Op) -> Result<(), InvalidBytecode> {
+        let shared = |root| match root {
+            Root::Local(reg) => self.body.cells.binary_search(&reg).is_ok(),
+            Root::Capture(index) => {
+                self.body.captures[index as usize].storage == CaptureStorage::Cell
+            }
+        };
+        let empties = |operand: Operand| {
+            operand.mode == Mode::Move && operand.has_empty_path() && shared(operand.place.root)
+        };
+        let empties = match op {
+            Op::Load(_, source) | Op::Decompose(_, source, _) => empties(source),
+            Op::Closure(_, _, captures) => {
+                self.program.captures[captures as usize]
+                    .iter()
+                    .any(|&capture| matches!(capture, CaptureSrc::Snapshot(source) if empties(source)))
+            }
+            _ if self.body.cells.is_empty() => false,
+            _ => op
+                .effects(self.program.tables())
+                .accesses
+                .iter()
+                .any(|&(reg, access)| matches!(access, Access::Take(_)) && shared(Root::Local(reg))),
+        };
+        self.site
+            .require(!empties, "a move never takes a whole shared cell")
+    }
+
     fn window(&self, start: Reg, count: u32) -> Result<(), InvalidBytecode> {
         self.site.require(
             start
@@ -679,13 +710,11 @@ impl BodyVerifier<'_> {
             Op::Load(dst, operand!(root, path, mode)) => {
                 self.reg(dst)?;
                 self.root(root)?;
-                if path != 0 {
-                    self.path(path)?;
-                    self.site.require(
-                        mode != Mode::Borrow || matches!(root, Root::Local(_)),
-                        "projected borrows name local places",
-                    )?;
-                }
+                self.path(path)?;
+                self.site.require(
+                    mode != Mode::Borrow || matches!(root, Root::Local(_)),
+                    "a borrow names a local place",
+                )?;
             }
             Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Copy | Mode::Move)) => {
                 self.root(root)?;
@@ -919,6 +948,7 @@ impl BodyVerifier<'_> {
         for writeback in writebacks {
             self.writeback(writeback, count, &mut parameters)?;
         }
+        self.places_apart(writebacks)?;
         self.site.require(
             parameters.len() == expected.len()
                 && expected.iter().all(|param| parameters.contains(param)),
@@ -943,6 +973,37 @@ impl BodyVerifier<'_> {
             )?;
         }
         Ok(())
+    }
+
+    /// Native code addresses every inout place before the call and writes through the addresses after
+    /// it, so nothing the call or an earlier write changes selects one or lies over it.
+    fn places_apart(&self, writebacks: &[Writeback]) -> Result<(), InvalidBytecode> {
+        const APART: &str = "the inout places of one call do not overlap";
+        let mut places: Vec<(Root, &[Proj])> = writebacks
+            .iter()
+            .map(|writeback| writeback.source.place)
+            .map(|place| (place.root, &*self.program.paths[place.path as usize]))
+            .collect();
+        places.sort_unstable();
+        self.site.require(
+            places.windows(2).all(|pair| {
+                pair[0].0 != pair[1].0 || !ownership::overlaps(pair[0].1, pair[1].1)
+            }),
+            APART,
+        )?;
+        let settled = |step: &Proj| match *step {
+            Proj::Field(_) | Proj::Payload(..) => true,
+            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => {
+                self.body.cells.binary_search(&reg).is_err()
+                    && places
+                        .binary_search_by_key(&Root::Local(reg), |&(root, _)| root)
+                        .is_err()
+            }
+        };
+        self.site.require(
+            places.iter().all(|(_, path)| path.iter().all(settled)),
+            "no call changes what selects one of its inout places",
+        )
     }
 
     fn expected_writebacks(&self, callee: Callee) -> Vec<u32> {
@@ -1009,6 +1070,7 @@ pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode
     let verified = types::verify(program)?;
     initialization::verify(program)?;
     ownership::verify(program)?;
+    sharing::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
         BodyVerifier {
             program,
@@ -1132,6 +1194,7 @@ fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
             verifier.site.pc = Some(pc as u32);
             verifier.instruction_plan(body.unwind[pc], op)?;
             verifier.op(op)?;
+            verifier.keeps_cells(op)?;
         }
         CodeLocation::in_body(index).require(
             cycles_pass_back_edges(body),
