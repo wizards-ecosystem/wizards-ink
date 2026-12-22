@@ -264,10 +264,20 @@ impl<'input> Walk<'input> {
             };
             let name =
                 copy_text(checker.budget, &state.name)?;
-            let found = checker
-                .world
-                .direct_receiver_candidates_in(checker.budget, checker.module_id, &state.name, &known, &checker.param_bounds)?
-                .for_checking();
+            let mut found = checker.world.direct_receiver_candidates_in(
+                checker.budget,
+                checker.module_id,
+                &state.name,
+                &known,
+                &checker.param_bounds,
+            )?;
+            if let Some(label) = state
+                .first
+                .and_then(|index| state.call.args[index].label.as_ref())
+            {
+                found.keep_functions(|id| checker.takes_label(id, label))?;
+            }
+            let found = found.for_checking();
             let budget = checker.budget;
             found.use_in(budget, |found| {
                 walk.direct_fallback(
@@ -615,20 +625,9 @@ impl Checker<'_> {
         let mut capacity = 0;
         for id in set {
             self.budget.work(1)?;
-            let fits = if let Some(label) = first_label {
-                if let Some(name) = self
-                    .world
-                    .fn_info(id)
-                    .params
-                    .first()
-                    .and_then(|param| param.label.as_deref())
-                {
-                    text_eq(self.budget, name, &label.text)?
-                } else {
-                    false
-                }
-            } else {
-                true
+            let fits = match first_label {
+                Some(label) => self.takes_label(id, label)?,
+                None => true,
             };
             if fits {
                 reserve_next(self.budget, &mut label_fits, &mut capacity)?;
@@ -637,6 +636,15 @@ impl Checker<'_> {
         }
 
         Ok(label_fits)
+    }
+
+    fn takes_label(&self, id: FnId, label: &ast::Name) -> CheckResult<bool> {
+        self.budget.work(1)?;
+        let first = self.world.fn_info(id).params.first();
+        match first.and_then(|param| param.label.as_deref()) {
+            Some(name) => Ok(text_eq(self.budget, name, &label.text)?),
+            None => Ok(false),
+        }
     }
 }
 
