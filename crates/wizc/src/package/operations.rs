@@ -4,14 +4,13 @@ use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::level::Level;
-use wizexec::foreign::sources::{LockedComponent, LockedLibrary, Sources};
+use wizexec::foreign::sources::{self, LockedComponent, LockedLibrary, Sources};
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
 use super::build::{self, Trusted, check_plugins};
 use super::compare::judge;
 use super::diff::{Report, fact_digest, package_diff, standing};
-use super::digest::{is_digest, tree_digest};
 use super::fields::PACKAGE_FILE_CODES;
 use super::graph::{Loaded, Member};
 use super::lock::{Acknowledgment, Lock, LockSource, Trust};
@@ -21,9 +20,12 @@ use super::resolution::{Online, Resolution, enforce_evidence, from_lock, resolve
 use super::schema::{
     DEFAULT_REGISTRY, PackageFile, Requirement, Target, Version, parse_package_file,
 };
-use super::store::{self, Files, Project};
-use super::{LOCK_FILE, PACKAGE_FILE, parse_doc, refuse};
+use super::store::{self, Project, meter};
+use super::{LOCK_FILE, parse_doc, refuse};
+use wizexec::package::{PACKAGE_FILE, is_digest, tree_digest};
 use wizexec::sha256::sha256_hex;
+use wizhost::launch::{self, Launched};
+use wizhost::trees::{self, Files};
 
 pub(super) use super::schema::TOOLCHAIN;
 
@@ -31,7 +33,7 @@ fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerEr
     match project.dir.read(name).and_then(wizexec::io::utf8) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(store::unreadable_package(&project.root.join(name), &error)),
+        Err(error) => Err(trees::unreadable_package(&project.root.join(name), &error).into()),
     }
 }
 
@@ -98,7 +100,7 @@ fn root_stems(
         };
         for entry in entries {
             request.work(1)?;
-            let entry = entry.map_err(|error| store::unreadable(&project.root, &error))?;
+            let entry = entry.map_err(|error| trees::unreadable(&project.root, &error))?;
             if let Ok(name) = entry.file_name().into_string()
                 && let Some(stem) = name.strip_suffix(".wzi")
             {
@@ -392,8 +394,14 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
             return Err(not_cached("the registry does not hold it"));
         }
         let files = registry.artifact(request, &package.tree)?;
-        let cache = store::cache_dir(project)?;
-        store::place_tree(request, &cache, &package.tree, ".wzi/cache", &files)?;
+        let cache = trees::cache_dir(&project.dir)?;
+        trees::place_tree(
+            &meter(request),
+            &cache,
+            &package.tree,
+            trees::CACHE_DIR,
+            &files,
+        )?;
     }
     Ok(())
 }
@@ -529,10 +537,10 @@ fn write_atomic(project: &Project, path: &str, content: &[u8]) -> Result<(), Com
         project
             .dir
             .create_dir_all(parent)
-            .map_err(|error| store::cannot_write(path, &error))?;
+            .map_err(|error| trees::cannot_write(path, &error))?;
     }
-    store::write_atomic(&project.dir, path, content)
-        .map_err(|error| store::cannot_write(path, &error))
+    trees::write_atomic(&project.dir, path, content)
+        .map_err(|error| trees::cannot_write(path, &error).into())
 }
 
 /// The `[[trust]]` rows of `lock` for steps `root` declares: a writer drops the rest, as a load refuses them.
@@ -1103,13 +1111,6 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
         .collect())
 }
 
-/// What a launch reads from the project: the lock's sources and the bindings the root's `[audit]` table acknowledges.
-#[derive(Debug)]
-pub struct Launched {
-    pub sources: Option<Sources>,
-    pub acknowledged: Vec<String>,
-}
-
 /// `wzi.lock`'s sources and the root's `[audit]` acknowledgments, each refused unless it names one of the `opaque` bindings the program declares.
 pub fn launch_sources(
     request: &CompilerRequest,
@@ -1119,25 +1120,10 @@ pub fn launch_sources(
     let project = Project::ambient(root)?;
     let file = read_root(request, &project)?;
     let acknowledged = match &file {
-        Some(file) => file
-            .audit
-            .iter()
-            .map(|held| {
-                if opaque.contains(&held.name) {
-                    Ok(held.name.clone())
-                } else {
-                    Err(refuse(
-                        "unknown-opaque-binding",
-                        PACKAGE_FILE,
-                        Some(held.pos),
-                        format_args!(
-                            "no binding `{}` in this program is opaque-native: an acknowledgment for nothing is refused",
-                            held.name
-                        ),
-                    ))
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+        Some(file) => launch::acknowledged(
+            file.audit.iter().map(|held| (held.name.as_str(), held.pos)),
+            opaque,
+        )?,
         None => Vec::new(),
     };
     let sources = match &file {
@@ -1157,6 +1143,7 @@ fn locked_sources(
     project: &Project,
     file: &PackageFile,
 ) -> Result<Option<Sources>, CompilerError> {
+    const ADMITTED: &str = "the lock reader admits only a sha256";
     let Some((lock, _)) = read_lock(request, project)? else {
         return Ok(None);
     };
@@ -1168,7 +1155,7 @@ fn locked_sources(
         .map(|held| LockedLibrary {
             library: held.library.clone(),
             triple: held.triple.clone(),
-            sha256: digest_bytes(&held.sha256),
+            sha256: sources::digest(&held.sha256).expect(ADMITTED),
             path: held.path.clone().into(),
         })
         .collect();
@@ -1187,7 +1174,7 @@ fn locked_sources(
                 package: package.name.clone(),
                 major: package.version.major,
                 artifact: artifact.to_string(),
-                sha256: digest_bytes(pin),
+                sha256: sources::digest(pin).expect(ADMITTED),
                 path: format!("{directory}/src/{artifact}").into(),
             });
         }
@@ -1199,14 +1186,4 @@ fn locked_sources(
             libraries,
         }),
     )
-}
-
-/// The bytes of a digest the lock reader admitted, which is 64 lowercase hex digits.
-fn digest_bytes(hex: &str) -> [u8; 32] {
-    assert!(is_digest(hex), "the lock reader admits only a sha256");
-    let mut bytes = [0u8; 32];
-    for (at, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).expect("two hex digits");
-    }
-    bytes
 }

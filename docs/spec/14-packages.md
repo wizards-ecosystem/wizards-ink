@@ -368,7 +368,8 @@ artifacts/<tree-digest>/            the package directory itself
 `manifest` is the SHA-256 of the release's `wzi.toml`, which `wzi publish` always writes; a registry that pins no key
 may list a row without it, and then a lone `wzi.toml` is not checked. Every read of a `wzi.toml` without its tree,
 from the registry or the cache, must hash to the row's `manifest`. `publisher`, `signature` and `owners.toml` exist
-only for signed releases. A row holds only these keys.
+only for signed releases. A row holds only these keys. A missing `versions.toml` means no releases; one that
+lists no row is a damaged index and is `invalid-registry`.
 
 `wzi publish --registry <dir>` reads the package as a dependency (a path dependency or a
 `[registries]` table is refused), writes `artifacts/<tree-digest>/` whole, and writes the index
@@ -378,7 +379,7 @@ the same contents again changes nothing. Different contents for a published vers
 `wzi yank` sets or clears a row's `yanked` flag, after checking the name as a package name. A yank
 stops new resolutions from choosing the version and does not remove its artifact.
 
-Publish and yank each hold one exclusive lock on the whole registry while they read and rewrite it:
+Publish and yank each hold one exclusive lock on the whole registry while they check it and rewrite it:
 a file `registry.lock` created with `create_new` and removed when the writer finishes or stops, holding
 the holder's process id and start time. A writer that finds it waits for one second and then stops with
 `registry-busy`, naming the file and the holder. A denial that outlasts the removal of a lock on Windows,
@@ -424,8 +425,9 @@ minor; anything else is a patch. The cases at the edges:
 - Publishing the same contents again under a listed version changes nothing and compares nothing.
 
 The comparison runs before the registry lock is taken, because no lock is held across compiler work. Under the lock
-the publish checks again that the package is the tree that was compared and that the same release is still the one
-before it, and stops with `registry-changed` otherwise.
+the publish commits only while the registry still lists what the comparison read. Otherwise it starts again from
+the new index, compares again when another release is now the one before it, and stops with `registry-busy` after
+100 attempts.
 
 A behaviour change that leaves the interface alone passes, and no version number says otherwise.
 
@@ -489,8 +491,8 @@ and what the program identity hashes of the root package.
 
 An artifact's identity is its **tree digest**: the SHA-256 of the listing, sorted by path, of
 `path\0sha256(content)\n` for every file of the tree, with `/` separators and the digests in lowercase
-hexadecimal. A symlink anywhere in the tree is `symlink-in-package`. A tree of more than 4,096 files or
-64 MiB is `program-limit`, and a file is checked against that limit before it is read.
+hexadecimal. A symlink anywhere in the tree is `symlink-in-package`. A tree of more than 4,096 files,
+16,384 files and directories together, or 64 MiB is `program-limit`, and a file is checked against that limit before it is read.
 
 A path of a tree is portable on every supported host or the tree is `invalid-package-path`, at
 publish and whenever an artifact is read. The rule is closed. A name has no control character and none of

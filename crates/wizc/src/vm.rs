@@ -1,7 +1,6 @@
 //! The bytecode backend: compile the typed AST once, then run it.
 
 mod compile;
-pub mod fault_matrix;
 #[cfg(test)]
 mod seeds;
 mod testing;
@@ -10,10 +9,7 @@ pub use compile::{
     compile, compile_every, compile_mono, compile_mono_unpropagated, compile_unpropagated,
 };
 pub(crate) use compile::{compile_session, intern_type};
-pub use testing::{
-    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_image,
-    run_tests_observed_launched,
-};
+pub use testing::{run_tests, run_tests_launched};
 
 use crate::authority::CheckedLaunch;
 use std::io::Write;

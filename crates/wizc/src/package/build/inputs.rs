@@ -3,9 +3,10 @@ use std::path::Path;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use wizexec::sha256::sha256_hex;
+use wizhost::trees::{self, Files};
 
 use super::super::refuse;
-use super::super::store::{self, Files, Project};
+use super::super::store::Project;
 use super::BuildStep;
 
 /// The files the step's input patterns name, by project-relative path, sorted; a pattern that names none is `missing-input`.
@@ -28,11 +29,11 @@ pub(super) fn gather(
         if let Ok(dir) = opened {
             let entries = dir
                 .entries()
-                .map_err(|error| store::unreadable(Path::new(directory), &error))?;
+                .map_err(|error| trees::unreadable(Path::new(directory), &error))?;
             for entry in entries {
                 request.work(1)?;
                 let entry =
-                    entry.map_err(|error| store::unreadable(Path::new(directory), &error))?;
+                    entry.map_err(|error| trees::unreadable(Path::new(directory), &error))?;
                 let Ok(file) = entry.file_name().into_string() else {
                     continue;
                 };
@@ -46,7 +47,7 @@ pub(super) fn gather(
                 };
                 let kind = entry
                     .file_type()
-                    .map_err(|error| store::unreadable(Path::new(&path), &error))?;
+                    .map_err(|error| trees::unreadable(Path::new(&path), &error))?;
                 if !kind.is_file() {
                     return Err(refuse(
                         "invalid-input",
@@ -62,7 +63,7 @@ pub(super) fn gather(
                 if files.iter().any(|(held, _)| *held == path) {
                     continue;
                 }
-                let content = store::read_bounded(&dir, &file, files.len(), bytes, &path)?;
+                let content = trees::read_bounded(&dir, &file, files.len(), bytes, &path)?;
                 bytes += content.len();
                 request.work(content.len() as u64 / 64 + 1)?;
                 files.push((path, content));
@@ -82,59 +83,6 @@ pub(super) fn gather(
     }
     files.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
     Ok(files)
-}
-
-/// The sha256 of each declared tool as `process.spawn` resolves it now, as `name:sha256`, sorted.
-pub(super) fn tools(
-    request: &CompilerRequest,
-    names: &[String],
-) -> Result<Vec<String>, CompilerError> {
-    use std::io::Read as _;
-    const MAX_TOOL_BYTES: u64 = 256 << 20;
-    let mut pinned = Vec::with_capacity(names.len());
-    for name in names {
-        request.poll()?;
-        let found = wizexec::runtime::host::resolve_executable(name, None).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                refuse(
-                    "tool-not-found",
-                    name,
-                    None,
-                    format_args!(
-                        "the plugin declares the tool `{name}` and no `PATH` directory holds it"
-                    ),
-                )
-            } else {
-                refuse(
-                    "tool-not-found",
-                    name,
-                    None,
-                    format_args!(
-                        "the plugin declares the tool `{name}`, which cannot run: {}",
-                        wizexec::io::io_reason(&error)
-                    ),
-                )
-            }
-        })?;
-        let mut content = Vec::new();
-        std::fs::File::open(&found)
-            .and_then(|file| file.take(MAX_TOOL_BYTES + 1).read_to_end(&mut content))
-            .map_err(|error| store::unreadable(&found, &error))?;
-        if content.len() as u64 > MAX_TOOL_BYTES {
-            return Err(refuse(
-                "tool-too-large",
-                name,
-                None,
-                format_args!(
-                    "the tool `{name}` is larger than the {MAX_TOOL_BYTES} bytes a build pins"
-                ),
-            ));
-        }
-        request.work(content.len() as u64 / 64 + 1)?;
-        pinned.push(format!("{name}:{}", sha256_hex(&content)));
-    }
-    pinned.sort();
-    Ok(pinned)
 }
 
 /// The values of the declared environment variables now, `name=value` or `name` when unset.

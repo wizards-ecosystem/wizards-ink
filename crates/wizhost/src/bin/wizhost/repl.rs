@@ -11,12 +11,13 @@ use wizexec::authority::{Allowance, AuditDriver, AuditLog, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::report::render_with;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver};
+use wizhost::run::{allowance_error, warn_unconfined_child};
+use wizhost::{ExecutionArgs, audit, console, fail};
 use wizir::code::{Program, Shape, Type, TypeId};
 use wizir::image::{MAX_IMAGE_BYTES, decode};
 use wizvm::{MainState, Vm};
 
 use super::Module;
-use crate::{ExecutionArgs, Format, audit, fail};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
@@ -66,20 +67,18 @@ impl Write for Transcript {
 pub(super) fn run(args: &Args) -> ExitCode {
     let profile = match args.execution.profile() {
         Ok(profile) => profile,
-        Err(error) => return fail(Format::Human, error),
+        Err(error) => return fail(false, error),
     };
     let allowance = match Allowance::parse(&args.allow, args.deny_all) {
         Ok(allowance) => allowance,
         Err(error) => {
-            return failure(&super::super::allowance_error(&error));
+            return failure(&allowance_error(&error));
         }
     };
     if args.allow.iter().any(|grant| grant.starts_with("native:")) {
         return failure("a session holds no lock, so a native binding cannot be granted");
     }
-    if let Err(error) =
-        crate::run::warn_unconfined_child(allowance.mode(), allowance.permits("process"))
-    {
+    if let Err(error) = warn_unconfined_child(allowance.mode(), allowance.permits("process")) {
         return error.exit_code();
     }
     let mut session = Session {
@@ -128,7 +127,7 @@ pub(super) fn run(args: &Args) -> ExitCode {
             return failure("an audited session has no initial manifest");
         };
         if let Err(error) = audit::write(path, &log.report(manifest)) {
-            return fail(Format::Human, error);
+            return fail(false, error);
         }
     }
     ExitCode::SUCCESS
@@ -166,10 +165,7 @@ fn reply(output: &mut impl Write, accepted: bool, text: &str) -> io::Result<()> 
 }
 
 fn failure(message: &str) -> ExitCode {
-    crate::console::exit(
-        crate::console::eoutln!("error: {message}"),
-        ExitCode::FAILURE,
-    )
+    console::exit(console::eoutln!("error: {message}"), ExitCode::FAILURE)
 }
 
 impl Session {
@@ -206,9 +202,7 @@ impl Session {
         let launch = match Launch::derive(&program, &self.allowance) {
             Ok(launch) => launch,
             Err(refusal) => {
-                let text =
-                    wizc::repl::session_allowance_text(&refusal.withheld).map_err(rejected)?;
-                return Err(format!("{text}\n"));
+                return Err(format!("{}\n", refusal.withheld.explain_session()));
             }
         };
         let from = match entry.start {

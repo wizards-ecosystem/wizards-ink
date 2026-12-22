@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use wizc::project;
 use wizc::vm;
-use wizc::vm::fault_matrix::{self, CaseFacts, MatrixRequest, SimulationWorld};
 use wizexec::execution::ExecutionProfile;
 use wizexec::runtime::HostRequest;
+use wizhost::fault_matrix::{self, CaseFacts, MatrixRequest, SimulationWorld};
 use wizvm::matrix::MatrixOptions;
 
 const APPLICATION: &str = include_str!("../../../evals/backend-artifact-store/main.wzi");
@@ -97,8 +97,6 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
     let world = world();
     let outcome = fault_matrix::run(
         &program,
-        &checked,
-        &units,
         MatrixRequest {
             test,
             seed: SEED,

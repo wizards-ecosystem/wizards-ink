@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::transaction::scaffold::{self, File};
+use wizhost::transaction::scaffold::{self, File};
 
-use super::console::{self, outln};
 use super::{Failure, Format, fail};
+use wizhost::console::{self, outln};
 
 // The name is both a directory and an identifier, so it is checked before anything is written.
 fn project_name(name: &str) -> Result<(), Failure> {
