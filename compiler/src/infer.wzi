@@ -18,8 +18,15 @@ pub struct Infer {
     bound: List<TypeId?>
     rows: List<Row?>
     nested: List<NestedRow>
-    flows: List<(NodeId, Row?)>
+    flows: List<Flow>
     trail: List<Change>
+}
+
+/// A function value's own row and the row of the position it flows into, or None in a tuple.
+pub struct Flow {
+    node: NodeId
+    own: Row
+    into: Row?
 }
 
 pub struct NestedRow {
@@ -145,7 +152,7 @@ pub fn row(infer: Infer, written: Row) -> Row {
     found
 }
 
-fn unify_rows(infer: inout Infer, left: Row, right: Row) -> Bool {
+pub fn unify_rows(infer: inout Infer, left: Row, right: Row) -> Bool {
     match (row(infer, left), row(infer, right)) {
         (Forwarded, _) | (_, Forwarded) => true
         (Open(one), Open(other)) if one == other => true
@@ -157,7 +164,7 @@ fn unify_rows(infer: inout Infer, left: Row, right: Row) -> Bool {
     }
 }
 
-fn bind_row(infer: inout Infer, index: Int, found: Row) {
+pub fn bind_row(infer: inout Infer, index: Int, found: Row) {
     infer.rows[index] = Some(found)
     infer.trail.push(RowBound(index))
 }
@@ -171,8 +178,11 @@ pub fn flowing(
     ty: TypeId,
 ) -> TypeId {
     let found = copy_rows(&infer, &types, node, ty, top: true, widens: true)
-    if let Callable(_, _, row) = types.kind(found) {
-        infer.flows.push((node, Some(row)))
+    if let Callable(_, _, into) = types.kind(found) {
+        let given = shallow(infer, &types, ty)
+        if let Callable(_, _, own) = types.kind(given) {
+            infer.flows.push(Flow(node, own, into: Some(into)))
+        }
     }
     found
 }
@@ -215,10 +225,11 @@ fn copy_rows(
     }
 }
 
-/// Settles the rows copied into function types' parts that nothing decided: each is the row it
-/// copied.
-pub fn settle_rows(infer: inout Infer) {
-    for nested in infer.nested {
+/// Settles the rows copied into function types' parts that nothing decided, from the copy `from`
+/// on: each is the row it copied.
+pub fn settle_rows(infer: inout Infer, from: Int = 0) {
+    for at in from..infer.nested.len() {
+        let nested = infer.nested[at]
         let _ = unify_rows(&infer, nested.copied, nested.own)
     }
 }

@@ -787,6 +787,17 @@
   ]
 },
 {
+  "name": "rename charges its candidate no answer limit",
+  "args": ["serve", "--compiler-limits", "{\"diagnostics\":0}"],
+  "files": {"src/main.wzi": "fn one() {}\n\nfn two() {}\n\nfn main() {\n    one()\n    two()\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"root": "{dir}"}, "id": 1}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 0, "column": 3, "new_name": "two"}, "id": 2}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 0, "column": 3, "new_name": "three"}, "id": 3}},
+    {"send": {"method": "shutdown", "id": 4}}
+  ]
+},
+{
   "name": "rename source changed",
   "args": ["serve"],
   "files": {

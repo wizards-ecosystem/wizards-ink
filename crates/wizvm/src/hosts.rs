@@ -17,13 +17,6 @@ impl Vm<'_> {
         Some(completion)
     }
 
-    /// The scope a host call waits out once a failed scope took its operation: the raise is due when that scope ends.
-    pub(super) fn orphaned_wait_scope(&self) -> Option<usize> {
-        self.task(self.current)
-            .pending_op
-            .and_then(|_| self.awaited_failure_scope())
-    }
-
     /// Ends the current task's parked host call without its result.
     pub(super) fn drop_host_wait(&mut self) {
         let current = self.current;

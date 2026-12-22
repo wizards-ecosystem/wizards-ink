@@ -1142,13 +1142,13 @@ fn finish(c: inout Checker) {
             body.calls[at] = Some(settled)
         }
     }
-    for (node, written) in c.infer.flows {
-        let row = written.map(fn(found) { infer.row(c.infer, found) })
+    for flow in c.infer.flows {
+        let row = flow.into.map(fn(found) { infer.row(c.infer, found) })
         if row != Some(Row.Forwarded) {
-            var into = body.row_flows[node.index] ?? []
+            var into = body.row_flows[flow.node.index] ?? []
             if !into.contains(row) {
                 into.push(row)
-                body.row_flows[node.index] = into
+                body.row_flows[flow.node.index] = into
             }
         }
     }
@@ -1863,6 +1863,7 @@ fn record_at(c: inout Checker, start: Int, end: Int, pattern: Bool, ty: TypeId) 
 fn constant(c: inout Checker, node: NodeId, id: Int) {
     begin(&c, typed.Owner.OfConstant(id), node, [], c.world.types.unit())
     let annotation = c.world.consts[id].annotation
+    let opened = infer.mark(c.infer)
     let ty = match view.constant_value(c.s, node) {
         Some(value) => const_expression(&c, value, annotation)
         None => {
@@ -1871,8 +1872,47 @@ fn constant(c: inout Checker, node: NodeId, id: Int) {
             failed
         }
     }
+    close_rows(&c, opened)
     finish(&c)
     c.consts[id] = annotation ?? infer.resolved(c.infer, &c.world.types, ty)
+}
+
+/// Decides every row opened since `from`, because an open row means nothing in another body: each
+/// is the union of the rows of the function values that reach it.
+fn close_rows(c: inout Checker, from: infer.Mark) {
+    if !c.world.types.meter.charge(c.infer.rows.len() - from.rows, 0) {
+        return
+    }
+    infer.settle_rows(&c.infer, from.nested)
+    for at in from.flows..c.infer.flows.len() {
+        let flow = c.infer.flows[at]
+        if let (Row.Open(_), Some(into)) = (infer.row(c.infer, flow.own), flow.into) {
+            let _ = infer.unify_rows(&c.infer, flow.own, into)
+        }
+    }
+    var reached = Map<Int, List<Int>>()
+    for at in from.flows..c.infer.flows.len() {
+        let flow = c.infer.flows[at]
+        let into = flow.into ?? continue
+        if let (Row.Open(row), Row.Uses(own)) = (
+            infer.row(c.infer, into),
+            infer.row(c.infer, flow.own),
+        ) {
+            var effects = reached[row] ?? []
+            for id in own {
+                if !effects.contains(id) {
+                    effects.push(id)
+                }
+            }
+            reached[row] = effects
+        }
+    }
+    for row in from.rows..c.infer.rows.len() {
+        if c.infer.rows[row].is_none() {
+            let effects = effect_rows.canonical(c.world, reached[row] ?? [])
+            infer.bind_row(&c.infer, row, Row.Uses(effects))
+        }
+    }
 }
 
 fn function(c: inout Checker, node: NodeId, id: Int) {
@@ -1951,7 +1991,15 @@ fn definition(
         }
         // Every parameter is bound first, so a default that reads one is refused by name.
         for (default, ty) in defaults {
-            let _ = const_expression(&c, default, Some(ty))
+            let opened = infer.mark(c.infer)
+            let given = const_expression(&c, default, Some(ty))
+            let found = shallow(&c, given)
+            // A call that leaves the parameter out reads this row in another body.
+            if let Callable(_, _, own) = c.world.types.kind(found) {
+                if let Row.Open(_) = infer.row(c.infer, own) {
+                    close_rows(&c, opened)
+                }
+            }
         }
     }
     // As stage 0 does: only a result naming a numeric domain is the body's context, else it is met after.
@@ -2229,8 +2277,9 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 let ty = infer_expr(&c, parts[at], expected_item)
                 if expected_item.is_none() {
                     let found = shallow(&c, ty)
-                    if let Callable(_, _, _) = c.world.types.kind(found) {
-                        c.infer.flows.push((view.unwrapped(c.s, parts[at]), None))
+                    if let Callable(_, _, own) = c.world.types.kind(found) {
+                        let node = view.unwrapped(c.s, parts[at])
+                        c.infer.flows.push(infer.Flow(node, own, into: None))
                     }
                 }
                 items.push(ty)

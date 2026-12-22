@@ -197,7 +197,7 @@ fn location(program: &Program, executable: &Executable, failure: &Failure) -> (M
 fn site_location(program: &Program, executable: &Executable, site: SiteId) -> (ModuleId, Span) {
     let (id, pc) = executable.site(site);
     let body = program.body(id);
-    (body.module, body.spans[pc as usize])
+    (body.module, body.span_at(pc as usize))
 }
 
 fn stack(program: &Program, executable: &Executable, failure: &Failure) -> Vec<StackEntry> {

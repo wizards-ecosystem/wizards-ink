@@ -1,0 +1,7 @@
+panic: c2
+  --> an_owner_unwinds_with_the_failure_of_its_outermost_scope_whose_children_retired.wzi:28:5
+  in fail_after at an_owner_unwinds_with_the_failure_of_its_outermost_scope_whose_children_retired.wzi:36:27
+  in main at an_owner_unwinds_with_the_failure_of_its_outermost_scope_whose_children_retired.wzi:31:1
+suppressed panic: c1
+  --> an_owner_unwinds_with_the_failure_of_its_outermost_scope_whose_children_retired.wzi:28:5
+

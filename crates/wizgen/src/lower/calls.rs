@@ -136,7 +136,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         self.b.ins().brif(exceeded, refused, &[], entered, &[]);
         self.b.switch_to_block(refused);
         self.b.set_cold_block(refused);
-        let site = self.site();
+        let site = self.entry_site();
         self.b
             .ins()
             .call(self.runtime.memory, &[self.ctx, bytes, site]);
@@ -197,7 +197,7 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let entered = self.b.create_block();
         self.b.ins().brif(exceeded, refused, &[], entered, &[]);
         self.b.switch_to_block(refused);
-        let site = self.site();
+        let site = self.entry_site();
         self.b.ins().call(self.runtime.depth, &[self.ctx, site]);
         self.entry_failure(false);
         self.b.switch_to_block(entered);
@@ -211,21 +211,31 @@ impl<M: Module> Emit<'_, '_, '_, M> {
                 .icmp_imm_s(IntCC::NotEqual, admission, abi::Admission::Synthetic as i64);
         let tick = self.b.ins().uextend(types::I32, tick);
         self.bind_environment()?;
-        self.consume_fuel(tick);
+        let site = self.entry_site();
+        self.consume_fuel(tick, admission, site);
         Ok(())
     }
 
     pub(super) fn checkpoint(&mut self) {
         let zero = self.b.ins().iconst(types::I32, 0);
-        self.consume_fuel(zero);
+        self.reach_checkpoint(zero);
     }
 
     pub(super) fn charge_iteration(&mut self) {
         let one = self.b.ins().iconst(types::I32, 1);
-        self.consume_fuel(one);
+        self.reach_checkpoint(one);
     }
 
-    fn consume_fuel(&mut self, tick: Value) {
+    fn reach_checkpoint(&mut self, tick: Value) {
+        let inside = self
+            .b
+            .ins()
+            .iconst(types::I32, abi::Admission::Cleanup as i64);
+        let site = self.site();
+        self.consume_fuel(tick, inside, site);
+    }
+
+    fn consume_fuel(&mut self, tick: Value, entry: Value, site: Value) {
         let interrupt = self.context_word(abi::CONTEXT_INTERRUPT);
         let fuel = self.context_word(abi::CONTEXT_FUEL);
         let left = self.b.ins().isub(fuel, tick);
@@ -239,11 +249,10 @@ impl<M: Module> Emit<'_, '_, '_, M> {
         let done = self.b.create_block();
         self.b.ins().brif(needed, check, &[], done, &[]);
         self.b.switch_to_block(check);
-        let site = self.site();
         let call = self
             .b
             .ins()
-            .call(self.runtime.checkpoint, &[self.ctx, site]);
+            .call(self.runtime.checkpoint, &[self.ctx, site, entry]);
         let status = self.b.inst_results(call)[0];
         let plan = self.failure_block();
         self.b.ins().brif(status, plan, &[], done, &[]);

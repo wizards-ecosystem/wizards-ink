@@ -76,7 +76,7 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
   [ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)):
   `cargo check`, Clippy and the changed module's tests while writing;
   `python scripts/verify.py land` once per batch landing on `main`; `verify.py changed` for the
-  deep checks what changed needs; `verify.py night` unattended.
+  deep checks what changed needs; `verify.py night` unattended. `verify.yml` runs all three on hosted runners.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - Prefer corpus programs with expected output or diagnostics, differential VM-against-native
   runs and fuzzing over hand-written Rust tests. A new check names the published method it
@@ -123,8 +123,8 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 - A change adds at most one focused test, and only when it fixes a real bug. Prefer extending an existing test to adding a file.
 - Never test prose, constants, tables, layouts, wiring or source text; what must hold of the source is a lint, a deny or a type.
 - A flaky or slow check is deleted, not fixed.
-- Builds and tests run on the laptop when it is available and, at the lowest priority, in the desktop's WSL;
-  never in Windows itself.
+- Builds and tests run on GitHub's hosted runners, on the laptop when it is available and, at the lowest priority, in
+  the desktop's WSL; never in Windows itself.
 
 ## Docs
 

@@ -36,10 +36,12 @@ import world.DefKind
 import world.Passing
 import world.World
 
-/// A module's linearity refusals and the cleanup each exit runs.
+/// A module's linearity refusals, the cleanup each exit runs, and each assignment target that still
+/// holds what the moves of its linear parts left.
 pub struct Linear {
     diagnostics: List<Diagnostic>
     cleanup: Map<Int, List<Frame>>
+    residues: Set<NodeId>
 }
 
 /// Types abandoned on at least one exit, including unwinding, each with where the binding,
@@ -139,6 +141,7 @@ struct Walk {
     /// The changes each binding had when an exit last recorded what it leaves live.
     exited: Map<Int, Int>
     restored: List<(Int, Int, Int)>
+    residues: List<NodeId>
     scopes: List<Int>
     loops: List<Loop>
     /// The places a `read` argument lends until its call returns.
@@ -163,7 +166,11 @@ pub fn check(
 ) -> Linear {
     let copy = traits.table(solved, world.Trait.Copy, module)
     let transfer = traits.table(solved, world.Trait.Transfer, module)
-    var out = Linear(diagnostics: [], cleanup: Map<Int, List<Frame>>())
+    var out = Linear(
+        diagnostics: [],
+        cleanup: Map<Int, List<Frame>>(),
+        residues: Set<NodeId>(),
+    )
     var unbounded: List<Reach>? = None
     for body in bodies {
         if let OfConstant(_) = body.owner {
@@ -183,6 +190,9 @@ pub fn check(
         unbounded = w.unbounded
         found.types = w.found.types
         out.diagnostics.extend(w.diagnostics)
+        for node in w.residues {
+            out.residues.add(node)
+        }
         if frames.len() > 0 {
             out.cleanup[body.root.index] = frames
         }
@@ -265,6 +275,7 @@ fn begin(
         called_past: Set<Int>(),
         exited: Map<Int, Int>(),
         restored: [],
+        residues: [],
         scopes: [],
         loops: [],
         loans: [],
@@ -374,6 +385,7 @@ fn walk_body(w: inout Walk) -> List<Frame> {
         record_frame(&frames, row(w, next.node), child)
         pending.extend(child.pending.reversed())
         w.diagnostics.extend(child.diagnostics)
+        w.residues.extend(child.residues)
     }
     frames
 }
@@ -415,6 +427,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         called_past: Set<Int>(),
         exited: Map<Int, Int>(),
         restored: [],
+        residues: [],
         scopes: [],
         loops: [],
         loans: [],
@@ -1258,6 +1271,9 @@ fn restore_place(w: inout Walk, node: NodeId) {
             "this would overwrite a linear value that is still live",
             "move that part out before assigning its replacement",
         )
+    }
+    if w.moves.partly_moved(place) {
+        w.residues.push(node)
     }
     let restored = w.moves.restore(w.places, place)
     w.unwind_roots.add(root)

@@ -1,0 +1,8 @@
+panic: every task is blocked: the program cannot make progress
+  --> scopes_a_deadlock_detached_give_their_failures_innermost_first.wzi:50:9
+  in main at scopes_a_deadlock_detached_give_their_failures_innermost_first.wzi:44:1
+suppressed panic: the inner child
+  --> scopes_a_deadlock_detached_give_their_failures_innermost_first.wzi:35:13
+suppressed panic: the outer child
+  --> scopes_a_deadlock_detached_give_their_failures_innermost_first.wzi:35:13
+

@@ -1,0 +1,13 @@
+// check-fail
+import std.fs
+import std.io as fs //~ ERROR duplicate-import
+import std.env //~ ERROR import-name-taken
+
+fn env() -> Int {
+    1
+}
+
+fn main() uses fs, io {
+    let here = fs.exists(".")
+    print("{env()} {here}")
+}

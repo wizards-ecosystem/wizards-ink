@@ -47,8 +47,10 @@ the checkpoint that delivers it starts the owner's unwind, and the results are c
 this same position, after the body's owners. If every task blocks while a scope waits for
 its children on the way out, the deadlock is suppressed on the failure that started the
 unwind and reported once, and the results the children already delivered are still
-closed before the older owners. If a task's children still cannot run when the task
-itself finishes unwinding, they pass to the scope that started that task, which owns
+closed before the older owners. Such a scope is waited for again once the task has closed
+everything it owns, nested scopes innermost first. If the children still cannot run then,
+they pass to the next scope the task left this way, and from the last one to the scope that
+started that task, which owns
 them from then on: its owner waits for them and reports their failures. The root's own
 scopes close the results their children delivered while they still hold the scope, and wait
 again if a close lets a child run; only when nothing can run and no delivered result is
@@ -96,7 +98,9 @@ to its owner as a value once the child has retired:
    `n` times. Incarnations never overlap, because the next one starts only after the
    previous one has retired.
 4. Cancellation is not a fault. A supervisor that is cancelled cancels its body and
-   the expression yields no value, as any other wait does.
+   the expression yields no value, as any other wait does. A supervisor that unwinds for any
+   reason before it takes a fault its domain already holds drops that fault, with every `close`
+   panic suppressed on it. A failure that had not reached the domain is reported.
 
 A `supervise` inside a task is an ordinary expression there, so a supervisor can run in a
 `spawn`ed task or inside another supervised body.
@@ -157,13 +161,21 @@ A task that panics does not just kill itself. A task that reaches the
 [call-depth limit](07-errors.md#guest-call-depth-budget) follows the same rule:
 
 1. Its scope records the failure.
-2. Every sibling in that scope, and everything they started, is **cancelled**.
-3. The scope's owner observes the failure at its next **checkpoint**, waits for every
-   structural child to retire, and propagates the typed cause from the `scope` expression.
+2. Every sibling in that scope, and everything they started, is **cancelled**. A task the owner
+   still starts there, before the checkpoint that raises the failure, is cancelled before it runs.
+3. The scope's owner waits for every child of the scope to retire and raises the failure at
+   its next **checkpoint**, so it propagates the typed cause from the `scope` expression.
+
+An owner that is inside a `close`, or already unwinding, when a scope it opened earlier fails
+is not interrupted: the cleanup finishes first, waits on channels and the host included. A
+scope the `close` itself opened fails into that `close` in the usual way. When several of an
+owner's scopes have failed, it raises the failure of the outermost one whose children have
+all retired, and the others are attached as suppressed reasons as their scopes retire,
+innermost first.
 
 Cancellation is **level-triggered**: it is delivered at every suspension point *and* at
 every fuel check, so a task in an authority-free computational loop that never blocks is still
-cancelled. Nothing a cancelled task could do can discard the cancellation.
+cancelled. A cancellation that arrives while a `close` runs is delivered when that cleanup ends. Nothing a cancelled task could do can discard the cancellation.
 
 A foreign call is not a checkpoint: a call into a [component](15-foreign-boundaries.md#instantiating-a-component),
 and every callable it enters, runs to completion on its task, and a cancellation requested
@@ -273,7 +285,10 @@ fn find_shard(shards: List<List<Int>>, wanted: Int) -> Int? {
    send or spawn, and the cancellation stays pending until it has finished. A cancellation is not
    a failure: the scope records nothing, no sibling is cancelled and nothing is reported. A
    `close` that panics during the cancelled unwind is a failure, and its scope handles it as a
-   child's panic.
+   child's panic. So is a child's panic that a `scope` of the cancelled task had recorded and not
+   yet raised, also when a `supervise` encloses that `scope`: the failure had not reached the
+   domain, so nothing contained it. A fault a domain already holds is dropped
+   ([supervised domains](#supervised-domains)).
 5. The canceller gets nothing back, and the handle is gone, so a cancelled task is never joined:
    `join` after `cancel` is `use-after-move`. A result the task had already delivered stays with
    the scope, which closes it as it leaves. The scope's exit waits for the cancelled task to
@@ -387,12 +402,17 @@ in flight, and none of the other derived traits. Handles may still be kept in or
 structs and collections; the `Transfer` restriction applies when an identity owns a
 payload, not to ordinary value storage.
 
-A program in which every task is blocked cannot make progress, and says so rather than
-hanging:
+A program in which every task waits on another task cannot make progress, and says so
+rather than hanging:
 
 ```text
 panic: every task is blocked: the program cannot make progress
 ```
+
+A task waiting on the host, such as an `accept` no peer has claimed yet, is different: a
+real host cannot know that no peer will act, so the program keeps waiting there. Only a
+simulated host, as in `wzi test --simulation`, knows from its script that the operation will
+never complete, and reports the deadlock.
 
 ## Crossing between tasks
 

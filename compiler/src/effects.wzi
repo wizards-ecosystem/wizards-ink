@@ -312,7 +312,7 @@ fn program(
                     _ => retain(&reached, found, name)
                 }
             }
-            let row = node.index - body.first
+            let row = view.unwrapped(s, node).index - body.first
             p.defaults[(function, param)] = Default(
                 held: reached,
                 name: body.names.get(row) ?? None,

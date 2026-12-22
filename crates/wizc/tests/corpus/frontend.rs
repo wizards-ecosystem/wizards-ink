@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[path = "bootstrap.rs"]
 mod bootstrap;
@@ -664,17 +665,26 @@ fn project_checks_use_the_declared_language_level() {
     let written = "fn main() {\ncell count=1\ncount += 2\nlet _ = count\n}\n";
     let file = format!("/{main_path}");
     host.files.insert(file.clone(), written.as_bytes().to_vec());
-    let query = |name, options: &[&str]| {
-        let mut args = vec!["query", name, "--file", &file];
-        args.extend_from_slice(options);
-        let driver = frontend_driver(&args, &host, b"");
-        let output = dump_output(driver).unwrap();
-        serde_json::from_slice::<Value>(&output).unwrap()
+    let position = json!({"file": file, "line": 3, "column": 1, "expectedRevision": 0});
+    let requests = [
+        json!({"method": "open", "params": {"file": file}}),
+        json!({"method": "format", "params": {"file": file}}),
+        json!({"method": "prefixTypability", "params": position}),
+        json!({"method": "shutdown"}),
+    ];
+    let asked = requests.map(|request| request.to_string()).join("\n");
+    let served = frontend_run(&["serve"], &host, &asked).unwrap();
+    let answers: Vec<Value> = served
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let [_, opened, formatted, prefix, _] = answers.as_slice() else {
+        panic!("{served}");
     };
-    let formatted = wizc::fmt::format_at(written, level).unwrap();
-    assert_eq!(query("format", &[])["text"], formatted);
-    let answer = query("prefixTypability", &["--line", "3", "--column", "1"]);
-    assert_eq!(answer["verdict"], "possible", "{answer}");
+    assert_eq!(opened["ok"], true, "{opened}");
+    let expected = wizc::fmt::format_at(written, level).unwrap();
+    assert_eq!(formatted["result"]["text"], expected, "{formatted}");
+    assert_eq!(prefix["result"]["verdict"], "possible", "{prefix}");
 
     let projects = cases();
     for label in [
@@ -1047,7 +1057,7 @@ plugins = []
     let mut driver = frontend_driver(&formatted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
-    assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
+    assert_eq!(sarif["runs"][0]["results"], json!([]));
 
     let mut rooted = args;
     rooted[2] = "/app";
@@ -1058,7 +1068,7 @@ plugins = []
     let mut driver = frontend_driver(&formatted, &host, b"");
     assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
-    assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
+    assert_eq!(sarif["runs"][0]["results"], json!([]));
 
     let mut absolute = host.clone();
     absolute.files.insert(

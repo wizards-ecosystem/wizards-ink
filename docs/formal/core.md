@@ -1559,7 +1559,8 @@ normal exit carried, the block's value or a `return` value, is then an undeliver
 plan runs after the remaining entries of the plan that failed, as `[R-CALL]` cleans an
 undelivered result after its remaining read temporaries.
 
-`[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
+`[R-UNWIND]` An abrupt signal first cancels the children of the open scopes it leaves, which
+are those opened since the innermost cleanup plan it is raised in began, then builds cleanup plans
 for every still-live owner in frames from inner to outer. This includes operands already
 produced by a partially evaluated expression, interleaved with bindings newest owner
 first. In each frame they are the owners `[R-CLEAN]` would release there and in its order, the
@@ -1567,6 +1568,9 @@ non-linear bindings among them, so every exit of a block releases one sequence.
 `cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
 the active signal. A cleanup panic, resource-limit or termination is appended to the
 primary signal's suppressed list, its own cleanup plan is run, and the remaining original plan continues.
+A failure carries the `[R-DEADLOCK]` panic once: whatever is suppressed on one that is or already
+carries it, by this or any other rule, brings no second copy, and what that copy carried is
+appended in its place.
 Thus one failing `close` cannot skip a later one. An admitted frame of `Close[d]` whose retiring
 argument `x` is still live (`[S-CLOSE]`) binds `x` to `ctor(d, c, v*)`; its plan runs every
 other owner of the frame first and then the field plans `cleanup(v_i, tau_i)` in reverse
@@ -1607,7 +1611,8 @@ an exempt implicit close included; a refused entry consumes none. Function entri
 `[R-CALL]`'s atomic ownership/admission boundary. Fuel is renewable scheduling state, not
 the immutable depth allowance; resumption keeps a task's remaining fuel and never
 re-admits an already-live semantic call. A synthetic constant or default evaluation is not a
-function entry and consumes none. A child starts with a full slice, and the root entry
+function entry, consumes none and is no checkpoint, so what is pending waits for the next one.
+A child starts with a full slice, and the root entry
 `[R-SPAWN]` admitted at registration consumes one unit of it at the child's first step. Being
 chosen is a suspension point: a chosen task that was not parked in an operation takes a pending
 cancellation, deadlock or scope failure where it resumes, and one parked in an operation takes it
@@ -1665,32 +1670,56 @@ cleaned, newest first, when the exit leaves them too. A scope that a cleanup pla
 `close` opens delivers its children's
 failures to that `close` like any scope, and `[R-UNWIND]` suppresses the resulting
 failure on the primary; a failure stored by a scope the unwind retires before delivering
-it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while an
-unwinding owner waits for its children, its panic is appended to the primary's suppressed
-list once per failure: a failure that is or already carries the deadlock gains no second
-copy, and a child's failure attached to it brings none; the results already delivered are
-still abandoned at this point before the older owners are cleaned. Once the owner's last
-frame has cleaned its own owners, and before it finishes unwinding, it waits for those
-children again while any task can run: one is ready, or an outstanding operation can still
-complete, which a driver answers without waiting (`[P-DRIVER]`). Children that still cannot run pass, with
-their results, to the scope whose child the owner is; that scope's owner waits for them
-like its own children and receives their failures, and the detached scope is freed. At
-the root the owner first closes the results delivered to the scope while it still holds
-the scope, then waits again if a close made a child runnable, and leaves the scope, with
+it is appended to the primary's suppressed list, a scope whose owner is cancelled before it was
+given the failure included. A domain is the exception: when what it stores is a fault
+(`[R-DOMAIN-FAIL]`), an owner that unwinds before it takes the fault drops it with everything
+suppressed on it, because `supervise` contained it. What a cancelled child of the domain left
+under `[R-CANCEL]` is no fault and is appended. If `[R-DEADLOCK]` fires while an
+unwinding owner waits for its children, its panic is suppressed on the
+primary; the results already delivered are
+still abandoned at this point before the older owners are cleaned, and the scope is
+*detached*: it leaves the open scope stack with its live children and the failure it stores.
+Once the owner's last frame has cleaned its own owners, and before it finishes unwinding, it
+retires its detached scopes one at a time in the order the unwind left them, so nested ones
+innermost first. It waits for the children of each again while any task can run: one is
+ready, an outstanding operation can still
+complete, which a driver answers without waiting (`[P-DRIVER]`), or `[R-DEADLOCK]` would wake
+another unwinding owner before it. Children that still cannot run pass, with
+their results, to the next detached scope, and from the last one to the scope whose child the
+owner is; that scope's owner waits for them
+like its own children and receives their failures. The detached scope is freed, and a
+failure it stored reaches the owner's primary as that of any scope the unwind retires does. At
+the root the owner first closes the results delivered to its last detached scope while it still
+holds the scope, then waits again if a close made a child runnable, and leaves the scope, with
 its children, only when nothing can run at all and no delivered result is left to close.
 A lexical task cannot outlive either transition, and no result is closed by any task but
 its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic, resource-limit or component trap is stored as the
-scope failure, siblings and their descendant scopes are cancelled in spawn order, and the owner
-becomes waiting: it leaves any wait or `ready` and becomes runnable again when the scope's last
-child retires, after that child's joiners. An owner already waiting on a failed scope keeps that
-wait when a child of another of its scopes fails.
+scope failure, and siblings and their descendant scopes are cancelled in spawn order. A child
+`[R-SPAWN]` later starts in a scope that stores a failure is marked cancelled as it is recorded, like
+a sibling cancelled before it started; the `spawn` itself is still no checkpoint. The
+owner is given a stored failure only at a checkpoint and only from its *reach*: the scopes it
+has open that it opened since the innermost cleanup plan or unwind it is in began, or every
+scope it has open when it is in neither. A domain is in no reach (`[R-DOMAIN-FAIL]`), and a
+task that unwinds outside any `close` has none.
+
+When a scope in its owner's reach stores its first failure, the owner becomes waiting on that
+scope: it leaves any wait or `ready`, abandoning an outstanding host operation, and becomes
+runnable again when the scope's last child retires, after that child's joiners. An owner
+already waiting on a failed scope keeps that wait when a child of another of its scopes fails.
+A failure stored out of reach leaves the owner where it is, its host operation included,
+because the cleanup it is in may be what lets a child finish.
+
+A checkpoint that delivers neither a deadlock nor `cancel` looks at the failed scopes in reach.
+The owner unwinds with the failure of the outermost one whose children have all retired; when
+none has, it becomes waiting there on the outermost one. Waiting cancels nothing: the children
+of a scope nested in the failed one are cancelled when the owner's unwind begins. Each failure
+not given this way reaches the primary as `[R-SCOPE]` retires its scope.
+
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
-After every child retires, the owner unwinds with the stored failure, unless the scope is a
-domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is an
-ordinary value and does not trigger this rule.
+A child returning `Err` is an ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
 It begins `[R-UNWIND]`. Cancelling a task marks it, then the live children of each scope it has
@@ -1703,19 +1732,18 @@ operation, which delivers `cancel` there unless `cleanup-shield > 0`, when it pe
 operation again and may block again. A sender still owns its value and a receiver owns a value
 already delivered to it. A task awaiting an actor's reply is marked and stays parked until
 `[R-REPLY]` or `[R-ACTOR-FAIL]` wakes it. A task parked on a host operation inside a shielded cleanup stays
-parked. A cancelled task that reaches its last return before a checkpoint
-receives `cancel` there, and its own unwind cleans the result it never delivered. A
-checkpoint inside cleanup observes `cleanup-shield > 0` and
-continues the cleanup; cancellation is delivered again after the shield falls until the
-task retires. A child that retires with `cancel(site, s*)` is no failure of its scope: the
+parked. A checkpoint inside cleanup observes `cleanup-shield > 0` and
+continues the cleanup. A cancellation still pending where a cleanup plan of a normal exit ends
+and the shield falls to zero is delivered there, before the value that exit carries. A child that retires with `cancel(site, s*)` is no failure of its scope: the
 scope swallows the cancellation, cancels no sibling, and its owner sees only a child retired.
-The entries of `s*` that are not cancellations, which only shielded cleanup can raise, are a
-child failure: when the scope stores none, the first is stored under `[R-CHILD-FAIL]`, with its
+The entries of `s*` that are not cancellations, which its shielded cleanup raised or a scope it
+left had stored (`[R-SCOPE]`), are a child failure:
+when the scope stores none, the first is stored under `[R-CHILD-FAIL]`, with its
 sibling cancellation and the owner's wait, and the rest are suppressed on it; otherwise each is
 appended to the stored failure's suppressed list. Process termination keeps its own accounting
 (`[R-TERMINATE]`).
 
-`[R-CANCEL-TASK]` `cancel(task(i))` is a checkpoint of the calling task, as `close` is, and then,
+`[R-CANCEL-TASK]` `cancel(task(i))` is a checkpoint of the calling task, as closing a channel is, and then,
 in one step that never suspends, consumes the handle and returns `()`. If task `i` has not
 retired and is not marked, it is cancelled as `[R-CANCEL]` cancels a task, its descendants and
 its wait included; otherwise nothing changes. A result `i` delivered before the step stays with
@@ -1727,8 +1755,8 @@ exited, and cancelling it changes nothing. The step asks `D` nothing: it is the 
 trace records it with the caller and `i`.
 
 `[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
-policy; `restart(limit: n)` panics for `n < 0` or `n > 4294967295`). It then allocates the least scope id and
-pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
+policy; `restart(limit: n)` panics for `n < 0` or `n > 4294967295`), and is then a checkpoint. It
+allocates the least scope id and pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
 scope's one child with incarnation `0` under `[R-SPAWN]`: the captures are copied or moved
 as `spawn` does, the child has a fresh guest-call count, and a refused root admission is
 the spawning expression's own resource-limit failure. The owner then waits for the scope to
@@ -1750,7 +1778,9 @@ site pushed on its stack. The failed stack is never resumed and no value of the 
 incarnation survives except the fault. A primary that is cancellation, termination or
 deadlock is not a fault and is raised at the owner as `[R-CHILD-FAIL]` raises it. A
 cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, the domain
-retires under `[R-UNWIND]`, and the expression has no value.
+retires under `[R-UNWIND]`, dropping a fault it already stored (`[R-SCOPE]`), and the expression
+has no value. Only the failure a child of the domain itself ends with is a fault; what a cancelled
+child left is not.
 
 `[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
 increments the count, starts the thunk again as a fresh child of the same domain scope as
@@ -1769,7 +1799,8 @@ checkpoint, and no suspension. If `g` ends with `value(v)` the entry yields `v`.
 with a panic or a resource limit `r`, the entry yields `r` to the foreign call, which returns
 its declared abort value to foreign code and raises `r` at its own call site on return; no
 unwind crosses the foreign frame. A deadlock or an outer scope's failure is not delivered
-inside the entry, and a `g` that tries to park ends the entry with a panic. A cancellation requested before or during the entry is
+inside the entry, and a `g` that spawns, supervises or tries to park ends the entry with a
+panic there. A cancellation requested before or during the entry is
 still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
 ### 6.3 Channels
@@ -1800,7 +1831,7 @@ oldest sender's value into the newly free queue slot and wake it. Return `Some(v
 the queue is empty and a rendezvous sender waits, transfer and wake it. If empty and
 closed, return `None`. Otherwise enqueue the receiver and block.
 
-`[R-CLOSE-CHANNEL]` Closing marks the channel closed; closing again succeeds. It wakes all
+`[R-CLOSE-CHANNEL]` A close is a checkpoint, then marks the channel closed; closing again succeeds. It wakes all
 receivers: queued values are assigned FIFO, remaining receivers receive `None`. Waiting
 senders are woken to take the closed-channel panic and still own their values. A
 cancellation racing a handoff is resolved by whichever whole machine transition occurs
@@ -1815,9 +1846,10 @@ one cleanup.
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending or can arrive (`[P-DRIVER]`), the root receives panic
 `every task is blocked: the program cannot make progress`. When nothing can run, each
-unwinding owner parked for its own children at a scope its unwind is leaving, or held there
-under `[R-CHILD-FAIL]`, is woken in turn, innermost first, and its wait ends under `[R-SCOPE]`;
-an owner held at an ordinary scope exit is not unwinding and waits like any blocked task, and an
+unwinding owner parked for its own children at a scope its unwind is leaving is woken in turn,
+innermost first, and its wait ends under `[R-SCOPE]`;
+an owner at an ordinary scope exit, held there under `[R-CHILD-FAIL]` or not, is not unwinding
+and waits like any blocked task, and an
 owner blocked inside a cleanup `close` stays blocked like any task. Then a root parked in a wait
 is woken and receives the panic at the operation
 it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
@@ -1948,8 +1980,9 @@ others have no proof, and none has a proof artifact.
   or process result is produced only after every structural child and cleanup plan it
   owns has retired; a call on an actor yields an outcome only after its turn has retired.
   The exception is a task blocked inside a shielded cleanup plan once
-  nothing can run: `[R-SCOPE]` passes it, unretired, to the enclosing scope, and the root
-  leaves it where it is, which is T11's exception.
+  nothing can run, with every task it waits for in a scope that plan opened: `[R-SCOPE]` passes
+  it, unretired, to the enclosing scope, and the root leaves it where it is, which is T11's
+  exception.
 - **T8 Capability safety.** (1) *Unforgeability*: every capability or handle in a
   configuration is the root `[E-ROOT]` made, the result of a minting step of `[P-CAP]`,
   `[P-NET]` or `[P-PROCESS]`, or a copy or move of one present. (2) *Monotone attenuation*: a
@@ -1981,7 +2014,8 @@ others have no proof, and none has a proof artifact.
   every linear leaf built during the run has been retired exactly once, through normal
   return, panic, resource limit, cancellation, refused admission, termination, a scope's
   results no join took, a retiring channel's queue, or a retiring actor's state. The exception is a leaf owned by a
-  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
+  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or by a task it
+  waits for in a scope that plan opened, or queued
   in a channel only such a task reaches, or taken by a turn left blocked when `[R-DEADLOCK]`
   reports: cancellation cannot reach that task, `[R-SCOPE]`
   leaves it where it is, and the leaf is never retired.

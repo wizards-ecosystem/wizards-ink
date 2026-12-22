@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use wizexec::execution::CallAdmission;
 use wizexec::foreign::foreign_outcome;
-use wizexec::interp::StackEntry;
 use wizexec::interp::value::Value;
+use wizexec::interp::{Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::{Boundary, Kind, Observation, SourceSite, Task};
 
+use super::scheduler::CALLBACK_PARKED;
 use super::{Ret, Site, Trap, Vm};
 
 impl Vm<'_> {
@@ -52,12 +53,16 @@ impl Vm<'_> {
         let pc = frame.pc.saturating_sub(1);
         Some(Site {
             module: caller.module,
-            span: caller.spans.get(pc).copied().unwrap_or(caller.span),
+            span: caller.span_at(pc),
         })
     }
 
     pub(super) fn entering_dirty(&self) -> bool {
         !self.frames.is_empty() && self.dirty.last() == Some(&self.frames.len())
+    }
+
+    pub(super) fn callback_parked(&self, site: Site) -> Box<Panic> {
+        self.raise_boxed(site.module, site.span, CALLBACK_PARKED.to_string())
     }
 
     pub(super) fn dirty_floor(&self) -> usize {

@@ -408,7 +408,7 @@ pub(super) fn oracle_replays(
 }
 
 #[test]
-fn a_locked_component_returns_or_traps_alike_in_core_and_the_vm() {
+fn a_locked_component_returns_or_traps_alike_in_core_the_vm_and_native_code() {
     assert!(component_core_coverage().contains(&Rule::RDirty));
 }
 
@@ -456,6 +456,41 @@ fn main() uses io {
         "n + 1",
         "if n == 0 { panic(\"measurement failed\") }\n        n + 1",
     );
+    let (declaration, _) = session.source.split_once("\nfn main()").unwrap();
+    let [spawns, supervises] = [
+        "scope {
+            let _ = spawn print(\"child\")
+            print(\"after the spawn\")
+        }
+        n",
+        "let answer = supervise { n }
+        print(\"after the supervise\")
+        match answer {
+            Ok(found) => found
+            Err(_) => n
+        }",
+    ]
+    .map(|callback| {
+        let mut case = program_case(&path, None, Golden::Beside(path.clone()), vec![]);
+        case.claims.clone_from(&session.claims);
+        case.source = format!(
+            r#"{declaration}
+fn begin(measure: fn(Int32) -> Int32 uses io) uses io {{
+    let instance = tally.instantiate(measure: measure)
+    let first = instance.open(4)
+    print("{{first.width()}}")
+    instance.finish(first)
+}}
+
+fn main() uses io {{
+    begin(fn(n: Int32) {{
+        {callback}
+    }})
+}}
+"#
+        );
+        case
+    });
     let resource = component::assemble(
         &[r"
             package wizzy:example;
@@ -503,12 +538,14 @@ fn main() uses io {
             resource.clone(),
             Ok("measuring 4\n5\nmeasuring 0\nmeasuring 7\n8\n"),
         ),
-        (&raised, resource, Err("measurement failed")),
+        (&raised, resource.clone(), Err("measurement failed")),
+        (&spawns, resource.clone(), Err("callback-suspends")),
+        (&supervises, resource, Err("callback-suspends")),
     ] {
         let mut built = build(case, analyze(case)).unwrap();
         let artifact = "tally.wasm";
         std::fs::write(root.join(artifact), &bytes).unwrap();
-        built.launch = built.launch.with_components(Sources {
+        let sources = Sources {
             root: root.clone(),
             components: vec![LockedComponent {
                 package: String::new(),
@@ -518,7 +555,8 @@ fn main() uses io {
                 path: artifact.into(),
             }],
             libraries: vec![],
-        });
+        };
+        built.launch = built.launch.with_components(sources.clone());
         let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
         let (vm, _) = run_on(&built, Engine::Vm, &mut driver);
         match expected {
@@ -526,7 +564,25 @@ fn main() uses io {
                 assert_eq!(vm.stdout, stdout.as_bytes(), "{vm:?}");
                 assert_eq!(vm.exit, 0, "{vm:?}");
             }
-            Err(message) => assert!(vm.stderr.contains(message), "{vm:?}"),
+            Err(message) => {
+                assert!(vm.stderr.contains(message), "{vm:?}");
+                assert!(
+                    !String::from_utf8_lossy(&vm.stdout).contains("after"),
+                    "{vm:?}"
+                );
+            }
+        }
+        let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+        let mono = vm::compile_mono(&built.checked, &units).unwrap();
+        let record = LaunchRecord {
+            launch: Launch::unflagged_for(&mono).with_components(sources),
+            profile: ExecutionProfile::default(),
+        };
+        let loaded = wizgen::load(&mono, &record).unwrap();
+        let mut native_driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+        let (native, _) = run_on(&built, Engine::Native(&loaded), &mut native_driver);
+        if let Some(divergence) = loaded_divergence("native code", &vm, &native) {
+            panic!("{divergence}");
         }
         match judge(
             &built,
