@@ -296,8 +296,9 @@ impl<'budget> Walk<'budget> {
                 let found = self.builtin_value_effects(id)?;
                 if self.report {
                     self.budget.work(1)?;
-                    if !found.cleanup_params.is_empty() {
-                        self.report_polymorphic(expr, &self.world.builtin(id).written.name, true)?;
+                    let builtin = self.world.builtin(id);
+                    if !builtin.value_cleanup.is_empty() {
+                        self.report_polymorphic(expr, &builtin.written.name, true)?;
                     }
                 }
                 Ok(found)
@@ -870,12 +871,10 @@ impl<'budget> Walk<'budget> {
 
     fn builtin_value_effects(&self, id: BuiltinId) -> Result<FnEffects, CompilerError> {
         self.budget.work(1)?;
-        let builtin = self.world.builtin(id);
-        let mut found = self.primitive_summary(builtin)?;
-        for &param in &builtin.value_cleanup {
-            self.budget.work(1)?;
-            found.cleanup_params.insert_in(self.budget, param)?;
-        }
+        let reached = self.primitive_summary(self.world.builtin(id))?;
+        let mut found = FnEffects::new_in(self.budget)?;
+        found.absorb_direct_in(self.budget, &reached)?;
+        retire_effects(self.budget, reached)?;
         Ok(found)
     }
 

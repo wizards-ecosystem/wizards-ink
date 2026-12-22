@@ -416,31 +416,35 @@ fn builtin_summary(found: World, builtin: Int) -> Summary {
     )
 }
 
-fn builtin_value_summary(found: World, builtin: Int) -> Summary {
+/// Whether calling the builtin may drop a value of its type parameters, whose effects a function
+/// type has no way to name.
+fn drops_generic(found: World, builtin: Int) -> Bool {
     let primitive = found.builtins[builtin]
-    var cleanup = primitive.cleanup
-    if let Some(first) = primitive.signature.params.get(0) {
-        if first.passing == world.Passing.Read {
-            var pending = [first.ty]
-            while let Some(ty) = pending.pop() {
-                match found.types.kind(ty) {
-                    Generic(index) => {
-                        if (primitive.generics.bounds[index] & world.copy) == 0 {
-                            cleanup.push(index)
-                        }
-                    }
-                    Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
-                        pending.extend(found.types.items(parts))
-                    Callable(parts, result, _) => {
-                        pending.extend(found.types.items(parts))
-                        pending.push(result)
-                    }
-                    _ => {}
+    if primitive.cleanup.len() > 0 {
+        return true
+    }
+    let first = primitive.signature.params.get(0) ?? return false
+    if first.passing != world.Passing.Read {
+        return false
+    }
+    var pending = [first.ty]
+    while let Some(ty) = pending.pop() {
+        match found.types.kind(ty) {
+            Generic(index) => {
+                if (primitive.generics.bounds[index] & world.copy) == 0 {
+                    return true
                 }
             }
+            Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+                pending.extend(found.types.items(parts))
+            Callable(parts, result, _) => {
+                pending.extend(found.types.items(parts))
+                pending.push(result)
+            }
+            _ => {}
         }
     }
-    Summary(..builtin_summary(found, builtin), cleanup: set_of(cleanup))
+    false
 }
 
 fn with_origins(ids: List<Int>, provenance: String) -> Summary {
@@ -854,7 +858,7 @@ fn named(
 ) -> Summary {
     match found {
         FunctionRef(callee) => direct(r.summaries[callee])
-        BuiltinRef(builtin) => builtin_value_summary(r.p.found, builtin)
+        BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
         ConstantRef(id) =>
             join(
                 structural(r.p.found, ty, w.rows) ?? nothing(),
@@ -1123,7 +1127,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
     let written = r.p.defaults[(callee, param)] ?? return nothing()
     match written.name {
         Some(FunctionRef(function)) => direct(r.summaries[function])
-        Some(BuiltinRef(builtin)) => builtin_value_summary(r.p.found, builtin)
+        Some(BuiltinRef(builtin)) => builtin_summary(r.p.found, builtin)
         _ => structural(r.p.found, written.ty, Map<Int, Summary>()) ?? nothing()
     }
 }
@@ -2187,7 +2191,7 @@ fn polymorphic_values(
                     "`{p.found.fns[function].name}` forwards parameter-dependent effects, so it cannot be used as a value: call it directly, or wrap it in a closure"
                 }
                 Some(BuiltinRef(builtin)) => {
-                    if builtin_value_summary(p.found, builtin).cleanup.len() == 0 {
+                    if !drops_generic(p.found, builtin) {
                         continue
                     }
                     "`{p.found.builtins[builtin].name}` forwards parameter-dependent cleanup effects, so it cannot be used as a value: call it here, or wrap it in a closure"
