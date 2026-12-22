@@ -175,9 +175,11 @@ def runtime(args: argparse.Namespace) -> list[dict]:
                 name = f"{directory}/{source.stem}"
                 if args.only and source.stem not in args.only:
                     continue
-                row = {"name": name, **counted([str(source)], stdin_of(source))}
+                stdin = stdin_of(source)
+                row = {"name": name, **counted([str(source)], stdin)}
                 golden(row, source.with_suffix(".stdout"))
-                if args.timing:
+                # Every sample runs in one process, so only the first would find its standard input.
+                if args.timing and not stdin:
                     row["time"] = {"vm": timed_vm([str(source)], args)}
                 rows.append(row)
                 print(describe(row), flush=True)
@@ -196,6 +198,8 @@ def runtime(args: argparse.Namespace) -> list[dict]:
                 row.update(counted(arguments))
             if args.timing:
                 row["time"] = {"vm": timed_vm(arguments, args, ("latency",) if name == "http" else ())}
+                if row["time"]["vm"]["checksums"] == [None]:
+                    raise BenchError(f"{name} printed no checksum line")
                 if baseline:
                     row["time"]["rust"] = timed_rust(baseline, args)
                     if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:
