@@ -1702,16 +1702,30 @@ fn cannot_infer(c: inout Checker, node: NodeId, message: String) {
 
 /// `cannot-infer` over `start..end` unless something reported already explains it, as stage 0
 /// keeps an unknown type quiet: an error over or inside it, source the parser could not read
-/// inside it, or a call of an enum's variant that does not exist around it.
+/// inside it, or a call of an enum's variant that does not exist around it. A refused function
+/// is settled on its own, before any error over it.
 fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
+    let root = c.current.map(fn(current) { current.root }) ?? return
+    var settled = root
+    for index in root.index - c.s.tree.size[root.index] + 1..root.index {
+        let node = NodeId(index)
+        if view.kind(c.s, node) == RejectedFunction && view.start(c.s, node) <= start
+            && end <= view.end(c.s, node) {
+            settled = node
+            break
+        }
+    }
     let nests =
         fn(d: Diagnostic) {
-            (start <= d.start && d.end <= end) || (d.start <= start && end <= d.end)
+            (start <= d.start && d.end <= end)
+                || (
+                    d.start <= start && end <= d.end
+                        && (settled == root || view.start(c.s, settled) <= d.start)
+                )
         }
     if c.diagnostics.any(fn(d) { !d.warning && nests(d) }) {
         return
     }
-    let root = c.current.map(fn(current) { current.root }) ?? return
     let missing_variants = c.diagnostics.filter(fn(d) { d.code == "unknown-variant" })
     for index in root.index - c.s.tree.size[root.index] + 1..root.index + 1 {
         let node = NodeId(index)
@@ -5293,6 +5307,9 @@ fn missing_conversion(c: inout Checker, node: NodeId, found: TypeId, wanted: Typ
 /// order; a count that differs is `type-arity`, and what is left unwritten is inferred.
 fn apply_written(c: inout Checker, site: NodeId, target: Target, args: List<TypeId>) {
     let list = view.child(c.s, site, TypeArgList) ?? return
+    if view.children(c.s, list).len() == 0 {
+        return
+    }
     let what = match target {
         Declared(id) => c.world.fns[id].name
         Provided(id) => c.world.builtins[id].name
@@ -8233,7 +8250,8 @@ fn field_patterns(
             view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
         } else if view.kind(c.s, inner) == PathPat
             && view.child(c.s, inner, PatArgList).is_none()
-            && words.len() == 1 && words[0].text != "_" {
+            && words.len() == 1
+            && words[0].text != "_" {
             words[0].text
         } else {
             error_at(

@@ -598,6 +598,7 @@ impl Lowerer<'_, '_, '_> {
         };
         let target = children.next().expect("the callee or its receiver").expr();
         self.move_update_base_first(&mut args)?;
+        self.refuse_empty_type_args(node)?;
         let callee_node = self.expr_children(node)?.first().copied();
         Ok(match callee_node {
             Some(callee) if self.kind(callee)? == N::FieldExpr => {

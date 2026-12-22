@@ -46,6 +46,13 @@ fn node(l: inout Lowering, at: NodeId) {
         }
         TuplePat => one_tuple(&l, at, patterns(l, at).len(), "pattern")
         TupleType => one_tuple(&l, at, types(l, at).len(), "type")
+        TypeArgList if view.children(l.s, at).len() == 0 =>
+            complain(
+                &l,
+                "type-arity",
+                at,
+                "`<>` holds no type: write the type arguments, or leave it out",
+            )
         AssignStmt => assignment(&l, at)
         StringHole => format_spec(&l, at)
         LiteralPat => {
