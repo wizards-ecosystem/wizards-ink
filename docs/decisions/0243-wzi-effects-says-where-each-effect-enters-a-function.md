@@ -23,8 +23,9 @@ use of it, and a reading study found readers who had the tool and still conclude
 - A function that sends a resource on a channel (`pack` in `s08_crates`) needs `io` because a
   failed `send` closes the payload. Readers concluded that channel operations carry `io`.
 - A function that calls through a parameter or a written row, or starts tasks, can suspend with
-  no `join`, `send` or `receive` in its own text. Every reader of `s05_retry` missed one of
-  them, and two readers of `s07_snapshot` believed that the end of a `scope` does not wait.
+  no `join`, `send` or `receive` in its own text. Five of the six readers of `s05_retry`
+  answered that such a function cannot, and two readers of `s07_snapshot` left the end of a
+  `scope` out of the places that wait.
 
 Provenance answers a security question about the whole call graph: whether authority came
 from an ambient primitive, a capture or a parameter. It cannot answer the reader's question,
