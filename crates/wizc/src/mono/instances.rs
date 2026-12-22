@@ -49,7 +49,7 @@ impl Instances {
     }
 
     /// The instance of `function` at `args`, or its erased instance when `args` is `None`. A chain of
-    /// instances asking for one at arguments its own earlier instance embeds in grows without end
+    /// instances asking for a new one at arguments its own earlier instance embeds in grows without end
     /// (polymorphic recursion), so it gets the erased instance instead; embedding is a
     /// well-quasi-order, so every program has finitely many instances ([ADR-0230] item 3).
     pub(super) fn request(
@@ -60,18 +60,24 @@ impl Instances {
         evidence: Vec<ConformanceId>,
         asking: Option<InstanceId>,
     ) -> InstanceId {
-        let args = match args {
-            _ if world.fn_info(function).generics == 0 => Some(Vec::new()),
-            Some(args) if self.recursive(function, &args, asking) => None,
-            args => args,
+        let mut args = if world.fn_info(function).generics == 0 {
+            Some(Vec::new())
+        } else {
+            args
         };
-        let evidence = if args.is_some() { evidence } else { Vec::new() };
-        if let Some(&found) = self.by_function.get(&function).and_then(|ids| {
-            ids.iter()
-                .find(|id| self.list[id.0 as usize].args.as_deref() == args.as_deref())
-        }) {
+        if let Some(found) = self.known(function, args.as_deref()) {
             return found;
         }
+        if args
+            .as_ref()
+            .is_some_and(|args| self.recursive(function, args, asking))
+        {
+            args = None;
+            if let Some(found) = self.known(function, None) {
+                return found;
+            }
+        }
+        let evidence = if args.is_some() { evidence } else { Vec::new() };
         let id = InstanceId(self.list.len() as u32);
         self.list.push(Instance {
             function,
@@ -81,6 +87,14 @@ impl Instances {
         });
         self.by_function.entry(function).or_default().push(id);
         id
+    }
+
+    fn known(&self, function: FnId, args: Option<&[Ty]>) -> Option<InstanceId> {
+        self.by_function
+            .get(&function)?
+            .iter()
+            .copied()
+            .find(|&id| self.get(id).args.as_deref() == args)
     }
 
     fn recursive(&self, function: FnId, args: &[Ty], asking: Option<InstanceId>) -> bool {

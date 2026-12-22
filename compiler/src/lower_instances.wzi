@@ -18,6 +18,13 @@ pub fn arguments(
     if !closed(table, args) {
         return None
     }
+    let asked = wirm.Request(
+        definition: wirm.Definition.FunctionDef(index),
+        types: Some(args),
+    )
+    if program.requested[asked].is_some() {
+        return Some(args)
+    }
     var asking = program.asking
     while let Some(body) = asking {
         let request = program.requests[body.index]
