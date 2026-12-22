@@ -97,3 +97,5 @@ the supported-toolchain workflow or any baseline requirement.
 The owner proposes public distribution, supported toolchain binaries, a language-level
 promise or a versioned acceptance contract. Those operations require their existing
 baseline and release decisions, or a new accepted decision before changing that boundary.
+
+**Amended 2026-12-21 (Program, condition 1 and the publication form).** The `progress-2026-10-11` release is withdrawn: it is now an unpublished draft, so its archives and manifest are not distributed. The tag stays and becomes readable when the repository does ([ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)). Private access was a condition for publishing the snapshot, not a promise that its source stays private. A readable tag still creates no compatibility baseline, distributes no toolchain and promises nothing between development commits.

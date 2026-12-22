@@ -1,17 +1,16 @@
 ---
 title: CLI reference
-description: Every command of the source-built wzi 0.3.0 binary, what it does, and the options that matter most.
+description: Every command of the wzi 0.3.0 binary, what it does, and the options that matter most.
 sidebar:
   order: 2
 ---
 
-`wzi` is the one toolchain binary. It is source-built and unreleased, and it reports
-version `0.3.0`. The table lists the commands in `wzi --help` order; run
+`wzi` is the one toolchain binary, and it reports version `0.3.0`. The table lists the commands in `wzi --help` order; run
 `wzi <command> --help` for the complete options at your revision.
 
-Use `wzi check --deny-warnings` to check a project. The [self-hosting compiler](../../project/status/)
-has a separate test driver for comparing compiler generations. The commands on this page
-belong to the Rust-built `wzi`.
+Use `wzi check --deny-warnings` to check a project. A source build installs the compiler written
+in Rust, and a [release archive](../../learn/release-archive/) holds the one written in Wizzy. Both
+take the commands on this page.
 
 Inside a project created by `wzi new`, commands with an optional file argument use project defaults:
 `run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the

@@ -833,23 +833,24 @@ editors connect a generic Language Server Protocol client as explained in
 ## Distribution
 
 This section covers how the toolchain reaches someone who has not cloned the repository.
-Today the commands above run only from a clone.
+Until the [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists a
+release, the commands above run only from a clone.
 
 crates.io is a *source* registry rather than a binary one: publishing to it publishes the
 compiler itself, permanently and publicly, because compiling on the user's machine is how it
-distributes. No channel here has run yet.
+distributes. The table below says where to see what each channel has published.
 
 crates.io has one global namespace, first-come and permanent, and claiming a name requires
-publishing something, which is why the names were claimed before any release. The four names are claimed as `0.0.0`
-placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. Each
-placeholder carries no implementation and says so in its own README. Trusted Publishing
-below needs a hand-published first version of every crate regardless, so these four
-publications are that bootstrap and not a separate errand.
+publishing something, which is why the names were claimed before any release. The ten names the release publishes were claimed as `0.0.0`
+placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06, and `wizir`,
+`wizexec`, `wizcomp`, `wizgen`, `wizvm` and `wizwasm` on 2026-12-22. A placeholder carries no
+implementation. Trusted Publishing below needs a hand-published first version of every crate
+regardless, so these ten publications are that bootstrap and not a separate errand.
 
 | Channel | State |
 | --- | --- |
-| GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: the claimed names still hold `0.0.0` placeholders. |
+| GitHub Releases | Archives of the compiler written in Wizzy for x86-64 Linux, gnu and musl ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)), built on `v*` tags by `.github/workflows/release.yml`. The [releases page](https://github.com/wizards-ecosystem/wizards-ink/releases) lists what a tag has published. |
+| crates.io | `cargo install wzi` builds the toolchain from source. The release job publishes ten crates, including the standalone `wizrun` runner, compiler libraries and runtime, in the order below. **Gated on the first release**: a `0.0.0` version is a placeholder, and [the crate page](https://crates.io/crates/wzi) shows the current version. |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
@@ -884,8 +885,8 @@ repository's access controls. This exercises the build without spending a versio
 
 On a public tag, the GitHub Release assets are published **before** the `crates-io` job.
 Only after both succeed can `approve-site` attest and retain the site archive in the
-`production` environment. That step does not deploy the site. A tag in a private
-repository skips both `crates-io` and `approve-site`; a manual rehearsal never tests
+`production` environment. That step does not deploy the site. Every
+release run in a private repository fails in its first job; a manual rehearsal never tests
 registry publication.
 
 The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
@@ -905,8 +906,10 @@ reproducibility still has to hold across candidate and release builds: a changed
 blocks promotion and requires a corrected candidate process. Neither archive metadata
 normalization nor the existing-release comparison permits replacing the rehearsed bytes.
 
-The CI matrix in `.github/workflows/ci.yml` runs three operating systems so a platform
-difference appears before a release tag does.
+`.github/workflows/ci.yml` checks x86-64 Linux, the one host a release offers, before anything is
+built. `.github/workflows/platforms.yml` runs the workspace tests, the standalone package and the
+runtime benchmarks on Windows and macOS on request, so a platform difference there blocks G-139 and
+not a release.
 
 The compiler also type-checks for `wasm32-unknown-unknown` with its native backend `cfg`'d
 out, which is what a browser playground would need, and CI runs `cargo clippy` on that target,

@@ -17,8 +17,8 @@ qualification; all three gates below remain unchanged.
 
 ## Timing decision
 
-The first public launch, the announcement and the first release, follows Gate 2; the repository is public
-earlier, once [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)'s checklist holds. Gate 2 follows Gate 1, the Foundation and
+The first public launch, the announcement and the first release, follows Gate 2; repository visibility
+follows [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)'s checklist, not this gate. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
 D18 in the [retired planning record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
@@ -96,7 +96,7 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   The `backend_differential` fuzz target it also names left the tree on 2026-12-12. The Gate 1
   record lists this reading for the owner. A small-step Core reference returned on 2026-11-21: the oracle in
   `crates/wizcore` runs Core's rules and the corpus requires the VM's output from every program
-  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 375
+  inside its coverage. That checks the sequential, cleanup and concurrent rules independently, on at least 472
   corpus `run` programs, the floor the oracle's full sweep holds, and on every distinct PCT schedule of at least 48 concurrent programs; native code stays checked by the VM-versus-native differential and the
   engine-settings sweep, and this reading widens as the oracle's coverage does
   ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
@@ -192,7 +192,10 @@ are separate from M0–M5 and do not gate this release.
 - [ ] The production compiler and the first-party tools are written in Wizzy
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
 - [ ] Stage 0 builds A, A builds B, B builds C, and B and C match after only explicitly
-  normalized metadata, from a clean machine.
+  normalized metadata, from a clean machine. The `manifest.json` that `verify.py bootstrap` wrote
+  at the candidate is retained with the [agent evidence](../../evals/agents/README.md), and the tag
+  workflow refuses a release without it, with one for another commit, or with a compiler it does
+  not name.
 - [ ] Patch-level source compatibility and the preview language-transition policy are
   executable: a manifest language level, a toolchain pin, the old-level parser and
   checker mode, and `wzi fix` migrations, rehearsed on the self-hosted compiler
@@ -242,7 +245,9 @@ are separate from M0–M5 and do not gate this release.
 - [ ] A clean-machine install succeeds without repository-specific state. Uninstall and
   upgrade instructions exist.
 - [ ] The supported platform table reflects systems exercised by CI and release smoke
-  tests. Targets built but not executed are labelled as such.
+  tests. Targets built but not executed are labelled as such. The first preview offers x86-64
+  Linux only, GNU and musl, and says that nothing exists for Arm64 Linux, macOS or Windows
+  ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
 - [ ] Versioning and compatibility policy explain the pre-1.0 stability boundary, the
   language level, bytecode/image compatibility, package metadata compatibility, and
   security-fix path.
@@ -263,12 +268,11 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 - [ ] README, CONTRIBUTING, SECURITY, SUPPORT, the code of conduct and the templates are present.
 - [ ] Every claim in `README.md`, `STATUS.md` and the site is true at that commit, and none says the
   repository is private or that publication waits on a gate.
-- [ ] A pull request never runs on the self-hosted runner.
+- [ ] A pull request runs only on GitHub's own runners, with a read-only token and no secret.
 - [ ] The owner has inspected the retained synthetic agent tasks and approved publication
   of their prompts, transcripts, project snapshots, and graders before they are pushed.
   Evidence branches share the repository's visibility.
-- [ ] The repository description, topics, and homepage are set in the same session
-  (outlets.md).
+- [ ] The repository description, topics, and homepage are set in the same session.
 
 ### Package and authority path
 
@@ -299,7 +303,7 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
   candidate source and advertised levels. Its full evidence commit SHA is pinned for the
   tag workflow, and its archive digest and transcript review are retained. A reviewing fresh
   agent makes that review, which shares its model's blind spots.
-- [ ] The press kit and claims matrix are complete and link to evidence, not screenshots
+- [ ] The [press and evidence page](press.md) and the [claims matrix](claims.md) are complete and link to evidence, not screenshots
   alone.
 - [ ] G-136: six fresh agent sessions complete the
   [predictability study](../../evals/predictability/protocol.md), and its required repairs
@@ -313,10 +317,14 @@ Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-
 ### Contributor and community readiness
 
 - [ ] CONTRIBUTING, code of conduct, governance and decision process, issue templates,
-  support boundaries, release ownership, and maintainer contact are public and coherent.
+  support boundaries, release ownership, and the contact route are public and coherent. The
+  route is public issues, and GitHub's private reporting form for a security report or a private
+  conduct concern; no contact address is published.
 - [ ] A first contribution can pass CI with documented tool versions and no private
   service dependency.
-- [ ] Security reports have a private route with an acknowledgement expectation.
+- [ ] Security reports have a private route, GitHub's private vulnerability reporting, and
+  [SECURITY.md](../../SECURITY.md) says what a reporter can expect: one maintainer, no promised
+  time for a reply or a fix, and fixes only on `main` and the latest release.
 - [ ] The project publishes its own policy for AI-assisted incoming contributions:
   what is accepted, what review and disclosure it requires, and how low-effort
   generated submissions are handled. AI-heavy projects attract AI-generated pull
@@ -357,19 +365,18 @@ At 1.0:
 ## Strongly preferred before Beat 1
 
 Beat 1 is the first public announcement, made at Gate 2
-(news beats). These items improve conversion and trust but may ship shortly after launch if the absence is
+([timing map](README.md#shared-timing-map)). These items improve conversion and trust but may ship shortly after launch if the absence is
 prominent and the core path is still excellent:
 
-- [ ] Native artifacts are exercised on Linux, macOS, and Windows rather than merely
-  compiled.
+- [ ] Native artifacts exist for macOS and Windows and are exercised there. The first preview has
+  none ([ADR-0244](../decisions/0244-the-first-preview-offers-x86-64-linux-only.md)).
 - [ ] The source-bound benchmark record is repeated on at least Linux and macOS, with no
   cross-machine aggregation and all raw records retained.
 - [ ] A browser playground or hermetic container runs the language tour without local
   setup.
 - [ ] The Beat 1 agent-enablement set exists at the candidate SHA: `llms.txt` linked
   from the README and docs, Markdown routes for docs pages, an `AGENTS.md` in the
-  `wzi new` template, and the regenerated agent primer
-  (adoption).
+  `wzi new` template, and the regenerated agent primer.
 - [ ] Two fresh agents complete installation and the authority demo on clean environments
   without maintainer intervention, as Gate 1's install box runs them, and their friction results
   are fixed or documented. Agents do not show that people can do the same.
@@ -431,9 +438,8 @@ The roadmap is updated when engineering phases land. In that same pull request o
 commit, the owner of the milestone must review:
 
 1. the relevant readiness boxes;
-2. the matching row in [claims.md](claims.md);
-3. the corresponding plan in news-beats.md; and
-4. any route in outlets.md whose evidence has aged past 30 days.
+2. the matching row in [claims.md](claims.md) and the [press and evidence page](press.md); and
+3. the matching line of the [timing map](README.md#shared-timing-map).
 
 Before Beat 1, the public-docs owner refreshes all HEAD-sensitive statements after the
 final engineering batch. Before any later beat, the release owner records a new

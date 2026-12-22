@@ -6,9 +6,9 @@ clock, another process.
 Wizzy's design gives that question four layers, each answering one part of it: the
 compiler derives what code can do, a running program controls what its parts may do by
 handing them capability values, the launch command controls what the whole program may
-do, and package metadata is computed from all of it rather than written. The first and
-third layers are built. Of the second, only the root capability handed to `main` is built, and
-of the fourth, only the `wzi capabilities` report.
+do, and package metadata is computed from all of it rather than written. All four
+are built; the ambient forms of the operations and the missing operating-system sandbox are where
+they stop.
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
@@ -86,8 +86,8 @@ fn main(caps: Caps) uses io, fs.read {
   derived manifest, which the install diff renders as a red flag. This avoids shipping two
   standard libraries, one ambient and one strict. As in CHERI's hybrid mode (`cited` in
   [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)), convenient and strict code may coexist
-  iff the boundary is visible in the type system. The `ambient` effect is not declared today: `uses ambient` is an
-  `unknown-effect` error.
+  iff the boundary is visible in the type system. A dependency's `pub` function that reaches
+  ambient authority without declaring `ambient` is refused (`ambient-across-boundary`).
 - This is the object-capability discipline: no ambient authority (or ambient as a
   declared effect), and attenuation by construction. It is what would let a third-party
   package, a plugin, or generated code run with only the authority it was handed.

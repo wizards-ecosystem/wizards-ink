@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement, who are the repository maintainers, through GitHub's own report option on the offending issue, discussion, comment or pull request ("Report content", then report it to the repository maintainers), or on the person's profile ("Block or report"). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement, who are the repository maintainers, through GitHub's own report option on the offending issue, comment or pull request ("Report content", then report it to the repository maintainers), or on the person's profile ("Block or report"). To raise a concern privately with the maintainer, use the repository's [private reporting form](https://github.com/wizards-ecosystem/wizards-ink/security/advisories/new). All complaints will be reviewed and investigated fairly, as time allows.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

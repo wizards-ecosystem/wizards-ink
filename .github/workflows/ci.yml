@@ -1,7 +1,7 @@
 name: ci
 
-# The owner's self-hosted runner runs these jobs, so a pull request never starts this workflow: pull
-# requests run pr.yml on GitHub-hosted runners. It runs on request and from the release workflow.
+# GitHub's standard runners are free only for a public repository, so every job is skipped in a private one.
+# Pull requests run pr.yml.
 on:
   workflow_dispatch:
   workflow_call:
@@ -16,10 +16,11 @@ permissions:
 jobs:
   # `scripts/verify.py ci` defines every check; each job installs what its checks need and runs them by name.
   tidy:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
@@ -42,16 +43,11 @@ jobs:
       - run: python scripts/verify.py ci --job format --job lint --job actionlint
 
   test:
-    name: test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # GitHub-hosted runners only run for this repository once it is public.
-        include: ${{ fromJSON(github.event.repository.visibility == 'public' && '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]},{"os":"windows-latest","runner":"windows-latest"},{"os":"macos-latest","runner":"macos-latest"}]' || '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]}]') }}
-    runs-on: ${{ matrix.runner }}
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -61,16 +57,11 @@ jobs:
       - run: python scripts/verify.py ci --job test
 
   standalone:
-    name: standalone (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # GitHub-hosted runners only run for this repository once it is public.
-        include: ${{ fromJSON(github.event.repository.visibility == 'public' && '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]},{"os":"windows-latest","runner":"windows-latest"},{"os":"macos-latest","runner":"macos-latest"}]' || '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]}]') }}
-    runs-on: ${{ matrix.runner }}
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -78,33 +69,13 @@ jobs:
         with:
           python-version: "3.13.7"
       - run: python scripts/verify.py ci --job standalone
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: identity-${{ matrix.os }}
-          path: target/check/identities/
-          if-no-files-found: error
-
-  standalone-identity:
-    # One host proves nothing about another, so the comparison runs only where the matrix has several.
-    if: github.event.repository.visibility == 'public'
-    needs: standalone
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: identity-*
-          path: target/check/identities
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.13.7"
-      - run: python scripts/verify.py ci --job identity
 
   corpus:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -114,10 +85,11 @@ jobs:
       - run: python scripts/verify.py ci --job corpus
 
   package:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -125,16 +97,17 @@ jobs:
         with:
           python-version: "3.13.7"
       - name: Fill the locked dependency cache
-        run: cargo fetch --locked --offline || cargo fetch --locked
+        run: cargo fetch --locked
       - run: python scripts/verify.py ci --job package
         env:
           CARGO_NET_OFFLINE: "true"
 
   wasm:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: wasm32-unknown-unknown
@@ -145,10 +118,11 @@ jobs:
       - run: python scripts/verify.py ci --job wasm
 
   portable-runtime:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-unknown-none,x86_64-pc-windows-msvc
@@ -159,10 +133,11 @@ jobs:
       - run: python scripts/verify.py ci --job portable-runtime
 
   rehearsal-level:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -172,10 +147,11 @@ jobs:
       - run: python scripts/verify.py ci --job rehearsal-level
 
   seam:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -186,10 +162,11 @@ jobs:
 
   # Advisory data is fetched fresh, not locked: a dependency can become vulnerable without a change here.
   security:
-    runs-on: [self-hosted, Linux, X64, wizzy-ci]
+    if: "!github.event.repository.private"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ci-rust
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3

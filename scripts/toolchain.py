@@ -96,18 +96,22 @@ def toolchain_file(executable: Path) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def stage_library(library: Path, executable: Path) -> None:
-    standard = library / "std"
-    standard.mkdir(parents=True)
-    sources = ROOT / "crates" / "wizc" / "src"
-    tables = ROOT / "crates" / "wizir" / "src"
-    for path in (
+def standard_sources(root: Path) -> tuple[Path, ...]:
+    sources = root / "crates" / "wizc" / "src"
+    tables = root / "crates" / "wizir" / "src"
+    return (
         sources / "prelude.wzi",
         *sorted((sources / "standard").glob("*.wzi")),
         sources / "standard" / "explanations.md",
         tables / "language.toml",
         tables / "instructions.toml",
-    ):
+    )
+
+
+def stage_library(library: Path, executable: Path) -> None:
+    standard = library / "std"
+    standard.mkdir(parents=True)
+    for path in standard_sources(ROOT):
         shutil.copy2(path, standard)
     (library / "toolchain.toml").write_text(toolchain_file(executable), encoding="utf-8")
 
@@ -127,14 +131,20 @@ def check_standard(compiler: Path, toolchain: Path | None = None) -> None:
 def build_frontend(seed: Path) -> None:
     first = seed.with_name(f"A{EXE}")
     candidate = seed.with_name(f"B{EXE}")
-    for compiler, output in ((seed, first), (first, candidate)):
-        subprocess.run(
-            [str(compiler), "build", "--offline", "--output", str(output)],
-            cwd=ROOT / "compiler", check=True,
-        )
+    image = seed.with_name("B.wzm")
+    subprocess.run(
+        [str(seed), "build", "--offline", "--output", str(first)], cwd=ROOT / "compiler", check=True,
+    )
+    # `wzi build` spells source paths differently, so its executable would not match the bootstrap's B.
+    with image.open("xb") as output:
+        subprocess.run([str(first), "internal", "project-image", "compiler"], cwd=ROOT, stdout=output, check=True)
+    subprocess.run(
+        [str(seed.parent.parent / IMAGE_HOST), "build", str(image), "--output", str(candidate)], check=True,
+    )
     check_standard(candidate)
     candidate.replace(seed)
     first.unlink()
+    image.unlink()
 
 
 def stage(

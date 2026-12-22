@@ -20,10 +20,11 @@ python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
 
 Counters do not depend on the machine or its load, so they are the regression signal: `compare`
 flags any that moved by more than half a percent. A program whose result depends on host network
-timing (`http`, `crawl`) is timed but not counted. Wall time, peak RSS and binary size are information
+timing (`http`, `crawl`) is timed but not counted, and one that reads standard input is counted but not timed. Wall time, peak RSS and binary size are information
 ([ADR-0176](../docs/decisions/0176-performance-numbers-are-information-not-doors.md)): `--time` measures
-them only when the one-minute load average is under 0.3, otherwise the record says it skipped them,
-and a published number comes from the quiet-host procedure of
+them only when the one-minute load average is under 0.3, otherwise the record says it skipped them.
+`--any-load` times a host that is never quiet, such as a hosted runner, and the record says why it was
+not. A published number comes from the quiet-host procedure of
 [ADR-0171](../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md). Times are
 reported as the median and range of `--samples` runs in each of `--processes` processes; `compare`
 shows `~` where the two ranges overlap. A `RESULTS.md` is generated from a named run and is never

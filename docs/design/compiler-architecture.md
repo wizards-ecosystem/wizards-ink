@@ -1303,7 +1303,7 @@ the VM on syntax, formatting, diagnostics and every image the
 [frontend tests](../../crates/wizc/tests/corpus/frontend.rs) pin. Each image has to
 verify and run alike on the VM and native tier, including a program that reaches a typed
 hole. Direct and nested lookup cases must also link and run alone, including their
-bounds panics. B also compiles the 130 LeetCode drivers and all 14 Are We Fast Yet
+bounds panics. B also compiles the 130 LeetCode drivers and all 12 Are We Fast Yet
 benchmarks. Their verified images must match the recorded answers and stage 0 on the
 VM, and the native tier must agree with the VM. The full corpus, alternate
 schedules and offline replay from a frozen seed remain separate
@@ -1406,7 +1406,7 @@ Completion and immediate host calls share argument transfer, writeback and the
 cleanup of retained values before the result reaches the caller. Cancellation
 can abandon the operation and unwind the frame without undoing a partial move.
 
-The bootstrap also links each image B emits for the 130 LeetCode and 14 Are We
+The bootstrap also links each image B emits for the 130 LeetCode and 12 Are We
 Fast Yet programs. Every image must pass source-bound verification and agree with
 the stage 0 result, the native tier and the recorded answer. The standalone run
 uses the same input as the VM, including each LeetCode program's input file.

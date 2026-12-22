@@ -211,6 +211,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "seam": ((sys.executable, "scripts/os_handoff_gate.py"),),
     "corpus": (RELEASE_WZI, examples_check, reproducible_artifact),
     "standalone": (RELEASE_WZI, standalone),
+    "runtime-bench": ((sys.executable, "benchmarks/run.py", "runtime", "--time", "--any-load"),),
     "package": (
         ("cargo", "package", "--locked", *(flag for crate in PUBLISHED for flag in ("-p", crate))),
         licence_texts,

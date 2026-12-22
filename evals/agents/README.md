@@ -200,7 +200,9 @@ arrangement; this workflow does not configure one.
    rehearsals. Retain compiler build commands/output, platform, toolchain version, binary
    SHA-256, and the immutable workflow artifact identifier. Do not add binaries to Git.
    The validator independently reproduces the small skill archive from C and checks its
-   digest against the retained candidate manifest.
+   digest against the retained candidate manifest. On x86-64 Linux, also run
+   `python3 scripts/verify.py bootstrap --out <new-directory>` in a clean checkout of C and
+   keep its `manifest.json`. Its compiler B must be the `bin/wzi` of both native archives.
 3. Derive prompts and temporary projects from the checked acceptance corpus using the
    trusted cases (`pose.py` writes each task's Wizzy prompt to `posed/wizzy/<task>/prompt.txt`): every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
    sessions with the skill and three without it, on both Codex and Claude Code. Do not reuse
@@ -223,7 +225,8 @@ arrangement; this workflow does not configure one.
 6. In a separate evidence checkout, place a schema-2 `record.json` and all its payloads under
    `evals/agents/retained/v<version>/`. Hash every payload in `record.files`; the record does
    not hash itself. Include the original candidate `SHA256SUMS` and `candidate-build.json`
-   as hashed payloads named by `candidate.checksumsFile` and `candidate.provenanceFile`.
+   as hashed payloads named by `candidate.checksumsFile` and `candidate.provenanceFile`, and the
+   bootstrap `manifest.json` named by `candidate.bootstrapFile`.
    Commit this subtree to obtain E and keep a branch/ref retaining E in
    this repository. Do not change C or move the prospective release tag to E. The
    [schema example](schema-example.json) is illustrative data, not a completed rehearsal.
@@ -305,13 +308,20 @@ same filenames and SHA-256 values before generating checksums, publicly attestin
 archives/checksum manifest, or publishing. No public attestation happens in individual
 build jobs. Failed or skipped prerequisites block publication, crates.io, and production.
 
+The same evidence binds the self-hosting fixed point. The validator refuses a record with no
+bootstrap manifest, and one whose manifest names a source other than C, a dirty checkout, a B
+and C that differ, or a compiler package, `Cargo.lock` or Rust pin unlike the checkout's. Every
+rehearsed toolchain must be the compiler it reproduced, and each archive comparison opens the
+native archives and compares the digest of `bin/wzi`. The release never runs the bootstrap
+itself, so the manifest is a reviewed record: review the run that wrote it.
+
 A manual `workflow_dispatch` run uses its optional `evidence_commit` input, independently
 of the public-tag variable. Without one, the job succeeds with the explicit status
 `not-required-unverified` and the build-only rehearsal remains available. Manual runs
 never publish GitHub Releases, crates, or public attestations. Providing E to a manual run
-validates it fully and compares the resulting archives. Private tag pushes without E
-likewise make no agent-evidence claim. Skipping archive comparison requires the explicit
-unverified mode wired only to manual/private events; summary content cannot grant it.
+validates it fully and compares the resulting archives. In a private repository
+every release run, manual or tagged, fails in its first job. Skipping archive comparison requires the explicit unverified mode wired
+only to manual runs; summary content cannot grant it.
 
 Archive metadata is normalized, but that does not prove native binaries rebuild
 identically across runner images and toolchains. Any byte difference stops promotion.
@@ -320,7 +330,7 @@ away binary differences. This archive gate covers native and skill release archi
 site asset identity and crates package verification retain their own release checks.
 
 CI retains E, C, version, validation status, candidate workflow provenance, the verified
-expected archive map, and a deterministic SHA-256 of the entire
+expected archive map, the digests of the bootstrap manifest and its compiler, and a deterministic SHA-256 of the entire
 extracted evidence archive in `agent-rehearsal-identity` and the job summary. The archive
 digest is computed outside its payload, so no self-hash is required. E retains the actual
 files; CI does not replace them with a newly authored transcript or execute a grader from E.
