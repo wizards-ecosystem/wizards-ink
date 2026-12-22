@@ -363,7 +363,7 @@ impl Layouts {
 
     /// Prepares the boxes, bridges and layouts that hold a value of the layout `source` at `target`.
     /// A box can be opened, a bridge unwrapped and a channel or task shared at any other conversion.
-    pub(super) fn prepare_conversion(
+    pub fn prepare_conversion(
         &mut self,
         world: &RunWorld,
         source: LayoutId,

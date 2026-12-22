@@ -38,7 +38,7 @@ impl Metadata {
         Ok(data)
     }
 
-    pub(super) fn link_callbacks(&mut self, mut resolve: impl FnMut(u32) -> CallbackEntry) {
+    pub fn link_callbacks(&mut self, mut resolve: impl FnMut(u32) -> CallbackEntry) {
         for &index in &self.callbacks {
             self.layouts[index as usize].callback = Some(resolve(index));
         }
