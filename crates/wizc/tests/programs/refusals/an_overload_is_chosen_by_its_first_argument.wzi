@@ -1,0 +1,13 @@
+// check-fail
+fn size(n: Int = 1) -> Int {
+    n
+}
+
+fn size(text: String) -> Int {
+    text.len()
+}
+
+fn main() {
+    let _ = size(3) + size("ab")
+    let _ = size() //~ ERROR ambiguous-name
+}

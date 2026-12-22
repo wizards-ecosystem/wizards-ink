@@ -5484,13 +5484,16 @@ fn choose(
     let at = match chosen {
         Some(found) => found
         None => {
-            var fitting = List<Target>()
-            for target in targets {
-                if takes_count(&c, target, args.len()) {
-                    fitting.push(target)
-                }
-            }
-            if fitting.len() == 1 {
+            let fitting = targets.filter(
+                fn(target) {
+                    match target {
+                        Provided(id) =>
+                            c.world.builtins[id].signature.params.len() == args.len()
+                        _ => false
+                    }
+                },
+            )
+            if fitting.len() == 1 && targets.all(provided) {
                 return finish_call(&c, fitting[0], args, None, expected)
             }
             if qualified {
@@ -6322,36 +6325,6 @@ fn hinted(
             return
         }
     }
-}
-
-/// Whether a target takes this many arguments, counting the parameters with defaults as optional.
-fn takes_count(c: inout Checker, target: Target, count: Int) -> Bool {
-    let defaults = match target {
-        Declared(id) =>
-            c.world.fns[id].signature.params.filter(fn(param) { param.default })
-        Required(contract, requirement, _, _) =>
-            c
-                .world
-                .interfaces[contract]
-                .requirements[requirement]
-                .signature
-                .params
-                .filter(fn(param) { param.default })
-        _ => []
-    }
-    let total = match target {
-        Declared(id) => c.world.fns[id].signature.params.len()
-        Provided(id) => c.world.builtins[id].signature.params.len()
-        Construct(def) => c.world.defs[def].fields.len()
-        Variant(def, variant) => c.world.defs[def].variants[variant].payload.len()
-        Required(contract, requirement, _, _) =>
-            c.world.interfaces[contract].requirements[requirement].signature.params.len()
-        Value(ty) => match c.world.types.kind(shallow(&c, ty)) {
-            Callable(run, _, _) => run.count
-            _ => 0
-        }
-    }
-    total - defaults.len() <= count && count <= total
 }
 
 /// The label of a target's first parameter, which a labeled argument may pick an overload by.
