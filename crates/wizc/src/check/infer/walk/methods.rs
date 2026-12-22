@@ -560,7 +560,9 @@ impl<'input> Walk<'input> {
 
     fn method_commit(&mut self, checker: &mut Checker<'input>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
-        if state.candidates.len() > 1
+        let unpicked = state.candidates.len() > 1
+            || state.candidates.is_empty() && checker.hole_open(&state.receiver_ty)?;
+        if unpicked
             && let Some(never) = checker.unreached_call(
                 state.input.base,
                 &state.receiver_ty,
