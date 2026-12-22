@@ -337,7 +337,7 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                     &self.checker.world.enum_info(enumeration).name,
                 )?;
-                let shown = self.checker.show_resolved(&other)?;
+                let shown = self.checker.show(&other)?;
                 shown.retire_in(self.checker.budget, |shown| {
                     self.pattern_type_error(
                         variant.span,
@@ -420,7 +420,7 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                     &self.checker.world.struct_info(structure).name,
                 )?;
-                let shown = self.checker.show_resolved(&other)?;
+                let shown = self.checker.show(&other)?;
                 shown.retire_in(self.checker.budget, |shown| {
                     self.pattern_type_error(
                         span,

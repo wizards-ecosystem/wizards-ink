@@ -13,6 +13,7 @@ use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 use wizir::ids::ItemId;
+use wizir::span::Span;
 
 use super::build::push;
 
@@ -282,7 +283,12 @@ impl Lowerer<'_, '_, '_> {
             .type_child(node)?
             .map(|node| self.lower_type(node))
             .transpose()?;
-        let value = self.lower_expr_opt(self.expr_after(node, T::Eq)?, self.span(node)?)?;
+        let written = if self.has(node, T::Eq)? {
+            self.expr_after(node, T::Eq)?
+        } else {
+            None
+        };
+        let value = self.lower_expr_opt(written, self.span(node)?)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;

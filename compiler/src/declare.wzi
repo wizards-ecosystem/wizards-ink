@@ -1144,19 +1144,21 @@ fn lower_param(
     var default: NodeId? = None
     var start = view.start(s, param)
     var end = start
+    let colon = view.token_of(s, param, Colon)
+    let after = colon.map(fn(token) { view.word_at(s, token).end }) ?? 0
     for part in view.children(s, param) {
         let kind = view.kind(s, part)
-        if written.is_none() && view.is_type(kind) && kind != ErrorTree {
+        if written.is_none() && view.is_type(kind) && view.start(s, part) >= after {
             written = Some(part)
-        } else if written.is_none() && view.is_pattern(kind) && kind != ErrorTree
-            && label.is_none() {
+        } else if written.is_none() && view.is_pattern(kind) && label.is_none() {
             start = view.start(s, part)
             end = view.end(s, part)
             let words = view.words(s, part)
-            if words.len() == 1 && view.child(s, part, PatArgList).is_none() {
+            if kind != ErrorTree && words.len() == 1
+                && view.child(s, part, PatArgList).is_none() {
                 label = Some(words[0].text)
             }
-        } else if (written.is_some() || kind == ErrorTree) && default.is_none() {
+        } else if written.is_some() && default.is_none() {
             default = Some(part)
         }
     }

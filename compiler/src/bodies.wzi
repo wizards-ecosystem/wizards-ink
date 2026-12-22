@@ -660,9 +660,11 @@ fn finished(from: Written) -> Checked {
 
 fn catalog(found: World) -> Catalog {
     var fns = Map<(Int, String), List<Int>>()
+    let json = found.lang.json.map(fn(contract) { found.interfaces[contract].module })
     for at in 0..found.fns.len() {
         if let Some(id) = found.fns[at].conformance {
-            if found.conformances[id].derived {
+            // The codecs of `std.json` are reached only through their conformances.
+            if found.conformances[id].derived || json == Some(found.fns[at].module) {
                 continue
             }
         }
@@ -1012,6 +1014,7 @@ fn finish(c: inout Checker) {
                 true
             }
             FieldExpr => member_word(c, node).is_none()
+            Block => view.child(c.s, node, ErrorTree).is_some()
             MatchArm =>
                 !view
                     .children(c.s, node)
@@ -3020,9 +3023,18 @@ fn require_writable(c: inout Checker, node: NodeId) {
         }
     } else if c.catalog.consts[(c.module, written)].is_some() {
         error_at(&c, "immutable", root, "`{written}` is a constant and can never change")
-    } else if c.catalog.fns[(c.module, written)].is_some() {
+    } else if names_no_variable(c, written) {
         error_at(&c, "immutable", root, "`{written}` is not a variable")
     }
+}
+
+/// Whether a name past the locals and constants means a function, a type, a variant or a module.
+fn names_no_variable(c: Checker, written: String) -> Bool {
+    calls_function(c, written) && !c.catalog.consts.contains_key((c.module, written))
+        || c.world.modules[c.module].imports.contains_key(written)
+        || bare_variants(c, written).len() > 0
+        || value_type(c, written).is_some()
+        || enum_named(c, written).is_some()
 }
 
 /// A place's type, its own node not written down: a variable, a field path or an index, whose
@@ -3058,6 +3070,8 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
         let root = at == 0
         ty = match view.kind(c.s, step) {
             ParenExpr => if root { c.world.types.failed() } else { ty }
+            NameExpr if local(c, view.text(c.s, step)).is_none()
+                && names_no_variable(c, view.text(c.s, step)) => c.world.types.failed()
             NameExpr => name(&c, step, None)
             FieldExpr if !root => {
                 if is_optional_access(c, step) {
@@ -4630,7 +4644,7 @@ fn field_type(
             c.world.types.failed()
         }
         _ => {
-            let shown = shown_resolved(&c, found, failing: true)
+            let shown = shown_resolved(&c, found)
             let message = if place {
                 "{shown} has no fields"
             } else {
@@ -4727,13 +4741,14 @@ fn index_into(
             }
             c.world.types.failed()
         }
+        Unsolved(_) => {
+            cannot_infer(&c, node, "the type here isn't known yet: annotate it")
+            let _ = infer_expr(&c, position, None)
+            c.world.types.failed()
+        }
         _ => {
-            if infer.unsolved(c.infer, &c.world.types, found) {
-                cannot_infer(&c, node, "the type here isn't known yet: annotate it")
-            } else {
-                let shown = shown_resolved(&c, found)
-                error_at(&c, "bad-index", node, "{shown} is not indexable")
-            }
+            let shown = shown_resolved(&c, found)
+            error_at(&c, "bad-index", node, "{shown} is not indexable")
             let _ = infer_expr(&c, position, None)
             c.world.types.failed()
         }
@@ -4980,8 +4995,9 @@ fn call_at(
                 return c.world.types.failed()
             }
             let tiers = named_tiers(c, word.text, args)
-            if tiers.len() > 0 {
-                return choose(&c, node, word.text, false, tiers, args, expected)
+            let bound = !c.const_mode && requirement_called(c, word.text, args)
+            if tiers.len() > 0 || bound {
+                return choose(&c, node, word.text, false, tiers, args, expected, bound)
             }
             let variants = bare_variants(c, word.text)
             if variants.len() > 1 {
@@ -5391,7 +5407,8 @@ struct First {
 
 /// A named call of several functions: its first argument typed once picks the one whose first
 /// parameter takes it, as stage 0 does; `qualified` for a module's functions, which stage 0 does
-/// not pick among until that argument's type is known.
+/// not pick among until that argument's type is known. With `bound`, a requirement a bound of that
+/// argument's type parameter supplies comes before them all.
 fn choose(
     c: inout Checker,
     node: NodeId,
@@ -5400,24 +5417,45 @@ fn choose(
     tiers: List<List<Target>>,
     args: List<Argument>,
     expected: TypeId?,
+    bound: Bool = false,
 ) -> TypeId {
     var targets = List<Target>()
     for tier in tiers {
         targets.extend(tier)
     }
-    if targets.len() == 1 {
+    if targets.len() == 1 && !bound {
         return finish_call(&c, targets[0], args, None, expected)
     }
-    let firsts = targets.map(fn(target) { first_label(c, target) })
-    var chosen: Int? = None
+    var firsts = targets.map(fn(target) { first_label(c, target) })
+    if bound {
+        firsts.extend(
+            named_requirements(c, name).map(fn(target) { first_label(c, target) }),
+        )
+    }
+    let positional = args.get(0).map(fn(arg) { arg.label.is_none() }) ?? false
+    var labeled = List<Int>()
     for at in 0..args.len() {
-        let fits = match args[at].label {
-            None => at == 0
-            Some(label) => firsts.contains(Some(label.text))
+        let label = args[at].label.map(fn(word) { word.text })
+        if !positional && label.is_some() && firsts.contains(label) {
+            labeled.push(at)
         }
-        if fits && chosen.is_none() {
-            chosen = Some(at)
-        }
+    }
+    if labeled.len() > 1 && !qualified {
+        error_at(
+            &c,
+            "ambiguous-call",
+            node,
+            "`{name}` is several functions, and these labels name more than one of them first",
+        )
+        ignored(&c, args)
+        return c.world.types.failed()
+    }
+    let chosen = if positional {
+        Some(0)
+    } else if labeled.len() == 1 {
+        Some(labeled[0])
+    } else {
+        None
     }
     let at = match chosen {
         Some(found) => found
@@ -5466,6 +5504,22 @@ fn choose(
     if is_failed(&c, ty) {
         ignored(&c, rest)
         return ty
+    }
+    if let Generic(param) = c.world.types.kind(shallow(&c, ty)) {
+        let required = if bound { requirements(&c, name, param) } else { List<Target>() }
+        if required.len() > 0 {
+            undo(&c, before)
+        }
+        if required.len() == 1 {
+            return finish_call(&c, required[0], args, None, expected)
+        }
+        if required.len() > 1 {
+            let message =
+                "`{name}` is required by more than one interface bound on this type parameter"
+            error_at(&c, "ambiguous-call", node, message)
+            ignored(&c, args)
+            return c.world.types.failed()
+        }
     }
     let unknown = infer.unsolved(c.infer, &c.world.types, ty)
     var matching = List<List<Target>>()
@@ -7207,15 +7261,43 @@ fn receiverless_requirements(c: inout Checker, name: String) -> List<Target> {
     found
 }
 
+/// Whether a bound in scope requires `name` and a call's first argument can be its receiver.
+fn requirement_called(c: Checker, name: String, args: List<Argument>) -> Bool {
+    let first = args.get(0) ?? return false
+    let label = first.label.map(fn(word) { word.text })
+    named_requirements(c, name).any(
+        fn(target) { label.is_none() || first_label(c, target) == label },
+    )
+}
+
+/// The requirements named `name` that any bound in scope supplies.
+fn named_requirements(c: Checker, name: String) -> List<Target> {
+    var found = List<Target>()
+    for bound in 0..c.witnesses.len() {
+        let witness = c.witnesses[bound]
+        let contract = c.world.interfaces[witness.wanted]
+        if Some(witness.wanted) == c.world.lang.json && contract.module != c.module {
+            continue
+        }
+        for at in 0..contract.requirements.len() {
+            if contract.requirements[at].name == name {
+                found.push(Required(witness.wanted, at, witness.args, bound))
+            }
+        }
+    }
+    found
+}
+
 /// The requirements named `member` that the bounds on type parameter `param` supply.
 fn requirements(c: inout Checker, member: String, param: Int) -> List<Target> {
     var found = List<Target>()
     for bound in 0..c.witnesses.len() {
         let witness = c.witnesses[bound]
-        if witness.param != param {
+        let contract = c.world.interfaces[witness.wanted]
+        if witness.param != param
+            || Some(witness.wanted) == c.world.lang.json && contract.module != c.module {
             continue
         }
-        let contract = c.world.interfaces[witness.wanted]
         for at in 0..contract.requirements.len() {
             if contract.requirements[at].name == member {
                 var args = witness.args
@@ -7672,11 +7754,10 @@ fn nominal_parts(
     None
 }
 
-/// A type as a diagnostic shows it: what is still unknown as `_`, or with `failing` as the failed
-/// type.
-fn shown_resolved(c: inout Checker, ty: TypeId, failing: Bool = false) -> String {
+/// A type as a diagnostic shows it: what is still unknown as `_`.
+fn shown_resolved(c: inout Checker, ty: TypeId) -> String {
     let names = types.Names(..c.world.labels, params: c.generics)
-    let resolved = infer.resolved(c.infer, &c.world.types, ty, failing)
+    let resolved = infer.resolved(c.infer, &c.world.types, ty)
     types.display(c.world.types, names, resolved)
 }
 

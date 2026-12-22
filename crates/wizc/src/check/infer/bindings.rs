@@ -202,22 +202,11 @@ impl Checker<'_> {
         ty: &Ty,
         message: impl FnOnce(&dyn Budget, &str) -> CheckResult<String>,
     ) -> CheckResult<Ty> {
-        let shown = self.show_resolved(ty)?;
+        let shown = self.show(ty)?;
         shown.retire_in(self.budget, |shown| {
             self.error(code, span, message(self.budget, shown)?)
         })?;
         materialize::error_type(self.budget)
-    }
-
-    pub(super) fn show_resolved(&self, ty: &Ty) -> CheckResult<PrepaidText> {
-        display_prepaid_in(
-            &self.resolve(ty)?,
-            &crate::check::types::WithParams {
-                names: self.world,
-                params: &self.generic_names,
-            },
-            self.budget,
-        )
     }
 
     pub(super) fn show(&self, ty: &Ty) -> CheckResult<PrepaidText> {

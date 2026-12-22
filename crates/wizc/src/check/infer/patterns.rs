@@ -418,7 +418,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     ) -> CheckResult<()> {
         let budget = self.checker.budget;
         let result = (|| {
-            let shown = self.checker.show_resolved(&expected)?;
+            let shown = self.checker.show(&expected)?;
             shown.retire_in(budget, |shown| {
                 let types = self.tuple_element_types(pat, &items, &expected, span, shown)?;
                 for pat in items.iter().skip(types.len()) {

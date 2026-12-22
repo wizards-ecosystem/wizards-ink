@@ -13,7 +13,7 @@ use crate::compiler_control::materialize::{
     append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
     reserve_set, text_eq, u64_len,
 };
-use wizir::ids::{FnId, ModuleId};
+use wizir::ids::{FnId, ModuleId, StructId};
 use wizir::span::Span;
 
 use super::texts::append_and_retire_text;
