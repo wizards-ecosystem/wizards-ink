@@ -35,6 +35,14 @@ pub fn verify_successor(previous: &Program, next: &Program) -> Result<(), &'stat
             return Err(CLOSURE_CHANGED);
         }
     }
+    if previous
+        .bodies
+        .iter()
+        .any(|body| holds_dictionary(previous, body))
+        && !successor.same_conformances()
+    {
+        return Err(CLOSURE_CHANGED);
+    }
     if !successor.same_calls(old.module) {
         return Err(CLOSURE_CHANGED);
     }
@@ -44,6 +52,12 @@ pub fn verify_successor(previous: &Program, next: &Program) -> Result<(), &'stat
 fn main_body(program: &Program) -> Option<&Body> {
     let id = program.fn_body(program.main_fn()?)?;
     Some(program.body(id))
+}
+
+fn holds_dictionary(program: &Program, body: &Body) -> bool {
+    body.captures
+        .iter()
+        .any(|capture| matches!(program.types.shape(capture.ty), Shape::Dict(..)))
 }
 
 /// What an instruction names outside its body.
@@ -83,6 +97,35 @@ impl Successor<'_> {
                     && left.ownership == right.ownership
                     && self.same_shape(left.ty, right.ty)
             })
+    }
+
+    /// Whether every conformance keeps its number, which is all a dictionary names it by.
+    fn same_conformances(&mut self) -> bool {
+        let (previous, next) = (self.previous, self.next);
+        previous.conformances.len() <= next.conformances.len()
+            && previous
+                .conformances
+                .iter()
+                .zip(&next.conformances)
+                .all(|(old, new)| {
+                    old.interface == new.interface
+                        && old.generics == new.generics
+                        && self.same_shapes(&old.args, &new.args)
+                        && old.witnesses.len() == new.witnesses.len()
+                        && old.witnesses.iter().zip(&new.witnesses).all(
+                            |((old, old_args), (new, new_args))| {
+                                old == new && self.same_shapes(old_args, new_args)
+                            },
+                        )
+                })
+    }
+
+    fn same_shapes(&mut self, old: &[TypeId], new: &[TypeId]) -> bool {
+        old.len() == new.len()
+            && old
+                .iter()
+                .zip(new)
+                .all(|(&left, &right)| self.same_shape(left, right))
     }
 
     /// Whether every function value the session's code builds, and each of the session's own bodies it reaches, calls the
