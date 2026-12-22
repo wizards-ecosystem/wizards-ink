@@ -63,9 +63,7 @@ fn main() uses io {
     let refused = wizgen::object(&program, &launch(&program), wizgen::Target::LinuxMusl)
         .expect_err("no finite set of conversions holds this type");
     assert!(
-        refused
-            .to_string()
-            .contains("Chain has parts of ever larger types"),
+        refused.contains("Chain has parts of ever larger types"),
         "{refused}"
     );
 }
@@ -231,7 +229,7 @@ fn a_refused_copy_preserves_owners_and_closes_nested_resources_newest_first() {
 fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
     use std::cell::RefCell;
     use std::mem::MaybeUninit;
-    use std::ptr::{NonNull, null};
+    use std::ptr::{NonNull, null, null_mut};
     use wizexec::compiled::abi::{Closure, Context, Header, Status, Text, TrapKind, UNWINDING};
     use wizexec::compiled::callbacks::{wizzy_bridge_arguments, wizzy_bridge_result};
     use wizexec::compiled::failure::Cause;
@@ -287,7 +285,7 @@ fn a_bridged_call_converts_its_values_and_closes_them_when_one_is_refused() {
                 (*string).len = 0;
                 let closure = wizzy_alloc(ctx, own, size_of::<Closure>() as u64).cast::<Closure>();
                 (*closure).code = null();
-                let mut bridge = null::<Header>().cast_mut();
+                let mut bridge = null_mut::<Header>();
                 let held = (&raw const closure).cast();
                 assert_eq!(
                     wizzy_adapt(ctx, own, held, seen, (&raw mut bridge).cast()),
