@@ -347,9 +347,10 @@ impl Lowerer<'_, '_, '_> {
             Role::Pat => match self.kind(node)? {
                 N::PathPat => {
                     if let Some(list) = self.node_of(node, N::PatArgList)? {
+                        let around = self.span_within(list, inputs.span)?;
                         for arg in self.nodes(list, |kind| kind == N::PatArg)? {
                             self.meter.work(1)?;
-                            let span = self.span_within(arg, inputs.span)?;
+                            let span = self.span_within(arg, around)?;
                             inputs.add_at(Role::Pat, self.pat_child(arg)?, span)?;
                         }
                     }

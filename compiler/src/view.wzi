@@ -194,8 +194,8 @@ pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     found
 }
 
-/// The node, or what holds it for one that wrote nothing.
-pub fn holding(s: Syntax, node: NodeId) -> NodeId {
+/// Where a node is, or for one that wrote nothing what holds it, or the end of the item whose body is missing.
+pub fn place(s: Syntax, node: NodeId) -> (Int, Int) {
     var at = node.index
     while s.spans.starts[at] == s.spans.ends[at] {
         let empty = at
@@ -204,10 +204,14 @@ pub fn holding(s: Syntax, node: NodeId) -> NodeId {
             at += 1
         }
         if at == s.tree.size.len() {
-            return node
+            return (0, 0)
         }
     }
-    NodeId(index: at)
+    let end = s.spans.ends[at]
+    match (kind(s, node), kind(s, NodeId(index: at))) {
+        (Block, FnItem | TestItem) if at != node.index => (end, end)
+        _ => (s.spans.starts[at], end)
+    }
 }
 
 /// What a call calls, through parentheses, except that a parenthesized field is a value, not a method.

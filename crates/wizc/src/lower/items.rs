@@ -260,8 +260,9 @@ impl Lowerer<'_, '_, '_> {
         let return_type = return_node.map(|node| self.lower_type(node)).transpose()?;
         let uses = self.uses_of(node)?;
         let signature_end = self.signature_end(node, return_node, &name)?;
-        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, self.span(node)?)?;
         let span = self.span(node)?;
+        let after = Span::new(span.end, span.end);
+        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, after)?;
         let docs = self.docs(node)?;
         self.meter.nodes(1)?;
         self.push_item(Item::Fn(FnDef {
@@ -325,7 +326,8 @@ impl Lowerer<'_, '_, '_> {
                 }
             }
         }
-        let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        let after = Span::new(span.end, span.end);
+        let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, after)?;
         let mut params = self.params_of(node)?;
         let caps = |ty: TypeId| {
             matches!(

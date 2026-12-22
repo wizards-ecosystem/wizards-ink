@@ -7828,10 +7828,8 @@ fn check_builtin_use(c: inout Checker, node: NodeId, id: Int) {
 }
 
 fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {
-    let at = view.holding(c.s, view.unwrapped(c.s, node))
-    c
-        .diagnostics
-        .push(report.error(code, view.start(c.s, at), view.end(c.s, at), message))
+    let (start, end) = view.place(c.s, view.unwrapped(c.s, node))
+    c.diagnostics.push(report.error(code, start, end, message))
 }
 
 /// Over a failed value stage 0 types nothing inside a variant pattern's arguments: each lowercase
@@ -8235,7 +8233,7 @@ fn field_patterns(
             view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
         } else if view.kind(c.s, inner) == PathPat
             && view.child(c.s, inner, PatArgList).is_none()
-            && words.len() == 1 {
+            && words.len() == 1 && words[0].text != "_" {
             words[0].text
         } else {
             error_at(

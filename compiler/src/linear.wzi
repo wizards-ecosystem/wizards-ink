@@ -1015,8 +1015,8 @@ fn leaving(w: inout Walk, node: NodeId, from: Int) {
 }
 
 fn refuse_at(w: inout Walk, code: String, node: NodeId, message: String, help: String) {
-    let at = view.holding(w.s, node)
-    refuse(&w, code, view.start(w.s, at), view.end(w.s, at), message, help)
+    let (start, end) = view.place(w.s, node)
+    refuse(&w, code, start, end, message, help)
 }
 
 /// How a value a pattern takes apart is used: in a resource's own `close`, its argument named
