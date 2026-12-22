@@ -256,11 +256,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Hole | ExprKind::Missing(_) => {
                 self.schedule_unknown(expr, position, &expression.kind, pending)?;
             }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    pending.push_value(*value)?;
-                }
-            }
+            ExprKind::Return(Some(value)) => pending.push_value(*value)?,
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => {
                 if let Some(scope) = self.waiting {
@@ -293,7 +289,8 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::MapLit(entries) => self.schedule_map_entries(entries, pending)?,
             ExprKind::Str(parts) => self.schedule_holes(parts, pending)?,
-            ExprKind::Break
+            ExprKind::Return(None)
+            | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)
             | ExprKind::Float(_)
