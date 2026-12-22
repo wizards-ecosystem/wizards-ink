@@ -170,7 +170,8 @@ def stage(
     if binary_target is not None and binary_target not in HOST_TARGETS[target]:
         sys.exit(f"{binary_target} cannot run the toolchain for {target}")
     sysroot = Path(rustc("--print", "sysroot").strip())
-    host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
+    release = dict(line.split(": ", 1) for line in rustc("-vV").splitlines() if ": " in line)
+    host = release["host"]
     component_env = musl_compiler_env(target, host) if target.endswith("linux-musl") else {}
     target_lib = Path(rustc("--print", "target-libdir", "--target", target).strip())
     target_files = {path.name: path for path in (target_lib / "self-contained").iterdir()}
@@ -221,6 +222,8 @@ def stage(
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     prefixes = [(str(ROOT), "."), (str(cargo_home), "cargo"), (str(cargo_target), "target")]
     prefixes.extend((str(path), "cargo-registry") for path in sorted(registry_roots))
+    # With the rust-src component installed, rustc names the standard library's files by where they lie.
+    prefixes.append((str(sysroot / "lib" / "rustlib" / "src" / "rust"), f"/rustc/{release['commit-hash']}"))
     runtime_env = dict(os.environ)
     if windows:
         flags = (f"--remap-path-prefix={path}={name}" for path, name in prefixes)
