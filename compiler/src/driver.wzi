@@ -86,8 +86,8 @@ pub fn shown_diagnostics(
     all
 }
 
-/// A project mode's arguments: the project's root, the standard sources, and the release and the
-/// comma-separated levels of the toolchain that launched this compiler.
+/// A project mode's arguments: the project's root, the standard sources, and what the toolchain
+/// file says of the toolchain that launched this compiler.
 pub struct Project {
     root: String
     standard: String
@@ -311,10 +311,7 @@ pub fn analyze(
         ordered.order.order,
         demand,
     )
-    if program.world.types.meter.stopped.is_some() {
-        spent = program.world.types.meter
-        return Err("the analysis stopped")
-    }
+    try proceed(program, &spent)
     let entry_unit = entry.module_of(d.units, selection)
     let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
     var settled = refused
@@ -330,6 +327,7 @@ pub fn analyze(
         solved.storage.readers,
         &program.world.types.meter,
     )
+    try proceed(program, &spent)
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -368,6 +366,7 @@ pub fn analyze(
             ),
         )
         escaped.push(refusals)
+        try proceed(program, &spent)
     }
     let reporting =
         checking
@@ -384,7 +383,7 @@ pub fn analyze(
         reporting,
         &program.world.types.meter,
     )
-    spent = program.world.types.meter
+    try proceed(program, &spent)
     program.world.types.meter = meter.unlimited()
     var issues = List<List<report.Diagnostic>>()
     for index in 0..d.units.len() {
@@ -416,6 +415,12 @@ pub fn analyze(
             issues,
         ),
     )
+}
+
+/// No pass reads what a stopped one left.
+fn proceed(program: bodies.Program, spent: inout Meter) -> Result<(), String> {
+    spent = program.world.types.meter
+    if spent.stopped.is_some() { Err("the analysis stopped") } else { Ok(()) }
 }
 
 /// Whether no module has a known error, so later passes may report their diagnostics.

@@ -145,10 +145,10 @@ fn copy_rows(
     top: Bool,
     widens: Bool,
 ) -> TypeId {
-    let found = shallow(infer, &types, ty)
     if !types.meter.charge(1, 0) {
-        return found
+        return types.failed()
     }
+    let found = shallow(infer, &types, ty)
     match types.kind(found) {
         Callable(parts, result, own) => {
             var params = List<TypeId>()

@@ -188,7 +188,7 @@ pub fn is_unit(types: Types, ty: TypeId) -> Bool {
 /// The type with every parameter replaced by its argument; a parameter beyond them fails.
 pub fn instantiate(types: inout Types, ty: TypeId, args: List<TypeId>) -> TypeId {
     if !types.meter.charge(1, 0) {
-        return ty
+        return types.failed()
     }
     match types.kind(ty) {
         Generic(index) => args.get(index) ?? types.failed()

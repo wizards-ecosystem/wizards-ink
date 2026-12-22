@@ -1,7 +1,8 @@
 // What a request may still spend. Work counts steps of the compiler and storage counts bytes
-// it builds, neither given back. A refused charge marks the request stopped: every loop that can
-// outgrow its input charges as it goes and gives up on a refusal, and whoever began the operation
-// answers with the stop, so whatever was half built is never read.
+// it builds, neither given back. A refused charge marks the request stopped and every later charge
+// is refused with it. The pass that was refused runs on to its end over what it already built, so
+// a helper that gives up answers with the failed type or with nothing, never with a value that is
+// well formed and wrong. No later pass starts, and the operation answers with the stop.
 
 pub struct Meter {
     work: Int

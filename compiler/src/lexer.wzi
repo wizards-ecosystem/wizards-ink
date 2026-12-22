@@ -198,7 +198,6 @@ fn name_end(bytes: Bytes, from: Int) -> Int {
     at
 }
 
-/// The rest of the line after `from`, trimmed of whitespace at both ends.
 /// The first character after `from` on its line that is no space, or None when none is left.
 fn next_on_line(bytes: Bytes, from: Int) -> Int? {
     var at = from
