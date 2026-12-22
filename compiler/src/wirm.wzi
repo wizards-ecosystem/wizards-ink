@@ -710,11 +710,21 @@ pub struct Program {
     built: List<Bool>
     /// What each body is lowered from, by body.
     requests: List<Request>
-    parents: List<BodyId?>
+    /// Per body, how many function instances are above it at the least.
+    layers: List<Int>
+    /// Per body, the bodies one layer up that ask for it, or the one that encloses it.
+    parents: List<List<BodyId>>
     asking: BodyId?
+    /// The generic instances on every shortest chain of callers down to `asking`, once needed.
+    callers: List<BodyId>?
     requested: Map<Request, BodyId>
-    /// Bodies requested and not yet taken by `next`.
+    /// The layer `next` takes bodies from.
+    layer: Int
+    /// Bodies requested and not yet taken by `next`: this layer's, the next one's, and the
+    /// constants, which are taken when no other body is left.
     pending: List<BodyId>
+    later: List<BodyId>
+    deferred: List<BodyId>
     functions: List<Function>
     function_ids: Map<Request, FunctionId>
     /// Per world function, how many instances it has.
@@ -816,10 +826,15 @@ pub fn new(table: Instructions) -> Program {
         bodies: [],
         built: [],
         requests: [],
+        layers: [],
         parents: [],
         asking: None,
+        callers: None,
         requested: Map<Request, BodyId>(),
+        layer: 0,
         pending: [],
+        later: [],
+        deferred: [],
         functions: [],
         function_ids: Map<Request, FunctionId>(),
         instances: Map<Int, Int>(),
@@ -862,16 +877,76 @@ pub fn new(table: Instructions) -> Program {
 /// and queued for `next`.
 pub fn request(program: inout Program, wanted: Request) -> BodyId {
     if let Some(found) = program.requested[wanted] {
+        ask(&program, found)
         return found
     }
     let id = BodyId(index: program.bodies.len())
     program.bodies.push(body(program.table, "", -1, Span(start: 0, end: 0), [], 0))
     program.built.push(false)
     program.requests.push(wanted)
-    program.parents.push(program.asking)
+    let above = program.asking.map(fn(body) { program.layers[body.index] }) ?? -1
+    let layer = match wanted.definition {
+        FunctionDef(_) | DefaultDef(_, _) => above + 1
+        ClosureDef(_, _) | TestDef(_) | ConstantDef(_) => above
+    }
+    program.layers.push(layer)
+    program.parents.push(
+        match program.asking {
+            Some(body) => [body]
+            None => []
+        },
+    )
     program.requested[wanted] = id
-    program.pending.push(id)
+    match wanted.definition {
+        ConstantDef(_) => program.deferred.push(id)
+        _ =>
+            if layer > program.layer {
+                program.later.push(id)
+            } else {
+                program.pending.push(id)
+            }
+    }
     id
+}
+
+/// Records another caller of a body, when its chain is as short as the ones known.
+fn ask(program: inout Program, id: BodyId) {
+    let body = program.asking ?? return
+    if program.layers[id.index] == program.layers[body.index] + 1
+        && program.parents[id.index].last() != Some(body)
+    {
+        program.parents[id.index].push(body)
+    }
+}
+
+/// The generic instances on every shortest chain of callers down to the body being lowered.
+pub fn callers(program: inout Program) -> List<BodyId> {
+    if let Some(found) = program.callers {
+        return found
+    }
+    var pending = List<BodyId>()
+    if let Some(body) = program.asking {
+        pending.push(body)
+    }
+    var seen = Set<Int>()
+    var found = List<BodyId>()
+    while let Some(body) = pending.pop() {
+        if seen.contains(body.index) {
+            continue
+        }
+        seen.add(body.index)
+        pending.extend(program.parents[body.index])
+        let request = program.requests[body.index]
+        if (request.types ?? []).len() == 0 {
+            continue
+        }
+        match request.definition {
+            FunctionDef(_) | DefaultDef(_, _) => found.push(body)
+            _ => {}
+        }
+    }
+    program.callers = Some(found)
+    found
 }
 
 /// A function instance's id, and its body requested.
@@ -883,6 +958,7 @@ pub fn function(
 ) -> FunctionId {
     let wanted = Request(definition: FunctionDef(index), types)
     if let Some(found) = program.function_ids[wanted] {
+        ask(&program, program.functions[found.index].body)
         return found
     }
     let id = FunctionId(index: program.functions.len())
@@ -911,11 +987,25 @@ pub fn test_body(program: inout Program, index: Int) -> BodyId {
     body
 }
 
-/// The next requested body to lower, newest first.
+/// The next requested body to lower. A layer is taken whole before the next one, so every
+/// shortest chain of callers of a body is known when it asks.
 pub fn next(program: inout Program) -> BodyId? {
-    let next = program.pending.pop()
-    program.asking = next
-    next
+    if program.pending.len() == 0 {
+        program.layer += 1
+        if program.later.len() == 0 {
+            for id in program.deferred {
+                program.layers[id.index] = program.layer - 1
+            }
+            program.pending = program.deferred
+            program.deferred = []
+        } else {
+            program.pending = program.later
+            program.later = []
+        }
+    }
+    program.callers = None
+    program.asking = program.pending.pop()
+    program.asking
 }
 
 /// Stores a lowered body in the place its request reserved.

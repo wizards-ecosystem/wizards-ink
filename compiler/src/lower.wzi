@@ -897,7 +897,7 @@ pub fn function_id(
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    let wanted = lower_instances.arguments(l.program, l.world.types, index, types)
+    let wanted = lower_instances.arguments(&l.program, l.world.types, index, types)
     wirm.function(&l.program, index, wanted, l.world.fns[index].item)
 }
 

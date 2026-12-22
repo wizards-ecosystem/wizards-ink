@@ -7,7 +7,7 @@ import types.Types
 import wirm
 
 pub fn arguments(
-    program: wirm.Program,
+    program: inout wirm.Program,
     table: Types,
     index: Int,
     args: List<TypeId>,
@@ -18,11 +18,17 @@ pub fn arguments(
     if !closed(table, args) {
         return None
     }
+    if program.instances[index].is_none() {
+        return Some(args)
+    }
     var grows = false
-    var asking = program.asking
-    while let Some(body) = asking {
+    for body in wirm.callers(&program) {
         let request = program.requests[body.index]
-        if request.definition == wirm.Definition.FunctionDef(index) {
+        let same = match request.definition {
+            FunctionDef(at) | DefaultDef(at, _) => at == index
+            _ => false
+        }
+        if same {
             if let Some(earlier) = request.types {
                 if earlier == args {
                     return Some(args)
@@ -30,7 +36,6 @@ pub fn arguments(
                 grows = grows || embeds_all(table, earlier, args)
             }
         }
-        asking = program.parents[body.index]
     }
     if grows { None } else { Some(args) }
 }

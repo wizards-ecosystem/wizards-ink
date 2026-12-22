@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::check::types::{ConformanceId, Ty};
@@ -17,8 +17,10 @@ pub struct Instance {
     /// The conformance meeting each of its bounds, every tree in preorder: a conformance, then the
     /// trees for its own bounds; empty for the erased instance.
     pub evidence: Rc<[ConformanceId]>,
-    /// The instance that first asked for it.
-    parent: Option<InstanceId>,
+    /// How many calls away from a root it is at the least.
+    layer: u32,
+    /// The instances one layer up that ask for it.
+    parents: Vec<InstanceId>,
 }
 
 #[derive(Default, Debug)]
@@ -26,6 +28,10 @@ pub struct Instances {
     list: Vec<Instance>,
     by_function: HashMap<FnId, Vec<InstanceId>>,
     walked: usize,
+    /// The layer of what a root asks for.
+    root: u32,
+    /// The generic instances on every shortest chain of callers down to the one asking.
+    callers: Option<(InstanceId, Rc<[InstanceId]>)>,
 }
 
 impl Instances {
@@ -40,7 +46,12 @@ impl Instances {
             .map(|(index, instance)| (InstanceId(index as u32), instance))
     }
 
-    /// The next instance no walk has visited yet.
+    /// Puts what the next roots ask for below every instance there is.
+    pub(super) fn begin_roots(&mut self) {
+        self.root = self.list.last().map_or(0, |last| last.layer + 1);
+    }
+
+    /// The next instance no walk has visited yet, layer by layer.
     pub(super) fn next_unwalked(&mut self) -> Option<InstanceId> {
         (self.walked < self.list.len()).then(|| {
             self.walked += 1;
@@ -51,7 +62,8 @@ impl Instances {
     /// The instance of `function` at `args`, or its erased instance when `args` is `None`. A chain of
     /// instances that asks for one at arguments an earlier link embeds in, and that no link has, grows
     /// without end (polymorphic recursion), so it gets the erased instance instead; embedding is a
-    /// well-quasi-order, so every program has finitely many instances ([ADR-0230] item 3).
+    /// well-quasi-order, so every program has finitely many instances ([ADR-0230] item 3). The chains
+    /// are the shortest ones, complete before their layer asks, so the order within a layer is no matter.
     pub(super) fn request(
         &mut self,
         world: &World,
@@ -76,7 +88,15 @@ impl Instances {
                 .copied()
                 .find(|&id| self.get(id).args.as_deref() == args.as_deref())
         });
+        let layer = asking.map_or(self.root, |id| self.get(id).layer + 1);
         if let Some(found) = known {
+            let instance = &mut self.list[found.0 as usize];
+            if let Some(asking) = asking
+                && instance.layer == layer
+                && instance.parents.last() != Some(&asking)
+            {
+                instance.parents.push(asking);
+            }
             return found;
         }
         let evidence = if args.is_some() { evidence } else { Vec::new() };
@@ -85,17 +105,23 @@ impl Instances {
             function,
             args: args.map(Rc::from),
             evidence: evidence.into(),
-            parent: asking,
+            layer,
+            parents: asking.into_iter().collect(),
         });
         self.by_function.entry(function).or_default().push(id);
         id
     }
 
-    fn grows(&self, function: FnId, args: &[Ty], asking: Option<InstanceId>) -> bool {
-        let mut chain = asking;
+    fn grows(&mut self, function: FnId, args: &[Ty], asking: Option<InstanceId>) -> bool {
+        let Some(asking) = asking else {
+            return false;
+        };
+        if args.is_empty() || !self.by_function.contains_key(&function) {
+            return false;
+        }
+        let callers = self.callers(asking);
         let mut grows = false;
-        while let Some(id) = chain {
-            let instance = self.get(id);
+        for instance in callers.iter().map(|&id| self.get(id)) {
             if instance.function == function
                 && let Some(earlier) = &instance.args
             {
@@ -107,9 +133,31 @@ impl Instances {
                     .zip(args)
                     .all(|(small, big)| embeds(small, big));
             }
-            chain = instance.parent;
         }
         grows
+    }
+
+    fn callers(&mut self, asking: InstanceId) -> Rc<[InstanceId]> {
+        if let Some((of, callers)) = &self.callers
+            && *of == asking
+        {
+            return Rc::clone(callers);
+        }
+        let mut pending = vec![asking];
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        while let Some(id) = pending.pop() {
+            if seen.insert(id) {
+                let instance = self.get(id);
+                pending.extend(&instance.parents);
+                if instance.args.as_ref().is_some_and(|args| !args.is_empty()) {
+                    found.push(id);
+                }
+            }
+        }
+        let callers: Rc<[InstanceId]> = found.into();
+        self.callers = Some((asking, Rc::clone(&callers)));
+        callers
     }
 }
 

@@ -63,7 +63,9 @@ The owner confirmed items 1 and 5 as written on 2026-12-07.
    compares its executables.
    Amended 2026-12-22: only the chain of callers decides. A call at the type arguments of a caller
    further up uses that instance, so a function that calls itself at its own types is never erased. A
-   call at larger ones uses the erased instance, whatever else has asked for them. Where a call meets
+   call at larger ones uses the erased instance, whatever else has asked for them. The chains are all
+   the shortest ones from a root, and instances are visited by that distance, so neither compiler's
+   order within a body decides anything. Where a call meets
    the erased instance, a function value whose types are laid out differently on the two sides is held
    in a bridge: a closure that converts the arguments, calls the original and converts its result. The
    conversions return before and after the call, so only generated frames, which the stack is sized
