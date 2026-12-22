@@ -40,6 +40,10 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
         return Err("the program has {errors} error diagnostics")
     }
     let found = snapshot.analysis.program.world
+    var conformances = found.modules.map(fn(_) { List<Int>() })
+    for id in 0..found.conformances.len() {
+        conformances[found.conformances[id].module].push(id)
+    }
     var answer = List<DefinitionHash>()
     for index in 0..snapshot.count {
         let module = snapshot.modules[index]
@@ -79,11 +83,8 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
                 )
             }
         }
-        for id in 0..found.conformances.len() {
+        for id in conformances[found.hosts + index] {
             let declaration = found.conformances[id]
-            if declaration.module != found.hosts + index {
-                continue
-            }
             let target = declaration.target ?? continue
             let contract = declaration.conformed ?? continue
             let generics = declaration.generics.names

@@ -245,12 +245,16 @@ pub fn closes(
     json: Int,
     out: inout List<Diagnostic>,
 ) {
-    var candidates = List<Int>()
+    var closers = Map<Int, Int>()
+    var written = false
     for index in fns {
         let function = found.fns[index]
         if function.name == "close"
             && !(module == json && function.conformance.is_some()) {
-            candidates.push(index)
+            written = true
+            if let Some(def) = resource_parameter(found, index) {
+                closers[def] = closers[def] ?? index
+            }
         }
     }
     for index in defs {
@@ -258,19 +262,13 @@ pub fn closes(
         if info.kind != ResourceDef {
             continue
         }
-        var named: Int? = None
-        for candidate in candidates {
-            if named.is_none() && resource_parameter(found, candidate) == Some(index) {
-                named = Some(candidate)
-            }
-        }
-        match named {
+        match closers[index] {
             Some(close) => {
                 found.defs[index].close = Some(ClosedBy(close))
                 close_contract(found, info, found.fns[close], &out)
             }
             None => {
-                let (message, help) = if candidates.len() == 0 {
+                let (message, help) = if !written {
                     (
                         "`{info.name}` is a resource, so this module needs a `close`",
                         "write `fn close(r: {info.name})`: a `return` or a failing `try` abandons the value to it",
