@@ -41,7 +41,7 @@ impl World {
 
     /// Whether code in `module` may call `interface`'s requirements through a
     /// bound: `std.json`'s codecs are called only by `std.json`.
-    pub(in crate::check) fn requirements_callable_in(
+    pub(crate) fn requirements_callable_in(
         &self,
         interface: InterfaceId,
         module: ModuleId,

@@ -122,13 +122,19 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn shares_name_with_prelude(&self, name: &str) -> CheckResult<bool> {
+    /// Whether the prelude has another function by the name of `id`.
+    pub(super) fn shares_name_with_prelude(&self, name: &str, id: FnId) -> CheckResult<bool> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.value(self.budget, self.module_id, name)?;
         }
         self.budget.lookup(name.len() as u64)?;
-        if self.world.prelude_fns.contains_key(name) {
-            return Ok(true);
+        if let Some(prelude) = self.world.prelude_fns.get(name) {
+            for known in prelude {
+                self.budget.work(1)?;
+                if *known != id {
+                    return Ok(true);
+                }
+            }
         }
         self.budget.lookup(name.len() as u64)?;
         Ok(

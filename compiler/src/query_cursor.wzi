@@ -1,0 +1,223 @@
+// What a cursor stands on, read from the tree alone, so a construct typing never reached still
+// answers. A position touches every node it is inside or at either edge of.
+
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+pub enum Form {
+    Written
+    /// A piece the source leaves out, over the whole construct that needs it.
+    Absent
+    /// A `while let` from its `let` on, and that header alone: the loop's body gives both a type.
+    LoopTest
+    LoopHeader
+}
+
+pub struct Spot {
+    node: NodeId
+    form: Form
+    start: Int
+    end: Int
+}
+
+pub struct Called {
+    call: NodeId
+    member: view.Word?
+    start: Int
+    end: Int
+}
+
+/// Every touched expression, pattern and callee name, each narrowest first.
+pub struct Under {
+    expressions: List<Spot>
+    patterns: List<Spot>
+    calls: List<Called>
+}
+
+/// Whether an offset is within a body's braces, or at the end of a body the file cuts short.
+pub fn inside_body(s: Syntax, body: NodeId, offset: Int) -> Bool {
+    let end = view.end(s, body)
+    let unclosed = end > 0 && end == s.source.len() && s.source[end - 1] != 0x7d
+    view.start(s, body) < offset && (offset < end || offset == end && unclosed)
+}
+
+pub fn under(s: Syntax, offset: Int) -> Under {
+    var found = Under(expressions: [], patterns: [], calls: [])
+    let root = NodeId(index: s.written_nodes - 1)
+    var pending = [(root, root)]
+    while let Some((node, parent)) = pending.pop() {
+        let start = view.start(s, node)
+        let end = view.end(s, node)
+        if offset < start || offset > end {
+            continue
+        }
+        let written = Spot(node, form: Written, start, end)
+        if view.kind(s, node) == ErrorTree && holds_error(s, parent, node) {
+            if start != end {
+                found.expressions.push(written)
+            }
+            continue
+        }
+        for child in view.children(s, node) {
+            pending.push((child, node))
+        }
+        if start == end {
+            continue
+        }
+        if is_expression(s, parent, node) {
+            found.expressions.push(written)
+        }
+        if is_pattern(s, parent, node) {
+            found.patterns.push(written)
+        }
+        if view.lacks_expression(s, node) {
+            found.expressions.push(Spot(..written, form: Absent))
+        }
+        if view.lacks_pattern(s, node) {
+            found.patterns.push(Spot(..written, form: Absent))
+        }
+        if let Some(call) = callee(s, node) {
+            if call.start <= offset <= call.end {
+                found.calls.push(call)
+            }
+        }
+        if view.kind(s, node) == WhileStmt {
+            if let Some(condition) = view.child(s, node, LetCondition) {
+                let from = view.start(s, condition)
+                let to = view.end(s, condition)
+                if from <= offset {
+                    found.expressions.push(Spot(..written, form: LoopTest, start: from))
+                }
+                if from <= offset <= to {
+                    found
+                        .expressions
+                        .push(Spot(node, form: LoopHeader, start: from, end: to))
+                }
+            }
+        }
+    }
+    found.expressions.sort_by_key(rank)
+    found.patterns.sort_by_key(rank)
+    found.calls.sort_by_key(fn(call) { (call.end - call.start, -call.call.index) })
+    found
+}
+
+// Among equal spans the outermost comes first, and a written piece before an absent one.
+fn rank(spot: Spot) -> (Int, Int, Int) {
+    (spot.end - spot.start, -spot.node.index, if spot.form == Absent { 1 } else { 0 })
+}
+
+fn is_expression(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
+    let holder = view.kind(s, parent)
+    match view.kind(s, node) {
+        ErrorTree | ParenExpr => false
+        TupleExpr => view.expressions(s, node).len() != 1
+        FieldExpr =>
+            holder != CallExpr || view.expressions(s, parent).get(0) != Some(node)
+        StringExpr | RejectedStringExpr | LiteralExpr if holder == LiteralPat => false
+        StringExpr | RejectedStringExpr => !is_declaration(holder)
+        LiteralExpr =>
+            holder != UnaryExpr || !view.has_token(s, parent, Minus)
+                || !view.has_token(s, node, IntLiteral)
+        BinaryExpr => !is_link(s, parent, node)
+        kind => view.is_expression(kind)
+    }
+}
+
+fn is_declaration(kind: NodeKind) -> Bool {
+    match kind {
+        TestItem |
+            ImportItem |
+            ForeignItem |
+            ForeignMember |
+            ForeignClause |
+            MemberClause => true
+        _ => false
+    }
+}
+
+fn holds_error(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
+    match view.kind(s, parent) {
+        Block | ClosureExpr => false
+        ExprStmt |
+            AssignStmt |
+            AssertStmt |
+            Arg |
+            RefExpr |
+            StringHole |
+            RejectedStringHole |
+            MapEntry |
+            MatchGuard |
+            LetCondition |
+            Param => true
+        LetStmt | ConstItem => view.value_after(s, parent, Eq) == Some(node)
+        MatchArm => view.value_after(s, parent, FatArrow) == Some(node)
+        ForStmt => view.value_after(s, parent, In) == Some(node)
+        kind => view.is_expression(kind)
+    }
+}
+
+fn is_pattern(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
+    match view.kind(s, node) {
+        ErrorTree => match view.kind(s, parent) {
+            TuplePat | OrPat => true
+            LetStmt | ForStmt | MatchArm | LetCondition | PatArg | Param =>
+                view.patterns(s, parent).get(0) == Some(node)
+            _ => false
+        }
+        TuplePat => view.patterns(s, node).len() != 1
+        kind => view.is_pattern(kind)
+    }
+}
+
+// The inner comparisons of `a < b < c`, which is one expression over three operands.
+fn is_link(s: Syntax, parent: NodeId, node: NodeId) -> Bool {
+    compares(s, parent) && compares(s, node)
+        && view.expressions(s, parent).get(0) == Some(node)
+}
+
+fn compares(s: Syntax, node: NodeId) -> Bool {
+    view.kind(s, node) == BinaryExpr && view.expressions(s, node).len() == 2
+        && [EqEq, BangEq, Lt, LtEq, Gt, GtEq].any(fn(op) { view.has_token(s, node, op) })
+}
+
+fn callee(s: Syntax, call: NodeId) -> Called? {
+    if view.kind(s, call) != CallExpr {
+        return None
+    }
+    let head = view.callee(s, call) ?? return None
+    if view.kind(s, head) == FieldExpr {
+        let name = view.first_word(s, head) ?? return None
+        return Some(Called(call, member: Some(name), start: name.start, end: name.end))
+    }
+    Some(Called(call, member: None, start: view.start(s, head), end: view.end(s, head)))
+}
+
+/// Whether a value written at the cursor would be the whole expression there: nothing stands
+/// there yet, or what does starts there.
+pub fn takes_value(s: Syntax, offset: Int) -> Bool {
+    let spot = under(s, offset).expressions.get(0) ?? return true
+    spot.start == offset
+        || match spot.form {
+            Absent | LoopHeader => true
+            LoopTest => false
+            Written => is_empty(s, spot.node)
+        }
+}
+
+fn is_empty(s: Syntax, node: NodeId) -> Bool {
+    match view.kind(s, node) {
+        Block | ErrorTree => true
+        NameExpr | FieldExpr => view.first_word(s, node).is_none()
+        RejectedStringExpr => view.child(s, node, RejectedStringHole).is_none()
+        CallExpr => match view.callee(s, node) {
+            Some(head) =>
+                view.kind(s, head) == FieldExpr && view.first_word(s, head).is_none()
+            None => false
+        }
+        _ => false
+    }
+}

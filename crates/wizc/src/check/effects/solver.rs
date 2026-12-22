@@ -313,6 +313,10 @@ pub(in crate::check) fn check(
     if !report {
         retire::finish(budget, candidates, Ok(()))?;
         retire::finish(budget, bodies, Ok(()))?;
+        for index in 0..inputs.world.tests.len() {
+            let slots = settle_test(inputs, tables, &mut analysis, index, &mut progress)?;
+            retire::finish(budget, slots, Ok(()))?;
+        }
         retire::finish(budget, progress, Ok(()))?;
         cleanup_shapes.borrow().prepare_drop_in(budget)?;
         budget.poll()?;
@@ -342,7 +346,6 @@ pub(in crate::check) fn check(
     )?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
     ambient::crossings(budget, world, &analysis, tables, storage)?;
-    verify::reserved_primitives(budget, world, modules, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
     cleanup_shapes.borrow().prepare_drop_in(budget)?;
     budget.poll()?;
@@ -910,13 +913,13 @@ fn publish_body(
     Ok(erased)
 }
 
-fn check_test_body(
+fn settle_test(
     inputs: Inputs<'_>,
     tables: &[ModuleTables],
     analysis: &mut EffectAnalysis,
     index: usize,
     progress: &mut Progress<'_>,
-) -> Result<BodyEffects, CompilerError> {
+) -> Result<SlotEffects, CompilerError> {
     let budget = inputs.budget;
     let mut slots = SlotEffects::new_in(budget)?;
     loop {
@@ -934,9 +937,20 @@ fn check_test_body(
         slots = next_slots;
         discard_walk(budget, calls, diagnostics)?;
         if !slots_grew {
-            break;
+            return Ok(slots);
         }
     }
+}
+
+fn check_test_body(
+    inputs: Inputs<'_>,
+    tables: &[ModuleTables],
+    analysis: &mut EffectAnalysis,
+    index: usize,
+    progress: &mut Progress<'_>,
+) -> Result<BodyEffects, CompilerError> {
+    let budget = inputs.budget;
+    let slots = settle_test(inputs, tables, analysis, index, progress)?;
     let outcome = walk_test(inputs, tables, analysis, index, slots, true, progress)?;
     own_outcome(budget, outcome)
 }

@@ -505,7 +505,7 @@ fn head_for(
 
 /// What a `for` walks, from the iterable as written and its type.
 fn walk_of(l: inout Lowering, iterable: NodeId) -> Walk? {
-    let bare = unwrapped(l, iterable)
+    let bare = view.unwrapped(l.s, iterable)
     if view.kind(l.s, bare) == RangeExpr {
         let (start, end) = bounds(l, bare) ?? return None
         return Some(Literal(start, end, view.has_token(l.s, bare, DotDotEq)))
@@ -555,9 +555,9 @@ fn reversed_range(l: Lowering, bare: NodeId) -> NodeId? {
     if f.module != l.world.prelude || f.name != "reversed" || !takes_range {
         return None
     }
-    let callee = lower.first_child(l, bare) ?? return None
+    let callee = view.callee(l.s, bare) ?? return None
     let receiver = lower.first_child(l, callee) ?? return None
-    let window = unwrapped(l, receiver)
+    let window = view.unwrapped(l.s, receiver)
     if view.kind(l.s, window) == RangeExpr { Some(window) } else { None }
 }
 
@@ -565,14 +565,6 @@ fn bounds(l: Lowering, range: NodeId) -> (NodeId, NodeId)? {
     let start = lower.first_child(l, range) ?? return None
     let end = lower.next_sibling(l, start) ?? return None
     Some((start, end))
-}
-
-fn unwrapped(l: Lowering, node: NodeId) -> NodeId {
-    var inner = node
-    while view.kind(l.s, inner) == ParenExpr {
-        inner = lower.first_child(l, inner) ?? return inner
-    }
-    inner
 }
 
 fn registers(walk: Walk) -> Int {

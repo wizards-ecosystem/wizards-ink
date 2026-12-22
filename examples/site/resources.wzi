@@ -1,31 +1,28 @@
 import std.io
 
-resource Ledger {
-    name: String
-    entries: List<Int>
+resource Notebook {
+    title: String
+    pages: List<String>
 }
 
-fn close(ledger: Ledger) uses io {
-    match ledger {
-        Ledger(name: name, entries: entries) => {
-            print("closed {name} with {entries.len()} entries")
-        }
-    }
+fn close(notebook: Notebook) uses io {
+    let Notebook(title, pages) = notebook
+    print("shelved {title}: {pages.len()} pages")
 }
 
-fn record(ledger: inout Ledger, amount: Int) uses io {
-    ledger.entries.push(amount)
+fn write(notebook: inout Notebook, page: String) uses io {
+    notebook.pages.push(page)
 }
 
 fn main() uses io {
-    var ledger = Ledger(name: "audit", entries: [])
-    record(&ledger, 42)
-    close(ledger)
+    var notebook = Notebook(title: "field notes", pages: [])
+    write(&notebook, "a heron at dawn")
+    close(notebook)
 }
 
 test "the owner can mutate then consume a resource" {
-    var ledger = Ledger(name: "test", entries: [])
-    record(&ledger, 7)
-    assert ledger.entries == [7]
-    close(ledger)
+    var notebook = Notebook(title: "test", pages: [])
+    write(&notebook, "one")
+    assert notebook.pages == ["one"]
+    close(notebook)
 }

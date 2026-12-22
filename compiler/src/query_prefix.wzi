@@ -7,6 +7,7 @@ import prefix_shape
 import prefix_shape.Shape
 import query_accounting
 import query_accounting.Request
+import query_cursor
 import query_facts.Cursor
 import query_inputs
 import query_inputs.Snapshot
@@ -187,16 +188,12 @@ fn body_at(snapshot: Snapshot, cursor: Cursor) -> Site? {
 
 fn narrower(s: Syntax, offset: Int, selected: Site?, candidate: Site) -> Site? {
     let body = candidate.body
-    if view.generated(s, body) || view.start(s, body) >= offset {
-        return selected
-    }
-    let end = view.end(s, body)
-    let unclosed = end > 0 && end == s.source.len() && s.source[end - 1] != 0x7d
-    if offset > end || (offset == end && !unclosed) {
+    if view.generated(s, body) || !query_cursor.inside_body(s, body, offset) {
         return selected
     }
     if let Some(old) = selected {
-        if end - view.start(s, body) >= view.end(s, old.body) - view.start(s, old.body) {
+        if view.end(s, body) - view.start(s, body)
+            >= view.end(s, old.body) - view.start(s, old.body) {
             return selected
         }
     }

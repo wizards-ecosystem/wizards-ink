@@ -13,38 +13,49 @@ import view
 import world
 import world.World
 
-pub fn ready(snapshot: Snapshot) -> Result<(), String> {
-    for issues in snapshot.analysis.issues {
-        if issues.any(fn(issue) { !issue.warning }) {
-            return Err(
-                "not-renamable: semantic rename needs a project with settled references",
-            )
+pub let reads_differently =
+    "rename-collision: the rename would change what an existing reference means; the project was left unchanged"
+
+pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
+    let known = error_counts(before)
+    let found = error_counts(after)
+    for code in found.keys().sorted() {
+        if (found[code] ?? 0) > (known[code] ?? 0) {
+            return Err(introduced(after, code))
         }
+    }
+    if !equivalent(before, after) {
+        return Err(reads_differently)
     }
     Ok(())
 }
 
-pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
+pub fn error_counts(snapshot: Snapshot) -> Map<String, Int> {
+    var counts = Map<String, Int>()
+    for issues in snapshot.analysis.issues {
+        for issue in issues {
+            if !issue.warning {
+                counts[issue.code] = (counts[issue.code] ?? 0) + 1
+            }
+        }
+    }
+    counts
+}
+
+fn introduced(after: Snapshot, code: String) -> String {
     for index in 0..after.units.len() {
         for issue in diagnostics.ordered(after.analysis.issues[index]) {
-            if !issue.warning {
+            if issue.code == code {
                 let text = after
                     .modules[index]
                     .outlined
                     .text
                     .byte_slice(issue.start..issue.end)
-                return Err(
-                    "rename-collision: the rename would introduce `{issue.code}` ({issue.message} at byte {issue.start} `{text}`); the project was left unchanged",
-                )
+                return "rename-collision: the rename would introduce `{code}` ({issue.message} at byte {issue.start} `{text}`); the project was left unchanged"
             }
         }
     }
-    if !equivalent(before, after) {
-        return Err(
-            "rename-collision: the rename would change what an existing reference means; the project was left unchanged",
-        )
-    }
-    Ok(())
+    panic("a counted error is listed")
 }
 
 fn equivalent(before: Snapshot, after: Snapshot) -> Bool {
@@ -58,8 +69,10 @@ fn equivalent(before: Snapshot, after: Snapshot) -> Bool {
     }
     let old = before.analysis.effects
     let new = after.analysis.effects
-    if old.main != new.main || old.functions.map(summary) != new.functions.map(summary)
-        || old.tests.map(summary) != new.tests.map(summary) {
+    let settled = error_counts(before).len() == 0
+    if old.main != new.main
+        || settled && old.functions.map(summary) != new.functions.map(summary)
+        || settled && old.tests.map(summary) != new.tests.map(summary) {
         return false
     }
     for index in 0..left.modules.len() {
@@ -91,7 +104,10 @@ fn equivalent(before: Snapshot, after: Snapshot) -> Bool {
 
 fn summary(found: Summary) -> Summary {
     let capture = found.capture.map(fn(reason) { crossing.Refused(..reason, name: "") })
-    Summary(..found, capture)
+    let evidence = found
+        .evidence
+        .map(fn((class, module, item, place, _)) { (class, module, item, place, "") })
+    Summary(..found, capture, evidence)
 }
 
 fn same_world(left: World, right: World) -> Bool {
@@ -242,7 +258,7 @@ fn relative(body: Body) -> Body {
     }
     var holes = Map<Int, typed.Hole>()
     for (at, hole) in body.holes {
-        holes[at - first] = typed.Hole(expected: hole.expected.map(fn(_) { "" }))
+        holes[at - first] = typed.Hole(..hole, expected: hole.expected.map(fn(_) { "" }))
     }
     Body(..body, root, first: 0, calls, matched, row_flows, holes)
 }

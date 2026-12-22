@@ -231,10 +231,10 @@ fn print_effect_tree(rows: &[FnEffects]) -> Result<(), WriteFailure> {
         outln!("  {}: inferred: {}", row.function, inferred_summary(row))?;
         for sources in row
             .sources
-            .chunk_by(|left, right| left.effect == right.effect)
+            .chunk_by(|left, right| left.entering == right.entering)
         {
             let said: Vec<String> = sources.iter().map(ToString::to_string).collect();
-            outln!("    {}: {}", sources[0].effect, said.join("; "))?;
+            outln!("    {}: {}", sources[0].entering, said.join("; "))?;
         }
     }
     if rows.is_empty() {

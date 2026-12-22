@@ -128,7 +128,7 @@ pub fn decisions(
                 let read = wirm.operand_at(body.words, at(body, pc, "source"))
                 let path = read.place.path.index
                 if let Some(Proj.AtSlice(_)) = program.paths.items[path].last() {
-                    found.push(decision(program, source, Action.Sliced, path, span))
+                    found.push(decision(program, source, Action.Sliced, 0, span))
                 }
             }
             "WritePath" => {

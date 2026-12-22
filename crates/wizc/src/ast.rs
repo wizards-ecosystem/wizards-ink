@@ -47,6 +47,8 @@ pub struct Module {
     closure_exprs: HashMap<ClosureId, ExprId>,
     /// The value of every expression statement the parser had to cut short.
     cut_short: Vec<ExprId>,
+    /// The span of every expression statement written inside parentheses, which its value's own span leaves out.
+    parenthesized: Vec<(ExprId, Span)>,
     /// The language level the module was read at, which only the checker consults.
     pub level: crate::level::Level,
 }
@@ -198,6 +200,22 @@ impl Module {
         self.cut_short_with(id, || budget.work(1))
     }
 
+    /// Whether a statement inside `span` was cut short, so the text dropped after it may have used any name in scope.
+    pub(super) fn cut_short_within(
+        &self,
+        budget: &dyn crate::compiler_control::budget::Budget,
+        span: Span,
+    ) -> Result<bool, crate::compiler_control::CompilerError> {
+        for &id in &self.cut_short {
+            budget.work(1)?;
+            let found = self.expr(id).span;
+            if span.start <= found.start && found.end <= span.end {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn mark_cut_short(&mut self, id: ExprId) {
         self.cut_short.push(id);
     }
@@ -248,6 +266,25 @@ impl Module {
         meter.reserve_vec(&mut self.cut_short, capacity, required)
     }
 
+    pub(super) fn record_parenthesized(
+        &mut self,
+        meter: &crate::db::phase::PhaseMeter<'_>,
+        capacity: &mut u64,
+        id: ExprId,
+        span: Span,
+    ) -> Result<(), crate::compiler_control::CompilerError> {
+        let required = self
+            .parenthesized
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| meter.overflow_error())?;
+        meter.reserve_vec(&mut self.parenthesized, capacity, required)?;
+        meter.work(1)?;
+        meter.nodes(1)?;
+        self.parenthesized.push((id, span));
+        Ok(())
+    }
+
     pub fn pat(&self, id: PatId) -> &Pat {
         &self.pats[id.0 as usize]
     }
@@ -265,6 +302,21 @@ impl Module {
             Site::Pat(pat) => self.pat(pat).span,
             Site::Stmt(block, index) => self.stmt(block, index).span,
         }
+    }
+
+    /// The span of a statement's or tail's expression, its parentheses included.
+    pub(super) fn statement_span_in(
+        &self,
+        budget: &dyn crate::compiler_control::budget::Budget,
+        id: ExprId,
+    ) -> Result<Span, crate::compiler_control::CompilerError> {
+        for (marked, span) in &self.parenthesized {
+            budget.work(1)?;
+            if *marked == id {
+                return Ok(*span);
+            }
+        }
+        Ok(self.expr(id).span)
     }
 
     pub fn ty(&self, id: TypeId) -> &TypeRef {

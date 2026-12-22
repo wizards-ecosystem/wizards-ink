@@ -1,0 +1,7 @@
+// check-fail
+import std.json
+
+fn main() uses io {
+    print(json.write(0..3)) //~ ERROR missing-bound
+    print(json.write(Some(fn() -> Int { 1 }))) //~ ERROR missing-bound
+}
