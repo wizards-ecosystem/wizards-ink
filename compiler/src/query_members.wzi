@@ -2,10 +2,13 @@ import std.json
 import bodies
 import bodies.ReceiverUse
 import query_accounting.Request
+import query_cursor
+import query_facts
 import query_facts.Cursor
 import query_inputs
 import query_inputs.Snapshot
 import query_symbols
+import query_symbols.Bare
 import query_symbols.Meaning
 import query_symbols.Symbol
 import token.TokenKind
@@ -129,83 +132,170 @@ fn before_trivia(syntax: Syntax, before: Int) -> Int {
     at
 }
 
+/// Members of a name that stands for a module, a type or a variant.
 fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json.Value? {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
-    if access.optional || syntax.tokens.kinds[access.receiver] != TokenKind.Ident {
+    if syntax.tokens.kinds[access.receiver] != TokenKind.Ident {
         return None
     }
     let word = view.word_at(syntax, access.receiver)
     let found = snapshot.analysis.program.world
     let module = found.hosts + cursor.index
     let local = found.modules[module]
-    if bound_value(snapshot, cursor.index, word.start, word.text) {
-        return None
-    }
     let before = before_trivia(syntax, access.receiver)
-    let qualified = before > 0 && syntax.tokens.kinds[before - 1] == TokenKind.Dot
     var named: Int? = None
-    if qualified {
+    var values = List<Meaning>()
+    if before > 0 && is_access(syntax.tokens.kinds[before - 1]) {
         let left = before_trivia(syntax, before - 1)
-        if left == 0 || syntax.tokens.kinds[left - 1] != TokenKind.Ident {
+        if syntax.tokens.kinds[before - 1] != TokenKind.Dot || left == 0
+            || syntax.tokens.kinds[left - 1] != TokenKind.Ident {
+            return None
+        }
+        let further = before_trivia(syntax, left - 1)
+        if further > 0 && is_access(syntax.tokens.kinds[further - 1]) {
             return None
         }
         let alias = view.word_at(syntax, left - 1)
-        if bound_value(snapshot, cursor.index, alias.start, alias.text) {
+        if is_bound(snapshot, cursor.index, alias)
+            || is_value(found, module, alias.text) {
             return None
         }
         let target = local.imports[alias.text] ?? return None
-        let def = found.modules[target].types[word.text] ?? return None
-        if found.defs[def].module != target || !found.defs[def].public {
+        let id = found.modules[target].types[word.text] ?? return None
+        let def = found.defs[id]
+        if def.module != target || !def.public || def.sealed {
             return None
         }
-        named = Some(def)
+        named = Some(id)
+        if def.kind != world.DefKind.EnumDef {
+            values.push(Meaning.Constructor(id))
+        }
     } else {
-        if let Some(target) = local.imports[word.text] {
-            var entries = query_symbols.module_types(snapshot, target, true)
-            if !type_position(syntax, syntax.tokens.starts[access.operator]) {
-                entries.extend(query_symbols.module_values(snapshot, target, true, true))
+        if is_bound(snapshot, cursor.index, word) {
+            return None
+        }
+        if !access.optional && !is_value(found, module, word.text) {
+            if let Some(target) = local.imports[word.text] {
+                var entries = query_symbols.module_types(snapshot, target, true)
+                if !type_position(syntax, syntax.tokens.starts[access.operator]) {
+                    entries.extend(
+                        query_symbols.module_values(snapshot, target, true, true),
+                    )
+                }
+                return Some(
+                    query_symbols.json_symbols(snapshot, query_symbols.ordered(entries)),
+                )
             }
-            return Some(
-                query_symbols.json_symbols(snapshot, query_symbols.ordered(entries)),
-            )
         }
         named = match local.types[word.text] {
             Some(def) => Some(def)
+            None if is_value(found, module, word.text)
+                || local.imports.contains_key(word.text) => None
             None => found.owned[word.text]
         }
+        if let Some(id) = named {
+            let def = found.defs[id]
+            if def.module != module && (!def.public || def.sealed) {
+                named = None
+            }
+        }
+        match query_symbols.bare_variant(found, module, word.text) {
+            Bare.Several => {}
+            bare => {
+                if let Some(id) = named {
+                    if found.defs[id].kind != world.DefKind.EnumDef
+                        && local.types.contains_key(word.text) {
+                        values.push(Meaning.Constructor(id))
+                    }
+                }
+                if let Bare.OneOf(id, index) = bare {
+                    values.push(Meaning.Variant(id, index))
+                }
+            }
+        }
     }
-    let id = named ?? return None
-    let def = found.defs[id]
-    if def.kind != world.DefKind.EnumDef {
+    var entries = List<Symbol>()
+    if let Some(id) = named {
+        let def = found.defs[id]
+        if def.kind == world.DefKind.EnumDef && !access.optional {
+            for index in 0..def.variants.len() {
+                entries.push(query_symbols.variant(snapshot, id, index))
+            }
+        } else {
+            named = None
+        }
+    }
+    if named.is_none() && values.len() == 0 {
         return None
     }
-    if def.sealed && def.module != module {
-        return Some(json.Value.Array([]))
+    var pool = found
+    for value in values {
+        let ty = query_symbols.value_type(found, &pool.types, value) ?? continue
+        let enclosing = query_facts.function_at(snapshot, cursor)
+        entries.extend(
+            methods(
+                snapshot,
+                pool,
+                cursor.index,
+                ty,
+                ReceiverUse.ReadReceiver,
+                enclosing,
+            ),
+        )
     }
-    let variants = (0..def.variants.len()).map(
-        fn(index) { query_symbols.variant(snapshot, id, index) },
-    )
-    Some(query_symbols.json_symbols(snapshot, query_symbols.ordered(variants)))
+    Some(query_symbols.json_symbols(snapshot, distinct(pool, entries)))
 }
 
-fn bound_value(snapshot: Snapshot, index: Int, offset: Int, name: String) -> Bool {
-    let found = snapshot.analysis.program.world
-    let module = found.hosts + index
+fn is_access(kind: TokenKind) -> Bool {
+    kind == TokenKind.Dot || kind == TokenKind.QuestionDot
+}
+
+fn is_bound(snapshot: Snapshot, index: Int, word: view.Word) -> Bool {
     query_symbols
-        .bindings(snapshot, Cursor(index, offset))
-        .any(fn(binding) { binding.name == name })
-        || found
-            .consts
-            .any(fn(constant) { constant.module == module && constant.name == name })
-        || found
-            .fns
-            .any(fn(function) { function.module == module && function.name == name })
+        .bindings(snapshot, Cursor(index, offset: word.start))
+        .any(fn(binding) { binding.name == word.text })
+}
+
+fn is_value(found: World, module: Int, name: String) -> Bool {
+    found.consts.any(fn(row) { row.module == module && row.name == name })
+        || found.fns.any(fn(row) { row.module == module && row.name == name })
+}
+
+/// Members in name order, a variant hiding any other member of its name and each shown once.
+fn distinct(found: World, entries: List<Symbol>) -> List<Symbol> {
+    var variants = Set<String>()
+    for entry in entries {
+        if entry.kind == "variant" {
+            variants.add(entry.name)
+        }
+    }
+    var seen = Set<(String, String, String, (Int, Int))>()
+    var kept = List<((String, String), Symbol)>()
+    for entry in entries {
+        if entry.kind != "variant" && variants.contains(entry.name) {
+            continue
+        }
+        let ty = query_symbols.type_text(found, entry.meaning) ?? ""
+        let at = match entry.location {
+            Some(at) => (at.start, at.end)
+            None => (-1, -1)
+        }
+        let key = (entry.name, entry.kind, ty, at)
+        if !seen.contains(key) {
+            seen.add(key)
+            kept.push(((entry.name, ty), entry))
+        }
+    }
+    kept.sort_by_key(fn((order, _)) { order })
+    kept.map(fn((_, entry)) { entry })
 }
 
 fn type_position(syntax: Syntax, at: Int) -> Bool {
     for index in 0..syntax.written_nodes {
         let node = NodeId(index)
-        if view.is_type(view.kind(syntax, node)) && view.start(syntax, node) <= at
+        let kind = view.kind(syntax, node)
+        if (view.is_type(kind) || view.is_pattern(kind)) && kind != NodeKind.ErrorTree
+            && view.start(syntax, node) <= at
             && at <= view.end(syntax, node) {
             return true
         }
@@ -266,7 +356,7 @@ fn receiver_members(
     }
     var direct: TypeId? = None
     if access.optional {
-        let unwrapped = option_inner(found, ty)
+        let unwrapped = query_facts.option_payload(found, ty)
         ty = unwrapped ?? return json.Value.Array([])
     }
     if let Some(place) = place {
@@ -302,42 +392,41 @@ fn receiver_members(
             }
         }
     }
-    var methods = bodies.receiver_candidates(
+    let index = cursor.index
+    entries.extend(methods(snapshot, found, index, ty, usage, enclosing))
+    if let Some(ty) = direct {
+        entries.extend(
+            methods(snapshot, found, index, ty, ReceiverUse.InoutReceiver, enclosing),
+        )
+    }
+    query_symbols.json_symbols(snapshot, distinct(found, entries))
+}
+
+fn methods(
+    snapshot: Snapshot,
+    found: World,
+    index: Int,
+    ty: TypeId,
+    usage: ReceiverUse,
+    enclosing: Int?,
+) -> List<Symbol> {
+    let candidates = bodies.receiver_candidates(
         found,
         snapshot.solved,
-        module,
-        syntax,
+        found.hosts + index,
+        snapshot.modules[index].outlined.syntax,
         ty,
         usage,
         enclosing,
     )
-    if let Some(ty) = direct {
-        methods.extend(
-            bodies.receiver_candidates(
-                found,
-                snapshot.solved,
-                module,
-                syntax,
-                ty,
-                ReceiverUse.InoutReceiver,
-                enclosing,
-            ),
-        )
-    }
-    for (name, callee) in methods {
+    var entries = List<Symbol>()
+    for (name, callee) in candidates {
         match callee {
             typed.Callee.CallsFunction(id) =>
                 entries.push(query_symbols.function(snapshot, id, true))
             typed.Callee.CallsBuiltin(id) =>
                 entries.push(query_symbols.builtin(found, id))
-            typed.Callee.CallsRequirement(id, index, _) => {
-                let requirement = found.interfaces[id].requirements[index]
-                let location = query_symbols.locate(
-                    snapshot,
-                    found.interfaces[id].module,
-                    requirement.start,
-                    requirement.end,
-                )
+            typed.Callee.CallsRequirement(id, index, _) =>
                 entries.push(
                     Symbol(
                         name,
@@ -345,15 +434,13 @@ fn receiver_members(
                         meaning: Meaning.Requirement(id, index),
                         assignable: false,
                         required: [],
-                        location,
+                        location: query_facts.requirement_location(snapshot, id, index),
                     ),
                 )
-            }
             _ => {}
         }
     }
-    entries.sort_by_key(fn(item) { item.name })
-    query_symbols.json_symbols(snapshot, entries)
+    entries
 }
 
 fn mutable_root(
@@ -387,14 +474,6 @@ fn mutable_root(
             _ => return None
         }
         node = view.children(syntax, node).get(0) ?? return None
-    }
-}
-
-fn option_inner(found: World, ty: TypeId) -> TypeId? {
-    match found.types.kind(ty) {
-        types.Type.Nominal(id, args) if found.owned["Option"] == Some(id) =>
-            found.types.items(args).get(0)
-        _ => None
     }
 }
 

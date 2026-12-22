@@ -6919,8 +6919,9 @@ pub fn receiver_candidates(
             names.add(name)
         }
     }
-    for ((owner, name), _) in c.catalog.builtins {
-        if owner == found.prelude || Some(owner) == home {
+    for ((owner, name), ids) in c.catalog.builtins {
+        if (owner == found.prelude || Some(owner) == home)
+            && ids.any(fn(id) { !found.builtins[id].wrapper_only }) {
             names.add(name)
         }
     }

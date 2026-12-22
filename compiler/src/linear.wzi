@@ -1730,11 +1730,11 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let loans = w.loans.len()
     let field = view.kind(w.s, callee) == FieldExpr
     let optional = field && view.has_token(w.s, callee, QuestionDot)
-    let reads_field = match found.callee {
+    let calls_value = match found.callee {
         CallsValue(_) => true
         _ => false
     }
-    let base = if field && (receiver.is_some() || optional || reads_field) {
+    let base = if field && (receiver.is_some() || optional || calls_value) {
         view.children(w.s, callee).get(0)
     } else {
         None
@@ -1779,7 +1779,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 release_value(&w, taken)
             }
         }
-        _ if !field => expr(&w, callee, Borrow)
+        _ if calls_value && !field => expr(&w, callee, Borrow)
         _ => {}
     }
     for arg in args {

@@ -62,7 +62,7 @@ pub fn at(
     let probed =
         (try query_facts.probe_hole(snapshot, cursor, &request))
             ?? return Ok(json.Value.Null)
-    if probed.hole.expected.is_none() && (!probed.written || context) {
+    if !probed.written && !context && query_facts.settled(probed.hole).is_none() {
         return Ok(json.Value.Null)
     }
     let result = describe(probed.snapshot, cursor.index, probed.hole)
@@ -107,7 +107,7 @@ fn rank(
             || !symbol.required.all(fn(item) { admitted.contains(item) }) {
             continue
         }
-        let ty = value_type(found, &pool, symbol.meaning) ?? continue
+        let ty = query_symbols.value_type(found, &pool, symbol.meaning) ?? continue
         if shape(pool, ty, expected) {
             let text = symbol.name
             ranked.push(((0, 0, 0, text), Fit(text, kind: "exact", symbol)))
@@ -128,37 +128,6 @@ fn rank(
     }
     ranked.sort_by_key(fn((order, _)) { order })
     ranked[0..min(20, ranked.len())].map(fn((_, fit)) { fit })
-}
-
-fn value_type(found: World, pool: inout Types, meaning: Meaning) -> TypeId? {
-    match meaning {
-        Meaning.Value(ty, _) => Some(ty)
-        Meaning.Function(id) => {
-            let row = found.fns[id].signature
-            Some(
-                pool.function(
-                    row.params.map(fn(param) { param.ty }),
-                    row.result,
-                    types.Row.Uses(row.effects),
-                ),
-            )
-        }
-        Meaning.Variant(id, index) => {
-            let def = found.defs[id]
-            var args = List<TypeId>()
-            for param in 0..def.generics.names.len() {
-                args.push(pool.intern(Type.Generic(param)))
-            }
-            let result = pool.nominal(id, args)
-            let payload = def.variants[index].payload
-            if payload.len() == 0 {
-                Some(result)
-            } else {
-                Some(pool.function(payload, result, types.Row.Uses([])))
-            }
-        }
-        _ => None
-    }
 }
 
 fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
@@ -489,8 +458,8 @@ fn type_definition(snapshot: Snapshot, viewer: Int, id: Int) -> json.Value {
         }
         signature = "{{\n{members.join("\n")}\n}}"
     }
-    let docs = comments(snapshot, def.module, def.start)
-    let at = query_symbols.locate(snapshot, def.module, def.name_start, def.name_end)
+    let docs = query_facts.docs_of(snapshot, def.module, def.start)
+    let at = query_facts.located(snapshot, def.module, def.name_start, def.name_end)
     definition_json(what, signature, docs, at)
 }
 
@@ -502,20 +471,14 @@ fn definition(snapshot: Snapshot, id: Int) -> json.Value {
         function.generics.names,
         function.signature,
     )
-    let docs = comments(snapshot, function.module, function.start)
-    let at = query_symbols.locate(
+    let docs = query_facts.docs_of(snapshot, function.module, function.start)
+    let at = query_facts.located(
         snapshot,
         function.module,
         function.name_start,
         function.name_end,
     )
     definition_json("fn {function.name}", signature, docs, at)
-}
-
-fn comments(snapshot: Snapshot, module: Int, start: Int) -> String {
-    let index = module - snapshot.analysis.program.world.hosts
-    let source = snapshot.modules.get(index) ?? return ""
-    query_facts.doc_comment(source.outlined.syntax, start)
 }
 
 fn definition_json(

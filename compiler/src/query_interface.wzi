@@ -42,12 +42,7 @@ pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
 }
 
 pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
-    let errors = def_hash.error_count(snapshot)
-    if errors > 0 {
-        return Err(
-            "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
-        )
-    }
+    let hashes = try def_hash.collect(snapshot, side)
     let found = snapshot.analysis.program.world
     var functions = Map<(Int, Int), Int>()
     for id in 0..found.fns.len() {
@@ -60,7 +55,6 @@ pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
         let def = found.consts[id]
         constants[(def.module, def.name)] = typed[id] ?? continue
     }
-    let hashes = try def_hash.collect(snapshot)
     let surface = Surface(items: [], hashes, functions)
     var rows = List<Item>()
     for hash in hashes {

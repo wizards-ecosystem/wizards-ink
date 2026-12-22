@@ -1,5 +1,6 @@
 import std.json
 import query_authority
+import query_cursor
 import query_facts
 import query_facts.Cursor
 import query_inputs.Snapshot
@@ -10,7 +11,9 @@ import tool_locations.Location
 import tree.NodeId
 import tree.NodeKind
 import typed
+import types
 import types.TypeId
+import types.Types
 import view
 import world
 import world.World
@@ -22,6 +25,8 @@ pub enum Meaning {
     Builtin(Int)
     Variant(Int, Int)
     Requirement(Int, Int)
+    /// A struct's name as the function that makes it.
+    Constructor(Int)
     /// One name over several functions or builtins, shown by the first.
     Overloads(Int, Bool)
 }
@@ -87,7 +92,12 @@ pub fn module_types(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbo
         let def = found.defs[id]
         if visible(name) && (!public || (def.module == module && def.public)) {
             let kind = if def.kind == world.DefKind.EnumDef { "enum" } else { "struct" }
-            let location = locate(snapshot, def.module, def.name_start, def.name_end)
+            let location = query_facts.located(
+                snapshot,
+                def.module,
+                def.name_start,
+                def.name_end,
+            )
             symbols.push(
                 Symbol(
                     name,
@@ -131,7 +141,7 @@ pub fn module_values(
     }
     for id in 0..found.fns.len() {
         let definition = found.fns[id]
-        if definition.module == module && definition.conformance.is_none()
+        if definition.module == module && !derived(found, definition)
             && visible(definition.name)
             && (!public || definition.public) {
             symbols.push(function(snapshot, id, located))
@@ -144,6 +154,13 @@ pub fn module_values(
         }
     }
     symbols
+}
+
+fn derived(found: World, function: world.Function) -> Bool {
+    match function.conformance {
+        Some(id) => found.conformances[id].derived
+        None => false
+    }
 }
 
 pub fn constant_types(snapshot: Snapshot) -> Map<Int, TypeId> {
@@ -173,7 +190,12 @@ pub fn function(snapshot: Snapshot, id: Int, include_location: Bool) -> Symbol {
     let found = snapshot.analysis.program.world
     let definition = found.fns[id]
     let location = if include_location {
-        locate(snapshot, definition.module, definition.name_start, definition.name_end)
+        query_facts.located(
+            snapshot,
+            definition.module,
+            definition.name_start,
+            definition.name_end,
+        )
     } else {
         None
     }
@@ -208,33 +230,70 @@ pub fn variant(snapshot: Snapshot, id: Int, index: Int) -> Symbol {
         meaning: Meaning.Variant(id, index),
         assignable: false,
         required: [],
-        location: locate(snapshot, def.module, def.name_start, def.name_end),
+        location: query_facts.located(snapshot, def.module, def.name_start, def.name_end),
     )
 }
 
 fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
     let found = snapshot.analysis.program.world
-    var names = Map<String, Symbol>()
+    let built_in = world.variant_enums(found)
+    var offered = built_in
     for id in 0..found.defs.len() {
+        if found.defs[id].module == module {
+            offered.push(id)
+        }
+    }
+    var symbols = List<Symbol>()
+    var seen = Set<String>()
+    for id in offered {
+        for row in found.defs[id].variants {
+            if seen.contains(row.name) {
+                continue
+            }
+            seen.add(row.name)
+            symbols.push(
+                match bare_variant(found, module, row.name) {
+                    Bare.OneOf(id, index) => variant(snapshot, id, index)
+                    Bare.Unknown | Bare.Several => named(row.name, "variant")
+                },
+            )
+        }
+    }
+    symbols
+}
+
+pub enum Bare {
+    Unknown
+    Several
+    OneOf(Int, Int)
+}
+
+/// What a variant's name means bare: every enum the module declares, imports by name or has from
+/// the prelude offers its variants, except a sealed one of another module.
+pub fn bare_variant(found: World, module: Int, name: String) -> Bare {
+    var enums = world.variant_enums(found)
+    for (_, id) in found.modules[module].types {
+        enums.push(id)
+    }
+    var known: (Int, Int)? = None
+    for id in enums {
         let def = found.defs[id]
-        if def.kind != world.DefKind.EnumDef
-            || (def.module != module && !world.variant_enums(found).contains(id)) {
+        if def.sealed && def.module != module {
             continue
         }
         for index in 0..def.variants.len() {
-            let symbol = variant(snapshot, id, index)
-            names[symbol.name] = if names.contains_key(symbol.name) {
-                named(symbol.name, "variant")
-            } else {
-                symbol
+            if def.variants[index].name == name {
+                if known.is_some() && known != Some((id, index)) {
+                    return Bare.Several
+                }
+                known = Some((id, index))
             }
         }
     }
-    var result = List<Symbol>()
-    for (_, symbol) in names {
-        result.push(symbol)
+    match known {
+        Some((id, index)) => Bare.OneOf(id, index)
+        None => Bare.Unknown
     }
-    result
 }
 
 pub fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
@@ -312,10 +371,21 @@ pub fn binding_scope(
             }
             NodeKind.Param => {
                 let list = parents[node.index] ?? return None
-                let function = parents[list.index] ?? return None
-                let assignable = view.has_token(syntax, node, TokenKind.Inout)
+                let owner = parents[list.index] ?? return None
+                let kind = view.kind(syntax, owner)
+                let over = if kind == NodeKind.ClosureExpr {
+                    owner
+                } else {
+                    view.child(syntax, owner, NodeKind.Block) ?? owner
+                }
                 return Some(
-                    scope_of(syntax, function, view.end(syntax, node), assignable, true),
+                    scope_of(
+                        syntax,
+                        over,
+                        view.start(syntax, binder),
+                        view.has_token(syntax, node, TokenKind.Inout),
+                        kind != NodeKind.TestItem,
+                    ),
                 )
             }
             NodeKind.ForStmt => {
@@ -324,10 +394,22 @@ pub fn binding_scope(
                     scope_of(syntax, body, view.start(syntax, body), false, false),
                 )
             }
-            NodeKind.MatchArm =>
+            NodeKind.MatchArm => {
+                let body =
+                    query_cursor.value_after(syntax, node, TokenKind.FatArrow) ?? node
+                let first = view.child(syntax, node, NodeKind.MatchGuard) ?? body
+                let value = view.children(syntax, first).get(0)
+                let start = if first == body { body } else { value ?? body }
                 return Some(
-                    scope_of(syntax, node, view.end(syntax, binder), false, false),
+                    Scope(
+                        start: view.start(syntax, start),
+                        end: view.end(syntax, body),
+                        visible: view.start(syntax, binder),
+                        assignable: false,
+                        parameter: false,
+                    ),
                 )
+            }
             NodeKind.LetCondition => {
                 let statement = parents[node.index] ?? return None
                 let body = view.child(syntax, statement, NodeKind.Block) ?? return None
@@ -360,16 +442,6 @@ fn scope_of(
 
 fn contains(syntax: view.Syntax, node: NodeId, offset: Int) -> Bool {
     view.start(syntax, node) <= offset <= view.end(syntax, node)
-}
-
-pub fn locate(snapshot: Snapshot, module: Int, start: Int, end: Int) -> Location? {
-    let found = snapshot.analysis.program.world
-    let index = module - found.hosts
-    if index < 0 || index >= snapshot.count {
-        return None
-    }
-    let source = snapshot.units[index]
-    Some(Location(source, start, end))
 }
 
 fn visible(name: String) -> Bool {
@@ -420,9 +492,48 @@ pub fn ordered(symbols: List<Symbol>) -> List<Symbol> {
     output
 }
 
+pub fn value_type(found: World, pool: inout Types, meaning: Meaning) -> TypeId? {
+    match meaning {
+        Meaning.Value(ty, _) => Some(ty)
+        Meaning.Function(id) => {
+            let row = found.fns[id].signature
+            Some(
+                pool.function(
+                    row.params.map(fn(param) { param.ty }),
+                    row.result,
+                    types.Row.Uses(row.effects),
+                ),
+            )
+        }
+        Meaning.Variant(id, index) => {
+            let payload = found.defs[id].variants[index].payload
+            let result = own_type(found, &pool, id)
+            if payload.len() == 0 {
+                Some(result)
+            } else {
+                Some(pool.function(payload, result, types.Row.Uses([])))
+            }
+        }
+        Meaning.Constructor(id) => {
+            let fields = found.defs[id].fields.map(fn(field) { field.ty })
+            Some(pool.function(fields, own_type(found, &pool, id), types.Row.Uses([])))
+        }
+        _ => None
+    }
+}
+
+/// A type applied to its own parameters.
+fn own_type(found: World, pool: inout Types, id: Int) -> TypeId {
+    var args = List<TypeId>()
+    for param in 0..found.defs[id].generics.names.len() {
+        args.push(pool.intern(types.Type.Generic(param)))
+    }
+    pool.nominal(id, args)
+}
+
 pub fn type_text(found: World, meaning: Meaning) -> String? {
     match meaning {
-        Meaning.Named => None
+        Meaning.Named | Meaning.Constructor(_) => None
         Meaning.Value(ty, generics) => Some(found.display(generics, ty))
         Meaning.Function(id) | Meaning.Overloads(id, false) => {
             let row = found.fns[id]
@@ -432,13 +543,8 @@ pub fn type_text(found: World, meaning: Meaning) -> String? {
             let row = found.builtins[id]
             Some(query_facts.signature_type(found, row.generics.names, row.signature))
         }
-        Meaning.Requirement(id, index) => {
-            let contract = found.interfaces[id]
-            let method = contract.requirements[index]
-            var names = contract.generics.names
-            names.push("Self")
-            Some(query_facts.signature_type(found, names, method.signature))
-        }
+        Meaning.Requirement(id, index) =>
+            Some(query_facts.requirement_type(found, id, index))
         Meaning.Variant(id, index) => {
             let def = found.defs[id]
             let variant = def.variants[index]
@@ -461,7 +567,7 @@ pub fn type_text(found: World, meaning: Meaning) -> String? {
 pub fn callable(snapshot: Snapshot, meaning: Meaning) -> json.Value {
     let found = snapshot.analysis.program.world
     let facts = match meaning {
-        Meaning.Named => None
+        Meaning.Named | Meaning.Constructor(_) => None
         Meaning.Value(ty, _) => query_authority.type_facts(found, ty)
         Meaning.Function(id) => Some(query_authority.function_facts(snapshot, id))
         Meaning.Builtin(id) => Some(query_authority.builtin_facts(found, id))

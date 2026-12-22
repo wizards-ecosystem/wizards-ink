@@ -148,7 +148,7 @@ fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
         for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
             clean = clean && issue.warning
             if !machine {
-                rendered.push(diagnostics.render(snapshot.units[index], issue))
+                rendered.push("{diagnostics.render(snapshot.units[index], issue)}\n\n")
             }
         }
     }
@@ -164,9 +164,7 @@ fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
         )
         io.write("{json.write(result)}\n")
     } else {
-        if rendered.len() > 0 {
-            io.eprint("{rendered.join("\n\n")}\n")
-        }
+        io.eprint(rendered.join(""))
         io.write(human_effects(rows))
     }
     io.flush()
