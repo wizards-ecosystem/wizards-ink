@@ -134,6 +134,8 @@ struct Walk {
     starts: Map<Int, Int>
     unwind_roots: Set<Int>
     unwound_whole: Set<Int>
+    /// The places still whole where a direct call names its callee, which no exit there cleans.
+    called_past: Set<Int>
     /// The changes each binding had when an exit last recorded what it leaves live.
     exited: Map<Int, Int>
     restored: List<(Int, Int, Int)>
@@ -144,6 +146,8 @@ struct Walk {
     guard: Bool
     /// The resource whose own `close` this body is: its argument, slot 0, must be taken apart.
     closing: Int?
+    /// The loops open around the guard that runs before a `match` takes that argument apart.
+    retiring: Int?
     diverged: Bool
     diagnostics: List<Diagnostic>
     linear: Map<Int, Bool>
@@ -258,6 +262,7 @@ fn begin(
         starts: Map<Int, Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
+        called_past: Set<Int>(),
         exited: Map<Int, Int>(),
         restored: [],
         scopes: [],
@@ -265,6 +270,7 @@ fn begin(
         loans: [],
         guard: false,
         closing,
+        retiring: None,
         diverged: false,
         diagnostics: [],
         linear: Map<Int, Bool>(),
@@ -381,7 +387,7 @@ fn record_frame(frames: inout List<Frame>, at: Int, w: Walk) {
         if let OfFunction(id) = w.body.owner {
             for slot in 0..w.found.fns[id].signature.params.len() {
                 let place = place_of(w, slot) ?? continue
-                if w.unwound_whole.contains(place) {
+                if w.unwound_whole.contains(place) || w.called_past.contains(place) {
                     closed_parameters.push(slot)
                 }
             }
@@ -406,6 +412,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         starts: Map<Int, Int>(),
         unwind_roots: Set<Int>(),
         unwound_whole: Set<Int>(),
+        called_past: Set<Int>(),
         exited: Map<Int, Int>(),
         restored: [],
         scopes: [],
@@ -413,6 +420,7 @@ fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
         loans: [],
         guard: false,
         closing: None,
+        retiring: None,
         diverged: false,
         diagnostics: [],
     )
@@ -641,6 +649,9 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         Block => block(&w, node)
         ReturnStmt => {
             each(&w, parts, Value)
+            if w.retiring.is_some() {
+                escape(&w, node)
+            }
             leaving(&w, node, 0)
             w.diverged = true
         }
@@ -648,6 +659,9 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         ContinueStmt => loop_exit(&w, node, false)
         TryExpr => {
             each(&w, parts, Value)
+            if w.retiring.is_some() {
+                escape(&w, node)
+            }
             leaving(&w, node, 0)
         }
         _ => {}
@@ -1012,16 +1026,20 @@ fn leaving(w: inout Walk, node: NodeId, from: Int) {
             continue
         }
         if Some(place) == closed {
-            return refuse_at(
-                &w,
-                "resource-close-escape",
-                node,
-                "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
-                "take it apart with the resource's own constructor pattern on every path",
-            )
+            return escape(&w, node)
         }
         abandon(&w, place)
     }
+}
+
+fn escape(w: inout Walk, node: NodeId) {
+    refuse_at(
+        &w,
+        "resource-close-escape",
+        node,
+        "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
+        "take it apart with the resource's own constructor pattern on every path",
+    )
 }
 
 fn refuse_at(w: inout Walk, code: String, node: NodeId, message: String, help: String) {
@@ -1411,6 +1429,9 @@ fn loop_exit(w: inout Walk, node: NodeId, breaks: Bool) {
         return
     }
     let top = w.loops.len() - 1
+    if w.retiring == Some(w.loops.len()) {
+        escape(&w, node)
+    }
     leaving(&w, node, w.loops[top].floor)
     let head = w.loops[top].head
     let moved = w.moves.trail.len() - head
@@ -1504,10 +1525,13 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 if let Some(condition) = view.children(w.s, guard).get(0) {
                     w.scopes.push(w.live.len())
                     lend_pattern(&w, pattern)
-                    let outer = w.guard
+                    let outer = (w.guard, w.retiring)
                     w.guard = true
+                    if usage == Retire {
+                        w.retiring = Some(w.loops.len())
+                    }
                     expr(&w, condition, Value)
-                    w.guard = outer
+                    (w.guard, w.retiring) = outer
                     close_scope(&w, condition)
                 }
             }
@@ -1806,7 +1830,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             }
         }
         _ if calls_value && !field => expr(&w, callee, Borrow)
-        _ if !field && w.observe_at.is_some() => observe_from(&w, view.start(w.s, callee))
+        _ if !field => name_callee(&w, callee)
         _ => {}
     }
     for arg in args {
@@ -1838,6 +1862,24 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         rejoin(&w, mark, entered)
     }
     w.loans.truncate(loans)
+}
+
+/// Naming a function runs nothing, so it closes nothing; a parameter still whole here is one the
+/// call may close.
+fn name_callee(w: inout Walk, callee: NodeId) {
+    if w.diverged {
+        return
+    }
+    if w.observe_at.is_some() {
+        observe_from(&w, view.start(w.s, callee))
+    }
+    let _ = w.found.types.meter.charge(w.unwind_roots.len(), 0)
+    for place in w.unwind_roots {
+        if tracks(w, place) && w.moves.get(place) == Status.Live
+            && !w.moves.partly_moved(place) {
+            w.called_past.add(place)
+        }
+    }
 }
 
 fn lint_send(w: inout Walk, call: NodeId, payload: NodeId) {

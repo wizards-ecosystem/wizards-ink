@@ -1,0 +1,17 @@
+// run
+// rules: R-CLEAN
+resource Loud { name: String }
+
+fn close(it: Loud) uses io { match it { Loud(name) => print("closed {name}") } }
+
+fn make() -> Loud { Loud("made") }
+
+fn pick(o: Loud?) -> Loud { o ?? make() }
+
+fn first(o: Loud?, p: Loud?) -> Loud { o ?? p ?? make() }
+
+fn main() uses io {
+    let a = pick(None)
+    let b = pick(Some(Loud("given")))
+    let c = first(None, Some(Loud("second")))
+}

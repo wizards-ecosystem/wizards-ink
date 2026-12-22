@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprKind};
+use crate::check::NameRes;
 use crate::check::transaction::retire::admit;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -519,6 +520,12 @@ impl<'budget> Walk<'budget> {
         work.consumed(arm.body)?;
         if let Some(guard) = arm.guard {
             self.bind_guard_views(arm.pat)?;
+            self.budget.lookup(4)?;
+            if self.closing.is_some()
+                && self.tables.name_resolutions.get(&scrutinee) == Some(&NameRes::Local(0))
+            {
+                self.retiring = self.linear_temp(scrutinee)?;
+            }
             let outer = std::mem::replace(&mut self.in_guard, true);
             work.push(|| Frame::Guard {
                 outer,

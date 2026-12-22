@@ -546,6 +546,8 @@ struct Walk {
     entered: Map<Int, List<EffectSource>>
     /// What each holder takes the sources of, in this pass.
     leads: Map<Holder, List<Holder>>
+    /// The resources each type cleaned here closes.
+    closers: Map<Int, List<Int>>
     /// The steps taken, the parts of every summary joined among them, since the meter was last
     /// charged.
     joined: Int
@@ -670,6 +672,7 @@ fn walk(r: Reading, meter: inout Meter) -> Walk {
         initialized: Set<(Int, Int)>(),
         entered: Map<Int, List<EffectSource>>(),
         leads: Map<Holder, List<Holder>>(),
+        closers: Map<Int, List<Int>>(),
         joined: 0,
     )
     while w.again {
@@ -1517,7 +1520,7 @@ fn reached_by(
     for frame in plans(p, body) {
         let _ = meter.charge(frame.causes.len(), 0)
         for (ty, _, _) in frame.causes {
-            dependencies(p.found, &closers, &reached, TypeId(index: ty))
+            dependencies(p.found, &closers, &reached, TypeId(index: ty), &meter)
         }
     }
     for row in 0..body.types.len() {
@@ -1533,7 +1536,7 @@ fn reached_by(
         }
         let call = body.calls[row] ?? continue
         for ty in cleanup_arguments(p.found, call) {
-            dependencies(p.found, &closers, &reached, ty)
+            dependencies(p.found, &closers, &reached, ty, &meter)
         }
         for proof in call.evidence {
             if let typed.Evidence.ByConformance(id) = proof {
@@ -1740,6 +1743,7 @@ fn dependencies(
     closers: inout Map<Int, List<Int>>,
     reached: inout Set<Int>,
     ty: TypeId,
+    meter: inout Meter,
 ) {
     if let Some(ids) = closers[ty.index] {
         for id in ids {
@@ -1748,12 +1752,14 @@ fn dependencies(
         return
     }
     var ids = List<Int>()
-    for def in holds.closers(found, None, ty) {
+    var steps = 0
+    for def in holds.closers(found, None, ty, &steps) {
         if let Some(ClosedBy(id)) = found.defs[def].close {
             ids.push(id)
             reached.add(id)
         }
     }
+    let _ = meter.charge(steps, 0)
     closers[ty.index] = ids
 }
 
@@ -1780,7 +1786,10 @@ fn abandon(
     if !reach.ground {
         return
     }
-    for def in holds.closers(found, Some(r.p.held), ty) {
+    if !w.closers.contains_key(ty.index) {
+        w.closers[ty.index] = holds.closers(found, Some(r.p.held), ty, &w.joined)
+    }
+    for def in w.closers[ty.index] ?? [] {
         let summary = match found.defs[def].close {
             Some(ClosedBy(close)) => direct(r.summaries[close])
             Some(ClosedByBuiltin(index)) => builtin_summary(found, index)

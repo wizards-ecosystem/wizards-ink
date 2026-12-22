@@ -536,17 +536,18 @@ fn start_binary(
         work.push(|| Frame::Discard(lhs, Site::Expr(expr)))?;
         work.push(|| Frame::Expr(rhs, Use::Borrow))?;
         work.push(|| Frame::Expr(lhs, Use::Borrow))?;
+    } else if matches!(
+        op,
+        wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse
+    ) {
+        work.push(|| Frame::Consume(rhs))?;
+        work.push(|| Frame::Maybe(rhs, Use::Value))?;
+        work.push(|| Frame::Consume(lhs))?;
+        work.push(|| Frame::Expr(lhs, Use::Value))?;
     } else {
         work.push(|| Frame::Consume(rhs))?;
         work.push(|| Frame::Consume(lhs))?;
-        if matches!(
-            op,
-            wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse
-        ) {
-            work.push(|| Frame::Maybe(rhs, Use::Value))?;
-        } else {
-            work.push(|| Frame::Expr(rhs, Use::Value))?;
-        }
+        work.push(|| Frame::Expr(rhs, Use::Value))?;
         work.push(|| Frame::Expr(lhs, Use::Value))?;
     }
     Ok(())

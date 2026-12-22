@@ -110,6 +110,8 @@ struct Walk<'budget> {
     block_slots: Vec<u32>,
     block_slot_capacity: u64,
     closing: Option<StructId>,
+    /// The temporary holding a `close`'s own argument while a `match` guard runs.
+    retiring: Option<u32>,
     loop_floors: Vec<(usize, usize)>,
     loop_floor_capacity: u64,
     loop_exits: Vec<loops::LoopExits<'budget>>,
@@ -170,6 +172,7 @@ impl<'budget> Walk<'budget> {
             block_slots: owned_vec(budget)?,
             block_slot_capacity: 0,
             closing: None,
+            retiring: None,
             loop_floors: owned_vec(budget)?,
             loop_floor_capacity: 0,
             loop_exits: owned_vec(budget)?,
