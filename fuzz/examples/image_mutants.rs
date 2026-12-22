@@ -43,7 +43,7 @@ fn main() -> std::io::Result<()> {
         std::env::temp_dir().join(format!("wizzy-image-mutants-{}", std::process::id()));
     std::fs::create_dir(&directory)?;
     let running = directory.join("running.wzm");
-    println!("the mutant native code is running: {}", running.display());
+    println!("the mutant being checked: {}", running.display());
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let deadline = Instant::now() + Duration::from_secs(seconds);
@@ -70,10 +70,11 @@ fn main() -> std::io::Result<()> {
         };
         write(&mut mutant, field, value);
         executions += 1;
+        // A mutant that ends the process is still here afterwards.
+        std::fs::write(&running, &mutant)?;
         let held = catch_unwind(|| {
             let (program, vm) = wizards_ink_fuzz::check_image(&mutant)?;
             if let Some(vm) = &vm {
-                std::fs::write(&running, &mutant).expect("keep the mutant");
                 native_shows(&program, vm);
             }
             Some(vm.is_some())
