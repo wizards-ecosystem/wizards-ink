@@ -684,7 +684,13 @@ fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
             qualifier(unit, node, &found)
         }
         if let Some(field) = body.fields[row] {
-            field_read(unit, body, node, field, &found)
+            // A call through a field's function keeps the field on the call.
+            let read = if view.kind(s, node) == NodeKind.CallExpr {
+                view.callee(s, node) ?? continue
+            } else {
+                node
+            }
+            field_read(unit, body, read, field, &found)
         }
         if let Some(matched) = body.matched[row] {
             match matched {
