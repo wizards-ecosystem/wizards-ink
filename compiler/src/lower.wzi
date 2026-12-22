@@ -321,8 +321,10 @@ fn default_body(
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
     l.b.generics = if wanted.is_none() { f.generics.names.len() } else { 0 }
     l.b.result = shape(&l, f.signature.params[param].ty)
+    lower_cleanup.open(&l, node)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
+    lower_cleanup.close(&l, node)
     let _ = l.b.ret(result, at)
     finish(&l, id)
 }
@@ -349,8 +351,10 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
         t.slots.len(),
     )
     l.b.result = shape(&l, ty)
+    lower_cleanup.open(&l, node)
     let result = l.b.temp()
     let _ = expr(&l, node, Into(result)) ?? return
+    lower_cleanup.close(&l, node)
     let _ = l.b.ret(result, span)
     finish(&l, id)
 }
