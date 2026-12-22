@@ -536,7 +536,10 @@ impl Vm<'_> {
                     }),
                 );
             }
-            Op::BuiltinRef(dst, id) => self.set_reg(base, dst, Value::Builtin(id)),
+            Op::BuiltinRef(dst, id) => {
+                let id = self.program.world.builtins[id.0 as usize].id;
+                self.set_reg(base, dst, Value::Builtin(id));
+            }
             Op::StructCtorRef(dst, id) => self.set_reg(base, dst, Value::StructCtor(id)),
             Op::VariantRef(dst, enumeration, variant) => {
                 let empty = self.program.enum_variant_arity(enumeration, variant) == Some(0);

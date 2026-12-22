@@ -282,6 +282,7 @@ pub enum Value {
     /// Its block's identity and variant are the enum's.
     Enum(Block) = 15,
     Fn(FnValue) = 16,
+    /// By its place in the language's table, which every program shares.
     Builtin(BuiltinId) = 17,
     StructCtor(StructId) = 18,
     VariantCtor(EnumId, u32) = 19,

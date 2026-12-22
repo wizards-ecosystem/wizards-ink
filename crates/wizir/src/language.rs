@@ -281,6 +281,11 @@ pub fn functions() -> &'static [Function] {
     &table().functions
 }
 
+/// The built-in function a world's `BuiltinId` names, not one a program's own table numbers.
+pub fn function(id: crate::ids::BuiltinId) -> &'static Function {
+    &functions()[id.0 as usize]
+}
+
 /// Every compiler-owned and host type, in the order of the embedded source.
 pub fn types() -> &'static [Type] {
     &table().types
