@@ -31,6 +31,9 @@ concurrency:
 jobs:
   metadata:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
@@ -45,6 +48,18 @@ jobs:
         run: |
           echo "::error::a release and its rehearsal need a public repository: ci.yml runs only there, and GitHub cannot attest a private release. Make the repository public and start again; delete a pushed tag first and push it again."
           exit 1
+      # GitHub creates an environment that is missing when a job names it, with no protection.
+      - name: refuse a tag when nobody has to approve the crates.io publication
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length') \
+            || [ "$reviewers" -eq 0 ]; then
+            echo "::error::the \`release\` environment must exist and require a reviewer before a tag is pushed: crates.io never withdraws a version."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -237,7 +252,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: build the promoted production artifact
-        if: github.event_name == 'push' && github.event.repository.private == false
+        if: github.event_name == 'push'
         working-directory: site
         env:
           SITE_PUBLIC: "1"
@@ -247,10 +262,10 @@ jobs:
           pnpm docs:machine:check
           npx --yes wrangler@4.129.0 deploy --dry-run
       - name: package the checked publication artifact
-        if: github.event_name == 'push' && github.event.repository.private == false
+        if: github.event_name == 'push'
         run: python scripts/package_release.py --format zip site/dist site-package/wizzy-site.zip
       - name: retain the publication archive for approval
-        if: github.event_name == 'push' && github.event.repository.private == false
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wizzy-site-build
@@ -259,7 +274,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-skill
+          name: archive-skill
           path: dist/wizzy-language-skill-*.zip
           if-no-files-found: error
           retention-days: 1
@@ -337,7 +352,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-${{ matrix.target }}
+          name: archive-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           retention-days: 1
@@ -359,7 +374,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-          pattern: release-*
+          pattern: archive-*
       - name: download the checked rehearsal identity
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -402,7 +417,7 @@ jobs:
             --event "$GITHUB_EVENT_NAME" "${arguments[@]}"
 
       - name: attest the matched public archives and checksum manifest
-        if: github.event_name == 'push' && github.event.repository.private == false
+        if: github.event_name == 'push'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: dist/*
@@ -420,7 +435,7 @@ jobs:
 
       # A manual run stops at the retained bundle and cannot create a tag.
       - name: publish the pushed tag
-        if: github.event_name == 'push' && github.event.repository.private == false
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
@@ -430,15 +445,18 @@ jobs:
           if [ "$RELEASE_PRERELEASE" = true ]; then
             flags+=(--prerelease)
           fi
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2> /dev/null); then
             previous=$(mktemp -d)
-            if ! gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$previous"; then
-              echo "existing release has no verifiable checksum manifest" >&2
-              exit 1
-            fi
-            if ! cmp --silent dist/SHA256SUMS "$previous/SHA256SUMS"; then
-              echo "existing release assets do not match this build" >&2
-              exit 1
+            # A run that stopped while uploading leaves a draft: nobody has seen its files, so they are replaced.
+            if [ "$draft" = false ]; then
+              if ! gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$previous"; then
+                echo "existing release has no verifiable checksum manifest" >&2
+                exit 1
+              fi
+              if ! cmp --silent dist/SHA256SUMS "$previous/SHA256SUMS"; then
+                echo "existing release assets do not match this build" >&2
+                exit 1
+              fi
             fi
             find dist -maxdepth 1 -type f -printf '%f\n' | sort > "$previous/expected"
             gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
@@ -450,6 +468,9 @@ jobs:
               exit 1
             fi
             gh release upload "$RELEASE_TAG" dist/* --clobber
+            if [ "$draft" = true ]; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
           else
             gh release create "$RELEASE_TAG" dist/* \
               --title "$RELEASE_TAG" \
@@ -462,8 +483,7 @@ jobs:
   # Trusted Publishing: no registry credential is stored; the `release` environment's required reviewer approves a version that can never be withdrawn.
   crates-io:
     needs: [metadata, build, publish, agent-rehearsal]
-    # Publishing is permanent and public, so the job refuses while the repository is private.
-    if: github.event_name == 'push' && github.event.repository.private == false
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -524,7 +544,7 @@ jobs:
 
   approve-site:
     needs: [metadata, build-site, publish, crates-io, agent-rehearsal]
-    if: github.event_name == 'push' && github.event.repository.private == false
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: production
     permissions:
