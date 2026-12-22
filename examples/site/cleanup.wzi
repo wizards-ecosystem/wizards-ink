@@ -1,0 +1,45 @@
+resource Room {
+    name: String
+}
+
+struct Suite {
+    hall: Room
+    study: Room
+}
+
+fn close(room: Room) uses io {
+    match room {
+        Room(name) => print("close {name}")
+    }
+}
+
+fn let_out(room: Room) uses io {
+    match room {
+        Room(name) => print("let out {name}")
+    }
+}
+
+fn flood(room: inout Room) uses io {
+    panic("pipe burst in {room.name}")
+}
+
+fn main() uses io {
+    let attic = Room(name: "attic")
+    let _ = attic
+    print("the attic is closed already")
+
+    let suite = Suite(hall: Room(name: "hall"), study: Room(name: "study"))
+    let rooms = [Room(name: "one"), Room(name: "two")]
+    print("{suite.hall.name} and {rooms.len()} rooms are open")
+
+    let_out(Room(name: "cellar"))
+
+    let outcome: Result<(), Fault> = supervise {
+        var kitchen = Room(name: "kitchen")
+        flood(&kitchen)
+    }
+    if let Err(fault) = outcome {
+        print(fault.message())
+    }
+    print("end of main")
+}

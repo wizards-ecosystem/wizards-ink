@@ -22,6 +22,9 @@ use of it, and a reading study found readers who had the tool and still conclude
   borrower never closes the resource.
 - A function that sends a resource on a channel (`pack` in `s08_crates`) needs `io` because a
   failed `send` closes the payload. Readers concluded that channel operations carry `io`.
+- A function that calls through a parameter or a written row, or starts tasks, can suspend with
+  no `join`, `send` or `receive` in its own text. Every reader of `s05_retry` missed one of
+  them, and two readers of `s07_snapshot` believed that the end of a `scope` does not wait.
 
 Provenance answers a security question about the whole call graph: whether authority came
 from an ambient primitive, a capture or a parameter. It cannot answer the reader's question,
@@ -45,7 +48,9 @@ which is local: which line of this function brings the effect in.
      primitive the wrapper calls is never named;
    - `retained`: a function value the function returns, stores or passes on holds the effect,
      and the function does not call that value itself. It adds nothing to `inferred`; a callee
-     that takes the value through a written row is a `call` of its own.
+     that takes the value through a written row is a `call` of its own;
+   - `scope` and `supervise`: the callable waits for the tasks a scope started, at the line
+     where the scope ends, or for the body it supervises.
 2. **Sources are local.** A call names its callee and stops there; the callee's own sources
    are its own. A closure's sources travel with it inside its function, so a closure that
    prints and is then called or passed to a forwarding parameter shows the `print`. A value
@@ -59,16 +64,27 @@ which is local: which line of this function brings the effect in.
    sources are kept apart from its summary, which callers depend on: a caller never changes
    because a callee's lines did. They are those of the settled inference, so a fresh check and
    one that reuses the body agree.
-4. **One mechanism feeds every frontend.** The field belongs to the callable facts that
+4. **Possible suspension has sources too.** Such an entry carries `behavior: "suspend"` in
+   place of `effect`, and `wzi effects` prints it as a `suspend:` line. It is a `call`, an
+   `argument`, a `close`, a `scope` or a `supervise`. A started task or supervised body
+   suspends on its own stack, so what it waits for is left out and the `scope` or `supervise`
+   that waits for it is named. No other behavior has sources: nothing asks a reader to predict
+   them.
+5. **One mechanism feeds every frontend.** The field belongs to the callable facts that
    `wzi effects`, `wzi capabilities`, the authority transition, hover, symbols, hole fits and
    the MCP and service `effects` query already share. `wzi effects` prints one indented line
    per effect under each function, and hover lists them under `Sources:`.
-5. **Another package's callable has no `sources`.** Its private names and lines are not its
+6. **Another package's callable has no `sources`.** Its private names and lines are not its
    consumers' to read; its `inferred` and declared rows are.
-6. **A source carries the effect as it entered.** `inferred` is canonical, so a function that
+7. **A source carries the effect as it entered.** `inferred` is canonical, so a function that
    reads a file and also exercises `fs` infers `fs` alone, while its source still says
    `fs.read`. `ambient` in a public clause is a declaration and enters nowhere, so it is in
    `inferred` with no source.
+8. **Hover says who closes a resource.** On a binding, a parameter or a `_` whose type holds a
+   resource, hover states whether the block closes it, the caller keeps it, or it is closed on
+   the spot, and that a panic or a cancellation closes it as well. The text follows from the
+   type and how the parameter is passed; it is not a second analysis of moves. A name inside a
+   closure says nothing.
 
 `wzi effects` on `s16_postings` prints:
 

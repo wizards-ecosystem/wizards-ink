@@ -262,8 +262,16 @@ sorted, and `uses fs` stands for every effect under `fs`.
 
 You rarely write a clause: `wzi fix` writes and corrects them for the functions of the
 root package. A function type's clause, its row, is written by hand:
-`fn() -> Bool uses time`. A function returning a function writes the result's row first
-and its own clause after it.
+`fn() -> Bool uses time`. The clause belongs to the nearest function type on its left, so
+in `fn loud() -> fn(Int) uses io`, calling `loud` exercises nothing and calling what it
+returns exercises `io`. When the outer function has effects of its own, its clause comes
+second: `fn loud() -> fn(Int) uses io uses fs.read`.
+
+`wzi effects` prints under each function the line where each effect enters it. Waiting is
+not an effect and no signature shows it, so the same command prints a `suspend:` line for a
+function that can wait: on `join`, `send`, `receive` or a sleep, where a scope that started
+a task ends, or through any function it calls. Calling a stored function value counts as
+able to wait, because the function it holds is not known there.
 
 ## Capabilities and `main(caps: Caps)`
 
@@ -332,7 +340,17 @@ function returns; a `read` or `inout` parameter is the caller's. Whatever is sti
 cleaned up newest first, which for a resource is an implicit `close`. The same cleanup runs on
 every exit: `return`, a failing `try`, `break`, `continue`, a panic or cancellation.
 `let _ = value` cleans a value up on the spot. A temporary goes with what consumes it: passed to
-a function, it is released when that call returns; iterated by `for`, when the loop ends.
+a function, it is released when that call returns; iterated by `for`, when the loop ends. Within
+one value the last part goes first: the last field of a struct, the last element of a list. A
+resource taken apart with its constructor pattern is finished, so no `close` follows.
+
+[examples/site/cleanup.wzi](../examples/site/cleanup.wzi)
+
+It prints:
+
+[examples/site/expected/cleanup.stdout](../examples/site/expected/cleanup.stdout)
+
+Hover, and `wzi query hover`, say of any name that holds a resource who closes it and when.
 
 [examples/v0.2/resources.wzi](../examples/v0.2/resources.wzi#combine)
 
@@ -343,8 +361,8 @@ a function, it is released when that call returns; iterated by `for`, when the l
 
 `spawn expr` starts `expr` on a new green task and returns a `Task<T>`; `task.join()`
 waits for its value. `spawn` is legal only inside a `scope` in the same function, and
-leaving the scope waits for every task it started. There is no `async` or `await`: any
-function may wait, and nothing is marked.
+leaving the scope waits for every task it started, joined or not, before the next statement
+runs. There is no `async` or `await`: any function may wait, and nothing is marked.
 
 [examples/site/concurrency.wzi](../examples/site/concurrency.wzi)
 
@@ -362,7 +380,7 @@ It prints `sum of first 10: 55`.
 
 The scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
 next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
-can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
+can catch it. Loops pass checkpoints too, so even `loop {}` is stopped. A `Task` is never copied and never enters another task, so its owner joins it or
 cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
 consumer that has read enough cancels the producer instead. A timeout races the work against a
 `time.sleep_ms` timer in one channel and cancels both.
@@ -520,3 +538,17 @@ program in the corpus, and each "write" line comes from
 | [line](../crates/wizc/tests/programs/refusals/spawn_needs_a_scope.wzi#spawn-outside-scope) | error[spawn-outside-scope]: `spawn` needs an enclosing `scope` | [line](../examples/site/idioms.wzi#spawn-outside-scope) |
 | [line](../crates/wizc/tests/programs/refusals/an_escaping_closure_cannot_write_its_capture.wzi#escaping-capture) | error[escaping-capture]: `n` is captured by value in an escaping closure | [line](../examples/site/idioms.wzi#escaping-capture) |
 | [line](../crates/wizc/tests/programs/refusals/a_variant_does_not_take_a_conversion_name.wzi#reserved-variant-name), a variant | error[reserved-variant-name]: variant `TokenKind.Int` would take `Int(...)` from the built-in `Int` | Any name that is not a conversion, such as `Number(String)` |
+
+Other habits compile and mean something else here:
+
+| Code | What it does |
+| --- | --- |
+| `let _ = lock` | Closes the lock now. Name the binding to hold it to the end of the block |
+| `let pair = Pair(first: a, second: b)`, or `[a, b]` | At the end of the block closes `b`, then `a` |
+| `match file { File(name) => ... }` | Ends the resource. Its `close` does not run as well |
+| `fn total(ledger: inout Ledger) -> Int uses io` | Closes the ledger if it panics, which is why it needs the effects of `close`. The caller gets the ledger back only when the call returns |
+| `fn count(files: List<File>) -> Int uses io` | Takes the files and closes them when it returns. Write `read` to look without taking |
+| `panic("bad")` with files open | Closes them on the way out, and cancels the sibling tasks, which close theirs |
+| `loop { n = (n + 1) % 10 }` in a task | Is still cancelled when a sibling panics or its owner cancels it |
+| `scope { let _ = spawn work() }` | Waits for `work` at the closing brace |
+| `jobs.send(1)` | Needs no effect. Sending a resource needs the effects of its `close`, which runs if the send fails |
