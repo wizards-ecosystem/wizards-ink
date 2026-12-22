@@ -439,11 +439,14 @@ pub fn doc_comment(syntax: view.Syntax, start: Int) -> String {
     lines.reversed().join("\n")
 }
 
-let owned_resource = "Owns a resource. Unless it is moved or taken apart first, it is closed at the end of its block, and on every other exit, a panic or a cancellation included."
+let owned_resource =
+    "Owns a resource. Unless it is moved or taken apart first, it is closed at the end of its block, and on every other exit, a panic or a cancellation included."
 
-let owned_parts = "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included."
+let owned_parts =
+    "Owns the resources inside it. Those not moved or taken apart first are closed at the end of its block, the last one first, and on every other exit, a panic or a cancellation included."
 
-let borrowed = "Borrows what it holds. The caller has it back when this function returns; if this function panics or is cancelled instead, it closes the resources itself."
+let borrowed =
+    "Borrows what it holds. The caller has it back when this function returns; if this function panics or is cancelled instead, it closes the resources itself."
 
 let only_read = "Reads what the caller keeps and closes."
 
@@ -451,7 +454,12 @@ let discarded = "A resource taken here is closed here, not at the end of the blo
 
 /// Who closes what the binding, name or `_` under the cursor holds; nothing for a name inside a
 /// closure, whose slots are its own.
-fn ownership(snapshot: Snapshot, syntax: view.Syntax, hit: Fact, discards: Bool) -> String {
+fn ownership(
+    snapshot: Snapshot,
+    syntax: view.Syntax,
+    hit: Fact,
+    discards: Bool,
+) -> String {
     let found = snapshot.analysis.program.world
     let (bounds, params) = match hit.body.owner {
         typed.Owner.OfFunction(id) =>

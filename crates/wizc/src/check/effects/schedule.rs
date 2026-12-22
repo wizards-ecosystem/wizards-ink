@@ -12,7 +12,8 @@ use wizir::ids::{ExprId, Site};
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
 use super::{
-    BehaviorFacet, CloseReason, Entering, FnEffects, OrderedSet, SourceKind, SourceName,
+    BehaviorFacet, CloseReason, EffectSource, Entering, FnEffects, OrderedSet, SourceKind,
+    SourceName,
 };
 
 enum Step<'statement> {
@@ -161,7 +162,7 @@ impl<'budget> Walk<'budget> {
                         self.place_fn_value(expr, position, found)?;
                     } else {
                         // The task suspends inside its body, not the function that started it.
-                        let mut kept = OrderedSet::new_in(self.budget)?;
+                        let mut kept = OrderedSet::<EffectSource>::new_in(self.budget)?;
                         for &source in &found.sources {
                             self.budget.work(1)?;
                             if source.entering != Entering::Suspend {

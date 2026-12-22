@@ -21,8 +21,8 @@ use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
     BehaviorFacet, CaptureOrigin, CaptureProvenance, CloseReason, EffectAnalysis, EffectId,
-    EffectSet, EffectSource, Entering, FnEffects, SlotEffects, SourceKind, SourceName, ambient, module_ast,
-    tables_of,
+    EffectSet, EffectSource, Entering, FnEffects, SlotEffects, SourceKind, SourceName, ambient,
+    module_ast, tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -808,10 +808,9 @@ impl std::fmt::Display for EffectSourceFact {
                 formatter,
                 "waits for its tasks where their scope ends (line {line})"
             ),
-            (SourceFactKind::Supervise, _) => write!(
-                formatter,
-                "waits for the body it supervises (line {line})"
-            ),
+            (SourceFactKind::Supervise, _) => {
+                write!(formatter, "waits for the body it supervises (line {line})")
+            }
         }
     }
 }

@@ -683,9 +683,9 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
             Some(Summary(..inner, capture: r.site.captured[row]))
         } else {
             // The task suspends inside its body, not the function that started it.
-            let sources = inner.sources.filter(
-                fn((entering, _, _, _, _, _)) { entering.is_some() },
-            )
+            let sources = inner
+                .sources
+                .filter(fn((entering, _, _, _, _, _)) { entering.is_some() })
             absorb(&w, frame, Summary(..inner, sources))
             None
         }
@@ -1085,7 +1085,13 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                     argument(r, w, call.sources.get(param), args, receiver)
                         ?? default_value(r, callee, param)
                 absorb(&w, frame, found)
-                note(&w, frame, entered(found, found.unplaced), ("argument", name, "", ""), at)
+                note(
+                    &w,
+                    frame,
+                    entered(found, found.unplaced),
+                    ("argument", name, "", ""),
+                    at,
+                )
             }
         }
         CallsBuiltin(builtin) => {
@@ -1108,7 +1114,13 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 let found =
                     argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
                 absorb(&w, frame, found)
-                note(&w, frame, entered(found, found.unplaced), ("argument", name, "", ""), at)
+                note(
+                    &w,
+                    frame,
+                    entered(found, found.unplaced),
+                    ("argument", name, "", ""),
+                    at,
+                )
             }
         }
         CallsValue(ty) => {
@@ -1280,7 +1292,11 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
     let row = with_origins(effects, "supplied")
     Summary(
         ..row,
-        sources: entering(row.ground.map(Some), ("contract", "", "", ""), declared.name_start),
+        sources: entering(
+            row.ground.map(Some),
+            ("contract", "", "", ""),
+            declared.name_start,
+        ),
         unplaced: [],
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
