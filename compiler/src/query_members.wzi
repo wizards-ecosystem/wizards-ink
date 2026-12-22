@@ -378,6 +378,9 @@ fn receiver_members(
         if def.kind != world.DefKind.EnumDef && (!def.sealed || def.module == module) {
             let args = found.types.items(run)
             for field in def.fields {
+                if field.name == "" {
+                    continue
+                }
                 let ty = found.types.instantiate(field.ty, args)
                 entries.push(
                     Symbol(

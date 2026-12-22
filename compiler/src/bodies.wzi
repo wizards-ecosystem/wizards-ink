@@ -5861,7 +5861,12 @@ fn call_typed(
             if let Some(site) = c.calling {
                 match shape {
                     Parameters => missing_argument(&c, site, slots[at], at)
-                    Fields(_) => missing.push(slots[at].label ?? "")
+                    Fields(_) => {
+                        let name = slots[at].label ?? ""
+                        if name != "" {
+                            missing.push(name)
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -7823,7 +7828,7 @@ fn check_builtin_use(c: inout Checker, node: NodeId, id: Int) {
 }
 
 fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {
-    let at = view.unwrapped(c.s, node)
+    let at = view.holding(c.s, view.unwrapped(c.s, node))
     c
         .diagnostics
         .push(report.error(code, view.start(c.s, at), view.end(c.s, at), message))
@@ -8275,7 +8280,9 @@ fn field_patterns(
         for at in 0..fields.len() {
             if !slots.any(fn((taken, _)) { taken == at }) {
                 let (name, _) = fields[at]
-                missing.push(name)
+                if name != "" {
+                    missing.push(name)
+                }
             }
         }
         if missing.len() > 0 {

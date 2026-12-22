@@ -1,4 +1,5 @@
 use crate::ast;
+use crate::check::ModuleTables;
 use crate::check::components::sequence;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::infer::TableStorage;
@@ -7,14 +8,12 @@ use crate::check::transaction::retire::{
 };
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
-use crate::check::{CallTarget, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use wizir::ids::{Close, ModuleId};
-use wizir::span::Span;
+use wizir::ids::Close;
 
 use super::report::{join_names, retire_names, retire_text};
 use super::{EffectAnalysis, tables_of};
@@ -142,78 +141,6 @@ pub(super) fn ceilings(
         }
     }
     budget.poll()
-}
-
-/// The boundary primitives are what the wrappers of a `binding` or `component` call, and nothing written by hand may name them.
-pub(super) fn reserved_primitives(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-) -> Result<(), CompilerError> {
-    let mut refusals: Vec<(ModuleId, Diagnostic)> = Vec::new();
-    for (index, (_, ast)) in modules.iter().enumerate() {
-        budget.work(1)?;
-        let id = ModuleId((index + wizir::language::std_modules()) as u32);
-        let names = tables[index]
-            .name_resolutions
-            .iter()
-            .filter_map(|(expr, resolution)| match resolution {
-                NameRes::Builtin(builtin) => Some((*expr, *builtin)),
-                _ => None,
-            });
-        let calls = tables[index]
-            .call_resolutions
-            .iter()
-            .filter_map(|(expr, call)| match call.target {
-                CallTarget::Builtin(builtin) => Some((*expr, builtin)),
-                _ => None,
-            });
-        for (expr, builtin) in names.chain(calls) {
-            budget.work(1)?;
-            let sig = world.builtin(builtin);
-            if sig.written.wrapper_only && !ast.is_wrapper_expr(expr) {
-                refusals.push((
-                    id,
-                    reserved(sig.written.kind, &sig.written.name, ast.expr(expr).span),
-                ));
-            }
-        }
-    }
-    let count = refusals.len() as u64;
-    budget.sort(count, count.saturating_mul(16))?;
-    refusals
-        .sort_by_key(|(module, diagnostic)| (module.0, diagnostic.span.start, diagnostic.span.end));
-    refusals.dedup_by_key(|(module, diagnostic)| (*module, diagnostic.span));
-    for (at, diagnostic) in refusals {
-        let table = at.0 as usize - wizir::language::std_modules();
-        let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
-        let message = format_text(budget, format_args!("{}", diagnostic.message))?;
-        let diagnostic =
-            prepare_diagnostic(budget, Severity::Error, diagnostic.code, diagnostic.span)?
-                .try_create(|| Ok(message))?;
-        prepared.publish(diagnostic)?;
-    }
-    budget.poll()
-}
-
-fn reserved(kind: wizir::builtin::Builtin, name: &str, span: wizir::span::Span) -> Diagnostic {
-    let (code, declaration) = if matches!(
-        kind,
-        wizir::builtin::Builtin::NativeCall | wizir::builtin::Builtin::NativeTwin
-    ) {
-        ("native-primitive", "binding")
-    } else {
-        ("component-primitive", "component")
-    };
-    Diagnostic::error(
-        code,
-        span,
-        format!(
-            "`{name}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may"
-        ),
-    )
 }
 
 pub(super) fn has_hole(

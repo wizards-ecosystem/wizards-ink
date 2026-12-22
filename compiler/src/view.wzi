@@ -194,6 +194,22 @@ pub fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     found
 }
 
+/// The node, or what holds it for one that wrote nothing.
+pub fn holding(s: Syntax, node: NodeId) -> NodeId {
+    var at = node.index
+    while s.spans.starts[at] == s.spans.ends[at] {
+        let empty = at
+        at += 1
+        while at < s.tree.size.len() && at - s.tree.size[at] >= empty {
+            at += 1
+        }
+        if at == s.tree.size.len() {
+            return node
+        }
+    }
+    NodeId(index: at)
+}
+
 /// What a call calls, through parentheses, except that a parenthesized field is a value, not a method.
 pub fn callee(s: Syntax, call: NodeId) -> NodeId? {
     let written = children(s, call).get(0) ?? return None

@@ -1170,7 +1170,6 @@ fn lower_param(
 ) -> Param {
     var label: String? = None
     var written: NodeId? = None
-    var default: NodeId? = None
     var start = view.start(s, param)
     var end = start
     let colon = view.token_of(s, param, Colon)
@@ -1187,9 +1186,12 @@ fn lower_param(
                 && view.child(s, part, PatArgList).is_none() {
                 label = Some(words[0].text)
             }
-        } else if written.is_some() && default.is_none() {
-            default = Some(part)
         }
+    }
+    let default = if view.has_token(s, param, TokenKind.Eq) {
+        view.value_after(s, param, TokenKind.Eq)
+    } else {
+        None
     }
     let passing = if view.has_token(s, param, TokenKind.Inout) {
         Passing.Inout

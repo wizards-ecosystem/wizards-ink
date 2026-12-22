@@ -343,7 +343,6 @@ pub(in crate::check) fn check(
     )?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
     ambient::crossings(budget, world, &analysis, tables, storage)?;
-    verify::reserved_primitives(budget, world, modules, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
     cleanup_shapes.borrow().prepare_drop_in(budget)?;
     budget.poll()?;

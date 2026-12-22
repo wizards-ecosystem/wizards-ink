@@ -405,7 +405,9 @@ impl Lowerer<'_, '_, '_> {
             Role::FunctionParam => {
                 inputs.add(Role::Pat, self.pat_child(node)?)?;
                 inputs.add(Role::Type, self.type_child(node)?)?;
-                inputs.add_present(Role::Expr, self.expr_children(node)?.first().copied())?;
+                if self.has(node, T::Eq)? {
+                    inputs.add_present(Role::Expr, self.expr_after(node, T::Eq)?)?;
+                }
             }
             Role::StringParts => {
                 inputs.add_each(

@@ -129,7 +129,7 @@ impl World {
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                if !info.resource || info.module != module_id {
+                if !info.resource || info.module != module_id || info.name.is_empty() {
                     continue;
                 }
                 let id = StructId(index as u32);

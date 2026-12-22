@@ -427,10 +427,11 @@ impl Checker<'_> {
         })
     }
 
-    /// The targeted error a builtin's use draws at a level that no longer offers it.
-    pub(in crate::check::infer) fn refuse_builtin_at_level(
+    /// The targeted error for a builtin's use at a level that no longer offers it, or for a boundary primitive written by hand.
+    pub(in crate::check::infer) fn refuse_builtin_use(
         &mut self,
         id: BuiltinId,
+        expr: ExprId,
         span: Span,
     ) -> CheckResult<()> {
         let level = self.ast.level;
@@ -446,6 +447,21 @@ impl Checker<'_> {
                 ),
             )?;
         }
+        let written = &self.world.builtin(id).written;
+        if written.wrapper_only && !self.ast.is_wrapper_expr(expr) {
+            let (code, declaration) = match written.kind {
+                Builtin::NativeCall | Builtin::NativeTwin => ("native-primitive", "binding"),
+                _ => ("component-primitive", "component"),
+            };
+            self.error(
+                code,
+                span,
+                format_args!(
+                    "`{}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may",
+                    written.name
+                ),
+            )?;
+        }
         Ok(())
     }
 
@@ -455,7 +471,7 @@ impl Checker<'_> {
         expr: ExprId,
         span: Span,
     ) -> CheckResult<CallSignature> {
-        self.refuse_builtin_at_level(id, span)?;
+        self.refuse_builtin_use(id, expr, span)?;
         let signature = self.world.builtin(id);
         let bounds = self.builtin_bounds(id)?;
         let generic_args =

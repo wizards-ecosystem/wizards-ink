@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::Hash;
 
@@ -66,7 +67,7 @@ impl Projection<'_, '_> {
             count,
             count.checked_mul(4).ok_or_else(|| meter.overflow_error())?,
         )?;
-        found.sort_by_key(|(_, width)| *width);
+        found.sort_by_key(|(id, width)| (*width, Reverse(id.0)));
         let mut output = Vec::new();
         let mut output_capacity = 0;
         for (id, _) in &found {

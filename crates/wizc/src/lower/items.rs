@@ -88,8 +88,12 @@ impl Lowerer<'_, '_, '_> {
                 .idents(param)?
                 .into_iter()
                 .nth(usize::from(resource.is_some()));
-            let Some(name) = name else {
-                continue;
+            let name = match name {
+                Some(name) => name,
+                None => Name {
+                    text: String::new(),
+                    span: self.span(param)?,
+                },
             };
             let mut bounds = Vec::new();
             let mut bounds_capacity = 0;
