@@ -148,7 +148,7 @@ pub fn module_values(
     }
     for id in 0..found.builtins.len() {
         let definition = found.builtins[id]
-        if definition.module == module && visible(definition.name) {
+        if definition.module == module && world.nameable(definition) {
             symbols.push(builtin(found, id))
         }
     }

@@ -542,7 +542,7 @@ impl Projection<'_, '_> {
         let offers_builtin = |definition: &ValueDef| match definition {
             ValueDef::Builtins(functions) => functions
                 .iter()
-                .any(|id| !world.builtin(*id).written.wrapper_only),
+                .any(|id| world.builtin(*id).written.nameable()),
             _ => false,
         };
         for (name, definition) in &world.module(module).values {

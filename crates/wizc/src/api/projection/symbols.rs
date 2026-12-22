@@ -242,7 +242,14 @@ impl Projection<'_, '_> {
         }
         for (name, definition) in &self.view.checked.world.prelude_values {
             meter.work(1)?;
-            if matches!(definition, ValueDef::Variant(_, _)) {
+            let skipped = match definition {
+                ValueDef::Variant(_, _) => true,
+                ValueDef::Builtins(ids) => !ids
+                    .iter()
+                    .any(|id| self.view.checked.world.builtin(*id).written.nameable()),
+                _ => false,
+            };
+            if skipped {
                 continue;
             }
             let symbol = self.value_symbol(name, definition)?;

@@ -78,6 +78,13 @@ pub struct Function {
     pub kind: Builtin,
 }
 
+impl Function {
+    /// Whether a program can write its name and call it.
+    pub fn nameable(&self) -> bool {
+        !self.wrapper_only && !self.name.starts_with('%')
+    }
+}
+
 /// A compiler-owned or host type as the language table writes it: a Wizzy declaration each compiler reads
 /// with its own module parser, and the facts it cannot say. Its place among the rows is its position.
 #[derive(Debug)]

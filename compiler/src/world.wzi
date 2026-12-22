@@ -238,6 +238,11 @@ pub struct Builtin {
     identity: String
 }
 
+/// Whether a program can write the function's name and call it.
+pub fn nameable(builtin: Builtin) -> Bool {
+    !builtin.wrapper_only && !builtin.name.starts_with("%")
+}
+
 pub struct World {
     types: Types
     defs: List<Def>
