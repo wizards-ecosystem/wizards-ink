@@ -1848,7 +1848,7 @@ fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Li
     resolve_paths(&d, paths, module)
 }
 
-fn effect_paths(s: Syntax, clause: NodeId) -> List<(List<String>, Int, Int)> {
+pub fn effect_paths(s: Syntax, clause: NodeId) -> List<(List<String>, Int, Int)> {
     view
         .children_of(s, clause, EffectPath)
         .map(
@@ -1868,7 +1868,7 @@ fn resolve_paths(
     resolve_effect_paths(&d.world, paths, module, &d.diagnostics[d.at])
 }
 
-fn resolve_effect_paths(
+pub fn resolve_effect_paths(
     world: inout World,
     paths: List<(List<String>, Int, Int)>,
     module: Int,

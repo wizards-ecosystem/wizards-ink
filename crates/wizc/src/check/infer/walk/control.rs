@@ -5,6 +5,7 @@ use crate::check::infer::{CheckResult, Checker, is_plain_name, materialize, prim
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{format_text, reserve_vec};
+use crate::lower::TEST_ROOT;
 use wizir::expr::BinOp;
 use wizir::ids::{ExprId, PatId};
 use wizir::span::Span;
@@ -253,8 +254,17 @@ impl<'input> Walk<'input> {
             };
             let bind_ty = checker.bounded_binding_type(bind_ty, span)?;
             checker.visible_from = Some(span.end);
+            let bound = checker.body().locals.len();
             checker.bind_binder_pattern(target, &bind_ty, mutable, false, None)?;
             checker.visible_from = None;
+            // A test's parameter is bound by a `let`, and says no more by going unused than any other.
+            if let ExprKind::Call { callee, .. } = &checker.ast.expr(value).kind
+                && matches!(&checker.ast.expr(*callee).kind, ExprKind::Name(name) if name == TEST_ROOT)
+            {
+                for local in bound..checker.body().locals.len() {
+                    checker.mark_used(checker.bodies.len() - 1, local)?;
+                }
+            }
             walk.rejected_pattern_children(target)?;
             walk.result(if matches!(checker.shallow(&value_ty)?, Ty::Never) {
                 materialize::never_type(checker.budget)?

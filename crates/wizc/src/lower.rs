@@ -9,6 +9,7 @@ mod text;
 mod types;
 mod walk;
 
+pub(crate) use items::TEST_ROOT;
 pub use public::{lower, lower_with_request};
 
 use NodeKind as N;

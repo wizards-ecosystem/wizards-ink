@@ -883,6 +883,36 @@ fn report_requirement(
     )
 }
 
+/// Each value a statement drops is worth nothing, or is written `let _ =`.
+fn check_discarded(c: inout Checker, memo: inout Map<Int, TypeId>, names: types.Names) {
+    for (node, pending) in c.discarded {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, pending)
+        if c.world.types.is_unit(ty) || is_failed(&c, ty) || is_never(&c, ty) {
+            continue
+        }
+        let shown = types.display(c.world.types, names, ty)
+        let held = c.known.traits.storage
+        let cleanup = if holds.holds_resource(c.world, held, ty, c.bounds) {
+            ", which runs its cleanup at that point"
+        } else {
+            ""
+        }
+        let start = view.start(c.s, node)
+        let issue = report.error(
+            "unused-result",
+            start,
+            view.end(c.s, node),
+            "this {shown} value is unused: a discarded value is written `let _ = ...`{cleanup}",
+        )
+        let edit = report.Edit(start, end: start, replacement: "let _ = ")
+        let fix = report.suggest(
+            "prefix it with `let _ =` to discard it on purpose",
+            [edit],
+        )
+        c.diagnostics.push(report.with_fix(issue, fix))
+    }
+}
+
 /// Ends a body: every typed node written with what its type came to.
 fn finish(c: inout Checker) {
     infer.settle_rows(&c.infer)
@@ -953,7 +983,7 @@ fn finish(c: inout Checker) {
         body.unreached[node.index - first] = true
     }
     var memo = Map<Int, TypeId>()
-    check_requirements(&c, &memo)
+    check_discarded(&c, &memo, names)
     check_interpolations(&c, &memo)
     for entry in c.typed {
         let node = entry.node ?? continue
@@ -963,34 +993,9 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    check_requirements(&c, &memo)
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     let float = scalar(&c, "Float")
-    for (node, pending) in c.discarded {
-        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, pending)
-        if c.world.types.is_unit(ty) || is_failed(&c, ty) || is_never(&c, ty) {
-            continue
-        }
-        let shown = types.display(c.world.types, names, ty)
-        let held = c.known.traits.storage
-        let cleanup = if holds.holds_resource(c.world, held, ty, c.bounds) {
-            ", which runs its cleanup at that point"
-        } else {
-            ""
-        }
-        let start = view.start(c.s, node)
-        let issue = report.error(
-            "unused-result",
-            start,
-            view.end(c.s, node),
-            "this {shown} value is unused: a discarded value is written `let _ = ...`{cleanup}",
-        )
-        let edit = report.Edit(start, end: start, replacement: "let _ = ")
-        let fix = report.suggest(
-            "prefix it with `let _ =` to discard it on purpose",
-            [edit],
-        )
-        c.diagnostics.push(report.with_fix(issue, fix))
-    }
     for (start, end) in unknown {
         cannot_infer_at(&c, start, end, "the type here can't be inferred: annotate it")
     }
@@ -1041,7 +1046,9 @@ fn finish(c: inout Checker) {
             recovered.add(at)
         }
     }
-    let incomplete = body.broken.contains(true)
+    let read = view.child(c.s, root, Block) ?? root
+    let above = read.index + 1 - first
+    let incomplete = body.broken[above - c.s.tree.size[read.index]..above].contains(true)
     for binding in c.local_uses {
         if incomplete || binding.used {
             continue
@@ -1925,10 +1932,17 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
     begin(&c, typed.Owner.OfTest(id), node, [], unit)
     let body = view.child(c.s, node, Block) ?? return
     if let Some(list) = view.child(c.s, node, ParamList) {
-        let caps = c.world.types.nominal(c.owned.caps, [])
+        // A refused parameter is a name whose type nothing says.
+        let accepted = lowering.takes_caps(c.s, node)
+        let caps = if accepted {
+            c.world.types.nominal(c.owned.caps, [])
+        } else {
+            c.world.types.failed()
+        }
         record(&c, node, false, unit)
         record(&c, node, false, caps)
-        if let Some(root) = c.catalog.builtins[(c.world.prelude, "%test_root")]?.get(0) {
+        let given = c.catalog.builtins[(c.world.prelude, "%test_root")]?.get(0)
+        if let (true, Some(root)) = (accepted, given) {
             let pending = Pending(
                 callee: typed.Callee.CallsBuiltin(root),
                 sources: [],
@@ -2910,6 +2924,10 @@ fn rejected_function(c: inout Checker, node: NodeId) {
         if format.is_type(view.kind(c.s, part)) {
             result = lower(&c, part)
         }
+    }
+    if let Some(clause) = view.child(c.s, node, UsesClause) {
+        let paths = declare.effect_paths(c.s, clause)
+        let _ = declare.resolve_effect_paths(&c.world, paths, c.module, &c.diagnostics)
     }
     let outer_returns = c.returns
     let outer_scopes = c.scope_depth

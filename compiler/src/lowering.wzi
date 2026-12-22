@@ -446,28 +446,31 @@ fn test_item(l: inout Lowering, at: NodeId) {
             "test names are plain strings: no `{{}}` holes",
         )
     }
-    let params = match view.child(l.s, at, ParamList) {
-        Some(list) => view.children_of(l.s, list, Param)
-        None => []
-    }
-    let refused = params.len() > 1 || params.any(fn(param) { !plain_caps(l, param) })
-    if refused {
+    if !takes_caps(l.s, at) {
         complain(&l, "test-signature", at, "a test takes one parameter, `name: Caps`")
     }
 }
 
-/// A parameter written `name: Caps`, with no mode and no default.
-fn plain_caps(l: Lowering, param: NodeId) -> Bool {
-    if view.has_token(l.s, param, Inout) || view.has_token(l.s, param, Ident)
-        || expressions(l, param).len() > 0 {
+/// Whether a test takes nothing or one parameter written `name: Caps`, with no mode and no default.
+pub fn takes_caps(s: Syntax, item: NodeId) -> Bool {
+    let params = match view.child(s, item, ParamList) {
+        Some(list) => view.children_of(s, list, Param)
+        None => []
+    }
+    let param = params.get(0) ?? return true
+    if params.len() > 1 || view.has_token(s, param, Inout)
+        || view.has_token(s, param, Ident)
+        || view.expressions(s, param).len() > 0 {
         return false
     }
-    let written = types(l, param)
-    if written.len() != 1 || view.kind(l.s, written[0]) != PathType
-        || view.child(l.s, written[0], TypeArgList).is_some() {
+    let written = view
+        .children(s, param)
+        .filter(fn(part) { view.is_type(view.kind(s, part)) })
+    if written.len() != 1 || view.kind(s, written[0]) != PathType
+        || view.child(s, written[0], TypeArgList).is_some() {
         return false
     }
-    let words = view.words(l.s, written[0])
+    let words = view.words(s, written[0])
     words.len() == 1 && words[0].text == "Caps"
 }
 
