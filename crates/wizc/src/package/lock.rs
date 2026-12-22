@@ -2,13 +2,13 @@ use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::digest::is_digest;
 use super::fields::{Fields, LOCK_CODES};
 use super::file::{Doc, Section, emit};
 use super::policy::Fact;
 use super::schema::Version;
 use super::sign;
 use super::{parse_doc, refuse};
+use wizexec::package::is_digest;
 use wizir::toml::{Entry, Pos, Value};
 
 const HEADER: &str = "wizzy.lock-v1";
@@ -417,7 +417,7 @@ fn components(row: &Fields<'_>) -> Result<Vec<String>, CompilerError> {
     let mut held: Vec<String> = Vec::new();
     for (item, at) in row.strings("components")?.unwrap_or_default() {
         let pinned = item.split_once(':').is_some_and(|(artifact, pin)| {
-            is_digest(pin) && super::build::path_problem(artifact, false).is_none()
+            is_digest(pin) && wizexec::package::path_problem(artifact, false).is_none()
         });
         if !pinned || held.last().is_some_and(|last| last.as_str() >= item) {
             return Err(row.invalid(
@@ -630,7 +630,7 @@ fn read_library(
     if !is_digest(sha256) {
         return Err(row.invalid(sha_at, format_args!("`{sha256}` is not a digest")));
     }
-    if let Some(why) = super::build::path_problem(library_path, false) {
+    if let Some(why) = wizexec::package::path_problem(library_path, false) {
         return Err(row.invalid(path_at, format_args!("`{library_path}`: {why}")));
     }
     let library = TrustedLibrary {

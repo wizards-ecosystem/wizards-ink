@@ -3,8 +3,8 @@ use std::process::ExitCode;
 
 use wizexec::io::io_reason;
 
-use super::console::{self, eout, eoutln};
 use super::{Format, edit, fail};
+use wizhost::console::{self, eout, eoutln};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| {

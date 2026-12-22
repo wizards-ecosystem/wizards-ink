@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use wizexec::io::io_reason;
 use wizexec::runtime::files::opened_identity;
 
-pub mod registry;
 pub mod scaffold;
 
 #[derive(Debug)]
@@ -209,7 +208,7 @@ pub fn publish_new(
     }
 }
 
-pub(crate) fn inspect_install(path: &Path) -> Result<(), Failure> {
+pub fn inspect_install(path: &Path) -> Result<(), Failure> {
     install_parent(path, false)
 }
 

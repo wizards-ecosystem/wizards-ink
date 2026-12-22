@@ -1,9 +1,11 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::console::{self, eoutln};
-use super::run::warn_unconfined_child;
-use super::{ExecutionArgs, Format, allowance_error, audit, fail, stdio};
+use wizhost::console::{self, eoutln};
+use wizhost::run::{allowance_error, warn_unconfined_child};
+use wizhost::{ExecutionArgs, audit};
+
+use super::{Format, fail, stdio};
 
 pub(super) fn repl(
     allow: &[String],
@@ -50,7 +52,7 @@ fn finish_audit(repl: &mut wizc::repl::Repl, path: &Path, code: ExitCode) -> Exi
     let written = repl
         .audit_report()
         .map_err(super::Failure::from)
-        .and_then(|report| report.map_or(Ok(()), |report| audit::write(path, &report)));
+        .and_then(|report| Ok(report.map_or(Ok(()), |report| audit::write(path, &report))?));
     match written {
         Ok(()) => code,
         Err(super::Failure::Output(failure)) => failure.exit_code(),

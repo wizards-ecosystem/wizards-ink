@@ -2,10 +2,12 @@ use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::PACKAGE_FILE;
 use super::fields::{Fields, PACKAGE_FILE_CODES};
 use super::file::Section;
 use super::schema::Dependency;
+use wizexec::package::{
+    MAX_LIST, MAX_NAME_BYTES, PACKAGE_FILE, is_tool, is_variable, path_problem,
+};
 use wizir::toml::{Pos, Value};
 
 #[cfg(not(target_family = "wasm"))]
@@ -17,124 +19,7 @@ mod trust;
 #[cfg(not(target_family = "wasm"))]
 pub(super) use trust::{Trusted, check_plugins, trust, undeclared_trust, verify_trust};
 
-#[cfg(not(target_family = "wasm"))]
-pub fn run_image_plugin(
-    request: &CompilerRequest,
-    program: &wizir::code::Program,
-    step: &BuildStep,
-    declaration: &PluginDecl,
-    inputs: &[(String, Vec<u8>)],
-) -> Result<Vec<(String, Vec<u8>)>, CompilerError> {
-    if declaration.tools.len() > MAX_LIST
-        || declaration.environment.len() > MAX_LIST
-        || !declaration.tools.iter().all(|name| is_tool(name))
-        || !declaration.environment.iter().all(|name| is_variable(name))
-        || step.outputs.is_empty()
-        || step.outputs.len() > MAX_LIST
-    {
-        return Err(super::refuse(
-            "invalid-plugin-request",
-            &step.name,
-            None,
-            format_args!("invalid output list, tool or environment declaration"),
-        ));
-    }
-    if inputs.len() > 4096 {
-        return Err(super::refuse(
-            "invalid-input",
-            &step.name,
-            None,
-            format_args!("a build stage holds at most 4096 input files"),
-        ));
-    }
-    let mut bytes = 0usize;
-    let mut seen = HashSet::new();
-    for (path, content) in inputs {
-        if let Some(why) = path_problem(path, false) {
-            return Err(super::refuse(
-                "invalid-input",
-                path,
-                None,
-                format_args!("{why}"),
-            ));
-        }
-        if !seen.insert(path) {
-            return Err(super::refuse(
-                "invalid-input",
-                path,
-                None,
-                format_args!("the input appears twice"),
-            ));
-        }
-        bytes = bytes.checked_add(content.len()).ok_or_else(|| {
-            super::refuse(
-                "invalid-input",
-                path,
-                None,
-                format_args!("the input set exceeds the build stage limit"),
-            )
-        })?;
-    }
-    if bytes > 64 << 20 {
-        return Err(super::refuse(
-            "invalid-input",
-            &step.name,
-            None,
-            format_args!("the input set exceeds the build stage limit"),
-        ));
-    }
-    let mut outputs = HashSet::new();
-    for output in &step.outputs {
-        if let Some(why) = path_problem(output, false) {
-            return Err(super::refuse(
-                "invalid-output",
-                output,
-                None,
-                format_args!("{why}"),
-            ));
-        }
-        if !outputs.insert(output) {
-            return Err(super::refuse(
-                "duplicate-output",
-                output,
-                None,
-                format_args!("the output appears twice"),
-            ));
-        }
-    }
-    let project = super::store::Project::ambient(std::path::Path::new("."))?;
-    step::run_image(request, &project, step, declaration, program, inputs)
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub fn executable_digests(
-    request: &CompilerRequest,
-    names: &[String],
-) -> Result<Vec<String>, CompilerError> {
-    if names.len() > MAX_LIST * MAX_LIST {
-        return Err(super::refuse(
-            "invalid-tool",
-            "tools",
-            None,
-            format_args!("the build names too many tools"),
-        ));
-    }
-    for name in names {
-        if !is_tool(name) {
-            return Err(super::refuse(
-                "invalid-tool",
-                name,
-                None,
-                format_args!("write a bare executable name"),
-            ));
-        }
-    }
-    inputs::tools(request, names)
-}
-
 pub(super) const PLUGIN_ENTRY: &str = "main";
-const MAX_LIST: usize = 64;
-const MAX_NAME_BYTES: usize = 64;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BuildStep {
@@ -171,19 +56,6 @@ pub struct PluginDecl {
 }
 
 impl PluginDecl {
-    /// The `--allow` grants the declaration implies; every file grant is bound to the staging directory.
-    pub fn grants(&self) -> Vec<String> {
-        let mut grants = vec!["fs.read:.".to_string(), "fs.write:.".to_string()];
-        if !self.environment.is_empty() {
-            grants.push(format!("env:{}", self.environment.join(",")));
-        }
-        grants.extend(self.tools.iter().map(|tool| format!("process:{tool}")));
-        if self.network {
-            grants.push("net".to_string());
-        }
-        grants
-    }
-
     /// The plugin's row in the lock's build-step fact, one item per thing it declares.
     pub fn facts(&self) -> Vec<String> {
         let mut facts = vec![
@@ -201,30 +73,6 @@ impl PluginDecl {
         facts.sort();
         facts
     }
-}
-
-pub(super) fn path_problem(path: &str, glob: bool) -> Option<String> {
-    if path.is_empty() || path.len() > 512 {
-        return Some("it is empty or longer than 512 bytes".to_string());
-    }
-    let parts: Vec<&str> = path.split('/').collect();
-    for (at, part) in parts.iter().enumerate() {
-        if matches!(*part, "" | "." | "..") {
-            return Some(format!(
-                "`{part}` is not a name; write a relative path of names"
-            ));
-        }
-        if part.contains('*') && !(glob && at + 1 == parts.len()) {
-            return Some("`*` is allowed only in the last name of an input pattern".to_string());
-        }
-        if let Err(why) = super::digest::portable(&part.replace('*', "x")) {
-            return Some(format!("`{part}`: {why}"));
-        }
-    }
-    if parts[0].eq_ignore_ascii_case(".wzi") {
-        return Some("`.wzi` belongs to the toolchain".to_string());
-    }
-    None
 }
 
 /// A `*` in a pattern's name matches any run of characters of that name.
@@ -491,22 +339,4 @@ pub(super) fn read_plugin(
         native_compiler: fields.bool("native_compiler")?.unwrap_or(false),
         determinism,
     })
-}
-
-fn is_variable(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
-        && name.len() <= MAX_NAME_BYTES
-}
-
-fn is_tool(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c == '_' || c == '-' || c == '.' || c.is_ascii_alphanumeric())
 }

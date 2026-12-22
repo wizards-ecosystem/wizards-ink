@@ -2,15 +2,17 @@ use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use wizexec::foreign::native::libraries::host_triple;
+use wizexec::package::{PACKAGE_FILE, tree_digest};
 use wizexec::sha256::sha256_hex;
+use wizhost::plugin::tool_digests;
+use wizhost::trees::{self, Files};
 
 use super::super::activation::member_of;
-use super::super::digest::tree_digest;
 use super::super::lock::{Lock, Trust, TrustedLibrary};
 use super::super::operations::{TOOLCHAIN, sources_of};
 use super::super::resolution::{Member, Resolution, stale};
-use super::super::store::{self, Files, Project};
-use super::super::{LOCK_FILE, PACKAGE_FILE, refuse};
+use super::super::store::{Project, meter};
+use super::super::{LOCK_FILE, refuse};
 use super::{BuildStep, Determinism, PLUGIN_ENTRY, PluginDecl, inputs, step};
 
 const BUILD_CACHE: &str = ".wzi/cache/build";
@@ -156,7 +158,7 @@ fn placed_outputs(
         if !dir.is_file(name) {
             return Ok(None);
         }
-        let content = store::read_bounded(&dir, name, files.len(), bytes, output)?;
+        let content = trees::read_bounded(&dir, name, files.len(), bytes, output)?;
         bytes += content.len();
         request.work(content.len() as u64 / 64 + 1)?;
         files.push((output.clone(), content));
@@ -206,7 +208,7 @@ fn facts(
 ) -> Result<Facts, CompilerError> {
     let gathered = inputs::gather(request, project, step)?;
     let inputs_digest = tree_digest(&gathered);
-    let tools = inputs::tools(request, &decl.tools)?;
+    let tools = tool_digests(&meter(request), &decl.tools)?;
     let environment = inputs::environment(&decl.environment);
     let key = inputs::key(&inputs::Key {
         plugin: &member.tree,
@@ -371,13 +373,13 @@ fn produce(
         .dir
         .create_dir_all(BUILD_CACHE)
         .and_then(|()| project.dir.open_dir(BUILD_CACHE))
-        .map_err(|error| store::cannot_write(BUILD_CACHE, &error))?;
+        .map_err(|error| trees::cannot_write(BUILD_CACHE, &error))?;
     if cache.is_dir(&found.key) {
         cache
             .remove_dir_all(&found.key)
-            .map_err(|error| store::cannot_write(BUILD_CACHE, &error))?;
+            .map_err(|error| trees::cannot_write(BUILD_CACHE, &error))?;
     }
-    store::place_tree(request, &cache, &found.key, BUILD_CACHE, &first)?;
+    trees::place_tree(&meter(request), &cache, &found.key, BUILD_CACHE, &first)?;
     Ok((first, runs))
 }
 
@@ -415,7 +417,7 @@ fn cached(
     let Ok(dir) = project.dir.open_dir(&path) else {
         return Ok(None);
     };
-    let files = store::read_all(request, &dir, &path)?;
+    let files = trees::read_all(&meter(request), &dir, &path)?;
     drop(dir);
     if tree_digest(&files) == outputs {
         return Ok(Some(files));
@@ -423,6 +425,6 @@ fn cached(
     project
         .dir
         .remove_dir_all(&path)
-        .map_err(|error| store::cannot_write(&path, &error))?;
+        .map_err(|error| trees::cannot_write(&path, &error))?;
     Ok(None)
 }

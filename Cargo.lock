@@ -1785,6 +1785,7 @@ dependencies = [
  "wizcore",
  "wizexec",
  "wizgen",
+ "wizhost",
  "wizir",
  "wizrt",
  "wizvm",
@@ -1827,6 +1828,28 @@ dependencies = [
  "wizc",
  "wizexec",
  "wizir",
+]
+
+[[package]]
+name = "wizhost"
+version = "0.3.0"
+dependencies = [
+ "cap-std",
+ "clap",
+ "getrandom",
+ "libc",
+ "rustix",
+ "same-file",
+ "serde",
+ "serde_json",
+ "unicode-width",
+ "windows-sys 0.61.2",
+ "wizexec",
+ "wizgen",
+ "wizir",
+ "wizrt",
+ "wizvm",
+ "wizwasm",
 ]
 
 [[package]]
@@ -1884,17 +1907,13 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "getrandom",
- "rustix",
  "same-file",
  "serde",
  "serde_json",
  "wizc",
  "wizexec",
- "wizgen",
+ "wizhost",
  "wizir",
- "wizrt",
- "wizvm",
- "wizwasm",
 ]
 
 [[package]]

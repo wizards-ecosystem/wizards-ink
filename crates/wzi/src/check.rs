@@ -60,7 +60,9 @@ fn open_standard(request: &CompilerRequest) -> Result<Session, Failure> {
         code: "invalid-toolchain",
         message,
     };
-    let library = super::toolchain_root().map_err(invalid)?.join("lib/wizzy");
+    let library = wizhost::toolchain_root()
+        .map_err(invalid)?
+        .join("lib/wizzy");
     if !library
         .try_exists()
         .map_err(|error| invalid(error.to_string()))?
