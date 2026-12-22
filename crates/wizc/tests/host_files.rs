@@ -55,6 +55,10 @@ fn closes(trace: &[wizexec::runtime::EffectEvent]) -> usize {
 }
 
 fn host(source: &str, profile: ExecutionProfile) -> Run {
+    host_on(source, profile, false)
+}
+
+fn host_on(source: &str, profile: ExecutionProfile, native: bool) -> Run {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
@@ -63,8 +67,12 @@ fn host(source: &str, profile: ExecutionProfile) -> Run {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
-        let outcome =
-            vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
+        let outcome = if native {
+            let program = vm::compile_mono(&checked, &units).unwrap();
+            let record = wizexec::authority::record::LaunchRecord {
+                launch: Launch::unflagged_for(&program),
+                profile,
+            };
             let loaded = wizgen::load(&program, &record).unwrap();
             loaded.run(&mut driver)
         } else {
@@ -237,6 +245,89 @@ fn a_live_file_closes_once_however_the_function_ends() {
         assert!(ended(&run), "{name}: {:?} {}", run.failure, run.stdout);
         closed_once(&run, name);
     }
+}
+
+#[test]
+fn a_call_after_a_file_closes_still_counts_toward_the_depth_limit() {
+    let profile = wizexec::execution::ExecutionOptions {
+        max_call_depth: 100,
+        ..wizexec::execution::ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let root = scratch("depth_after_close");
+    std::fs::write(root.join("in.txt"), "data").unwrap();
+    let body = r#"
+fn descend(dir: fs.Dir, left: Int) -> Int uses fs.read {
+    if left == 0 {
+        return 0
+    }
+    if true {
+        let _file = open(dir).unwrap()
+    }
+    1 + descend(dir, left - 1)
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    print("{descend(dir, 300)}")
+}
+"#;
+    let source = format!("{OPEN}{}", body.replace("ROOT", &text(&root)));
+    for native in [false, true] {
+        let run = host_on(&source, profile, native);
+        let failure = run.failure.expect("the depth limit ends the run");
+        assert!(failure.contains("guest-call-depth"), "{failure}");
+        assert_eq!((run.stdout.as_str(), run.open), ("", 0));
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_file_closes_when_the_close_that_holds_it_is_refused() {
+    let profile = wizexec::execution::ExecutionOptions {
+        max_memory: 1 << 20,
+        ..wizexec::execution::ExecutionOptions::default()
+    }
+    .validate()
+    .unwrap();
+    let root = scratch("refused_close");
+    std::fs::write(root.join("in.txt"), "data").unwrap();
+    let body = r#"
+resource Fuse {
+    file: fs.File
+}
+
+fn close(fuse: Fuse) {
+    match fuse {
+        Fuse(file: file) => {
+            let _next = Fuse(file: file)
+        }
+    }
+}
+
+fn burn(file: fs.File) {
+    let _fuse = Fuse(file: file)
+    panic("first")
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    let file = open(dir).unwrap()
+    match supervise { burn(file) } {
+        Ok(_) => print("burned")
+        Err(fault) => print("{fault.report()}")
+    }
+}
+"#;
+    let source = format!("{OPEN}{}", body.replace("ROOT", &text(&root)));
+    for native in [false, true] {
+        let run = host_on(&source, profile, native);
+        closed_once(&run, if native { "native" } else { "VM" });
+        assert!(run.stdout.contains("first"), "{}", run.stdout);
+        assert!(run.stdout.contains("guest-memory"), "{}", run.stdout);
+    }
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// Creating a symbolic link needs a privilege on Windows, so this runs on Unix hosts.

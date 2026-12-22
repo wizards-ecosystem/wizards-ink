@@ -285,13 +285,14 @@ plugins, `supervise` and graph domains.
 - The guest memory budget does not count everything. Every execution has one budget its tasks share,
   2 GiB by default and at most, which `wzi run`, `wzi test` and `wzi repl` set with `--max-memory`;
   reaching it stops the allocating task with the typed `guest-memory` resource limit on the VM and as
-  native code ([spec 07](docs/spec/07-errors.md#guest-memory-budget)). That is `implemented`, and
-  `tested` only for a limit of zero. The budget leaves out implicit cleanup frames, values with no
-  fields, the runtime's own task and scope records, native libraries, components and the compiler,
-  and `wzi build` takes no such option, so an executable carries the default. The guest call-depth
-  budget stops explicit recursion near its 65,536 default and exempts implicit cleanup
-  ([spec 07](docs/spec/07-errors.md#guest-call-depth-budget)), so a `close` that creates a resource
-  with no fields in its own cleanup is not known to be bounded by either budget.
+  native code ([spec 07](docs/spec/07-errors.md#guest-memory-budget)). That is `tested` on the VM at
+  limits of zero and 32 KiB and at the default on both engines. The budget leaves out the frames of
+  implicit closes, values with no fields, the runtime's own task and scope records, native libraries,
+  components and the compiler, and `wzi build` takes no such option, so an executable carries the
+  default. A `close` that keeps creating a resource in its own cleanup is counted by neither budget
+  while it stays in one task, and each engine stops it at a bound of its own (`tested`). Tasks that spawn
+  tasks are charged for their handles, stacks and frames, but at a high limit the uncounted records can
+  exhaust the host first.
 - The closed scalar v1 contract's [qualification procedure](docs/os-userland.md#scalar-compiler-handoff)
   requires a source-bound two-clean-build comparison, which remains pending. A passing
   measurement would not establish reproducible compiler binaries, package builds, other
