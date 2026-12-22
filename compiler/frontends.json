@@ -675,6 +675,16 @@
   ]
 },
 {
+  "name": "serve answers after a work stop inside the ownership pass",
+  "args": ["serve", "--compiler-limits", "{\"work\":319950}"],
+  "files": {"entry.wzi": "resource Token {\n    id: Int\n}\n\nfn close(token: Token) {\n    let Token(id) = token\n    let _ = id\n}\n\nstruct Pair<T> {\n    rest: (T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)\n    left: T\n}\n\nfn eat(token: Token, amount: Int) -> Result<Int, String> {\n    let _ = token\n    Ok(amount)\n}\n\nfn work(pair: Pair<Pair<Token>>) -> Result<Int, String> {\n    let first = pair.left.left\n    let total = try eat(first, 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10)\n    Ok(total)\n}\n\nfn main() {}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/entry.wzi"}, "id": 1}},
+    {"send": {"method": "explain", "params": {"code": "missing-effect"}, "id": 2}},
+    {"send": {"method": "shutdown", "id": 3}}
+  ]
+},
+{
   "name": "lsp keeps the last checked document after a work stop",
   "args": ["lsp", "--compiler-limits", "{\"work\":40000000}"],
   "files": {"entry.wzi": "fn main() {\n    let total = 1\n    let _ = total\n}\n"},
