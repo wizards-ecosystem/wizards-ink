@@ -243,6 +243,8 @@ enum Binding {
 struct Current {
     owner: typed.Owner
     root: NodeId
+    /// The nodes that may keep an unknown type inside them quiet, found when the first is asked for.
+    marks: List<NodeId>?
 }
 
 /// The locals in scope: every name bound, in order, and the types each name was bound to, the
@@ -683,7 +685,7 @@ fn begin(
     generics: List<String>,
     returns: TypeId,
 ) {
-    c.current = Some(Current(owner, root))
+    c.current = Some(Current(owner, root, marks: None))
     c.witnesses = []
     c.bounds = []
     c.conversions = []
@@ -1705,10 +1707,12 @@ fn cannot_infer(c: inout Checker, node: NodeId, message: String) {
 /// inside it, or a call of an enum's variant that does not exist around it. A refused function
 /// is settled on its own, before any error over it.
 fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
-    let root = c.current.map(fn(current) { current.root }) ?? return
+    let current = c.current ?? return
+    let root = current.root
+    let marks = current.marks ?? quiet_marks(c.s, root)
+    c.current = Some(Current(..current, marks: Some(marks)))
     var settled = root
-    for index in root.index - c.s.tree.size[root.index] + 1..root.index {
-        let node = NodeId(index)
+    for node in marks {
         if view.kind(c.s, node) == RejectedFunction && view.start(c.s, node) <= start
             && end <= view.end(c.s, node) {
             settled = node
@@ -1726,30 +1730,58 @@ fn cannot_infer_at(c: inout Checker, start: Int, end: Int, message: String) {
     if c.diagnostics.any(fn(d) { !d.warning && nests(d) }) {
         return
     }
-    let missing_variants = c.diagnostics.filter(fn(d) { d.code == "unknown-variant" })
-    for index in root.index - c.s.tree.size[root.index] + 1..root.index + 1 {
-        let node = NodeId(index)
+    for node in marks {
         let (from, to) = (view.start(c.s, node), view.end(c.s, node))
-        match view.kind(c.s, node) {
-            ErrorTree | RejectedFunction | RejectedStringExpr if start <= from
-                && to <= end => return
-            CallExpr if from <= start && end <= to => {
-                let callee = view.callee(c.s, node) ?? continue
-                if view.kind(c.s, callee) != FieldExpr {
-                    continue
-                }
-                let word = member_word(c, callee) ?? continue
-                if missing_variants.any(
-                    fn(d) { d.start == word.start && d.end == word.end },
-                ) {
-                    return
-                }
-            }
-            _ if start <= from && to <= end && view.lacks_part(c.s, node) => return
+        let whole = from <= start && end <= to && view.kind(c.s, node) == CallExpr
+        if start <= from && to <= end && !whole {
+            return
+        }
+    }
+    let missing_variants = c.diagnostics.filter(fn(d) { d.code == "unknown-variant" })
+    if missing_variants.len() > 0 && calls_one(c, root, start, end, missing_variants) {
+        return
+    }
+    c.diagnostics.push(report.error("cannot-infer", start, end, message))
+}
+
+/// The parts of a body the parser could not read, or that leave out a part their form needs.
+fn quiet_marks(s: Syntax, root: NodeId) -> List<NodeId> {
+    var found = List<NodeId>()
+    for index in root.index - s.tree.size[root.index] + 1..root.index + 1 {
+        let node = NodeId(index)
+        match view.kind(s, node) {
+            ErrorTree | RejectedFunction | RejectedStringExpr => found.push(node)
+            _ if view.lacks_part(s, node) => found.push(node)
             _ => {}
         }
     }
-    c.diagnostics.push(report.error("cannot-infer", start, end, message))
+    found
+}
+
+/// Whether a call around `start` to `end` names one of these missing variants.
+fn calls_one(
+    c: Checker,
+    root: NodeId,
+    start: Int,
+    end: Int,
+    missing: List<Diagnostic>,
+) -> Bool {
+    for index in root.index - c.s.tree.size[root.index] + 1..root.index + 1 {
+        let node = NodeId(index)
+        if view.kind(c.s, node) != CallExpr || view.start(c.s, node) > start
+            || end > view.end(c.s, node) {
+            continue
+        }
+        let callee = view.callee(c.s, node) ?? continue
+        if view.kind(c.s, callee) != FieldExpr {
+            continue
+        }
+        let word = member_word(c, callee) ?? continue
+        if missing.any(fn(d) { d.start == word.start && d.end == word.end }) {
+            return true
+        }
+    }
+    false
 }
 
 fn record(c: inout Checker, node: NodeId, pattern: Bool, ty: TypeId) {
