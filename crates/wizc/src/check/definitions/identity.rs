@@ -353,9 +353,27 @@ impl DefinitionKeys {
             let info = &world.consts[index];
             names.named(Kind::Constant, info.module, &info.name)
         })?;
+        // Tests may share a name, so a repeat is told apart by how many came before it.
+        let mut repeats = std::collections::HashMap::new();
         let tests = names.keys(world.tests.len(), |index| {
             let info = &world.tests[index];
-            names.named(Kind::Test, info.module, &info.name)
+            budget.lookup(1)?;
+            let earlier = repeats
+                .entry((info.module.0, info.name.as_str()))
+                .or_insert(0_usize);
+            let owner = match *earlier {
+                0 => String::new(),
+                count => count.to_string(),
+            };
+            *earlier += 1;
+            Identity::new_in(
+                budget,
+                Kind::Test,
+                names.module_name(info.module)?,
+                &info.name,
+                &owner,
+                "",
+            )
         })?;
         budget.poll()?;
         Ok(owner

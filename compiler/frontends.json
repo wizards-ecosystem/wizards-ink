@@ -4,7 +4,7 @@
 {
   "name": "a verified simulation image reaches test selection",
   "args": ["test", "{dir}/sample.wzi", "--offline", "--json", "--fault-matrix", "--simulation", "{dir}/world.json", "--filter", "absent"],
-  "files": {"sample.wzi": "test \"hello\" { assert 1 + 1 == 2 }\n", "world.json": "{\"args\":[\"hello\"]}\n"}
+  "files": {"sample.wzi": "test \"hello\" { assert 1 + 1 == 2 }\n\ntest \"hello\" {}\n", "world.json": "{\"args\":[\"hello\"]}\n"}
 },
 {
   "name": "reduce tests a copy and publishes only a smaller accepted program",
