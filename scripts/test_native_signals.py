@@ -1,4 +1,4 @@
-"""Compare VM and linked-program delivery of real host signals on Linux."""
+"""Compare how a VM run and its linked program meet host signals and closed output pipes on Linux."""
 
 import os
 from pathlib import Path
@@ -57,9 +57,55 @@ def compare(wzi, fixture, which, code, expected, failure):
         print(f"{fixture.name}: VM and executable agree on exit {code}, stdout and stderr")
 
 
+CLOSING = """import std.io
+
+resource Held {
+    name: String
+}
+
+fn close(held: Held) uses io {
+    match held {
+        Held(name: name) => KEPT("{name} closes\\n")
+    }
+}
+
+fn main() uses io {
+    let handled = supervise { LOST("lost\\n") }
+    KEPT("supervised {handled.is_err()}\\n")
+    let held = Held(name: "the resource")
+    for _ in 0..5000 {
+        LOST("a line nobody reads\\n")
+    }
+    close(held)
+}
+"""
+
+
+def closed_pipe(wzi, lost, kept, statement):
+    with tempfile.TemporaryDirectory() as temp:
+        source = CLOSING.replace("LOST", statement[lost]).replace("KEPT", statement[kept])
+        Path(temp, "closing.wzi").write_text(source)
+        subprocess.run([wzi, "build", "closing.wzi", "--output", "linked"], cwd=temp, check=True)
+        for argv in ([wzi, "run", "closing.wzi"], ["./linked"]):
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                ran = subprocess.run(argv, cwd=temp, stdin=subprocess.DEVNULL, timeout=60,
+                                     **{lost: writer, kept: subprocess.PIPE})
+            finally:
+                os.close(writer)
+            outcome = ran.returncode, getattr(ran, kept)
+            if outcome != (141, b"supervised true\nthe resource closes\n"):
+                raise RuntimeError(f"{argv} with {lost} closed: {outcome!r}")
+        print(f"closed {lost}: VM and executable end with 141 after the program's cleanup and no message")
+
+
 if __name__ == "__main__":
     compiler = Path(sys.argv[1]).resolve(strict=True)
     compare(compiler, FIXTURES / "signal_interrupt.wzi", signal.SIGINT, 130, READY, b"")
     compare(compiler, FIXTURES / "signal_terminate.wzi", signal.SIGTERM, 1, READY, b"cancelled")
     compare(compiler, FIXTURES / "signal_interrupt_during_close.wzi", signal.SIGINT,
             130, READY + b"close resumes\n", b"suppressed exit(9)")
+    statement = {"stdout": "io.write", "stderr": "io.eprint"}
+    closed_pipe(compiler, "stdout", "stderr", statement)
+    closed_pipe(compiler, "stderr", "stdout", statement)

@@ -46,7 +46,7 @@ are `crates/wizvm`, which depends on `wizir`, `wizexec` and, off `wasm32`, the c
 `crates/wizcomp` (`wizir`, `wizexec`, wasmtime); a decoded image runs on it with no compiler linked. The
 Cranelift lowering is `crates/wizgen`, which depends on `wizir`, `wizexec` and Cranelift; the compiled
 program it returns owns its code. A native executable starts in `crates/wizbin`, which depends on
-`wizexec`. Programs with component declarations add `crates/wizbin-component` and `wizcomp`. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
+`wizexec` and on `wizrt` for how a run whose output closed ends. Programs with component declarations add `crates/wizbin-component` and `wizcomp`. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
 launch authorization, and the checked entry points over `wizvm::Vm::start`.
 `scripts/os_handoff_gate.py` holds each crate to its dependency budget. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements

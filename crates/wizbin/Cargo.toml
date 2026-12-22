@@ -20,6 +20,7 @@ workspace = true
 
 [dependencies]
 wizexec.workspace = true
+wizrt = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 wizc.workspace = true

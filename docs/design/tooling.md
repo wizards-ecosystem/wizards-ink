@@ -730,8 +730,8 @@ CLI surface), and fuzzing.
    **A reader that stops reading ends the command quietly.** When stdout or stderr is a pipe
    whose reader has gone (`wzi doc | head`), the command stops at that write and exits with
    status 141, what a shell reports for a process a closed pipe ended, with no message. Any
-   other failure to write is an error with status 1. A program run by `wzi run` or `wizrun`
-   that writes to such a pipe sees the write fail as its own error, so its cleanup runs, and
+   other failure to write is an error with status 1. A program run by `wzi run`, `wizrun` or its
+   own executable that writes to such a pipe sees the write fail as its own error, so its cleanup runs, and
    then the run ends the same way ([host-semantics.md](host-semantics.md)).
 
    **Positions count from zero in JSON and from one everywhere else.** `--json` reports

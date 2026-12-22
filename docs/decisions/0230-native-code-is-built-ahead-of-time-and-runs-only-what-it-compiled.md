@@ -99,6 +99,8 @@ The owner confirmed items 1 and 5 as written on 2026-12-07.
    feature, which ADR-0199 rejects as a budget. Neither archive crate has a build script. The image names
    a builtin by its written signature in the language table of ADR-0226, so decoding needs no checker.
    `wizrt`, `wizrun` and `wizcore` are unchanged.
+   Amended 2026-12-22: `wizbin` depends on `wizrt` too, for the rule that ends a program whose output's
+   reader has gone, which `wzi run` and `wizrun` share.
    Amended 2026-12-07: `wizexec` has an optional `serde` feature (serde and serde_json, for reports,
    replay and driver scripts) that `wizc` enables and no executable links; its default build stays
    inside this budget.

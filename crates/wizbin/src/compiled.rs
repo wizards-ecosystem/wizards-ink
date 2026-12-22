@@ -1,5 +1,5 @@
 use std::ffi::{c_char, c_int};
-use std::io::Write;
+use std::io::{Stderr, Write};
 use std::slice;
 
 use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
@@ -8,6 +8,7 @@ use wizexec::compiled::foreign::Support;
 use wizexec::compiled::sites;
 use wizexec::compiled::start;
 use wizexec::runtime::{ProductionDriver, Sink, fresh_seed, host::signals};
+use wizrt::closed::Guest;
 
 /// # Safety
 /// The caller forwards the process arguments. The object writer supplies immutable
@@ -31,7 +32,7 @@ pub unsafe fn entry(
     launch: *const Launch,
     components: Option<Support>,
 ) -> c_int {
-    let mut stderr = std::io::stderr();
+    let mut stderr = Guest::new(std::io::stderr());
     // SAFETY: The object passes main's process arguments unchanged.
     let args = match unsafe { arguments(argc, argv) } {
         Ok(args) => args,
@@ -43,7 +44,7 @@ pub unsafe fn entry(
             &format!("signal handlers: {}", wizexec::io::io_reason(&error)),
         );
     }
-    let mut stdout = std::io::stdout();
+    let mut stdout = Guest::new(std::io::stdout());
     // SAFETY: The launch descriptor and its table are immutable data from this object.
     let (header, table) = unsafe {
         let header = &*launch;
@@ -94,17 +95,19 @@ pub unsafe fn entry(
             &mut driver,
         )
     };
-    match result {
-        Err(error) => refused(&mut stderr, &error.to_string()),
-        Ok(Ok(())) => 0,
-        Ok(Err(failure)) => {
-            let message = sites::render(&failure, table.sites, table.names);
-            if !message.is_empty() {
-                let _ = stderr.lock().write_all(message.as_bytes());
-            }
-            c_int::from(failure.exit_code())
-        }
+    let ended = match result {
+        Ok(ended) => ended,
+        Err(error) => return refused(&mut stderr, &error.to_string()),
+    };
+    if let Some(closed) = stdout.closed().or(stderr.closed()) {
+        return c_int::from(closed);
     }
+    let Err(failure) = ended else {
+        return 0;
+    };
+    let message = sites::render(&failure, table.sites, table.names);
+    let _ = stderr.write_all(message.as_bytes());
+    c_int::from(stderr.closed().unwrap_or(failure.exit_code()))
 }
 
 /// The program's arguments, including the invoked executable as its first argument.
@@ -135,7 +138,7 @@ unsafe fn arguments(_: c_int, _: *const *const c_char) -> Result<Vec<String>, &'
         .collect()
 }
 
-fn refused(stderr: &mut dyn Write, error: &str) -> c_int {
+fn refused(stderr: &mut Guest<Stderr>, error: &str) -> c_int {
     let _ = writeln!(stderr, "error: {error}");
-    1
+    c_int::from(stderr.closed().unwrap_or(1))
 }

@@ -250,8 +250,8 @@ A primitive that panics says why in one line, naming the domain by its type name
 
 A panic over standard input or output never carries the host's own message, which differs
 by host. When the reader of standard output or error has gone, the write fails this way: the
-program's cleanup runs as for any panic, and `wzi run` and `wizrun` then end with status 141
-and report nothing. The flush at the end of a run is such a write: when it fails, a run that
+program's cleanup runs as for any panic, and `wzi run`, `wizrun` and a built executable then end
+with status 141 and report nothing, even when the program supervised the failure. The flush at the end of a run is such a write: when it fails, a run that
 had succeeded fails with the standard-output message and status 1, or ends with 141 when the
 reader has gone.
 
