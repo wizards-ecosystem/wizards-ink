@@ -658,6 +658,71 @@
   "args": ["query", "expectedType", "--file", "{dir}/entry.wzi", "--line", "2", "--column", "22", "--compiler-limits", "{\"program_targets\":1}"],
   "files": {"entry.wzi": "fn main() {\n    let value: Int = 1\n    let _ = value\n}\n"}
 },
+{"name": "check stops at a work limit", "args": ["check", "{dir}/entry.wzi", "--format", "json", "--compiler-limits", "{\"work\":40000000}"], "files": {"entry.wzi": "fn pick(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool, j: Bool, k: Bool, l: Bool, m: Bool, n: Bool, o: Bool, p: Bool, q: Bool, r: Bool, s: Bool, t: Bool, u: Bool, v: Bool) {\n    match (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) {\n        (true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false) => {}\n    }\n}\n\nfn main() {}\n"}},
+{"name": "fmt at a storage limit changes no file", "args": ["fmt", "{dir}/entry.wzi", "--compiler-limits", "{\"storage\":0}"], "files": {"entry.wzi": "fn main(){}\n"}, "tree": true},
+{"name": "fix stops at a storage limit", "args": ["fix", "{dir}/entry.wzi", "--compiler-limits", "{\"storage\":400000000}"], "files": {"entry.wzi": "fn pick(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool, j: Bool, k: Bool, l: Bool, m: Bool, n: Bool, o: Bool, p: Bool, q: Bool, r: Bool, s: Bool, t: Bool, u: Bool, v: Bool) {\n    match (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) {\n        (true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false) => {}\n    }\n}\n\nfn main() {}\n"}, "tree": true},
+{
+  "name": "serve answers from the last checked source after a work stop",
+  "args": ["serve", "--compiler-limits", "{\"work\":40000000}"],
+  "files": {"entry.wzi": "fn main() {\n    let total = 1\n    let _ = total\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/entry.wzi"}, "id": 1}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/entry.wzi", "source": "fn pick(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool, j: Bool, k: Bool, l: Bool, m: Bool, n: Bool, o: Bool, p: Bool, q: Bool, r: Bool, s: Bool, t: Bool, u: Bool, v: Bool) {\n    match (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) {\n        (true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false) => {}\n    }\n}\n\nfn main() {}\n"}, "id": 2}},
+    {"send": {"method": "typeAt", "params": {"file": "{dir}/entry.wzi", "line": 2, "column": 13}, "id": 3}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/entry.wzi", "source": "fn main() {\n    let total = true\n    let _ = total\n}\n"}, "id": 4}},
+    {"send": {"method": "typeAt", "params": {"file": "{dir}/entry.wzi", "line": 2, "column": 13}, "id": 5}},
+    {"send": {"method": "shutdown", "id": 6}}
+  ]
+},
+{
+  "name": "serve answers after a work stop inside the ownership pass",
+  "args": ["serve", "--compiler-limits", "{\"work\":319950}"],
+  "files": {"entry.wzi": "resource Token {\n    id: Int\n}\n\nfn close(token: Token) {\n    let Token(id) = token\n    let _ = id\n}\n\nstruct Pair<T> {\n    rest: (T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)\n    left: T\n}\n\nfn eat(token: Token, amount: Int) -> Result<Int, String> {\n    let _ = token\n    Ok(amount)\n}\n\nfn work(pair: Pair<Pair<Token>>) -> Result<Int, String> {\n    let first = pair.left.left\n    let total = try eat(first, 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10)\n    Ok(total)\n}\n\nfn main() {}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/entry.wzi"}, "id": 1}},
+    {"send": {"method": "explain", "params": {"code": "missing-effect"}, "id": 2}},
+    {"send": {"method": "shutdown", "id": 3}}
+  ]
+},
+{
+  "name": "serve lists symbols and members beside a binding",
+  "args": ["serve"],
+  "files": {"src/main.wzi": "import clocks\n\nfn main() {\n    let failure = clocks.from_code(1)\n    let _ = failure\n}\n", "src/clocks.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError {\n    ClockError.Failed(code)\n}\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n    resource Timer cleanup \"clock_timer_free\" transfer yes\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n"},
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/src/main.wzi"}, "id": 1}},
+    {"send": {"method": "symbols", "params": {"file": "{dir}/src/main.wzi", "line": 4, "column": 4}, "id": 2}},
+    {"send": {"method": "members", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 25}, "id": 3}},
+    {"send": {"method": "symbols", "params": {"file": "{dir}/src/clocks.wzi", "line": 5, "column": 4}, "id": 4}},
+    {"send": {"method": "publicInterface", "params": {"file": "{dir}/src/main.wzi"}, "id": 5}},
+    {"send": {"method": "shutdown", "id": 6}}
+  ]
+},
+{
+  "name": "lsp keeps the last checked document after a work stop",
+  "args": ["lsp", "--compiler-limits", "{\"work\":40000000}"],
+  "files": {"entry.wzi": "fn main() {\n    let total = 1\n    let _ = total\n}\n"},
+  "steps": [
+    {"send": {"method": "initialize", "params": {"capabilities": {}}, "id": 1, "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/entry.wzi", "languageId": "wizzy", "version": 1, "text": "fn main() {\n    let total = 1\n    let _ = total\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "{uri}/entry.wzi", "version": 2}, "contentChanges": [{"text": "fn pick(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool, j: Bool, k: Bool, l: Bool, m: Bool, n: Bool, o: Bool, p: Bool, q: Bool, r: Bool, s: Bool, t: Bool, u: Bool, v: Bool) {\n    match (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) {\n        (true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false) => {}\n    }\n}\n\nfn main() {}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/entry.wzi"}, "position": {"line": 2, "character": 13}}, "id": 2, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didChange", "params": {"textDocument": {"uri": "{uri}/entry.wzi", "version": 2}, "contentChanges": [{"text": "fn main() {\n    let total = true\n    let _ = total\n}\n"}]}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": {"textDocument": {"uri": "{uri}/entry.wzi"}, "position": {"line": 2, "character": 13}}, "id": 3, "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "params": {}, "id": 4, "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "params": {}, "jsonrpc": "2.0"}}
+  ]
+},
+{
+  "name": "mcp keeps its workspace after a storage stop",
+  "args": ["mcp", "--root", "{dir}", "--compiler-limits", "{\"storage\":400000000}"],
+  "files": {"entry.wzi": "fn main() {\n    let total = 1\n    let _ = total\n}\n", "hard.wzi": "fn pick(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool, j: Bool, k: Bool, l: Bool, m: Bool, n: Bool, o: Bool, p: Bool, q: Bool, r: Bool, s: Bool, t: Bool, u: Bool, v: Bool) {\n    match (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) {\n        (true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false, true | false) => {}\n    }\n}\n\nfn main() {}\n"},
+  "steps": [
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "entry.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "open", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "hard.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "stop", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": {"workspace": "{workspace}", "file": "entry.wzi", "line": 2, "column": 13}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "type", "jsonrpc": "2.0"}}
+  ]
+},
 {
   "name": "a refused edit keeps the last checked source",
   "args": ["serve", "--compiler-limits", "{\"diagnostics\":0,\"import_edges\":0}"],

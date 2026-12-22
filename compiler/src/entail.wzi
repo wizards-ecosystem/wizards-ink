@@ -55,6 +55,9 @@ pub fn entails(
     var missing = false
     var unknown = false
     while let Some((subject, wanted, wanted_args)) = pending.pop() {
+        if !found.types.meter.charge(1, 32) {
+            return Unknown
+        }
         match found.types.kind(subject) {
             Failed => {
                 unknown = true

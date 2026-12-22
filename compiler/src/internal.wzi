@@ -18,8 +18,8 @@ import lexer
 import loader
 import loader.Module
 import lower_world
-import lower_world.Unlowered
 import manifest
+import meter
 import program_image
 import report
 import syntax
@@ -318,15 +318,17 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
         }
     }
     let d = driver.declared_units(opened.modules, opened.program, opened.language)
-    let analysis = match driver.analyze_partial(
+    var spent = meter.unlimited()
+    let analysis = match driver.analyze(
         d,
         entry.Selection.ProjectMain,
         opened.language,
         0,
         Reached(opened.count),
+        &spent,
     ) {
         Ok(analysis) => analysis
-        Err(Broken(why)) => {
+        Err(why) => {
             fail_project(
                 driver.ProjectFailure(code: "analysis-failed", message: why, path: None),
                 release,
@@ -334,32 +336,8 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
             )
             return
         }
-        Err(NotYet(what)) => {
-            fail_project(
-                driver.ProjectFailure(
-                    code: "not-yet",
-                    message: "not-yet {what}",
-                    path: None,
-                ),
-                release,
-                options.format,
-            )
-            return
-        }
     }
     if options.format == CheckFormat.Sarif {
-        if let Some(what) = analysis.pending {
-            fail_project(
-                driver.ProjectFailure(
-                    code: "not-yet",
-                    message: "not-yet {what}",
-                    path: None,
-                ),
-                release,
-                options.format,
-            )
-            return
-        }
         let sources = opened
             .modules
             .map(
@@ -409,10 +387,6 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
                 clean = false
             }
         }
-    }
-    if let Some(what) = analysis.pending {
-        fail("not-yet {what}")
-        return
     }
     if clean && options.format == CheckFormat.Human {
         io.write("{wanted.root}: ok\n")
@@ -604,8 +578,9 @@ fn source_issues(
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
     let d = driver.declared_units(modules, program, found)
+    var spent = meter.unlimited()
     Ok(
-        match driver.analyze_partial(d, entry.Selection.Explicit, found, 0, Reached(1)) {
+        match driver.analyze(d, entry.Selection.Explicit, found, 0, Reached(1), &spent) {
             Ok(analysis) => {
                 for index in 1..modules.len() {
                     for issue in analysis.issues[index] {
@@ -615,17 +590,9 @@ fn source_issues(
                         }
                     }
                 }
-                // A parse refusal may leave a call without typing facts. Report the
-                // diagnostics recovered from it without admitting an unchecked file.
-                if let Some(what) = analysis.pending {
-                    if !modules[0].outlined.shown.any(fn(issue) { !issue.warning }) {
-                        return Ok(Err("not-yet {what}"))
-                    }
-                }
                 Ok(analysis.issues[0])
             }
-            Err(Broken(why)) => Err(why)
-            Err(NotYet(what)) => Err("not-yet {what}")
+            Err(why) => Err(why)
         },
     )
 }
@@ -664,19 +631,19 @@ fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     }
 }
 
-/// The body dump of the first `shown` modules, with the built-ins read from the language source;
-/// a construct the body pass does not type yet is named alone.
+/// The body dump of the first `shown` modules, with the built-ins read from the language source.
 fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
+    var spent = meter.unlimited()
     let analysis = match driver.analyze(
         d,
         entry.Selection.ProjectMain,
         source,
         shown,
         Reached(shown),
+        &spent,
     ) {
         Ok(analysis) => analysis
-        Err(Broken(why)) => return [why]
-        Err(NotYet(what)) => return ["not-yet {what}"]
+        Err(why) => return [why]
     }
     let program = analysis.program
     var lines = List<String>()
@@ -705,22 +672,15 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     lines
 }
 
-/// What the image modes answer: the image's bytes, the first construct the compiler does not
-/// handle yet, or why there is no image.
-enum Imaged {
-    Encoded(Bytes)
-    Pending(String)
-    Refused(String)
-}
-
-fn write_image(found: Result<Imaged, fs.Error>, read: String) uses io, proc {
+fn write_image(found: Result<Result<Bytes, String>, fs.Error>, read: String)
+    uses io, proc
+{
     match found {
-        Ok(Encoded(bytes)) => {
+        Ok(Ok(bytes)) => {
             io.write_bytes(bytes)
             io.flush()
         }
-        Ok(Pending(what)) => fail("not-yet {what}")
-        Ok(Refused(why)) => fail(why)
+        Ok(Err(why)) => fail(why)
         Err(error) => fail("cannot read {read}: {error}")
     }
 }
@@ -732,17 +692,17 @@ fn image_source(
     standard: String,
     file: String,
     text: String,
-) -> Result<Imaged, fs.Error>
+) -> Result<Result<Bytes, String>, fs.Error>
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
     let found = match try driver.language_of(sources) {
         Ok(found) => found
-        Err(line) => return Ok(Refused(line))
+        Err(line) => return Ok(Err(line))
     }
     let table = match try program_image.table_of(sources) {
         Ok(table) => table
-        Err(line) => return Ok(Refused(line))
+        Err(line) => return Ok(Err(line))
     }
     let (read, program) = try source_program(sources, text, found.names, true)
     var modules = read
@@ -751,19 +711,21 @@ fn image_source(
 }
 
 /// The image of a project, its module paths shown from its root.
-fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses fs.read {
+fn image_project(caps: Caps, wanted: Project) -> Result<Result<Bytes, String>, fs.Error>
+    uses fs.read
+{
     let table = match try program_image.table_of(
         try fs.read_only(caps, wanted.standard),
     ) {
         Ok(table) => table
-        Err(line) => return Ok(Refused(line))
+        Err(line) => return Ok(Err(line))
     }
     match try driver.open_project(caps, wanted, true) {
         Ok(o) => {
             let d = driver.declared_units(o.modules, o.program, o.language)
             Ok(image_of(d, o.language, table, Some(wanted.root)))
         }
-        Err(line) => Ok(Refused(line))
+        Err(line) => Ok(Err(line))
     }
 }
 
@@ -772,21 +734,18 @@ fn image_of(
     source: language.Language,
     table: wirm.Instructions,
     root: String?,
-) -> Imaged {
+) -> Result<Bytes, String> {
     let selection = if root.is_some() {
         entry.Selection.ProjectMain
     } else {
         entry.Selection.Explicit
     }
-    let analysis = match driver.analyze(d, selection, source, 0, Every) {
-        Ok(analysis) => analysis
-        Err(Broken(why)) => return Refused(why)
-        Err(NotYet(what)) => return Pending(what)
-    }
+    var spent = meter.unlimited()
+    let analysis = try driver.analyze(d, selection, source, 0, Every, &spent)
     for diagnostics in analysis.issues {
         for error in diagnostics {
             if !error.warning {
-                return Refused("error[{error.code}]: {error.message}")
+                return Err("error[{error.code}]: {error.message}")
             }
         }
     }
@@ -799,9 +758,8 @@ fn image_of(
         root,
         program_image.Purpose.Execution,
     ) {
-        Ok(program) => Encoded(image.encode(program))
-        Err(Broken(why)) => Refused("defect {why}")
-        Err(NotYet(what)) => Pending(what)
+        Ok(program) => Ok(image.encode(program))
+        Err(why) => Err("defect {why}")
     }
 }
 
@@ -847,8 +805,7 @@ fn sample(
     var lowered = wirm.new(table)
     match lower_world.lower_world(&lowered, checked, modules, None, false) {
         Ok(()) => {}
-        Err(Unlowered.Broken(why)) => return Ok(Err("defect {why}"))
-        Err(Unlowered.NotYet(what)) => return Ok(Err("not-yet {what}"))
+        Err(why) => return Ok(Err("defect {why}"))
     }
     let function = checked.fns[main]
     while let Some(id) = wirm.next(&lowered) {

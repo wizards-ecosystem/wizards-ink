@@ -5,7 +5,6 @@ import frames
 import loader
 import lower
 import lower_world
-import lower_world.Unlowered
 import traits
 import typed
 import wirm
@@ -34,7 +33,7 @@ pub fn prepare(
     table: wirm.Instructions,
     root: String?,
     purpose: Purpose,
-) -> Result<wirm.Program, Unlowered> {
+) -> Result<wirm.Program, String> {
     let program = analysis.program
     var bodies = List<typed.Body>()
     for checked in program.modules {
@@ -44,8 +43,7 @@ pub fn prepare(
     let every = purpose == Inspection || purpose == Coverage
     try lower_world.lower_world(&made, program.world, modules, root, every)
     let session = if purpose == Session {
-        let main =
-            program.world.main ?? return Err(Unlowered.Broken("a session has no main"))
+        let main = program.world.main ?? return Err("a session has no main")
         Some(main.function)
     } else {
         None

@@ -1,0 +1,35 @@
+// What a request may still spend. Work counts steps of the compiler and storage counts bytes
+// it builds, neither given back. A refused charge marks the request stopped and every later charge
+// is refused with it. The stage that was refused, declaring, checking bodies or one analysis of
+// checked bodies, runs on to its end over what it already built, so a helper that gives up answers
+// with the failed type or with nothing, never with a value that is well formed and wrong. No later
+// stage starts, and the operation answers with the stop.
+
+pub struct Meter {
+    work: Int
+    storage: Int
+    /// The first limit the request exceeded.
+    stopped: String?
+}
+
+/// A meter for work no request pays for.
+pub fn unlimited() -> Meter {
+    Meter(work: 9223372036854775807, storage: 9223372036854775807, stopped: None)
+}
+
+pub fn charge(meter: inout Meter, work: Int, storage: Int) -> Bool {
+    if meter.stopped.is_some() {
+        return false
+    }
+    if work > meter.work {
+        meter.stopped = Some("work")
+        return false
+    }
+    if storage > meter.storage {
+        meter.stopped = Some("storage")
+        return false
+    }
+    meter.work -= work
+    meter.storage -= storage
+    true
+}

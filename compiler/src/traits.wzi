@@ -3,6 +3,7 @@
 // every definition at once, since a definition may hold itself.
 
 import holds as ownership
+import meter.Meter
 import shape_reach
 import types
 import types.Type
@@ -63,17 +64,17 @@ fn every_param(count: Int) -> Formula {
 
 /// Each trait's greatest fixed point, found by a worklist that revisits a definition only when
 /// one it reads changed; a module that seals a type re-solves only what reaches that type.
-pub fn solve(found: World) -> Solved {
+pub fn solve(found: World, meter: inout Meter) -> Solved {
     let readers = shape_reach.readers(found)
     let sealing = sealing(found)
     Solved(
-        storage: ownership.solve(found, readers),
-        show: solution(found, readers, sealing, Show),
-        eq: solution(found, readers, sealing, Eq),
-        ord: solution(found, readers, sealing, Ord),
-        hash: solution(found, readers, sealing, Hash),
-        transfer: solution(found, readers, sealing, Transfer),
-        copy: solution(found, readers, sealing, Copy),
+        storage: ownership.solve(found, readers, &meter),
+        show: solution(found, readers, sealing, Show, &meter),
+        eq: solution(found, readers, sealing, Eq, &meter),
+        ord: solution(found, readers, sealing, Ord, &meter),
+        hash: solution(found, readers, sealing, Hash, &meter),
+        transfer: solution(found, readers, sealing, Transfer, &meter),
+        copy: solution(found, readers, sealing, Copy, &meter),
     )
 }
 
@@ -96,6 +97,7 @@ fn solution(
     readers: List<List<Int>>,
     sealing: Map<Int, List<Int>>,
     wanted: Trait,
+    meter: inout Meter,
 ) -> Solution {
     var every = List<Int>()
     for index in 0..found.defs.len() {
@@ -107,7 +109,7 @@ fn solution(
         defs: found.defs.map(fn(_) { holds_always() }),
         own: Map<Int, Formula>(),
     )
-    settle(found, &base, readers, every)
+    settle(found, &base, readers, every, &meter)
     var overlays = Map<Int, Map<Int, Formula>>()
     for (module, sealed) in sealing {
         let reached = reaching(readers, sealed)
@@ -120,7 +122,7 @@ fn solution(
         for index in reached {
             overlay.own[index] = holds_always()
         }
-        settle(found, &overlay, readers, reached)
+        settle(found, &overlay, readers, reached, &meter)
         overlays[module] = overlay.own
     }
     Solution(defs: base.defs, overlays)
@@ -160,11 +162,20 @@ fn reaching(readers: List<List<Int>>, from: List<Int>) -> List<Int> {
     order
 }
 
-fn settle(found: World, table: inout Table, readers: List<List<Int>>, start: List<Int>) {
+fn settle(
+    found: World,
+    table: inout Table,
+    readers: List<List<Int>>,
+    start: List<Int>,
+    meter: inout Meter,
+) {
     var pending = start
     var queued = start.to_set()
     while let Some(index) = pending.pop() {
         let _ = queued.remove(index)
+        if !meter.charge(1 + world.parts(found.defs[index]).len(), 32) {
+            return
+        }
         let next = definition(found, table, index)
         if next == formula(table, index) {
             continue
