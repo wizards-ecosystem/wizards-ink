@@ -9,7 +9,8 @@ a staged Wizzy compiler.
 `land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
 profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
 `<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
-with the previous night. `ci --job NAME` runs the CI jobs by name; the workflows install toolchains and
+with the previous night. `fixed-point` does the same for the eleven checks of ADR-0225 item 1 and lists
+each one's result. `ci --job NAME` runs the CI jobs by name; the workflows install toolchains and
 check nothing of their own. `--dry` prints a plan and runs nothing.
 """
 
@@ -472,7 +473,11 @@ def seed_job(evidence: Path, temporary: Path) -> tuple[Command, ...]:
         built = temporary / "seed-reference"
         reference = built / "manifest.json"
         first = ((PY, "scripts/verify.py", "bootstrap", "--out", str(built)),)
-    return (*first, (PY, "scripts/verify.py", "seed", "--against", str(reference), "--out", str(evidence / "seed")))
+    return (*first, seed_replay(reference, evidence))
+
+
+def seed_replay(reference: Path, evidence: Path) -> Command:
+    return (PY, "scripts/verify.py", "seed", "--against", str(reference), "--out", str(evidence / "seed"))
 
 
 # A job that writes files takes the retained evidence directory and the run's temporary one.
@@ -488,6 +493,43 @@ NIGHT: dict[str, Job] = {
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "bench": tuple((PY, "benchmarks/run.py", suite, "--time", "--out", str(BENCH_OUT)) for suite in SUITES),
 }
+
+
+
+def fixed_point_bootstrap(evidence: Path, temporary: Path) -> tuple[Command, ...]:
+    out, tree = evidence / "bootstrap", temporary / "toolchain"
+    return (
+        (PY, "scripts/verify.py", "bootstrap", "--out", str(out)),
+        ("cp", "-a", str(out / "toolchain"), str(tree)),
+        ("cp", str(out / "builds" / "first" / "B"), str(tree / "bin" / "wzi")),
+    )
+
+
+# Every job after `bootstrap` tests the B it built, installed in a copy of its toolchain.
+FIXED_POINT: dict[str, Job] = {
+    "bootstrap": fixed_point_bootstrap,
+    "generations": lambda evidence, _: ((PY, "scripts/verify.py", "generations", str(evidence / "bootstrap"), "--asan"),),
+    "gates": lambda _, temporary: frontend_gates(temporary / "toolchain"),
+    "mutants": lambda _, temporary: (image_mutants(temporary / "toolchain", 3000),),
+    "soak": lambda _, temporary: soak(temporary / "toolchain"),
+    "fuzz": lambda _, temporary: (fuzz(temporary / "toolchain"),),
+    "seed": lambda evidence, _: (seed_replay(evidence / "bootstrap" / "manifest.json", evidence),),
+}
+
+# ADR-0225 item 1, in its order, with the jobs that decide each check.
+FIXED_POINT_CHECKS = (
+    ("images B and C are byte-identical", ("bootstrap",)),
+    ("executables B and C are byte-identical from two directories and two schedule seeds", ("bootstrap",)),
+    ("two stage 0 builds of A are byte-identical", ("bootstrap",)),
+    ("A, B and C agree with each other and with stage 0 over the corpus", ("generations", "gates")),
+    ("the compiler's image on the VM and the native compiler agree over the corpus", ("generations",)),
+    ("every image A and B write passes the verifier", ("generations",)),
+    ("mutants of B's images that the verifier accepts end alike on both engines", ("mutants",)),
+    ("the engine-settings, schedule, fuzz and soak sweeps pass on B's images", ("generations", "soak", "fuzz")),
+    ("the LeetCode, Are We Fast Yet and Core oracle programs pass when B compiles them", ("bootstrap", "generations")),
+    ("AddressSanitizer passes over the corpus native B compiled", ("generations",)),
+    ("this host rebuilds A, B, C and the runtime archive offline from verified archives", ("seed",)),
+)
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     "compiler-memory": ("target/compiler-memory-gate", ("*.json",)),
@@ -871,15 +913,15 @@ def write_manifest(out: Path, manifest: dict) -> None:
         file.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
-def previous_night(out_base: Path, label: str) -> Path | None:
-    nights = []
+def previous_run(out_base: Path, label: str, kind: str) -> Path | None:
+    runs = []
     for path in out_base.glob("*/manifest.json"):
         if path.parent.name == label:
             continue
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        if manifest.get("kind") == "night" and "finished" in manifest:
-            nights.append((manifest["finished"], path.parent))
-    return max(nights, default=(None, None))[1]
+        if manifest.get("kind") == kind and "finished" in manifest:
+            runs.append((manifest["finished"], path.parent))
+    return max(runs, default=(None, None))[1]
 
 
 def bench_table(out: Path, previous: Path | None) -> list[str]:
@@ -898,7 +940,7 @@ def bench_table(out: Path, previous: Path | None) -> list[str]:
         rows += [line for line in lines if "flag" in line or " new " in line or " gone " in line]
     if not rows:
         return []
-    return ["", "## Benchmarks against the previous night", "", "| row | measure | before | after | change |", "| --- | --- | ---: | ---: | --- |"] + [
+    return ["", "## Benchmarks against the previous run", "", "| row | measure | before | after | change |", "| --- | --- | ---: | ---: | --- |"] + [
         row if row.startswith("|") else f"| {row} | | | | |" for row in rows
     ]
 
@@ -931,11 +973,11 @@ def fuzz_table(out: Path) -> list[str]:
 def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None:
     previous = json.loads((previous_dir / "manifest.json").read_text(encoding="utf-8")) if previous_dir else None
     before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
-    lines = [f"# Night {manifest['revision'][:12]}: {manifest['status']}", ""]
+    lines = [f"# {manifest['kind'].capitalize()} {manifest['revision'][:12]}: {manifest['status']}", ""]
     lines.append(f"{manifest['host']}, {manifest['started']} to {manifest['finished']}.")
     if previous:
-        lines.append(f"Previous night: {previous['revision'][:12]} ({previous['status']}), {previous['finished']}.")
-    lines += ["", "| job | status | minutes | previous night |", "| --- | --- | ---: | --- |"]
+        lines.append(f"Previous run: {previous['revision'][:12]} ({previous['status']}), {previous['finished']}.")
+    lines += ["", "| job | status | minutes | previous run |", "| --- | --- | ---: | --- |"]
     for job in manifest["jobs"]:
         minutes = sum(command["seconds"] for command in job["commands"]) / 60
         lines.append(f"| {job['name']} | {job['status']} | {minutes:.0f} | {before.get(job['name'], '-')} |")
@@ -952,6 +994,32 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
 
 def night(args: argparse.Namespace) -> int:
     jobs = {name: NIGHT[name] for name in args.job} if args.job else NIGHT
+    suffix = "" if set(jobs) == set(NIGHT) else f"-{'+'.join(jobs)}"
+    return gather("night", jobs, suffix, args)
+
+
+def fixed_point(args: argparse.Namespace) -> int:
+    return gather("fixed-point", FIXED_POINT, "-fixed-point", args)
+
+
+def results(jobs: list[dict]) -> list[dict]:
+    """Each check of the fixed point with the commands that decide it and their combined result."""
+    checks = []
+    for number, (holds, names) in enumerate(FIXED_POINT_CHECKS, 1):
+        ran = [job for job in jobs if job["name"] in names]
+        states = [job["status"] for job in ran]
+        checks.append({
+            "check": number,
+            "holds": holds,
+            "jobs": list(names),
+            "commands": [command["argv"] for job in ran for command in job["commands"]],
+            "result": "fail" if "fail" in states else "pass" if states == ["pass"] * len(names) else "not run",
+        })
+    return checks
+
+
+def gather(kind: str, jobs: dict[str, Job], suffix: str, args: argparse.Namespace) -> int:
+    """Run the jobs at a clean HEAD and retain a log of every command, a manifest and the findings."""
     if args.dry:
         for name, commands in jobs.items():
             if callable(commands):
@@ -961,22 +1029,22 @@ def night(args: argparse.Namespace) -> int:
         return 0
     require_unfiltered()
     if sys.platform != "linux":
-        print("the night runs on Linux; on Windows run it inside WSL", file=sys.stderr)
+        print(f"the {kind} runs on Linux; on Windows run it inside WSL", file=sys.stderr)
         return 2
     if git("status", "--porcelain"):
         raise VerifyError("the working tree is not clean; evidence must bind one revision")
     revision = git("rev-parse", "HEAD")
-    label = revision if set(jobs) == set(NIGHT) else f"{revision}-{'+'.join(jobs)}"
+    label = f"{revision}{suffix}"
     out = args.out / label
     if (out / "manifest.json").exists() and not args.force:
         if json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("status") == "pass":
-            print(f"night: {revision} already passed; nothing to run")
+            print(f"{kind}: {revision} already passed; nothing to run")
             return 0
     if out.exists():
         shutil.rmtree(out)
     (out / "logs").mkdir(parents=True)
     manifest = {
-        "kind": "night",
+        "kind": kind,
         "revision": revision,
         "tree": git("rev-parse", "HEAD^{tree}"),
         "host": platform.platform(),
@@ -991,12 +1059,12 @@ def night(args: argparse.Namespace) -> int:
         "status": "running",
     }
     status = "pass"
-    temporary = TemporaryDirectory(prefix="wizzy-night-")
+    temporary = TemporaryDirectory(prefix=f"wizzy-{kind}-")
     try:
         for job, commands in jobs.items():
             if callable(commands):
                 commands = commands(out.resolve(), Path(temporary.name))
-            record = {"name": job, "status": "pass", "commands": []}
+            record = {"name": job, "status": "running", "commands": []}
             manifest["jobs"].append(record)
             for path in retained(job):
                 path.unlink()
@@ -1018,8 +1086,12 @@ def night(args: argparse.Namespace) -> int:
                     record["status"] = "fail"
                     status = "fail"
                     break
+            else:
+                record["status"] = "pass"
             retain(job, out, revision)
-            print(f"night: {job} {record['status']}", flush=True)
+            print(f"{kind}: {job} {record['status']}", flush=True)
+            if kind == "fixed-point" and job == "bootstrap" and record["status"] == "fail":
+                break
         if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
             status = "unstable"
     except KeyboardInterrupt:
@@ -1028,9 +1100,13 @@ def night(args: argparse.Namespace) -> int:
         temporary.cleanup()
     manifest["status"] = status
     manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_findings(out, manifest, previous_night(args.out, label))
+    if kind == "fixed-point":
+        manifest["checks"] = results(manifest["jobs"])
+        for check in manifest["checks"]:
+            print(f"{check['check']:2} {check['result']}: {check['holds']}")
+    write_findings(out, manifest, previous_run(args.out, label, kind))
     write_manifest(out, manifest)
-    print(f"night: {status}; findings at {out / 'findings.md'}")
+    print(f"{kind}: {status}; findings at {out / 'findings.md'}")
     return {"pass": 0, "interrupted": 130}.get(status, 1)
 
 
@@ -1059,12 +1135,16 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("toolchain", type=Path, help="toolchain staged by scripts/toolchain.py --frontend wizzy")
     one.set_defaults(run=gates)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
-    one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
-    one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")
+    unattended = argparse.ArgumentParser(add_help=False, parents=[dry])
+    unattended.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")
+    unattended.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
+    unattended.add_argument("--force", action="store_true", help="run even if this revision passed")
+    one = moments.add_parser("night", parents=[unattended], help="the unattended night on Linux")
     one.add_argument("--job", action="append", choices=tuple(NIGHT), help="run only this job")
-    one.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
-    one.add_argument("--force", action="store_true", help="run even if this revision passed")
     one.set_defaults(run=night)
+    moments.add_parser(
+        "fixed-point", parents=[unattended], help="run the eleven checks of ADR-0225 on Linux and record each result",
+    ).set_defaults(run=fixed_point)
     one = moments.add_parser("ci", parents=[dry], help="run CI jobs by name")
     one.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
     one.set_defaults(run=ci)

@@ -1339,6 +1339,22 @@ To exercise the retained compilers, use the same checkout and directory.
 python3 scripts/verify.py generations ../wizzy-bootstrap
 ```
 
+To run all eleven checks of
+[ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+at one clean commit on Linux, use
+
+```sh
+python3 scripts/verify.py fixed-point --out ../fixed-point
+```
+
+It bootstraps, installs that B in a copy of its toolchain, and tests it with the
+generation, CLI, native, component, mutation, soak, fuzz and seed jobs. A failed
+bootstrap ends the run. After any other failure the remaining jobs still run.
+`<commit>-fixed-point/manifest.json` lists each check with its commands and `pass`,
+`fail` or `not run`. A failed job fails every check it decides. The run rebuilds the
+seed on the same machine, so a clean, disconnected machine still has to
+[replay the archives](#replaying-from-verified-archives) once.
+
 The generation comparison requires a bootstrap from a clean Git checkout.
 Before starting A and after each step it checks the original manifest, the
 retained inputs, binaries and host, and the current checkout. The revision,
